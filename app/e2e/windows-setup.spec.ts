@@ -1,6 +1,6 @@
 // The first start on a Windows PC, in the built app, against a PC played from a file (`electron/setup/stand-in.ts`): each
 // page light, dark and in a contrast theme, and one whole way from the yes to Studio's window. It runs on any computer.
-// The real Windows is tried by `scripts/windows-proof/first-start.mjs`. Run `npm run build` first.
+// The real Windows is tried by `windows-first-start.spec.ts`. Run `npm run build` first.
 import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

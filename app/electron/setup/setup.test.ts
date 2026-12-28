@@ -1,6 +1,6 @@
 // The first start on a Windows PC, against a PC played here: what is asked of it, in which order, and that nothing is
 // asked before the owner's yes. What Windows really answers is tried on a Windows machine
-// (`app/scripts/windows-proof/first-start.mjs`).
+// (`e2e/windows-first-start.spec.ts`).
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import type { SetupState, WindowsPc } from "../../src/api/contract";
