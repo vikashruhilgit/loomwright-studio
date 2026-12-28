@@ -103,6 +103,27 @@ describe("what is kept", () => {
     expect(existsSync(join(dir, VOICE_FILENAME))).toBe(false);
   });
 
+  it("a choice that can't be saved isn't kept: the answer is what a restart would find, and says why", async () => {
+    const quiet = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const dir = scratch();
+    await setup(undefined, dir).voice.set({ voice: "Daniel", wordsPerMinute: 175 });
+    let at = dir;
+    const voice = createVoice({ dir: () => at, speaker: setup().speaker });
+    await voice.get();
+    // A file stands where the folder should be, so nothing can be written there.
+    at = join(dir, VOICE_FILENAME);
+    const refused = await voice.set({ voice: AMAN });
+    expect(refused).toMatchObject({ voice: "Daniel", wordsPerMinute: 175 });
+    expect(refused.unsaved).toMatch(/^(EEXIST|ENOTDIR)$/);
+    expect(await voice.get()).toMatchObject({ voice: "Daniel" });
+    expect(await voice.chosen()).toEqual({ name: "Daniel", wordsPerMinute: 175 });
+    at = dir;
+    expect(await setup(undefined, dir).voice.get()).toMatchObject({ voice: "Daniel" });
+    const saved = await voice.set({ voice: AMAN });
+    expect([saved.voice, saved.unsaved]).toEqual([AMAN, undefined]);
+    quiet.mockRestore();
+  });
+
   it("asks macOS for the voices once for a run of slider steps", async () => {
     const { voice, speaker } = setup();
     await voice.get();
@@ -153,11 +174,18 @@ describe("the sample", () => {
     expect(said).toEqual([]);
   });
 
+  it("tells a list it couldn't read from a Mac with no English voice", async () => {
+    const quiet = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((await setup(async () => "").voice.get()).unread).toBeUndefined();
+    expect((await setup(async () => Promise.reject(Object.assign(new Error("no say"), { code: "ENOENT" }))).voice.get()).unread).toBe("ENOENT");
+    quiet.mockRestore();
+  });
+
   it("fails without a sound when macOS lists no voice or can't be asked", async () => {
     const quiet = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     for (const list of [async () => "", async () => Promise.reject(new Error("no say"))]) {
       const { voice, said } = setup(list);
-      expect(await voice.get()).toEqual({ voices: [], voice: null, wordsPerMinute: 200, gone: null });
+      expect(await voice.get()).toMatchObject({ voices: [], voice: null, wordsPerMinute: 200, gone: null });
       expect(await voice.play()).toBe("failed");
       expect(said).toEqual([]);
     }

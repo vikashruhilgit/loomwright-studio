@@ -4,6 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VOICE_SAMPLE, VOICE_SPEED } from "../../api/contract";
 import type { StudioBridge, VoiceOption, VoicePatch, VoiceSettings } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { FailureLine } from "../../components/Failure/Failure";
+import { keepFailure } from "../../components/Failure/failure-log";
+import type { FailureReport } from "../../components/Failure/failure-model";
 import "../../components/Input/Input.css";
 import { useTalking } from "../../shell/TalkView";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
@@ -22,6 +25,22 @@ export function voiceGroups(voices: readonly VoiceOption[]): (readonly [string, 
   const groups = new Map<string, VoiceOption[]>();
   for (const voice of voices) groups.set(voice.region, [...(groups.get(voice.region) ?? []), voice]);
   return [...groups].map(([region, list]) => [regionName(region), list] as const);
+}
+
+/**
+ * The report of a voice setting that couldn't be read or saved (D240), kept as well. `why` is the system's code, absent when
+ * the app's main process gave no answer: a save (`unsure`) may then have been made.
+ */
+function told(what: "read" | "save" | "unsure", why?: string): FailureReport {
+  const report: FailureReport = {
+    action: what === "read" ? "Read the voices" : "Save the voice",
+    happened: what === "unsure" ? "unknown" : "no",
+    at: new Date().toISOString(),
+    code: why === undefined ? "no_answer" : what === "read" ? "not_read" : "not_saved",
+    ...(why === undefined ? {} : { more: [["Reason", why]] }),
+  };
+  keepFailure(report);
+  return report;
 }
 
 /** The page on a computer Studio can't talk on: one line, and no control that would do nothing. */
@@ -49,7 +68,9 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
   const bridge = api.voice;
   const talking = useTalking(api);
   const [state, setState] = useState<VoiceSettings | undefined>(undefined);
-  const [failed, setFailed] = useState<"read" | "save" | "play" | "more" | undefined>(undefined);
+  const [failed, setFailed] = useState<"read" | "save" | "unsure" | "play" | "more" | undefined>(undefined);
+  /** The actual error behind a "read", "save" or "unsure". */
+  const [report, setReport] = useState<FailureReport | undefined>(undefined);
   const [speed, setSpeed] = useState<number>(VOICE_SPEED.normal);
   const [playing, setPlaying] = useState(false);
   // Only the newest answer counts: a slider sends one change per step.
@@ -68,10 +89,13 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         setState(next);
         saved.current = next.wordsPerMinute;
         setSpeed(next.wordsPerMinute);
-        setFailed(undefined);
+        const why = next.unsaved ?? next.unread;
+        setFailed(why === undefined ? undefined : next.unsaved === undefined ? "read" : "save");
+        setReport(why === undefined ? undefined : told(next.unsaved === undefined ? "read" : "save", why));
       } catch {
         if (mine !== asked.current) return;
-        setFailed(what);
+        setFailed(what === "save" ? "unsure" : what);
+        setReport(told(what === "save" ? "unsure" : what));
         setSpeed(saved.current);
       }
     },
@@ -119,15 +143,19 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
   const problem =
     bridge === undefined
       ? `This window can't reach this ${WORDS.computer}'s voices.`
-      : failed === "read" || (state !== undefined && state.voice === null)
-        ? `Studio couldn't find an English voice on this ${WORDS.computer}. You can download one in ${WORDS.settingsApp}, under Accessibility, Read & Speak.`
-        : failed === "save"
-          ? "That change wasn't saved. Try again."
-          : failed === "play"
-            ? "The sample didn't play. Try again, or pick another voice."
-            : failed === "more"
-              ? `Studio couldn't open ${WORDS.settingsApp}. Open it yourself, then go to Accessibility, Read & Speak.`
-              : undefined;
+      : failed === "read"
+        ? `Studio couldn't read the list of voices on this ${WORDS.computer}. Open this page again to try once more.`
+        : failed !== "save" && failed !== "unsure" && state !== undefined && state.voice === null
+          ? `Studio couldn't find an English voice on this ${WORDS.computer}. You can download one in ${WORDS.settingsApp}, under Accessibility, Read & Speak.`
+          : failed === "save"
+            ? "That change wasn't saved. Try again."
+            : failed === "unsure"
+              ? "Studio can't tell if that change was saved. Open this page again to see."
+              : failed === "play"
+                ? "The sample didn't play. Try again, or pick another voice."
+                : failed === "more"
+                  ? `Studio couldn't open ${WORDS.settingsApp}. Open it yourself, then go to Accessibility, Read & Speak.`
+                  : undefined;
   const ready = state !== undefined && state.voice !== null;
 
   const moreVoices = (
@@ -153,9 +181,11 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         Press Start talk at the top of any screen, or {showKeys("⌘J")}, and talk. Wright answers aloud in this voice, and in Chat. A change counts from the next answer.
       </p>
       {problem === undefined ? null : (
-        <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>
-          {problem}
-        </p>
+        <FailureLine report={failed === "read" || failed === "save" || failed === "unsure" ? report : undefined}>
+          <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>
+            {problem}
+          </p>
+        </FailureLine>
       )}
       {bridge !== undefined && state === undefined && failed === undefined ? <Skeleton testId={IDS.talkLoading} what={`this ${WORDS.computer}'s voices`} rows={3} /> : null}
       {ready || bridge === undefined || (state === undefined && failed === undefined) ? null : (

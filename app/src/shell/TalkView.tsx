@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import type { StudioBridge } from "../api/contract";
 import type { CommandRegistry } from "../commands/registry";
 import { Button } from "../components/Button/Button";
+import { FailureLine } from "../components/Failure/Failure";
 import { Dialog } from "../components/Dialog/Dialog";
 import { Glyph } from "../components/Glyph";
 import { Loader } from "../components/Loader/Loader";
@@ -184,8 +185,9 @@ export const TALK_LINES: Readonly<Record<TalkProblem, Line>> = {
   longest: { title: "The talk ended", text: "It reached the longest time a talk may last. You can change that in Settings, under Talk.", offers: [] },
   held: { title: "The talk ended", text: "It was on hold for too long. You can change that in Settings, under Talk.", offers: [] },
   killed: { title: "The talk ended", text: "The kill switch is on, so Wright can't work. Release it, then start again.", offers: [] },
-  unsent: { title: "That didn't reach Wright", text: "Studio tried three times and ended the talk. Your words wait in the message box.", offers: TYPE },
+  unsent: { title: "That didn't reach Wright", text: "Your words wait in the message box.", offers: TYPE },
   waits: { title: "Wright can't talk now", text: "A limit is reached. Your message waits its turn in Chat. Typing works, and it waits too.", offers: TYPE },
+  queued: { title: "Wright can't talk now", text: "Your message waits its turn in Chat. Typing works, and it waits too.", offers: TYPE },
 };
 
 /** Opens Chat with the cursor in Wright's message box. */
@@ -203,6 +205,7 @@ function typeInstead(): void {
 export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
   const talk = talkOf(api);
   const problem = useTalk(talk, (s) => s.problem);
+  const failure = useTalk(talk, (s) => s.failure);
   const [unopened, setUnopened] = useState(false);
   useEffect(() => setUnopened(false), [problem]);
   if (problem === null) return null;
@@ -215,8 +218,10 @@ export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
   return (
     <section className="talk-problem" aria-label="Talk" data-testid="talk-problem" data-problem={problem}>
       <div role="alert">
-        <h2>{title}</h2>
-        <p>{text}</p>
+        <h2>{failure?.report.happened === "unknown" ? "That may not have reached Wright" : title}</h2>
+        <FailureLine report={failure?.report}>
+          <p>{failure === null ? text : `${failure.text} ${text}`}</p>
+        </FailureLine>
         {unopened ? <p>Studio couldn't open {WORDS.settingsApp}. Open it yourself, then go to Privacy & Security, Microphone.</p> : null}
       </div>
       <div className="talk-problem-acts">

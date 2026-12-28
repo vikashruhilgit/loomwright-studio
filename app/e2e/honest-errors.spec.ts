@@ -1,14 +1,16 @@
-// Two failures that used to be silent (D240), in the real window: a kill switch that went on without stopping everything,
-// and an app setting that could not be written to disk. `STUDIO_EVIDENCE=1` also writes the pictures to
+// Failures that used to be silent, or said something untrue (D240), in the real window: a kill switch that went on without
+// stopping everything, an app setting and a voice that could not be written to disk, words Wright's kernel refused in a
+// talk, and a connect whose answer never came. `STUDIO_EVIDENCE=1` also writes the pictures to
 // `docs/evidence/honest-errors/`.
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
+import { chatThreadsFixture } from "./fixtures/chat-threads";
 import { menubarKernel, menubarRoutes } from "./fixtures/menubar";
 import { settingsFixture } from "./fixtures/settings";
 
@@ -91,4 +93,93 @@ test("a theme that can't be written to disk says so under its row, and is saved 
   rmSync(prefsDir);
   await page.getByTestId("settings-theme-dark").click();
   await expect(line).toHaveCount(0);
+});
+
+test("a voice that can't be saved goes back to the one that is kept, and says so", async ({}, testInfo) => {
+  const fx = settingsFixture();
+  kernel = await startFixtureKernel(fx.options);
+  fx.attach(kernel);
+  const prefsDir = join(testInfo.outputDir, "prefs");
+  mkdirSync(prefsDir, { recursive: true });
+  app = await launchApp({ ...kernel.env, STUDIO_APP_PREFS_DIR: prefsDir, STUDIO_APP_FAKE_OS: "1" });
+  const page = await app.firstWindow();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.evaluate(() => void (window.location.hash = "#/settings"));
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Talk" }).click();
+  const picker = page.getByRole("combobox", { name: "Voice" });
+  await expect(picker).toHaveValue("Rishi");
+  // A folder where the file should be: the choice can't be written.
+  mkdirSync(join(prefsDir, "voice.json", "taken"), { recursive: true });
+  await picker.selectOption({ label: "Aman" });
+  const line = page.getByTestId("settings-talk-note");
+  await expect(line).toHaveText("That change wasn't saved. Try again.");
+  await expect(picker).toHaveValue("Rishi");
+  await page.getByRole("button", { name: "Show the actual error" }).click();
+  await expect(page.getByTestId("failure-details")).toContainText("not_saved");
+  await expect(page.getByTestId("failure-details")).not.toContainText(prefsDir);
+  await shots(page, "voice-not-saved", testInfo.outputDir);
+
+  rmSync(join(prefsDir, "voice.json"), { recursive: true });
+  await picker.selectOption({ label: "Aman" });
+  await expect(line).toHaveCount(0);
+  await expect(picker).toHaveValue("Aman (English (India))");
+});
+
+test("words the kernel refuses in a talk are said as refused, once", async ({}, testInfo) => {
+  let asked = 0;
+  const chat = chatThreadsFixture();
+  kernel = await startFixtureKernel({
+    ...chat.options,
+    routes: { ...chat.options.routes, "POST /ask": () => ((asked += 1), { status: 409, body: { error: "settings_invalid" } }) },
+  } as unknown as Parameters<typeof startFixtureKernel>[0]);
+  const prefsDir = join(testInfo.outputDir, "prefs");
+  mkdirSync(prefsDir, { recursive: true });
+  writeFileSync(join(prefsDir, "microphone-fake.json"), JSON.stringify({ status: "granted" }));
+  app = await launchApp({ ...kernel.env, STUDIO_APP_PREFS_DIR: prefsDir, STUDIO_APP_FAKE_OS: "1" });
+  const page = await app.firstWindow();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.getByRole("button", { name: "Start talk", exact: true }).click();
+  await expect(page.getByTestId("talk-strip")).toBeVisible();
+  appendFileSync(join(prefsDir, "talk-fake.jsonl"), [{ t: "ready" }, { t: "turn", text: "What is running?" }].map((l) => `${JSON.stringify(l)}\n`).join(""));
+  const panel = page.getByTestId("talk-problem");
+  await expect(panel).toContainText("The kernel refused, so nothing was sent. Your words wait in the message box.");
+  expect(asked).toBe(1);
+  await panel.getByRole("button", { name: "Show the actual error" }).click();
+  await expect(panel.getByTestId("failure-details")).toContainText("settings_invalid");
+  await shots(page, "talk-refused", testInfo.outputDir);
+});
+
+test("a connect whose answer never comes says the kernel took too long, not that it was out of reach", async ({}, testInfo) => {
+  const fx = settingsFixture();
+  kernel = await startFixtureKernel({
+    ...fx.options,
+    routes: {
+      ...fx.options.routes,
+      "GET /connectors": { status: 200, body: { connectors: [], mcp_connections: [] } },
+      "POST /connectors/mcp/:kind/connect": () => new Promise(() => undefined),
+      "POST /connectors/mcp/:kind/connect/cancel": { status: 200, body: { cancelled: true } },
+      "POST /connectors/github/app/setup": { status: 500, body: { error: "internal" } },
+    },
+  } as unknown as Parameters<typeof startFixtureKernel>[0]);
+  app = await launchApp(kernel.env);
+  const page = await app.firstWindow();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.evaluate(() => void (window.location.hash = "#/integrations"));
+  await page.getByRole("button", { name: "Connect ClickUp" }).click();
+  await page.getByTestId("integrations-mcp-connect").click();
+  const refused = page.getByTestId("integrations-mcp-refused");
+  await expect(refused).toContainText("The kernel took too long to answer, so Studio can't tell if that worked. ClickUp's page never opened, so nothing is connected yet.", { timeout: 20_000 });
+  await refused.getByRole("button", { name: "Show the actual error" }).click();
+  await expect(refused.getByTestId("failure-details")).toContainText("timeout");
+  await shots(page, "connect-no-answer", testInfo.outputDir);
+
+  // GitHub's own setup: the kernel failed before GitHub was asked, so GitHub isn't blamed.
+  await page.reload();
+  await page.getByRole("button", { name: "Connect GitHub" }).click();
+  await page.getByTestId("integrations-connect").click();
+  await page.getByTestId("integrations-choice-app").click();
+  const outcome = page.getByTestId("integrations-app-outcome");
+  await expect(outcome).toContainText("Something failed inside the kernel, so Studio can't tell if that worked. GitHub's page never opened, so nothing was connected.");
+  await expect(outcome).not.toContainText("GitHub didn't finish");
+  await shots(page, "github-setup-not-started", testInfo.outputDir);
 });

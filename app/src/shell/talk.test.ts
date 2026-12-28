@@ -285,6 +285,8 @@ describe("the voice", () => {
 describe("when it doesn't arrive", () => {
   const down: ApiResult<unknown> = { ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } };
 
+  const NOT_RUNNING: ApiResult<unknown> = { ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } };
+
   it("tries again, then goes on", async () => {
     const t = await talking();
     t.refusals.push(down);
@@ -304,6 +306,23 @@ describe("when it doesn't arrive", () => {
     expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "unsent" });
     expect(t.mic.stops).toBe(1);
     expect(t.kept).toEqual(["What is running? And the budget?"]);
+  });
+
+  it("a refusal ends it after one try, and says that the kernel refused", async () => {
+    const t = await talking();
+    t.refusals.push({ ok: false, status: 409, body: { error: "settings_invalid" } });
+    await t.say("What is running?");
+    const { problem, failure } = t.talk.snapshot();
+    expect([problem, failure?.report.happened, failure?.report.code]).toEqual(["unsent", "no", "settings_invalid"]);
+    expect(t.kept).toEqual(["What is running?"]);
+  });
+
+  it("a kernel that took too long may have it, whatever the later tries met", async () => {
+    const t = await talking();
+    t.refusals.push({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }, NOT_RUNNING, NOT_RUNNING);
+    await t.say("What is running?");
+    await t.settle(8_000);
+    expect(t.talk.snapshot().failure?.report).toMatchObject({ happened: "unknown", code: "timeout" });
   });
 
   it("the kill switch ends it at once", async () => {
@@ -329,9 +348,16 @@ describe("when it doesn't arrive", () => {
     await t.reply(1, { status: "failed" });
     expect(t.talk.snapshot()).toMatchObject({ phase: "on", last: { kind: "failed" } });
     await t.say("Two.");
-    await t.reply(2, { status: "parked" });
+    await t.reply(2, { status: "parked", detail: "admission_refused: cap_parked; retry at 2026-12-28T12:00:00.000Z" });
     expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "waits" });
     expect(t.mic.stops).toBe(1);
+  });
+
+  it.each(["admission_refused: settings_invalid; retry time unknown", null])("waiting for another reason (%s) isn't called a limit", async (detail) => {
+    const t = await talking();
+    await t.say("One.");
+    await t.reply(1, { status: "parked", detail });
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "queued" });
   });
 });
 

@@ -42,6 +42,7 @@ import {
   MAX_TIMER_MS,
   closesAtText,
   isInProgress,
+  isSetupRefusal,
   msUntil,
   outcomeOfReply,
   signalOfEvent,
@@ -50,6 +51,10 @@ import {
   setupWindowOf,
 } from "./app-setup";
 import { INTEGRATIONS_TEST_IDS as IDS } from "./model";
+import { replyFailed } from "../schedules/model";
+import { FailureLine, FailureText } from "../../components/Failure/Failure";
+import { failed } from "../../components/Failure/failure-log";
+import type { Failure, Told } from "../../components/Failure/failure-model";
 import { AppsPageLink, ExternalGlyph } from "./parts";
 import "./integrations.css";
 
@@ -88,6 +93,8 @@ function Step({ n, label, dot, badge, tone, testId }: { readonly n: number; read
   );
 }
 
+const SETUP_STEP = { action: "Set up the GitHub App", request: "POST /connectors/github/app/setup" } as const;
+
 export function AppSetupSheet({ api, events, connector, onClose, onSetUpAgain, onPasteToken, onPhaseChange, overToken = false }: AppSetupSheetProps) {
   const ids = useId();
   const titleId = `${ids}-title`;
@@ -100,11 +107,17 @@ export function AppSetupSheet({ api, events, connector, onClose, onSetUpAgain, o
   const [drops, setDrops] = useState<readonly string[]>([]);
   const [slug, setSlug] = useState<string | undefined>(() => slugOf(connector?.app_slug));
   const [expiresAt, setExpiresAt] = useState<string | undefined>(undefined);
-  const [cancelFailed, setCancelFailed] = useState(false);
+  /** Why the setup never got to GitHub: said in place of the words that name GitHub. */
+  const [stopped, setStopped] = useState<Told | undefined>(undefined);
+  const [cancelFailed, setCancelFailed] = useState<Failure | undefined>(undefined);
 
   const mounted = useRef(true);
   const started = useRef(false);
   const setupUrl = useRef<string | undefined>(undefined);
+  const closesAt = useRef<string | undefined>(undefined);
+  const undone = overToken ? "nothing changed" : "nothing was connected";
+  // Without GitHub's page the owner created and installed nothing, whatever became of the call.
+  const setupStep = { ...SETUP_STEP, undone, check: `GitHub's page never opened, so ${undone}.` };
   // The setup call was answered: a window may be open until it is cancelled or closes.
   const windowOpened = useRef(false);
   const cancelSent = useRef(false);
@@ -139,9 +152,20 @@ export function AppSetupSheet({ api, events, connector, onClose, onSetUpAgain, o
     if (cancelSent.current) return;
     cancelSent.current = true;
     const reply = await cancelAppSetup(api);
-    // A kernel that cannot be asked cannot be told to close the window: say so, never claim it closed.
-    if (mounted.current && (reply.kind === "unreachable" || reply.kind === "failed")) setCancelFailed(true);
+    // A window the kernel didn't say it closed may be open: say so, never claim it closed.
+    if (!mounted.current || reply.kind === "ok") return;
+    const at = closesAtText(closesAt.current);
+    const by = `closes by itself${at === undefined ? "" : ` at ${at}`}.`;
+    const failure = replyFailed(reply, { action: "Close the GitHub App setup window", request: "POST /connectors/github/app/setup/cancel", undone: "the setup window is still open", check: `If the setup window is still open, it ${by}` });
+    setCancelFailed(failure.report.happened === "no" ? { ...failure, text: `${failure.text} It ${by}` } : failure);
   }, [api]);
+
+  /** Ends a setup that never got to GitHub. */
+  const stop = (said: Told): void => {
+    setStopped(said);
+    end("failed");
+  };
+  const notOpened = (): Told => ({ text: `Studio couldn't open GitHub in your browser, so ${undone}.` });
 
   const latest = useRef({ onClose, onPhaseChange, sendCancel });
   latest.current = { onClose, onPhaseChange, sendCancel };
@@ -166,22 +190,24 @@ export function AppSetupSheet({ api, events, connector, onClose, onSetUpAgain, o
         }
         if (reply.kind !== "ok") {
           const said = outcomeOfReply(reply);
-          end(said.outcome, said.drops);
+          if (reply.kind === "refused" && isSetupRefusal(reply.error)) end(said.outcome, said.drops);
+          else stop(replyFailed(reply, setupStep));
           return;
         }
         const setup = setupWindowOf(reply.body);
         if (setup === undefined) {
-          end("failed");
+          stop(failed({ ok: true, status: reply.status, body: reply.body }, setupStep));
           void latest.current.sendCancel();
           return;
         }
         setupUrl.current = setup.setupUrl;
+        closesAt.current = setup.expiresAt;
         setExpiresAt(setup.expiresAt);
         move({ kind: "create" });
         const opened = await openExternalUrl(api, setup.setupUrl);
         if (!opened) {
           // The channel refused the address (or could not open it): never a silent no-op, and the window is not left open.
-          end("failed");
+          stop(notOpened());
           void latest.current.sendCancel();
         }
       })();
@@ -266,7 +292,7 @@ export function AppSetupSheet({ api, events, connector, onClose, onSetUpAgain, o
     if (url === undefined || !isInProgress(phaseRef.current)) return;
     const opened = await openExternalUrl(api, url);
     if (!opened && mounted.current) {
-      end("failed");
+      stop(notOpened());
       void latest.current.sendCancel();
     }
   };
@@ -341,14 +367,10 @@ export function AppSetupSheet({ api, events, connector, onClose, onSetUpAgain, o
       <>
         <p id={descId}>
           {overToken
-            ? "Setup cancelled. GitHub is still connected through your token. The setup window is closed. If you had already created the App on GitHub, it stays on your account until you delete it."
-            : "Nothing was connected, and the setup window is closed. If you had already created the App on GitHub, it stays on your account until you delete it."}
+            ? `Setup cancelled. GitHub is still connected through your token.${cancelFailed === undefined ? " The setup window is closed." : ""} If you had already created the App on GitHub, it stays on your account until you delete it.`
+            : `Nothing was connected${cancelFailed === undefined ? ", and the setup window is closed" : ""}. If you had already created the App on GitHub, it stays on your account until you delete it.`}
         </p>
-        {cancelFailed ? (
-          <p className="integrations-cap" role="status">
-            {`Studio couldn't reach the kernel to close the setup window. It closes by itself${closes === undefined ? "" : ` at ${closes}`}.`}
-          </p>
-        ) : null}
+        <FailureText failure={cancelFailed} className="integrations-cap" role="status" />
         {appsLink}
       </>
     );
@@ -367,7 +389,13 @@ export function AppSetupSheet({ api, events, connector, onClose, onSetUpAgain, o
     body = (
       <>
         <div className="integrations-refusal" id={descId} role="alert" data-testid={IDS.appOutcome}>
-          <p>GitHub didn&apos;t finish setting the App up, so nothing changed. GitHub is still connected through your token.</p>
+          {stopped === undefined ? (
+            <p>GitHub didn&apos;t finish setting the App up, so nothing changed. GitHub is still connected through your token.</p>
+          ) : (
+            <FailureLine report={stopped.report}>
+              <p>{`${stopped.text} GitHub is still connected through your token.`}</p>
+            </FailureLine>
+          )}
           {writes ? (
             <>
               <p>GitHub reports that the App you installed can write, so Studio didn&apos;t connect it. Studio takes only read-only access in this phase. On GitHub, open the App&apos;s permissions and change:</p>
@@ -435,7 +463,13 @@ export function AppSetupSheet({ api, events, connector, onClose, onSetUpAgain, o
     body = (
       <>
         <div className="integrations-refusal" id={descId} role="alert" data-testid={IDS.appOutcome}>
-          <p>GitHub didn&apos;t finish setting the App up. Either it did not hand the App&apos;s key to Studio after Create, or the install did not complete or could not be checked. Nothing was connected.</p>
+          {stopped === undefined ? (
+            <p>GitHub didn&apos;t finish setting the App up. Either it did not hand the App&apos;s key to Studio after Create, or the install did not complete or could not be checked. Nothing was connected.</p>
+          ) : (
+            <FailureLine report={stopped.report}>
+              <p>{stopped.text}</p>
+            </FailureLine>
+          )}
         </div>
         <p className="integrations-cap">Try again. If it keeps failing, paste a token instead.</p>
       </>

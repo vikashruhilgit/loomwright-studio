@@ -5382,13 +5382,17 @@ export const VOICE_SPEED = Object.freeze({ min: 150, max: 300, step: 25, normal:
 export const VOICE_SAMPLE = "Lane 34 is waiting on you. Its pull request is ready, and every check has passed. Shall I open the card?";
 
 export interface VoiceSettings {
-  /** Empty when macOS listed none, or couldn't be asked. */
+  /** Empty when macOS listed none, or couldn't be asked (`unread`). */
   readonly voices: readonly VoiceOption[];
   /** The voice Wright uses: the owner's pick, or the default. `null` when there is none at all. */
   readonly voice: string | null;
   readonly wordsPerMinute: number;
   /** The owner's pick when it is no longer on this Mac; `voice` is then the default. */
   readonly gone: string | null;
+  /** The list couldn't be read, so no voice here says nothing about this Mac's: the system's code for why, or `unknown`. */
+  readonly unread?: string;
+  /** Only in `set`'s answer, when the change couldn't be written: the rest is what is still kept. The system's code, or `unknown`. */
+  readonly unsaved?: string;
 }
 
 /** What `voice.set` accepts: a listed voice, a speed on the scale, or both. Anything else changes nothing. */
