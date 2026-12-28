@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# A new push to the same pull request ends the older run.
+concurrency:
+  group: listener-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   listener:
     runs-on: macos-26
