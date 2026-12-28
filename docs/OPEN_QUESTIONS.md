@@ -578,6 +578,18 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] A locked screen, a dark screen and sleep each hold the talk.
 - [ ] After more than 30 minutes of sleep, ⌘J starts a new talk.
 
+### D243: approving a card by voice (NEEDS VERIFICATION on the owner's first try)
+
+Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To check then:
+
+- [ ] The Mac writes the owner's phrase the same way in a talk as in the three tries. If not, picking another phrase helps.
+- [ ] 10 seconds are enough, the tone is heard and understood, and a "no" after it stops the email. The real listening part was tried with computer voices in memory, never with a microphone.
+- [ ] A quiet room isn't refused. If the Mac's echo removal gives exact zeros while nobody speaks, every card ends with "Studio couldn't hear well enough", and the limit in `Watch` has to change.
+- [ ] An address read out sign by sign can be followed.
+- [ ] Studio's own voice is never taken for the owner, on the Mac's speakers.
+- [ ] An email takes the phrase twice, because Gmail asks too. Its real question must be one that can be read out.
+- [ ] macOS may ask once for the Keychain after an update of Studio, as it is not signed by Apple. Without a yes no talk starts while approving by voice is on. Check that the talk says so, and that End talk works while macOS asks.
+
 ### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
 
 - **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.

@@ -191,6 +191,22 @@ For a kernel-applied action, `studio approve <id> once` prints a second line aft
 
 The list shows every control character in an action, agent name, playbook slug or payload escaped as `\xNN` (C0, C1 and DEL; a newline inside a JSON string stays `\n`) and every bidi control as `\uNNNN`, so a stored payload can never move the cursor, recolour the terminal or fake a line of output.
 
+## By voice
+
+The owner can approve four kinds of card by saying a phrase of their own ([D243](../decisions/D243.md)): an email, and a stuck lane's, a stalled run's and a repeating run's card. The kernel's part is `kernel/src/approvals/voice.ts`, with the routes in `kernel/src/console/voice-approval.ts`. It is off until `config/voice-approval.json` says on. The kernel never has the phrase: the app compares it on the computer and reports only whether it matched.
+
+- **The list is code** (`VOICE_CARDS`, one entry for each card kind the gateway knows). A new kind doesn't compile until it is placed.
+- **An email** also needs every address on it to have had an email from this mailbox through Studio, no more than 150 words, and nothing a voice would skip or mangle: no link or address in the text, only letters and signs measured to be spoken, and no formatting beyond plain paragraphs. A card that asks about an email again says why first.
+- **A stuck lane** also needs a reason that undoes no choice of the owner's (`WAKE_REASONS`): a run they stopped, or run by hand, needs a press.
+- **A run's card** needs a press while the owner has stopped one of the run's lanes: read from the card and from the lane holds themselves (D208), at every step.
+- **One pass at a time.** `read` answers the words to say aloud and a pass, `listen` starts the 10 seconds, `heard` takes the app's answer, and `finish` decides the card after the 5 seconds to stop it. Each step checks the switch, the kill switch, the times and the card again, against a fingerprint of the card that was read. Any failure voids the pass, and so does a restart.
+- **Nothing happens by itself.** An app that goes quiet approves nothing.
+- **What became of it:** `GET /voice-approval/:id/result` tells the app how a card approved by voice ended, and the card that carries on from it, which is Gmail's own question.
+- **Wright's part:** while it is on, a spoken message tells Wright to file the card and not to read it out (`spokenLines`). The app's part is in [app.md](app.md#approving-a-card-by-voice).
+- **Sessions get `403 session_refused`** on every route, and the `studio` command `403 app_only`.
+
+The decision is the owner's `once` with `via: "voice"` on `approval_decided`, and `by_voice: true` on the listing. The owner is also notified. A wrong try is an event with the card and the talk, never the words.
+
 ## Delivering the decision
 
 Deciding queues one `message` event with payload `{text, agent, approval_id}`, where `agent` is the requesting session's agent (`null` for a session with none). Its `sourceRef` is `approval:<id>`, so a retried decision can never queue it twice. Routing a message to its agent is [the brain](brain.md)'s (phase 2 item 06, `studio ask`); nothing here keeps a session open or wakes one.
@@ -329,6 +345,8 @@ A match writes one `approval_grant_used` event (`{id, tool}`, linked to the call
 |---|---|---|
 | `approval_requested` | `{id, action, source, agent}`, plus `playbook` and `playbook_version` from a playbook session, and `display` / `subject_version` / `subject` when the pre-hold check gave them | An approval is created (by the rail or the tool). |
 | `approval_decided` | `{id, decision, by, action}`, plus `applied` or `apply_refused` and `apply_detail` when the kernel applied a kernel-applied action (and `owner_grant: {kind, tools}` when the owner's [tracker grant](#the-owners-tracker-grant-on-approve-owner_grant) was applied with it), or, when the kernel withdrew it, `replaced_by` (a newer version replaced it) or `withdrawn_for_discard` (the owner discarded its run's attempt) | The owner decides (`decision` is `once`, `always` or `deny`), or the kernel withdraws a pending approval, either because a newer one with the same subject replaced it or because the owner discarded its run's attempt (`by: "kernel"`, `decision: deny`). |
+| `voice_approval_set` | `{on}` | The owner turns approval by voice on or off. |
+| `voice_approval_wrong` | `{id, talk}` | Words that weren't the phrase, after a card was read aloud. |
 | `approval_used` | `{id, tool}`, or `{id, tool, by: "kernel"}` for the kernel's use | The rail lets a call through on a one-shot grant, or the kernel applies an approved kernel-applied action (on every attempt, applied or refused). |
 | `approval_grant_used` | `{id, tool}` | The rail lets a call through on a standing grant. |
 | `approval_grant_revoked` | `{id, by}` | The owner revokes a standing grant. |

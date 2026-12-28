@@ -39,6 +39,22 @@ export const CHANNELS = Object.freeze({
   talkLimitsSet: "studio:talk:limits:set",
   /** Renderer -> main: a sentence of Wright's answer for the voice, or its end; the main process validates it. */
   talkSpeak: "studio:talk:speak",
+  /** Renderer -> main: read these cards out (`voice-approval.ts`); the main process validates which. */
+  talkCards: "studio:talk:cards",
+  /** Renderer -> main: stop the card that is being read or answered. Carries no argument. */
+  talkStopCard: "studio:talk:stop-card",
+  /** Renderer -> main: whether approving by voice is on, and when its phrase was set. Carries no argument. */
+  approvalGet: "studio:voice-approval:get",
+  /** Renderer -> main: turn it off, or on again. */
+  approvalSet: "studio:voice-approval:set",
+  /** Renderer -> main: whether these words could be a phrase. */
+  phraseWeakness: "studio:voice-approval:weakness",
+  /** Renderer -> main: open the microphone to pick a phrase, or to try one. */
+  phraseListen: "studio:voice-approval:listen",
+  /** Renderer -> main: close it. Carries no argument. */
+  phraseCancel: "studio:voice-approval:cancel",
+  /** Renderer -> main: keep the phrase just tried. Carries no argument. */
+  phraseSave: "studio:voice-approval:save",
   /** Renderer -> main: open the main process's own resolved data dir in Finder. Carries no argument. */
   revealDataDir: "studio:reveal-data-dir",
   /** Renderer -> main: reveal the kernel service's own log in Finder. Carries no argument. */
@@ -53,6 +69,8 @@ export const CHANNELS = Object.freeze({
   navigate: "studio:navigate",
   /** Main -> renderer: one `TalkEvent`: words and states, never sound. */
   talkEvent: "studio:talk:event",
+  /** Main -> renderer: one `PhraseTry`, while a phrase is being picked. */
+  phraseTry: "studio:voice-approval:try",
   /** main -> renderer: macOS's swipe between pages (`back` or `forward`). */
   historySwipe: "studio:history-swipe",
 } as const);
@@ -79,6 +97,14 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.talkHold,
   CHANNELS.talkLimitsGet,
   CHANNELS.talkLimitsSet,
+  CHANNELS.talkCards,
+  CHANNELS.talkStopCard,
+  CHANNELS.approvalGet,
+  CHANNELS.approvalSet,
+  CHANNELS.phraseWeakness,
+  CHANNELS.phraseListen,
+  CHANNELS.phraseCancel,
+  CHANNELS.phraseSave,
   CHANNELS.revealDataDir,
   CHANNELS.revealKernelLog,
   CHANNELS.homeDir,

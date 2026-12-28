@@ -94,6 +94,8 @@ export interface KernelConnection {
   connection(): Promise<KernelConnectionState>;
   /** One call through the contract. Never returns the token. */
   request(req: ApiRequest): Promise<ApiResult<unknown>>;
+  /** One call to `/voice-approval` (D243), which isn't in the contract: the window can't make it, only the main process. */
+  voiceApproval(method: "GET" | "PUT" | "POST", path: string, body?: unknown): Promise<ApiResult<unknown>>;
   /** The feed: `subscribe` from `after`, each server frame and the close passed to `onFrame`. */
   openFeed(after: number, onFrame: (frame: FeedRelayFrame) => void): Promise<{ readonly state: KernelConnectionState; readonly handle?: FeedHandle }>;
 }
@@ -209,6 +211,14 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
       const { error, message } = result.body;
       const answer = { status: result.status, body: { error, ...(typeof message === "string" ? { message } : {}) } };
       return { ...unreachable(result.status === 401 ? "token_rejected" : "answered_error"), answer };
+    },
+
+    async voiceApproval(method, path, body) {
+      const m = /^(\/voice-approval(?:\/[a-z0-9]+)*)(?:\?message=([1-9]\d*))?$/.exec(path);
+      if (m?.[1] === undefined) return { ok: false, status: 400, body: { error: "not_in_contract" } };
+      const where = await locate();
+      if ("state" in where) return { ok: false, status: 0, connection: where };
+      return send(where, method, m[1], m[2] === undefined ? undefined : { message: m[2] }, body);
     },
 
     async request(req) {

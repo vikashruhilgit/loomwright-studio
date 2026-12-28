@@ -144,6 +144,7 @@ function fakeKernel(init: Partial<World> = {}, opts: { obeys?: boolean; override
   };
   const kernel: KernelConnection = {
     connection: async () => ({ state: "connected", port: 1 }),
+    voiceApproval: async () => answer("GET", "/voice-approval"),
     request: async (req) => {
       calls.push(`${req.method} ${req.path}`);
       return answer(req.method, req.path);
@@ -576,6 +577,7 @@ describe("untrusted answers", () => {
   it("a request that rejects is a failed read, never an unhandled rejection", async () => {
     const kernel: KernelConnection = {
       connection: async () => ({ state: "connected", port: 1 }),
+      voiceApproval: () => Promise.reject(new Error("boom")),
       request: async () => {
         throw new Error("boom");
       },
