@@ -33,6 +33,10 @@ const DOWNLOAD_WORD_MS = 250;
 /** How often, and how far apart, the page being left is cut off: at most a second in all. */
 const CUT_TRIES = 50;
 const CUT_WAIT_MS = 20;
+const CLEAR_TRIES = 20;
+/** A new network process answered within 40 ms on a Mac. Five seconds in all, less than a turn at the signed-in store takes. */
+const CONNECTION_TRIES = 50;
+const CONNECTION_WAIT_MS = 100;
 
 export interface StudioBrowser {
   /** Opens an address in the one page, replacing what was there. */
@@ -60,6 +64,8 @@ export interface StudioBrowserOptions {
   readonly lookup?: Lookup;
   readonly testPort?: (host: string) => number | undefined;
   readonly limits?: BrowserLimits;
+  /** Where sites store things. Without `persist:` in front it is in memory only. */
+  readonly partition?: string;
 }
 
 /** The page on its way in: from its main request until Chromium says that it has replaced the one before. */
@@ -114,7 +120,7 @@ function shortAddress(address: string): string | undefined {
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 const withoutFragment = (address: string): string => address.split("#", 1)[0] ?? "";
 
-export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS }: StudioBrowserOptions): StudioBrowser {
+export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS, partition = PARTITION }: StudioBrowserOptions): StudioBrowser {
   const vet: Vet = createVet(lookup, testPort);
   const listeners = new Set<(event: BrowserEvent) => void>();
   let page: Page | undefined;
@@ -214,7 +220,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
   /** The profile's locks. Set once; they read `page`, so with no page open everything is refused. */
   function lockProfile(): Session {
     // No disk cache: what the profile keeps is what sites store on purpose, not the pages that were read.
-    const ses = session.fromPartition(PARTITION, { cache: false });
+    const ses = session.fromPartition(partition, { cache: false });
     ses.setPermissionRequestHandler((_contents, permission, decide) => {
       refused(permission === "openExternal" ? "outside-app" : "permission");
       decide(false);
@@ -621,8 +627,15 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     async clearProfile() {
       end("stopped");
       profile ??= lockProfile();
+      await closeConnections(profile);
       await profile.clearData();
       await profile.clearAuthCache();
+      // A cookie from an answer that was already in can still be written after the clearing.
+      for (let tries = 0; (await profile.cookies.get({})).length > 0; tries += 1) {
+        if (tries === CLEAR_TRIES) throw new Error("not cleared");
+        await new Promise((done) => setTimeout(done, CUT_WAIT_MS));
+        await profile.clearData();
+      }
     },
     onEvent(listener) {
       listeners.add(listener);
@@ -630,6 +643,28 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     },
     state: () => ({ open: page !== undefined, shown: page?.shownIn !== undefined }),
   };
+}
+
+/**
+ * Right after Chromium's network process has ended, a call can still go to the one that is gone, and is then never answered.
+ * So it is asked again until one is: the new process is there within a moment.
+ */
+async function closeConnections(profile: Session): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((done, failed) => {
+      let tries = 0;
+      const ask = (): void => {
+        if (tries === CONNECTION_TRIES) return failed(new Error("no answer"));
+        tries += 1;
+        timer = setTimeout(ask, CONNECTION_WAIT_MS);
+        profile.closeAllConnections().then(done, failed);
+      };
+      ask();
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** A header's values, whichever way the site spelled its name. */

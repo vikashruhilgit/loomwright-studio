@@ -1,5 +1,5 @@
-// The packaged app takes no start options (D244). `main.ts` imports this file first, so it runs before anything else of
-// Studio's and before Chromium acts on an option: a refused start ends with nothing loaded and no port open.
+// The packaged app takes no start options (D244). `main.ts` imports only `closed-output.ts` before this file, so it runs before
+// anything else of Studio's and before Chromium acts on an option: a refused start ends with nothing else loaded and no port open.
 //
 // - Every option is refused, not a list of the bad ones: Chromium knows hundreds and gets new ones with each Electron.
 //   Only the few that the system itself adds pass. A link arrives another way.
