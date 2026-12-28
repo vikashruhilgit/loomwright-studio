@@ -133,6 +133,8 @@ export function readScopeVerdict(scope: ReadScope, tool: string, input: unknown,
   }
   const roots = rootsOf(scope);
   for (const p of named) {
+    // The CLI trims a path and opens `~` as the home folder after this check, so neither is read here.
+    if (p !== p.trim() || p.startsWith("~")) return { ok: false, detail: `read_scope: write ${JSON.stringify(p)} as a plain path from /, with no ~ and no space at either end` };
     const abs = resolvedPath(isAbsolute(p) ? p : resolve(base, p));
     if (isWindowsPath(p) || isOnWindowsDrive(abs) || !roots.some((r) => within(abs, r))) {
       return { ok: false, detail: `read_scope: ${p} is outside what a Manager reads. Read inside: ${scope.roots.join("; ")}` };

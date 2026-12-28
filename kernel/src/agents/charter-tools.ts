@@ -713,7 +713,9 @@ export function mergeUpdate(store: Store, row: AgentRow, file: string, bytes: Bu
     ...(next.limits !== undefined ? { limits: next.limits } : {}),
     workspaces: next.workspaces ?? [],
   };
-  const checked = validateCharter(candidate, { dataDir: store.dataDir });
+  const had = isBodyObject(current.tool_policy) ? current.tool_policy : {};
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((t): t is string => typeof t === "string") : []);
+  const checked = validateCharter(candidate, { dataDir: store.dataDir, before: { allowedTools: strings(had.allowedTools), allowedBashPrefixes: strings(had.allowedBashPrefixes) } });
   if (!checked.ok) return refused("invalid_input", `the result would not be a valid charter: ${checked.message}`);
   const text = `${JSON.stringify(next, null, 2)}\n`;
   if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) return refused("invalid_input", `the settings file would be over ${MAX_SETTINGS_BYTES} bytes`);

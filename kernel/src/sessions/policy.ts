@@ -8,7 +8,7 @@ import { asksLaneAnswer, laneAnswerStdinCall, pipelineStages, readOnlyPipeline }
 import type { ConfinedShape } from "./run-confinement.js";
 import { parseBashCommand, scanShellWords } from "./shell-words.js";
 import type { HeldLoomwrightStep, ToolPolicy } from "./types.js";
-import { asSlashPath, isOnWindowsDrive, isPowerShellTool, isWindowsPath, isWindowsProgram, prefixStartsWindowsShell, programName, startsWindowsShell } from "./windows-names.js";
+import { asSlashPath, couldBeProgram, fromProgram, isOnWindowsDrive, isPowerShellTool, isWindowsPath, isWindowsProgram, prefixStartsWindowsShell, programForms, programName, startsWindowsShell, textWords, withoutProcRoot } from "./windows-names.js";
 
 export type ToolDecisionReason =
   | "tool_allowed"
@@ -244,10 +244,13 @@ function windowsRefusal(policy: ToolPolicy, toolName: string, toolInput: unknown
   const runPolicy = (policy.loomwrightScripts ?? []).length > 0;
   const command = shellCommandOf(toolName, toolInput);
   if (command !== undefined) {
+    // The rail's own bound, before any word is read.
+    if (command.length > MAX_RAIL_COMMAND_LENGTH) return { decision: "deny", reason: "bash_command_too_large" };
     for (const stage of pipelineStages(command) ?? [command]) {
       const words = shellWords(stage).flatMap(braceExpand).filter((w) => w !== "");
       if (startsWindowsShell(words, wordCouldBe)) return { decision: "deny", reason: "windows_shell_blocked" };
-      if (runPolicy && words[0] !== undefined && isWindowsProgram(words[0])) return { decision: "deny", reason: "checkout_confinement" };
+      const program = fromProgram(words)[0];
+      if (runPolicy && program !== undefined && isWindowsProgram(program)) return { decision: "deny", reason: "checkout_confinement" };
     }
     return undefined;
   }
@@ -356,7 +359,7 @@ export function writeToolPath(toolName: string, toolInput: unknown): string | un
  */
 function writesGitDir(toolName: string, toolInput: unknown): boolean {
   const raw = writeToolPath(toolName, toolInput);
-  return raw !== undefined && resolve("/", raw.toLowerCase()).split("/").includes(".git");
+  return raw !== undefined && resolve("/", foldName(raw)).split("/").includes(".git");
 }
 
 /**
@@ -467,7 +470,7 @@ function writesLoomwrightRunState(toolName: string, toolInput: unknown): boolean
   if (field === undefined || typeof toolInput !== "object" || toolInput === null) return false;
   const raw = (toolInput as Record<string, unknown>)[field];
   if (typeof raw !== "string" || raw === "") return false;
-  const segs = resolve("/", raw.toLowerCase()).split("/").filter((s) => s !== "");
+  const segs = resolve("/", foldName(raw)).split("/").filter((s) => s !== "");
   const n = segs.length;
   return n >= 3 && segs[n - 3] === RUN_STATE_DIR[0] && segs[n - 2] === RUN_STATE_DIR[1] && isLoomwrightRunStateName(segs[n - 1] as string);
 }
@@ -687,7 +690,7 @@ function bashTouchesLoomwrightRunState(all: readonly string[]): boolean {
   // Loomwright's drains run `git checkout "$HEAD_REF"`, which the gate checks (`checkoutTargets`). Review iteration 4.
   if (name === "gh" && words[1] === "pr" && words.slice(2).some((w) => w === "checkout" || w === "co")) return true;
   return words.slice(1).some((word) => {
-    const w = word.toLowerCase();
+    const w = foldName(word);
     if (name === "git" && (/[*?[]/.test(w) || w.startsWith(":"))) return true;
     if (!w.includes("supervisor")) return false;
     if (w.includes("automate") || /[*?[\]{}]/.test(w)) return true;
@@ -1320,15 +1323,15 @@ function stricter(a: ToolCallClass, b: ToolCallClass): ToolCallClass {
 /** The programs the rail knows by name (`commandForms`, `decidesApproval` and the other `studio` checks). */
 const RAILED_PROGRAMS: readonly string[] = ["gh", "git", "studio"];
 
-/** Every railed program `word` could be with a Windows name or a glob (`gh.exe`, `C:\\gh.cmd`, `g?.exe`), but not as `classifyAsWritten` already reads it. */
-function windowsProgramReadings(word: string): string[] {
-  const name = programName(word);
-  const readings = RAILED_PROGRAMS.filter((p) => name === p || (GLOB_CHARS.test(name) && [p, `${p}.exe`, `${p}.cmd`, `${p}.bat`, `${p}.com`, `${p}.ps1`].some((n) => wordCouldBe(name, n))));
-  return name.startsWith("git-") ? [...readings, name] : readings;
+/** Every railed program `word` could be, with a Windows name or a glob (`gh.exe`, `C:\\gh.cmd`, `g?.exe`). */
+function railedPrograms(word: string): string[] {
+  const forms = programForms(word);
+  const readings = RAILED_PROGRAMS.filter((p) => forms.some((form) => couldBeProgram(form, p, wordCouldBe)));
+  return [...readings, ...forms.filter((form) => form.startsWith("git-"))];
 }
 
 /**
- * The rail's second reading (D238), for the names only Windows uses. It answers `ordinary` unless one is there, and
+ * The rail's second reading (D238), for the names only Windows uses, and for a program after a variable (`CI=1 gh …`).
  * `classifyToolCall` keeps the stricter answer, so it can only refuse or hold:
  * - a file tool's path, or a Bash word, on a Windows drive (`/mnt/<letter>`) or written with a drive is
  *   `windows_path_blocked`; so is a file tool's path with `\`, which can't be read for certain here;
@@ -1354,18 +1357,21 @@ function classifyWindowsNames(toolName: string, toolInput: unknown, ctx: RailCon
     }
     if (cwd !== undefined && onDrive(cwd)) return blocked;
     const words = shellWords(command);
-    if (words.some((w, i) => i > 0 && namesWindowsDrive(w, cwd, programName(words[0] as string)))) return blocked;
-    const slashed = words.slice(1).filter((w) => w.includes("\\")).map(asSlashPath);
     const homeDir = resolve(ctx.homeDir);
+    const text = textWords(words);
+    const program0 = programName(fromProgram(words)[0] ?? "");
+    const budget = { left: MAX_RAIL_PATH_TEXT };
+    if (words.some((w, i) => !text.has(i) && namesWindowsDrive(w, cwd, homeDir, program0, budget))) return blocked;
+    const slashed = words.filter((w, i) => i > 0 && !text.has(i) && w.includes("\\")).map(asSlashPath);
     const targets = railTargets(resolve(ctx.dataDir), homeDir);
     const read = bashPathPatterns(slashed, cwd, homeDir);
     if (read === undefined) return { kind: "deny", reason: "bash_command_too_large" };
     if (namesAny(read, targets.protectedPaths, cwd === undefined || changesDirectory(words) ? targets.protectedRelAny : targets.protectedRelReachable)) {
       return { kind: "deny", reason: "protected_kernel_path" };
     }
-    const [program, ...rest] = words.flatMap(braceExpand).filter((w) => w !== "");
+    const [program, ...rest] = fromProgram(words.flatMap(braceExpand).filter((w) => w !== ""));
     const forms: string[] = [];
-    for (const reading of program === undefined ? [] : windowsProgramReadings(program)) {
+    for (const reading of program === undefined ? [] : railedPrograms(program)) {
       const as = [reading, ...rest];
       const own = commandForms(as);
       if (own[0] === "merge") return { kind: "deny", reason: "merge_blocked" };
@@ -1380,12 +1386,38 @@ function classifyWindowsNames(toolName: string, toolInput: unknown, ctx: RailCon
   }
   const input = (typeof toolInput === "object" && toolInput !== null ? toolInput : {}) as Record<string, unknown>;
   const written = writeToolPath(toolName, toolInput);
-  const reads = toolName === "Read" ? [input.file_path] : toolName === "Grep" ? [input.path] : toolName === "Glob" ? [input.path, input.pattern] : [];
-  for (const path of [written, ...reads]) if (typeof path === "string" && (path.startsWith("/") || cwd !== undefined) && onDrive(path.startsWith("/") ? path : `${cwd}/${path}`)) return blocked;
+  const homeDir = resolve(ctx.homeDir);
+  const at = (path: string, base: string | undefined): string | undefined => {
+    const p = path.trim();
+    if (p === "~" || p.startsWith("~/")) return `${homeDir}/${p.slice(1)}`;
+    return p.startsWith("/") ? p : base === undefined ? undefined : `${base}/${p}`;
+  };
+  const named = [written, toolName === "Read" ? input.file_path : undefined].map((p) => (typeof p === "string" ? at(p, cwd) : undefined));
+  if (named.some((p) => p !== undefined && onDrive(p))) return blocked;
+  if (toolName === "Glob" || toolName === "Grep") {
+    // A search reads everything below its folder, so `/mnt` itself counts; a Glob's pattern starts in that folder.
+    const folder = typeof input.path === "string" && input.path.trim() !== "" ? at(input.path, cwd) : cwd;
+    if (folder !== undefined && (onDrive(folder) || withoutProcRoot(normalisePath(folder, false)).toLowerCase() === "/mnt")) return blocked;
+    const pattern = toolName === "Glob" && typeof input.pattern === "string" ? input.pattern : "";
+    if (pattern.length > MAX_RAIL_COMMAND_LENGTH) return blocked;
+    if (pattern !== "" && braceExpand(pattern).some((p) => patternOnDrive(at(p, folder)))) return blocked;
+  }
   if (written === undefined) return { kind: "ordinary" };
-  if (isWindowsPath(written)) return blocked;
-  const slashed = asSlashPath(written);
+  if (isWindowsPath(written.trim())) return blocked;
+  const slashed = asSlashPath(written.trim());
   return slashed === written ? { kind: "ordinary" } : classifyRespelt(toolName, toolInput, slashed, ctx);
+}
+
+/** Whether an absolute path pattern could name a Windows drive or something on one: `/mnt/c`, `/m?t/c`, `/mnt/*`. */
+function patternOnDrive(pattern: string | undefined): boolean {
+  if (pattern === undefined) return false;
+  const path = patternOf(withoutProcRoot(normalisePath(pattern, true)), true);
+  const [first, letter] = path;
+  // `~user` and a leading `**` read as "any folder", which says nothing about a drive.
+  if (first === undefined || first === GLOBSTAR || letter === undefined) return false;
+  // A digit or a sign is no drive letter.
+  if (letter !== GLOBSTAR && letter.length === 1 && letter[0] !== ANY && letter[0] !== STAR && !/[a-z]/.test(letter[0] as string)) return false;
+  return couldMatch(path, [lit("mnt"), [ANY], GLOBSTAR]);
 }
 
 /** A file tool's call as `classifyAsWritten` reads it with its path as `path`; a hold still names the call as it was made. */
@@ -1394,29 +1426,31 @@ function classifyRespelt(toolName: string, toolInput: unknown, path: string, ctx
   return cls.kind === "outward" ? { ...cls, payload: { ...cls.payload, input: toolInput } } : cls;
 }
 
-/** Programs whose own language writes a letter, `:` and `/` for something else (`s:/a:/b:`). */
+/** Programs whose own language writes a letter, `:` and `\` for something else (`s:\.:x:`). */
 const EDIT_PROGRAMS: readonly string[] = ["sed", "gsed", "perl", "awk", "gawk"];
 
 /**
- * Whether a Bash word names a Windows drive as a path: the word itself, or its text after a short option, `=`, `@`, `:`
- * or `,`. `/mnt/c`, a glob of it (`/m?t/c`), a relative path that climbs to it, or `C:\`, `C:/`. The middle of a
- * sentence or of a longer path (`tests/mnt/c`) is not one.
+ * Whether a Bash word names a Windows drive as a path: the word itself, or its text after `=`, `@`, `,` or `file:`, or
+ * from the first `/` of a short option (`-cf/mnt/c/a.tar`). `/mnt/c`, a glob of it (`/m?t/c`), a path that climbs to it,
+ * or `C:\`. The middle of a sentence or of a longer path (`tests/mnt/c`), and another computer's path (`nas:/mnt/d`),
+ * are not one. `budget` bounds the text read; past it the answer is yes (refused).
  */
-function namesWindowsDrive(word: string, cwd: string | undefined, program: string): boolean {
-  const drive = [lit("mnt"), [ANY], GLOBSTAR];
+function namesWindowsDrive(word: string, cwd: string | undefined, homeDir: string, program: string, budget: { left: number }): boolean {
+  if (/^https?:\/\//i.test(word)) return false;
   return braceExpand(word).some((expanded) =>
     [...new Set([expanded, percentDecoded(expanded)])].some((text) => {
-      const starts = [0, ...(/^-[^-]./.test(text) ? [2] : [])];
-      for (let i = 0; i < text.length - 1; i++) if ("=@:,".includes(text[i] as string)) starts.push(i + 1);
+      const starts = [0];
+      if (/^-[^-]/.test(text)) starts.push(2, ...(text.includes("/") ? [text.indexOf("/")] : []));
+      for (let i = 0; i < text.length - 1; i++) if ("=@,".includes(text[i] as string)) starts.push(i + 1);
+      if (/^file:/i.test(text)) starts.push(5);
       return starts.some((at) => {
         const value = text.slice(at);
-        if (/^[A-Za-z]:[\\/]/.test(value) && !EDIT_PROGRAMS.includes(program)) return true;
-        if (!value.startsWith("/") && (cwd === undefined || !value.includes(".."))) return false;
-        const path = patternOf(normalisePath(value.startsWith("/") ? value : `${cwd}/${value}`, true), true);
-        const letter = path[1];
-        // A digit or a sign is no drive letter.
-        if (letter !== undefined && letter !== GLOBSTAR && letter.length === 1 && letter[0] !== ANY && letter[0] !== STAR && !/[a-z]/.test(letter[0] as string)) return false;
-        return path[0] !== GLOBSTAR && couldMatch(path, drive);
+        budget.left -= value.length;
+        if (budget.left < 0) return true;
+        if (/^[A-Za-z]:\\/.test(value) && !EDIT_PROGRAMS.includes(program)) return true;
+        const p = shellPath(value, homeDir);
+        if ("abs" in p) return patternOnDrive(p.abs);
+        return cwd !== undefined && patternOnDrive(`${cwd}/${p.rel}`);
       });
     }),
   );
@@ -1593,21 +1627,49 @@ type Seg = readonly string[] | typeof GLOBSTAR;
 /** More brace-expansion results than this read as "anything" (fail closed). */
 export const MAX_BRACE_EXPANSIONS = 64;
 
-/** `segment` as glob tokens (`*` `?` `[…]` when `glob`), case-folded; a `[…]` class reads as any one character. */
+/** `segment` as glob tokens (`*` `?` `[…]` when `glob`), folded (`foldName`); a `[…]` class reads as any one character. */
 function segment(part: string, glob: boolean): readonly string[] {
   const toks: string[] = [];
-  const lower = part.toLowerCase();
+  const lower = foldName(part);
   for (let i = 0; i < lower.length; i++) {
     const c = lower[i] as string;
+    const close = glob && c === "[" ? classEnd(lower, i) : -1;
     if (glob && c === "*") {
       if (toks[toks.length - 1] !== STAR) toks.push(STAR);
     } else if (glob && c === "?") toks.push(ANY);
-    else if (glob && c === "[" && lower.indexOf("]", i + 2) !== -1) {
-      toks.push(ANY);
-      i = lower.indexOf("]", i + 2);
+    else if (close !== -1) {
+      // Another `]` with no `[` before it may be the class's real end (its backslash is gone by now): read as any text.
+      const next = lower.indexOf("]", close + 1);
+      const open = lower.indexOf("[", close + 1);
+      const unsure = next !== -1 && (open === -1 || next < open);
+      toks.push(unsure ? STAR : ANY);
+      i = unsure ? next : close;
     } else toks.push(c);
   }
   return toks;
+}
+
+/** A name as a disk that ignores case compares it: letters it takes for the same (a ligature, a long s, an accent written two ways) fold to one form. */
+function foldName(name: string): string {
+  return name.normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKC");
+}
+
+/** Where the glob class opened by the `[` at `from` ends, as the shell reads it: a first `]` is a member, and so is a named class (`[:alpha:]`). -1: no class. */
+function classEnd(text: string, from: number): number {
+  const first = text.indexOf("]", from + 2);
+  if (first === -1) return -1;
+  let i = from + 1;
+  if (text[i] === "!" || text[i] === "^") i++;
+  if (text[i] === "]") i++;
+  for (; i < text.length; i++) {
+    if (text[i] === "]") return i;
+    if (text[i] === "[" && ":.=".includes(text[i + 1] ?? " ")) {
+      const end = text.indexOf(`${text[i + 1] as string}]`, i + 2);
+      if (end !== -1) i = end + 1;
+    }
+  }
+  // Unclosed read that way: the first `]` after it, as before.
+  return first;
 }
 
 /**
@@ -1917,10 +1979,10 @@ export function programCouldBe(command: string, name: string): boolean {
   // Expand word by word and stop at the first non-empty result: later words are never brace-expanded.
   let program: string | undefined;
   for (const word of shellWords(command)) {
-    program = braceExpand(word).find((w) => w !== "");
+    program = fromProgram(braceExpand(word).filter((w) => w !== ""))[0];
     if (program !== undefined) break;
   }
-  return program !== undefined && (wordCouldBe(basename(program), name) || windowsProgramReadings(program).includes(name));
+  return program !== undefined && (wordCouldBe(basename(program), name) || programForms(program).some((form) => couldBeProgram(form, name, wordCouldBe)));
 }
 
 /**

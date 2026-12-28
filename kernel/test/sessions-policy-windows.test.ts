@@ -66,13 +66,15 @@ describe("PowerShell and every other Windows shell are refused, whatever a chart
     "cmd.exe /c dir", "cmd /c dir", "powershell -Command ls", "PowerShell.exe ls", "pwsh -c ls", "wsl ls", "wsl.exe -e ls", "start x", "wscript a.js", "cscript a.js", "mshta x", "rundll32 x",
     "/mnt/c/Windows/System32/cmd.exe /c dir", "bash.exe -c ls",
     "env powershell ls", "env A=1 cmd /c dir", "timeout 5 powershell.exe ls", "nohup pwsh ls", "xargs -n 1 powershell", "bash -c 'cd x && powershell ls'", "find . -exec powershell.exe {} +",
+    "CI=1 pwsh -c ls", "! pwsh -c ls", "env -Spwsh", "env a-b=1 pwsh", "timeout .5 pwsh", "bash --norc -c 'if true; then pwsh; fi'", "tcsh -c pwsh", "eval pwsh", "xargs grep powershell",
+    "/usr/bin/pws[:h] x", "/usr/bin/pws[[:alpha:]] x", "powershel? x",
   ])("%s", (command) => {
     expect(run(command)).toBe("deny windows_shell_blocked");
     const watch = decideToolUse({ allowedTools: TOOLS, allowedBashPrefixes: [command.split(" ")[0] as string] }, "Monitor", { command });
     expect(watch).toEqual({ decision: "deny", reason: "windows_shell_blocked" });
   });
 
-  it.each(["npm start", "npm run start", "env PORT=1 npm start", "env -i npm start", "grep -rn powershell docs", "xargs grep powershell", "echo cmd.exe", "command -v node", "wt list", "bash scripts/start.sh", "bash scripts/run.sh -c powershell", "git commit -m 'drop powershell'"])(
+  it.each(["npm start", "npm run start", "env PORT=1 npm start", "env -i npm start", "grep -rn powershell docs", "echo cmd.exe", "command -v pwsh", "bin/start", "./start --x", "node_modules/.bin/start", "env A=1 git commit -m 'drop powershell'", "bash -c 'echo a; start b'", "xargs ls *.ts", "find . -name powershell -exec cat {} +", "wt list", "bash scripts/start.sh", "bash scripts/run.sh -c powershell", "git commit -m 'drop powershell'"])(
     "%s still runs",
     (command) => expect(run(command)).toBe("runs"),
   );
@@ -115,7 +117,10 @@ describe("a path only Windows writes is refused, or read as the file it names th
     ["cat /mnt/c/a.txt", "deny windows_path_blocked"],
     ["cat /m?t/c/a.txt", "deny windows_path_blocked"],
     ["cat 'C:\\a.txt'", "deny windows_path_blocked"],
-    ["cat --file=C:/a.txt", "deny windows_path_blocked"],
+    ["cat --file=C:\\\\a.txt", "deny windows_path_blocked"],
+    ["/mnt/c/tools/x.exe", "deny windows_path_blocked"],
+    ["cat ~/../../mnt/c/a.txt", "deny windows_path_blocked"],
+    ["tar -cf/mnt/c/a.tar x", "deny windows_path_blocked"],
     ["cat ../../../../mnt/c/a.txt", "deny windows_path_blocked"],
     ["cat x | grep y /mnt/c/a.txt", "deny bash_shell_metacharacter"],
     ["cp x '.git\\hooks\\pre-commit'", "hold Bash naming a hooks file"],
@@ -127,7 +132,23 @@ describe("a path only Windows writes is refused, or read as the file it names th
     ["sed 's:/a:/b:' a.txt", "runs"],
     ["cat Application\\ Support/a.txt", "runs"],
     ["echo 'the drive is /mnt/c there'", "runs"],
+    ["grep -rn /mnt/c docs", "runs"],
+    ["grep -rnE 'hooks\\.json|d:\\d+' docs", "runs"],
+    ["grep -e x /mnt/c/a.txt", "deny windows_path_blocked"],
+    ["git commit -m 'C:\\ is refused'", "runs"],
+    ["git grep 'C:\\\\'", "runs"],
+    ["scp nas:/mnt/d/a.txt .", "runs"],
+    ["ssh nas ls /mnt/d", "runs"],
+    ["docker run -v data:/mnt/d img", "runs"],
+    ["rsync -a h:/srv/x ./x", "runs"],
   ])("%s: %s", (command, answer) => expect(run(command)).toBe(answer));
+
+  it.each([
+    ["Glob", { path: "/mnt", pattern: "c/**" }], ["Glob", { pattern: "/m?t/c/**" }], ["Glob", { pattern: "/{mnt,x}/c/**" }], ["Grep", { pattern: "x", path: "/mnt" }], ["Read", { file_path: "~/../../mnt/c/a" }],
+  ])("%s %j is refused", (tool, input) => expect(file(tool, input)).toBe("deny windows_path_blocked"));
+  it.each([["Glob", { pattern: "**/*.ts" }], ["Glob", { pattern: "src/{a,b}/*.ts" }], ["Grep", { pattern: "/mnt/c", path: "docs" }], ["Read", { file_path: "a.ts" }]])("%s %j runs", (tool, input) =>
+    expect(file(tool, input)).toBe("runs"),
+  );
 
   it("a session already on a Windows drive runs nothing there", () => {
     expect(show(classifyToolCall("Bash", { command: "ls" }, { ...ctx, cwd: "/mnt/c/code" }))).toBe("deny windows_path_blocked");
@@ -165,12 +186,46 @@ describe("a charter can't be saved with a Windows shell", () => {
     expect(save(["Read", "PowerShell"], [])).toMatchObject({ ok: false, field: "tool_policy.allowedTools.1", message: expect.stringContaining("PowerShell is never a crew member's tool") });
     expect(save(["Read"], ["ls", "cmd.exe /c"])).toMatchObject({ ok: false, field: "tool_policy.allowedBashPrefixes.1", message: expect.stringContaining("starts a Windows shell") });
   });
+  it("a member who already has one can still be changed, but not given another", () => {
+    const before = { allowedTools: ["PowerShell"], allowedBashPrefixes: ["cmd"] };
+    const edit = (tools: string[], prefixes: string[]) => validateCharter(charter(tools, prefixes), { dataDir: "/data", homeDir: "/home/sam", before });
+    expect(edit(["PowerShell"], ["cmd"])).toMatchObject({ ok: true });
+    expect(edit([], ["cmd", "pwsh"])).toMatchObject({ ok: false, field: "tool_policy.allowedBashPrefixes.1" });
+  });
   it("one saved before this rule still loads (its calls are refused)", () => expect(save(["PowerShell"], ["cmd"], true)).toMatchObject({ ok: true }));
 });
 
+describe("a name is read as the shell and the disk read it", () => {
+  it.each([
+    ["gh pr merg[[:alpha:]] 1", "deny merge_blocked"],
+    ["gh pr merg[!]a] 1", "deny merge_blocked"],
+    ["cat /home/sam/.studio/api.jso[[:alpha:]]", "deny protected_kernel_path"],
+    ["cat /home/sam/.ſtudio/api.json", "deny protected_kernel_path"],
+    ["CI=1 gh pr merge 1", "deny merge_blocked"],
+    ["! git push", "hold git push"],
+    ["grep '[a-z][0-9]' a.txt", "runs"],
+    ["grep '[[:alpha:]]x' a.txt", "runs"],
+  ])("%s: %s", (command, answer) => expect(run(command)).toBe(answer));
+  it("a file tool's path too", () => expect(file("Write", { file_path: "/home/sam/.studio/conﬁg/x.json" })).toBe("deny protected_kernel_path"));
+  it.each(["~/x", "~", " /etc", "/srv/app/a "])("a Manager's search in %j is refused: it must be a plain path", (path) =>
+    expect(readScopeVerdict({ roots: ["/srv/app"], repos: [] }, "Grep", { pattern: "x", path }, "/srv/app").ok).toBe(false),
+  );
+});
+
+it("reads the longest command it takes in a moment", () => {
+  const fill = (head: string, part: string): string => head + part.repeat(Math.floor((8192 - head.length) / part.length));
+  const commands = [fill("env -a ".repeat(8), "{,}{,}{,}{,}{,}{-a,b} "), fill("env -a ".repeat(8), "-a z* "), `${"echo "}${",..".repeat(2600)}{a,b}{a,b}{a,b}`, fill("cat ", "[x"), fill("cat ", "=.."), fill("bash -c '", "a[b]* ") ];
+  for (const command of commands) {
+    const from = performance.now();
+    run(command);
+    expect(performance.now() - from, command.slice(0, 40)).toBeLessThan(1500);
+  }
+  expect(run(`env ${"-a b ".repeat(20000)}`)).toBe("deny bash_command_too_large");
+});
+
 describe("a session's folders are plain paths", () => {
-  it.each(["C:\\code", "C:/code", "code", "/code\\app", "/mnt/c", "/mnt/c/code", "//mnt/./c/code"])("%s is refused", (folder) => expect(unreadableFolder(folder)).toBeTypeOf("string"));
-  it.each(["/home/sam/code", "/Users/sam/My Code", "/mnt/cdrom", "/mnt"])("%s is fine", (folder) => expect(unreadableFolder(folder)).toBeUndefined());
+  it.each(["C:\\code", "C:/code", "code", "/code\\app", "/mnt", "/mnt/c", "/mnt/c/code", "//mnt/./c/code"])("%s is refused", (folder) => expect(unreadableFolder(folder)).toBeTypeOf("string"));
+  it.each(["/home/sam/code", "/Users/sam/My Code", "/mnt/cdrom"])("%s is fine", (folder) => expect(unreadableFolder(folder)).toBeUndefined());
 });
 
 describe("nothing the gate refused or held before is let through now", () => {

@@ -172,6 +172,8 @@ export interface ValidateCharterOptions {
   readonly homeDir?: string;
   /** The charter is one already stored: a rule added since it was saved (D238's Windows shells) doesn't stop it loading. */
   readonly stored?: true;
+  /** What the member may already use, for an edit: a Windows shell in it doesn't stop a change to something else (D238). Its calls stay refused. */
+  readonly before?: { readonly allowedTools: readonly string[]; readonly allowedBashPrefixes: readonly string[] };
 }
 
 // C0 and C1 controls and DEL, then the bidi controls and the line and paragraph separators.
@@ -406,9 +408,9 @@ export function validateCharter(input: unknown, options: ValidateCharterOptions)
   }
   // D238: PowerShell and other Windows shells are never a member's. A charter saved before this rule still loads; its calls are refused.
   if (options.stored !== true) {
-    const tool = charter.tool_policy.allowedTools.findIndex(isPowerShellTool);
+    const tool = charter.tool_policy.allowedTools.findIndex((t) => isPowerShellTool(t) && !(options.before?.allowedTools.includes(t) ?? false));
     if (tool >= 0) return invalid(`tool_policy.allowedTools.${tool}`, "PowerShell is never a crew member's tool: Studio can't check its commands. Take it out of the list");
-    const shell = charter.tool_policy.allowedBashPrefixes.findIndex(isWindowsShellPrefix);
+    const shell = charter.tool_policy.allowedBashPrefixes.findIndex((b) => isWindowsShellPrefix(b) && !(options.before?.allowedBashPrefixes.includes(b) ?? false));
     if (shell >= 0) {
       return invalid(`tool_policy.allowedBashPrefixes.${shell}`, `${quotedClip(charter.tool_policy.allowedBashPrefixes[shell])} starts a Windows shell, and Studio can't check what runs inside one. Take it out of the list`);
     }
