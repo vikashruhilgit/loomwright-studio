@@ -225,7 +225,7 @@ Tests: `kernel/test/integrations-mcp-owner-client.test.ts`, over the fake server
 
 ## Several accounts of one service (D226)
 
-Parts 2 and 3 of five: the kernel has room for several, with ticks and email tools for each, and **no shipped service allows a second one yet**. Nothing on screen changed, and no connect route names an account. Part 5 allows the second Gmail.
+Parts 2 to 4 of five: the kernel has room for several, with ticks and email tools for each, the address is shown wherever an email is written, and **no shipped service allows a second one yet**. No connect route names an account. Part 5 allows the second Gmail.
 
 - **A connection is a kind and a slot** (`McpAccount` in `rows.ts`). The slot is empty for the first account, which every connection made before is, and 8 random hex digits for a later one. A kind alone means the first.
 - **The row.** Migration 56 rebuilds `mcp_connections`: ids and values stay, `(kind, slot)` is unique instead of `kind`, and a second index keeps one address from being connected twice.
@@ -258,6 +258,8 @@ Parts 2 and 3 of five: the kernel has room for several, with ticks and email too
 | Change a draft, ask to send it | The one the draft is in (`email_drafts`). Naming another is `email_wrong_mailbox` |
 
 **A card is for one connection.** It keeps `account` (kind and slot) beside `mailbox` (the address), and `emailCardAccount` in `mcp/rows.ts` wants both to match: before the draft is read, and again right before `send_message`, with nothing awaited in between. If they don't, nothing is sent, the card says why, and no other Gmail stands in. Disconnect withdraws only that account's waiting cards. A card from before this names no account: it is the first account's, and works only while no other Gmail is connected and the address is the card's. What the owner sees and approves is unchanged.
+
+**Where the owner sees the address** (part 4): the answer to a saved or changed draft always names the mailbox, and the tool asks Wright to pass it on. The email card starts with "Goes from", and its list row, its title once it ended, and the phone card name it too. That is the card's `mailbox`, the account the kernel sends with; "From" in the email below is what the draft says. "Open the draft" and "Open Sent" add the address to Gmail's page as `authuser` (`gmailPageIn`, `app/src/screens/approvals/EmailCard.tsx`), which Google doesn't document for Gmail. The settled event still holds no address: the app takes it from the card.
 
 **The limit.** Studio can't tell that Wright named the wrong mailbox when it should have asked.
 
@@ -299,7 +301,7 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 
 **One call doesn't use the MCP SDK.** `callMcpToolAsking` (`client.ts`) speaks the stateless protocol `2026-07-28`, because Google sends its question as an unfinished answer, which the SDK's older protocol can't carry. That protocol wants the headers `Mcp-Method` and `Mcp-Name`, equal to the body's: without them Google answers HTTP 400 with `-32020` and runs nothing ([finding 12](../design/evidence/email-connections/README.md#findings-a-builder-needs)).
 
-**Who may answer.** The card is kernel-held, like the other cards in `approvals/store.ts`: `always` is refused, and no session, Manager or standing answer can decide it. `GET /approvals`, `GET /threads/:agent` and `kernel_approval_list` give a session the card without the email (`withoutEmail`). The phone shows To, Cc, Bcc and Subject, with no buttons. Events hold no recipient, subject or text; the card itself keeps the email as the record of what was approved.
+**Who may answer.** The card is kernel-held, like the other cards in `approvals/store.ts`: `always` is refused, and no session, Manager or standing answer can decide it. `GET /approvals`, `GET /threads/:agent` and `kernel_approval_list` give a session the card without the email (`withoutEmail`). The phone shows From, To, Cc, Bcc and Subject, with no buttons. Events hold no recipient, subject or text; the card itself keeps the email as the record of what was approved.
 
 **The app.** `app/src/screens/approvals/EmailCard.tsx`, on Approvals and in the thread ([pictures](../evidence/approvals-email/README.md)). It may open `https://mail.google.com/mail/` pages only.
 

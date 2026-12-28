@@ -9,9 +9,12 @@ import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { ApprovalCard } from "../chat/cards";
 import { ApprovalsScreen } from "./ApprovalsScreen";
-import { GMAIL_SENT_URL, emailApprovalOf, emailReport, emailTitle } from "./EmailCard";
+import { emailApprovalOf, emailReport, emailTitle, gmailPageIn } from "./EmailCard";
 import { EMAIL, QUESTION, decidedEmail, emailApproval } from "./email-fixture";
 import { HELD_ALWAYS_REFUSED } from "./subject";
+
+const IN = "?authuser=owner%40example.test";
+const SENT_URL = `https://mail.google.com/mail/${IN}#sent`;
 
 afterEach(() => {
   cleanup();
@@ -47,20 +50,21 @@ describe("on the Approvals screen", () => {
     const payload = { note: "not_reached", why: "Google hadn't allowed Studio to send from this mailbox yet.", reason: { case: needs, step: "sign_in" } };
     mount(emailApproval(420, {}, { email_needs: needs }));
     expect((await screen.findByTestId("email-band")).textContent).toContain(words);
-    expect(screen.getByTestId("email-card").textContent).not.toContain("If you allow it, Studio sends");
+    expect(screen.getByTestId("email-from").textContent).toBe("Goes from owner@example.test");
     cleanup();
     mount(emailApproval(421, payload));
     const band = (await screen.findByTestId("email-band")).textContent;
     expect(band).toContain("It is allowed now.");
     expect(band).not.toMatch(/Continue to Google|tick Send email|Integrations/);
-    expect(screen.getByTestId("email-card").textContent).toContain("If you allow it, Studio sends exactly this");
   });
 
-  it("shows everyone it goes to and the whole text, says there is no Always, and hides the raw payload under Details", async () => {
+  it("shows the address it goes from first, everyone it goes to and the whole text, offers no Always, and hides the raw payload under Details", async () => {
     const { posts, opened } = mount(emailApproval());
     const card = await screen.findByTestId("email-card");
     expect(screen.getByTestId("approval-action").textContent).toBe("Send this email?");
-    expect(card.textContent).toContain("If you allow it, Studio sends exactly this from your Gmail, once.");
+    expect(card.firstElementChild?.textContent).toBe("Goes from owner@example.test");
+    expect(card.textContent).toContain("Wrong address? Choose “Don't send” and tell Wright which mailbox to use. Only you can answer this.");
+    expect(document.body.textContent).toContain("From owner@example.test · ");
     expect([...card.querySelectorAll("dt")].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`)).toEqual(["From: owner@example.test", "To: maya@example.org", "Cc: accounts@example.org", "Bcc: Nobody", "Subject: Re: Invoice 1182"]);
     expect(screen.getByTestId("email-text").textContent).toBe(EMAIL.body);
     expect((screen.getByTestId("approval-details") as HTMLDetailsElement).open).toBe(false);
@@ -68,15 +72,18 @@ describe("on the Approvals screen", () => {
     fireEvent.keyDown(window, { key: "A", shiftKey: true });
     await waitFor(() => expect(screen.getByTestId("approval-notice").textContent).toBe(HELD_ALWAYS_REFUSED));
     fireEvent.click(screen.getByText("Open the draft in Gmail"));
-    expect(opened).toEqual([EMAIL.url]);
+    expect(opened).toEqual([`https://mail.google.com/mail/${IN}#drafts/r-812`]);
     expect(posts).toEqual([]);
   });
 
   it("Send posts one yes, and the card then says what became of it", async () => {
-    const { posts } = mount(emailApproval(), decidedEmail("sent", "Gmail confirmed it. It is in your Sent folder."));
+    const { posts, opened } = mount(emailApproval(), decidedEmail("sent", "Gmail confirmed it. It is in your Sent folder."));
     fireEvent.click(await screen.findByRole("button", { name: /^Send/ }));
     await waitFor(() => expect(screen.getByTestId("email-band").textContent).toContain("Gmail confirmed it."));
-    expect(screen.getByTestId("approval-action").textContent).toBe("Email sent");
+    expect(screen.getByTestId("email-band").textContent).toContain("It is in the Sent folder of owner@example.test.");
+    expect(screen.getByTestId("approval-action").textContent).toBe("Email sent from owner@example.test");
+    fireEvent.click(screen.getByText("Open Sent in Gmail"));
+    expect(opened).toEqual([SENT_URL]);
     expect(posts).toEqual([["approve", { decision: "once" }]]);
   });
 
@@ -84,7 +91,7 @@ describe("on the Approvals screen", () => {
     const reason = { case: "sign_in", http_status: 403, service_code: 403, fields: ["code", "message"] };
     mount(emailApproval(), decidedEmail("refused", "Nothing was sent: Google refused access. Studio doesn't know why.", { email_send: { outcome: "refused", text: "Nothing was sent: Google refused access. Studio doesn't know why.", at: "2026-12-26T09:14:02.000Z", reason } }));
     fireEvent.click(await screen.findByRole("button", { name: /^Send/ }));
-    await waitFor(() => expect(screen.getByTestId("approval-action").textContent).toBe("Not sent"));
+    await waitFor(() => expect(screen.getByTestId("approval-action").textContent).toBe("Not sent from owner@example.test"));
     expect(screen.getByTestId("email-band").textContent).not.toContain("403");
     fireEvent.click(screen.getByRole("button", { name: "Show the actual error" }));
     const details = screen.getByTestId("failure-details").textContent;
@@ -145,7 +152,7 @@ describe("on the Approvals screen", () => {
     [{ stage: "service", question: QUESTION }, "Gmail asks you too", "wants to send an email to maya@example.org and accounts@example.org.", ["Allow once", "Deny"]],
     [{ stage: "unknown", unknown_why: "dropped" }, "Studio can't tell if this was sent", "The connection dropped while sending.", ["It was sent"]],
     [{ stage: "unknown", unknown_why: "answer" }, "Studio can't tell if this was sent", "Gmail's answer didn't say whether it was sent.", ["It was sent"]],
-    [{ stage: "unknown" }, "Studio can't tell if this was sent", "Studio didn't get a clear answer from Gmail. Look in your Gmail Sent folder. Studio won't send it again unless you say so.", ["It was sent", "It wasn't. Ask me again"]],
+    [{ stage: "unknown" }, "Studio can't tell if this was sent", "Studio didn't get a clear answer from Gmail. Look in the Sent folder of owner@example.test. Studio won't send it again unless you say so.", ["It was sent", "It wasn't. Ask me again"]],
   ])("%j", async (payload, title, words, labels) => {
     const { opened } = mount(emailApproval(1, payload));
     expect((await screen.findByTestId("email-card")).textContent).toContain(words);
@@ -153,7 +160,7 @@ describe("on the Approvals screen", () => {
     for (const label of labels) expect(screen.getByRole("button", { name: new RegExp(`^${label.replace(".", "\\.")}`) })).toBeTruthy();
     if ("stage" in payload && payload.stage === "unknown") {
       fireEvent.click(screen.getByText("Open Sent in Gmail"));
-      expect(opened).toEqual([GMAIL_SENT_URL]);
+      expect(opened).toEqual([SENT_URL]);
     }
   });
 });
@@ -179,7 +186,12 @@ describe("in the thread", () => {
 });
 
 describe("the pages it may open", () => {
-  it.each([EMAIL.url, GMAIL_SENT_URL, "https://mail.google.com/mail/u/0/#sent/FMfcgz", "https://mail.google.com/mail/?tab=rm#drafts?compose=abc"])("allows %s", (url) => {
+  it("names the account in Gmail's own pages, keeps the rest, and leaves what doesn't fit as it came", () => {
+    expect(gmailPageIn("second@example.test", "https://mail.google.com/mail/u/1/?tab=rm&authuser=0#drafts/r-1")).toBe("https://mail.google.com/mail/?tab=rm&authuser=second%40example.test#drafts/r-1");
+    for (const url of ["https://mail.google.com/x", "https://evil.test/mail/#sent"]) expect(gmailPageIn("second@example.test", url)).toBe(url);
+    for (const address of ["", "a b@example.test", "x"]) expect(gmailPageIn(address)).toBe("https://mail.google.com/mail/#sent");
+  });
+  it.each([EMAIL.url, SENT_URL, gmailPageIn("o.w+n_er-1@mail.example.test", "https://mail.google.com/mail/u/1/?tab=rm#drafts?compose=abc"), "https://mail.google.com/mail/u/0/#sent/FMfcgz", "https://mail.google.com/mail/?tab=rm#drafts?compose=abc"])("allows %s", (url) => {
     expect(isAllowedExternal(url, 1)).toBe(true);
   });
   it.each(["https://mail.google.com/", "http://mail.google.com/mail/#sent", "https://mail.google.com.evil.test/mail/#sent", "https://a@mail.google.com/mail/#sent", "https://mail.google.com/mail/../x#sent", "https://evil.test/#https://mail.google.com/mail/#sent", "https://mail.google.com/mail/#sent\nx"])("refuses %s", (url) => {
