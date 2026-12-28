@@ -66,7 +66,7 @@ describe("PowerShell and every other Windows shell are refused, whatever a chart
     "cmd.exe /c dir", "cmd /c dir", "powershell -Command ls", "PowerShell.exe ls", "pwsh -c ls", "wsl ls", "wsl.exe -e ls", "start x", "wscript a.js", "cscript a.js", "mshta x", "rundll32 x",
     "/mnt/c/Windows/System32/cmd.exe /c dir", "bash.exe -c ls",
     "env powershell ls", "env A=1 cmd /c dir", "timeout 5 powershell.exe ls", "nohup pwsh ls", "xargs -n 1 powershell", "bash -c 'cd x && powershell ls'", "find . -exec powershell.exe {} +",
-    "CI=1 pwsh -c ls", "! pwsh -c ls", "env -Spwsh", "env a-b=1 pwsh", "timeout .5 pwsh", "bash --norc -c 'if true; then pwsh; fi'", "tcsh -c pwsh", "eval pwsh", "xargs grep powershell",
+    "CI=1 pwsh -c ls", "pwſh -c ls", "P=pwsh bash -c '$P x'", "timeout 5 '/opt/PowerShell 7/pwsh' a.ps1", "fish --command 'pwsh x'", "/usr/bin/e[n]v pwsh", "! pwsh -c ls", "env -Spwsh", "env a-b=1 pwsh", "timeout .5 pwsh", "bash --norc -c 'if true; then pwsh; fi'", "tcsh -c pwsh", "eval pwsh", "xargs grep powershell",
     "/usr/bin/pws[:h] x", "/usr/bin/pws[[:alpha:]] x", "powershel? x",
   ])("%s", (command) => {
     expect(run(command)).toBe("deny windows_shell_blocked");
@@ -74,7 +74,7 @@ describe("PowerShell and every other Windows shell are refused, whatever a chart
     expect(watch).toEqual({ decision: "deny", reason: "windows_shell_blocked" });
   });
 
-  it.each(["npm start", "npm run start", "env PORT=1 npm start", "env -i npm start", "grep -rn powershell docs", "echo cmd.exe", "command -v pwsh", "bin/start", "./start --x", "node_modules/.bin/start", "env A=1 git commit -m 'drop powershell'", "bash -c 'echo a; start b'", "xargs ls *.ts", "find . -name powershell -exec cat {} +", "wt list", "bash scripts/start.sh", "bash scripts/run.sh -c powershell", "git commit -m 'drop powershell'"])(
+  it.each(["npm start", "npm run start", "env PORT=1 npm start", "env -i npm start", "grep -rn powershell docs", "echo cmd.exe", "command -v pwsh", "bin/start", "./start --x", "node_modules/.bin/start", "env A=1 git commit -m 'drop powershell'", "bash -c 'echo a; start b'", "xargs ls *.ts", "env X=1 npm run start:dev", "timeout 60 npm run start:dev", "bash -c 'npm run start:prod'", "find . -name powershell -exec cat {} +", "wt list", "bash scripts/start.sh", "bash scripts/run.sh -c powershell", "git commit -m 'drop powershell'"])(
     "%s still runs",
     (command) => expect(run(command)).toBe("runs"),
   );
@@ -116,8 +116,8 @@ describe("a path only Windows writes is refused, or read as the file it names th
   it.each([
     ["cat /mnt/c/a.txt", "deny windows_path_blocked"],
     ["cat /m?t/c/a.txt", "deny windows_path_blocked"],
-    ["cat 'C:\\a.txt'", "deny windows_path_blocked"],
-    ["cat --file=C:\\\\a.txt", "deny windows_path_blocked"],
+    ["cat 'C:\\a.txt'", "runs"],
+    ["cat --file=C:\\\\a.txt", "runs"],
     ["/mnt/c/tools/x.exe", "deny windows_path_blocked"],
     ["cat ~/../../mnt/c/a.txt", "deny windows_path_blocked"],
     ["tar -cf/mnt/c/a.tar x", "deny windows_path_blocked"],
@@ -204,6 +204,13 @@ describe("a name is read as the shell and the disk read it", () => {
     ["CI=1 gh pr merge 1", "deny merge_blocked"],
     ["! git push", "hold git push"],
     ["grep '[a-z][0-9]' a.txt", "runs"],
+    ["jq '[.a[]|.b]' f.json", "runs"],
+    ["grep -o '[^\\]]*' a.txt", "runs"],
+    ["git commit -m '[fix] close the ] bracket'", "runs"],
+    ["cat 'app/[[...slug]]/page.tsx'", "runs"],
+    ["grep -A 2 'x:\\s' a.txt", "runs"],
+    ["a[0]=1 gh pr merge 1", "deny merge_blocked"],
+    ["gh pr merg[e\\][x] 1", "deny merge_blocked"],
     ["grep '[[:alpha:]]x' a.txt", "runs"],
   ])("%s: %s", (command, answer) => expect(run(command)).toBe(answer));
   it("a file tool's path too", () => expect(file("Write", { file_path: "/home/sam/.studio/conﬁg/x.json" })).toBe("deny protected_kernel_path"));
@@ -212,14 +219,23 @@ describe("a name is read as the shell and the disk read it", () => {
   );
 });
 
+it.each(["/Users/groß", "/Users/jose\u0301", "/Users/sam"])("a home folder called %s: its files stay closed, however they are matched", (homeDir) => {
+  const dataDir = `${homeDir}/.studio`;
+  const ask = (command: string) => classifyToolCall("Bash", { command }, { dataDir, homeDir, cwd: `${homeDir}/code` });
+  for (const command of [`cat ${dataDir}/api.json`, `cat ${homeDir.replace(/.$/su, "?")}/.studio/api.json`, `cat ${dataDir}/[[=c=]onf[i]g/a.json`]) expect(ask(command), command).toMatchObject({ kind: "deny", reason: "protected_kernel_path" });
+});
+
 it("reads the longest command it takes in a moment", () => {
   const fill = (head: string, part: string): string => head + part.repeat(Math.floor((8192 - head.length) / part.length));
-  const commands = [fill("env -a ".repeat(8), "{,}{,}{,}{,}{,}{-a,b} "), fill("env -a ".repeat(8), "-a z* "), `${"echo "}${",..".repeat(2600)}{a,b}{a,b}{a,b}`, fill("cat ", "[x"), fill("cat ", "=.."), fill("bash -c '", "a[b]* ") ];
+  const commands = [fill("env -a ".repeat(8), "{,}{,}{,}{,}{,}{-a,b} "), fill("env -a ".repeat(8), "-a z* "), `${"echo "}${",..".repeat(2600)}{a,b}{a,b}{a,b}`, fill("cat ", "[x"), fill("cat ", "=.."), fill("bash -c '", "a[b]* "), `bash -c '${Array.from({ length: 1300 }, (_, i) => `ab${i.toString(36)}*`).join(" ")}{a,b}{a,b}{a,b}'`];
   for (const command of commands) {
     const from = performance.now();
     run(command);
     expect(performance.now() - from, command.slice(0, 40)).toBeLessThan(1500);
   }
+  const from = performance.now();
+  expect(file("Write", { file_path: "/a/" + ". ".repeat(50000) })).toBe("deny windows_path_blocked");
+  expect(performance.now() - from).toBeLessThan(1500);
   expect(run(`env ${"-a b ".repeat(20000)}`)).toBe("deny bash_command_too_large");
 });
 

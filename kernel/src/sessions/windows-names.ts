@@ -7,6 +7,7 @@
 // Windows paths: what it can't read for certain is refused.
 //
 // Pure: string reading only, no I/O. Every text is untrusted data.
+import { respeltWords } from "./respell.js";
 import { parseBashCommand } from "./shell-words.js";
 
 /** The endings Windows starts a file by. A name with one is read without it. */
@@ -15,7 +16,10 @@ const PROGRAM_ENDINGS: readonly string[] = [".exe", ".cmd", ".bat", ".com", ".ps
 /** A name as Windows reads it: no `:stream` after it, no dots or spaces at its end. */
 function plainName(segment: string): string {
   if (segment === "." || segment === "..") return segment;
-  return segment.replace(/(?!^):.*$/s, "").replace(/[. ]+$/, "");
+  const stream = segment.indexOf(":", 1);
+  let end = stream === -1 ? segment.length : stream;
+  while (end > 0 && (segment[end - 1] === "." || segment[end - 1] === " ")) end--;
+  return segment.slice(0, end);
 }
 
 /**
@@ -34,7 +38,8 @@ export function programName(word: string): string {
 
 /** Whether a program word is written as only Windows writes one: with `\`, a drive, or a Windows ending. */
 export function isWindowsProgram(word: string): boolean {
-  return word.includes("\\") || /^[A-Za-z]:/.test(word) || programName(word) !== (word.split("/").at(-1) ?? "").toLowerCase();
+  const name = plainName(word.split("/").at(-1) ?? "").toLowerCase();
+  return word.includes("\\") || /^[A-Za-z]:/.test(word) || PROGRAM_ENDINGS.some((e) => name.length > e.length && name.endsWith(e));
 }
 
 /** Whether a tool name is the Claude tool that runs PowerShell, however it is spelt, with or without a rule after it (`PowerShell(ls:*)`). */
@@ -56,7 +61,7 @@ const WITH_ENDING: readonly string[] = [...ORDINARY_WORDS, "bash", "sh", "zsh", 
 
 /** Programs that run the program named after their own options. */
 const RUNNERS: readonly string[] = [
-  "env", "nohup", "timeout", "gtimeout", "time", "nice", "ionice", "xargs", "gxargs", "command", "exec", "builtin", "sudo", "doas", "setsid", "stdbuf", "caffeinate", "arch", "flock", "chroot", "unshare", "parallel", "busybox",
+  "env", "nohup", "timeout", "gtimeout", "time", "nice", "ionice", "xargs", "gxargs", "command", "exec", "builtin", "sudo", "doas", "setsid", "stdbuf", "coproc", "caffeinate", "arch", "flock", "chroot", "unshare", "parallel", "busybox",
 ];
 /** Shells, whose `-c` text is a command line of its own. */
 const SHELLS: readonly string[] = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "rbash"];
@@ -66,38 +71,29 @@ const TEXT_RUNNERS: readonly string[] = ["eval", "watch", "su", "script"];
 /** How the gate compares a shell word with a name (`policy.ts` `wordCouldBe`: braces and globs read as they could expand). */
 export type CouldBe = (word: string, literal: string) => boolean;
 
-/** Whether a word is a variable set before the program (`CI=1 npm test`), or the `!` that turns its answer round. */
-const isPrelude = (word: string): boolean => word === "!" || /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word);
+/** Whether a word is a variable set before the program (`CI=1`, `a[0]=1`), or one of the shell's own words that a program follows. */
+const isPrelude = (word: string): boolean => ["!", "time", "coproc"].includes(word) || /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\]|\?)?\+?=/.test(word);
 
-/** A command's words from its program on: without the variables set before it and `!`. */
+/** A command's words from its program on: without the variables set before it, `!`, `time` and `coproc`. */
 export function fromProgram(words: readonly string[]): readonly string[] {
-  const at = words.findIndex((w) => !isPrelude(w));
+  const at = words.findIndex((w, i) => !isPrelude(w) && !(words[i - 1] === "time" && w === "-p"));
   return at === -1 ? [] : words.slice(at);
 }
 
-/** Every form of a program word a name is compared with: its name, and, since a glob class may hold `\` or `:`, the word as written. */
-export function programForms(word: string): string[] {
-  // zsh reads `=name` as the program `name`.
-  const plain = word.replace(/^=/, "");
-  const name = programName(plain);
-  return plain.includes("[") ? [name, plain.slice(plain.lastIndexOf("/") + 1).toLowerCase()] : [name];
-}
-
-/** Whether a program word's form (`programForms`) could be `name`, bare or with a Windows ending. */
+/** Whether a program's name (`programName`; a glob, maybe) could be `name`, bare or with a Windows ending. */
 export function couldBeProgram(form: string, name: string, couldBe: CouldBe): boolean {
-  return form === name || (/[*?[{]/.test(form) && ["", ...PROGRAM_ENDINGS].some((ending) => couldBe(form, name + ending)));
+  return form === name || (isGlob(form) && ["", ...PROGRAM_ENDINGS].some((ending) => couldBe(form, name + ending)));
 }
 
-/** Whether `word` is a Windows shell wherever it stands: no ordinary word, and no glob that is mostly wildcard. */
-function isSurelyWindowsShell(word: string, couldBe: CouldBe): boolean {
-  if (/[*?[{]/.test(word) && word.replace(/\[.*?\]|[^A-Za-z]/g, "").length < 3) return false;
-  return programForms(word).some(
-    (form) =>
-      /^(powershell|pwsh)[-_.\d]/.test(form) ||
-      WINDOWS_SHELLS.some((shell) => couldBeProgram(form, shell, couldBe)) ||
-      (WITH_ENDING.includes(form) && isWindowsProgram(word)) ||
-      (/[*?[{]/.test(form) && WITH_ENDING.some((shell) => PROGRAM_ENDINGS.some((ending) => couldBe(form, shell + ending)))),
-  );
+const isGlob = (word: string): boolean => /[*?[{]/.test(word);
+
+/** Whether program word `word` is, or could be, a Windows shell: no ordinary word. */
+function isWindowsShell(word: string, couldBe: CouldBe): boolean {
+  // zsh reads `=name` as the program `name`.
+  const name = programName(word.replace(/^=/, ""));
+  if (/^(powershell|pwsh)[-_.\d]/.test(name) || WINDOWS_SHELLS.some((shell) => couldBeProgram(name, shell, couldBe))) return true;
+  if (WITH_ENDING.includes(name) && isWindowsProgram(word)) return true;
+  return isGlob(name) && WITH_ENDING.some((shell) => PROGRAM_ENDINGS.some((ending) => couldBe(name, shell + ending)));
 }
 
 /** The names a command line inside a word could hold, whatever its quotes and backslashes are for. */
@@ -106,6 +102,10 @@ function namesIn(text: string): string[] {
   return read.flatMap((t) => t.split(/[^A-Za-z0-9_.:/*?[\]-]+/)).filter((w) => w !== "");
 }
 
+/** The most text, and the most different globs, a program that runs others is read for; past either it is refused. */
+const MAX_RUN_TEXT = 262144;
+const MAX_RUN_GLOBS = 200;
+
 /**
  * Whether a command's `words` (brace-expanded, none empty) start a Windows shell: as the program, or behind a program
  * that runs another (`env`, `timeout`, `xargs`, `find -exec`, a shell's `-c` text). Behind one, which word is the program
@@ -113,33 +113,46 @@ function namesIn(text: string): string[] {
  * script, or another program that starts programs, is not read: allowing it allows what it runs. One pass, no recursion.
  */
 export function startsWindowsShell(all: readonly string[], couldBe: CouldBe): boolean {
-  const words = fromProgram(all);
-  const [program, ...rest] = words;
+  const [program, ...rest] = fromProgram(all);
   if (program === undefined) return false;
-  if (isSurelyWindowsShell(program, couldBe) || (!program.includes("/") && programForms(program).some((form) => ORDINARY_WORDS.some((w) => couldBeProgram(form, w, couldBe))))) return true;
   const name = programName(program);
+  if (isWindowsShell(program, couldBe) || (!program.includes("/") && ORDINARY_WORDS.some((w) => couldBeProgram(name, w, couldBe)))) return true;
+  const could = (list: readonly string[], word: string): boolean => {
+    const own = programName(word);
+    return list.includes(own) || (isGlob(own) && own.replace(/[^a-z]/g, "").length > 0 && list.some((p) => couldBe(own, p)));
+  };
   // `command -v pwsh` only asks where a program is.
   if (name === "command" && /^-[pvV]*[vV]/.test(rest[0] ?? "")) return false;
-  const execs = name === "find" || name === "gfind" ? rest.findIndex((w) => /^-(exec|execdir|ok|okdir)$/.test(w)) : -1;
+  const isExec = (w: string | undefined): boolean => w !== undefined && /^-(exec|execdir|ok|okdir)$/.test(w);
+  const exec = could(["find", "gfind"], program) ? rest.findIndex(isExec) : -1;
+  const takesText = (w: string): boolean => /^(-[A-Za-z]*[cC]|--command)/.test(w);
   // `bash script.sh -c x`: the script takes the rest.
-  const shellText = SHELLS.includes(name) && /^[-+]/.test(rest[0] ?? "") && rest.some((w) => /^-[A-Za-z]*[cC]/.test(w));
-  if (!RUNNERS.includes(name) && !TEXT_RUNNERS.includes(name) && !shellText && execs === -1) return false;
-  let ran = execs === -1 ? rest : rest.slice(execs + 1);
-  if (execs !== -1 && !ran.some((w) => [...RUNNERS, ...SHELLS, ...TEXT_RUNNERS].includes(programName(w)))) {
+  const shellText = could(SHELLS, program) && /^[-+]/.test(rest[0] ?? "") && rest.some(takesText);
+  if (!could([...RUNNERS, ...TEXT_RUNNERS], program) && !shellText && exec === -1) return false;
+  let ran = exec === -1 ? rest : rest.slice(exec + 1);
+  if (exec !== -1 && !ran.some((w) => could([...RUNNERS, ...SHELLS, ...TEXT_RUNNERS], w))) {
     // `find … -exec grep powershell {} +`: the word after each `-exec` is surely the program.
-    ran = ran.filter((_, i) => i === 0 || /^-(exec|execdir|ok|okdir)$/.test(ran[i - 1] as string));
+    ran = ran.filter((_, i) => i === 0 || isExec(ran[i - 1]));
   }
-  const text = shellText || TEXT_RUNNERS.includes(name) || ran.some((w) => /^(-[A-Za-z0-9]*S|--split|-[A-Za-z]*c)/.test(w) || SHELLS.includes(programName(w)) || TEXT_RUNNERS.includes(programName(w)));
-  // Without a command line inside a word, one with a space in it is a message or a file name.
-  const names = text ? ran.flatMap((w) => [w, w.replace(/^-+[A-Za-z]*?S/, "")]).flatMap(namesIn) : ran.filter((w) => !/\s/.test(w));
-  return names.some((w, i) => isSurelyWindowsShell(w, couldBe) || (w.toLowerCase() === "cmd" && /^\/[a-z]/i.test(names[i + 1] ?? "")));
+  const text = shellText || could(TEXT_RUNNERS, program) || ran.some((w) => /^(-[A-Za-z0-9]*S|--split)/.test(w) || takesText(w) || could([...SHELLS, ...TEXT_RUNNERS], w));
+  // What the variables before it hold may be the program its text names.
+  const set = all.slice(0, all.length - rest.length - 1).flatMap((w) => (w.includes("=") ? [w.slice(w.indexOf("=") + 1)] : []));
+  const read = [...set, ...ran];
+  if (read.reduce((n, w) => n + w.length, 0) > MAX_RUN_TEXT) return true;
+  // Without a command line inside a word, one with a space in it is a message, or a path whose last part names the program.
+  const names = text ? read.flatMap((w) => [w, w.replace(/^-+[A-Za-z]*?S/, "")]).flatMap(namesIn) : read.filter((w) => !/\s/.test(w) || /[/\\]/.test(w));
+  if (names.some((w, i) => w.toLowerCase() === "cmd" && /^\/[a-z]/i.test(names[i + 1] ?? ""))) return true;
+  const different = [...new Set(names)];
+  // A glob that is mostly wildcard (`*.ts`, `a?`) says nothing about its program.
+  const globs = different.filter((w) => isGlob(w) && w.replace(/\[.*?\]|[^A-Za-z]/g, "").length > 2);
+  if (globs.length > MAX_RUN_GLOBS) return true;
+  return globs.some((w) => isWindowsShell(w, couldBe)) || different.some((w) => !isGlob(w) && isWindowsShell(w, couldBe));
 }
 
 /** Whether a charter's Bash prefix names a Windows shell as its program. */
 export function prefixStartsWindowsShell(prefix: string, couldBe: CouldBe): boolean {
-  const parsed = parseBashCommand(prefix);
-  const words = parsed.kind === "words" ? parsed.words : prefix.split(/\s+/);
-  return startsWindowsShell(words.filter((w) => w !== ""), couldBe);
+  const spellings = [...respeltWords(prefix), ...(parseBashCommand(prefix).kind === "words" ? [] : [prefix.split(/\s+/)])];
+  return spellings.some((words) => startsWindowsShell(words.filter((w) => w !== ""), couldBe));
 }
 
 // ---- Paths ----
@@ -192,33 +205,30 @@ export function asSlashPath(path: string): string {
 
 /** Programs whose first operand is what to search for. */
 const SEARCHERS: readonly string[] = ["grep", "egrep", "fgrep", "ggrep", "rg", "ag", "ack"];
-/** Programs none of whose words names a file here: they print them, or pass them to another computer. */
-const SAYERS: readonly string[] = ["echo", "printf", "ssh"];
+/** The git commands whose `-m` is a message. */
+const GIT_MESSAGES: readonly string[] = ["commit", "tag", "merge", "stash", "notes"];
 
 /**
- * The indices of `words` that are text: all of `echo`'s, `printf`'s and `ssh`'s, the text `grep` and its like (`git grep`
- * too) search for, and a git message or `--grep` value. They are never a path, so they are not read as a Windows one.
+ * The indices of `words` (from the program on) that are text, never a path here: what `echo` and `printf` print, what
+ * `ssh` runs on another computer, the text `grep` and its like (`git grep` too) search for, and a git message.
  */
 export function textWords(words: readonly string[]): ReadonlySet<number> {
   const text = new Set<number>();
   const name = programName(words[0] ?? "");
-  if (SAYERS.includes(name)) words.forEach((_, i) => i > 0 && text.add(i));
-  const git = name === "git";
-  if (git) {
-    words.forEach((w, i) => {
-      if (/^(--message|--grep)=/.test(w) || (i > 1 && /^(-[a-z]*m|--message|--grep)$/.test(words[i - 1] as string))) text.add(i);
-    });
+  const all = (from: number): void => words.forEach((_, i) => i >= from && text.add(i));
+  if (name === "echo" || name === "printf") all(1);
+  // From the word after the host on. An option's value may be taken for the host, so options end the reading.
+  if (name === "ssh" && !(words[1] ?? "-").startsWith("-")) all(2);
+  if (name === "git" && GIT_MESSAGES.includes(words[1] ?? "")) {
+    words.forEach((w, i) => (w.startsWith("--message=") || (i > 2 && /^(-[a-z]*m|--message)$/.test(words[i - 1] as string))) && text.add(i));
   }
-  const from = SEARCHERS.includes(name) ? 1 : git && words[1] === "grep" ? 2 : -1;
+  const from = SEARCHERS.includes(name) ? 1 : name === "git" && words[1] === "grep" ? 2 : -1;
   if (from !== -1) {
-    // With the text given by an option, the operands are all files.
-    const given = words.findIndex((w, i) => i >= from && (/^-[A-Za-z]*[ef]/.test(w) || /^--(regexp|file)(=|$)/.test(w)));
-    if (given !== -1) {
-      if (/^(-[A-Za-z]*e|--regexp)$/.test(words[given] as string)) text.add(given + 1);
-    } else {
-      const operand = words.findIndex((w, i) => i >= from && !w.startsWith("-"));
-      if (operand !== -1) text.add(operand);
-    }
+    // With the text given by an option, or no text at all (`rg --files`), the operands are all files.
+    const given = words.some((w, i) => i >= from && (/^-[A-Za-z]*[ef]/.test(w) || /^--(regexp|file)/.test(w)));
+    words.forEach((_, i) => i > from && /^(-[A-Za-z]*e|--regexp)$/.test(words[i - 1] as string) && text.add(i));
+    const operand = given ? -1 : words.findIndex((w, i) => i >= from && !w.startsWith("-"));
+    if (operand !== -1) text.add(operand);
   }
   return text;
 }
