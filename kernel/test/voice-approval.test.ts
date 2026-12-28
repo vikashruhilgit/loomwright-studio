@@ -294,6 +294,17 @@ describe("over the API", () => {
     expect(voiceApprovalOn(env.dataDir)).toBe(true);
   });
 
+  it("says what became of an email only when it was approved by voice", async () => {
+    const id = ask();
+    const result = async (card: number) => call("GET", "/voice-approval/:id/result", { params: { id: String(card) } });
+    expect(await result(id)).toMatchObject({ status: 404 });
+    decideApproval(env.store, { id, decision: "once", by: OWNER, client: "app", via: "voice" }, env.now());
+    expect((await result(id))?.body).toEqual({ email: true, outcome: null, next: null });
+    const pressed = wake();
+    decideApproval(env.store, { id: pressed, decision: "once", by: OWNER, client: "app" }, env.now());
+    expect(await result(pressed)).toMatchObject({ status: 404 });
+  });
+
   it("refuses a session every route on a real kernel", async () => {
     const keychain = new Map<string, string>();
     const dir = join(env.dataDir, "..");

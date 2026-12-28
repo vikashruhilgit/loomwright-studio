@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TALK_LIMITS } from "../api/contract";
-import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
+import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkCards, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
 import { CHECKING, STILL_CHECKING, isNicety, plainlyAsks } from "./meant";
@@ -25,6 +25,10 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   const refusals: ApiResult<unknown>[] = [];
   const kept: string[] = [];
   const spoken: TalkSpeak[] = [];
+  /** The cards the main process was asked to read, whether it does, and the ones that were opened. */
+  const cards: TalkCards[] = [];
+  const takesCards = { now: false };
+  const shown: number[] = [];
   /** What Wright has written so far, as the live store holds it. */
   const written = new Map<number, { text: string; whole: boolean }>();
   const readers = new Set<() => void>();
@@ -39,6 +43,8 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
       limits: async () => ({ ...TALK_LIMITS, ...limits }),
       setLimits: async () => TALK_LIMITS,
       speak: async (part) => void spoken.push(part),
+      cards: async (which) => (cards.push(which), takesCards.now),
+      stopCard: async () => undefined,
       onEvent: (listener) => ((hear = listener), () => undefined),
     },
   };
@@ -54,7 +60,7 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   const talk = new Talk({
     api: bridge,
     reply: { text: (id) => written.get(id)?.text, whole: (id) => written.get(id)?.whole === true, subscribe: (l) => (readers.add(l), () => void readers.delete(l)) },
-    looking: (session) => looked.has(session), place: () => ({ screen: "approvals" }), keep: (w) => void kept.push(w),
+    looking: (session) => looked.has(session), place: () => ({ screen: "approvals" }), keep: (w) => void kept.push(w), show: (card) => void shown.push(card),
   });
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
   return {
@@ -64,6 +70,9 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
     kept,
     settle,
     spoken,
+    cards,
+    takesCards,
+    shown,
     readers,
     looked,
     /** What the voice was given of each answer, in order. */

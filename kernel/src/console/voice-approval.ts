@@ -10,11 +10,13 @@
 //   POST /voice-approval/:id/heard {pass, heard: "matched" | "not_matched" | "none"}   {next}
 //   POST /voice-approval/:id/finish {pass}  {approval}
 //   POST /voice-approval/:id/stop {pass}    {stopped}
+//   GET  /voice-approval/:id/result         {email, outcome, next}: what became of a card approved by voice. `outcome` is
+//                                           `null` while an email is being sent, `next` the card that carries on from it
 //
 // A refusal is a 409 with `error` and, for `needs_press`, the sentence the owner hears.
 import { VoiceError, finish, heard, listen, readCard, setVoiceApproval, stop, voiceApprovalOn, voiceCheck } from "../approvals/voice.js";
 import type { Heard } from "../approvals/voice.js";
-import { approvalView } from "../approvals/store.js";
+import { approvalView, getApproval, isEmailSendPayload } from "../approvals/store.js";
 import { getBrainMessage } from "../brain/messages.js";
 import { messageSpokenOf } from "../brain/spoken.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
@@ -97,6 +99,16 @@ export const voiceApprovalPart: ConsolePart = Object.freeze({
         const raw = req.query.message;
         if (raw !== undefined && !/^[1-9]\d{0,14}$/.test(raw)) return invalid("message is a message's number");
         return { status: 200, body: { cards: waitingCards(req.store, raw === undefined ? undefined : Number(raw)).map((id) => voiceCheck(req.store, id, killed(req), req.now())) } };
+      }),
+    },
+    {
+      method: "GET",
+      path: "/voice-approval/:id/result",
+      handler: appOnly((req) => {
+        const row = /^[1-9]\d{0,14}$/.test(req.params.id ?? "") ? getApproval(req.store, Number(req.params.id)) : undefined;
+        const view = row === undefined ? undefined : approvalView(req.store, row);
+        if (view?.by_voice !== true) return { status: 404, body: { error: "no_such_card", message: "no card approved by voice has this number" } };
+        return { status: 200, body: { email: isEmailSendPayload(view.payload), outcome: view.email_send?.outcome ?? null, next: view.email_send?.next ?? null } };
       }),
     },
     step("read", ["talk"], (req, id, b) => readCard(req.store, id, b["talk"] as string, killed(req), req.now())),

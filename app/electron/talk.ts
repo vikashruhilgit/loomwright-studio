@@ -160,15 +160,40 @@ export interface Talk {
   hold(): void;
   /** A sentence for Wright's voice, or its end (`TalkSpeak`, untrusted). Does nothing when no talk is on. */
   speak(part: unknown): void;
+  /** Studio's own lines, in the same voice; `own` tells how they are getting on, by the number answered here. `undefined` when no talk is on. */
+  say(lines: readonly string[]): number | undefined;
+  /** Ends them. */
+  hush(n: number): void;
   /** Whether the microphone is open, or about to be. */
   on(): boolean;
 }
 
+/** What stands between the helper and the window (D243, `voice-approval.ts`). */
+export interface TalkGate {
+  /** Before the microphone opens: for a new talk, or one that was on hold. */
+  begin(fresh: boolean): Promise<void>;
+  /** What the window is told of `event`, or `null` for nothing. */
+  hears(event: TalkEvent): TalkEvent | null;
+  /** How Studio's own lines are getting on. */
+  voiced(event: { readonly s: "on"; readonly n: number; readonly i: number } | { readonly s: "done" | "cut" | "failed"; readonly n: number }): void;
+  /** The microphone closed. */
+  end(): void;
+  /** The window's voice waits. */
+  busy(): boolean;
+}
+const OPEN: TalkGate = { begin: async () => undefined, hears: (event) => event, voiced: () => undefined, end: () => undefined, busy: () => false };
+
 /** What puts a talk on hold instead of ending it (D221). */
 const HOLDS: ReadonlySet<string> = new Set(["locked", "asleep", "dark"] satisfies TalkEnd[]);
 
-export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; /** The longest talk, `null` for no limit. */ readonly longest: () => Promise<number | null>; readonly tell: (event: TalkEvent) => void }): Talk {
+export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; /** The longest talk, `null` for no limit. */ readonly longest: () => Promise<number | null>; readonly tell: (event: TalkEvent) => void; readonly gate?: TalkGate }): Talk {
+  const gate = parts.gate ?? OPEN;
   let now: { readonly close: () => void; readonly speak: (part: TalkSpeak) => void } | undefined;
+  // The voice takes one row of rising numbers. The window's are moved up by one for each of Studio's own between them.
+  let top = 0;
+  let shift = 0;
+  /** The window's number for each of those, `null` for Studio's own. */
+  const whose = new Map<number, number | null>();
   /** Bumped by every stop, so a Start still reading the permission doesn't open the microphone after it. */
   let stops = 0;
   /** How long this talk had the microphone before its last hold. Time on hold doesn't count towards the longest. */
@@ -184,6 +209,7 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
     held = why === "hold" || HOLDS.has(why) ? held || ending !== undefined : false;
     if (ending === undefined) return;
     ending.close();
+    gate.end();
     if (why === "hold") return;
     // The window ended this one itself, or is gone. Told late, it would end the owner's next talk.
     if (why !== "stopped") parts.tell({ t: "ended", why });
@@ -195,20 +221,35 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
     on: () => now !== undefined,
     speak(part) {
       const checked = parseSpeak(part);
-      if (checked !== null) now?.speak(checked);
+      if (checked === null || now === undefined || gate.busy()) return;
+      const n = checked.n + shift;
+      top = Math.max(top, n);
+      whose.set(n, checked.n);
+      now.speak({ ...checked, n });
     },
+    say(lines) {
+      if (now === undefined) return undefined;
+      const n = (top += 1);
+      shift += 1;
+      whose.set(n, null);
+      lines.forEach((text, i) => now?.speak({ t: "say", n, i, text }));
+      now.speak({ t: "end", n });
+      return n;
+    },
+    hush: (n) => now?.speak({ t: "hush", n }),
     async start() {
       if (now !== undefined) return "started";
       const problem = parts.ears.problem();
       if (problem !== null) return problem;
-      const mine = stops;
+      const before = stops;
       const allowed = await parts.microphone();
       if (allowed !== "allowed") return allowed;
       // A talk that goes on keeps the limit it began with.
       const limit = held ? longest : await parts.longest();
+      await gate.begin(!held);
       if (now !== undefined) return "started";
       // Ended before it began: by the owner, whose window no longer waits for this, or by a lock, which must not read as a talk.
-      if (mine !== stops) return "unknown";
+      if (before !== stops) return "unknown";
       if (!held) [used, longest] = [0, limit];
       held = false;
       const opened = performance.now();
@@ -225,7 +266,12 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
         const chosen = await parts.voice().catch(() => null);
         if (ended) return;
         if (chosen !== null) ears?.tell(JSON.stringify({ t: "voice", name: chosen.name, speed: chosen.wordsPerMinute }));
-        else if (n !== undefined) parts.tell({ t: "voice", s: "failed", n });
+        else if (n !== undefined) voiced({ t: "voice", s: "failed", n });
+      };
+      const voiced = (event: Extract<TalkEvent, { t: "voice" }>): void => {
+        const n = whose.get(event.n);
+        if (n === null) gate.voiced(event);
+        else if (n !== undefined) parts.tell({ ...event, n });
       };
       const talk = {
         close() {
@@ -250,8 +296,10 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
           const event = ended ? null : parseLine(line);
           if (event === null) return;
           if (event.t === "ready") clearTimeout(ready);
-          if (event.t === "ended") stop(event.why);
-          else parts.tell(event);
+          if (event.t === "ended") return stop(event.why);
+          if (event.t === "voice") return voiced(event);
+          const told = gate.hears(event);
+          if (told !== null) parts.tell(told);
         },
         gone: () => {
           if (!ended) stop("broken");

@@ -15,10 +15,15 @@ import type {
   KernelLogReveal,
   MicrophoneState,
   StudioBridge,
+  PhraseHeard,
+  PhraseTry,
+  PhraseWeakness,
+  TalkCards,
   TalkEvent,
   TalkLimits,
   TalkSpeak,
   TalkStart,
+  VoiceApprovalState,
   VoicePatch,
   VoicePlayed,
   VoiceSettings,
@@ -35,7 +40,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 }
 
 /** Talking uses parts only a Mac has. Without them the window shows no control for it, and Settings says so. */
-const talking: Pick<StudioBridge, "voice" | "microphone" | "talk"> = {
+const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApproval"> = {
   voice: {
     get: () => ipcRenderer.invoke(CHANNELS.voiceGet) as Promise<VoiceSettings>,
     set: (patch: VoicePatch) => ipcRenderer.invoke(CHANNELS.voiceSet, patch) as Promise<VoiceSettings>,
@@ -60,7 +65,19 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk"> = {
     setLimits: (patch: Partial<TalkLimits>) => ipcRenderer.invoke(CHANNELS.talkLimitsSet, patch) as Promise<TalkLimits>,
     // Wright's own sentences: the main process checks them, and speaks them only during a talk.
     speak: (part: TalkSpeak) => ipcRenderer.invoke(CHANNELS.talkSpeak, part) as Promise<void>,
+    cards: (which: TalkCards) => ipcRenderer.invoke(CHANNELS.talkCards, which) as Promise<boolean>,
+    stopCard: () => ipcRenderer.invoke(CHANNELS.talkStopCard) as Promise<void>,
     onEvent: (listener: (event: TalkEvent) => void) => listen(CHANNELS.talkEvent, listener),
+  },
+  // The phrase goes in while the owner picks it, and never comes back.
+  voiceApproval: {
+    get: () => ipcRenderer.invoke(CHANNELS.approvalGet) as Promise<VoiceApprovalState>,
+    set: (on: boolean) => ipcRenderer.invoke(CHANNELS.approvalSet, on) as Promise<VoiceApprovalState>,
+    weakness: (text: string) => ipcRenderer.invoke(CHANNELS.phraseWeakness, text) as Promise<PhraseWeakness | null>,
+    listen: (text: string | null) => ipcRenderer.invoke(CHANNELS.phraseListen, text) as Promise<PhraseHeard>,
+    onTry: (listener: (heard: PhraseTry) => void) => listen(CHANNELS.phraseTry, listener),
+    cancel: () => ipcRenderer.invoke(CHANNELS.phraseCancel) as Promise<void>,
+    save: () => ipcRenderer.invoke(CHANNELS.phraseSave) as Promise<VoiceApprovalState>,
   },
 };
 
