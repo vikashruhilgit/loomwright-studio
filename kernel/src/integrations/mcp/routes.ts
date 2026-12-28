@@ -4,13 +4,14 @@
 //   POST /connectors/mcp/:kind/connect          open the one connect window: {authorize_url, expires_at}; the app opens `authorize_url` in the system browser
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
 //   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`, every agent's grant of the kind is removed (D205): {connector, grants, service_told}
-//                                               (`service_told`, only for a service Studio can ask to end the sign-in: whether it did, D218)
+//                                               (`service_told`, only for a service Studio can ask to end the sign-in: whether it did, D218;
+//                                               `still_used_by` in its place when that would end this other connection's sign-in too, D265)
 //   GET  /connectors/mcp/:kind/setup            the setup the owner has not finished: {setup: {account_address, signed_in_as} | null}
 //   POST /connectors/mcp/:kind/setup/remove     undo it (the kept client is deleted): {setup: null}; `setup_in_use` once signed in
 //
 // `:kind` is `jira`, `clickup`, `slack` or `gmail`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. Only connect takes a body, and only for a service the owner
-// brings their own client to (D212): `{client_id, client_secret}`, both or neither, `{account_address}`, the account they are for, and `{permissions}`, the optional permissions to ask for too (D220). No answer repeats the client; the setup answer names the account. The browser's return does not come
+// brings their own client to (D212): `{client_id, client_secret}`, both or neither, or `{client_from}`, the kind whose kept client for `account_address` to use too (D265), `{account_address}`, the account they are for, and `{permissions}`, the optional permissions to ask for too (D220). No answer repeats the client; the setup answer names the account. The browser's return does not come
 // through these routes: it lands on the connect's own loopback listener
 // (`oauth.ts`), so the kernel serves no unauthenticated route for it.
 //
@@ -31,7 +32,7 @@
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
 import { clearConnectorGrants } from "../../agents/settings-write.js";
 import type { ClearedMailbox } from "../../agents/settings-write.js";
-import type { McpErrorCode, McpFailure, McpConnector } from "./connector.js";
+import type { McpClientOf, McpErrorCode, McpFailure, McpConnector } from "./connector.js";
 import type { McpOwnerClient } from "./credential.js";
 import { isMcpKind, mcpRow, mcpRows } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
@@ -96,10 +97,11 @@ function objectOrAbsent(body: unknown): boolean {
   return body === undefined || (typeof body === "object" && body !== null && !Array.isArray(body));
 }
 
-/** The owner's client in a connect's body: `undefined` for none, `null` for a body that is not one (never echoed). */
-function clientOf(body: unknown): McpOwnerClient | undefined | null {
+/** The owner's client in a connect's body, or whose kept one to use (D265): `undefined` for none, `null` for a body that is not one (never echoed). */
+function clientOf(body: unknown): McpOwnerClient | McpClientOf | undefined | null {
   if (!objectOrAbsent(body)) return null;
-  const { client_id: id, client_secret: secret } = (body ?? {}) as Record<string, unknown>;
+  const { client_id: id, client_secret: secret, client_from: from } = (body ?? {}) as Record<string, unknown>;
+  if (from !== undefined) return isMcpKind(from) && id === undefined && secret === undefined ? { from } : null;
   if (id === undefined && secret === undefined) return undefined;
   return typeof id === "string" && typeof secret === "string" ? { client_id: id, client_secret: secret } : null;
 }
@@ -156,7 +158,7 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           const kind = kindOf(req);
           if (typeof kind !== "string") return kind;
           const client = clientOf(req.body);
-          if (client === null) return { status: 400, body: { error: "invalid_body", message: "connect takes no body, or client_id and client_secret together" } };
+          if (client === null) return { status: 400, body: { error: "invalid_body", message: "connect takes no body, client_id and client_secret together, or client_from alone" } };
           const permissions = permissionsOf(req.body);
           if (permissions === null) return { status: 400, body: { error: "invalid_body", message: "permissions must be a list of ids" } };
           const { account_address: address } = (req.body ?? {}) as { account_address?: unknown };
@@ -190,7 +192,7 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           const grants = row === undefined ? undefined : clearConnectorGrants(req, kind, clearedMailbox(req.store, row));
           const outcome = await connector.disconnect(req.store, kind, req.now);
           if (!outcome.ok) return failed(outcome);
-          return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()), ...(grants === undefined ? {} : { grants }), ...(outcome.service_told === undefined ? {} : { service_told: outcome.service_told }) } };
+          return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()), ...(grants === undefined ? {} : { grants }), ...(outcome.service_told === undefined ? {} : { service_told: outcome.service_told }), ...(outcome.still_used_by === undefined ? {} : { still_used_by: outcome.still_used_by }) } };
         }),
     },
     {

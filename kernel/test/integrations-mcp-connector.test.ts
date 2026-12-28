@@ -331,10 +331,11 @@ describe("connecting (AC1, AC5)", () => {
   });
 
   it("ships exactly the Jira and ClickUp addresses; a kind with no address is refused, and the row's address is used once there is one (no case reaches a vendor)", async () => {
-    const { slack, gmail, ...trackers } = MCP_SERVERS;
+    const { slack, gmail, google_calendar: calendar, ...trackers } = MCP_SERVERS;
     expect(trackers).toEqual({ jira: { url: "https://mcp.atlassian.com/v1/mcp" }, clickup: { url: "https://mcp.clickup.com/mcp" } });
     expect(slack?.url).toBe("https://mcp.slack.com/mcp");
     expect(gmail?.url).toBe("https://gmailmcp.googleapis.com/mcp/v1");
+    expect(calendar?.url).toBe("https://calendarmcp.googleapis.com/mcp/v1");
     const f = await startFakeMcp();
     const kc = fakeKeychain();
     cleanups.push(() => f.close());
