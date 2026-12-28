@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Approval } from "../../api/contract";
 import { approval, kit, renderChat, resetChat, thread } from "./testkit";
 import { QUESTION_INCOMPLETE } from "../approvals/QuestionCard";
+import { gmailAsks } from "../approvals/email-fixture";
 import { WAIVE, waiverCard } from "../approvals/waiver-fixture";
 
 afterEach(resetChat);
@@ -48,6 +49,24 @@ async function renderCard(a: Approval) {
   const card = view.container.querySelector(`[data-approval="${a.id}"]`) as HTMLElement;
   return { k, card };
 }
+
+describe("a card in Chat names its number in Approvals", () => {
+  const header = (card: HTMLElement) => card.querySelector(".eventcard-approval-header")?.textContent;
+  it("on a question", async () => {
+    const { card } = await renderCard(card117());
+    expect(header(card)).toBe("Card 117 · Lane L6 asks: SUP-OVERLAPWaiting on you");
+    expect(within(card).getByRole("group", { name: "Card 117 · Question: Lane L6 asks: SUP-OVERLAP" })).toBeTruthy();
+  });
+  it("on an email", async () => {
+    const { card } = await renderCard(gmailAsks(394));
+    expect(header(card)).toBe("Card 394 · Gmail asks you tooWaiting on you");
+    expect(within(card).getByRole("group", { name: "Card 394 · Gmail asks you too" })).toBeTruthy();
+  });
+  it("on any other card", async () => {
+    const { card } = await renderCard(approval(5, { action: "git push" }));
+    expect(header(card)).toBe("Card 5 · git pushWaiting on you");
+  });
+});
 
 describe("a question in Chat is answered with its own options (item 12)", () => {
   it("shows the question's options and a Submit, never Allow once or Always", async () => {
@@ -110,7 +129,7 @@ describe("a question in Chat is answered with its own options (item 12)", () => 
 
   it("any other approval keeps Allow once / Always / Deny", async () => {
     await renderCard(approval(7));
-    const card = (await screen.findByRole("group", { name: /^Approval:/ })) as HTMLElement;
+    const card = (await screen.findByRole("group", { name: /^Card \d+ · Approval:/ })) as HTMLElement;
     expect(within(card).getByRole("button", { name: /^Allow once/ })).toBeTruthy();
     expect(within(card).getByRole("button", { name: /^Always/ })).toBeTruthy();
   });

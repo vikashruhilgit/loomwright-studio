@@ -58,10 +58,10 @@ const event = (id: number, summary: string): ThreadItem => ({ type: "event", id,
 
 /** The kernel's own thread lines for cards 114-116 (`console/threads.ts`), then card 117's request. */
 const items: ThreadItem[] = [
-  event(114, "Approval 114 answered outside Studio: Save and exit (Lane L5 asks: LP-SAVE-NOTE)"),
-  event(115, "Approval 115 answered outside Studio: Save and exit (Lane L6 asks: LP-SAVE-NOTE)"),
-  event(116, "Approval 116 answered outside Studio: Save and exit (Lane L4 asks: LP-SAVE-NOTE)"),
-  { type: "event", id: 117, at: AT, kind: "approval_requested", summary: "Approval 117 requested: Lane L6 asks: SUP-OVERLAP", ref: { approval_id: 117 } },
+  event(114, "Card 114 answered outside Studio: Save and exit (Lane L5 asks: LP-SAVE-NOTE)"),
+  event(115, "Card 115 answered outside Studio: Save and exit (Lane L6 asks: LP-SAVE-NOTE)"),
+  event(116, "Card 116 answered outside Studio: Save and exit (Lane L4 asks: LP-SAVE-NOTE)"),
+  { type: "event", id: 117, at: AT, kind: "approval_requested", summary: "Card 117 requested: Lane L6 asks: SUP-OVERLAP", ref: { approval_id: 117 } },
 ];
 
 async function open(posted: unknown[]): Promise<Page> {
@@ -127,8 +127,8 @@ test("Chat: a lane question shows its options and Submit; answers given outside 
   await expect(card.getByRole("button", { name: "Submit" })).toBeVisible();
   await expect(card.getByRole("button", { name: /^Allow once/ })).toHaveCount(0);
   await expect(card.getByRole("button", { name: /^Always/ })).toHaveCount(0);
-  await expect(page.getByText("Approval 114 answered outside Studio: Save and exit (Lane L5 asks: LP-SAVE-NOTE)")).toBeVisible();
-  await expect(page.getByText(/Approval 11[4-6] denied/)).toHaveCount(0);
+  await expect(page.getByText("Card 114 answered outside Studio: Save and exit (Lane L5 asks: LP-SAVE-NOTE)")).toBeVisible();
+  await expect(page.getByText(/Card 11[4-6] denied/)).toHaveCount(0);
 
   await card.getByRole("radio", { name: "proceed-anyway" }).check();
   await card.getByTestId("question-note").fill("Stale 2026-12-05 experiment pair; nothing to reconcile.");

@@ -120,6 +120,8 @@ describe("an expired run login: one card, a hold, a retry", () => {
     expect(display).toContain("Approve (Retry)");
     // One notification, naming the cause in its title; no "Run step ended" card.
     expect(notifications()).toEqual([expect.objectContaining({ source: RUN_LOGIN_SOURCE, title: "Loomwright runs' sign-in on this Mac has expired" })]);
+    const held = store.prepare("SELECT id FROM approvals ORDER BY id DESC LIMIT 1").pluck().get() as number;
+    expect(notifications()[0]?.body).toContain(`press Retry on card ${held} in Approvals`);
     expect(cardKindOf({ payload: JSON.parse(card.payload_json), requesting_session: null }, "tool")).toBe("run_login");
     // Nothing is woken while the card is pending.
     expect(wakes()).toHaveLength(0);

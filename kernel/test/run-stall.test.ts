@@ -164,6 +164,8 @@ describe("today's state: lanes awaiting_merge, coordinator ended, no card pendin
     expect(cards[0]?.display).toContain("(do first whatever its message above says it waits on)");
     expect(cards[0]?.display).not.toMatch(/merge first any pull request/i);
     expect(store.prepare("SELECT title FROM notifications").pluck().all()).toEqual([`Run ${RUN} needs you: stopped for 20 min with nothing coming`]);
+    const held = store.prepare("SELECT id FROM approvals ORDER BY id DESC LIMIT 1").pluck().get() as number;
+    expect(store.prepare("SELECT body FROM notifications").pluck().get()).toContain(`Card ${held} in Approvals resumes the coordinator`);
     // Nothing more while the card is in front of the owner; the card itself does not end the stall.
     await wakeCoordinators(store, deps(at(90), { run: status }));
     expect(pendingCards()).toHaveLength(1);

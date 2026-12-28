@@ -627,7 +627,7 @@ test("phase 5 exit: every phase 2-4 owner verb done in the app against a real ke
   expect(getAgent(store, "mason")).toBeUndefined();
   const createId = (createApproval as ApprovalRow).id;
   s.wright.push(reply("Noted: Mason exists."));
-  const charterCard = page.getByRole("region", { name: `Drafted crew member, approval ${createId}` });
+  const charterCard = page.getByRole("region", { name: `Card ${createId} · Drafted crew member` });
   await expect(charterCard).toBeVisible();
   await charterCard.getByRole("button", { name: /^Create/ }).click();
   await expect.poll(() => getAgent(store, "mason")?.status).toBe("active");

@@ -403,7 +403,7 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
     }
     case "approval": {
       const id = isId(p.id) ? p.id : null;
-      const name = id !== null ? `Approval ${id}` : "An approval";
+      const name = id !== null ? `Card ${id}` : "A card";
       const action = isText(p.action) ? `: ${shown(p.action)}` : "";
       if (row.kind === "approval_requested") return card(`${name} requested${action}`, { approval_id: id });
       // Item 11: a lane question answered without its card is not a denial: say where it was answered, and with what.

@@ -187,7 +187,7 @@ test("AC2: a crew thread posts agent pim, with only its listed workspaces on off
 test("AC9: the keyboard alone reaches every action with Tab / Shift+Tab and runs it with Enter or Space", async () => {
   const { page, chat } = await launchScenario("populated");
   await resize(SHOT_SIZE);
-  await expect(page.getByRole("region", { name: "Drafted crew member, approval 9" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Card 9 · Drafted crew member" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Playbook pr-review" })).toBeVisible();
 
   // One full Tab cycle from the top: every action is in it.
@@ -359,7 +359,7 @@ test("Turn off keeps the playbook card: disabled, no Run now or Turn off, the Tu
 
 test("a kernel approval decision renders as the kernel's card, not the owner's bubble", async () => {
   const { page } = await launchScenario("populated");
-  const decision = page.getByRole("region", { name: "Kernel decision, approval 6" });
+  const decision = page.getByRole("region", { name: "Card 6 · Kernel decision" });
   await expect(decision).toContainText("approved approval 6: github_comment.");
   await expect(page.locator('[data-message="38"] [data-from="user"]')).toHaveCount(0);
   await expect(page.locator('[data-message="38"]')).toContainText("Posted the review on vikashruhilgit/loomwright#398.");
@@ -367,8 +367,8 @@ test("a kernel approval decision renders as the kernel's card, not the owner's b
 
 test("AC6: untrusted text in the running app renders inert", async () => {
   const { page } = await launchScenario("populated");
-  await expect(page.getByRole("region", { name: "Drafted crew member, approval 9" })).toContainText("<img src=x onerror=alert(1)> stays text");
-  await expect(page.getByText("Approval 9 requested (kernel_agent_create) <b>not bold</b>")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Card 9 · Drafted crew member" })).toContainText("<img src=x onerror=alert(1)> stays text");
+  await expect(page.getByText("Card 9 requested (kernel_agent_create) <b>not bold</b>")).toBeVisible();
   await expect(page.getByTestId("screen-chat").locator("img")).toHaveCount(0);
   await expect(page.getByTestId("screen-chat").locator("b")).toHaveCount(0);
 });
@@ -425,7 +425,7 @@ const SHOTS: readonly Shot[] = [
     ready: async (page) => {
       await expect(page.getByRole("region", { name: "Playbook pr-review" })).toBeVisible();
       await expect(page.getByRole("region", { name: "Trigger 8" })).toBeVisible();
-      await expect(page.getByRole("region", { name: "Drafted crew member, approval 9" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Card 9 · Drafted crew member" })).toBeVisible();
       await expect(page.getByText("Paused: retries at")).toBeVisible();
     },
   },
