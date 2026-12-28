@@ -79,9 +79,9 @@ import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loa
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 import { WORDS } from "../../platform/words";
 import { FailureLine } from "../../components/Failure/Failure";
-import type { FailedStep, Failure } from "../../components/Failure/failure-model";
+import { type FailedStep, type Failure, asSentence } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
-import { asSentence, Unreadable } from "./reads";
+import { Unreadable } from "./reads";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({

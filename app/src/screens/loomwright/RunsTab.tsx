@@ -43,7 +43,8 @@ import "./runs.css";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { navigation, useKept } from "../../shell/navigation";
 import { PowerStrip } from "../power/PowerStrip";
-import { asSentence, Unreadable } from "./reads";
+import { asSentence } from "../../components/Failure/failure-model";
+import { Unreadable } from "./reads";
 
 const RUNS_ROUTE = "GET /loomwright/workspaces/:id/automate-runs";
 /** What Start does in this mode, in a few words; the whole sentence is behind the line that shows it. */

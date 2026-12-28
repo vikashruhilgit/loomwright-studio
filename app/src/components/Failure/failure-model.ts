@@ -123,8 +123,8 @@ export interface ReadFailure {
   readonly report: FailureReport;
 }
 
-/** What was being read: Studio's own words for it ("Read the run queue") and the route's declared pattern. */
-export type ReadStep = Pick<FailedStep, "action" | "request">;
+/** What was being read: Studio's own words for it ("Read the run queue"), the route's declared pattern, and the refusals the screen words itself. */
+export type ReadStep = Pick<FailedStep, "action" | "request" | "refused">;
 
 /** A failed read as the owner is told it. A read changes nothing, so nothing was done whatever became of the call. */
 export function readFailureOf(result: ApiResult<unknown> | undefined, step: ReadStep, at: Date = new Date()): ReadFailure {
@@ -133,9 +133,12 @@ export function readFailureOf(result: ApiResult<unknown> | undefined, step: Read
   if (result === undefined) why = "Studio couldn't ask the kernel";
   else if (mayHaveHappened(result)) why = unsureWhy(result).replace(/^The/, "the").replace(/^Something/, "something");
   else if ("connection" in result) why = "Studio couldn't reach the kernel";
-  else why = report.said === undefined ? "the kernel refused" : report.said.replace(/^\[path\]/, "that path").replace(/[.\s]+$/, "");
+  else why = (step.refused?.(report.code, result.status) ?? report.said?.replace(/^\[path\]/, "that path") ?? "the kernel refused").replace(/[.\s]+$/, "");
   return { why, report: { ...report, happened: "no", result: "Nothing was read" } };
 }
+
+/** A read's reason as a sentence of its own. */
+export const asSentence = (why: string): string => `${why.charAt(0).toUpperCase()}${why.slice(1)}${/[!?…]$/.test(why) ? "" : "."}`;
 
 /** What became of it, in the details' words. */
 export const happenedWords = (happened: FailureReport["happened"]): string => (happened === "no" ? "Nothing was done" : "Studio can't tell if it was done");

@@ -50,6 +50,3 @@ export function Unreadable({ latest, route, more, children }: { readonly latest:
     </ReadFailure>
   );
 }
-
-/** The reason as a sentence of its own. */
-export const asSentence = (why: string): string => `${why.charAt(0).toUpperCase()}${why.slice(1)}${/[!?…]$/.test(why) ? "" : "."}`;

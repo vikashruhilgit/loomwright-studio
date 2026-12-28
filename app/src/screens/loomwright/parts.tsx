@@ -9,7 +9,8 @@ import { type ReportView, linkArgs, noMatchWords, reportView, timeText } from ".
 import { actionLink } from "./route";
 import { Loading, LoadingLine, SkeletonLines, type SkeletonShape } from "../../components/Loader/Loader";
 import type { PolledRead } from "./cockpit-api";
-import { type ReadRoute, Unreadable, asSentence } from "./reads";
+import { asSentence } from "../../components/Failure/failure-model";
+import { type ReadRoute, Unreadable } from "./reads";
 import type { Reply } from "../schedules/model";
 import { useKept } from "../../shell/navigation";
 
