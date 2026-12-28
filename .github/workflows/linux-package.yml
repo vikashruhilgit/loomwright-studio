@@ -12,6 +12,12 @@ on:
       - kernel/package-lock.json
       - kernel/scripts/build.mjs
       - kernel/src/host/**
+      - app/electron/keeper/**
+      - app/electron/kernel-place.ts
+      - app/electron/main.ts
+      - app/electron/start-options.ts
+      - app/package.json
+      - app/scripts/windows-proof/keeper.mjs
       - .github/workflows/linux-package.yml
   # For the owner, on any branch.
   workflow_dispatch:
@@ -101,3 +107,39 @@ jobs:
       - name: Bring it in and try it
         timeout-minutes: 16
         run: node windows/linux/check.mjs studio-linux-amd64.tar.gz
+
+  keeper:
+    name: the packaged app keeps its kernel
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Get the Intel file
+        uses: actions/download-artifact@v4
+        with:
+          name: studio-linux-amd64
+
+      # Not signed and not edited, so that nothing more has to be downloaded for it.
+      - name: Package the app
+        shell: bash # PowerShell would cut the last option at its dots
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder --win dir --x64 --publish never -c.win.signAndEditExecutable=false
+
+      - name: Start it, end it and start it again
+        timeout-minutes: 13
+        run: node app/scripts/windows-proof/keeper.mjs "app/release/win-unpacked/Loomwright Studio.exe" studio-linux-amd64.tar.gz

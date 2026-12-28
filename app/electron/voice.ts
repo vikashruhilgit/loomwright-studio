@@ -15,7 +15,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { VOICE_SAMPLE, VOICE_SPEED } from "../src/api/contract";
 import type { VoiceOption, VoicePatch, VoicePlayed, VoiceSettings } from "../src/api/contract";
-import { writeAtomically } from "./settings";
+import { writeAtomically } from "./write-atomically";
 
 export const VOICE_FILENAME = "voice.json";
 export const VOICE_CALLS_FILENAME = "voice-calls.json";
