@@ -9,7 +9,7 @@ It is the same program as the app, started with the word `keeper`. It has no win
 - **It starts** when the owner signs in to Windows and each time Studio is opened. For the sign-in it puts itself in Windows' own list of startup apps, for this user only and with no administrator. If the owner switches it off there, it stays off, and opening Studio still starts it. Only the packaged app does this.
 - **One at a time.** A second one ends. If the kernel had ended for good, the first then tries it once more.
 - **Quitting Studio** doesn't end it. When the keeper ends, however hard, the kernel's pipe closes and the kernel stops too.
-- **Without Studio's Linux** (`LoomwrightStudio` in WSL) it says so in the log and ends. It reads that from the registry, because `wsl.exe` offers to install WSL where it is missing.
+- **Without Studio's Linux** (`LoomwrightStudio` in WSL), or with one that isn't whole, it says so in the log and ends. [The first start](windows-setup.md) brings it in. It reads that from the registry, because `wsl.exe` offers to install WSL where it is missing.
 - **If the keeper itself fails,** nothing starts it until Studio is opened or the owner signs in again.
 
 ## The kernel's life

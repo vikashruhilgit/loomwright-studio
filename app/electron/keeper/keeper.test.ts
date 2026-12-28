@@ -17,7 +17,7 @@ import { openLog } from "./log";
 import { createComputerReader, createPowerReader } from "./readings";
 import { READY_WITHIN_MS, START_EVERY_MS, createKernelRun } from "./run";
 import type { KernelProcess, RunDeps } from "./run";
-import { kernelAnswers, listsLinux } from "./windows";
+import { kernelAnswers, linuxIn } from "./windows";
 
 let dir: string;
 let logged: string[];
@@ -357,11 +357,13 @@ describe("the log", () => {
 });
 
 describe("Windows", () => {
-  it("finds Studio's Linux by its whole name", () => {
-    const listed = (name: string): string => `\r\nHKEY_CURRENT_USER\\Software\\...\\{1}\r\n    DistributionName    REG_SZ    Ubuntu\r\n\r\nHKEY_CURRENT_USER\\Software\\...\\{2}\r\n    DistributionName    REG_SZ    ${name}\r\n\r\nEnd of search: 2 match(es) found.\r\n`;
-    expect(listsLinux(listed("LoomwrightStudio"))).toBe(true);
-    expect(listsLinux(listed("LoomwrightStudio-old"))).toBe(false);
-    expect(listsLinux("")).toBe(false);
+  it("finds Studio's Linux by its whole name, and knows a half-made one by WSL's own state", () => {
+    const listed = (name: string, state: string): string =>
+      `\r\nHKEY_CURRENT_USER\\Software\\...\\Lxss\r\n    DefaultDistribution    REG_SZ    {1}\r\n\r\nHKEY_CURRENT_USER\\Software\\...\\Lxss\\{1}\r\n    State    REG_DWORD    0x1\r\n    DistributionName    REG_SZ    Ubuntu\r\n    BasePath    REG_SZ    C:\\ubuntu\r\n\r\nHKEY_CURRENT_USER\\Software\\...\\Lxss\\{2}\r\n    State    REG_DWORD    ${state}\r\n    DistributionName    REG_SZ    ${name}\r\n    BasePath    REG_SZ    \\\\?\\C:\\Users\\An Owner\\linux\r\n`;
+    expect(linuxIn(listed("LoomwrightStudio", "0x1"))).toEqual({ state: "whole" });
+    expect(linuxIn(listed("LoomwrightStudio", "0x3"))).toEqual({ state: "half", folder: "C:\\Users\\An Owner\\linux" });
+    expect(linuxIn(listed("LoomwrightStudio-old", "0x1"))).toEqual({ state: "none" });
+    expect(linuxIn("")).toEqual({ state: "none" });
   });
 
   it("knows the kernel by its refusal, and sends it no token", async () => {

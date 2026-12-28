@@ -5378,6 +5378,84 @@ export interface StudioBridge {
   talk?: TalkBridge;
   /** Approving a card by voice (D243): the switch and the phrase. Optional, as `prefs`. */
   voiceApproval?: VoiceApprovalBridge;
+  /** The first start on a Windows PC (D238). Only there. */
+  setup?: SetupBridge;
+}
+
+/** What Studio needs of a Windows PC. Chosen, not measured. */
+export const PC_NEEDS = Object.freeze({ build: 22_000, memory_gb: 8, free_gb: 10 });
+
+/** What the main process read of the PC. `null` and `unknown` are "Windows didn't say", never a no. */
+export interface WindowsPc {
+  /** Windows' own build number: 22000 and up is Windows 11. */
+  readonly build: number;
+  /** Whether this copy of Studio is made for the PC's processor. */
+  readonly chip_fits: boolean;
+  readonly memory_gb: number | null;
+  /** The drive that would hold Studio's Linux ("C:"), and its free space. */
+  readonly drive: string;
+  readonly free_gb: number | null;
+  readonly virtualization: "on" | "off" | "unknown";
+  /** Linux on Windows (WSL). `off` also while Windows waits for a restart. */
+  readonly linux: "on" | "off" | "old" | "not_allowed" | "unknown";
+}
+
+/** Why this PC can't run Studio yet. `unknown`: Windows didn't answer. */
+export type SetupBlock = "windows_old" | "chip" | "memory" | "space" | "virtualization" | "not_allowed" | "unknown";
+
+/** Why a step stopped. */
+export type SetupStop =
+  | "space"
+  /** Windows couldn't start Linux at all. */
+  | "virtualization"
+  /** This copy of Studio has no Linux in it. */
+  | "no_file"
+  /** Another, unfinished Linux has Studio's name. */
+  | "name_taken"
+  /** A Linux's disk is in Studio's folder and Windows doesn't know it. */
+  | "unknown_disk"
+  /** Windows holds on to a half-copied Linux. */
+  | "busy"
+  | "no_answer"
+  | "windows"
+  | "kernel";
+
+export interface SetupFailure {
+  readonly at: "turn_on" | "linux" | "kernel";
+  readonly why: SetupStop;
+  /** When, as ISO time. */
+  readonly when: string;
+  /** Windows' own code or Studio's word for it. */
+  readonly code: string;
+  /** What Windows said, without the owner's folder. */
+  readonly said?: string;
+}
+
+/** Where the first start is. Nothing on the PC has changed before `turning_on` or `linux`. */
+export type SetupState =
+  /** Nothing to set up: Studio opens as always. */
+  | { readonly step: "none" }
+  | { readonly step: "checking" }
+  /** Waits for the owner's one yes. `refused`: Windows' question was answered with no. */
+  | { readonly step: "ready"; readonly pc: WindowsPc; readonly refused: boolean }
+  | { readonly step: "blocked"; readonly pc: WindowsPc | null; readonly why: SetupBlock }
+  /** `asking`: Windows' question for an administrator is still open. */
+  | { readonly step: "turning_on"; readonly asking: boolean; readonly update: boolean }
+  /** `refused`: Windows didn't restart when asked. */
+  | { readonly step: "restart"; readonly refused: boolean }
+  | { readonly step: "linux"; readonly percent: number }
+  | { readonly step: "kernel" }
+  | { readonly step: "failed"; readonly failure: SetupFailure };
+
+/** What the owner can press. The main process does only what fits the step it is at. */
+export const SETUP_ACTIONS = ["go", "check", "restart", "later", "help"] as const;
+export type SetupAction = (typeof SETUP_ACTIONS)[number];
+
+export interface SetupBridge {
+  get(): Promise<SetupState>;
+  /** `go`: the yes, or try again. `check`: read the PC again. `help`: open Windows' own page for the reason shown. */
+  press(action: SetupAction): Promise<void>;
+  onState(listener: (state: SetupState) => void): () => void;
 }
 
 /**
