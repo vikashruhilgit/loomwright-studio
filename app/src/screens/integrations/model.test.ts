@@ -30,7 +30,6 @@ import {
   refusalOf,
   peopleText,
   replyOf,
-  replyText,
   rowMeta,
   viewOf,
   whenText,
@@ -137,7 +136,7 @@ describe("the read phases", () => {
     const view = viewOf({ latest: reply, lastOk: undefined });
     expect(view.phase).toBe("unreachable");
     expect(isOffline(view)).toBe(true);
-    expect(view.message).toBe("Couldn't reach the kernel (daemon_not_running).");
+    expect(view.problem).toBe(reply);
     expect(rowMeta(view, false, NOW, USE)).toEqual({ dot: "none", text: "Can't check right now" });
     expect(rowMeta(view, false, NOW, USE).text).not.toMatch(/not connected/i);
   });
@@ -149,11 +148,11 @@ describe("the read phases", () => {
     expect(view.row?.status).toBe("connected");
   });
 
-  it("a refused read is the error phase and keeps the last good row; its words are the kernel's", () => {
+  it("a refused read is the error phase and keeps the last good row", () => {
     const reply = replyOf<ConnectorsResponse>({ ok: false, status: 500, body: { error: "internal", message: "db is locked" } });
     const good = answered(connector("expiring"));
     const view = viewOf({ latest: reply, lastOk: good.lastOk });
-    expect(view).toMatchObject({ phase: "error", state: "expiring", message: "db is locked" });
+    expect(view).toMatchObject({ phase: "error", state: "expiring", problem: reply });
     expect(isOffline(view)).toBe(false);
     expect(rowMeta(viewOf({ latest: reply, lastOk: undefined }), false, NOW, USE).text).toBe("Can't check right now");
   });
@@ -174,12 +173,6 @@ describe("replyOf", () => {
 
   it("a failed IPC call is failed, in Team's words", () => {
     expect(replyOf<unknown>(undefined)).toEqual({ kind: "failed", message: "The request did not reach the kernel." });
-  });
-
-  it("replyText is the message when the kernel sent one, else its error code", () => {
-    expect(replyText({ kind: "refused", status: 409, error: "not_connected", message: "no token", body: { error: "not_connected" } })).toBe("no token");
-    expect(replyText({ kind: "refused", status: 409, error: "not_connected", message: undefined, body: { error: "not_connected" } })).toBe("not_connected");
-    expect(replyText({ kind: "unreachable", message: "Couldn't reach the kernel (timeout)." })).toBe("Couldn't reach the kernel (timeout).");
   });
 });
 

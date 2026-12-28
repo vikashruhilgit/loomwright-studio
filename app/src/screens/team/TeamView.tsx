@@ -19,6 +19,7 @@
 // member's role is its charter persona from `GET /agents/:id` and the task is
 // its running brain message on a live session (`GET /sessions`); and `AgentCard` needs a numeric limit and has no sessions or status
 // slot, so the card is composed here from `CardGrid` and the `card-*` classes.
+import { ReadSentence, alsoOf, isDown } from "../../components/Failure/ReadFailure";
 import { type KeyboardEvent, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RosterEntry, StudioBridge, UsageWindow } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
@@ -88,7 +89,7 @@ function useAgentDetails(api: StudioBridge, ids: readonly string[], eventId: num
         generation.current.set(id, mine);
         void fetchAgentDetail(api, id).then((outcome) => {
           if (generation.current.get(id) !== mine) return;
-          setDetails((prev) => new Map(prev).set(id, outcome.ok ? { status: "ok", detail: outcome.body } : { status: "error", message: outcome.message }));
+          setDetails((prev) => new Map(prev).set(id, outcome.ok ? { status: "ok", detail: outcome.body } : { status: "error", unread: outcome.unread }));
         });
       }
     },
@@ -318,11 +319,7 @@ function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef, usage
 
 // ---- The screen ------------------------------------------------------------------------------
 
-function errorText(error: ResourceError): string {
-  if (error.kind === "refused") return typeof error.body.message === "string" ? `${error.body.error}: ${error.body.message}` : error.body.error;
-  if (error.kind === "not_connected") return error.connection.state === "not_installed" ? "The kernel isn't installed." : `Couldn't reach the kernel (${error.connection.reason}).`;
-  return "The request did not reach the kernel.";
-}
+const DOWN = "The kernel isn't answering, so this can't be read until it is back.";
 
 export interface TeamViewProps {
   readonly api: StudioBridge;
@@ -455,10 +452,12 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   const sessionsError = sessionList === undefined ? sessions?.error : undefined;
   const taskUnread = approvalsError !== undefined || messagesError !== undefined || sessionsError !== undefined ? TASK_UNAVAILABLE : TASK_LOADING;
   const tasksFailed = [
-    ...(approvalsError === undefined ? [] : [`approvals: ${errorText(approvalsError)}`]),
-    ...(messagesError === undefined ? [] : [`messages: ${errorText(messagesError)}`]),
-    ...(sessionsError === undefined ? [] : [`sessions: ${errorText(sessionsError)}`]),
+    ...(approvalsError === undefined ? [] : [{ step: { action: "Read the approvals", request: "GET /approvals" }, error: approvalsError }]),
+    ...(messagesError === undefined ? [] : [{ step: { action: "Read the agents' messages", request: "GET /messages" }, error: messagesError }]),
+    ...(sessionsError === undefined ? [] : [{ step: { action: "Read the sessions", request: "GET /sessions" }, error: sessionsError }]),
   ];
+  // The first one the window doesn't say itself, with the others' codes in its details.
+  const [firstFailed, ...alsoFailed] = [...tasksFailed.filter((f) => !isDown(f.error)), ...tasksFailed.filter((f) => isDown(f.error))];
   const inspectorOpen = selected !== undefined && !creating;
   // A routed id the answered roster lacks opens no inspector (which takes focus itself): when focus fell to <body>
   // with the link's screen, it lands on the first card, once per route, so a later refetch never takes it.
@@ -479,7 +478,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
     body = (
       <div className="team-state" role="alert" data-testid="team-error">
         <p className="team-state-title">Couldn't load the team</p>
-        <p className="team-state-note">{errorText(failed)}</p>
+        <ReadSentence latest={failed} step={{ action: "Read the team", request: "GET /agents" }} down={DOWN}>{(why) => <p className="team-state-note">{why}</p>}</ReadSentence>
       </div>
     );
   } else if (loading) {
@@ -497,10 +496,14 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   } else {
     body = (
       <>
-        {tasksFailed.length === 0 ? null : (
-          <p className="team-notice team-notice-error" role="alert" data-testid="team-tasks-error">
-            Couldn't read what the agents are doing ({tasksFailed.join("; ")})
-          </p>
+        {firstFailed === undefined ? null : (
+          <ReadSentence latest={firstFailed.error} step={firstFailed.step} down={DOWN} more={alsoFailed.map((f) => alsoOf(f.error, f.step))}>
+            {(why) => (
+              <p className="team-notice team-notice-error" role="alert" data-testid="team-tasks-error">
+                {`Couldn't read what the agents are doing. ${why}`}
+              </p>
+            )}
+          </ReadSentence>
         )}
         <CardGrid label="Agents">
           {roster.map((agent) => {

@@ -5,6 +5,8 @@
 // usage state beside the title. Every value is the
 // kernel's own answer (the live store and the screen's two reads); nothing here is
 // predicted or defaulted, and an unset value reads "not set".
+import { ReadSentence } from "../../components/Failure/ReadFailure";
+import type { ReadStep } from "../../components/Failure/failure-model";
 import { FailureLine } from "../../components/Failure/Failure";
 import { useState } from "react";
 import type { Approval, PlaybookChangeResponse, PlaybookListing, PlaybookRun, RosterEntry, Trigger, UsageWindow } from "../../api/contract";
@@ -117,12 +119,14 @@ function PolicyRow({ label, value, setBy, mono = false, note, title }: { readonl
   );
 }
 
-function RunsSection({ runs }: { readonly runs: Read<readonly PlaybookRun[]> }) {
+const READ_RUNS: ReadStep = { action: "Read the playbook's runs", request: "GET /playbooks/:id/runs" };
+
+function RunsSection({ playbookId, runs }: { readonly playbookId: number; readonly runs: Read<readonly PlaybookRun[]> }) {
   if (runs.data === undefined) {
     return (
       <section className="pb-block" aria-labelledby="pb-h-runs" data-testid={IDS.runs}>
         <h3 id="pb-h-runs">Recent runs</h3>
-        {runs.failed ? <p className="pb-cap">The runs could not be read from the kernel.</p> : <Skeleton rows={1} what="recent runs" />}
+        {runs.unread !== undefined ? <ReadSentence latest={runs.unread} step={READ_RUNS} of={playbookId} down="The kernel isn't answering.">{(why) => <p className="pb-cap">{`The runs couldn't be read. ${why}`}</p>}</ReadSentence> : <Skeleton rows={1} what="recent runs" />}
       </section>
     );
   }
@@ -130,7 +134,7 @@ function RunsSection({ runs }: { readonly runs: Read<readonly PlaybookRun[]> }) 
   return (
     <section className="pb-block" aria-labelledby="pb-h-runs" data-testid={IDS.runs}>
       <h3 id="pb-h-runs">Recent runs</h3>
-      {runs.failed ? <p className="pb-cap">Last known: the runs could not be refreshed.</p> : null}
+      {runs.unread !== undefined ? <ReadSentence latest={runs.unread} step={READ_RUNS} of={playbookId} down="The kernel isn't answering.">{(why) => <p className="pb-cap">{`Last known: the runs couldn't be read again. ${why}`}</p>}</ReadSentence> : null}
       {shown.length === 0 ? (
         <p className="pb-cap">{NO_RUNS}</p>
       ) : (
@@ -439,7 +443,7 @@ export function PlaybookDetail({
         )}
         {turnOnOpen && !on ? <TurnOnNote playbook={playbook} approval={approval} actions={actions} /> : null}
         <TokensSection playbook={playbook} runs={runs} />
-        <RunsSection runs={runs} />
+        <RunsSection playbookId={playbook.id} runs={runs} />
       </aside>
     </div>
   );

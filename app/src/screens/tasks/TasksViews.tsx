@@ -4,6 +4,8 @@
 // `TasksScreen.tsx`'s, and so is the count line, which the shell's title bar draws
 // (`./subtitle.ts`). Every string a card carries (a title, an agent, a state
 // word) is untrusted and passes through `./model.ts`'s escaping.
+import { ReadFailure, type Unread, isDown } from "../../components/Failure/ReadFailure";
+import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
 import { memo, useCallback, useId } from "react";
 import type { ReactNode, Ref } from "react";
 import type { ApiResult, Approval, PausedRunRetireResponse, PausedRunView, RosterEntry, TaskBoardItem, UnclosedRunView } from "../../api/contract";
@@ -33,8 +35,6 @@ export const EMPTY_NOTE =
   "A task appears here when Wright or a crew member takes on work with more than one step. Sessions and playbook runs show up beside them. Ask Wright for something and the first card lands in Working.";
 
 /** Why the last read of the board failed: the kernel did not answer, or it refused. */
-export type ReadError = { readonly kind: "connection" } | { readonly kind: "refused"; readonly status: number; readonly code: string; readonly message: string | undefined };
-
 // ---- small helpers ------------------------------------------------------------------------------
 
 /** The avatar's agent: the roster's shape and hue when the agent is on it; a neutral one otherwise. */
@@ -117,22 +117,19 @@ export function TasksLoading() {
   );
 }
 
-export function TasksFailure({ error, onRetry }: { readonly error: ReadError | undefined; readonly onRetry: () => void }) {
-  const connection = error?.kind === "connection";
+export const READ_TASKS: ReadStep = { action: "Read the tasks", request: "GET /tasks" };
+
+export function TasksFailure({ error, onRetry }: { readonly error: Unread; readonly onRetry: () => void }) {
   return (
     <TasksFrame state="error">
       <div className="tasks-fail" role="alert" data-testid="tasks-error">
         <h2 className="tasks-fail-title">Couldn't load tasks</h2>
-        <p className="tasks-fail-note">
-          {connection
-            ? "The kernel isn't answering, so tasks can't be read until it is back. This screen reads again on its own."
-            : "The kernel answered, but the tasks request failed. Nothing on this screen was changed."}
-        </p>
-        {error === undefined || error.kind === "connection" ? null : (
-          <p className="tasks-fail-detail" data-testid="tasks-error-detail">
-            GET /tasks · {error.status} · {error.code}
-            {error.message === undefined ? "" : ` · ${error.message}`}
-          </p>
+        {isDown(error) ? (
+          <p className="tasks-fail-note">The kernel isn't answering, so tasks can't be read until it is back. This screen reads again on its own.</p>
+        ) : (
+          <ReadFailure latest={error} step={READ_TASKS}>
+            {(why) => <p className="tasks-fail-note" data-testid="tasks-error-detail">{`${asSentence(why)} Nothing on this screen was changed.`}</p>}
+          </ReadFailure>
         )}
         <div>
           <Button size="row" onClick={onRetry}>

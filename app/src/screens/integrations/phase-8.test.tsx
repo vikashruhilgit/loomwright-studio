@@ -522,7 +522,7 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
     await waitFor(() => expect((screen.getByTestId(IDS.upgradeAccept) as HTMLButtonElement).disabled).toBe(false));
     started.answer.upgrade = () => refused(502, { error: "github_failed", message: "GitHub did not answer" });
     fireEvent.click(screen.getByTestId(IDS.upgradeCheck));
-    await waitFor(() => expect(screen.getByTestId(IDS.upgradeError).textContent).toContain("GitHub did not answer"));
+    await waitFor(() => expect(screen.getByTestId(IDS.upgradeError).textContent).toBe("Couldn't read where to accept the new permissions. Something failed inside the kernel."));
     expect(screen.queryByTestId(IDS.readError)).toBeNull();
   });
 
@@ -584,7 +584,7 @@ describe("the repos and their rules in GitHub's pane", () => {
 
   it("a failed read of the rules keeps the repos and says so beside them, never as the screen's read error", async () => {
     const kernel = createKernel({ connectors: () => ok({ connectors: [appConnector("connected")] }) });
-    // The other suites' fake kernel answers no policy route at all (404).
+    kernel.fake.route(POLICIES, () => refused(500, { error: "internal" }));
     await mountScreen(kernel);
     await waitFor(() => expect(screen.getByTestId(IDS.policyError).textContent).toContain("Couldn't read who approves a merge"));
     expect(line("octo-owner/site").textContent).toBe("octo-owner/siteCan't check right now");

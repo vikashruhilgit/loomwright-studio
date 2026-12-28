@@ -166,7 +166,7 @@ describe("parseSettings: the contract's known fields, nothing else", () => {
   it("viewReply turns an ok body into the view, a malformed one into a failed reply, and passes every other reply through", () => {
     const ok = viewReply({ kind: "ok", status: 200, body: body() as never });
     expect(ok.kind).toBe("ok");
-    expect(viewReply({ kind: "ok", status: 200, body: { nonsense: true } as never })).toEqual({ kind: "failed", message: "the settings answer was not understood" });
+    expect(viewReply({ kind: "ok", status: 200, body: { nonsense: true } as never })).toMatchObject({ kind: "refused", status: 200, error: "invalid_response" });
     const unreachable = { kind: "unreachable", message: "m" } as const;
     expect(viewReply(unreachable)).toBe(unreachable);
   });

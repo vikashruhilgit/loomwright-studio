@@ -33,8 +33,6 @@ import {
   memoryRoot,
   modifiedText,
   openDraft,
-  refusalLine,
-  refusalOf,
   sizeText,
   versionOf,
 } from "./model";
@@ -382,25 +380,3 @@ describe("size, time and version text", () => {
 });
 
 // ---- reading an answer --------------------------------------------------------------------------------------------------
-
-describe("reading an answer", () => {
-  const refused = (status: number, error: unknown): ApiResult<unknown> => ({ ok: false, status, body: { error } as never });
-
-  it("takes the status and the code of a refusal, and the reason a kernel did not answer", () => {
-    expect(refusalOf({ ok: true, status: 200, body: {} })).toBeUndefined();
-    expect(refusalOf(refused(400, "not_markdown"))).toEqual({ status: 400, code: "not_markdown" });
-    expect(refusalOf(refused(413, "body_too_large"))).toEqual({ status: 413, code: "body_too_large" });
-    expect(refusalOf(refused(500, 7))).toEqual({ status: 500, code: "unknown_error" });
-    expect(refusalOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } })).toEqual({ status: 0, code: "timeout" });
-    expect(refusalOf({ ok: false, status: 0, connection: { state: "not_installed", dataDir: "/x" } })).toEqual({ status: 0, code: "not_installed" });
-  });
-
-  it("writes a code that carries a control character as an escape", () => {
-    expect(refusalOf(refused(400, "bad\u001bcode"))).toEqual({ status: 400, code: "bad\\x1bcode" });
-  });
-
-  it("names a failed read by its request, status and code", () => {
-    expect(refusalLine("GET /memory", { status: 500, code: "store_unreadable" })).toBe("GET /memory · 500 · store_unreadable");
-    expect(refusalLine("GET /memory", { status: 0, code: "timeout" })).toBe("GET /memory · no answer · timeout");
-  });
-});

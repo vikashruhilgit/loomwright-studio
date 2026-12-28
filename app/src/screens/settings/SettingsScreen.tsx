@@ -36,9 +36,9 @@ import type { CommandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
 import { useHomeDir } from "../../shell/useHomeDir";
 import { useLiveStore } from "../../store/react";
-import { failureDetail } from "../schedules/model";
 import { FailureLine } from "../../components/Failure/Failure";
-import type { Failure } from "../../components/Failure/failure-model";
+import { ReadFailure, isDown, untold } from "../../components/Failure/ReadFailure";
+import { type Failure, type ReadStep, asSentence } from "../../components/Failure/failure-model";
 import { menubarActions } from "../menubar/MenubarHost";
 import { useFeedRefetch } from "../schedules/useSchedule";
 import { AiProvidersPane } from "./AiProviders";
@@ -111,6 +111,8 @@ const THEMES: readonly { readonly theme: ThemePreference; readonly label: string
   { theme: "dark", label: "Dark", testId: IDS.themeDark },
 ];
 
+const READ: ReadStep = { action: "Read the settings", request: "GET /settings" };
+
 export interface SettingsScreenProps {
   readonly api: StudioBridge;
   /** Defaults to the app's one registry. */
@@ -143,9 +145,9 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
 
   const connectionDown = connection.state === "reconnecting" || connection.state === "unreachable" || connection.state === "not_installed";
   const latest = read.latest;
-  const offline = connectionDown || latest?.kind === "unreachable";
+  const offline = connectionDown || isDown(latest);
   const view = read.lastOk;
-  const failed = latest !== undefined && (latest.kind === "refused" || latest.kind === "failed") ? latest : undefined;
+  const failed = untold(latest);
 
   // A live event refetches the view; the feed's own baseline at mount is not one.
   useFeedRefetch(newestSettingsEventId(eventLog), refetch);
@@ -202,10 +204,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
           <WarnGlyph />
           <h3 className="settings-title">Couldn't load how Claude is paid for</h3>
         </div>
-        <p>{failed.kind === "refused" ? `The kernel answered, but the settings request failed (${failed.status}). Nothing on this screen was changed.` : "The kernel did not answer the settings request. Nothing on this screen was changed."}</p>
-        <div className="settings-fail-detail settings-mono" data-testid={IDS.errorDetail}>
-          {failureDetail("GET /settings", failed)}
-        </div>
+        <ReadFailure latest={failed} step={READ}>{(why) => <p data-testid={IDS.errorDetail}>{`${asSentence(why)} Nothing on this screen was changed.`}</p>}</ReadFailure>
         <div>
           <Button size="row" variant="secondary" disabled={offline} onClick={refetch} data-testid={IDS.retry}>
             Try again
@@ -213,7 +212,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         </div>
       </div>
     );
-  } else if (latest?.kind === "unreachable" || (latest === undefined && connectionDown)) {
+  } else if (isDown(latest) || (latest === undefined && connectionDown)) {
     placeholder = (
       <div className="settings-unknown" data-testid={IDS.unknown}>
         <h3 className="settings-title">Status unknown</h3>
@@ -223,7 +222,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
   } else placeholder = <Skeleton testId={IDS.loading} what="how Claude is paid for" rows={2} />;
 
   const showKernelSection = view !== undefined;
-  const showKernelSkeleton = view === undefined && failed === undefined && !(latest?.kind === "unreachable" || (latest === undefined && connectionDown));
+  const showKernelSkeleton = view === undefined && failed === undefined && !(isDown(latest) || (latest === undefined && connectionDown));
 
   const login = prefs?.launchAtLogin;
   const note = login === undefined ? undefined : loginNote(login, preferences.loginRefused);
@@ -239,9 +238,13 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         </div>
       )}
       {view !== undefined && failed !== undefined ? (
-        <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.notice}>
-          {`Couldn't refresh the settings: ${failureDetail("GET /settings", failed)}. What is shown is the last read.`}
-        </p>
+        <ReadFailure latest={failed} step={READ}>
+          {(why) => (
+            <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.notice}>
+              {`Couldn't refresh the settings: ${why}. What is shown is the last read.`}
+            </p>
+          )}
+        </ReadFailure>
       ) : null}
       <nav className="settings-nav" aria-label="Settings">
         {SETTINGS_PANES.map(([id, label]) => (

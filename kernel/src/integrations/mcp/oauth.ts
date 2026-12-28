@@ -48,7 +48,8 @@ import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { McpClientError, guardedFetch, mcpUrlAllowed } from "./client.js";
 import type { McpHttpOptions } from "./client.js";
 import type { McpCredential } from "./credential.js";
-import type { McpKind } from "./rows.js";
+import { mcpAccount } from "./rows.js";
+import type { McpKind, McpTarget } from "./rows.js";
 
 /** How long one connect window lives: 10 minutes from the clock at the moment it opens. */
 export const MCP_WINDOW_MS = 10 * 60 * 1000;
@@ -76,6 +77,7 @@ export const MCP_CONNECT_REFUSALS = Object.freeze([
   "account_unknown",
   "account_changed",
   "account_not_expected",
+  "account_already_connected",
   "permission_missing",
   "tools_list_failed",
   "credential_failed",
@@ -97,6 +99,7 @@ const PAGES: Readonly<Partial<Record<McpConnectRefusal | "done" | "state_mismatc
   account_unknown: { heading: "Connection did not finish", text: "The service did not say which account this is. Return to Studio and connect again." },
   account_changed: { heading: "This is a different account", text: "Studio is set up with another account, so nothing changed. To use this one, disconnect in Studio first, then connect again." },
   account_not_expected: { heading: "This is a different account", text: "It is not the account typed into Studio, so nothing was connected. Return to Studio to see what you can do." },
+  account_already_connected: { heading: "This account is already connected", text: "Studio already uses this account, so nothing changed. Return to Studio." },
   permission_missing: { heading: "A permission was left out", text: "Studio needs every permission it asked for, so nothing was connected. Return to Studio to see which one, then connect again." },
   tools_list_failed: { heading: "Connection did not finish", text: "Studio signed in but could not read the service's tools. Return to Studio and connect again." },
   credential_failed: { heading: "Connection did not finish", text: "Studio could not store the sign-in safely. Return to Studio and connect again." },
@@ -126,6 +129,8 @@ export type McpWindowOutcome<T> = { readonly ok: true; readonly value: T } | { r
 /** What `open` is told. */
 export interface McpOpenParams<T> {
   readonly kind: McpKind;
+  /** Which of the kind's accounts the window is for. Default: the first. */
+  readonly slot?: string;
   readonly serverUrl: string;
   /** Asked for in the registration and the authorization request, when the connector's definition names one. */
   readonly scope?: string;
@@ -167,8 +172,8 @@ export interface McpOpenRefused {
 export interface McpOAuth {
   /** Open the one window, or say why not. Never throws. */
   open<T>(params: McpOpenParams<T>): Promise<McpOpened<T> | McpOpenRefused>;
-  /** Close the window if it is for `kind`; whether one was open. */
-  cancel(kind: McpKind): boolean;
+  /** Close the window if it is for `target`; whether one was open. */
+  cancel(target: McpTarget): boolean;
   /** Whether a window is open now (its listener is bound). */
   isOpen(): boolean;
   /** The open window's listener address, for a test to check it is bound to 127.0.0.1 only. */
@@ -184,6 +189,7 @@ export interface McpOAuthDeps extends McpHttpOptions {
 /** One open window. */
 interface Window {
   readonly kind: McpKind;
+  readonly slot: string;
   readonly expiresAtMs: number;
   /** Null once spent (and before it is minted). */
   state: string | null;
@@ -312,6 +318,7 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
     });
     const win: Window = {
       kind: params.kind,
+      slot: params.slot ?? "",
       expiresAtMs: startMs + windowMs,
       state: null,
       server: undefined,
@@ -514,9 +521,10 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
     }
   }
 
-  function cancel(kind: McpKind): boolean {
+  function cancel(target: McpTarget): boolean {
+    const { kind, slot } = mcpAccount(target);
     const win = current;
-    if (win === undefined || win.kind !== kind || win.committed) return false;
+    if (win === undefined || win.kind !== kind || win.slot !== slot || win.committed) return false;
     closeListener(win);
     settle(win, { ok: false, reason: "cancelled" });
     return true;

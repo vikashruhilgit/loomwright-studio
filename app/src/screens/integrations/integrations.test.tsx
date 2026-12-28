@@ -364,13 +364,13 @@ describe("live updates", () => {
     expect(screen.getByRole("heading", { name: "Status unknown" })).toBeTruthy();
   });
 
-  it("a failed IPC call is a read error in Team's words, not 'not connected'", async () => {
+  it("a failed IPC call is a read error in plain words, not 'not connected'", async () => {
     await startScreen({
       connectors: () => {
         throw new Error("ipc closed");
       },
     });
-    expect(screen.getByTestId(IDS.readError).textContent).toBe("Couldn't read the connectors: The request did not reach the kernel.");
+    expect(screen.getByTestId(IDS.readError).textContent).toBe("Couldn't read the connectors: Studio couldn't ask the kernel.");
     expect(rowWords()).toBe("Can't check right now");
     expect(screen.queryByTestId(IDS.empty)).toBeNull();
     expect(screen.getByRole("heading", { name: "Status unknown" })).toBeTruthy();
@@ -424,7 +424,7 @@ describe("live updates", () => {
     kernel.connectors = () => refused(500, { error: "connector_failed", message: "the connector could not answer" });
     emit(kernel, "connector_status");
     const alert = await screen.findByTestId(IDS.readError);
-    expect(alert.textContent).toBe("Couldn't read the connectors: the connector could not answer");
+    expect(alert.textContent).toBe("Couldn't read the connectors: something failed inside the kernel.");
     expect(rowWords()).toBe("Mason can use it");
   });
 });

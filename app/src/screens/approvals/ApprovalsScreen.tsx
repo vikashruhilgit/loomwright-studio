@@ -47,6 +47,8 @@
 // The shell hands screens no bridge, so the exported component reads
 // `window.api` itself and calls no store hook before that check: with no
 // bridge (a unit test of the shell) it renders a plain state, never a throw.
+import type { ReadStep } from "../../components/Failure/failure-model";
+import { ReadFailure, ReadSentence, type Unread, isDown, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type {
@@ -249,12 +251,10 @@ function messageFor(id: number, messages: readonly BrainMessage[] | undefined): 
   return found;
 }
 
-function errorText(error: ResourceError): string {
-  if (error.kind === "not_connected") return "The kernel isn't answering, so nothing here can be read or decided until it is back.";
-  if (error.kind === "bridge_failed") return "The request failed before it reached the kernel.";
-  const message = typeof error.body.message === "string" ? `: ${printable(error.body.message)}` : "";
-  return `The kernel refused the read (${error.status} ${printable(String(error.body.error))})${message}.`;
-}
+const DOWN = "The kernel isn't answering, so nothing here can be read or decided until it is back.";
+const READ_APPROVALS: ReadStep = { action: "Read the approvals", request: "GET /approvals" };
+const READ_GRANTS: ReadStep = { action: "Read the standing grants", request: "GET /approvals/grants" };
+const READ_MESSAGES: ReadStep = { action: "Read the agent's messages", request: "GET /messages" };
 
 async function send<R>(api: StudioBridge, req: ApiRequest): Promise<ApiResult<R> | undefined> {
   try {
@@ -274,15 +274,15 @@ interface InFlightDecision {
 /** Why the selected approval is no longer in the list. Only what the screen itself knows; never a guessed cause. */
 type GoneReason = "left" | "hidden";
 
-/** A read that failed after an earlier one answered: the data on screen is the older answer. Not for `not_connected`: the shell's band says that. */
+/** A read that failed after an earlier one answered: the data on screen is the older answer. Not for a kernel that is down: the shell's band says that. */
 function staleError(data: unknown, error: ResourceError | undefined): ResourceError | undefined {
-  return data !== undefined && error !== undefined && error.kind !== "not_connected" ? error : undefined;
+  return data !== undefined && error !== undefined && !isDown(error) ? error : undefined;
 }
 
 interface DecidedRead {
   readonly approvals: readonly Approval[];
   readonly loading: boolean;
-  readonly error: string | undefined;
+  readonly error: Unread | undefined;
 }
 
 function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonly registry: CommandRegistry }) {
@@ -423,7 +423,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
     void send<ApprovalsResponse>(api, { method: "GET", path: "/approvals", query: { all: "1" } }).then((result) => {
       if (!live) return;
       if (result?.ok === true) setDecided({ approvals: result.body.approvals, loading: false, error: undefined });
-      else setDecided((d) => ({ ...d, loading: false, error: errorText(result === undefined || result.ok ? { kind: "bridge_failed" } : "connection" in result ? { kind: "not_connected", connection: result.connection } : { kind: "refused", status: result.status, body: result.body }) }));
+      else setDecided((d) => ({ ...d, loading: false, error: unreadOf(result) }));
     });
     return () => {
       live = false;
@@ -780,9 +780,13 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   // A refetch that failed keeps the last good list on screen; say it is the older answer, never pass it off as fresh.
   const staleNote =
     approvalsStale === undefined ? null : (
-      <p className="approvals-stale" role="status" data-testid="approvals-stale">
-        This list is from the last read that answered; the latest one failed. {errorText(approvalsStale)}
-      </p>
+      <ReadFailure latest={approvalsStale} step={READ_APPROVALS}>
+        {(why) => (
+          <p className="approvals-stale" role="status" data-testid="approvals-stale">
+            {`This list is from the last read that answered; the latest one failed: ${why}.`}
+          </p>
+        )}
+      </ReadFailure>
     );
 
   const revokeDialog =
@@ -823,7 +827,9 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
           {state === "error" ? (
             <div className="approvals-empty" role="alert" data-testid="approvals-error" ref={singleRegion} tabIndex={-1}>
               <h2 className="approvals-empty-title">Couldn't load approvals.</h2>
-              <p className="approvals-empty-note">{approvals?.error === undefined ? "" : errorText(approvals.error)}</p>
+              {approvals?.error === undefined ? null : (
+                <ReadSentence latest={approvals.error} step={READ_APPROVALS} down={DOWN}>{(why) => <p className="approvals-empty-note">{why}</p>}</ReadSentence>
+              )}
               <p className="approvals-empty-note">This screen reloads on its own once the kernel answers.</p>
             </div>
           ) : (
@@ -862,7 +868,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
             selectedKey={selected === undefined ? null : String(selected.id)}
             onSelect={(item) => setSelectedId(Number(item.key))}
           />
-          {showDecided && decided.error !== undefined ? <p className="approvals-note">{decided.error}</p> : null}
+          {showDecided && decided.error !== undefined ? <ReadSentence latest={decided.error} step={READ_APPROVALS} down={DOWN}>{(why) => <p className="approvals-note">{why}</p>}</ReadSentence> : null}
           {showDecided && decided.loading ? <LoadingLine text="Reading decided approvals…" className="approvals-note" /> : null}
         </div>
         <div className="approvals-detail-pane">
@@ -1345,9 +1351,13 @@ function Outcome({ approval: a, message, messagesError, focusRef }: OutcomeProps
           </pre>
         )}
         {messagesError === undefined ? null : (
-          <p className="approvals-note" data-testid="approval-message-error">
-            Couldn't read the agent's messages{message === undefined ? "" : "; this one is from the last read that answered"}. {errorText(messagesError)}
-          </p>
+          <ReadSentence latest={messagesError} step={READ_MESSAGES} down={DOWN}>
+            {(why) => (
+              <p className="approvals-note" data-testid="approval-message-error">
+                {`Couldn't read the agent's messages${message === undefined ? "" : "; this one is from the last read that answered"}. ${why}`}
+              </p>
+            )}
+          </ReadSentence>
         )}
       </div>}
     </div>
@@ -1371,7 +1381,7 @@ interface GrantsSectionProps {
 function GrantsSection({ grants, error, staleError: stale, loading, headingRef, notice, busyIds, onRevoke }: GrantsSectionProps) {
   const headingId = useId();
   let body: ReactNode;
-  if (grants === undefined && error !== undefined) body = <p className="approvals-note">Couldn't load grants. {errorText(error)}</p>;
+  if (grants === undefined && error !== undefined) body = <ReadSentence latest={error} step={READ_GRANTS} down={DOWN}>{(why) => <p className="approvals-note">{`Couldn't load grants. ${why}`}</p>}</ReadSentence>;
   else if (grants === undefined || loading) body = <LoadingLine text="Reading grants…" className="approvals-note" />;
   else if (grants.length === 0)
     body = <p className="approvals-note">No standing grants. "Always for this playbook" adds one; it shows here with Revoke.</p>;
@@ -1408,9 +1418,13 @@ function GrantsSection({ grants, error, staleError: stale, loading, headingRef, 
         Standing grants{grants === undefined || grants.length === 0 ? "" : ` (${grants.length})`}
       </h2>
       {stale === undefined ? null : (
-        <p className="approvals-note" role="status" data-testid="grants-stale">
-          These grants are from the last read that answered; the latest one failed. {errorText(stale)}
-        </p>
+        <ReadFailure latest={stale} step={READ_GRANTS}>
+          {(why) => (
+            <p className="approvals-note" role="status" data-testid="grants-stale">
+              {`These grants are from the last read that answered; the latest one failed: ${why}.`}
+            </p>
+          )}
+        </ReadFailure>
       )}
       {body}
       {notice === undefined ? null : (

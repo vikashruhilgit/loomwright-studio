@@ -43,6 +43,7 @@ import { runStep, runStepAsync } from "../loop/steps.js";
 import { MAX_WAKEUP_REASON, RESERVED_WAKEUP_REASON_PREFIXES, isReservedWakeupReason, scheduleWakeup } from "../loop/wakeups.js";
 import type { SessionManager } from "../sessions/manager.js";
 import { ALWAYS_HELD_TOOLS } from "../sessions/policy.js";
+import { MCP_PROXY_SESSION_PREFIX } from "../sessions/tool-list.js";
 import type { HeldToolCheck } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { kernelVersion } from "../version.js";
@@ -550,6 +551,12 @@ export function contributedToolHandler(contributed: ContributedTool, ctx: Kernel
   };
 }
 
+/** Every connection's tools, and only theirs (`integrations/mcp/tools.ts`): what may wait for the SDK's tool search. */
+const CONNECTION_TOOL = MCP_PROXY_SESSION_PREFIX.slice(`mcp__${KERNEL_MCP_SERVER_NAME}__`.length);
+
+/** D248: a tool with this is in the prompt from the start, also where the search is on. It changes nothing where it is off. */
+const LOADS_AT_ONCE = Object.freeze({ alwaysLoad: true });
+
 /**
  * The SDK tool definitions: the phase 1 six delegating to
  * `kernelToolHandlers(ctx)`, then each contributed tool. `catalogue` (default:
@@ -565,10 +572,10 @@ export function kernelToolDefinitions(
 ): SdkMcpToolDefinition<z.ZodRawShape>[] {
   const handlers = kernelToolHandlers(ctx);
   return [
-    ...KERNEL_TOOL_NAMES.map((name) => tool(name, descriptions[name], shapes[name] as z.ZodRawShape, (args) => handlers[name](args))),
+    ...KERNEL_TOOL_NAMES.map((name) => tool(name, descriptions[name], shapes[name] as z.ZodRawShape, (args) => handlers[name](args), LOADS_AT_ONCE)),
     ...contributed.map((t) => {
       const handler = contributedToolHandler(t, ctx, catalogue);
-      return tool(t.name, publishedDescription(t.name, t.description, catalogue), t.shape, (args) => handler(args));
+      return tool(t.name, publishedDescription(t.name, t.description, catalogue), t.shape, (args) => handler(args), t.name.startsWith(CONNECTION_TOOL) ? undefined : LOADS_AT_ONCE);
     }),
   ];
 }

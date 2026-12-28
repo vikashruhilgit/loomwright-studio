@@ -8,6 +8,7 @@
 // read never drops what is held: the screen shows it as the last known history.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { StudioBridge, TriggerFiresResponse } from "../../api/contract";
+import type { FailedReply } from "../../components/Failure/ReadFailure";
 import { readFires } from "./actions";
 import { type History, type Reply, appendOlderPage, mergeFirstPage } from "./model";
 
@@ -19,7 +20,7 @@ interface Held {
   readonly latest: Reply<TriggerFiresResponse> | undefined;
   readonly olderBusy: boolean;
   /** Why the last "Load older" did not land. */
-  readonly olderError: string | undefined;
+  readonly olderError: FailedReply | undefined;
 }
 
 const NONE: Held = { id: undefined, history: undefined, latest: undefined, olderBusy: false, olderError: undefined };
@@ -28,7 +29,7 @@ export interface HistoryView {
   readonly history: History | undefined;
   readonly latest: Reply<TriggerFiresResponse> | undefined;
   readonly olderBusy: boolean;
-  readonly olderError: string | undefined;
+  readonly olderError: FailedReply | undefined;
   /** Read the first page again (the history stays on screen until it lands). */
   readonly refetch: () => void;
   /** Read the next older page, when there is one. */
@@ -80,7 +81,7 @@ export function useHistory(api: StudioBridge, triggerId: number | undefined): Hi
       if (olderSeq.current === mine) olderInFlight.current = false;
       setHeld((prev) => {
         if (prev.id !== triggerId) return prev;
-        if (reply.kind !== "ok") return { ...prev, olderBusy: false, olderError: reply.kind === "refused" ? reply.error : reply.message };
+        if (reply.kind !== "ok") return { ...prev, olderBusy: false, olderError: reply };
         // A refetch moved the cursor meanwhile: this page no longer follows the history.
         if (prev.history === undefined || prev.history.cursor !== cursor) return { ...prev, olderBusy: false };
         return { ...prev, olderBusy: false, history: appendOlderPage(prev.history, reply.body) };

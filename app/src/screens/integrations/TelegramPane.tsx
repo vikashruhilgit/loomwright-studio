@@ -14,13 +14,14 @@
 // default, brief sends no approval buttons), Pair again and Unpair (the token stays). Every write goes to the kernel and the pane shows the kernel's answer, never a local edit.
 //
 // Every string from the kernel or Telegram (the bot's @username) is untrusted data: a React text child, never markup.
+import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ApiRequest, ApiResult, GatewayResponse, StudioBridge, TelegramChannelView, TelegramPairResponse, TelegramResponse } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { timeText } from "../../components/format";
 import { useEscape } from "./McpConnect";
-import { type Reply, type RowDot, CANT_CHECK, INTEGRATIONS_TEST_IDS as IDS, replyOf, replyText } from "./model";
+import { type Reply, type RowDot, CANT_CHECK, INTEGRATIONS_TEST_IDS as IDS, replyOf } from "./model";
 import { CheckGlyph, ChevronGlyph, LockGlyph, ClockGlyph, ServiceTile, WarnGlyph } from "./parts";
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
@@ -47,7 +48,7 @@ export interface TelegramRead {
   readonly telegram: TelegramChannelView | undefined;
   readonly remote: boolean | undefined;
   /** Why the last read failed, when it did. */
-  readonly error: string | undefined;
+  readonly error: Unread | undefined;
 }
 
 /** `GET /gateway/telegram` and `GET /gateway` (Remote mode), read on mount and on `refetch`. */
@@ -62,7 +63,7 @@ export function useTelegram(api: StudioBridge): { readonly read: TelegramRead; r
       setRead((prev) => ({
         telegram: t.kind === "ok" ? t.body.telegram : prev.telegram,
         remote: g.kind === "ok" ? g.body.settings.remote : prev.remote,
-        error: t.kind === "ok" ? undefined : replyText(t),
+        error: t.kind === "ok" ? undefined : t,
       }));
     });
   }, [api]);
@@ -208,7 +209,9 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
     ) : (
       <div className="integrations-empty" data-testid={IDS.telegramError}>
         <h2>Status unknown</h2>
-        <p>{`Couldn't read Telegram's setup: ${read.error}`}</p>
+        <ReadSentence latest={read.error} step={{ action: "Read Telegram's setup", request: "GET /gateway/telegram" }} down="The kernel isn't answering.">
+          {(why) => <p>{`Couldn't read Telegram's setup. ${why}`}</p>}
+        </ReadSentence>
       </div>
     );
   } else if (t.token_stored !== true && !settingUp) {

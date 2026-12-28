@@ -9,9 +9,9 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect } from "node:net";
-import type { AddressInfo, LookupFunction, Socket } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import type { Duplex } from "node:stream";
-import { bareHost } from "./addresses";
+import { bareHost, only } from "./addresses";
 import type { Address, Vet } from "./addresses";
 import type { BrowserReason } from "./types";
 
@@ -34,9 +34,6 @@ export interface GuardProxyOptions {
   readonly onBytes: (count: number) => void;
   readonly onRefused: (host: string, reason: BrowserReason) => void;
 }
-
-/** Hands `connect` the judged addresses, so nothing is looked up a second time. */
-const only = (addresses: readonly Address[]): LookupFunction => (_host, _options, done) => done(null, addresses.map((a) => ({ ...a })));
 
 export async function startGuardProxy({ vet, onBytes, onRefused }: GuardProxyOptions): Promise<GuardProxy> {
   const password = randomBytes(24).toString("hex");

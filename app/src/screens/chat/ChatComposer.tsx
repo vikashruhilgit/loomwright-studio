@@ -32,6 +32,7 @@
 // It is built on the Composer's own markup and CSS (`.composer`, Input.css)
 // rather than the `Composer` component, so the send guard lives here, in the
 // one handler that calls the kernel.
+import { readFailureOf } from "../../components/Failure/failure-model";
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { KeyboardEvent, Ref } from "react";
 import type { AgentDetailResponse, AskReference, AskResponse, ServedProject, StudioBridge } from "../../api/contract";
@@ -44,7 +45,7 @@ import { useConnectionState, useRosterEventId } from "../../store/react";
 import { askBodyOf, parseReference, refusalWords } from "./continuity";
 import { type CardRefusal, Refusal } from "./cardActions";
 import type { ThreadRef } from "./continuity";
-import { WRIGHT, refusalOf, write } from "./model";
+import { WRIGHT, write } from "./model";
 import { CloseIcon, ReferenceChip } from "./ReferenceChip";
 import type { ChipState } from "./ReferenceChip";
 import { lastPart } from "../../platform/paths";
@@ -182,7 +183,7 @@ function useWorkspaces(api: StudioBridge, agent: string): WorkspacesState {
             unreached();
           } else {
             retry.current.delay = WORKSPACES_RETRY_MS;
-            const error = refusalOf(result).text;
+            const error = `Its workspaces couldn't be read: ${readFailureOf(result, { action: "Read the crew member", request: "GET /agents/:id" }).why}.`;
             setState((prev) => (prev.agent === agent ? { ...prev, error, retrying: false } : { agent, ...NONE, error }));
           }
         },

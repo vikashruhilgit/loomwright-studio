@@ -797,7 +797,7 @@ describe("thread", () => {
     const broken = kit();
     broken.fake.route("GET /threads/:agent", () => ({ ok: false, status: 500, body: { error: "internal", message: "database is locked" } }));
     await renderChat(broken);
-    expect((await screen.findByTestId("chat-error")).textContent).toContain("database is locked");
+    expect((await screen.findByTestId("chat-error")).textContent).toContain("Something failed inside the kernel.");
   });
 
   it("the title row shows the agent's state, and a pending approval reads waiting on you", async () => {
@@ -1367,7 +1367,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     await renderChat(k);
     const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
     await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
-    expect((await screen.findByRole("alert")).textContent).toContain("database is locked");
+    expect((await screen.findByRole("alert")).textContent).toBe("The earlier messages couldn't be read. Something failed inside the kernel.");
     await act(async () => undefined);
     expect(k.fake.requestsTo("GET /threads/:agent").filter((r) => r.req.query?.before !== undefined)).toHaveLength(1);
     expect(within(c).getByRole("link", { name: GO_TO_REPLY })).toBeTruthy();

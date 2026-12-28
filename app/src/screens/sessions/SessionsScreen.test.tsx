@@ -316,14 +316,14 @@ describe("the list", () => {
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   });
 
-  it("the error state names the kernel when it refuses the read", async () => {
+  it("the error state says why", async () => {
     const fake = fakeBridge();
     fake.route("GET /status", () => ok({ kernel: { version: "0", uptime_s: 1, pid: 1 } }));
     fake.route("GET /sessions", () => ({ ok: false, status: 500, body: { error: "route_failed", message: `bad${RLO}` } }));
     setApi(fake.bridge);
     render(<SessionsScreen registry={createCommandRegistry()} />);
     await waitFor(() => expect(screen.getByTestId("screen-sessions").dataset.state).toBe("error"));
-    expect(screen.getByTestId("sessions-error").textContent).toContain("The kernel refused the read (500 route_failed): bad\\u202e.");
+    expect(screen.getByTestId("sessions-error").textContent).toContain("Something failed inside the kernel.");
   });
 });
 
@@ -675,7 +675,7 @@ describe("the list's other states", () => {
     fake.route("GET /sessions", () => ({ ok: false, status: 500, body: { error: "route_failed" } }));
     act(() => fake.emit(event("session_status", 31)));
     await waitFor(() => expect(screen.queryByTestId("sessions-stale")).not.toBeNull());
-    expect(screen.getByTestId("sessions-stale").textContent).toContain("The kernel refused the read (500 route_failed).");
+    expect(screen.getByTestId("sessions-stale").textContent).toContain("the latest one failed: something failed inside the kernel.");
     expect(rowIds()).toEqual([31]);
   });
 
@@ -738,7 +738,7 @@ describe("the output, before and after a read answers", () => {
     // Failed: an honest note for an ended session, a Read again, and still unread.
     await act(async () => first.answer({ ok: false, status: 500, body: { error: "route_failed" } }));
     const failure = await screen.findByTestId("session-output-error");
-    expect(failure.textContent).toContain("The kernel refused the output read (500 route_failed).");
+    expect(failure.textContent).toContain("Something failed inside the kernel.");
     expect(failure.textContent).toContain("This session has ended, so nothing announces more output");
     expect(failure.textContent).not.toContain("when more output is announced");
     expect(screen.queryByTestId("session-output-reading")).toBeNull();

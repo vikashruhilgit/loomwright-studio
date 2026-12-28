@@ -17,16 +17,17 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { AgentDetailResponse, AgentsResponse, StudioBridge, ThreadResponse } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { useResource } from "../../store/react";
-import type { ResourceState } from "../../store/store";
+import type { ResourceError, ResourceState } from "../../store/store";
 import { readAgent } from "../integrations/actions";
-import { type Reply, failureDetail, replyOf } from "../schedules/model";
+import { type Reply, replyOf } from "../schedules/model";
 import { WRIGHT_ID, orderRoster } from "../team/model";
 import { HINT_SET_BY, type HintWords, SETTINGS_TEST_IDS as IDS, hintFile, hintOf, hintWords, isRecord, safe } from "./model";
 import { Skeleton } from "./parts";
+import { type FailedReply, ReadFailure, isDown } from "../../components/Failure/ReadFailure";
 import { LoadingLine } from "../../components/Loader/Loader";
 
 /** One agent's hint as the section holds it. */
-type HintRead = { readonly kind: "loading" } | { readonly kind: "ok"; readonly words: HintWords } | { readonly kind: "unknown" } | { readonly kind: "failed"; readonly detail: string };
+type HintRead = { readonly kind: "loading" } | { readonly kind: "ok"; readonly words: HintWords } | { readonly kind: "unknown" } | { readonly kind: "failed"; readonly reply: FailedReply; readonly request: string };
 
 /** `settings.error` of `GET /agents/:id`, when it is the shape the contract declares. */
 function refusalOfFile(settings: unknown): { readonly error: string; readonly message: string } | undefined {
@@ -49,14 +50,14 @@ async function readHint(api: StudioBridge, id: string): Promise<HintRead> {
   if (id === WRIGHT_ID) {
     const reply = await readWrightThread(api);
     if (reply.kind === "ok") return { kind: "ok", words: hintWords(hintOf(reply.body)) };
-    return reply.kind === "unreachable" ? { kind: "unknown" } : { kind: "failed", detail: failureDetail("GET /threads/wright", reply) };
+    return isDown(reply) ? { kind: "unknown" } : { kind: "failed", reply, request: "GET /threads/:agent" };
   }
   const reply: Reply<AgentDetailResponse> = await readAgent(api, id);
   if (reply.kind === "ok") {
     const settings: unknown = isRecord(reply.body) ? reply.body.settings : undefined;
     return { kind: "ok", words: hintWords(hintOf(isRecord(settings) ? settings.content : undefined), refusalOfFile(settings)) };
   }
-  return reply.kind === "unreachable" ? { kind: "unknown" } : { kind: "failed", detail: failureDetail(`GET /agents/${safe(id)}`, reply) };
+  return isDown(reply) ? { kind: "unknown" } : { kind: "failed", reply, request: "GET /agents/:id" };
 }
 
 /**
@@ -92,16 +93,9 @@ function useHints(api: StudioBridge, ids: readonly string[], offline: boolean): 
 }
 
 /** Why the roster could not be shown, or `undefined` while it is loading. */
-function rosterProblem(agents: ResourceState<AgentsResponse> | undefined): string | undefined {
-  const error = agents?.error;
-  if (agents?.data !== undefined || error === undefined) return undefined;
-  if (error.kind === "not_connected") return "Unknown until the kernel answers.";
-  if (error.kind === "bridge_failed") return "Couldn't read the agents: GET /agents · no answer from the kernel.";
-  const body = error.body;
-  return `Couldn't read the agents: GET /agents · ${error.status} · ${safe(typeof body.message === "string" && body.message !== "" ? body.message : body.error)}.`;
-}
+const rosterProblem = (agents: ResourceState<AgentsResponse> | undefined): ResourceError | undefined => (agents?.data === undefined ? agents?.error : undefined);
 
-function HintValue({ read: held, offline }: { readonly read: HintRead | undefined; readonly offline: boolean }) {
+function HintValue({ agent, read: held, offline }: { readonly agent: string; readonly read: HintRead | undefined; readonly offline: boolean }) {
   // Offline, nothing is read: a row that holds no answer is unknown, never "Reading…".
   const read: HintRead | undefined = offline && (held === undefined || held.kind === "loading") ? { kind: "unknown" } : held;
   if (read === undefined || read.kind === "loading") {
@@ -120,9 +114,13 @@ function HintValue({ read: held, offline }: { readonly read: HintRead | undefine
   }
   if (read.kind === "failed") {
     return (
-      <span className="settings-cap" data-tone="danger" data-testid={IDS.threadsHint}>
-        {`Couldn't read it: ${read.detail}`}
-      </span>
+      <ReadFailure latest={read.reply} step={{ action: "Read a size hint", request: read.request }} of={agent}>
+        {(why) => (
+          <span className="settings-cap" data-tone="danger" data-testid={IDS.threadsHint}>
+            {`Couldn't read it: ${why}.`}
+          </span>
+        )}
+      </ReadFailure>
     );
   }
   const { words } = read;
@@ -170,7 +168,7 @@ export function ThreadsSection({ api, offline }: ThreadsSectionProps) {
             <div key={agent.id} className="settings-row" data-testid={IDS.threadsRow} data-agent={agent.id}>
               <dt>{safe(agent.display_name)}</dt>
               <dd>
-                <HintValue read={read} offline={offline} />
+                <HintValue agent={agent.id} read={read} offline={offline} />
                 <span className="settings-cap" data-testid={IDS.threadsFile}>
                   {read?.kind === "ok" && read.words.set ? "in " : "Set one in "}
                   <span className="settings-mono">{hintFile(agent.id)}</span>
@@ -203,11 +201,21 @@ export function ThreadsSection({ api, offline }: ThreadsSectionProps) {
         The kernel lists no agents.
       </p>
     );
-  } else if (problem !== undefined) {
+  } else if (isDown(problem)) {
     body = (
       <p className="settings-text" data-testid={IDS.threadsError}>
-        {problem}
+        Unknown until the kernel answers.
       </p>
+    );
+  } else if (problem !== undefined) {
+    body = (
+      <ReadFailure latest={problem} step={{ action: "Read the agents", request: "GET /agents" }}>
+        {(why) => (
+          <p className="settings-text" data-testid={IDS.threadsError}>
+            {`Couldn't read the agents: ${why}.`}
+          </p>
+        )}
+      </ReadFailure>
     );
   } else body = <Skeleton testId={IDS.threadsLoading} what="the size hints" rows={1} />;
 

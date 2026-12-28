@@ -7,6 +7,7 @@
 // React text child only: never `dangerouslySetInnerHTML`, never a markdown
 // renderer, and an `href` is never built from one (the PR URL is shown as text,
 // built from a strictly parsed `item_ref`).
+import { ReadSentence, type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import type {
@@ -24,7 +25,7 @@ import type {
 import { EventCard } from "../../components/EventCard/EventCard";
 import { liveStoreFor } from "../../store/react";
 import { payloadText, printable } from "../approvals/printable";
-import { clock, navigate, refId, refusalOf } from "./model";
+import { clock, navigate, refId } from "./model";
 
 export type EventItem = Extract<ThreadItem, { readonly type: "event" }>;
 
@@ -372,7 +373,7 @@ type Detail =
   | { readonly phase: "idle" }
   | { readonly phase: "loading" }
   | { readonly phase: "done"; readonly draft: DraftOutput }
-  | { readonly phase: "failed"; readonly text: string };
+  | { readonly phase: "failed"; readonly latest: Unread };
 
 /** The text a draft's payload would have sent: the review/comment body, the command, or the tool's input JSON. */
 function draftBodyText(payload: unknown): string {
@@ -416,9 +417,9 @@ export function DraftCard({ api, draftId, at, listed }: { readonly api: StudioBr
     if (!alive.current) return;
     if (result?.ok === true) {
       const draft = (result.body as Partial<DraftDetailResponse> | undefined)?.draft;
-      setDetail(draft === undefined ? { phase: "failed", text: "The kernel's answer had no draft." } : { phase: "done", draft });
+      setDetail(draft === undefined ? { phase: "failed", latest: unreadOf(result) } : { phase: "done", draft });
     } else {
-      setDetail({ phase: "failed", text: refusalOf(result).text });
+      setDetail({ phase: "failed", latest: unreadOf(result) });
     }
   };
 
@@ -444,9 +445,13 @@ export function DraftCard({ api, draftId, at, listed }: { readonly api: StudioBr
   if (open) {
     if (detail.phase === "failed") {
       body = (
-        <p className="chat-card-refusal" role="alert">
-          {printable(detail.text)}
-        </p>
+        <ReadSentence latest={detail.latest} step={{ action: "Read a draft", request: "GET /drafts/:id" }} of={draftId} down="The kernel is not reachable.">
+          {(why) => (
+            <p className="chat-card-refusal" role="alert">
+              {`The draft couldn't be read. ${why}`}
+            </p>
+          )}
+        </ReadSentence>
       );
     } else if (detail.phase === "done") {
       const payload = detail.draft.payload;

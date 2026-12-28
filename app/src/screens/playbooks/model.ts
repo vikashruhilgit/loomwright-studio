@@ -493,13 +493,3 @@ export function newestRelevantEventId(eventLog: readonly { readonly id: number; 
   }
   return 0;
 }
-
-// ---- a failed read ----------------------------------------------------------------------------------------
-
-/** Why the playbook list did not load: the sentence for the error card, and the route line under it. */
-export function readError(error: ResourceError): { readonly text: string; readonly detail: string } {
-  if (error.kind === "not_connected") return { text: "The kernel is not reachable, so the playbooks can't load. Nothing on this screen was changed.", detail: "GET /playbooks · no answer from the kernel" };
-  if (error.kind === "bridge_failed") return { text: "The app could not ask the kernel for the playbooks. Nothing on this screen was changed.", detail: "GET /playbooks · the request did not leave this window" };
-  const message = typeof error.body.message === "string" ? ` · ${safe(error.body.message)}` : "";
-  return { text: "The kernel answered, but the playbooks request failed. Nothing on this screen was changed.", detail: `GET /playbooks · ${error.status} · ${safe(error.body.error)}${message}` };
-}

@@ -17,6 +17,7 @@
 //   lanes, PRs, files and conflict grade it names, or "No live lane shares a
 //   file", or "Couldn't check: <why>". Studio computes no overlap, and the row
 //   changes nothing about what approving does.
+import { ReadSentence } from "../../components/Failure/ReadFailure";
 import { useId, useRef } from "react";
 import type { ReactNode } from "react";
 import type { StudioBridge } from "../../api/contract";
@@ -58,7 +59,11 @@ function OverlapsLiveLanes({ api, merge, live }: { readonly api: StudioBridge; r
   const body = polled.read.lastOk;
   const latest = polled.read.latest;
   if (body === undefined && latest !== undefined && latest.kind !== "ok") {
-    return <span className="approvals-merge-text" data-testid="merge-overlap-state" data-state="unreachable">{`Couldn't check: the kernel didn't answer the merge-overlap read (${latest.kind}).`}</span>;
+    return (
+      <ReadSentence latest={latest} step={{ action: "Check whether this PR overlaps live lanes", request: "GET /loomwright/merge-overlap/pr" }} of={`${merge.repo}#${merge.pr}`} down="Studio couldn't reach the kernel.">
+        {(why) => <span className="approvals-merge-text" data-testid="merge-overlap-state" data-state="unreachable">{`Couldn't check. ${why}`}</span>}
+      </ReadSentence>
+    );
   }
   return <OverlapRow check={body?.overlap?.check ?? null} reading={body === undefined || body.reading} />;
 }

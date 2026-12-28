@@ -64,6 +64,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   "GET /messages",
   "GET /notifications",
   "GET /threads/:agent",
+  // A screen that couldn't be read keeps the failure (D240).
+  "POST /app/failures",
   "GET /playbooks",
   "GET /triggers",
   "GET /drafts",
@@ -214,6 +216,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "GET /messages": p("GET /messages"),
     "GET /notifications": p("GET /notifications"),
     "GET /threads/:agent": p("GET /threads/:agent"),
+    "POST /app/failures": () => ({ status: 200, body: { recorded: true } }),
     "GET /playbooks": p("GET /playbooks"),
     "GET /triggers": s("GET /triggers"),
     "GET /drafts": () => ({ status: 200, body: { drafts: [] } satisfies DraftsResponse }),

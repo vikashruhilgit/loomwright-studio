@@ -14,7 +14,8 @@
 //
 // Plain TypeScript: no React.
 import type { ApiRequest, ApiResult, SessionOutputResponse, SessionOutputRow, StudioBridge } from "../../api/contract";
-import { printable } from "../approvals/printable";
+import { type Unread, unreadOf } from "../../components/Failure/ReadFailure";
+import type { ReadStep } from "../../components/Failure/failure-model";
 
 /** Rows per page: the kernel's `MAX_OUTPUT_LIMIT` (`kernel/src/console/output.ts`). */
 export const OUTPUT_PAGE_LIMIT = 500;
@@ -27,21 +28,16 @@ export interface OutputSnapshot {
   readonly reading: boolean;
   /** A read has answered at least once. */
   readonly loaded: boolean;
-  /** The last read's failure, escaped; cleared by the next good page. */
-  readonly error: string | undefined;
+  /** The last read's failure; cleared by the next good page. */
+  readonly error: Unread | undefined;
 }
+
+export const READ_OUTPUT: ReadStep = { action: "Read this session's output", request: "GET /sessions/:id/output" };
+export const OUTPUT_DOWN = "Couldn't reach the kernel to read this session's output.";
 
 /** The request for the page after `after`. */
 export function outputRequest(sessionId: number, after: number): ApiRequest {
   return { method: "GET", path: "/sessions/:id/output", params: { id: sessionId }, query: { after: String(after), limit: String(OUTPUT_PAGE_LIMIT) } };
-}
-
-function failureText(result: ApiResult<unknown> | undefined): string {
-  if (result === undefined) return "The output read failed before it reached the kernel.";
-  if (result.ok) return "";
-  if ("connection" in result) return "Couldn't reach the kernel to read this session's output.";
-  const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
-  return `The kernel refused the output read (${result.status} ${printable(String(result.body.error))})${message}.`;
 }
 
 function isRow(value: unknown): value is SessionOutputRow {
@@ -58,7 +54,7 @@ export class SessionOutputReader {
   #reading = false;
   #owed = false;
   #loaded = false;
-  #error: string | undefined;
+  #error: Unread | undefined;
   #disposed = false;
   #snapshot: OutputSnapshot | undefined;
 
@@ -109,7 +105,7 @@ export class SessionOutputReader {
     }
     if (this.#disposed) return "done";
     if (result?.ok !== true || !Array.isArray(result.body.rows)) {
-      this.#error = result?.ok === true ? "The kernel's output answer had no rows." : failureText(result);
+      this.#error = unreadOf(result);
       return "failed";
     }
     const page = result.body.rows;

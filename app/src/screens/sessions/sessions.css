@@ -46,6 +46,14 @@
   line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
 }
+.failure-line:has(> .sessions-stale) {
+  flex: none;
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--hairline);
+}
+.failure-line > .sessions-stale {
+  border-bottom: 0;
+}
 
 /* The 360px list pane and the detail. */
 .sessions-split {
