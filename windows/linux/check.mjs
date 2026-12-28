@@ -68,6 +68,12 @@ async function starter() {
     child.once("exit", (_, signal) => console.log(alone, signal));
     signalWork(-child.pid, "SIGKILL");`;
   expect("the kernel stops what it started there, and only that way", await closed("studio", ["node", "--input-type=module", "-e", stop]), "EPERM SIGKILL");
+  const sync = `import { execWorkSync } from "/opt/studio/kernel/dist/sessions/work-user.js";
+    const who = execWorkSync("bash", ["-c", "id -un; cat"], { encoding: "utf8", timeout: 10000, input: "in" }).replace("\\n", " ");
+    let limit = "none";
+    try { execWorkSync("sleep", ["60"], { timeout: 1000 }); } catch (err) { limit = err.code; }
+    console.log(who, limit);`;
+  expect("a short command there answers, and keeps its time limit", await closed("studio", ["node", "--input-type=module", "-e", sync]), "studio-work in ETIMEDOUT");
 }
 
 async function users() {
