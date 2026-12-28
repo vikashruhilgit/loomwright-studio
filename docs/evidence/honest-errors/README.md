@@ -16,3 +16,7 @@ Written by `STUDIO_EVIDENCE=1 npx playwright test e2e/honest-errors.spec.ts` in 
 | `tasks-not-read-light.png`, `tasks-not-read-dark.png` | Tasks when the kernel failed inside. The other screens' cards say it the same way |
 | `health-not-read-light.png`, `health-not-read-dark.png` | System health on the Mac, refused in the kernel's own words |
 | `thread-not-read-light.png`, `thread-not-read-dark.png` | A chat thread that couldn't be read |
+| `tasks-not-read-narrow-light.png`, `tasks-not-read-narrow-dark.png` | The same in the narrowest window: where the sentence wraps, the icon follows its last word |
+| `team-not-read-light.png`, `team-not-read-dark.png` | Team when it couldn't be read |
+| `integrations-not-read-light.png`, `integrations-not-read-dark.png` | Integrations: the icon and the details are in the red box |
+| `menubar-not-read-light.png`, `menubar-not-read-dark.png` | The menu bar panel when the kernel's state couldn't be read |

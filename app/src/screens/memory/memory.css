@@ -366,6 +366,10 @@
   line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
 }
+.failure-line:has(> .memory-stale) {
+  flex: none;
+  padding: var(--space-2) var(--space-5);
+}
 
 /* Loading: skeleton rows, never a spinner. */
 .memory-skel {

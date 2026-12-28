@@ -46,6 +46,10 @@
   line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
 }
+.failure-line:has(> .tasks-stale) {
+  flex: none;
+  padding: var(--space-2) var(--space-5);
+}
 .tasks-note {
   margin: 0;
   padding: var(--space-2) var(--space-5);
@@ -53,6 +57,10 @@
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
+}
+.failure-line:has(> .tasks-note) {
+  flex: none;
+  padding: var(--space-2) var(--space-5);
 }
 
 /* The board: four columns, always, in the mockup's order; the Other group follows them only while a card is in it. */

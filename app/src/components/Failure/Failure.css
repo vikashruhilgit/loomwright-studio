@@ -1,22 +1,64 @@
 /* A failure's line, its info icon and what the icon opens (D240). Every value is a token. */
+/* The words run on in the line, and the icon follows the last one, also where they wrap. Room around the words belongs to
+   the line (each screen gives its own line that room). */
 .failure-line {
+  min-width: 0;
+  max-width: 100%;
+}
+.failure-line > :first-child {
+  display: inline;
+  margin: 0;
+  /* The icon's place, which can't break off from the last word: the icon is drawn back over it. */
+  padding: 0 calc(var(--space-5) + var(--space-1)) 0 0;
+}
+/* As small as a copy button, and no taller than the words, so the line keeps its height. */
+.iconbtn.failure-info {
+  width: var(--space-5);
+  height: var(--space-5);
+  margin: calc(-1 * var(--space-1)) 0 calc(-1 * var(--space-1)) calc(-1 * var(--space-5));
+  vertical-align: middle;
+}
+.failure-line > .failure-details {
+  margin-top: var(--space-1);
+}
+/* A failure in a coloured box: the box is the line's, so the icon is in it too, after the last word. */
+.failure-line:has(> :is(.settings-notice, .budget-notice, .schedules-notice, .pb-notice, .crew-err, .memory-note, .team-notice, .integrations-notice)) {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+}
+.failure-line:has(> :is(.settings-notice, .budget-notice, .schedules-notice, .pb-notice, .crew-err, .memory-note, .team-notice, .integrations-notice)[data-tone="attention"]) {
+  background: var(--attention-soft);
+}
+.failure-line:has(> :is(.settings-notice, .budget-notice, .schedules-notice, .pb-notice, .crew-err, .memory-note, .team-notice, .integrations-notice)[data-tone="neutral"]) {
+  background: var(--surface-sunken);
+}
+.failure-line > :is(.settings-notice, .budget-notice, .schedules-notice, .pb-notice, .crew-err, .memory-note, .team-notice, .integrations-notice):first-child {
+  background: none;
+}
+/* System health's red box, and a row with parts of its own, stay whole: the icon stands beside them. */
+.failure-line:has(> :is(.health-problem, .disk-refused, .help-band, .loomwright-manager)) {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-1) var(--space-2);
-  min-width: 0;
-  max-width: 100%;
 }
-/* Room around the words belongs to the line, so the icon stays beside them (each screen gives its own line that room). */
-.failure-line > :first-child {
+.failure-line > :is(.health-problem, .disk-refused, .help-band, .loomwright-manager):first-child {
+  display: block;
   flex: 1;
-  margin: 0;
   min-width: 0;
+  padding: var(--space-2) var(--space-3);
 }
-/* As small as a copy button, so the line keeps its height. */
-.iconbtn.failure-info {
-  width: var(--space-5);
-  height: var(--space-5);
+.failure-line > .help-band:first-child {
+  display: flex;
+  padding: var(--space-3);
+}
+.failure-line > .loomwright-manager:first-child {
+  display: flex;
+  padding: 0;
+}
+.failure-line > :is(.health-problem, .disk-refused, .help-band, .loomwright-manager) ~ .iconbtn.failure-info {
+  margin: 0;
 }
 .failure-details {
   box-sizing: border-box;

@@ -115,6 +115,10 @@
   background: var(--danger-soft);
   color: var(--danger);
 }
+.failure-line:has(> .schedules-notice) {
+  margin: 0 var(--space-5) var(--space-2);
+}
+.schedules-pane .failure-line:has(> .schedules-notice),
 .schedules-pane .schedules-notice {
   margin: 0;
 }

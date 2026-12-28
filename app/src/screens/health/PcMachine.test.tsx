@@ -147,6 +147,18 @@ describe("System health on Windows", () => {
     expect(kept).toEqual(["Read System health: timeout", "Read System health: health_failed"]);
   });
 
+  it.each(["windows", "mac"] as const)("a kernel that is down is the window's own message: plain words here, no icon and no record (%s)", async (on) => {
+    const gone = { ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } };
+    let up = true;
+    await open(on, () => (up ? READING : gone), FRESH, () => gone);
+    expect(screen.getByTestId(IDS.processesProblem).textContent).toBe("The process list could not be read. Studio will try again in a few seconds.");
+    up = false;
+    await settle(1000);
+    expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel can't be reached. The numbers below are the last ones read.");
+    expect(screen.queryByTestId("failure-info")).toBeNull();
+    expect(kept).toEqual([]);
+  });
+
   it("the list that can't be read says it the same way", async () => {
     await open("windows", () => READING, FRESH, () => ({ ok: false, status: 500, body: { error: "groups_failed" } }));
     expect(screen.getByTestId(IDS.processesProblem).textContent).toBe("The process list couldn't be read: something failed inside the kernel. Studio will try again in a few seconds.");

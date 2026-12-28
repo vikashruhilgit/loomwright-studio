@@ -17,7 +17,7 @@ import { oldAge } from "./gauge-model";
 import { GROUPS_POLL_MS, GROUPS_REFRESHING_MS, MEMBERS_SHOWN, countText, formatCpu, groupFacts, groupTitle, groupsAbout, inLinux, linesOf, membersOf, processKey, programOf, starterText } from "./groups-model";
 import type { Line } from "./groups-model";
 import { HEALTH_TEST_IDS as IDS, formatAge, formatMb } from "./model";
-import { ReadFailure } from "../../components/Failure/ReadFailure";
+import { ReadFailure, untold } from "../../components/Failure/ReadFailure";
 import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
 import { WORDS } from "../../platform/words";
 
@@ -177,6 +177,8 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
   const none = groups === undefined || groups.groups.length === 0;
   const old = none ? null : oldAge(lastOk?.freshness, failed, failed && lastOkAt !== undefined ? (Date.now() - lastOkAt) / 1000 : 0);
   const { lines, loose, rest } = linesOf(groups, reading.processes);
+  // A kernel that is down is the window's own message, so the page's words have no icon then.
+  const told = untold(latest);
   const unsupported = latest?.kind === "refused" && latest.status === 404;
   return (
     <section className="health-section" aria-label={heading} data-testid={IDS.processes}>
@@ -187,13 +189,13 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
         </About>
       </div>
       {none && latest === undefined ? <p className="health-detail">Reading the processes…</p> : null}
-      {none && latest?.kind === "ok" ? (
+      {none && latest !== undefined && told === undefined ? (
         <p className="health-problem health-problem-inline" role="status" data-testid={IDS.processesProblem}>
           The process list could not be read. Studio will try again in a few seconds.
         </p>
       ) : null}
-      {none && latest !== undefined && latest.kind !== "ok" ? (
-        <ReadFailure latest={latest} step={READ}>
+      {none && told !== undefined ? (
+        <ReadFailure latest={told} step={READ}>
           {(why) => (
             <p className="health-problem health-problem-inline" role="status" data-testid={IDS.processesProblem}>
               {unsupported ? asSentence(why) : `The process list couldn't be read: ${why}. Studio will try again in a few seconds.`}
@@ -201,8 +203,8 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
           )}
         </ReadFailure>
       ) : null}
-      {old === null ? null : latest !== undefined && latest.kind !== "ok" ? (
-        <ReadFailure latest={latest} step={READ}>{() => <OldList old={old} />}</ReadFailure>
+      {old === null ? null : told !== undefined ? (
+        <ReadFailure latest={told} step={READ}>{() => <OldList old={old} />}</ReadFailure>
       ) : (
         <OldList old={old} />
       )}

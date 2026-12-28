@@ -26,7 +26,7 @@
 - **Accessibility:** WCAG 2.1 AA, including contrast in both themes and full screen-reader labels.
 - **Every state designed:** empty, loading, error and "waiting on you" states are designed, never left as defaults.
 - **Honest status:** a task or session never shows green unless the kernel has verified it.
-- **Honest errors** (D240): a failure is one plain sentence (what failed, whether anything was done, what to do next) with the info icon at its end, which opens the actual error on a press.
+- **Honest errors** (D240): a failure is one plain sentence (what failed, whether anything was done, what to do next) with the info icon right after its last word, also where it wraps or stands in a coloured box, which opens the actual error on a press. Only System health keeps the icon beside its red box.
   - Word it with `failed()` and draw it with `FailureLine` (`app/src/components/Failure/`), never with words of the screen's own for "no answer". A screen that holds a `Reply` words it with `replyFailed()` (`app/src/screens/schedules/model.ts`); `FailureText` draws a whole paragraph.
   - Every press that changes something does this. So does a page, or a part of one, that couldn't be read (`ReadFailure`), except while the kernel is down, which the window's band says once. Connecting a service keeps its own words for a clear refusal by that service.
   - "Nothing was changed" only when the request never left the app or was refused. After a deadline, a lost connection or a 5xx: "Studio can't tell if that worked".

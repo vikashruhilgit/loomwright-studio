@@ -19,8 +19,8 @@ import { PcMachine } from "./PcMachine";
 import { cpuGauge, memoryGauge, oldAge } from "./gauge-model";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { ReadFailure, type Unread } from "../../components/Failure/ReadFailure";
-import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
+import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
+import type { ReadStep } from "../../components/Failure/failure-model";
 import { replyOf } from "../schedules/model";
 import { Icon } from "../../components/icons";
 import { platform } from "../../platform/platform";
@@ -124,13 +124,13 @@ export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS):
 
 function ProblemLine({ problem, held }: { readonly problem: Unread; readonly held: boolean }) {
   return (
-    <ReadFailure latest={problem} step={READ}>
+    <ReadSentence latest={problem} step={READ} down="The kernel can't be reached.">
       {(why) => (
         <p className="health-problem" role="alert" data-testid={IDS.problem}>
-          {`${asSentence(why)}${held ? " The numbers below are the last ones read." : ""}`}
+          {`${why}${held ? " The numbers below are the last ones read." : ""}`}
         </p>
       )}
-    </ReadFailure>
+    </ReadSentence>
   );
 }
 

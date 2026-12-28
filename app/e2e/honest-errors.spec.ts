@@ -3,7 +3,7 @@
 // talk, a connect whose answer never came, and pages that could not be read. `STUDIO_EVIDENCE=1` also writes the pictures to
 // `docs/evidence/honest-errors/`.
 import { expect, test } from "@playwright/test";
-import type { ElectronApplication, Page } from "@playwright/test";
+import type { ElectronApplication, Locator, Page } from "@playwright/test";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,35 @@ async function shots(page: Page, name: string, outputDir: string): Promise<void>
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(evidence ? EVIDENCE : outputDir, `${name}-${theme}.png`), animations: "disabled" });
   }
+}
+
+/** How far the icon is from the last word, at the line's own width and squeezed to many others: beside it, on the same row. */
+async function iconAfterLastWord(line: Locator): Promise<string[]> {
+  return line.evaluate((el) => {
+    const icon = el.querySelector<HTMLElement>(":scope > .failure-info");
+    const words = el.firstElementChild;
+    if (icon === null || words === null) return ["no icon"];
+    const texts = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+    let last: Node | null = null;
+    while (texts.nextNode() !== null) if ((texts.currentNode.textContent ?? "").trim() !== "") last = texts.currentNode;
+    if (last === null) return ["no words"];
+    const range = document.createRange();
+    range.setStart(last, (last.textContent ?? "").trimEnd().length - 1);
+    range.setEnd(last, (last.textContent ?? "").trimEnd().length);
+    const box = el as HTMLElement;
+    const wrong: string[] = [];
+    for (const width of ["", ...Array.from({ length: 60 }, (_, i) => `${120 + i * 5}px`)]) {
+      box.style.width = width;
+      const word = range.getBoundingClientRect();
+      const at = icon.getBoundingClientRect();
+      const gap = at.left - word.right;
+      const off = Math.abs((at.top + at.bottom) / 2 - (word.top + word.bottom) / 2);
+      const hit = document.elementFromPoint((at.left + at.right) / 2, (at.top + at.bottom) / 2);
+      if (gap < 0 || gap > 8 || off > 4 || at.width < 20 || at.height < 20 || (hit !== null && !icon.contains(hit))) wrong.push(`${width === "" ? "its own width" : width}: gap ${gap}, off ${off}, ${at.width}x${at.height}, on top ${hit?.className ?? "nothing"}`);
+    }
+    box.style.width = "";
+    return wrong;
+  });
 }
 
 test("a kill switch that is on but could not stop a lane says which, and why a press away", async ({}, testInfo) => {
@@ -249,17 +278,24 @@ test("every screen that can't be read says why in plain words, with the actual e
     ["#/tasks", "GET /tasks", "tasks-error", "tasks-not-read"],
     ["#/sessions", "GET /sessions", "sessions-error", undefined],
     ["#/approvals", "GET /approvals", "approvals-error", undefined],
-    ["#/team", "GET /agents", "team-error", undefined],
+    ["#/team", "GET /agents", "team-error", "team-not-read"],
     ["#/playbooks", "GET /playbooks", "playbooks-error", undefined],
     ["#/schedules", "GET /schedule", "schedules-error", undefined],
     ["#/budget", "GET /budget/usage", "budget-error", undefined],
     ["#/memory", "GET /memory", "memory-error", undefined],
+    ["#/settings", "GET /settings", "settings-error", undefined],
+    ["#/integrations", "GET /connectors", "integrations-read-error", "integrations-not-read"],
     ["#/health", "GET /health", "health-problem", "health-not-read"],
     ["#/chat", "GET /threads/:agent", "chat-error", "thread-not-read"],
+    // Last: without the kernel's state the window's band speaks for the other screens.
+    ["#/menubar", "GET /status", "screen-menubar", "menubar-not-read"],
   ] as const;
+  let stateFails = false;
+  const status = menubarRoutes(menubarKernel())["GET /status"];
   kernel = await startFixtureKernel({
     routes: {
       ...Object.fromEntries(screens.map(([, route]) => [route, route === "GET /health" ? refused : inside])),
+      ...(status === undefined ? {} : { "GET /status": (req: never) => (stateFails ? inside : typeof status === "function" ? (status as (r: never) => unknown)(req) : status) }),
       "POST /app/failures": (req: { body: { request?: string } }) => (kept.push(req.body), { status: 200, body: { ok: true } }),
     },
   } as unknown as Parameters<typeof startFixtureKernel>[0]);
@@ -270,11 +306,27 @@ test("every screen that can't be read says why in plain words, with the actual e
 
   for (const [hash, route, testId, picture] of screens) {
     await page.evaluate((h) => void (window.location.hash = h), hash);
+    if (route === "GET /status") {
+      stateFails = true;
+      await page.reload();
+    }
     const part = page.getByTestId(testId).first();
-    await expect(part, hash).toContainText(route === "GET /health" ? "Another check is still running." : "Something failed inside the kernel.");
+    await expect(part, hash).toContainText(route === "GET /health" ? "Another check is still running." : /something failed inside the kernel\./i);
     await expect(part, hash).not.toContainText(/GET \/|\b(500|409)\b|store_unreadable|health_busy/);
     const line = page.locator(".failure-line").filter({ hasText: route === "GET /health" ? "Another check" : "omething failed inside the kernel" }).first();
-    await line.getByRole("button", { name: "Show the actual error" }).first().click();
+    // The icon follows the last word (System health's stands beside its red box), also in a narrow window, and works by keyboard.
+    if (route !== "GET /health") {
+      expect(await iconAfterLastWord(line), hash).toEqual([]);
+      await page.setViewportSize({ width: 900, height: 560 });
+      expect(await iconAfterLastWord(line), `${hash}, narrow`).toEqual([]);
+      if (hash === "#/tasks") await shots(page, "tasks-not-read-narrow", testInfo.outputDir);
+      await page.setViewportSize({ width: 1280, height: 1000 });
+    }
+    const icon = line.getByRole("button", { name: "Show the actual error" }).first();
+    await icon.focus();
+    await page.keyboard.press("Enter");
+    // So its tooltip doesn't cover the details in the picture.
+    await icon.or(line.getByRole("button", { name: "Hide the actual error" })).first().blur();
     await expect(line.getByTestId("failure-details"), hash).toContainText(route);
     await expect(line.getByTestId("failure-details"), hash).toContainText("Nothing was read");
     if (picture !== undefined) await shots(page, picture, testInfo.outputDir);

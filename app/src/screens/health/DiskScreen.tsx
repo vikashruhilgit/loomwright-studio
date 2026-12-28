@@ -21,8 +21,8 @@ import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { FailureText } from "../../components/Failure/Failure";
 import { platform } from "../../platform/platform";
 import { failed } from "../../components/Failure/failure-log";
-import { ReadFailure, type Unread } from "../../components/Failure/ReadFailure";
-import { type Failure, type ReadStep, asSentence } from "../../components/Failure/failure-model";
+import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
+import type { Failure, ReadStep } from "../../components/Failure/failure-model";
 import { replyOf } from "../schedules/model";
 
 async function ask<T>(api: StudioBridge, req: Parameters<StudioBridge["request"]>[0]): Promise<ApiResult<T> | undefined> {
@@ -383,13 +383,13 @@ export function DiskScreen({ api, pollMs, now = Date.now }: DiskScreenProps) {
         <span aria-current="page">Disk</span>
       </nav>
       {problem === undefined ? null : (
-        <ReadFailure latest={problem} step={READ}>
+        <ReadSentence latest={problem} step={READ} down="The kernel can't be reached.">
           {(why) => (
             <p className="health-problem" role="alert" data-testid={IDS.problem}>
-              {`${asSentence(why)}${data === undefined ? "" : " The sections below are the last ones read."}`}
+              {`${why}${data === undefined ? "" : " The sections below are the last ones read."}`}
             </p>
           )}
-        </ReadFailure>
+        </ReadSentence>
       )}
       <FailureText failure={measureProblem} className="health-problem" />
       <div className="health-body">

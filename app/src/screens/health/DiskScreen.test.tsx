@@ -217,7 +217,9 @@ describe("the disk detail page (D133)", () => {
     fail = true;
     fireEvent.click(within(section("caches")).getByTestId(IDS.measure));
     await settle();
-    expect(screen.getByTestId(IDS.problem).textContent).toBe("Studio couldn't reach the kernel. The sections below are the last ones read.");
+    expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel can't be reached. The sections below are the last ones read.");
+    // The window's band says the kernel is down, for every screen at once.
+    expect(screen.getByTestId(IDS.problem).closest(".failure-line")).toBeNull();
     expect(screen.getAllByTestId(IDS.section)).toHaveLength(5);
   });
 
