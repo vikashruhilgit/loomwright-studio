@@ -651,3 +651,10 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [x] A second, ordinary user of the PC can neither read the keeper's `door.json` nor get anything from [its pipe](architecture/keeper.md). Tried 2026-12-28 on GitHub's Windows Server 2025, and tried again by each run of `keeper.mjs`. An administrator of the PC can read everything there, as on any PC.
 - [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
+
+### D266: a session cut short or silent (NEEDS VERIFICATION on a real session)
+
+Built and tested on a fake CLI only ([evidence](evidence/failed-turn-audit.md)); no paid call was made.
+
+- [ ] **The CLI ends a cut-short answer as `success` with `stop_reason` `max_tokens` or `refusal`.** The Agent SDK's docs imply it. If it ends such an answer as an error, the session was `failed` already and nothing changes. Look for a session whose last `session_status` event has reason `result_cut_short`, and check that its own output does break off. The probe is one small paid call with a low output limit, if the owner wants it sooner.
+- [ ] **No session that did its work is failed by this.** For any run, command or turn that failed as silent or cut short, read the session's output. One that did what was asked means the rule is wrong for that reader.
