@@ -148,8 +148,8 @@ const PLAIN_TOOL = defineTool({
 // ---------------------------------------------------------------------------
 
 describe("connector closed sets", () => {
-  it("CONNECTOR_KINDS is exactly github, jira, clickup, slack and gmail, frozen", () => {
-    expect(CONNECTOR_KINDS).toEqual(["github", "jira", "clickup", "slack", "gmail"]);
+  it("CONNECTOR_KINDS is exactly github, jira, clickup, slack, gmail and google_calendar, frozen", () => {
+    expect(CONNECTOR_KINDS).toEqual(["github", "jira", "clickup", "slack", "gmail", "google_calendar"]);
     expect(Object.isFrozen(CONNECTOR_KINDS)).toBe(true);
   });
 

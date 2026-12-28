@@ -536,6 +536,15 @@ describe("poll payload read limits and retries", () => {
 });
 
 describe("connector line", () => {
+  it("Google Calendar's links to its pane (D265)", async () => {
+    const k = kit({ threads: { wright: thread([eventItem(1, "connector_status", "Connector google_calendar: expired")]) }, events: [eventFrame(1, "connector_status", { connector_id: 50, kind: "google_calendar", status: "expired" })] });
+    await renderChat(k);
+    await actUntil(
+      () => fireEvent.click(screen.getByRole("button", { name: "Connector google_calendar: expired" })),
+      () => expect(window.location.hash).toBe("#/integrations/google-calendar"),
+    );
+  });
+
   it("a Gmail one links to the account it is about (D226)", async () => {
     const k = kit({ threads: { wright: thread([eventItem(1, "connector_status", "Connector gmail: expired")]) }, events: [eventFrame(1, "connector_status", { connector_id: 12, kind: "gmail", status: "expired" })] });
     await renderChat(k);

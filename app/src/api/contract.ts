@@ -1231,6 +1231,8 @@ export interface ConnectorGrants {
   readonly slack?: readonly string[];
   /** D214: Studio's own email actions, never Google's tools. */
   readonly gmail?: readonly string[];
+  /** D265: Studio's own calendar actions, never Google's tools. */
+  readonly google_calendar?: readonly string[];
   /** D226: `gmail` for each mailbox, by its address in lower case; `gmail` is then all of them together. Absent while only the first Gmail is ticked. */
   readonly mailboxes?: Readonly<Record<string, readonly string[]>>;
 }
@@ -1772,8 +1774,8 @@ export interface ThreadResponse {
 
 // ---- Phase 6 item 03: GET /connectors, POST /connectors/github/token, POST /connectors/github/disconnect, GET /connectors/github/repos ----
 
-/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, `slack` the phase 9 one, D75/D76, and `gmail` D212's, each with an owner-only per-tool grant in an agent's settings). */
-export type ConnectorKind = "github" | "jira" | "clickup" | "slack" | "gmail";
+/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, `slack` the phase 9 one, D75/D76, `gmail` D212's, and `google_calendar` D265's, each with an owner-only per-tool grant in an agent's settings). */
+export type ConnectorKind = "github" | "jira" | "clickup" | "slack" | "gmail" | "google_calendar";
 
 /** A connector's status, as the kernel sets it (item 03): a token is checked, refused, removed, close to its expiry or past it. */
 export type ConnectorStatus = "connected" | "rejected" | "disconnected" | "expiring" | "expired" | "needs_permissions";
@@ -1873,8 +1875,10 @@ export interface ConnectorChangeResponse {
   readonly connector: Connector;
   /** D205, a disconnect only: the agents whose grant of this kind was removed, and those whose settings file could not be changed. */
   readonly grants?: { readonly cleared: readonly string[]; readonly not_cleared: readonly string[] };
-  /** D218, a disconnect of a service Studio asks to end the sign-in (Gmail): whether it did. Absent for the others. */
+  /** D218, a disconnect of a service Studio asks to end the sign-in (Gmail, Google Calendar): whether it did. Absent for the others. */
   readonly service_told?: boolean;
+  /** D265, in place of `service_told`: the service was not told, because that would also end this other connection's sign-in. */
+  readonly still_used_by?: McpConnectionKind;
 }
 
 export interface ConnectorReposQuery {
@@ -2682,9 +2686,9 @@ export interface McpTarget {
 
 /**
  * A connect's body: the owner's client when it was just typed, the account they say it is for (D226: kept with the client, and
- * a first sign-in as another one is `account_not_expected`), and the ids of further permissions to ask for (D220, `McpConnection.can_ask`).
+ * a first sign-in as another one is `account_not_expected`), or whose kept client to copy (D265: `client_from`, for that `account_address`), and the ids of further permissions to ask for (D220, `McpConnection.can_ask`).
  */
-export type McpConnectBody = Partial<McpOwnerClient> & McpTarget & { readonly account_address?: string; readonly permissions?: readonly string[] };
+export type McpConnectBody = Partial<McpOwnerClient> & McpTarget & { readonly client_from?: "gmail"; readonly account_address?: string; readonly permissions?: readonly string[] };
 
 /** A setup the owner has not finished (D226): the kernel keeps their client, and no sign-in was made with it. */
 export interface McpSetup {

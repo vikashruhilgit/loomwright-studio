@@ -110,6 +110,12 @@ export const INTEGRATIONS_TEST_IDS = {
   rowSlack: "integrations-row-slack",
   // D212: Gmail's row, its setup steps and what its pane adds.
   rowGmail: "integrations-row-gmail",
+  // D265: Google Calendar's row and what its pane adds. Its setup steps are Gmail's.
+  rowCalendar: "integrations-row-google-calendar",
+  calendarKey: "integrations-calendar-key",
+  calendarKeyChoice: "integrations-calendar-key-choice",
+  calendarOther: "integrations-calendar-other",
+  calendarStop: "integrations-calendar-stop",
   gmailSetup: "integrations-gmail-setup",
   gmailAccounts: "integrations-gmail-accounts",
   gmailAccountRow: "integrations-gmail-account-row",
@@ -573,7 +579,7 @@ export function grantedAgents(roster: readonly RosterEntry[]): RosterEntry[] {
 // server's or the kernel's text: untrusted, rendered as a React text child.
 
 /** The MCP kinds the screen lists, in the order of the mockup's list. */
-export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["gmail", "slack", "clickup", "jira"] as const);
+export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["gmail", "google_calendar", "slack", "clickup", "jira"] as const);
 
 export interface McpVendor {
   /** The connector's name in the list and the headings. */
@@ -606,6 +612,15 @@ export const MCP_VENDORS: Readonly<Record<McpConnectionKind, McpVendor>> = Objec
     revoke: "Remove the name you gave Studio's key from the apps connected to your Google account",
     // A draft is not held (D212), so "asks you first" would be false.
     under: { read: "Sees everything in this mailbox", draft: "Saved in this mailbox's Drafts folder. Nobody receives them", send: "Asks you every time, with the full email" },
+  },
+  google_calendar: {
+    name: MCP_KIND_LABELS.google_calendar,
+    vendor: "Google",
+    app: "LW Studio",
+    gives: "Read your events, so your duties can use them.",
+    sees: "with its guests and notes",
+    revoke: "Remove the name you gave Studio's key from the apps connected to your Google account",
+    under: { read: "Can't change anything" },
   },
   slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", app: "LW Studio", gives: "Read and search messages for you, and post when you say yes.", sees: "private channels and direct messages included", revoke: "Remove the “LW Studio” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
 });
@@ -737,14 +752,22 @@ export interface McpRefusalCopy {
 /** A permission Google's page lets the owner untick, in the words of its tick. */
 const PERMISSION_WORDS: Readonly<Record<string, string>> = { read: "Reading email", draft: "Writing drafts", send: "Sending email" };
 
-/** The refusals only Gmail gives (D212), or `undefined` for one every service can. */
-function gmailRefusalCopy(code: string, missing: readonly string[]): McpRefusalCopy | undefined {
+/** The services the owner brings a key made at Google to (D212, D265). */
+export type GoogleKind = "gmail" | "google_calendar";
+
+export function isGoogle(kind: McpConnectionKind): kind is GoogleKind {
+  return kind === "gmail" || kind === "google_calendar";
+}
+
+/** The refusals only a Google service gives (D212), or `undefined` for one every service can. */
+function googleRefusalCopy(kind: GoogleKind, code: string, missing: readonly string[]): McpRefusalCopy | undefined {
   switch (code) {
     case "client_rejected":
       return { title: "Google didn't accept the client secret", text: "Copy it again from Google's page. If the page is closed, make a new secret there. Nothing was connected." };
     case "client_required":
-      return { title: "Studio has no key for Gmail", text: "Set it up again below. Nothing was connected." };
+      return { title: `Studio has no key for ${MCP_VENDORS[kind].name}`, text: "Set it up again below. Nothing was connected." };
     case "permission_missing": {
+      if (kind === "google_calendar") return { title: "The box for seeing your events was not ticked at Google", text: "Studio can't read the calendar without it, so nothing was connected." };
       const words = missing.map((id) => PERMISSION_WORDS[id]).filter((word) => word !== undefined);
       const one = words[0];
       const rest = words.slice(1).map((word) => word.toLowerCase());
@@ -752,7 +775,7 @@ function gmailRefusalCopy(code: string, missing: readonly string[]): McpRefusalC
       return { title: `${what} ${words.length > 1 ? "weren't" : "wasn't"} allowed`, text: "Something on Google's page was left unticked, so Studio didn't connect. Try again and leave every box ticked." };
     }
     case "account_unknown":
-      return { title: "Google didn't say which mailbox this is", text: "Studio needs to know, so nothing was connected. Try again." };
+      return { title: `Google didn't say which ${kind === "gmail" ? "mailbox" : "account"} this is`, text: "Studio needs to know, so nothing was connected. Try again." };
     case "account_already_connected":
       return { title: "That account is already connected", text: "You signed in as an account Studio already has. Nothing changed." };
     case "token_exchange_failed":
@@ -772,7 +795,7 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal, mis
     case "window_expired":
       return { title: "The sign-in window closed", text: `The window closed (window_expired) before ${vendor} came back to Studio. ${kept}` };
     case "code": {
-      const own = kind === "gmail" ? gmailRefusalCopy(refusal.code, missing) : undefined;
+      const own = isGoogle(kind) ? googleRefusalCopy(kind, refusal.code, missing) : undefined;
       if (own !== undefined) return own;
       if (refusal.code === "client_unavailable") return { title: `${name} isn't available in this build`, text: `This build of Studio carries no ${vendor} app, so it can't connect ${name} (client_unavailable). ${kept}` };
       return { title: `${name} didn't connect`, text: `Studio couldn't connect ${name} (${refusal.code}). ${kept}` };

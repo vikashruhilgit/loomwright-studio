@@ -2,6 +2,9 @@
 // never its address. A notice, an approval card and an address in chat use it.
 import type { ConnectorsResponse } from "../../api/contract";
 
+/** Google Calendar in Integrations (D265): there is one, so its link names no account. */
+export const CALENDAR_HASH = "#/integrations/google-calendar";
+
 const ACCOUNT_ROUTE = /^#\/integrations\/gmail\/([1-9][0-9]{0,15})$/;
 
 export function gmailAccountHash(id: number): string {

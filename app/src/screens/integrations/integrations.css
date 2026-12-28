@@ -1397,3 +1397,32 @@
     padding-left: 14px;
   }
 }
+
+/* D265: the key Google Calendar connects with. */
+.integrations-key {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+.integrations-key .integrations-glyph {
+  margin-top: 2px;
+  color: var(--accent);
+}
+.integrations-key fieldset {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.integrations-key legend {
+  padding: 0;
+  color: var(--ink-secondary);
+}
+.integrations-key label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}

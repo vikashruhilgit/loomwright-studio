@@ -524,7 +524,7 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 
 ### D265: Google's side of the calendar (NEEDS VERIFICATION on the owner's own calendar)
 
-Read from Google's pages on 2026-12-28 and tested only against the fake server. The owner's first sign-in and read settle these, once the screen exists:
+Read from Google's pages on 2026-12-28 and tested only against the fake server. The owner's first sign-in and read, in the installed Studio, settle these:
 
 - [ ] The key made for Gmail already has Calendar switched on. Google's setup link is the same for both. If not, Google answers 403 and the owner switches on the Google Calendar API and the Calendar MCP API.
 - [ ] Gmail's sign-in still works after the calendar's, with the same key.

@@ -54,7 +54,7 @@
 //   GET  /repos/policy                          records the read; answers the repos given as `policies`
 //   POST /repos/policy/:owner/:repo             records the repo and body; answers the repo with that policy set
 //   POST /repos/policy/:owner/:repo/detect      records the repo; answers the repo with a fresh `read_at`
-//   GET  /connectors/mcp/:kind/setup            the key no sign-in finished, for Gmail (`gmailKey`); `/setup/remove` deletes it
+//   GET  /connectors/mcp/:kind/setup            the key no sign-in finished, for Gmail (`gmailKey`) and Google Calendar (`calendarKey`); `/setup/remove` deletes it
 //   GET  /agents/:id                            Mason's detail only, carrying `settings.content.connectors[<kind>]`
 // `changeMcp(kind, state)` is the kernel changing an MCP row (state, then a `connector_status` event, which is how the
 // screen learns); `refuseMcpEvent` is a connect refused as the `refused` field of a `connector_status` payload. An MCP
@@ -122,11 +122,13 @@ export const UPGRADE_URL = `https://github.com/settings/apps/${APP_SLUG}/permiss
 export type McpKind = "jira" | "clickup";
 export const MCP_KINDS: readonly McpKind[] = ["jira", "clickup"];
 /** Every MCP kind Studio lists (`McpConnectionKind`): the trackers and Slack (D75). */
-export type AnyMcpKind = McpKind | "slack" | "gmail";
-export const ALL_MCP_KINDS: readonly AnyMcpKind[] = [...MCP_KINDS, "slack", "gmail"];
-/** The mailbox Gmail's row names (invented). */
+export type AnyMcpKind = McpKind | "slack" | "gmail" | "google_calendar";
+export const ALL_MCP_KINDS: readonly AnyMcpKind[] = [...MCP_KINDS, "slack", "gmail", "google_calendar"];
 /** The number of the first Gmail account's row (D226). */
 export const GMAIL_ID = 5;
+/** The number of Google Calendar's row, of which there is one (D265). */
+export const CALENDAR_ID = 50;
+/** The account Gmail's and Google Calendar's rows name (invented). */
 export const MAILBOX = "studio-fixture@example.test";
 /** An MCP row: no row yet, connected, past its refresh, or disconnected (the row the kernel keeps). */
 export type McpRowState = "none" | "connected" | "expired" | "disconnected";
@@ -137,12 +139,14 @@ export const MCP_SERVER: Readonly<Record<AnyMcpKind, string>> = {
   clickup: "https://mcp.clickup.example.test/studio-fixture",
   slack: "https://mcp.slack.com/mcp",
   gmail: "https://gmailmcp.googleapis.com/mcp/v1",
+  google_calendar: "https://calendarmcp.googleapis.com/mcp/v1",
 };
 export const MCP_TOOLS: Readonly<Record<AnyMcpKind, readonly string[]>> = {
   jira: ["getJiraIssue", "searchJiraIssues", "transitionJiraIssue"],
   clickup: ["get_task", "search_tasks", "update_task"],
   slack: ["slack_read_channel", "slack_read_thread", "slack_search_public", "slack_send_message"],
   gmail: ["email_search", "email_read", "email_draft"],
+  google_calendar: ["calendar_list", "calendar_read"],
 };
 /** Each kind's tools in plain groups, as the kernel answers them: no group is made up in the app. */
 export const MCP_GROUPS: Readonly<Record<AnyMcpKind, readonly McpCapability[]>> = {
@@ -163,6 +167,7 @@ export const MCP_GROUPS: Readonly<Record<AnyMcpKind, readonly McpCapability[]>> 
     { id: "read", label: "Search and read email", changes: false, tools: ["email_search", "email_read"] },
     { id: "draft", label: "Write drafts", changes: true, tools: ["email_draft"] },
   ],
+  google_calendar: [{ id: "read", label: "Read the calendar", changes: false, tools: ["calendar_list", "calendar_read"] }],
 };
 /** D220: the tick Google is asked for only when the owner first wants it. */
 const SEND = { id: "send", label: "Send email" } as const;
@@ -226,6 +231,8 @@ export interface IntegrationsFixtureOptions {
   /** D226: the accounts connected after the first, whose numbers follow its own (`GMAIL_ID`), and those that were connected once. */
   readonly gmailMore?: readonly { readonly address: string; readonly state: "connected" | "expired" }[];
   readonly gmailFormer?: readonly McpFormerAccount[];
+  /** Google Calendar (D265): the kernel keeps a key no sign-in finished, for this account. */
+  readonly calendarKey?: string;
   /** D251: the sign-in is from before sending needed another permission, so it must be made again. */
   readonly gmailSignInAgain?: boolean;
   /** What `GET /repos/policy` answers (default: no repos reached). */
@@ -324,8 +331,8 @@ export interface IntegrationsFixture {
   refuseMcpEvent(kind: AnyMcpKind, code: string, extra?: Readonly<Record<string, unknown>>): void;
   /** Gmail: one account by its number (D226), then its `connector_status` event. A number no account has yet connects the one being added. */
   changeGmail(id: number, state: "connected" | "expired"): void;
-  /** Gmail: the owner signed in as another account than the one typed (D226). */
-  signInAsOther(address: string): void;
+  /** The owner signed in at Google as another account than the one typed (D226). */
+  signInAsOther(address: string, kind?: "gmail" | "google_calendar"): void;
   /** What `GET /connectors/github/app/upgrade` answers next. */
   setUpgradeUrl(url: string | null): void;
   /** An event with the next id. */
@@ -407,14 +414,16 @@ function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">,
     can_ask: live && kind === "gmail" && !sends ? [again ? { ...SEND, again: ["email_send"] } : SEND] : [],
     other_tools: live ? other : [],
     token_expiry: state === "connected" ? new Date(Date.now() + 55 * 60_000).toISOString() : null,
-    account_address: kind === "gmail" && live ? account.address : null,
+    account_address: live && kind === "gmail" ? account.address : live && kind === "google_calendar" ? MAILBOX : null,
     ...(kind === "gmail" ? { id: account.id, first: account.id === GMAIL_ID } : {}),
   };
 }
 
+const connectorIdOf = (kind: AnyMcpKind): number => ({ jira: 2, clickup: 3, slack: 4, gmail: GMAIL_ID, google_calendar: CALENDAR_ID })[kind];
+
 /** The connector row a disconnect answers (the contract's `ConnectorChangeResponse` carries a `Connector`). */
 function disconnectedRow(kind: AnyMcpKind): Connector {
-  return { ...connectorRow("disconnected"), id: kind === "jira" ? 2 : kind === "clickup" ? 3 : kind === "slack" ? 4 : 5, kind };
+  return { ...connectorRow("disconnected"), id: connectorIdOf(kind), kind };
 }
 
 /** The roster as `GET /agents` answers it: Team's, with Mason holding each MCP kind he is given tools of. */
@@ -467,7 +476,10 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   const policyReads: Record<string, string>[] = [];
   const policySets: { repo: string; body: unknown }[] = [];
   const policyDetects: string[] = [];
-  const mcp: Record<AnyMcpKind, McpRowState> = { jira: options.mcp?.jira ?? "none", clickup: options.mcp?.clickup ?? "none", slack: options.mcp?.slack ?? "none", gmail: options.mcp?.gmail ?? "none" };
+  const mcp: Record<AnyMcpKind, McpRowState> = { jira: options.mcp?.jira ?? "none", clickup: options.mcp?.clickup ?? "none", slack: options.mcp?.slack ?? "none", gmail: options.mcp?.gmail ?? "none", google_calendar: options.mcp?.google_calendar ?? "none" };
+  /** Google Calendar (D265): the account of the key the kernel keeps. */
+  let calendarKey: { readonly address: string } | undefined = options.calendarKey === undefined ? undefined : { address: options.calendarKey };
+  let calendarSignedInAs: string | null = null;
   /** Gmail: the kernel has the owner's key (D212), which it keeps once a window opened with it. */
   let gmailKey = options.gmailKey !== undefined || (options.mcp?.gmail !== undefined && options.mcp.gmail !== "none" && options.mcp.gmail !== "disconnected");
   /** Gmail: the account the owner said the key is for, and the other one the last sign-in was made with (D226). */
@@ -500,7 +512,6 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   };
   /** A token is in use: connected, expiring or expired. */
   const hasToken = (): boolean => state === "connected" || state === "expiring" || state === "expired";
-  const connectorIdOf = (kind: AnyMcpKind): number => (kind === "jira" ? 2 : kind === "clickup" ? 3 : kind === "slack" ? 4 : 5);
   const setMcp = (kind: AnyMcpKind, next: McpRowState): void => {
     mcp[kind] = next;
     if (kind === "gmail") gmailSends = next === "connected" ? gmailSends || gmailAskedToSend : next === "expired" && gmailSends;
@@ -578,6 +589,13 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
       gmailSignedInAs = null;
       gmailAskedToSend = asked.permissions?.includes("send") === true;
       if (!gmailKey) return { status: 409, body: { error: "client_required", message: "this service needs a client of the owner's own", connector: kind } };
+    }
+    if (kind === "google_calendar") {
+      const asked = (req.body ?? {}) as { client_id?: unknown; client_from?: string; account_address?: string };
+      const copied = asked.client_from === "gmail" && mcp.gmail === "connected" && [MAILBOX, ...gmailMore.map((account) => account.address)].includes(asked.account_address ?? "");
+      if (copied || asked.client_id !== undefined) calendarKey = { address: asked.account_address ?? "" };
+      calendarSignedInAs = null;
+      if (calendarKey === undefined && mcp.google_calendar !== "connected" && mcp.google_calendar !== "expired") return { status: 409, body: { error: "client_required", message: "this service needs a client of the owner's own", connector: kind } };
     }
     // The vendor's consent page, a distinct address per call (the single-use state); any host, https only.
     const url = `https://auth.example.test/${kind}/authorize?state=fixture-mcp-${mcpUrls.length + 1}`;
@@ -681,9 +699,10 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     refuseMcpEvent(kind, code, extra = {}) {
       kernel?.appendEvent(event("connector_status", { connector_id: connectorIdOf(kind), kind, status: mcp[kind], refused: code, message: MCP_REFUSAL_MESSAGE, ...extra }));
     },
-    signInAsOther(address) {
-      gmailSignedInAs = address;
-      kernel?.appendEvent(event("connector_status", { connector_id: null, kind: "gmail", status: null, refused: "account_not_expected" }));
+    signInAsOther(address, kind = "gmail") {
+      if (kind === "gmail") gmailSignedInAs = address;
+      else calendarSignedInAs = address;
+      kernel?.appendEvent(event("connector_status", { connector_id: null, kind, status: null, refused: "account_not_expected" }));
     },
     setUpgradeUrl(next) {
       upgradeUrl = next;
@@ -722,10 +741,18 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
         "GET /connectors/mcp/:kind/setup": (req) => {
           const kind = mcpKindOf(req);
           if (kind === undefined) return unknownKind;
+          if (kind === "google_calendar") {
+            const setup = calendarKey === undefined || mcp.google_calendar === "connected" || mcp.google_calendar === "expired" ? null : { connection: null, account_address: calendarKey.address, signed_in_as: calendarSignedInAs };
+            return { status: 200, body: { setup } satisfies McpSetupResponse };
+          }
           const waits = kind === "gmail" && gmailKey && (gmailAdding || mcp.gmail === "none" || mcp.gmail === "disconnected");
           return { status: 200, body: { setup: waits ? { connection: gmailAdding ? GMAIL_ID + 1 + gmailMore.length : null, account_address: gmailFor, signed_in_as: gmailSignedInAs } : null } satisfies McpSetupResponse };
         },
         "POST /connectors/mcp/:kind/setup/remove": (req) => {
+          if (req.params.kind === "google_calendar") {
+            calendarKey = undefined;
+            return { status: 200, body: { setup: null } satisfies McpSetupResponse };
+          }
           gmailRemovals.push(req.body ?? null);
           gmailKey = gmailAdding;
           gmailAdding = false;
@@ -742,8 +769,13 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
             return { status: 200, body: { connector: disconnectedRow(kind), service_told: true } satisfies ConnectorChangeResponse };
           }
           if (kind === "gmail") gmailKey = false;
+          // D265: with the other Google service on the same key, Google is not told.
+          const other = kind === "gmail" ? "google_calendar" : "gmail";
+          const stays = (kind === "gmail" || kind === "google_calendar") && mcp[other] === "connected";
+          if (kind === "google_calendar") calendarKey = undefined;
           changeMcp(kind, "disconnected");
-          return { status: 200, body: { connector: disconnectedRow(kind), ...(kind === "gmail" ? { service_told: true } : {}) } satisfies ConnectorChangeResponse };
+          if (stays) return { status: 200, body: { connector: disconnectedRow(kind), still_used_by: other } satisfies ConnectorChangeResponse };
+          return { status: 200, body: { connector: disconnectedRow(kind), ...(kind === "gmail" || kind === "google_calendar" ? { service_told: true } : {}) } satisfies ConnectorChangeResponse };
         },
         "GET /connectors/github/app/upgrade": (req) => {
           upgradeReads.push({ ...req.query });

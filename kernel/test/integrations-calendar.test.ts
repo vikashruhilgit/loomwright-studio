@@ -1,9 +1,6 @@
 // The owner's calendar through the kernel's own tools (D265): the connection and its key, times across zones, clock changes
 // and all-day events, a failed read that never looks like an empty calendar, hostile events, the gate, sessions and the
 // session log. Over the fake MCP server: never the real network, the Keychain or a calendar.
-//
-// The kind has no screen yet, so the shipped kernel offers it nowhere (`integrations-calendar-hidden.test.ts`). This file
-// turns it on, as the change that adds the screen will.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,11 +36,6 @@ import type { LoopEnv } from "./loop-helpers.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
 import { fakeSessions, makePluginDir, stubProvider } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
-
-vi.mock("../src/integrations/types.js", async (original) => {
-  const types = await original<typeof import("../src/integrations/types.js")>();
-  return { ...types, CONNECTOR_KINDS: Object.freeze([...types.CONNECTOR_KINDS, ...types.KINDS_WITHOUT_A_SCREEN]) };
-});
 
 const KIND = "google_calendar";
 const CLIENT = { client_id: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com", client_secret: "OWNER-secret_abc123" };

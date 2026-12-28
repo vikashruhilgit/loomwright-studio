@@ -171,6 +171,8 @@ export interface McpGrantRow {
   readonly kind: McpConnectionKind;
   /** The mailbox these ticks are for, when the connection has an address (D226). */
   readonly mailbox?: string;
+  /** The account the connection reads, for a kind that has only one (D265). It is shown, and names no tick. */
+  readonly account?: string;
   /** The row's number, when several accounts of the kind are listed: the row then says its address. */
   readonly one?: number;
   /** The tools to show: the connection's `granted_tools`, then any held tool it no longer lists. */
@@ -202,11 +204,13 @@ export function mcpGrantRows(state: ConnectorsState, settingsContent: unknown): 
     const held = settingsContent === undefined ? undefined : mcpToolsHeld(settingsContent, row.kind, row);
     const listed = row.granted_tools;
     const capabilities = row.capabilities ?? null;
-    const mailbox = row.account_address ?? undefined;
+    // Only email is ticked for each address (D226).
+    const mailbox = row.kind === "gmail" ? (row.account_address ?? undefined) : undefined;
     const several = row.id !== undefined && connected.filter((other) => other.kind === row.kind).length > 1;
     return {
       kind: row.kind,
       ...(mailbox === undefined ? {} : { mailbox }),
+      ...(row.kind === "google_calendar" && typeof row.account_address === "string" ? { account: row.account_address } : {}),
       ...(several ? { one: row.id as number } : {}),
       tools: [...listed, ...(held ?? []).filter((tool) => !listed.includes(tool))],
       held,
@@ -371,7 +375,8 @@ export function CapabilityList({ kind, capabilities, otherTools, held, waiting =
 
 function McpRow({ row, busy, onMcpChange, onCapabilityChange }: { readonly row: McpGrantRow; readonly busy: boolean; readonly onMcpChange?: ConnectorsProps["onMcpChange"]; readonly onCapabilityChange?: ConnectorsProps["onCapabilityChange"] }) {
   const held = row.held;
-  const label = row.one === undefined ? MCP_KIND_LABELS[row.kind] : `${MCP_KIND_LABELS[row.kind]}, ${row.mailbox ?? "unknown account"}`;
+  const account = row.one === undefined ? row.account : (row.mailbox ?? "unknown account");
+  const label = account === undefined ? MCP_KIND_LABELS[row.kind] : `${MCP_KIND_LABELS[row.kind]}, ${account}`;
   const id = `team-connector-mcp-${row.kind}${row.one === undefined ? "" : `-${row.one}`}`;
   // The next set keeps the listed order, so the posted value is stable however the owner ticks.
   const toggle = (tool: string, on: boolean) => {

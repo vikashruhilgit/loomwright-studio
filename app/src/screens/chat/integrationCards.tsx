@@ -26,7 +26,7 @@ import { EventCard } from "../../components/EventCard/EventCard";
 import { liveStoreFor } from "../../store/react";
 import { payloadText, printable } from "../approvals/printable";
 import { clock, navigate, refId } from "./model";
-import { gmailAccountHash } from "../integrations/gmail-link";
+import { CALENDAR_HASH, gmailAccountHash } from "../integrations/gmail-link";
 
 export type EventItem = Extract<ThreadItem, { readonly type: "event" }>;
 
@@ -293,11 +293,11 @@ export function PollQueuedLine({ api, item }: { readonly api: StudioBridge; read
   return <Line item={item} text={queuedText(item, read)} target="#/chat" />;
 }
 
-/** A `connector_status` line: the kernel's summary, its subject linking to the Integrations screen: to the account it is about, for Gmail (D226). */
+/** A `connector_status` line: the kernel's summary, its subject linking to the Integrations screen: to the account it is about, for Gmail (D226), or to the calendar (D265). */
 export function ConnectorLine({ api, item }: { readonly api: StudioBridge; readonly item: EventItem }) {
   const read = useEventPayloads(api, [item.id]).get(item.id);
   const { kind, connector_id: id } = (read?.status === "ready" ? read.fields : {}) as { readonly kind?: unknown; readonly connector_id?: unknown };
-  const target = kind === "gmail" && typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? gmailAccountHash(id) : "#/integrations";
+  const target = kind === "gmail" && typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? gmailAccountHash(id) : kind === "google_calendar" ? CALENDAR_HASH : "#/integrations";
   return <EventCard variant="event" event={{ kind: "hook", subject: printable(item.summary), time: clock(item.at), dateTime: item.at, target }} onOpen={(to) => navigate(to)} />;
 }
 

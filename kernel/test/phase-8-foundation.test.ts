@@ -51,8 +51,8 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("phase 8 closed sets", () => {
-  it("CONNECTOR_KINDS is github, jira, clickup, slack, gmail, frozen", () => {
-    expect(CONNECTOR_KINDS).toEqual(["github", "jira", "clickup", "slack", "gmail"]);
+  it("CONNECTOR_KINDS is github, jira, clickup, slack, gmail, google_calendar, frozen", () => {
+    expect(CONNECTOR_KINDS).toEqual(["github", "jira", "clickup", "slack", "gmail", "google_calendar"]);
     expect(Object.isFrozen(CONNECTOR_KINDS)).toBe(true);
   });
 

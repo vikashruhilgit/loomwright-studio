@@ -472,6 +472,19 @@ describe("several mailboxes (D226)", () => {
   });
 });
 
+describe("Google Calendar (D265)", () => {
+  it("is one row with its account and one tick, which names no address", () => {
+    const tools = ["calendar_list", "calendar_read"];
+    const row: McpConnection = { ...mcpRow("jira", tools), id: 50, kind: "google_calendar", account_address: "owner@example.test", capabilities: [{ id: "read", label: "Read the calendar", changes: false, tools }], other_tools: [] };
+    const state: ConnectorsState = { status: "ok", connectors: { connectors: [], mcp_connections: [row] } };
+    const changed: unknown[][] = [];
+    render(<Connectors granted lead={false} level="none" state={state} busy={false} onChange={() => {}} mcp={mcpGrantRows(state, { connectors: {} })} onMcpChange={() => {}} onCapabilityChange={(on, capability, ticked) => changed.push([on.kind, on.mailbox, capability.id, ticked])} />);
+    expect(screen.getByTestId("team-connector-mcp-google_calendar").textContent).toContain("Google Calendar, owner@example.test");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Read the calendar/ }));
+    expect(changed).toEqual([["google_calendar", undefined, "read", true]]);
+  });
+});
+
 describe("changeMcpGrant", () => {
   const agent = { id: "mason", display_name: "Mason" };
 

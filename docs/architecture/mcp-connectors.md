@@ -320,7 +320,7 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 
 Built like email: Google's server, the kernel's own tools. Code: `kernel/src/integrations/calendar/` (`tools.ts`: what a session calls; `google.ts`: the one file that knows Google's names and answers; `time.ts`: spans, clock changes, all-day events) and `mcp/google-calendar.ts`.
 
-**Not offered yet.** `google_calendar` is in `KINDS_WITHOUT_A_SCREEN` (`integrations/types.ts`), not in `CONNECTOR_KINDS`: its routes are 404 `unknown_kind`, and settings and charters refuse it. The change that adds the screen moves it across and deletes `kernel/test/integrations-calendar-hidden.test.ts`.
+**The app.** `CalendarPane.tsx` and `CalendarSetup.tsx` in `app/src/screens/integrations/` ([pictures](../evidence/integrations-calendar/README.md)). With a Gmail connected, one press sends `client_from`; without one, or for another account, the pane shows Gmail's four steps (`GmailSetup.tsx`) in the calendar's words. A tick names no address, because there is one account. `#/integrations/google-calendar` opens the pane, from the notice about an ended sign-in and from its line in chat.
 
 | Action | Tool | Google's tool | Rail |
 |---|---|---|---|
@@ -334,7 +334,7 @@ Built like email: Google's server, the kernel's own tools. Code: `kernel/src/int
 - **A span** is local dates or times in the machine's zone, at most 62 days. Google is asked for a day more on each side, and the kernel keeps what overlaps. A time without an offset is never guessed: the event is counted as unreadable.
 - **An answer** starts with the kernel's own line: how many events, from when to when, in which zone, and what is missing (more pages, events that can't be read, repeating events listed only as a rule). The events are JSON in one `<untrusted-data source="calendar:…">` wrapper, at most 48,000 bytes. The session log keeps `calendar text not kept`.
 
-Tests: `kernel/test/integrations-calendar.test.ts`, over the fake server.
+Tests: `kernel/test/integrations-calendar.test.ts`, over the fake server; `calendar.test.tsx` beside the pane; `app/e2e/integrations-calendar.spec.ts`.
 
 ## The proxy tools
 

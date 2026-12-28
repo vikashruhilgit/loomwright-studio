@@ -1,4 +1,4 @@
-// The tick boxes of a Gmail, Slack, ClickUp or Jira pane (D205, `docs/design/mockups/integrations-redesign.html`): one row per
+// The tick boxes of a Gmail, Google Calendar, Slack, ClickUp or Jira pane (D205, `docs/design/mockups/integrations-redesign.html`): one row per
 // thing the service can be used for (the kernel's capabilities, never a grouping made here), one column per agent, Wright
 // first. When the columns do not fit the pane the same boxes are listed by person, so nothing scrolls sideways.
 //
@@ -27,9 +27,9 @@ export interface Ticks extends Pick<Saves<readonly string[], TickChange>, "failu
   readonly toggle: (agent: RosterEntry, capability: McpCapability, on: boolean) => void;
 }
 
-/** The ticks of one connection: of `account`'s mailbox when it has an address (D226), else of the whole kind. */
+/** The ticks of one connection: of `account`'s mailbox for Gmail (D226), else of the whole kind. */
 export function useTicks(api: StudioBridge, kind: McpConnectionKind, account?: McpConnection): Ticks {
-  const mailbox = account?.account_address ?? undefined;
+  const mailbox = kind === "gmail" ? (account?.account_address ?? undefined) : undefined;
   const { valueOf, latest, change, failure, saved } = useSaves<readonly string[], TickChange>(
     (agent) => mcpHeldBy(agent, kind, account),
     (agent, tools, { capability, on }) => changeMcpGrant(api, agent, kind, tools, { label: capability.label, on }, mailbox),

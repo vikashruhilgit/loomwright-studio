@@ -91,8 +91,6 @@ export function begunSetup(kept: McpSetup | null | undefined, accounts: readonly
 const keyOf = (row: McpConnection): number => row.id ?? 0;
 
 export interface GmailPaneProps extends Omit<McpConnectProps, "kind" | "row"> {
-  /** Every connection, as the kernel lists them. */
-  readonly rows: readonly McpConnection[];
   readonly place: GmailPlace;
 }
 
@@ -125,7 +123,7 @@ export function GmailPane(props: GmailPaneProps) {
   const own = signingIn ?? (retyping ? accounts.find((row) => keyOf(row) === last) : undefined);
 
   const first = mcpRowOf(rows, "gmail");
-  const disconnect = useDisconnect({ api, kind: "gmail", accounts: accounts.length > 0 || first === undefined ? accounts : [first], controller, setup, roster, onChanged });
+  const disconnect = useDisconnect({ api, kind: "gmail", rows, accounts: accounts.length > 0 || first === undefined ? accounts : [first], controller, setup, roster, onChanged });
 
   // One more account than before: it is the one just signed in to, so its page opens and the steps are over.
   const ids = accounts.map(keyOf).join(",");

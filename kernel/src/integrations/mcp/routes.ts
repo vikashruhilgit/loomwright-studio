@@ -91,7 +91,7 @@ function failed(f: McpFailure): ContributedRouteResponse {
 /** The route's `:kind`, or the 404 answer when it is not an MCP kind. */
 function kindOf(req: ContributedRouteRequest): McpKind | ContributedRouteResponse {
   const kind = req.params["kind"];
-  if (!isMcpKind(kind)) return { status: 404, body: { error: "unknown_kind", message: "kind must be jira, clickup, slack or gmail" } };
+  if (!isMcpKind(kind)) return { status: 404, body: { error: "unknown_kind", message: "kind must be jira, clickup, slack, gmail or google_calendar" } };
   return kind;
 }
 

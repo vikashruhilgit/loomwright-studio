@@ -1265,7 +1265,7 @@ describe("the mcp part", () => {
   });
 
   it("covers exactly the kinds that are not GitHub", () => {
-    expect([...MCP_KINDS]).toEqual(["jira", "clickup", "slack", "gmail"]);
+    expect([...MCP_KINDS]).toEqual(["jira", "clickup", "slack", "gmail", "google_calendar"]);
   });
 });
 

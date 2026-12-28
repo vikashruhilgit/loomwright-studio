@@ -72,6 +72,8 @@ describe("the kernel mirror", () => {
     expect(target("kernel:mcp_connector_expired_gmail:12")).toEqual({ kind: "open", hash: "#/integrations/gmail/12" });
     expect(gmailAccountFromHash("#/integrations/gmail/12")).toBe(12);
     expect(target("kernel:mcp_connector_expired_gmail")).toEqual({ kind: "stay" });
+    expect(target("kernel:mcp_connector_expired_google_calendar:50")).toEqual({ kind: "open", hash: "#/integrations/google-calendar" });
+    expect(target("kernel:mcp_connector_expired_google_calendar:0/../x")).toEqual({ kind: "stay" });
     expect(target("kernel:mcp_connector_expired_gmail:12/../x")).toEqual({ kind: "stay" });
   });
 
