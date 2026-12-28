@@ -153,6 +153,9 @@ jobs:
 
       - name: Build and package, which ends by reading the switches, the signature and the rights
         working-directory: app
+        env:
+          # The packager leaves out the signature on a pull request unless told. It is ad hoc, so no certificate is involved.
+          CSC_FOR_PULL_REQUEST: "true"
         run: npm run package
 
       - name: Start it, plainly and with a debug option

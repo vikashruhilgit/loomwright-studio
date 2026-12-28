@@ -26,7 +26,13 @@ test("an ordinary start has none", () => {
   expect(startOptionIn([], "darwin")).toBeUndefined();
   expect(startOptionIn(["/Users/owner/a file"], "darwin")).toBeUndefined();
   expect(startOptionIn(["loomwright-studio://notifications/4"], "win32")).toBeUndefined();
+});
+
+test("what the system itself adds passes, and nothing that only looks like it", () => {
   expect(startOptionIn(["-Embedding"], "win32")).toBeUndefined();
+  for (const args of [["-psn_0_12345"], ["-ApplePersistenceIgnoreState", "YES"], ["-NSQuitAlwaysKeepsWindows", "NO"]]) expect(startOptionIn(args, "darwin")).toBeUndefined();
+  for (const arg of ["-Embedding", "--NSFoo", "--ApplePersistenceIgnoreState", "-psn_0_1-x", "-NSFoo=1"]) expect(startOptionIn([arg], "darwin")).toBeDefined();
+  expect(startOptionIn(["-ApplePersistenceIgnoreState", "YES", DEBUG], "darwin")).toBe("--remote-debugging-port");
 });
 
 test("the packaged app says why and ends", () => {
