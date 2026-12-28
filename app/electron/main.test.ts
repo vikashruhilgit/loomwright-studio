@@ -75,6 +75,7 @@ vi.mock("./kernel-connection", () => ({
   createKernelConnection: () => ({
     connection: async () => kernel.where.current,
     request: async () => kernel.answer.current,
+    voiceApproval: async () => ({ ok: true, status: 200, body: { on: false } }),
     openFeed: (after: number, onFrame: (f: unknown) => void) =>
       new Promise((done) => {
         const feed = {
@@ -319,12 +320,20 @@ describe("the main window", () => {
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",
+      "studio:talk:cards",
       "studio:talk:hold",
       "studio:talk:limits:get",
       "studio:talk:limits:set",
       "studio:talk:speak",
       "studio:talk:start",
       "studio:talk:stop",
+      "studio:talk:stop-card",
+      "studio:voice-approval:cancel",
+      "studio:voice-approval:get",
+      "studio:voice-approval:listen",
+      "studio:voice-approval:save",
+      "studio:voice-approval:set",
+      "studio:voice-approval:weakness",
       "studio:voice:get",
       "studio:voice:more",
       "studio:voice:play",

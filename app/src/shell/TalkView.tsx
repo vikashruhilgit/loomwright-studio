@@ -5,7 +5,7 @@
 // The strip's only button during a talk is Wright, who puts it on hold: Start, Carry on and End are one control in one place. Each part reads only what it draws,
 // so the level, which changes several times a second, redraws five small bars and nothing else.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { StudioBridge } from "../api/contract";
 import type { CommandRegistry } from "../commands/registry";
 import { Button } from "../components/Button/Button";
@@ -42,6 +42,7 @@ export function talkOf(api: StudioBridge): Talk {
         const draft = readDraft<string>(DRAFT) ?? "";
         writeDraft(DRAFT, draft === "" ? words : `${draft}\n${words}`);
       },
+      show: (card) => void (window.location.hash = `#/approvals/${card}`),
     });
     talks.set(api, talk);
   }
@@ -94,7 +95,7 @@ export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: ()
       description={
         <ul className="talk-first-use">
           <li>
-            <b>The microphone is on only during a talk.</b> You start it and you end it, and {WORDS.system} shows its own light.
+            <b>The microphone is on only during a talk</b>, or while you try an approval phrase. You start it and you end it, and {WORDS.system} shows its own light.
           </li>
           <li>Just talk. Wright answers aloud and in Chat. Say “stop” to stop it, or talk over it. Say “hold on” to pause the talk.</li>
           <li>
@@ -104,7 +105,7 @@ export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: ()
           <li>
             <b>It reads a change back first</b> and makes it only after your yes. Studio can't tell whose voice says it.
           </li>
-          <li>Merging, sending, deleting, spending and giving access always need your own press.</li>
+          <li>Merging, deleting, spending and giving access always need your own press. Sending does too, unless you turn on approving by voice.</li>
           <li>Next, {WORDS.system} asks for the microphone.</li>
         </ul>
       }
@@ -123,6 +124,8 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   // Carrying on opens the microphone again: the talk is on hold until then.
   const held = phase === "hold";
   const asking = useTalk(talk, (s) => s.asking);
+  const trying = useTalk(talk, (s) => s.trying);
+  const keychain = useTalk(talk, (s) => s.keychain);
   const killed = useLiveStore(api).status?.kill_switch.engaged === true;
 
   useEffect(
@@ -142,8 +145,8 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   const on = phase === "starting" || phase === "on";
   return (
     <div className="talk-control" data-testid="talk-control">
-      <span className="talk-mic" data-on={on ? "" : undefined} data-testid="talk-mic">
-        {on ? "Talking: microphone on" : held ? "On hold: microphone off" : "Off: microphone off"}
+      <span className="talk-mic" data-on={(on && !keychain) || trying ? "" : undefined} data-testid="talk-mic">
+        {keychain ? "Waiting for your answer: microphone off" : on ? "Talking: microphone on" : trying ? "Trying your phrase: microphone on" : held ? "On hold: microphone off" : "Off: microphone off"}
       </span>
       <Button size="row" variant={held ? "primary" : "secondary"} icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
         {on ? "End talk" : held ? "Carry on" : "Start talk"}
@@ -155,7 +158,7 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
 
 // ---- why there is no talk -------------------------------------------------------------------------
 
-type Offer = "system" | "type";
+type Offer = "system" | "type" | "settings";
 interface Line {
   readonly title: string;
   readonly text: string;
@@ -174,6 +177,11 @@ export const TALK_LINES: Readonly<Record<TalkProblem, Line>> = {
   permission: REFUSED,
   blocked: { title: "Studio can't use the microphone", text: `This ${WORDS.computer}'s settings block it, and Studio can't ask for it. If someone else manages this ${WORDS.computer}, ask them.`, offers: TYPE },
   restart: { title: "Restart Studio first", text: `${WORDS.system} allows the microphone now, but Studio can use it only after you quit it and open it again. Running work carries on.`, offers: TYPE },
+  phrase: {
+    title: "Don't say your approval phrase now",
+    text: "Approving by voice is on, but Studio can't read your phrase, so it couldn't keep it from Wright. That's why the talk didn't start. In Settings, under Talk, pick a new phrase or turn approving by voice off. Cards wait for your press.",
+    offers: ["settings", "type"],
+  },
   none: { title: "No microphone found", text: "Connect one, then press Start talk again.", offers: TYPE },
   unknown: { title: "The talk didn't start", text: "Studio couldn't check the microphone. Press Start talk to try again.", offers: TYPE },
   older: { title: "Talking isn't available", text: WORDS.talkNeeds, offers: TYPE },
@@ -228,6 +236,18 @@ export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
         {offers.includes("system") ? (
           <Button size="row" variant="secondary" onClick={() => void openSystem()}>
             Open {WORDS.settingsApp}
+          </Button>
+        ) : null}
+        {offers.includes("settings") ? (
+          <Button
+            size="row"
+            variant="secondary"
+            onClick={() => {
+              talk.dismiss();
+              window.location.hash = "#/settings/talk";
+            }}
+          >
+            Open Settings, Talk
           </Button>
         ) : null}
         {offers.includes("type") ? (
@@ -297,13 +317,67 @@ function Countdown({ until }: { readonly until: number }) {
   return <span className="talk-count">{`${seconds} s`}</span>;
 }
 
+/** A bar that runs out with the time to answer, or to stop it. */
+function TimeLeft({ until }: { readonly until: number }) {
+  const [ms] = useState(() => Math.max(0, until - Date.now()));
+  return <span className="talk-left" style={{ "--talk-left": `${ms}ms` } as CSSProperties} aria-hidden="true" />;
+}
+
+/** While a card is read to the owner, and until they have answered (D243). What they say is never shown. */
+function shownCard(card: NonNullable<TalkState["card"]>, level: ReactNode): Shown {
+  switch (card.s) {
+    case "reading":
+      return { pose: "speak", icon: <VoiceIcon />, state: "Studio is reading the card", hint: "Say “stop” to end it", words: <>{card.now} <span className="talk-quiet">{card.rest}</span></> };
+    case "again":
+      return { pose: "listen", icon: <VoiceIcon />, state: card.why === "yes" ? "“Yes” isn't enough" : "That wasn't your phrase", hint: "One more try", words: "Say your approval phrase, or press the button on the card.", tone: "soon" };
+    case "listening":
+      return {
+        pose: "listen",
+        icon: level,
+        state: "Waiting for your phrase",
+        hint: card.again === "early" ? "That was too early. Say it again" : card.again === undefined ? "10 seconds" : "One more try",
+        words: <>{card.ask} <span className="talk-quiet" aria-hidden="true">•••</span><TimeLeft key={card.until} until={card.until} /></>,
+      };
+    case "stopping":
+      return { pose: "work", icon: <Loader />, state: "That's your phrase", hint: "Say anything to keep it back", words: <>It goes in <Countdown until={card.until} /><TimeLeft key={card.until} until={card.until} /></> };
+    case "sending":
+      return { pose: "work", icon: <Loader />, state: "Approved", words: <span className="talk-quiet">Working on it.</span> };
+  }
+}
+
+/** How a card's turn ended. The first word is the state, when it needs the owner's eye. */
+const CARD_ENDS: Readonly<Record<Extract<TalkState["last"], { readonly kind: "card" }>["how"], { readonly state?: string; readonly text: string }>> = {
+  sent: { text: "Sent. You approved it by voice." },
+  approved: { text: "Approved by voice. The card says how it goes." },
+  unsent: { state: "It isn't confirmed", text: "You approved it, but Gmail didn't confirm it. The card says why." },
+  unclear: { state: "Studio can't tell", text: "The kernel stopped answering, so this may be approved or not. Look at the card before you do it again." },
+  no: { text: "OK. The card stays in Approvals." },
+  kept: { text: "OK. The card stays in Approvals." },
+  quiet: { state: "Nobody answered", text: "Nothing was done. The card waits in Approvals. Say “read the card again” to go back to it." },
+  wrong: { state: "Not approved", text: "The card waits in Approvals, and needs your press." },
+  press: { state: "It needs your press", text: "This one always needs your press." },
+  pressed: { text: "The card has its answer." },
+  changed: { state: "The card changed", text: "It isn't what was read out any more, so nothing was done." },
+  noise: { state: "Not approved", text: "Something kept cutting in, so this one needs your press." },
+  deaf: { state: "Not approved", text: "Studio couldn't hear well enough to know if you said stop, so nothing was done. The card stays in Approvals." },
+  voice: { state: "Not approved", text: `This ${WORDS.computer}'s voice didn't work, so the card needs your press.` },
+  failed: { state: "Not approved", text: "Something went wrong, so nothing was done. The card waits in Approvals." },
+  off: { text: "Approving by voice is off. The card waits in Approvals." },
+  none: { text: "No card can be approved by voice now." },
+  hold: { text: "The card waits in Approvals." },
+  "end-talk": { text: "The card waits in Approvals." },
+  ended: { text: "The card waits in Approvals." },
+};
+
 function shownOf(s: TalkState, level: ReactNode): Shown {
   const busy = <Loader />;
+  if (s.keychain) return { pose: "idle", icon: busy, state: `${WORDS.system} is asking`, hint: "Microphone off", words: `It asks if Studio may use the ${WORDS.keyStore}, where the key to your approval phrase is. The talk starts once you answer. End talk stops waiting.`, tone: "soon" };
   if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
   if (s.phase === "hold") {
     const went = s.working !== null ? "Wright finishes its answer meanwhile, and tells you when you carry on." : "Wright kept its place.";
-    return { pose: "muted", icon: <PauseIcon />, state: "On hold", hint: "Microphone off", words: <span className="talk-quiet">{HELD[s.held ?? "asked"]}{went} Nothing you say is heard.</span>, tone: "held" };
+    return { pose: "muted", icon: <PauseIcon />, state: "On hold", hint: s.trying ? "Microphone on, only for your phrase" : "Microphone off", words: <span className="talk-quiet">{HELD[s.held ?? "asked"]}{went} {s.trying ? "Wright hears nothing you say." : "Nothing you say is heard."}</span>, tone: "held" };
   }
+  if (s.card !== null) return shownCard(s.card, level);
   if (s.holdsAt !== null) return { pose: "listen", icon: level, state: "Quiet", hint: "Say anything to go on", words: <>On hold in <Countdown until={s.holdsAt} /></>, tone: "soon" };
   const listening = { pose: "listen", icon: level, state: "Listening" } as const;
   if (s.live !== "") return { ...listening, hint: s.thinking ? "Take your time" : "Say “hold on” to pause", words: s.live };
@@ -327,6 +401,12 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.{s.last.dropped ? " The change it read out was dropped. Ask again if you still want it." : ""}</span> };
     case "failed":
       return { ...listening, words: <span className="talk-quiet">Wright couldn't answer that. Chat says why.</span> };
+    case "card": {
+      const end = CARD_ENDS[s.last.how];
+      return end.state === undefined ? { ...listening, words: end.text } : { pose: "listen", icon: level, state: end.state, words: s.last.text ?? end.text, tone: "soon" };
+    }
+    case "kept-back":
+      return { pose: "listen", icon: level, state: "Not sent to Wright", words: "That sounded like your approval phrase, or a part of it. Studio dropped those words.", tone: "soon" };
     case "dropped":
       return { ...listening, words: <span className="talk-quiet">The change Wright read out was dropped. Ask again if you still want it.</span> };
     case "stopped":
@@ -352,6 +432,19 @@ function steadyOf(state: TalkState): TalkState {
 export function TalkStrip({ api }: { readonly api: StudioBridge }) {
   const talk = talkOf(api);
   const state = useTalk(talk, steadyOf);
+  const card = state.card !== null && state.card.s !== "sending";
+  // Esc keeps the card back, wherever the cursor is.
+  useEffect(() => {
+    if (!card) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      void api.talk?.stopCard().catch(() => undefined);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [api, card]);
   if (state.phase === "off") return null;
   const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />);
   const held = state.phase === "hold";
@@ -377,6 +470,10 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
       {held ? (
         <Button size="row" variant="ghost" onClick={() => talk.stop()}>
           End talk
+        </Button>
+      ) : card ? (
+        <Button size="row" variant="secondary" kbd="esc" onClick={() => void api.talk?.stopCard().catch(() => undefined)}>
+          Cancel
         </Button>
       ) : state.lastMinute ? (
         <span className="talk-last">This talk ends in a minute</span>

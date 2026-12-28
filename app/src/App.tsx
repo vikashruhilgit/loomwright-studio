@@ -129,7 +129,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
           <NavStatus />
           <div className="content" data-starting={starting.on ? "" : undefined}>
             {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}
-            {reach.shellBand ? <KernelBand /> : null}
+            {reach.shellBand ? <KernelBand answer={"answer" in connection ? connection.answer : undefined} /> : null}
             <NavNotice />
             <WrightOpens api={bridge} />
             {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : <Screen />}

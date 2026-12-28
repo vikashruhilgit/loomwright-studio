@@ -19,4 +19,6 @@ Written by `STUDIO_EVIDENCE=1 npx playwright test e2e/honest-errors.spec.ts` in 
 | `tasks-not-read-narrow-light.png`, `tasks-not-read-narrow-dark.png` | The same in the narrowest window: where the sentence wraps, the icon follows its last word |
 | `team-not-read-light.png`, `team-not-read-dark.png` | Team when it couldn't be read |
 | `integrations-not-read-light.png`, `integrations-not-read-dark.png` | Integrations: the icon and the details are in the red box |
+| `band-kernel-error-light.png`, `band-kernel-error-dark.png` | The window's band when the kernel answered its check with an error |
+| `one-connection-dropped-light.png`, `one-connection-dropped-dark.png` | One read whose connection broke off while the kernel was there: no band, and the actual error opens |
 | `menubar-not-read-light.png`, `menubar-not-read-dark.png` | The menu bar panel when the kernel's state couldn't be read |

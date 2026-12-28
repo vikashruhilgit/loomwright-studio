@@ -106,7 +106,7 @@ describe("the token never leaves kernel-connection.ts", () => {
       results.push(await conn.request({ method: "POST", path: "/sessions/:id/stop", params: { id: 5 } }), await conn.connection());
     }
     expect(results[0]).toEqual({ ok: false, status: 409, body: { error: "not_running", status: "completed" } });
-    expect(results[3]).toEqual({ state: "unreachable", reason: "token_rejected" });
+    expect(results[3]).toEqual({ state: "unreachable", reason: "token_rejected", answer: { status: 401, body: { error: "unauthorized" } } });
     expect(results[5]).toEqual({ state: "unreachable", reason: "connection_failed" });
     expect(results[6]).toEqual({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } });
     expect(everythingSeen(results)).not.toContain(TOKEN);
@@ -354,6 +354,84 @@ describe("the kernel on this Mac", () => {
   });
 });
 
+describe("a call that lost its connection (D240)", () => {
+  /** The first call for `path` loses its connection; `then` answers what is asked after it. */
+  const dropping = (then: (url: string) => Promise<Response>): KernelConnection => {
+    writeApiInfo({ pid: 4242, port: 51_234 });
+    let dropped = false;
+    return createKernelConnection(
+      deps({
+        fetch: (async (url: URL | string) => {
+          calls.push({ url: String(url), init: {} });
+          if (dropped) return then(String(url));
+          dropped = true;
+          throw new TypeError("fetch failed");
+        }) as typeof fetch,
+      }),
+    );
+  };
+  const reasonOf = async (conn: KernelConnection): Promise<unknown> => {
+    const result = await conn.request({ method: "GET", path: "/tasks" });
+    return "connection" in result && result.connection.state === "unreachable" ? result.connection.reason : result;
+  };
+
+  it("the kernel answers right after it: only this one call dropped, and it is not sent a second time", async () => {
+    expect(await reasonOf(dropping(async () => jsonResponse(200, {})))).toBe("connection_dropped");
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/tasks", "/status"]);
+  });
+
+  it("the kernel answers with an error right after it: it is there, so the call dropped", async () => {
+    expect(await reasonOf(dropping(async () => jsonResponse(500, { error: "internal" })))).toBe("connection_dropped");
+  });
+
+  it("the kernel is silent right after it: nobody can tell that it is down, so the call dropped", async () => {
+    expect(
+      await reasonOf(
+        dropping(async () => {
+          throw new DOMException("late", "TimeoutError");
+        }),
+      ),
+    ).toBe("connection_dropped");
+  });
+
+  it("nothing answers after it either: the kernel is down", async () => {
+    expect(
+      await reasonOf(
+        dropping(async () => {
+          throw new TypeError("fetch failed");
+        }),
+      ),
+    ).toBe("connection_failed");
+  });
+
+  it("its process is gone after it: the kernel is down, and nothing more is sent", async () => {
+    writeApiInfo({ pid: 4242, port: 51_234 });
+    let alive = true;
+    const conn = createKernelConnection(
+      deps({
+        isPidAlive: () => alive,
+        fetch: (async (url: URL | string) => {
+          calls.push({ url: String(url), init: {} });
+          alive = false;
+          throw new TypeError("fetch failed");
+        }) as typeof fetch,
+      }),
+    );
+    expect(await reasonOf(conn)).toBe("connection_failed");
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("a kernel that answers its status read with an error (D240)", () => {
+  it("is told as an answer, with the status, the code and its words and nothing else", async () => {
+    writeApiInfo({ pid: 4242, port: 51_234 });
+    const conn = createKernelConnection(deps({ fetch: (async () => jsonResponse(500, { error: "internal", message: "The disk is full", extra: TOKEN })) as typeof fetch }));
+    const state = await conn.connection();
+    expect(state).toEqual({ state: "unreachable", reason: "answered_error", answer: { status: 500, body: { error: "internal", message: "The disk is full" } } });
+    expect(everythingSeen([state])).not.toContain(TOKEN);
+  });
+});
+
 describe("a kernel somewhere else, which has no pid here", () => {
   /** A stand-in place: no file, no pid, no Keychain. */
   const stand = (where: KernelWhere, token: string | undefined = TOKEN): KernelPlace & { readonly token: ReturnType<typeof vi.fn<KernelPlace["token"]>> } => ({
@@ -381,7 +459,7 @@ describe("a kernel somewhere else, which has no pid here", () => {
       throw new TypeError("fetch failed");
     };
     expect(await conn(stand(found), silent).connection()).toEqual({ state: "unreachable", reason: "connection_failed" });
-    expect(await conn(stand(found), async () => jsonResponse(401, {})).connection()).toEqual({ state: "unreachable", reason: "token_rejected" });
+    expect(await conn(stand(found), async () => jsonResponse(401, {})).connection()).toEqual({ state: "unreachable", reason: "token_rejected", answer: { status: 401, body: { error: "invalid_response" } } });
   });
 
   it("passes on a place's own no, and asks it for no token", async () => {
