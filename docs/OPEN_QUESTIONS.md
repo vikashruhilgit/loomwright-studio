@@ -579,6 +579,18 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] A locked screen, a dark screen and sleep each hold the talk.
 - [ ] After more than 30 minutes of sleep, ⌘J starts a new talk.
 
+### D243: approving a card by voice (NEEDS VERIFICATION on the owner's first try)
+
+Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To check then:
+
+- [ ] The Mac writes the owner's phrase the same way in a talk as in the three tries. If not, picking another phrase helps.
+- [ ] 10 seconds are enough, the tone is heard and understood, and a "no" after it stops the email. The real listening part was tried with computer voices in memory, never with a microphone.
+- [ ] A quiet room isn't refused. If the Mac's echo removal gives exact zeros while nobody speaks, every card ends with "Studio couldn't hear well enough", and the limit in `Watch` has to change.
+- [ ] An address read out sign by sign can be followed.
+- [ ] Studio's own voice is never taken for the owner, on the Mac's speakers.
+- [ ] An email takes the phrase twice, because Gmail asks too. Its real question must be one that can be read out.
+- [ ] macOS may ask once for the Keychain after an update of Studio, as it is not signed by Apple. Without a yes no talk starts while approving by voice is on. Check that the talk says so, and that End talk works while macOS asks.
+
 ### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
 
 - **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.
@@ -593,7 +605,8 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] Moving the page between windows inside the real app, seen by a person, and Studio's window closing in the middle of a task.
 - [x] **A refused download: the build has its own test (2026-12-27).** `app/e2e/studio-browser.spec.ts`, "gives a page no permission, window, download, …", covers a download by a page's own click and one opened by its address. The careful probe refused 12 of 12. Why three earlier probe runs recorded no refusal was never found.
 - [ ] Whether the CLI scans the results of Studio's own tools for planted instructions. Assume it doesn't.
-- [ ] Whether a browsing session's own file can be deleted when the task ends.
+- [x] **Claude keeps no file of a browsing session (2026-12-28).** It doesn't need deleting: with the SDK's `persistSession: false`, Agent SDK 0.3.284 wrote no transcript, and nothing in its config folder held the prompt or the answer. The same run with it on wrote one that held both. Run against a stand-in API on this Mac with a made-up key.
+- [ ] The starting limits and the model of a browsing session: the owner's choice, in the form of a later step. The kernel starts none without them.
 - [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
 - [ ] A task across a real sleep, a locked screen and an app update.
 - [ ] Whether to obey `Content-Signal: ai-input=no` in a `robots.txt`. It isn't part of the standard, and [the site rules](architecture/browser.md#site-rules) don't read it.
@@ -622,6 +635,8 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
 
 - **Checked 2026-12-27:** on GitHub's Windows machine only. The [evidence](evidence/windows-wsl2-2026-12-27.md) has the results.
+- [x] **Whether a launch really turns the PowerShell tool off.** On a Mac, yes: `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` and `disallowedTools` each remove it from what the bundled CLI offers the model ([evidence](evidence/powershell-tool-off-probe.md)).
+- [ ] The same on a Windows PC, where that tool may be on by default. The gate refuses it by name either way, which is tested.
 - [ ] Whether Studio's Linux stays up for days on a real computer, through sleep, sign-out and a Windows update.
 - [ ] The kernel leaves its own leftover sessions running after a crash in WSL2. To fix before any real session runs there.
 - [ ] How the kernel, as one Linux user, stops the processes of another. Before sessions get their own user.

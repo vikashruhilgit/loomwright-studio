@@ -250,7 +250,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (fields(p).settled_elsewhere === true) return `The kernel withdrew ${g("id") === undefined ? "a card" : `approval ${g("id")}`}: you settled what it asked in Settings.`;
     const chose = answeredByClause(fields(p).answered_by);
     const by = chose !== undefined && !chose.startsWith("by you") ? ` ${chose}` : withText(g("by"), " by ");
-    return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${by}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
+    return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${by}${g("via") === "voice" ? ", by voice," : ""}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
   },
   // D140: a question card held for the Manager in auto mode, still pending after its deferral (`kernel/src/approvals/store.ts`).
   approval_notice_released: (p) => {
@@ -358,6 +358,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (days === undefined || hours === undefined) return "The away setting was changed.";
     return `The away setting was set: ask after ${days} ${days === "1" ? "day" : "days"} without you, then pause scheduled work ${hours} ${hours === "1" ? "hour" : "hours"} later.`;
   },
+  browser_task_started: (p, r) => `${agentOf(r, reader(p)("agent"), "An agent")} started a task in Studio's browser.`,
+  browser_task_ended: (p) => {
+    const g = reader(p);
+    const { pages: count, tokens: spent } = fields(p);
+    const pages = amount(count);
+    const tokens = amount(spent);
+    const used = pages === undefined || tokens === undefined ? "" : `, after ${pages} ${count === 1 ? "page" : "pages"} and ${tokens} tokens`;
+    if (g("status") === "done") return `A task in Studio's browser finished with a report${used}.`;
+    return `A task in Studio's browser ended without a report${paren(words(g("outcome")))}${used}.`;
+  },
   budget_baseline_reset: (p) => {
     const g = reader(p);
     return `The usage baseline${withText(g("model"), " for ")} was reset${paren(words(g("reason")))}.`;
@@ -399,6 +409,9 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `The ${g("kind") ?? "connector"} connector is ${g("status") ?? "unknown"}${paren(withText(words(g("refused")), "refused: "))}.`;
   },
+  // D243: approving by voice. What was heard is never recorded.
+  voice_approval_set: (p) => `Approving cards by voice was turned ${fields(p).on === true ? "on" : "off"}.`,
+  voice_approval_wrong: (p) => `Something other than the approval phrase was said to card #${reader(p)("id") ?? "?"}, so it was not approved.`,
   // D240: a failed step the owner was shown in the app, kept so it can be found later. Codes and the app's own words only.
   app_failure: (p) => {
     const g = reader(p);

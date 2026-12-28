@@ -38,6 +38,7 @@ afterEach(() => {
 
 const TIMEOUT: ApiResult<never> = { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } };
 const LOST: ApiResult<never> = { ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } };
+const DROPPED: ApiResult<never> = { ok: false, status: 0, connection: { state: "unreachable", reason: "connection_dropped" } };
 const NOT_RUNNING: ApiResult<never> = { ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } };
 const BROKEN: ApiResult<never> = { ok: false, status: 500, body: { error: "boom_code", message: "db locked at /Users/someone/secret" } };
 const NO: ApiResult<never> = { ok: false, status: 409, body: { error: "busy_code", message: "Another check is still running." } };
@@ -74,7 +75,7 @@ function kernel(answer: ApiResult<never>, route: string): FakeBridge {
   return fake;
 }
 
-describe.each(PAGES)("%s", (_name, route, testId, page) => {
+describe.each(PAGES)("%s", (name, route, testId, page) => {
   it.each([
     ["took too long", TIMEOUT, /the kernel took too long to answer/i, "timeout"],
     ["failed inside", BROKEN, /something failed inside the kernel/i, "boom_code (status 500)"],
@@ -109,6 +110,19 @@ describe.each(PAGES)("%s", (_name, route, testId, page) => {
     const line = (screen.getByTestId(testId).closest(".failure-line") ?? screen.getByTestId(testId)) as HTMLElement;
     expect(line.querySelector('[data-testid="failure-info"]')).toBeNull();
     expect(kept.filter((k) => k.request === route)).toEqual([]);
+  });
+
+  it("one read's connection dropped while the kernel is there: its details open and it is recorded", async () => {
+    const kept: FailureReport[] = [];
+    installFailureLog({ keep: (r) => void kept.push(r), flush: async () => undefined });
+    render(page(kernel(DROPPED, route).bridge));
+    await waitFor(() => expect(screen.getByTestId(testId).textContent).toMatch(/the connection to the kernel broke off/i));
+    const line = screen.getByTestId(testId);
+    fireEvent.click((line.closest(".failure-line") ?? line).querySelector('[data-testid="failure-info"]') as HTMLElement);
+    expect(screen.getByTestId("failure-details").textContent).toContain("connection_dropped");
+    // Two pages can stand on one read: its failure is kept once, by the first of them.
+    const first = PAGES.find((p) => p[1] === route)?.[0] === name;
+    expect(kept.filter((k) => k.request === route)).toEqual(first ? [expect.objectContaining({ code: "connection_dropped", happened: "no" })] : []);
   });
 });
 

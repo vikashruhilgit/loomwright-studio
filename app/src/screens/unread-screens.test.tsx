@@ -75,6 +75,7 @@ let nth = 0;
 describe.each(SCREENS)("%s can't be read", (_what, route, view) => {
   it.each([
     ["took too long", { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }, /the kernel took too long to answer/i],
+    ["is there, and one read's connection dropped", { ok: false, status: 0, connection: { state: "unreachable", reason: "connection_dropped" } }, /the connection to the kernel broke off/i],
     ["failed inside", { ok: false, status: 500, body: { message: "db locked at /Users/someone/secret" } }, /something failed inside the kernel/i],
     ["refused", { ok: false, status: 409, body: { message: "Another check is still running." } }, /Another check is still running/],
   ] as const)("the kernel %s", async (_how, answer, words) => {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TALK_LIMITS } from "../api/contract";
-import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
+import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkCards, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
 import { CHECKING, STILL_CHECKING, isNicety, plainlyAsks } from "./meant";
@@ -25,6 +25,10 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   const refusals: ApiResult<unknown>[] = [];
   const kept: string[] = [];
   const spoken: TalkSpeak[] = [];
+  /** The cards the main process was asked to read, whether it does, and the ones that were opened. */
+  const cards: TalkCards[] = [];
+  const takesCards = { now: false };
+  const shown: number[] = [];
   /** What Wright has written so far, as the live store holds it. */
   const written = new Map<number, { text: string; whole: boolean }>();
   const readers = new Set<() => void>();
@@ -39,6 +43,8 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
       limits: async () => ({ ...TALK_LIMITS, ...limits }),
       setLimits: async () => TALK_LIMITS,
       speak: async (part) => void spoken.push(part),
+      cards: async (which) => (cards.push(which), takesCards.now),
+      stopCard: async () => undefined,
       onEvent: (listener) => ((hear = listener), () => undefined),
     },
   };
@@ -54,7 +60,7 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   const talk = new Talk({
     api: bridge,
     reply: { text: (id) => written.get(id)?.text, whole: (id) => written.get(id)?.whole === true, subscribe: (l) => (readers.add(l), () => void readers.delete(l)) },
-    looking: (session) => looked.has(session), place: () => ({ screen: "approvals" }), keep: (w) => void kept.push(w),
+    looking: (session) => looked.has(session), place: () => ({ screen: "approvals" }), keep: (w) => void kept.push(w), show: (card) => void shown.push(card),
   });
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
   return {
@@ -64,6 +70,9 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
     kept,
     settle,
     spoken,
+    cards,
+    takesCards,
+    shown,
     readers,
     looked,
     /** What the voice was given of each answer, in order. */
@@ -941,5 +950,110 @@ describe("what the words alone say", () => {
     await t.reply(1, { status: "replied", reply_text: "Two. Shall I list them?" });
     await t.say("Okay.");
     expect(t.asks().at(-1)?.text).toBe("Okay.");
+  });
+});
+
+describe("a card in a talk (D243)", () => {
+  const answered = async () => {
+    const t = await talking();
+    await t.say("Send Ana a mail that Saturday works.");
+    await t.write(1, "It's on a card.", true);
+    await t.reply(1, { status: "replied", reply_text: "It's on a card." });
+    return t;
+  };
+  const reading = { t: "card", s: "reading", id: 7, now: "An email to ana.", rest: "It says:" } as const;
+
+  it("the cards of an answer are read once it was said, once, and never while the owner waits for another", async () => {
+    const t = await answered();
+    expect(t.cards).toEqual([]);
+    const n = t.spoken.find((s) => s.t === "say")?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 0 });
+    await t.hear({ t: "voice", s: "done", n });
+    expect(t.cards).toEqual([{ message: 1 }]);
+    await t.settle(5_000);
+    expect(t.cards).toHaveLength(1);
+    const other = await answered();
+    await other.say("And what else is waiting?");
+    expect(other.cards).toEqual([]);
+  });
+
+  it("an answer cut off by a thank you or by the phrase still has its cards read, and words for Wright go first", async () => {
+    const cut = async () => {
+      const t = await answered();
+      const n = t.spoken.find((s) => s.t === "say")?.n ?? 0;
+      await t.hear({ t: "voice", s: "on", n, i: 0 });
+      await t.hear({ t: "voice", s: "cut", n });
+      expect(t.cards).toEqual([]);
+      return t;
+    };
+    const thanks = await cut();
+    await thanks.say("Okay, thank you.");
+    expect(thanks.cards).toEqual([{ message: 1 }]);
+    const phrase = await cut();
+    await phrase.hear({ t: "kept-back" });
+    expect(phrase.cards).toEqual([{ message: 1 }]);
+    const words = await cut();
+    await words.say("And what else is waiting?");
+    expect(words.cards).toEqual([]);
+  });
+
+  it("a phrase that is tried while a talk ends leaves the microphone said to be on", async () => {
+    const t = await talking();
+    t.talk.trying(true);
+    t.talk.stop();
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", trying: true });
+  });
+
+  it("opens the card, sends nothing and never rests while it is on, and goes on after it", async () => {
+    const t = await answered();
+    await t.hear(reading);
+    expect([t.shown, t.talk.snapshot().card]).toEqual([[7], reading]);
+    await t.settle(QUIET_MS * 2);
+    expect(t.talk.snapshot().phase).toBe("on");
+    await t.hear({ t: "card", s: "over", id: 7, how: "sent" });
+    expect(t.talk.snapshot()).toMatchObject({ card: null, last: { kind: "card", how: "sent" } });
+    await t.say("What's next?");
+    expect(t.asks().at(-1)?.text).toBe("What's next?");
+  });
+
+  it("hold on and that's all said over a card do what they always do", async () => {
+    const held = await answered();
+    await held.hear(reading);
+    await held.hear({ t: "card", s: "over", id: 7, how: "hold" });
+    expect(held.talk.snapshot().phase).toBe("hold");
+    const over = await answered();
+    await over.hear(reading);
+    await over.hear({ t: "card", s: "over", id: 7, how: "end-talk" });
+    expect(over.talk.snapshot().phase).toBe("off");
+  });
+
+  it("go through my cards is for Studio when this is on, and for Wright when it is off", async () => {
+    const on = await talking();
+    on.takesCards.now = true;
+    await on.say("Go through my cards.");
+    expect([on.cards, on.asks()]).toEqual([[{ all: true }], []]);
+    const off = await talking();
+    await off.say("Go through my cards.");
+    expect(off.asks().map((a) => a.text)).toEqual(["Go through my cards."]);
+  });
+
+  it("read the card again means the last one that was read", async () => {
+    const t = await talking();
+    t.takesCards.now = true;
+    await t.say("Read the card again.");
+    expect(t.asks()).toHaveLength(1);
+    await t.reply(1, { status: "replied", reply_text: "Which one?" });
+    await t.hear(reading);
+    await t.hear({ t: "card", s: "over", id: 7, how: "quiet" });
+    t.cards.length = 0;
+    await t.say("Read the card again.");
+    expect([t.cards, t.asks().length]).toEqual([[{ card: 7 }], 1]);
+  });
+
+  it("words that were kept back are said to be, and nothing is sent", async () => {
+    const t = await talking();
+    await t.hear({ t: "live", text: "Okay \u2022\u2022\u2022" });
+    await t.hear({ t: "kept-back" });
+    expect([t.asks(), t.talk.snapshot().live, t.talk.snapshot().last]).toEqual([[], "", { kind: "kept-back" }]);
   });
 });

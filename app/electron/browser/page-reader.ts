@@ -29,6 +29,34 @@ return {
   cut: text.length > caps.text || links.length > caps.links || fields.length > caps.fields,
 }; })()`;
 
+/** Names a search field goes by. A box called anything else counts only when the page itself marks it as search. */
+const SEARCH_NAMES = "q|s|query|search|keywords?|k|term|searchterm|search_query";
+
+/**
+ * The page's own search box (D230): the address its form would ask for with `words` in it. Nothing is typed and the
+ * page's code never runs. Only a form that asks for a page (GET) and has no password or file field counts: the same as a
+ * link, so it can't send, buy or change anything. A box that works only through the page's code is not found.
+ */
+export const searchScript = (words: string): string => `(() => { ${DOC}
+const text = (el) => el.localName === "input" && ["search", "text", ""].includes(String(el.getAttribute("type") ?? "").toLowerCase());
+const marked = (el) => el.type === "search" || el.closest("[role=search], search") !== null || /^(${SEARCH_NAMES})$/i.test(el.name);
+const box = all("form input").filter((el) => text(el) && el.name !== "" && !el.disabled && el.form !== null && marked(el) && seen(el)).find((el) => {
+  const send = el.form.getAttribute("method");
+  return (send === null || send.trim() === "" || /^get$/i.test(send.trim())) && Element.prototype.querySelector.call(el.form, "input[type=password], input[type=file]") === null;
+});
+if (box === undefined) return { address: "" };
+let to;
+try { to = new URL(box.form.getAttribute("action") || from("URL"), from("baseURI")); } catch { return { address: "" }; }
+const asked = new URLSearchParams();
+for (const el of all("input, select")) {
+  if (el.form !== box.form || el.name === "" || el.disabled) continue;
+  if (el === box) asked.append(el.name, ${JSON.stringify(words)});
+  else if (el.localName === "select" || el.type === "hidden" || (["checkbox", "radio"].includes(el.type) && el.checked)) asked.append(el.name, el.value);
+}
+to.search = asked.toString();
+to.hash = "";
+return { address: to.href }; })()`;
+
 const SCROLL_TO: Readonly<Record<ScrollStep, string>> = {
   down: "root.scrollTop + root.clientHeight * 0.9",
   up: "root.scrollTop - root.clientHeight * 0.9",
@@ -67,6 +95,17 @@ export function cleanReading(raw: unknown): CleanReading | undefined {
     fields: records(raw.fields, CAPS.fields).map((field) => ({ kind: text(field.kind, CAPS.label), name: text(field.name, CAPS.label) })),
     cut: raw.cut === true,
   };
+}
+
+/** Where a search leads, or `""` when the page has no search box Studio can use. A box that leads to another site is not the site's own. */
+export function cleanSearch(raw: unknown, page: string): string | undefined {
+  if (!isRecord(raw) || typeof raw.address !== "string") return undefined;
+  if (raw.address.length > CAPS.address || !/^https?:\/\//.test(raw.address)) return "";
+  try {
+    return new URL(raw.address).hostname === new URL(page).hostname ? raw.address : "";
+  } catch {
+    return "";
+  }
 }
 
 export function cleanPlace(raw: unknown): ScrollPlace | undefined {

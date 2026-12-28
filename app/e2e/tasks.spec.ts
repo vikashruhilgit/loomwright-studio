@@ -498,7 +498,7 @@ test("AC7: when the kernel goes away the board keeps its last data (last known),
 });
 
 test("AC7: with the kernel unreachable the shell's band shows over the screen, which keeps its data (last known) with every card disabled", async () => {
-  const { fixture: started } = await startKernel(reviewInit(waitingItems()), { "GET /status": () => ({ status: 503, body: { error: "unavailable" } }) });
+  const { fixture: started } = await startKernel(reviewInit(waitingItems()), { "GET /status": () => ({ status: 0, body: null }) });
   const page = await launch(started.env);
   await openTasks(page);
   const band = page.getByTestId("kernel-unreachable-band");
@@ -897,7 +897,7 @@ test("AC11: every designed state, in light and dark", async ({}, testInfo) => {
 
   // Unreachable: the shell's band over the board, which keeps its data, last known, every card disabled.
   {
-    const { fixture: started } = await startKernel(reviewInit(), { "GET /status": () => ({ status: 503, body: { error: "unavailable" } }) });
+    const { fixture: started } = await startKernel(reviewInit(), { "GET /status": () => ({ status: 0, body: null }) });
     const page = await launch(started.env);
     await openTasks(page);
     await expect(page.getByTestId("kernel-unreachable-band")).toBeVisible();
@@ -1292,7 +1292,7 @@ test("phase 8 AC9: every ticket card and history state, in light and dark", asyn
 
   // Unreachable: the shell's band over the board, which keeps its ticket cards, last known, every card disabled.
   {
-    const { fixture: started } = await startKernel(ticketInit(), { "GET /status": () => ({ status: 503, body: { error: "unavailable" } }) });
+    const { fixture: started } = await startKernel(ticketInit(), { "GET /status": () => ({ status: 0, body: null }) });
     const page = await launch(started.env);
     await openTasks(page);
     await expect(page.getByTestId("kernel-unreachable-band")).toBeVisible();

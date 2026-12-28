@@ -90,6 +90,8 @@ export type Reply<R> =
 export const UNREACHABLE_TEXT = "the kernel could not be reached";
 /** A call that ran past its deadline: the kernel is up but slow, and may still finish what was asked. */
 export const TIMED_OUT_TEXT = "the kernel took too long to answer";
+/** One call's connection broke off: nothing says the kernel is down. */
+export const DROPPED_TEXT = "the connection to the kernel broke off";
 export const NO_ANSWER_TEXT = "no answer from the kernel";
 
 /** Whether `result` is a call that ran past its deadline: the kernel was reached and may still finish what was asked. */
@@ -103,6 +105,7 @@ export function replyOf<R>(result: ApiResult<R> | undefined): Reply<R> {
   if (result.ok) return { kind: "ok", status: result.status, body: result.body };
   if ("connection" in result) {
     // Only a failed connection is "could not be reached": a deadline that passed is a slow kernel, never a down one.
+    if (result.connection.state === "unreachable" && result.connection.reason === "connection_dropped") return { kind: "unreachable", message: DROPPED_TEXT, connection: result.connection };
     return timedOutResult(result) ? { kind: "unreachable", message: TIMED_OUT_TEXT, timedOut: true, connection: result.connection } : { kind: "unreachable", message: UNREACHABLE_TEXT, connection: result.connection };
   }
   const body: ApiError = typeof result.body === "object" && result.body !== null ? result.body : { error: `HTTP ${result.status}` };

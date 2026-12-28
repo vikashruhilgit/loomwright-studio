@@ -216,6 +216,9 @@ describe("the sentences", () => {
       ["wright_access_given", { access: "open_screens", by: "owner", approval_id: 13 }, "You let Wright open screens, on approval 13.", {}],
       ["wright_access_taken_back", { access: "open_screens", by: "owner", approval_id: null }, "You stopped Wright opening screens.", {}],
       ["screen_open_asked", { place: { screen: "loomwright", project: 1, tab: "lanes", run: "automate-1", item: { kind: "lane", id: "L34" } }, message_id: 4 }, "Wright asked your window to open Lane L34.", {}],
+      ["approval_decided", { id: 8, decision: "once", by: "owner", client: "app", via: "voice", action: "send an email" }, "Approval 8 was once by owner, by voice, in app · send an email.", {}],
+      ["voice_approval_set", { on: true }, "Approving cards by voice was turned on.", {}],
+      ["voice_approval_wrong", { id: 8, talk: "x" }, "Something other than the approval phrase was said to card #8, so it was not approved.", {}],
       ["approval_decided", { id: 12, decision: "denied", settled_elsewhere: true }, "The kernel withdrew approval 12: you settled what it asked in Settings.", {}],
       ["machine_watch_set", { watcher: "mason", previous: null, enabled: true }, "You named Mason the watcher of this machine.", {}],
       ["machine_watch_set", { watcher: null, previous: "mason", enabled: false }, "You turned off the machine watch; the former watcher was Mason.", {}],
@@ -781,4 +784,11 @@ it("D240: stop_all_completed names what could not be confirmed stopped", () => {
   const said = (payload: object): string => auditSentence("stop_all_completed", payload, refs());
   expect(said({ sessions: [{ id: 1, status: "stopped" }] })).toBe("Stop all finished for 1 session.");
   expect(said({ sessions: [], lanes: [{ parent_run_id: "r1", lanes: [{ lane: "L2", outcome: "failed", detail: "" }] }] })).toBe("Stop all finished for 0 sessions, but the kernel couldn't confirm that lane L2 of run r1 stopped.");
+});
+
+it("D230: says that a browser task started and how it ended, with counts only", () => {
+  expect(auditSentence("browser_task_started", { id: 1, agent: "mason" }, refs())).toBe("Mason started a task in Studio's browser.");
+  expect(auditSentence("browser_task_ended", { id: 1, status: "done", outcome: "reported", pages: 1, tokens: 12_345 }, refs())).toBe("A task in Studio's browser finished with a report, after 1 page and 12,345 tokens.");
+  expect(auditSentence("browser_task_ended", { id: 1, status: "failed", outcome: "token_limit", pages: 3, tokens: 900 }, refs())).toBe("A task in Studio's browser ended without a report (token limit), after 3 pages and 900 tokens.");
+  expect(auditSentence("browser_task_ended", {}, refs())).toBe("A task in Studio's browser ended without a report.");
 });
