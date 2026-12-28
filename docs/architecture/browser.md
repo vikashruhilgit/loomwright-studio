@@ -157,11 +157,19 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 ## Tests
 
-`e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. `kernel/test/browser-task-tool.test.ts` starts tasks from a chat and follows the report back. No test reads a real site.
+`e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. `kernel/test/browser-task-tool.test.ts` starts tasks from a chat and follows the report back. `e2e/browser-page.spec.ts` drives the Browser screen, the bottom bar and the menu bar against a stand-in kernel. No test reads a real site.
 
 ## The Browser screen
 
-`app/src/screens/browser/`. `index.tsx` is only the frame. What it shows comes in two parts, each in a file of its own: `TaskPart.tsx` (the page of a running task, its record and Stop) and `SignedInPart.tsx` (the signed-in sites). A part says with `shows(api)` whether this run of the app has anything for it, read once when the window loads. The sidebar entry, second after Chat, exists only if one says yes. Today neither does, so the owner sees no Browser entry. Its address, `#/browser`, says there is nothing yet.
+`app/src/screens/browser/`. `index.tsx` is only the frame. What it shows comes in two parts, each in a file of its own: `TaskPart.tsx` (the page of a running task, its record and Stop) and `SignedInPart.tsx` (the signed-in sites). A part says with `shows(api)` whether this run of the app has anything for it, read once when the window loads. The sidebar entry, second after Chat, exists only if one says yes. `TaskPart.tsx` always has. `SignedInPart.tsx` has nothing yet.
+
+**One row above the page** (D263). A screen can give `Row` in place of the window's title bar: `BrowserRow` is 40 points high and says who reads which page, with Stop. It can also give `NavList`, a list under its own sidebar entry while it is open: `TabList` holds Wright's entry, and the owner's tabs will follow it.
+
+**Four states:** nobody may browse yet, nothing to do, at work, finished. "Let Wright use it" and "Choose in Team" only lead to Team; `#/team/<id>/browser` opens the Edit form at its browser part and turns nothing on. "Start again" puts the owner's own message back in the message box, and the owner sends it: a task starts from nothing else. The page itself isn't shown yet, so the list of what it did stands there.
+
+**One source.** `task.ts` reads the tasks for the page, the sidebar and the bottom bar, so they can't disagree. The kernel's `browser_task_*` events bring the list again. No event says that a page was opened, so a running task's steps are read every 2 seconds, and only while the page is open. Addresses are text, never links.
+
+**The sign and Stop.** While a task works, the bottom bar says so on every screen (`DockSign.tsx`), and a second picture, a globe, is in the menu bar with every window closed (`electron/browser-sign.ts`). Each has Stop, which ends that task by its number. The globe is made once for a task and never changes (D112). Its "Show it" is the only thing outside the window that leads to this screen: no link can. A failed read keeps the sign, as the task may still work.
 
 ## Signed-in sites
 

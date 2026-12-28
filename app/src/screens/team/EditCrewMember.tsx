@@ -31,6 +31,8 @@ import type { Failure } from "../../components/Failure/failure-model";
 export interface EditCrewMemberProps {
   readonly api: StudioBridge;
   readonly agent: RosterEntry;
+  /** Opened for its browser part (the Browser screen's "Let Wright use it"): the form starts there. */
+  readonly atBrowser?: boolean;
   readonly onCancel: () => void;
   /** Called once saved, with what to say about it. */
   readonly onSaved: (text: string) => void;
@@ -129,7 +131,7 @@ const Unreadable = ({ latest, of }: { readonly latest: Unread; readonly of: stri
   </ReadSentence>
 );
 
-export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCrewMemberProps) {
+export function EditCrewMember({ api, agent, atBrowser = false, onCancel: leave, onSaved }: EditCrewMemberProps) {
   const lead = isWright(agent);
   const headingId = useId();
   const formId = useId();
@@ -195,8 +197,11 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   }, [read, loaded]);
   // On opening, and again when the settings arrive: the form's own heading replaces the one of the loading page.
   useEffect(() => {
-    headingRef.current?.focus();
-  }, [loaded]);
+    const browser = atBrowser ? document.getElementById(`${formId}-browser`) : null;
+    // `focus` alone would leave it at the window's edge.
+    browser?.scrollIntoView?.({ block: "start" });
+    (browser ?? headingRef.current)?.focus({ preventScroll: browser !== null });
+  }, [loaded, atBrowser, formId]);
 
   /** Read again from a button that goes once it worked, so focus moves to the heading. */
   const readFrom = (keep: boolean, pressed: HTMLElement): void =>
@@ -423,7 +428,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
 
             <LimitFields form={now} set={patch} hints={hints} errors={errors} problem={limitProblem} />
 
-            <BrowserFields form={now} was={was} set={patch} name={name} model={now.model} models={models ?? []} errors={errors} />
+            <BrowserFields id={`${formId}-browser`} form={now} was={was} set={patch} name={name} model={now.model} models={models ?? []} errors={errors} />
 
             {lead ? (
               <fieldset className="team-new-group" data-testid="team-edit-fixed">

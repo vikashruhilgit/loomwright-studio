@@ -107,12 +107,15 @@ export function notificationRoute(id: number): string {
   return `notification/${id}`;
 }
 
-/** The only two routes the main process ever sends the renderer for a link. */
+/** The route of the menu bar's "Show it" (D230). No link leads there: only the owner's press on the globe sends it. */
+export const BROWSER_ROUTE = "browser";
+
+/** The only two routes the main process ever sends the renderer for a link. A link never leads to `BROWSER_ROUTE`: only the menu bar's "Show it" does. */
 export function navigateRouteFor(link: DeepLink): string {
   return link.kind === "notification" ? notificationRoute(link.id) : INVALID_LINK_ROUTE;
 }
 
-export type NavigateRoute = { readonly kind: "notification"; readonly id: number } | { readonly kind: "invalid-link" };
+export type NavigateRoute = { readonly kind: "notification"; readonly id: number } | { readonly kind: "browser" } | { readonly kind: "invalid-link" };
 
 const NOTIFICATION_ROUTE = new RegExp(`^notification/(${ID_PATTERN})$`);
 
@@ -122,6 +125,7 @@ const NOTIFICATION_ROUTE = new RegExp(`^notification/(${ID_PATTERN})$`);
  */
 export function parseNavigateRoute(route: unknown): NavigateRoute {
   if (typeof route !== "string") return { kind: "invalid-link" };
+  if (route === BROWSER_ROUTE) return { kind: "browser" };
   const match = NOTIFICATION_ROUTE.exec(route);
   const id = match === null ? Number.NaN : Number(match[1]);
   return Number.isSafeInteger(id) ? { kind: "notification", id } : { kind: "invalid-link" };
@@ -163,8 +167,23 @@ export interface TrayModel {
   readonly items: readonly TrayModelItem[];
 }
 
+/** The browser's globe in the menu bar, while a task runs. */
+export interface BrowserSignItem {
+  readonly id: "status" | "show" | "stop";
+  readonly label: string;
+  readonly enabled: boolean;
+}
+export interface BrowserSignModel {
+  readonly task: number;
+  readonly items: readonly BrowserSignItem[];
+}
+
 export interface TraySeam {
   model(): TrayModel;
+  /** The globe's menu; undefined while there is none. */
+  browser(): BrowserSignModel | undefined;
+  /** Presses an item of the globe's menu, as `click` does for the tray's. */
+  clickBrowser(id: string): Promise<void>;
   /** Presses item `id` as the menu would; a missing or disabled item does nothing. Settles after the item's work and re-read. */
   click(id: string): Promise<void>;
 }

@@ -13,3 +13,276 @@
   margin: 0;
   color: var(--ink-secondary);
 }
+
+/* The one row above the page (D263): 40 points, in the accent colour while a task works. It is also what the window is dragged by. */
+.main.with-row {
+  grid-template-rows: 40px minmax(0, 1fr) auto;
+}
+.browser-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+  -webkit-app-region: drag;
+}
+/* The Mac's window buttons reach past a folded sidebar. */
+.window.folded .browser-row {
+  padding-left: 22px;
+}
+:root[data-platform="windows"] .browser-row {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)) + var(--space-3));
+}
+.browser-row > b {
+  flex: none;
+  font-weight: 600;
+}
+.browser-row .wright-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.browser-row-address {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-secondary);
+}
+.browser-row[data-working] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+.browser-row[data-working] .browser-row-address,
+.browser-row[data-working] .talk-mic {
+  color: inherit;
+}
+.browser-row-stop {
+  flex: none;
+  height: var(--row-height);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--danger);
+  font: inherit;
+  font-weight: 600;
+  -webkit-app-region: no-drag;
+}
+.browser-row :focus-visible {
+  outline-color: currentColor;
+}
+.browser-row[data-working] :focus-visible {
+  outline-color: var(--on-accent);
+}
+/* Only that the microphone is on: a talk starts, waits and ends in the bottom bar and its strip. */
+.browser-row .talk-control > .btn,
+.browser-row .talk-mic:not([data-on]) {
+  display: none;
+}
+.browser-row[data-working] .talk-mic[data-on]::before {
+  background: currentColor;
+}
+
+.browser h2 {
+  margin: 0;
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+}
+.browser p {
+  margin: 0;
+}
+.browser-task,
+.browser-card {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 720px;
+}
+.browser-card {
+  padding: var(--space-5);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.browser-task-words {
+  overflow-wrap: anywhere;
+}
+.browser-quiet {
+  color: var(--ink-secondary);
+}
+.browser-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.browser-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--hairline);
+}
+.browser-steps ol {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.browser-steps li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.browser-steps time {
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.browser-steps li[data-did="refused"] span {
+  color: var(--attention);
+}
+
+/* The tabs, under the sidebar's Browser entry. */
+.tab-list {
+  margin: 2px 0 var(--space-1) 15px;
+  padding: 0 0 0 6px;
+  border-left: 1px solid var(--hairline);
+  list-style: none;
+}
+.nav-item.selected:has(+ .tab-list) {
+  background: none;
+}
+.tab-entry {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  text-align: left;
+}
+.tab-entry .nav-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-wright[aria-current="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+.tab-entry .wright-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.tab-dots {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+.tab-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.tab-dots i:nth-child(1) {
+  opacity: 0.4;
+}
+.tab-dots i:nth-child(2) {
+  opacity: 0.7;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tab-dots i {
+    animation: tab-dot 1.2s infinite;
+  }
+  .tab-dots i:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .tab-dots i:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+}
+@keyframes tab-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.4;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+.window.folded .tab-list {
+  display: grid;
+  justify-items: center;
+  margin: 2px 0 var(--space-1);
+  padding: 2px 0;
+  border-left: 0;
+  border-block: 1px solid var(--hairline);
+}
+.window.folded .tab-entry {
+  justify-content: center;
+  width: 36px;
+  padding: 0;
+}
+.window.folded .tab-dots {
+  position: absolute;
+  bottom: 1px;
+}
+.window.folded .tab-entry:is(:hover, :focus-visible)::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 40;
+  left: calc(100% + var(--space-2));
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--ground);
+  font-size: var(--type-caption-size);
+  font-weight: 400;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The bottom bar's sign. */
+.dock-browser {
+  gap: var(--space-2);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.dock-browser button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 22px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+.dock-browser button:hover {
+  background: var(--surface-sunken);
+}
+.dock-browser .dock-browser-stop {
+  color: var(--danger);
+  font-weight: 600;
+}
