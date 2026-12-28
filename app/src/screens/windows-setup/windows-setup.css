@@ -1,0 +1,218 @@
+/* The first start on a Windows PC (docs/design/evidence/windows-first-start). Every colour is a token. */
+.wset {
+  display: grid;
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
+  height: 100vh;
+  background: var(--ground);
+  color: var(--ink);
+}
+.wset-logo {
+  width: 20px;
+  height: 20px;
+  background: var(--ink);
+  mask: url("./mark.png") center / contain no-repeat;
+}
+.wset-name {
+  font-weight: 600;
+}
+.wset-page {
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+  padding: var(--space-8) var(--space-6) var(--space-6);
+}
+.wset-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  width: 580px;
+  max-width: 100%;
+  height: max-content;
+  padding-bottom: var(--space-6);
+}
+.wset-col :is(h1, h2, p, ol, ul) {
+  margin: 0;
+}
+.wset-where {
+  display: flex;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+  color: var(--ink-tertiary);
+  font: var(--type-caption-weight) var(--type-caption-size) / var(--type-caption-line) var(--type-caption-family);
+}
+.wset-where li + li::before {
+  content: "›" / "";
+  margin-right: var(--space-2);
+  color: var(--ink-tertiary);
+  font-weight: 400;
+}
+.wset-where [aria-current] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.wset-col h1 {
+  font: var(--type-title-1-weight) var(--type-title-1-size) / var(--type-title-1-line) var(--type-title-1-family);
+  letter-spacing: var(--type-title-1-tracking);
+  outline: none;
+}
+.wset-lead {
+  padding-top: var(--space-1);
+  color: var(--ink-secondary);
+}
+.wset-col h2 {
+  padding-bottom: var(--space-1);
+  font: 600 var(--type-body-size) / var(--type-body-line) var(--type-body-family);
+}
+.wset-col ol:not(.wset-where) {
+  padding-left: var(--space-5);
+  color: var(--ink-secondary);
+}
+.wset-col ol:not(.wset-where) li {
+  padding: var(--space-0-5) 0;
+}
+.wset-col li b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.wset-card {
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.wset-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+}
+.wset-row + .wset-row {
+  border-top: 1px solid var(--hairline);
+}
+.wset-row strong {
+  font-weight: 600;
+}
+.wset-row small {
+  display: block;
+  color: var(--ink-secondary);
+  font: var(--type-caption-weight) var(--type-caption-size) / var(--type-caption-line) var(--type-caption-family);
+}
+.wset-value {
+  color: var(--ink-secondary);
+}
+.wset-mark {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+}
+.wset-mark[data-mark="ok"] {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.wset-mark[data-mark="attention"] {
+  background: var(--attention-soft);
+  color: var(--attention);
+}
+.wset-mark[data-mark="bad"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.wset-mark[data-mark="next"] {
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+}
+.wset-mark[data-mark="now"] {
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: wset-turn 1s linear infinite;
+}
+@keyframes wset-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wset-mark[data-mark="now"] {
+    animation: none;
+  }
+}
+.wset-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.wset-bar {
+  height: 6px;
+  margin-top: var(--space-2);
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+}
+.wset-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.wset-fail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+}
+.wset-fail > p {
+  flex: 1;
+  min-width: 0;
+}
+.wset-fail .iconbtn.failure-info {
+  margin: 0;
+}
+.wset-refused {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--attention-soft);
+}
+
+.wset-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.wset-note {
+  color: var(--ink-secondary);
+  font: var(--type-caption-weight) var(--type-caption-size) / var(--type-caption-line) var(--type-caption-family);
+}
+
+/* A contrast theme takes every ground away, and with it the logo, the bar and the shapes of the marks. */
+@media (forced-colors: active) {
+  .wset-logo,
+  .wset-bar i {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .wset-bar,
+  .wset-mark,
+  .wset-fail,
+  .wset-refused {
+    border: 1px solid CanvasText;
+  }
+  .wset-mark[data-mark="now"] {
+    border-top-color: Highlight;
+  }
+}

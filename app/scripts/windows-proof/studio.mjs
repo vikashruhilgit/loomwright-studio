@@ -50,6 +50,18 @@ export function keeper() {
   });
 }
 
+const settings = async ({ port, token }, path, init = {}) => {
+  const answer = await fetch(`http://127.0.0.1:${port}/settings${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: AbortSignal.timeout(10_000) });
+  return { status: answer.status, body: await answer.json() };
+};
+/** Saves a made-up API key as the app's Settings page does. True once Studio says that it is saved. */
+export const saveKey = async (kernel) => {
+  const { status, body } = await settings(kernel, "/api-key", { method: "PUT", body: JSON.stringify({ key: `sk-ant-made-up-${"x".repeat(80)}` }) });
+  return status === 200 && body.stored === true;
+};
+/** Whether the kernel has the API key. */
+export const hasKey = async (kernel) => (await settings(kernel, "")).body.providers.find((p) => p.id === "api-key")?.health?.status === "ok";
+
 /** Waits until `look` gives something. */
 export async function until(look, every = 1000) {
   for (;;) {
