@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
+import type { HealthReading } from "../src/api/contract";
 import { TRAY_SEAM_ENV, TRAY_SEAM_GLOBAL } from "../src/screens/menubar/state";
 import { contrastRows } from "./contrast";
 import { APP_DIR, launchApp, processEnv } from "./electron-harness";
@@ -140,6 +141,45 @@ test.describe("on Windows", () => {
     await page.keyboard.press("Control+a");
     await page.keyboard.type("x");
     await expect(input).toHaveValue("x");
+  });
+
+  test("System health shows the PC and Studio's Linux apart, wide and narrow, and reads in a contrast theme", async ({}, info) => {
+    const at = "2026-12-28T10:00:00.000Z";
+    const health: HealthReading = {
+      schema_version: 1,
+      at,
+      source: "kernel",
+      fallback_reason: null,
+      loomwright: { status: "ok", version: "19.3.0", machine_health: false, hold: false, message: null },
+      load: { one: 2.4, five: 2, fifteen: 1 },
+      cpus: 8,
+      memory: { total_mb: 8192, use: null, free_mb: 1200, available_mb: 5120, pressure: null, swap_used_mb: 0, swap_total_mb: 2048 },
+      disks: [{ mount: "/", holds: ["home", "root", "tmp"], free_mb: 977_028, total_mb: 1_031_018, used_mb: 12_288 }],
+      processes: [],
+      processes_note: null,
+      admission: null,
+      warnings: [],
+      computer: { at, cpu_percent: 23, memory_total_mb: 16_384, memory_free_mb: 5_000, memory_low: false, disks: [{ name: "C:", free_mb: 92_000, total_mb: 486_000 }] },
+    };
+    fixture = await startFixtureKernel({ routes: { ...menubarRoutes(menubarKernel()), "GET /health": { status: 200, body: { health } } } as never });
+    app = await launchApp({ ...fixture.env, STUDIO_APP_PREFS_DIR: profile(), STUDIO_APP_FAKE_OS: "1" });
+    const page = await app.firstWindow();
+    await expect(page.getByTestId("sidebar")).toBeVisible();
+    await page.evaluate(() => void (window.location.hash = "#/health"));
+    const pc = page.getByRole("region", { name: "This PC" });
+    const linux = page.getByRole("region", { name: "Studio's Linux", exact: true });
+    await expect(pc.getByRole("meter", { name: "This PC's memory" })).toHaveAttribute("aria-valuetext", "11.1 GB of 16 GB used. Windows says: fine");
+    await expect(pc).toContainText("89.8 GB free");
+    await expect(linux.getByRole("meter", { name: "Memory" })).toHaveAttribute("aria-valuetext", "3.0 GB of 8 GB used. 5 GB free to use");
+    await expect(linux).toContainText("Disk used");
+    await expect(page.getByTestId("health-screen")).not.toContainText(/\bMac\b|macOS/);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const [name, width, forcedColors] of [["wide", 1280, "none"], ["narrow", 800, "none"], ["contrast", 1280, "active"]] as const) {
+      await page.setViewportSize({ width, height: 1400 });
+      await page.emulateMedia({ forcedColors, reducedMotion: "reduce" });
+      expect(await page.evaluate(() => [...document.querySelectorAll(".health, .health-stat, .health-dial-words")].filter((e) => e.scrollWidth > e.clientWidth + 1).length), `nothing is cut off, ${name}`).toBe(0);
+      await page.screenshot({ path: info.outputPath(`health-${name}.png`) });
+    }
   });
 
   test("Settings says talking isn't there yet, and no screen offers it", async () => {

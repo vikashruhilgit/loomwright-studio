@@ -53,6 +53,26 @@ describe("the disk detail page (D133)", () => {
     expect(isDiskHash("#/health/disks")).toBe(false);
   });
 
+  it("on Windows says what Studio's Linux uses, by its own count, and never its disk's free space", async () => {
+    vi.stubGlobal("api", { platform: "windows" });
+    try {
+      const fake = world();
+      let used_mb: number | null = 12_288;
+      fake.route("GET /health", () => ok({ health: { disks: [{ mount: "/", holds: ["home"], free_mb: 977_028, total_mb: 1_031_018, used_mb }] } }));
+      render(<DiskScreen api={fake.bridge} now={() => NOW} />);
+      await settle();
+      expect(screen.getByTestId(IDS.composition).textContent).toContain("12 GB used by Studio's Linux");
+      expect(screen.getByTestId(IDS.composition).textContent).not.toMatch(/free|954|1007/);
+      cleanup();
+      used_mb = null;
+      render(<DiskScreen api={fake.bridge} now={() => NOW} />);
+      await settle();
+      expect(screen.queryByTestId(IDS.composition)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows free of total, each section with its stamp and total, rows ranked as the kernel sent them with kind and why", async () => {
     const fake = world();
     render(<DiskScreen api={fake.bridge} now={() => NOW} />);

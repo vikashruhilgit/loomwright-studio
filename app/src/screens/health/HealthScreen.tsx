@@ -6,18 +6,24 @@
 // screen through a failed read, marked with what failed, and is stamped with its age while the kernel takes a newer one. No threshold ships (invariant 1): the CPU dial's zones are the core count and Loomwright's own limits (D227). A
 // process the kernel marks a leftover (a saved checkout's, worktree's or lane's, with no live session on its parent
 // chain) is labelled so with the kernel's reason; everything else is report-only. Every string from the kernel is a
-// React text child, never markup.
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+// React text child, never markup. On Windows the machine is two parts, the PC and Studio's Linux (`./PcMachine.tsx`).
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
 import { DISK_HASH, DISK_TEST_IDS } from "./disk-model";
 import { About } from "./About";
+import { AboutToggle, DialCard, OldLine, Stat } from "./Cards";
 import { Groups } from "./Groups";
 import { HoldControls, Optimise, RecentKills } from "./HealthActions";
 import { Gauge } from "./Gauge";
+import { PcMachine } from "./PcMachine";
+import { type ReadStep, readFailure, useSteady } from "./read-failure";
 import { cpuGauge, memoryGauge, oldAge } from "./gauge-model";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
 import { Icon } from "../../components/icons";
+import { platform } from "../../platform/platform";
 import { formatHomePath } from "../../shell/home-path";
 import { useHomeDir } from "../../shell/useHomeDir";
 import {
@@ -43,7 +49,10 @@ import { useKept } from "../../shell/navigation";
 import { PowerCard } from "../power/PowerCard";
 import { PowerStrip } from "../power/PowerStrip";
 
-type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported" } | { readonly kind: "failed"; readonly text: string };
+type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported" } | { readonly kind: "failed"; readonly text: string } | { readonly kind: "told"; readonly failure: Failure };
+
+const UNSUPPORTED = "This kernel has no System health reading. Update Studio's kernel to see it.";
+const READ: ReadStep = { action: "Read System health", request: "GET /health", refused: (_code, status) => (status === 404 ? UNSUPPORTED : undefined) };
 
 interface Read {
   readonly reading: HealthReading | undefined;
@@ -57,6 +66,8 @@ interface Read {
 }
 
 function problemOf(result: ApiResult<HealthResponse> | undefined): Problem | undefined {
+  // On Windows in the shared failure words (D240). The Mac's page still has its own.
+  if (platform() === "windows") return { kind: "told", failure: readFailure(result, READ) };
   if (result === undefined) return { kind: "failed", text: "The window could not ask the kernel." };
   if (result.ok) return undefined;
   if (result.status === 0) return { kind: "unreachable" };
@@ -124,89 +135,21 @@ export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS):
 }
 
 function ProblemLine({ problem, held }: { readonly problem: Problem; readonly held: boolean }) {
+  const told = useSteady(problem.kind === "told" ? problem.failure : undefined);
   const text =
-    problem.kind === "unreachable"
+    problem.kind === "told"
+      ? problem.failure.text
+      : problem.kind === "unreachable"
       ? "The kernel can't be reached."
       : problem.kind === "unsupported"
-        ? "This kernel has no System health reading. Update Studio's kernel to see it."
+        ? UNSUPPORTED
         : problem.text;
   return (
-    <p className="health-problem" role="alert" data-testid={IDS.problem}>
-      {held ? `${text} The numbers below are the last ones read.` : text}
-    </p>
-  );
-}
-
-/** The About button beside a card's label (D139: the same toggle as a Loomwright setting's). */
-function AboutToggle({ open, controls, onToggle, title, testId }: { readonly open: boolean; readonly controls: string; readonly onToggle: () => void; readonly title?: string; readonly testId: string }) {
-  return (
-    <button type="button" className="health-about-toggle" aria-expanded={open} aria-controls={controls} title={title} onClick={onToggle} data-testid={testId}>
-      <svg className="health-about-glyph" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M12 11v5M12 8h.01" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-      About
-    </button>
-  );
-}
-
-/** One card: its label with About beside it (when it has one), the answer, then whatever explains it. */
-function Stat({ label, value, about, testId, children }: { readonly label: string; readonly value: string; readonly about?: { readonly key: string; readonly testId: string; readonly lines: readonly string[] }; readonly testId: string; readonly children?: ReactNode }) {
-  const [open, setOpen] = useKept(about?.key ?? `health:${testId}`, false);
-  const aboutId = useId();
-  return (
-    <div className="health-stat" data-testid={testId}>
-      <div className="health-stat-head">
-        <p className="health-label">{label}</p>
-        {about === undefined ? null : <AboutToggle open={open} controls={aboutId} onToggle={() => setOpen((o) => !o)} testId={about.testId} />}
-      </div>
-      <p className="health-value">{value}</p>
-      {children}
-      {about === undefined ? null : (
-        <div id={aboutId} className="health-stat-about" hidden={!open}>
-          {about.lines.map((line) => (
-            <p key={line} className="health-text">
-              {line}
-            </p>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** One dial with its words beside it (D227): the label with About, the answer, then the quiet lines. */
-function DialCard({ label, value, about, testId, dial, children }: { readonly label: string; readonly value: string; readonly about: { readonly key: string; readonly testId: string; readonly lines: readonly string[] }; readonly testId: string; readonly dial: ReactNode; readonly children?: ReactNode }) {
-  const [open, setOpen] = useKept(about.key, false);
-  const aboutId = useId();
-  return (
-    <div className="health-stat health-dial" data-testid={testId}>
-      {dial}
-      <div className="health-dial-words">
-        <div className="health-stat-head">
-          <p className="health-label">{label}</p>
-          <AboutToggle open={open} controls={aboutId} onToggle={() => setOpen((o) => !o)} testId={about.testId} />
-        </div>
-        <p className="health-dial-value">{value}</p>
-        {children}
-      </div>
-      <div id={aboutId} className="health-stat-about" hidden={!open}>
-        {about.lines.map((line) => (
-          <p key={line} className="health-text">
-            {line}
-          </p>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** Beside an old reading's grey dial: its age, and that a newer one is not here yet. */
-function OldLine({ old }: { readonly old: string }) {
-  return (
-    <p className="health-detail">
-      <strong className="health-old">{`Read ${old} ago.`}</strong> Studio has no newer reading yet. It will try again.
-    </p>
+    <FailureLine report={told?.report}>
+      <p className="health-problem" role="alert" data-testid={IDS.problem}>
+        {held ? `${text} The numbers below are the last ones read.` : text}
+      </p>
+    </FailureLine>
   );
 }
 
@@ -310,24 +253,30 @@ function DiskStat({ reading, home }: { readonly reading: HealthReading; readonly
 function Machine({ api, reading, home, old }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined; readonly old: string | null }) {
   const warnings = reading.warnings;
   const swap = swapView(reading);
+  const warned =
+    warnings.length === 0 ? null : (
+      <ul className="health-warnings" data-testid={IDS.warnings} aria-label="Loomwright's warnings">
+        {warnings.map((w) => (
+          <li key={w}>
+            <Badge tone="attention">Loomwright warns</Badge> <span className="health-text">{w}</span>
+          </li>
+        ))}
+      </ul>
+    );
+  const swapCard = (
+    <Stat testId={IDS.swap} label="Memory moved to disk" value={swap.value}>
+      {swap.detail === null ? null : <p className="health-detail">{swap.detail}</p>}
+    </Stat>
+  );
+  if (platform() === "windows") return <PcMachine reading={reading} home={home} old={old} cpu={<CpuStat reading={reading} old={old} />} swap={swapCard} power={<PowerCard api={api} />} warnings={warned} />;
   return (
     <section className="health-section" aria-label="Machine" data-testid={IDS.machine}>
-      {warnings.length === 0 ? null : (
-        <ul className="health-warnings" data-testid={IDS.warnings} aria-label="Loomwright's warnings">
-          {warnings.map((w) => (
-            <li key={w}>
-              <Badge tone="attention">Loomwright warns</Badge> <span className="health-text">{w}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {warned}
       <div className="health-stats">
         <CpuStat reading={reading} old={old} />
         <MemoryStat reading={reading} old={old} />
         <div className="health-stack">
-          <Stat testId={IDS.swap} label="Memory moved to disk" value={swap.value}>
-            {swap.detail === null ? null : <p className="health-detail">{swap.detail}</p>}
-          </Stat>
+          {swapCard}
           <DiskStat reading={reading} home={home} />
         </div>
         <PowerCard api={api} />

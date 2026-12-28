@@ -17,7 +17,10 @@ import { oldAge } from "./gauge-model";
 import { GROUPS_ABOUT, GROUPS_POLL_MS, GROUPS_REFRESHING_MS, MEMBERS_SHOWN, countText, formatCpu, groupFacts, groupTitle, linesOf, membersOf, processKey, programOf, starterText } from "./groups-model";
 import type { Line } from "./groups-model";
 import { HEALTH_TEST_IDS as IDS, formatAge, formatMb } from "./model";
+import { FailureLine } from "../../components/Failure/Failure";
+import { platform } from "../../platform/platform";
 import { WORDS } from "../../platform/words";
+import { type ReadStep, answerOf, readFailure, useSteady } from "./read-failure";
 
 interface RowProps {
   readonly api: StudioBridge;
@@ -146,6 +149,10 @@ function LooseRow({ api, p, home, onAsked }: RowProps & { readonly p: HealthProc
   );
 }
 
+/** On Windows the list is Studio's Linux only, so it never says it is the whole PC's. */
+const HEADING = platform() === "windows" ? "What is running in Studio's Linux" : `What is using this ${WORDS.computer}`;
+const READ: ReadStep = { action: "Read the processes", request: "GET /health/groups", refused: (_code, status) => (status === 404 ? "This kernel can't group the processes yet. Update Studio's kernel to see them." : undefined) };
+
 const refreshing = (body: HealthGroupsResponse): boolean => body.freshness?.refreshing === true;
 
 export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { readonly reading: HealthReading; readonly refreshed: number }) {
@@ -164,25 +171,31 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
   const none = groups === undefined || groups.groups.length === 0;
   const old = none ? null : oldAge(lastOk?.freshness, failed, failed && lastOkAt !== undefined ? (Date.now() - lastOkAt) / 1000 : 0);
   const { lines, loose, rest } = linesOf(groups, reading.processes);
+  // On Windows a failed read says what is known, with the actual error behind the icon (D240).
+  const told = useSteady(platform() === "windows" && latest !== undefined && latest.kind !== "ok" ? readFailure(answerOf(latest), READ) : undefined);
   const unsupported = latest?.kind === "refused" && latest.status === 404;
   return (
-    <section className="health-section" aria-label={`What is using this ${WORDS.computer}`} data-testid={IDS.processes}>
+    <section className="health-section" aria-label={HEADING} data-testid={IDS.processes}>
       <div className="health-section-head">
-        <h2 className="health-heading">What is using this {WORDS.computer}</h2>
+        <h2 className="health-heading">{HEADING}</h2>
         <About label="About this list" testId={IDS.processesAbout}>
           {GROUPS_ABOUT}
         </About>
       </div>
       {none && latest === undefined ? <p className="health-detail">Reading the processes…</p> : null}
       {none && latest !== undefined ? (
-        <p className="health-problem health-problem-inline" role="status" data-testid={IDS.processesProblem}>
-          {unsupported ? "This kernel can't group the processes yet. Update Studio's kernel to see them." : "The process list could not be read. Studio will try again in a few seconds."}
-        </p>
+        <FailureLine report={told?.report}>
+          <p className="health-problem health-problem-inline" role="status" data-testid={IDS.processesProblem}>
+            {told !== undefined ? `${told.text}${unsupported ? "" : " Studio will try again in a few seconds."}` : unsupported ? "This kernel can't group the processes yet. Update Studio's kernel to see them." : "The process list could not be read. Studio will try again in a few seconds."}
+          </p>
+        </FailureLine>
       ) : null}
       {old === null ? null : (
-        <p className="health-detail" data-testid={IDS.processesProblem}>
-          <strong className="health-old">{`Read ${old} ago.`}</strong> Studio has no newer list yet. It will try again.
-        </p>
+        <FailureLine report={told?.report}>
+          <p className="health-detail" data-testid={IDS.processesProblem}>
+            <strong className="health-old">{`Read ${old} ago.`}</strong> Studio has no newer list yet. It will try again.
+          </p>
+        </FailureLine>
       )}
       {reading.processes_note === null ? null : <p className="health-detail">{`Leftovers could not be looked for: ${reading.processes_note}`}</p>}
       {lines.length + loose.length === 0 ? null : (
