@@ -9,19 +9,20 @@
     ${GetParameters} $R0
     ${GetOptions} $R0 "/S" $R1
     ${if} ${Errors}
+      ; Its folder has a name nobody can guess, and NSIS deletes it at the end.
+      InitPluginsDir
       ClearErrors
-      ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" uninstall' $R0
+      ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" uninstall "$PLUGINSDIR\question"' $R0
       ${if} ${Errors}
         StrCpy $R0 1
       ${endIf}
-      RMDir /r "$TEMP\loomwright-studio-uninstall"
       ; The numbers are in app/electron/uninstall/index.ts.
-      ${if} $R0 == 3
+      ${if} $R0 == 11
         Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" keeper'
         Quit
       ${endIf}
-      ${if} $R0 != 0
-        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "Studio couldn't ask about your projects and data, so they stay on this PC. Uninstall the app?" IDOK +2
+      ${if} $R0 != 10
+        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "The question about your projects and data didn't work. Going on now removes only the app. Uninstall it?" IDOK +2
         Quit
       ${endIf}
     ${endIf}

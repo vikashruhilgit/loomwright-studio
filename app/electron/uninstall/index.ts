@@ -2,9 +2,9 @@
 // The uninstaller starts the app with one word, waits for it, and reads its exit status. An update and a silent uninstall
 // never ask, and keep everything.
 import { execFile } from "node:child_process";
-import { rm, rmdir } from "node:fs/promises";
+import { mkdtemp, rm, rmdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { app, dialog } from "electron";
 import { DEFAULT_DATA_DIR_NAME } from "../kernel-place";
 import { STUDIO_LINUX, WSL_ENV, hasLinux, wslExe } from "../keeper/windows";
@@ -12,11 +12,11 @@ import { LINUX_USERS, deleteDetail, readWork, together, unsavedArgs } from "./wo
 import type { Work } from "./work";
 
 export const UNINSTALL_WORD = "uninstall";
-export const isUninstallStart = (argv: readonly string[]): boolean => argv.slice(1).includes(UNINSTALL_WORD);
+export const isUninstallStart = (argv: readonly string[]): boolean => argv[1] === UNINSTALL_WORD;
 
-/** What the uninstaller does next. `app/build/installer.nsh` reads these numbers. */
-export const GO_ON = 0;
-export const STAY_INSTALLED = 3;
+/** What the uninstaller does next. `app/build/installer.nsh` reads these numbers. Not 0 or 1: a start that failed ends with those. */
+export const GO_ON = 10;
+export const STAY_INSTALLED = 11;
 
 /** Linux may have to start first, and a project can be large. */
 const CHECK_WITHIN_MS = 120_000;
@@ -117,8 +117,9 @@ async function deleteFiles(profile: string): Promise<string[]> {
 /** The whole of this start. Call before Electron is ready. */
 export async function runUninstall(): Promise<void> {
   const profile = app.getPath("userData");
-  // The profile may be deleted, so this start uses another one. The uninstaller deletes that.
-  const own = join(tmpdir(), "loomwright-studio-uninstall");
+  // The profile may be deleted, so this start uses one in the uninstaller's own temporary folder, which goes with it.
+  const given = process.argv[2];
+  const own = given !== undefined && isAbsolute(given) ? given : await mkdtemp(join(tmpdir(), "loomwright-studio-"));
   app.setPath("userData", own);
   app.setPath("sessionData", own);
   app.disableHardwareAcceleration();

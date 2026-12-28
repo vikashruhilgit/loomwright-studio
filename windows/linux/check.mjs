@@ -73,12 +73,18 @@ async function unsavedWork() {
     echo broken > in/pushed/.git/info/exclude
     g -C in/ahead commit -q --allow-empty -m b; echo b > in/ahead/a; g -C in/ahead stash -q
     git init -q in/new; echo a > in/new/a
-    git -C in/pushed worktree add -q --detach ../copy; g -C in/copy commit -q --allow-empty -m c`;
+    git -C in/pushed worktree add -q --detach ../copy; g -C in/copy commit -q --allow-empty -m c
+    g clone -q in/pushed in/outer; git -C in/outer remote set-url origin https://example.invalid/outer.git
+    g -C in/outer -c protocol.file.allow=always submodule --quiet add "$HOME/in/pushed" sub; git -C in/outer/sub remote set-url origin https://example.invalid/pushed.git
+    g -C in/outer/sub commit -q --allow-empty -m d; git -C in/outer add -A; g -C in/outer commit -qm d; git -C in/outer update-ref refs/remotes/origin/main HEAD
+    g clone -q in/pushed in/quiet; git -C in/quiet remote set-url origin https://example.invalid/quiet.git
+    git -C in/quiet update-index --skip-worktree a; echo quiet > in/quiet/a
+    g -C in/quiet checkout -q --detach; g -C in/quiet commit -q --allow-empty -m e; git -C in/quiet tag kept; git -C in/quiet checkout -q main`;
   await closed("studio", ["bash", "-c", make]);
   const { projects, unsaved } = JSON.parse(await closed("studio", ["/opt/studio/unsaved"]));
-  expect("the projects are counted", projects, 5);
-  const seen = unsaved.map(({ path, unknown, changed, commits, stash }) => `${path}: ${unknown ? "not known" : [changed, commits, stash].join()}`).sort();
-  expect("work that is nowhere else is named", seen.join("; "), "in/ahead: false,1,true; in/copy: false,1,false; in/near: false,1,false; in/new: true,0,false; in/pushed/broken: not known");
+  expect("the projects are counted", projects, 7);
+  const seen = unsaved.map(({ path, unknown, changed, commits, stash, tags, hidden }) => `${path}: ${unknown ? "not known" : [changed && "changed", commits, stash && "stash", tags && "tags", hidden && "hidden"].filter(Boolean).join()}`).sort();
+  expect("work that is nowhere else is named", seen.join("; "), "in/ahead: 1,stash; in/copy: 1; in/near: 1; in/new: changed; in/outer/sub: 1; in/pushed/broken: not known; in/quiet: tags,hidden");
   await closed("studio", ["rm", "-rf", "/home/studio/in"]);
   expect("a home without projects", await closed("studio-work", ["/opt/studio/unsaved"]), '{"projects": 0, "unsaved": []}');
 }

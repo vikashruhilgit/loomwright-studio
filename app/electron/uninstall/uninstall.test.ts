@@ -10,7 +10,7 @@ import type { UninstallDeps } from ".";
 import { deleteDetail, readWork, together } from "./work";
 import type { Work } from "./work";
 
-const WORK: Work = { projects: 2, unsaved: [{ path: "projects/shop-site", work: { changed: true, commits: 2, stash: false } }] };
+const WORK: Work = { projects: 2, unsaved: [{ path: "projects/shop-site", work: { changed: true, commits: 2, stash: false, tags: false, hidden: false } }] };
 
 /** Presses the named buttons in turn and writes down what happened. */
 function pc(presses: string[], over: Partial<UninstallDeps> = {}) {
@@ -94,17 +94,22 @@ describe("the uninstall question", () => {
   it("begins only with its own word, and the uninstaller knows the same word and number", () => {
     expect(isUninstallStart(["studio.exe", UNINSTALL_WORD])).toBe(true);
     expect(isUninstallStart(["uninstall", "keeper"])).toBe(false);
+    expect(isUninstallStart(["studio.exe", "loomwright-studio://x", UNINSTALL_WORD])).toBe(false);
     const script = readFileSync(new URL("../../build/installer.nsh", import.meta.url), "utf8");
-    expect(script).toContain(`\${APP_EXECUTABLE_FILENAME}" ${UNINSTALL_WORD}'`);
+    expect(script).toContain(`\${APP_EXECUTABLE_FILENAME}" ${UNINSTALL_WORD} "`);
     expect(script).toContain(`$R0 == ${STAY_INSTALLED}`);
+    expect(script).toContain(`$R0 != ${GO_ON}`);
+    // Electron ends with 0 or 1 when something fails.
+    expect([0, 1]).not.toContain(GO_ON);
+    expect([0, 1]).not.toContain(STAY_INSTALLED);
   });
 });
 
 describe("the work that is only on this PC", () => {
   it("reads what Linux answers", () => {
-    expect(readWork('{"projects": 2, "unsaved": [{"path": "a", "changed": true, "commits": 0, "stash": false}, {"path": "b", "unknown": true}]}')).toEqual({
+    expect(readWork('{"projects": 2, "unsaved": [{"path": "a", "changed": true, "commits": 0, "stash": false, "tags": true, "hidden": false}, {"path": "b", "unknown": true}]}')).toEqual({
       projects: 2,
-      unsaved: [{ path: "a", work: { changed: true, commits: 0, stash: false } }, { path: "b" }],
+      unsaved: [{ path: "a", work: { changed: true, commits: 0, stash: false, tags: true, hidden: false } }, { path: "b" }],
     });
   });
 

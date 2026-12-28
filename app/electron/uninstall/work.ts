@@ -8,7 +8,7 @@ export const unsavedArgs = (user: string): string[] => ["-u", "root", "--cd", "/
 interface Unsaved {
   readonly path: string;
   /** Undefined when git couldn't say. */
-  readonly work?: { readonly changed: boolean; readonly commits: number; readonly stash: boolean };
+  readonly work?: { readonly changed: boolean; readonly commits: number; readonly stash: boolean; readonly tags: boolean; readonly hidden: boolean };
 }
 export interface Work {
   readonly projects: number;
@@ -30,9 +30,9 @@ export function readWork(text: string): Work | undefined {
   const unsaved: Unsaved[] = [];
   for (const one of answer.unsaved as unknown[]) {
     if (!isRecord(one) || typeof one.path !== "string") return undefined;
-    const { path, unknown, changed, commits, stash } = one;
+    const { path, unknown, changed, commits, stash, tags, hidden } = one;
     if (unknown === true) unsaved.push({ path });
-    else if (typeof changed === "boolean" && isCount(commits) && typeof stash === "boolean") unsaved.push({ path, work: { changed, commits, stash } });
+    else if (typeof changed === "boolean" && isCount(commits) && typeof stash === "boolean" && typeof tags === "boolean" && typeof hidden === "boolean") unsaved.push({ path, work: { changed, commits, stash, tags, hidden } });
     else return undefined;
   }
   return { projects: answer.projects, unsaved };
@@ -59,8 +59,8 @@ function line(one: Unsaved, all: readonly Unsaved[]): string {
   const alone = all.filter((other) => last(other.path) === last(one.path)).length === 1;
   const name = plain(alone ? last(one.path) : one.path);
   if (one.work === undefined) return `•  ${name}: couldn't be checked`;
-  const { changed, commits, stash } = one.work;
-  const what = [changed && "changed files", commits > 0 && `${count(commits, "commit")} not pushed`, stash && "changes put aside (stash)"];
+  const { changed, commits, stash, tags, hidden } = one.work;
+  const what = [changed && "changed files", commits > 0 && `${count(commits, "commit")} not pushed`, stash && "changes put aside (stash)", tags && "tags that may not be pushed", hidden && "files git was told not to watch"];
   return `•  ${name}: ${what.filter(Boolean).join(", ")}`;
 }
 

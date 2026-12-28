@@ -58,8 +58,8 @@ const start = (command) => spawn(command, { shell: true, stdio: "ignore", detach
 const silent = (args = []) => step("the silent installer", 180, () => finish(setup, ["/S", ...args]));
 const appIsGone = () => until(async () => !existsSync(EXE) && entry() === undefined && studios().lines.length === 0);
 
-/** Waits for the window of Studio's that has this button, takes a picture, presses it and answers with the window's text. */
-async function press(button, picture) {
+/** Waits for the window of Studio's that has this button, takes a picture, presses it (or closes the window) and answers with the window's text. */
+async function press(button, picture, close = false) {
   const file = join(pictures, `${picture}.png`);
   const script = join(tmpdir(), "press.ps1");
   writeFileSync(
@@ -101,7 +101,7 @@ async function press(button, picture) {
         $p = New-Object Drawing.Bitmap $s.Width, $s.Height
         [Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size)
         $p.Save('${file}')
-        $null = [Win]::PostMessageW($b, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
+        $null = [Win]::PostMessageW(${close ? "$w, 0x10" : "$b, 0xF5"}, [IntPtr]::Zero, [IntPtr]::Zero)
         # Gone before the next one is looked for: two boxes can have a button of the same name.
         while (([Win]::Boxes() -contains $w) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
         Write-Output $seen
@@ -200,8 +200,8 @@ async function check() {
   start(entry().usual);
   await press("OK", "3-windows-asks-again");
   await press("Delete them…", "4-delete");
-  await press("Cancel", "5-for-good-cancel");
-  await step("after Cancel there the keeper is back too", 150, () => until(async () => (await keeper())?.state === "running"));
+  await press("Cancel", "5-for-good-closed", true);
+  await step("after that window is closed the keeper is back too", 150, () => until(async () => (await keeper())?.state === "running"));
   expect("and Studio is still installed", existsSync(EXE), true);
 
   start(entry().usual);

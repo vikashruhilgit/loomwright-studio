@@ -15,6 +15,8 @@ Part of [the architecture](../ARCHITECTURE.md). One file installs Studio on a Wi
 
 Running a newer file replaces the app's folder and nothing else. Projects, settings, saved keys and the start at sign-in stay. The keeper is stopped first, and with it the kernel and what it runs; Studio opens again at the end.
 
+**Known limit:** when the Windows user's folder has an apostrophe in its name, the build tool's own step can't find the running keeper. The update may then stop because files are in use. Nothing is lost.
+
 **The app's folder is deleted whole with each update.** So nothing of the owner's may ever be in it, Studio's Linux least of all.
 
 ## Uninstalling
@@ -26,9 +28,9 @@ After Windows' own "Are you sure?", Studio asks whether the projects and data st
 | **What** | The app, its shortcuts, its links, its start at sign-in | Studio's Linux with the projects and Wright's memory; settings, saved keys and the log |
 
 - **Two deliberate clicks delete.** Enter never does. Cancel, Escape and closing either box leave Studio installed.
-- **The second box names each project with work that is only on this PC:** changed files, commits on no remote, and stashes. A remote that is a folder on the same PC doesn't count. If Studio can't check, the box says so.
-- **Not named:** files that git ignores, and files outside a git project.
-- **A silent uninstall asks nothing and keeps everything.** So does an uninstall whose question can't be shown.
+- **The second box names each project with work that is only on this PC:** changed files, commits on no remote, stashes, tags that may not be pushed, and files that git was told not to watch. A remote that is a folder on the same PC doesn't count. If Studio can't check, the box says so.
+- **Not named:** files that git ignores, files outside a git project, projects inside a `node_modules` folder, and commits left from a deleted branch.
+- **A silent uninstall asks nothing and keeps everything**, unless someone adds the build tool's own `--delete-app-data`, which deletes the settings and saved keys. If the question fails, a plain box says that going on removes only the app.
 - **WSL stays,** because other programs may use it.
 
 The app itself asks, started by the uninstaller with the word `uninstall` (`app/electron/uninstall/`). It is a word and not an option, as for [the keeper](keeper.md). `app/build/installer.nsh` holds the few steps that only the uninstaller can do.
