@@ -21,6 +21,9 @@ describe("a phrase", () => {
     ["yes purple kettle dancing", "taken"],
     ["my approval phrase kettle", "taken"],
     ["stop the purple kettle", "taken"],
+    // Studio's own sentence before the question.
+    ["seconds before five otters", "taken"],
+    ["any word within", "taken"],
   ])("%j: %s", (text, weak) => expect(phraseWeakness(text)).toBe(weak));
 });
 

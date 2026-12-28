@@ -37,7 +37,7 @@ final class Mouth: @unchecked Sendable {
     }
   }
   private var gain: Float = 1, held = false
-  private var even = Evenness(), over = Evenness(), nextSample = -1.0, askedAt = 0.0
+  private var even = Evenness(), over = Evenness(), nextSample = -1.0, askedAt = 0.0, toneAt = -100.0
   /// The last second it played, for `like`: kept in memory, written over all the time.
   private var played = [Float](repeating: 0, count: Int(rate)), playedAt = 0
   private var step = 0, power: Float = 0, clock = 0.0, loud: [(at: Double, db: Float)] = []
@@ -71,6 +71,8 @@ final class Mouth: @unchecked Sendable {
       ends = max(ends, n)
     }
   }
+  /// How loud the tone may be in the room now, in dB, or nil when it isn't there.
+  var toneLoudness: Float? { lock.withLock { now() - toneAt < 0.3 ? -25 : nil } }
   private static let tone: [Float] = [660.0, 880.0].flatMap { hz in
     let count = Int(0.09 * rate)
     return (0..<count).map { k in
@@ -165,6 +167,7 @@ final class Mouth: @unchecked Sendable {
           if !lines[line].told { lines[line].told = true; news.append(.on(n: lines[line].n, i: lines[line].i)) }
           x = lines[line].sound[at] * gain
           tone = lines[line].tone
+          if tone { toneAt = now() }
           at += 1
           any = true
         }

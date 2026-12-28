@@ -11,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import type { ApiResult, TalkCard, TalkCards, TalkEvent } from "../src/api/contract";
 import { isEnd, isHold, isStop } from "../src/shell/said";
-import { hasPhrase, isPhrase, isPiece, maskPhrase, phraseWords } from "./approval-phrase";
+import { TONE, hasPhrase, isPhrase, isPiece, maskPhrase, phraseWords } from "./approval-phrase";
 import type { PhraseRead } from "./approval-phrase";
 
 /** Between Studio's own last word and listening. */
@@ -46,11 +46,11 @@ const POLITE_MS = 8_000;
 
 /** Begins like a no. None of these words can be in a phrase. */
 const NO = /^(?:no|nope|wait|stop|dont|do not|cancel|not now|leave it|never mind|nevermind)\b/;
+/** What the Mac writes for nothing. */
+const MADE_UP: ReadonlySet<string> = new Set(["to", "you", "yeah", "the", "a", "and", "i", "so"]);
 const YES = /^(?:(?:ok|okay|and|yes|yeah|yep|yup|sure|go ahead|do it|send it|send|please|right|correct) ?)+$/;
 const says = (text: string, what: RegExp): boolean => what.test(phraseWords(text).join(" "));
 
-/** Said before the first card's question. In the 5 seconds themselves Studio only sounds a tone: speaking, it would hear less. */
-const TONE = "After the tone, any word within five seconds calls it off.";
 /** After a try that wasn't the phrase. */
 const AGAIN = { yes: "Yes isn't enough. Say your approval phrase. One more try.", wrong: "That wasn't your phrase. One more try." } as const;
 
@@ -232,10 +232,10 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
   const stoppable = async (q: Queue, until: number, tone: number | undefined): Promise<void> => {
     // The phrase counted before the Mac was done with it, so it comes once more, as it is.
     let own = speaking;
-    // In the quiet before it the Mac can make up a word, which then stands before the phrase. A no comes after it.
+    // In the quiet before it the Mac can make up a word, which then stands before the phrase.
     const same = (text: string): boolean => {
       const [first = "", ...rest] = phraseWords(text);
-      return isPhrase(text, spellings) || (!NO.test(first) && isPhrase(rest.join(" "), spellings));
+      return isPhrase(text, spellings) || (MADE_UP.has(first) && isPhrase(rest.join(" "), spellings));
     };
     const watch = (watches += 1);
     parts.watch("watch", watch);
@@ -273,7 +273,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     const card = await ask<{ read: readonly string[]; ask: string; pass: string }>(mine, `/voice-approval/${id}/read`, { talk });
     mine.pass = card.pass;
     const tone = first ? [TONE] : [];
-    if (hasPhrase([...card.read, ...tone, card.ask].join(" "), spellings)) throw new Over("press", "Studio can't take a spoken answer for this one, so it needs your press.");
+    if (hasPhrase([...card.read, card.ask].join(" "), spellings)) throw new Over("press", "Studio can't take a spoken answer for this one, so it needs your press.");
     const lines = [...(lead === undefined ? [] : [lead]), ...card.read.flatMap(linesOf), ...tone, card.ask];
     const own = new Set(phraseWords([...lines, ...Object.values(AGAIN)].join(" ")));
     await read(q, mine, lines, (at) => parts.tell({ t: "card", s: "reading", id, now: lines[at] ?? "", rest: lines.slice(at + 1).join(" ") }));

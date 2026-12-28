@@ -60,7 +60,15 @@ struct Hearing {
   /// How loud a sound has to be now to count, in dB.
   var needed: Float { max(floor + 12, -52) }
 
-  mutating func newTurn() { recent.removeAll(keepingCapacity: true); loudFor = 0; clearFor = 0; mostOver = -90 }
+  /// While Studio waits for a "no" (D243), the phrase's own turn can still be open, and the reader may write nothing for a word
+  /// that joins it. So the sound that joined it is measured.
+  private var joins = false, joined = 0.0
+  mutating func watch() { (joins, joined) = (hasTurn, 0) }
+  mutating func watched() { joins = false }
+  /// More than a click joined it.
+  var somethingJoined: Bool { joins && joined > 0.1 }
+
+  mutating func newTurn() { joins = false; recent.removeAll(keepingCapacity: true); loudFor = 0; clearFor = 0; mostOver = -90 }
   /// A fan or a machine: this turn's sound has hardly changed. Somebody's voice rises and falls.
   var steady: Bool { loudest - softest < 4 }
   /// What was taken for the owner turned out to be Wright's own voice: it comes back louder than thought.
@@ -68,7 +76,7 @@ struct Hearing {
 
   /// `voice` is how loud Wright's own voice may be in the room now (`Mouth.loudness`), nil when it is silent. Sound that its
   /// echo explains counts as quiet.
-  mutating func hear(_ sound: [Float], voice: Float? = nil) {
+  mutating func hear(_ sound: [Float], voice: Float? = nil, tone: Float? = nil) {
     recent += sound
     if recent.count > 8 * Self.rate { recent.removeFirst(recent.count - 8 * Self.rate) }
     rest += sound
@@ -91,6 +99,7 @@ struct Hearing {
           if leakAt == 0 { knowsEcho = true }
         }
       }
+      if joins, db > max(needed, tone.map { $0 + leak + Self.overEcho } ?? -90) { joined += 0.02 }
       if db > least {
         let counted = hasTurn
         if quiet > 0.3 { since = fed }

@@ -387,7 +387,7 @@ describe("the 5 seconds, as the Mac really hears them", () => {
     expect(t.states().at(-1)).toBe("over kept");
   });
 
-  it.each([[`to.. ${PHRASE}`, "over sent"], [`No, ${PHRASE}`, "over kept"], [`${PHRASE} to`, "over kept"], [`oh dear ${PHRASE}`, "over kept"]])("the phrase counted while it was said, and is settled as %j: %s", async (text, how) => {
+  it.each([[`to.. ${PHRASE}`, "over sent"], [`No, ${PHRASE}`, "over kept"], [`Nah ${PHRASE}`, "over kept"], [`Never ${PHRASE}`, "over kept"], [`${PHRASE} to`, "over kept"], [`oh dear ${PHRASE}`, "over kept"]])("the phrase counted while it was said, and is settled as %j: %s", async (text, how) => {
     const t = await setup();
     await t.listening();
     await t.line({ t: "live", text: PHRASE });

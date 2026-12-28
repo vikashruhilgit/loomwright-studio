@@ -117,6 +117,15 @@ do {  // Whether everything in a stretch was heard: it began at 0, and the quest
   test("a word nobody was told is a no", { let w = watch(5.3); w.unsure(); return w.due(at: 5) && w.answer() == .watched(1, ok: false) }())
   test("a stretch it never began is a no, and one question has one answer", { let w = watch(5.3); w.ask(2, at: 5); return w.due(at: 5) && w.answer() == .watched(2, ok: false) && w.answer() == nil }())
 }
+do {  // Sound that joins the turn that was open when the watch began.
+  func joined(_ after: [Float], tone: Float? = nil, open: Bool = true) -> Bool {
+    var h = Hearing(); h.hear([Float](repeating: 0.0002, count: 16000)); if open { h.hear(buzz(0.6, 0)) }
+    h.hear([Float](repeating: 0.0002, count: 8000)); h.watch(); h.hear(after, tone: tone); h.hear([Float](repeating: 0.0002, count: 3200)); return h.somethingJoined
+  }
+  let soft = buzz(0.18, 0).map { $0 * 0.03 }
+  test("a word that joins the phrase's turn is noticed, also beside the tone", joined(buzz(0.3, 0)) && joined(buzz(0.3, 0), tone: -25))
+  test("quiet, the tone itself and a turn of its own aren't that", !joined([]) && !joined(soft, tone: -25) && !joined(buzz(0.3, 0), open: false))
+}
 do {  // The tone: it is played though somebody speaks, and isn't taken for the voice.
   let got = OSAllocatedUnfairLock(initialState: [Voiced]()), m = Mouth { v in got.withLock { $0.append(v) } }
   m.hold(true); m.ring(n: 3)
