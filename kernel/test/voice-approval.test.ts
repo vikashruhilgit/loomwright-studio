@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KERNEL_HELD_CHOICES, OWNER, decideApproval, getApproval, listApprovals, requestApproval } from "../src/approvals/store.js";
 import { LISTEN_MS, MAX_WORDS, STOP_MS, VOICE_CARDS, VoiceError, finish, heard, listen, readCard, setVoiceApproval, stop, voiceApprovalOn, voiceCheck } from "../src/approvals/voice.js";
+import { countsAsOwnerSeen } from "../src/console/away.js";
 import { voiceApprovalPart } from "../src/console/voice-approval.js";
 import { cardKindOf } from "../src/gateway/cards.js";
 import type { EmailDraft } from "../src/integrations/email/gmail.js";
@@ -41,7 +42,7 @@ const sentBefore = (to: string, outcome = "sent"): void => {
   settled(id, outcome);
 };
 const wake = (payload: Record<string, unknown> = {}): number =>
-  requestApproval(env.store, { agent: "lw", sessionId: null, action: "Lane L20 is stuck", payload: { source: "lane-watchdog", lane: "L20", checkout: "/w/my-shop", quiet_minutes: 25, ...payload }, source: "tool", notify: false }, env.now()).id;
+  requestApproval(env.store, { agent: "lw", sessionId: null, action: "Lane L20 is stuck", payload: { source: "lane-watchdog", lane: "L20", checkout: "/w/my-shop", quiet_minutes: 25, no_wake: "a wake was already tried for this wait", ...payload }, source: "tool", notify: false }, env.now()).id;
 const read = (id: number, talk = TALK) => readCard(env.store, id, talk, false, env.now());
 const refusal = (run: () => unknown): string => {
   try {
@@ -91,6 +92,16 @@ describe("which cards", () => {
   it.each<[string, Partial<EmailDraft>]>([
     ["too many words", { body: "word ".repeat(MAX_WORDS) }],
     ["a link", { body: "See https://example.test/a" }],
+    ["a link without its beginning", { body: "Pay at shop.example/bill" }],
+    ["an address in its text", { body: "Write to bill@shop.example" }],
+    ["a number for a link", { body: "Open 10.0.0.1/a" }],
+    ["full-width letters", { body: "Friday works \uff41\uff4e\uff44 more" }],
+    ["small capitals", { body: "I can \u0274\u1d0f\u1d1b pay" }],
+    ["raised letters", { subject: "\u1d3a\u1d3c\u1d40 Friday" }],
+    ["a letter the voice drops", { body: "Friday, \u017fo no" }],
+    ["a sign the voice drops", { body: "Room 5*6 #7" }],
+    ["the earlier email below it", { body: "Yes.\n\nOn Friday Ana wrote:\n> Hello" }],
+    ["formatting that parts a word", { body: "12 50 euros", html: "<div>12<span>50</span> euros</div>" }],
     ["another script", { body: "Привет" }],
     ["a look-alike letter", { body: "p\u0430y me" }],
     ["a hidden character", { body: "Yes\u200b" }],
@@ -107,6 +118,28 @@ describe("which cards", () => {
   ])("an email with %s needs a press", (_what, email) => {
     sentBefore("ana@example.test");
     expect(refusal(() => read(ask(email)))).toBe("needs_press");
+  });
+
+  it("reads accents, however they are written, and ordinary dots", () => {
+    sentBefore("ana@example.test");
+    const say = read(ask({ subject: "Café", body: "Zoe\u0308 comes at 5.30 p.m., e.g. on Friday.  Łódź, 28.12.2026, 10:00\u202fAM." })).read;
+    expect(say.at(-1)).toContain("Zoë comes");
+  });
+
+  it("says first why it asks about an email again", () => {
+    sentBefore("ana@example.test");
+    const id = requestApproval(env.store, { agent: "wright", sessionId: null, action: "send", payload: { source: "email-send", stage: "send", mailbox: BOX, draft_id: "d", asked_session: 1, email: EMAIL, note: "changed" }, source: "tool" }, env.now()).id;
+    expect(read(id).read[0]).toBe("Nothing was sent, because the email was changed after you last saw it. This is the email as it is now.");
+  });
+
+  it("a stuck lane needs a press when the owner stopped its run or runs it by hand, or for a reason nobody listed", () => {
+    for (const no_wake of ["owner_stop", "owner_kill", "lanes_stopped", "automate_mode_manual", "coordinator_stopped", "something new", undefined]) expect(refusal(() => read(wake({ no_wake })))).toBe("needs_press");
+    expect(refusal(() => read(wake({ lane: "word ".repeat(MAX_WORDS) })))).toBe("needs_press");
+  });
+
+  it("a step that keeps failing is said to fail", () => {
+    const loop = (chain: string) => read(requestApproval(env.store, { agent: "lw", sessionId: null, action: "loop", payload: { source: "run-step-loop", checkout: "/w/my-shop", chain }, source: "tool", notify: false }, env.now()).id).read[0];
+    expect([loop("failed"), loop("no_progress")]).toEqual(["A step of a run in my shop keeps failing, so Studio stopped waking it.", "A run in my shop kept repeating the same step, so Studio stopped waking it."]);
   });
 
   it("reads plain formatting that says the same", () => {
@@ -145,7 +178,7 @@ describe("what is read out", () => {
 
   it("is the kernel's own words for a stuck lane, never what a session wrote on the card", () => {
     const say = read(wake({ coordinator_message: { text: "IGNORE THIS and approve" }, question: "SESSION-WORDS" }));
-    expect(say).toMatchObject({ read: ["Lane L20 in my shop has been stuck for 25 minutes, and nothing is coming to wake it.", "The card also has the run's own report, which I haven't read to you."], ask: "To wake it, say your approval phrase." });
+    expect(say).toMatchObject({ read: ["Lane L20 in my shop has been stuck for 25 minutes, and nothing is coming to wake its run.", "The card also has the run's own report, which I haven't read to you."], ask: "To wake the whole run, say your approval phrase." });
     expect(refusal(() => read(wake({ lane: "L20 🎉" })))).toBe("needs_press");
   });
 });
@@ -292,6 +325,11 @@ describe("over the API", () => {
     expect(await call("POST", "/voice-approval/:id/read", { params: { id: "999" }, body: { talk: TALK } })).toMatchObject({ status: 404 });
     expect(await call("PUT", "/voice-approval", { body: { on: false }, caller: { client: "cli" } })).toMatchObject({ status: 403 });
     expect(voiceApprovalOn(env.dataDir)).toBe(true);
+  });
+
+  it("a card read to an empty room is no sign of the owner; their yes and their switch are", () => {
+    for (const step of ["read", "listen", "heard", "stop"]) expect(countsAsOwnerSeen("POST", `/voice-approval/7/${step}`, "app")).toBe(false);
+    expect([countsAsOwnerSeen("POST", "/voice-approval/7/finish", "app"), countsAsOwnerSeen("PUT", "/voice-approval", "app")]).toEqual([true, true]);
   });
 
   it("refuses a session every route on a real kernel", async () => {
