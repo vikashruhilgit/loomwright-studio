@@ -605,7 +605,7 @@ export const MCP_VENDORS: Readonly<Record<McpConnectionKind, McpVendor>> = Objec
     sees: "password resets and private mail included",
     revoke: "Remove the name you gave Studio's key from the apps connected to your Google account",
     // A draft is not held (D212), so "asks you first" would be false.
-    under: { read: "Sees everything in this mailbox", draft: "Saved in your Drafts folder. Nobody receives them", send: "Asks you every time, with the full email" },
+    under: { read: "Sees everything in this mailbox", draft: "Saved in this mailbox's Drafts folder. Nobody receives them", send: "Asks you every time, with the full email" },
   },
   slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", app: "LW Studio", gives: "Read and search messages for you, and post when you say yes.", sees: "private channels and direct messages included", revoke: "Remove the “LW Studio” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
 });

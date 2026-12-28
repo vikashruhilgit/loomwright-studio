@@ -22,7 +22,13 @@ The built app against the fixture kernel, light and dark, at 1180 px (`wide`) an
 | `send-allowed` | Allowed: that member's tick is set |
 | `send-sign-in-again` | A sign-in that has the earlier permission: one more is needed, and the ticks are kept (D251). Not in a drawing |
 | `send-google-warning` | The same, opened: what to do if Google warns or refuses |
+| `one-account`, `two-accounts` | One account keeps its own page, with "Add another account". Two are a list, one open at a time |
+| `one-needs-you` | Google ended one sign-in: the row says so, and the page opens on it |
+| `add-already-connected`, `add-waiting`, `add-unfinished` | Adding one: an address already here is refused, Google's page is open, and left there |
+| `second-just-added` | The new account starts with nobody ticked |
+| `disconnect-one` | Only this account goes, and the one that stays is named |
+| `account-gone` | A link to an account that was disconnected |
 
-Differences from the drawing, all asked for or needed: setup is numbered steps.
+Differences from the drawing, all asked for or needed: setup is numbered steps, and in a list of accounts the ticks fold for each member when the window is not wide enough for the table.
 
 Regenerate (macOS): `cd app && npm run build && INTEGRATIONS_GMAIL_EVIDENCE=1 npx playwright test e2e/integrations-gmail.spec.ts --workers=1`

@@ -75,6 +75,7 @@ import type {
   GitHubAppUpgradeResponse,
   McpCapability,
   McpConnection,
+  McpFormerAccount,
   McpConnectResponse,
   McpSetupResponse,
   RepoPoliciesResponse,
@@ -124,6 +125,8 @@ export const MCP_KINDS: readonly McpKind[] = ["jira", "clickup"];
 export type AnyMcpKind = McpKind | "slack" | "gmail";
 export const ALL_MCP_KINDS: readonly AnyMcpKind[] = [...MCP_KINDS, "slack", "gmail"];
 /** The mailbox Gmail's row names (invented). */
+/** The number of the first Gmail account's row (D226). */
+export const GMAIL_ID = 5;
 export const MAILBOX = "studio-fixture@example.test";
 /** An MCP row: no row yet, connected, past its refresh, or disconnected (the row the kernel keeps). */
 export type McpRowState = "none" | "connected" | "expired" | "disconnected";
@@ -220,6 +223,9 @@ export interface IntegrationsFixtureOptions {
   readonly mcp?: Readonly<Partial<Record<AnyMcpKind, McpRowState>>>;
   /** Gmail: the kernel keeps a key no sign-in finished (D226), and the account it is for; `null` for one kept before Studio asked. */
   readonly gmailKey?: string | null;
+  /** D226: the accounts connected after the first, whose numbers follow its own (`GMAIL_ID`), and those that were connected once. */
+  readonly gmailMore?: readonly { readonly address: string; readonly state: "connected" | "expired" }[];
+  readonly gmailFormer?: readonly McpFormerAccount[];
   /** D251: the sign-in is from before sending needed another permission, so it must be made again. */
   readonly gmailSignInAgain?: boolean;
   /** What `GET /repos/policy` answers (default: no repos reached). */
@@ -316,6 +322,8 @@ export interface IntegrationsFixture {
   refuseMcpConnect(refusal: McpConnectRefusal | undefined): void;
   /** The kernel refusing a waiting connect: a `connector_status` event of `kind` whose payload carries `refused: code` and `MCP_REFUSAL_MESSAGE`. The row does not change. */
   refuseMcpEvent(kind: AnyMcpKind, code: string, extra?: Readonly<Record<string, unknown>>): void;
+  /** Gmail: one account by its number (D226), then its `connector_status` event. A number no account has yet connects the one being added. */
+  changeGmail(id: number, state: "connected" | "expired"): void;
   /** Gmail: the owner signed in as another account than the one typed (D226). */
   signInAsOther(address: string): void;
   /** What `GET /connectors/github/app/upgrade` answers next. */
@@ -387,7 +395,7 @@ function rowOf(state: Exclude<ConnectorState, "none">): Connector {
 }
 
 /** The `mcp_connections` row of `kind` in `state`; `none` has no row. Dates are relative to now. */
-function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">, other: readonly string[], sends: boolean, again: boolean): McpConnection {
+function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">, other: readonly string[], sends: boolean, again: boolean, account = { id: GMAIL_ID, address: MAILBOX }): McpConnection {
   const live = state === "connected" || state === "expired";
   const more = kind === "gmail" && sends;
   return {
@@ -399,7 +407,8 @@ function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">,
     can_ask: live && kind === "gmail" && !sends ? [again ? { ...SEND, again: ["email_send"] } : SEND] : [],
     other_tools: live ? other : [],
     token_expiry: state === "connected" ? new Date(Date.now() + 55 * 60_000).toISOString() : null,
-    account_address: kind === "gmail" && live ? MAILBOX : null,
+    account_address: kind === "gmail" && live ? account.address : null,
+    ...(kind === "gmail" ? { id: account.id, first: account.id === GMAIL_ID } : {}),
   };
 }
 
@@ -465,6 +474,9 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   let gmailFor: string | null = options.gmailKey ?? null;
   let gmailSignedInAs: string | null = null;
   const gmailRemovals: unknown[] = [];
+  /** Gmail: the accounts after the first, and whether the key that waits is for one more beside those connected (D226). */
+  let gmailMore = (options.gmailMore ?? []).map((account, at) => ({ id: GMAIL_ID + 1 + at, ...account }));
+  let gmailAdding = options.gmailKey !== undefined && options.mcp?.gmail === "connected";
   /** Gmail: Google was asked to allow sending, and did (D220). */
   let gmailSends = false;
   let gmailAskedToSend = false;
@@ -497,6 +509,15 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     setMcp(kind, next);
     if (next !== "none") kernel?.appendEvent(event("connector_status", { connector_id: connectorIdOf(kind), kind, status: next }));
   };
+  const changeGmail = (id: number, next: "connected" | "expired"): void => {
+    if (id === GMAIL_ID) return changeMcp("gmail", next);
+    if (gmailMore.some((account) => account.id === id)) gmailMore = gmailMore.map((account) => (account.id === id ? { ...account, state: next } : account));
+    else {
+      gmailMore = [...gmailMore, { id, address: gmailFor ?? "", state: next }];
+      gmailAdding = false;
+    }
+    kernel?.appendEvent(event("connector_status", { connector_id: id, kind: "gmail", status: next }));
+  };
   /** The MCP kind a route's `:kind` names, else `undefined` (the kernel would refuse it). */
   let roster: readonly RosterEntry[] = options.roster ?? rosterOf(options.masonTools);
   const grantSets: { id: string; body: unknown }[] = [];
@@ -510,7 +531,16 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
       return { status: 500, body: { error: "settings_write_failed", message: "the settings file could not be written" } };
     }
     const value = String((req.body as { readonly value?: unknown }).value);
-    const [kind = "", rest = "read"] = value.split(":");
+    const [target = "", rest = "read"] = value.split(":");
+    // `gmail/<address>` is one mailbox's ticks (D226); `gmail` is then all of them together, as the kernel answers it.
+    const [kind = "", mailbox] = target.split("/");
+    if (mailbox !== undefined) {
+      const grants = roster.find((agent) => agent.id === id)?.connector_grants;
+      const mailboxes = { ...(grants?.mailboxes ?? (grants?.gmail === undefined ? {} : { [MAILBOX]: grants.gmail })), [mailbox]: rest === "none" ? [] : rest.split(",") };
+      roster = roster.map((agent) => (agent.id === id ? { ...agent, connector_grants: { ...grants, gmail: [...new Set(Object.values(mailboxes).flat())], mailboxes } } : agent));
+      kernel?.appendEvent(event("agent_settings_set", { agent_id: id, field: "connectors" }));
+      return { status: 200, body: { agent: roster.find((agent) => agent.id === id) } };
+    }
     const { [kind]: _before, ...others } = (roster.find((agent) => agent.id === id)?.connector_grants ?? {}) as Record<string, unknown>;
     const grant = rest === "none" ? {} : { [kind]: kind === "github" ? rest : rest.split(",") };
     roster = roster.map((agent) => (agent.id === id ? { ...agent, connector_grants: { ...others, ...grant } as RosterEntry["connector_grants"] } : agent));
@@ -538,7 +568,8 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     mcpConnectBodies.push(req.body);
     if (mcpRefusal !== undefined) return { status: mcpRefusal.status, body: { error: mcpRefusal.error, ...(mcpRefusal.message === undefined ? {} : { message: mcpRefusal.message }), connector: kind } };
     if (kind === "gmail") {
-      const asked = (req.body ?? {}) as { client_id?: unknown; account_address?: string; permissions?: readonly string[] };
+      const asked = (req.body ?? {}) as { client_id?: unknown; account_address?: string; permissions?: readonly string[]; another?: boolean };
+      gmailAdding ||= asked.another === true;
       if (asked.client_id !== undefined) {
         gmailKey = true;
         gmailFor = null;
@@ -643,6 +674,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     },
     setMcp,
     changeMcp,
+    changeGmail,
     refuseMcpConnect(next) {
       mcpRefusal = next;
     },
@@ -677,7 +709,8 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
             return new Promise<FixtureAnswer>(() => undefined);
           }
           const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">, options.otherTools ?? [], gmailSends, options.gmailSignInAgain === true)]));
-          return { status: 200, body: { connectors: state === "none" ? [] : [answerRow(state)], mcp_connections: mcpConnections } satisfies ConnectorsResponse };
+          mcpConnections.push(...gmailMore.map((account) => mcpConnectionRow("gmail", account.state, [], false, false, account)));
+          return { status: 200, body: { connectors: state === "none" ? [] : [answerRow(state)], mcp_connections: mcpConnections, mcp_former: options.gmailFormer ?? [] } satisfies ConnectorsResponse };
         },
         "POST /connectors/mcp/:kind/connect": mcpConnect,
         "POST /connectors/mcp/:kind/connect/cancel": (req) => {
@@ -689,18 +722,25 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
         "GET /connectors/mcp/:kind/setup": (req) => {
           const kind = mcpKindOf(req);
           if (kind === undefined) return unknownKind;
-          const waits = kind === "gmail" && gmailKey && (mcp.gmail === "none" || mcp.gmail === "disconnected");
-          return { status: 200, body: { setup: waits ? { account_address: gmailFor, signed_in_as: gmailSignedInAs } : null } satisfies McpSetupResponse };
+          const waits = kind === "gmail" && gmailKey && (gmailAdding || mcp.gmail === "none" || mcp.gmail === "disconnected");
+          return { status: 200, body: { setup: waits ? { connection: gmailAdding ? GMAIL_ID + 1 + gmailMore.length : null, account_address: gmailFor, signed_in_as: gmailSignedInAs } : null } satisfies McpSetupResponse };
         },
         "POST /connectors/mcp/:kind/setup/remove": (req) => {
           gmailRemovals.push(req.body ?? null);
-          gmailKey = false;
+          gmailKey = gmailAdding;
+          gmailAdding = false;
           return { status: 200, body: { setup: null } satisfies McpSetupResponse };
         },
         "POST /connectors/mcp/:kind/disconnect": (req) => {
           const kind = mcpKindOf(req);
           if (kind === undefined) return unknownKind;
           mcpDisconnects.push(kind);
+          const { connection } = (req.body ?? {}) as { connection?: number };
+          if (kind === "gmail" && connection !== undefined && connection !== GMAIL_ID) {
+            gmailMore = gmailMore.filter((account) => account.id !== connection);
+            kernel?.appendEvent(event("connector_status", { connector_id: connection, kind, status: "disconnected" }));
+            return { status: 200, body: { connector: disconnectedRow(kind), service_told: true } satisfies ConnectorChangeResponse };
+          }
           if (kind === "gmail") gmailKey = false;
           changeMcp(kind, "disconnected");
           return { status: 200, body: { connector: disconnectedRow(kind), ...(kind === "gmail" ? { service_told: true } : {}) } satisfies ConnectorChangeResponse };

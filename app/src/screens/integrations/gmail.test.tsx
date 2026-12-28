@@ -414,7 +414,7 @@ describe("connected", () => {
     await start([row()], [holding("wright", "Wright", READ, []), holding("mason", "Mason", READ, ["commands", "web"]), holding("pim", "Pim", [], ["web"])]);
     await waitFor(() => expect(screen.getByTestId(IDS.mcp).textContent).toContain("Wright and Mason can read everything in this mailbox"));
     const pane = screen.getByTestId(IDS.mcp).textContent ?? "";
-    expect(pane).toContain("Saved in your Drafts folder. Nobody receives them");
+    expect(pane).toContain("Saved in this mailbox's Drafts folder. Nobody receives them");
     expect(pane).not.toContain("asks you first");
     expect(screen.getByTestId(IDS.gmailOpenAccess).textContent).toContain("Mason can read email and can also use the web or run commands without asking you.");
     expect(screen.getByTestId(IDS.gmailOpenAccess).textContent).not.toContain("Pim");

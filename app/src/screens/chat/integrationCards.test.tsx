@@ -5,6 +5,7 @@
 // Electron in `app/e2e/chat-integrations.spec.ts`.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { actUntil } from "../../test-support/act-until";
 import { groupThreadRows, prUrlOf } from "./integrationCards";
 import { draft, eventFrame, eventItem, kit, message, playbook, renderChat, resetChat, thread } from "./testkit";
 import type { Kit } from "./testkit";
@@ -538,11 +539,11 @@ describe("connector line", () => {
   it("a Gmail one links to the account it is about (D226)", async () => {
     const k = kit({ threads: { wright: thread([eventItem(1, "connector_status", "Connector gmail: expired")]) }, events: [eventFrame(1, "connector_status", { connector_id: 12, kind: "gmail", status: "expired" })] });
     await renderChat(k);
-    const subject = await screen.findByRole("button", { name: "Connector gmail: expired" });
-    await waitFor(() => {
-      fireEvent.click(subject);
-      expect(window.location.hash).toBe("#/integrations/gmail/12");
-    });
+    // The account is in the event's payload, which is read after the line shows.
+    await actUntil(
+      () => fireEvent.click(screen.getByRole("button", { name: "Connector gmail: expired" })),
+      () => expect(window.location.hash).toBe("#/integrations/gmail/12"),
+    );
   });
 
   it("an address of the owner's own in a reply links to its account, and nothing is asked when no reply has one", async () => {

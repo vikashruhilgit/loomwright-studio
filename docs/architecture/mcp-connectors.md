@@ -90,7 +90,7 @@ Due work on every loop tick (`mcpRefreshDueWork`). A `connected` row whose `toke
 
 **Why no answer never ends a sign-in (D212).** It says nothing about the sign-in. A Mac that sleeps past a one-hour token wakes with a lapsed one and often no network yet; the first try used to mark the row `expired`, which stops the renewal and asks the owner to sign in again for nothing. While a token is lapsed, a call that needs it is refused `connector_expired`.
 
-`expired` is written once per outage, with one `connector_status` event and one notification (`kernel:mcp_connector_expired_<kind>`, "The <kind> connection needs you"), on the transition only. The owner reconnects in Integrations; a connect replaces the sign-in.
+`expired` is written once per outage, with one `connector_status` event and one notification (`kernel:mcp_connector_expired_<kind>`, "The <kind> connection needs you"; for a connection with an address, `…_<kind>:<row number>` and "Gmail needs you: <address>", which opens that account), on the transition only. The owner reconnects in Integrations; a connect replaces the sign-in.
 
 **`mcpConnectorGate(store, kind)`** is what the `jira.issues` and `clickup.tasks` sources call before a poll: a `connected` (or `expiring`) row is `{kind: "open", status}`; an `expired`, `disconnected` or `rejected` row, or none, is `{kind: "connector_missing", status}` (`status` is `null` for no row), the shape `triggers/poll.ts` uses for GitHub. `poll.ts` calls it for a ticket source (item 07, see [Ticket sources](#ticket-sources)); the dry run calls the same function.
 
@@ -213,10 +213,10 @@ Google's server registers no client, and Studio can't ship one, so the owner mak
 - **`ownerClient: {idPattern}`** on a definition says the service needs one. `POST /connectors/mcp/<kind>/connect` then takes `{client_id, client_secret}`, both or neither. They are trimmed and checked before anything else happens; a refusal names which one is wrong and never repeats it.
 - **Kept apart from the sign-in**, in the Keychain item `loomwright-studio-mcp-<kind>-client`, written once the window is open and before the owner is sent to the browser. So a sign-in they don't finish, or one that ended, doesn't lose a secret the service shows once. A connect without a body uses the kept one. Disconnect deletes both items.
 - **Which account the client is for (D226).** A client names none, so the owner says it before the first sign-in: `account_address` in the connect's body, kept in the same Keychain item. It is only what was typed. It goes to the service as `login_hint`, which should preselect that account, and a first sign-in as another one is `account_not_expected` and connects nothing. For gmail.com, dots and googlemail.com are not another account. A client kept before this has no address; a connect with only `account_address` adds it.
-- **A setup that is not finished (D226).** `GET /connectors/mcp/<kind>/setup` answers `{setup: {account_address, signed_in_as} | null}`: a client is kept and nothing is signed in. `signed_in_as` is the other account of an `account_not_expected`, held in memory only, so no address is in an event. It reads the Keychain, and only while the service is not connected. `POST …/setup/remove` ends an open window and deletes the client. Once there is a sign-in, also an expired one, it is `setup_in_use` and Disconnect is the way.
+- **A setup that is not finished (D226).** `GET /connectors/mcp/<kind>/setup` answers `{setup: {connection, account_address, signed_in_as} | null}`: a client is kept and nothing is signed in. `signed_in_as` is the other account of an `account_not_expected`, held in memory only, so no address is in an event. It reads the Keychain, and only for a connection that is not signed in. `POST …/setup/remove` ends an open window and deletes the client. Once there is a sign-in, also an expired one, it is `setup_in_use` and Disconnect is the way.
 - **The secret goes to the token endpoint only**, for the exchange and each renewal. It is never in the address the browser opens.
 - **`account: "id_token"`** records who signed in: the `email` claim of the OpenID token answered beside the access token (the definition's `scope` asks for `openid email`), checked to be for this client and from this server. The signature is not checked again, because the token came straight from the token endpoint (OpenID Connect Core 3.1.3.7). The token itself is dropped. The address is on the row only, never in an event or a log.
-- **Another account changes nothing.** A connect that comes back as a different address than the row's is `account_changed`: the sign-in, the row and the kept client stay as they were. Disconnect first, which also clears the ticks (D205). The address is kept until then, even when a sign-in is lost. `GET /connectors` answers it as `account_address`.
+- **Another account changes nothing.** A connect that comes back as a different address than the row's is `account_changed`: the sign-in, the row and the kept client stay as they were. To use the other one too, the owner adds it as another account. The address is kept until Disconnect, even when a sign-in is lost. `GET /connectors` answers it as `account_address`.
 - **Every permission or none (D218).** `permissions` on a definition maps an id to the permission it stands for. When the token answer's `scope` lacks one, the connect is `permission_missing` and nothing is stored; the `connector_status` event carries the ids in `missing`. An answer with no `scope` means all were granted (RFC 6749 5.1).
 - **A refused secret** (`invalid_client` from the token endpoint) is `client_rejected`, not `token_exchange_failed`.
 - **Disconnect tells the service (D218).** With a `revokeUrl`, Studio deletes its own copy first and then posts the token there, waiting at most 10 seconds. The answer's `service_told` is `true` for a 200 or `invalid_token` (already ended), else `false`.
@@ -225,13 +225,15 @@ Tests: `kernel/test/integrations-mcp-owner-client.test.ts`, over the fake server
 
 ## Several accounts of one service (D226)
 
-Parts 2 to 4 of five: the kernel has room for several, with ticks and email tools for each, the address is shown wherever an email is written, and **no shipped service allows a second one yet**. No connect route names an account. Part 5 allows the second Gmail.
+Gmail is the one shipped service that allows it (`several` on its definition).
 
 - **A connection is a kind and a slot** (`McpAccount` in `rows.ts`). The slot is empty for the first account, which every connection made before is, and 8 random hex digits for a later one. A kind alone means the first.
 - **The row.** Migration 56 rebuilds `mcp_connections`: ids and values stay, `(kind, slot)` is unique instead of `kind`, and a second index keeps one address from being connected twice.
 - **The Keychain.** The first account keeps both its names, so nobody signs in again. A later one has `loomwright-studio-mcp-<kind>-<slot>` and `…-<slot>-client`. The address is never in a name.
 - **One at a time.** Connect, cancel, renewal, its wait after a failure, the unfinished setup and Disconnect are each about one connection. There is still one sign-in window for all of them.
 - **A later account's row is written before its key is kept.** Only the row knows the random slot, so without it a setup that was left could never be found or removed. Remove deletes the key and leaves the row, empty.
+- **Which account a request is for.** Connect and disconnect take the row's number, `connection`; a connect may say `another: true` instead, for one more. With neither it is the only account there is, or the one being set up; with several connected it is refused (`account_needed`), never guessed. A number that isn't a row of that kind is `no_connector`. Cancel and the setup routes name none: there is one sign-in window and one unfinished setup at a time.
+- **What `GET /connectors` adds.** Each row has its number `id` and `first`, true for the empty slot. `mcp_former` lists accounts that were connected and aren't now (`{id, kind, account_address}`, from `former_address`, migration 59), so an old link can say whose it was.
 - **Refusals.** `one_account_only` for a later slot when the definition doesn't say `several`; `account_already_connected` when another connection has that address, as typed or as the service names it.
 
 ### Ticks and tools for each mailbox
@@ -261,9 +263,17 @@ Parts 2 to 4 of five: the kernel has room for several, with ticks and email tool
 
 **Where the owner sees the address** (part 4): the answer to a saved or changed draft always names the mailbox, and the tool asks Wright to pass it on. The email card starts with "Goes from", and its list row, its title once it ended, and the phone card name it too. That is the card's `mailbox`, the account the kernel sends with; "From" in the email below is what the draft says. "Open the draft" and "Open Sent" add the address to Gmail's page as `authuser` (`gmailPageIn`, `app/src/screens/approvals/EmailCard.tsx`), which Google doesn't document for Gmail. The settled event still holds no address: the app takes it from the card.
 
+**The page and its links** (part 5). `app/src/screens/integrations/GmailAccounts.tsx` is one page for them all: with one account it is that account's own page, with more they are a list with one open at a time, each with its own ticks, sign-in and Disconnect. `#/integrations/gmail/<row number>` opens one (`gmail-link.ts`); an account that is gone is named and no other is opened instead. Such a link is on:
+
+- the notice of an ended sign-in and its line in chat;
+- an email card that waits for the owner (`email_account`, on the owner's own routes only);
+- an address in a reply, only when `GET /connectors` lists it and there is more than one. The link's target is the row's number, never anything the message says.
+
+Team shows one row per mailbox.
+
 **The limit.** Studio can't tell that Wright named the wrong mailbox when it should have asked.
 
-Tests: `kernel/test/integrations-mcp-accounts.test.ts` and `integrations-email-mailboxes.test.ts`, with a definition of their own that allows several.
+Tests: `kernel/test/integrations-mcp-accounts.test.ts` and `integrations-email-mailboxes.test.ts`; for the app `gmail-accounts.test.tsx`.
 
 ## Email (D214)
 
@@ -283,7 +293,7 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 - **Drafts.** Plain text and plain addresses only. `email_drafts` (migration 53) holds the ids Studio made, per mailbox; a change to any other is `email_draft_not_studios`. Google's `update_draft` drops attachments and `get_draft` doesn't list them, but it answers the `RAW` form only for a draft without any, so a draft is changed only once that read works (`email_not_plain` otherwise).
 - **Failures** are fixed codes (`email_refused`, `email_unreadable`, `email_unauthorized`, …) with none of the server's words; a failed send keeps them for the owner alone ([below](#sending-an-email-d220), D250). A save whose answer was lost says the draft may exist, and tells the agent not to try again by itself.
 - **The session log** keeps none of it: [session output](session-output.md#rows).
-- **The page.** `app/src/screens/integrations/GmailSetup.tsx` is the four steps and an unfinished setup (D226); the rest is the pane every MCP service has (`McpConnect.tsx`). [Pictures](../evidence/integrations-gmail/README.md). Google's two fixed pages are allowed whole in `app/electron/open-external.ts`.
+- **The page.** `app/src/screens/integrations/GmailSetup.tsx` is the four steps and an unfinished setup (D226), `GmailAccounts.tsx` the accounts; the rest is the pane every MCP service has (`McpConnect.tsx`). [Pictures](../evidence/integrations-gmail/README.md). Google's two fixed pages are allowed whole in `app/electron/open-external.ts`.
 - **The warning beside the ticks** comes from `open_access` on each `GET /agents` entry: the ways an agent's tool policy lets it send text off this Mac with no card, `"web"` (WebFetch or WebSearch) and `"commands"` (an allowed command not on a short list of local, read-only ones). It is `null` when the settings file does not read ok.
 
 ### Sending an email (D220)
