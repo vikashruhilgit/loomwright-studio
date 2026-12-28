@@ -61,7 +61,8 @@ const recent = (key: string): Why | undefined => {
 
 /**
  * `children` draws the line from the reason (a clause without a full stop); the icon stands at its end. `of` names what was
- * read (a run, a card) where the route is read for several. It is never shown or recorded.
+ * read (a run, a card) where the route is read for several. It is never shown or recorded. A kernel that is down is the
+ * window's own message, so the line then has its words alone: no icon and no record, on every screen.
  */
 export function ReadFailure({ latest, step, of = "", more, children }: { readonly latest: Unread; readonly step: ReadStep; readonly of?: string | number; readonly more?: FailureReport["more"]; readonly children: (why: string) => ReactNode }) {
   const now = readFailureOf(resultOfUnread(latest), step);
@@ -69,18 +70,19 @@ export function ReadFailure({ latest, step, of = "", more, children }: { readonl
   const held = useRef<{ readonly key: string; readonly failure: Why } | undefined>(undefined);
   if (held.current?.key !== key) held.current = { key, failure: recent(key) ?? now };
   const { failure } = held.current;
+  const down = isDown(latest);
   useEffect(() => {
+    if (down) return;
     // One that stayed on show for longer than the limit has been told already.
     if (recent(key) === undefined && spells.get(key)?.failure !== failure) keepFailure(failure.report);
     for (const [old, { seen }] of spells) if (Date.now() - seen >= SAME_FAILURE_MS) spells.delete(old);
     spells.set(key, { failure: spells.get(key)?.failure ?? failure, seen: Date.now() });
-  }, [latest, failure, key]);
-  return <FailureLine report={more === undefined ? failure.report : { ...failure.report, more }}>{children(failure.why)}</FailureLine>;
+  }, [latest, failure, key, down]);
+  return <FailureLine report={down ? undefined : more === undefined ? failure.report : { ...failure.report, more }}>{children(failure.why)}</FailureLine>;
 }
 
 /**
- * A read's failure as one full sentence. A kernel that is down is the window's own message, so that case keeps the screen's
- * `down` words, with no icon and no record; any other one is a `ReadFailure`.
+ * A read's failure as one full sentence, a `ReadFailure`. A kernel that is down keeps the screen's own `down` words.
  */
 export function ReadSentence({ latest, step, of, more, down, children }: { readonly latest: Unread; readonly step: ReadStep; readonly of?: string | number; readonly more?: FailureReport["more"]; readonly down: string; readonly children: (sentence: string) => ReactNode }) {
   if (isDown(latest)) return children(down);
