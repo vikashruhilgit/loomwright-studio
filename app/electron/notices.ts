@@ -2,7 +2,7 @@
 //
 // The press is a `loomwright-studio://` link that Windows itself opens, not an event of this process: it works after
 // Studio was quit, and whichever of Studio's processes posted it. The name on it is the app's (`APP_USER_MODEL_ID`).
-// Nothing posts one yet: on Windows that is the keeper's work (job 11).
+// The keeper posts them (`keeper/index.ts`).
 import type { Notification } from "electron";
 import { DEEP_LINK_PREFIX } from "../src/screens/menubar/state";
 

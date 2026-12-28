@@ -100,7 +100,9 @@ export interface DaemonExit {
 /** A failed start. With a keeper: permanent ⇒ 0 (not restarted), transient ⇒ 1 (restarted, throttled); otherwise 1. */
 export function startFailureExit(err: unknown, keeper: Keeper | undefined): DaemonExit {
   if (keeper === undefined) return { status: 1, line: `${DAEMON_NAME}: failed to start: ${oneLine(err)}` };
-  const reason = permanentReason(err);
+  // The host of a pipe can end before its kernel has. The next host's kernel then meets the old one, which is stopping
+  // because its pipe closed: a minute later the lock is free.
+  const reason = keeper === "host" && err instanceof StoreLockedError ? undefined : permanentReason(err);
   if (reason !== undefined) return { status: 0, line: `${DAEMON_NAME}: failed to start (not restarting: ${reason}): ${oneLine(err)}` };
   return {
     status: 1,

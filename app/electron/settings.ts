@@ -19,10 +19,11 @@
 // replaces the login-item calls and Reveal with a fake that records each call in
 // `os-calls.json` beside `prefs.json` and keeps the login-item state there.
 // A packaged build ignores both.
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { app, nativeTheme, shell } from "electron";
 import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../src/api/contract";
+import { writeAtomically } from "./write-atomically";
 
 export const PREFS_DIR_ENV = "STUDIO_APP_PREFS_DIR";
 export const FAKE_OS_ENV = "STUDIO_APP_FAKE_OS";
@@ -121,18 +122,6 @@ async function readText(path: string): Promise<string | undefined> {
     return await readFile(path, "utf8");
   } catch {
     return undefined;
-  }
-}
-
-/** Writes `text` to `path` atomically: a temp file in the same directory, then a rename. */
-export async function writeAtomically(path: string, text: string): Promise<void> {
-  const temp = `${path}.${process.pid}.tmp`;
-  try {
-    await writeFile(temp, text, { mode: 0o600 });
-    await rename(temp, path);
-  } catch (err) {
-    await rm(temp, { force: true }).catch(() => undefined);
-    throw err;
   }
 }
 
