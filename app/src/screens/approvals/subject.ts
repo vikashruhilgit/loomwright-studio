@@ -94,8 +94,8 @@ export function isMergeApproval(a: Approval): boolean {
 }
 
 /** Why `always` is never sent for a merge approval, on the Approvals screen and the thread's inline card alike. */
-/** What ⇧A says on a kernel-held card (D107): it takes only its own two answers. */
-export const HELD_ALWAYS_REFUSED = "This card takes only its own two answers, so there is no standing allowance for it. Nothing was sent.";
+/** What ⇧A says on a kernel-held card (D107): it takes only its own answers. */
+export const HELD_ALWAYS_REFUSED = "This card takes only its own answers, so there is no standing allowance for it. Nothing was sent.";
 
 /**
  * D107: a pending kernel-held card's two button labels, from the kernel's `choices`, or `undefined` for any other
