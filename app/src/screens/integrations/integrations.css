@@ -94,6 +94,13 @@
 .integrations-inband .integrations-glyph {
   margin-top: 2px;
 }
+.integrations-inband p {
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+.integrations-inband details {
+  margin-top: var(--space-2);
+}
 
 .integrations-glyph {
   flex: none;

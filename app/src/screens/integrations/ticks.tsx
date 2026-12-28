@@ -8,7 +8,7 @@
 //
 // Agent names, labels and tool names are the kernel's or the server's text: React text children, never markup.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { McpCapability, McpConnectionKind, RosterEntry, StudioBridge } from "../../api/contract";
+import type { McpAskable, McpCapability, McpConnectionKind, RosterEntry, StudioBridge } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { type CapabilityState, capabilityState, changeMcpGrant, nextCapabilityTools } from "../team/Connectors";
 import { INTEGRATIONS_TEST_IDS as IDS, MCP_VENDORS, mcpHeldBy } from "./model";
@@ -83,8 +83,11 @@ export interface TickBoxesProps {
   readonly ticks: Ticks;
   /** The connection needs the owner, or the kernel is unreachable: the ticks are shown and can't be changed. */
   readonly locked: boolean;
-  /** Things the service has not been asked to allow yet (D220): drawn unticked, and a click asks through `onAsk` instead of saving. */
-  readonly askable?: readonly { readonly id: string; readonly label: string }[];
+  /**
+   * Things the service has not been asked to allow yet (D220): drawn unticked, and a click asks through `onAsk`
+   * instead of saving. One it must be asked `again` (D251) shows its kept ticks, which can still be taken away.
+   */
+  readonly askable?: readonly McpAskable[];
   readonly onAsk?: (agent: RosterEntry, id: string) => void;
 }
 
@@ -102,8 +105,8 @@ const NONE: NonNullable<TickBoxesProps["askable"]> = [];
 
 export function TickBoxes({ kind, crew, capabilities: given, ticks, locked, askable = NONE, onAsk }: TickBoxesProps) {
   const { name, vendor, under: words } = MCP_VENDORS[kind];
-  const capabilities = [...given, ...askable.map(({ id, label }): McpCapability => ({ id, label, changes: true, tools: [] }))];
-  const asks = (capability: McpCapability) => capability.tools.length === 0;
+  const capabilities = [...given, ...askable.map(({ id, label, again = [] }): McpCapability => ({ id, label, changes: true, tools: again }))];
+  const asks = (capability: McpCapability) => askable.some((a) => a.id === capability.id);
   const wrap = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(true);
   const people = crew.length;
@@ -119,11 +122,11 @@ export function TickBoxes({ kind, crew, capabilities: given, ticks, locked, aska
 
   const stateOf = (agent: RosterEntry, capability: McpCapability): CapabilityState | undefined => {
     const held = ticks.heldBy(agent);
-    return held === undefined ? undefined : asks(capability) ? { status: "none", held: 0, of: 0, words: "" } : capabilityState(capability, held);
+    return held === undefined ? undefined : capability.tools.length === 0 ? { status: "none", held: 0, of: 0, words: "" } : capabilityState(capability, held);
   };
-  const under = (capability: McpCapability) => `${ownWords(capability)}${asks(capability) ? `. ${vendor} hasn't been asked to allow this yet` : ""}`;
+  const under = (capability: McpCapability) => `${ownWords(capability)}${!asks(capability) ? "" : capability.tools.length > 0 ? ". Waits for one more sign-in" : `. ${vendor} hasn't been asked to allow this yet`}`;
   const ownWords = (capability: McpCapability) => words?.[capability.id] ?? (capability.changes ? "Asks you before anything is sent or changed" : `Sees what your ${name} account can see`);
-  const box = (agent: RosterEntry, capability: McpCapability) => <Box agent={agent} capability={capability} state={stateOf(agent, capability)} locked={locked} onToggle={(on) => (asks(capability) ? onAsk?.(agent, capability.id) : ticks.toggle(agent, capability, on))} />;
+  const box = (agent: RosterEntry, capability: McpCapability) => <Box agent={agent} capability={capability} state={stateOf(agent, capability)} locked={locked} onToggle={(on) => (asks(capability) && on ? onAsk?.(agent, capability.id) : ticks.toggle(agent, capability, on))} />;
   const note = (agent: RosterEntry, capability: McpCapability) => {
     const text = boxNote(stateOf(agent, capability));
     return text === undefined ? null : <span className="integrations-tick-note">{text}</span>;
@@ -174,7 +177,7 @@ export function TickBoxes({ kind, crew, capabilities: given, ticks, locked, aska
         <div className="integrations-people">
           {crew.map((agent, index) => {
             const held = ticks.heldBy(agent);
-            const count = held === undefined ? undefined : given.filter((c) => capabilityState(c, held).status !== "none").length;
+            const count = held === undefined ? undefined : capabilities.filter((c) => stateOf(agent, c)?.status !== "none").length;
             return (
               <details key={agent.id} open={people < 5 && index === 0 ? true : undefined} data-testid={IDS.mcpPerson} data-agent-id={agent.id}>
                 <summary>

@@ -20,6 +20,8 @@ The built app against the fixture kernel, light and dark, at 1180 px (`wide`) an
 | `send-not-asked`, `send-ask` | The "Send email" tick before Google was asked, and what the first tick says (D220) |
 | `send-waiting`, `send-left-out` | Waiting for Google's page; sending was left unticked there, so nothing changed |
 | `send-allowed` | Allowed: that member's tick is set |
+| `send-sign-in-again` | A sign-in that has the earlier permission: one more is needed, and the ticks are kept (D251). Not in a drawing |
+| `send-google-warning` | The same, opened: what to do if Google warns or refuses |
 
 Differences from the drawing, all asked for or needed: setup is numbered steps.
 

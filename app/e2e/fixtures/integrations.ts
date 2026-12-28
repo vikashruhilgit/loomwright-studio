@@ -220,6 +220,8 @@ export interface IntegrationsFixtureOptions {
   readonly mcp?: Readonly<Partial<Record<AnyMcpKind, McpRowState>>>;
   /** Gmail: the kernel keeps a key no sign-in finished (D226), and the account it is for; `null` for one kept before Studio asked. */
   readonly gmailKey?: string | null;
+  /** D251: the sign-in is from before sending needed another permission, so it must be made again. */
+  readonly gmailSignInAgain?: boolean;
   /** What `GET /repos/policy` answers (default: no repos reached). */
   readonly policies?: readonly RepoPolicy[];
   /** What `GET /connectors/github/app/upgrade` answers (default: `UPGRADE_URL`; `null`: the install needs nothing). */
@@ -385,7 +387,7 @@ function rowOf(state: Exclude<ConnectorState, "none">): Connector {
 }
 
 /** The `mcp_connections` row of `kind` in `state`; `none` has no row. Dates are relative to now. */
-function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">, other: readonly string[], sends: boolean): McpConnection {
+function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">, other: readonly string[], sends: boolean, again: boolean): McpConnection {
   const live = state === "connected" || state === "expired";
   const more = kind === "gmail" && sends;
   return {
@@ -394,7 +396,7 @@ function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">,
     status: state,
     granted_tools: live ? [...MCP_TOOLS[kind], ...(more ? ["email_send"] : []), ...other] : [],
     capabilities: live ? [...MCP_GROUPS[kind], ...(more ? [{ ...SEND, changes: true, tools: ["email_send"] }] : [])] : [],
-    can_ask: live && kind === "gmail" && !sends ? [SEND] : [],
+    can_ask: live && kind === "gmail" && !sends ? [again ? { ...SEND, again: ["email_send"] } : SEND] : [],
     other_tools: live ? other : [],
     token_expiry: state === "connected" ? new Date(Date.now() + 55 * 60_000).toISOString() : null,
     account_address: kind === "gmail" && live ? MAILBOX : null,
@@ -674,7 +676,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
             void kernel?.close();
             return new Promise<FixtureAnswer>(() => undefined);
           }
-          const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">, options.otherTools ?? [], gmailSends)]));
+          const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">, options.otherTools ?? [], gmailSends, options.gmailSignInAgain === true)]));
           return { status: 200, body: { connectors: state === "none" ? [] : [answerRow(state)], mcp_connections: mcpConnections } satisfies ConnectorsResponse };
         },
         "POST /connectors/mcp/:kind/connect": mcpConnect,

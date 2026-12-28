@@ -17,6 +17,17 @@
 10. **The setup must read as steps, not choices.** The owner, on the approved drawing: it was not clear whether making a key at Google, typing the client ID and secret, and "Allow Studio" were three ways or three steps. Build the row's setup as numbered steps done once, in order, with one clear action at a time, and one line on why Studio needs its own key when other apps don't. Built so (D218).
 11. **Reconnecting from a row that reads disconnected but keeps its mailbox** (the Keychain lost the sign-in) can answer `account_changed`. The row then needs its own way to switch: Disconnect works on such a row, and clears the ticks. Built (D218).
 12. **The first real send never reached Gmail's send tool (2026-12-28).** Google's page for custom clients lists the headers without `Mcp-Method` and `Mcp-Name`, but the [protocol it names](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) requires both on a tool call. Studio left them out. Asked with no sign-in and a read-only tool's name, Google's server answers such a call with HTTP 400 and `{"error": {"code": -32020, "message": "Header mismatch"}}`, in 0.4 to 1.3 seconds; with both headers the same call gets as far as the sign-in check (HTTP 401). Studio read `-32020` as an unknown end, and its stand-in server didn't check the headers. Both are fixed. The owner's send ended after 473 ms as `unknown`, which fits; its answer wasn't recorded, so that it was this one is a conclusion, not a reading.
+13. **The next real send reached the tool, and the tool reported an error (2026-12-28).** HTTP 200, `isError`, no Google code, no question first, and the draft still there. Its words weren't kept; from D250 on the owner can read them. **Likely cause, not proven: the permission.** Google's [page for sending a draft](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/send) accepts `gmail.compose`, `gmail.modify` or full access, not `gmail.send`. The [`send_message` tool's page](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/send_message) lists `gmail.send` and says nothing about `draftId` needing more, and Google's [setup guide](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) names `gmail.compose` and not `gmail.send`. All read 2026-12-28.
+
+    | | a) Ask for `gmail.compose` | b) Send the text as a new email |
+    |---|---|---|
+    | The owner's part | One new sign-in, and the permission added on Google's page if it isn't there | None |
+    | What goes out | The very draft that was approved | A copy built again from the card's fields |
+    | Replies | As in the draft | Needs the conversation's id, which Studio doesn't read from a draft today |
+    | The draft afterwards | Expected to go once sent, as with Gmail's own call (not seen yet) | Stays in Drafts. The guide lists no tool that deletes one, so the owner could send it a second time |
+    | Power at Google | Google calls it "Manage drafts and send emails" and puts it in its strictest group; `gmail.send` is one group lower. The tool's page also says it can look up an email by its id. Studio can already read, draft and send, so little is new in practice | As today |
+
+    **Recommended: a**, and only once Gmail's own words confirm the cause. It keeps "what is sent is what was approved" (D220). The choice is the owner's, because it changes what they grant. [D251](../../../decisions/D251.md) records it.
 
 ## Checked
 

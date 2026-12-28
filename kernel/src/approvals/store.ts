@@ -33,8 +33,8 @@
 //
 // The `studio` CLI loads this feature, so this module imports only kernel
 // modules that never load the Agent SDK.
-import { isMcpKind, mcpRow, storedToolsOf } from "../integrations/mcp/rows.js";
-import type { McpKind } from "../integrations/mcp/rows.js";
+import { isMcpKind, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
+import type { McpKind, SendPermissionNeed } from "../integrations/mcp/rows.js";
 import { appendEvent, clip, errorMessage } from "../loop/internal.js";
 import { AUTOMATE_RUN_KEY, continuePayloadOf, runContinuationPrompt, runLaunchOf } from "../automate/run-sessions.js";
 import { enqueueEvent } from "../loop/queue.js";
@@ -349,6 +349,8 @@ export interface ApprovalView {
   readonly started_by?: CockpitStarter;
   /** D220: on a decided email card, what became of it. Absent while Studio is sending. */
   readonly email_send?: EmailSendView;
+  /** D251: on a pending card to send an email, what Google hasn't allowed yet, as the connection is now. Absent when a yes can send. */
+  readonly email_needs?: SendPermissionNeed;
 }
 
 /** Who may start a cockpit run (`../loomwright/actions.ts` `LOOMWRIGHT_ACTION_STARTERS`, read here as stored). */
@@ -714,6 +716,7 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const payload = parsed(raw);
   const startedBy = cockpitStarterOf(store, row, payload);
   const emailSend = row.status !== "pending" && isEmailSendPayload(payload) ? emailSendOf(store, row.id) : undefined;
+  const emailNeeds = row.status === "pending" && isEmailSendPayload(payload) ? emailNeedsOf(store, payload) : undefined;
   const delivery = row.requesting_session === null ? laneDeliveryOf(store, row.id) : undefined;
   const asksAgain = row.requesting_session === null ? lostAnswerBehind(store, row.id) : undefined;
   return {
@@ -723,9 +726,17 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
     ...(advice === undefined ? {} : { advice }),
     ...(startedBy === undefined ? {} : { started_by: startedBy }),
     ...(emailSend === undefined ? {} : { email_send: emailSend }),
+    ...(emailNeeds === undefined ? {} : { email_needs: emailNeeds }),
     ...(delivery === undefined ? {} : { lane_delivery: delivery }),
     ...(asksAgain === undefined ? {} : { asks_again: asksAgain }),
   };
+}
+
+/** What a waiting email card needs from the owner at Google first. "Was this sent?" needs nothing, and a mailbox that is gone has its cards withdrawn. */
+function emailNeedsOf(store: Store, payload: unknown): SendPermissionNeed | undefined {
+  if ((payload as { stage?: unknown }).stage === "unknown") return undefined;
+  const connection = mcpRow(store, "gmail");
+  return connection === undefined || connection.status === "disconnected" ? undefined : sendPermissionNeed(connection.granted_tools);
 }
 
 /** An email card without its email, for a session (D220): the text is the owner's to read, not a member's who holds no mailbox tick, and no session's log keeps it. */

@@ -20,7 +20,7 @@ import { loopEnv } from "./loop-helpers.js";
 import type { LoopEnv } from "./loop-helpers.js";
 
 const CLIENT = { client_id: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com", client_secret: "OWNER-secret_abc123" };
-const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
 const TOOLS = ["search_threads", "get_thread", "get_message", "create_draft", "update_draft", "get_draft", "send_message"].map((name) => ({ name, inputSchema: { type: "object" } }));
 const DRAFT = { id: "d1", sender: "owner@example.test", toRecipients: ["ana@example.test"], ccRecipients: ["cy@example.test"], bccRecipients: ["bo@example.test"], subject: "SUBJ-1", plaintextBody: "BODY-1", htmlBody: "", viewUrl: "https://mail.google.com/mail/#drafts/d1" };
 
@@ -157,6 +157,88 @@ describe("the permission to send", () => {
     f.scope = "openid https://www.googleapis.com/auth/gmail.messages.readonly https://www.googleapis.com/auth/gmail.drafts";
     expect((await connect(["send"], undefined)).outcome).toEqual({ ok: false, reason: "permission_missing", missing: ["send"] });
     expect(listMcpConnections(env.store)[0]).toMatchObject({ status: "connected", can_ask: [{ id: "send" }] });
+  });
+});
+
+describe("a sign-in from before D251 (gmail.send)", () => {
+  /** The row as the earlier version stored it: the tool, and not under which permission. */
+  const age = () => env.store.prepare("UPDATE mcp_connections SET granted_tools = (SELECT json_group_array(json_remove(value, '$.permission')) FROM json_each(granted_tools)) WHERE kind = 'gmail'").run();
+  const view = () => listMcpConnections(env.store)[0];
+
+  it("can't send and says so; reading and drafts go on; any new sign-in asks for the right permission", async () => {
+    await connect(["send"]);
+    age();
+    expect(view()).toMatchObject({ status: "connected", granted_tools: ["email_search", "email_read", "email_draft"], can_ask: [{ id: "send", label: "Send email", again: ["email_send"] }] });
+    await expect(tool("email_send", { draft_id: "d1" })).rejects.toThrow("no tool email_send");
+    expect(await tool("email_draft", { to: ["ana@example.test"], subject: "S", body: "B" })).toContain("d1");
+    const { scopes } = await connect(undefined, undefined);
+    expect(scopes).toContain(SEND_SCOPE);
+    expect(scopes).not.toContain("https://www.googleapis.com/auth/gmail.send");
+    expect(view()).toMatchObject({ granted_tools: ["email_search", "email_read", "email_draft", "email_send"], can_ask: [] });
+  });
+
+  it("a yes tries no send and asks again; the waiting card survives the new sign-in, and its yes sends once", async () => {
+    const card = await asked();
+    age();
+    expect(await answer(card, true)).toMatchObject({ outcome: "not_reached", reason: { case: "permission_changed", step: "sign_in" }, text: expect.stringContaining("Google hadn't allowed Studio to send from this mailbox yet.") });
+    expect(sentWith).toEqual([]);
+    const next = waiting();
+    expect(stage(next)).toMatchObject({ stage: "send", note: "not_reached" });
+    expect(next.email_needs).toBe("permission_changed");
+    await connect(["send"], undefined);
+    await pass();
+    // The card is the same one, and asks for no sign-in any more: neither beside its words nor in them.
+    expect(waiting().id).toBe(next.id);
+    expect(waiting().email_needs).toBeUndefined();
+    expect(JSON.stringify(waiting().payload)).not.toMatch(/sign-in first|Continue to Google|tick Send/);
+    expect(await answer(next, true)).toMatchObject({ outcome: "sent" });
+    expect(sentWith).toHaveLength(1);
+  });
+
+  it.each<[string, (url: string) => Promise<void>, object]>([
+    ["cancelled", async () => void connector.cancel("gmail"), { ok: false }],
+    ["made with another account", async (url) => ((f.idClaims = { email: "other@example.test", email_verified: true }), void (await f.browse(url))), { ok: false, reason: "account_changed" }],
+    ["with the permission left unticked", async (url) => ((f.scope = "openid https://www.googleapis.com/auth/gmail.messages.readonly https://www.googleapis.com/auth/gmail.drafts"), void (await f.browse(url))), { ok: false, reason: "permission_missing", missing: ["send"] }],
+  ])("a new sign-in that is %s: the connection, the address, the ask and the waiting card stay as before", async (_n, then, outcome) => {
+    const card = await asked();
+    age();
+    const before = view();
+    const signIn = kc.items.get("loomwright-studio-mcp-gmail");
+    const opened = await connector.connect(env.store, "gmail", env.now, undefined, ["send"]);
+    if (!opened.ok) throw new Error(opened.error);
+    await then(opened.authorize_url);
+    expect(await opened.done).toMatchObject(outcome);
+    expect(view()).toEqual(before);
+    expect(signIn).toBeDefined();
+    expect(kc.items.get("loomwright-studio-mcp-gmail")).toBe(signIn);
+    expect(await tool("email_draft", { to: ["ana@example.test"], subject: "S", body: "B" })).toContain("d1");
+    await pass();
+    expect(waiting().id).toBe(card.id);
+    expect(sentWith).toEqual([]);
+  });
+
+  it("a new sign-in this computer can't store puts the earlier one back: the connection and the waiting card stay", async () => {
+    const card = await asked();
+    age();
+    const before = view();
+    const signIn = kc.items.get("loomwright-studio-mcp-gmail");
+    const opened = await connector.connect(env.store, "gmail", env.now, undefined, ["send"]);
+    if (!opened.ok) throw new Error(opened.error);
+    kc.failNext = 1;
+    await f.browse(opened.authorize_url);
+    expect(await opened.done).toEqual({ ok: false, reason: "credential_failed" });
+    expect(view()).toEqual(before);
+    expect(kc.items.get("loomwright-studio-mcp-gmail")).toBe(signIn);
+    await pass();
+    expect(waiting().id).toBe(card.id);
+  });
+
+  it("a mailbox connected again without sending: the card says to tick Send email, not to press a button that isn't there", async () => {
+    const card = await asked();
+    env.store.prepare("UPDATE mcp_connections SET granted_tools = (SELECT json_group_array(json(value)) FROM json_each(granted_tools) WHERE json_extract(value, '$.name') <> 'email_send') WHERE kind = 'gmail'").run();
+    expect(waiting().email_needs).toBe("permission_needed");
+    expect(await answer(card, true)).toMatchObject({ outcome: "not_reached", reason: { case: "permission_needed" } });
+    expect(sentWith).toEqual([]);
   });
 });
 
@@ -374,7 +456,7 @@ describe("how a send can end", () => {
     ["HTTP 503", () => ({ status: 503 }), { case: "unreadable", http_status: 503 }, "answer", "Gmail's answer didn't say"],
     ["an internal error", () => ({ body: { error: { code: -32603, message: "SERVER-WORDS" } } }), { case: "server_error", http_status: 200, rpc_code: -32603 }, "answer", "Gmail's answer didn't say"],
     ["an answer with no email id", () => result({ structuredContent: { messageId: "SECRET-ID", "ana@example.test": 1, a1b2c3: 1 } }), { case: "no_message_id", http_status: 200, fields: ["resultType", "content", "structuredContent", "data.messageId", "data.?", "data.?"] }, "answer", "Gmail's answer didn't say"],
-    ["a tool error, the draft still there", () => refusal(), { case: "draft_there", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
+    ["a tool error, the draft still there", () => refusal(), { case: "draft_there", http_status: 200, fields: FIELDS }, "error", "the draft is still in your Drafts folder, so the email was probably not sent."],
     ["a server's tool error, the draft still there", () => refusal(503), { case: "draft_there", http_status: 200, service_code: 503, fields: [...FIELDS, "_meta"] }, "answer", "Gmail's answer didn't say"],
     ["a tool error, the draft gone", () => ((draft = undefined), refusal()), { case: "draft_gone", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
   ];
@@ -393,6 +475,37 @@ describe("how a send can end", () => {
     await pass();
     expect(sentWith).toHaveLength(1);
     expect(JSON.stringify([logged, env.store.prepare("SELECT payload_json FROM events").all()])).not.toMatch(/SERVER-WORDS|SECRET-ID|a1b2c3|ana@example/);
+  });
+
+  const SAYS = "Request had insufficient scopes for owner@example.test, draft d1: \u202eBODY-1 zq8Kd03mfPq7LxT2vRb9";
+  const toolSays = (code?: number): Raw => ({ body: { result: { resultType: "complete", isError: true, content: [{ type: "text", text: SAYS }], ...(code === undefined ? {} : { _meta: { "google.com/error": { code } } }) } } });
+  const SAFE = "Request had insufficient scopes for [address], draft [hidden]: [email text] [hidden]";
+  it.each<[string, () => Raw, "refused" | "unknown"]>([
+    ["a tool error", () => toolSays(), "unknown"],
+    ["a tool error with a reason", () => toolSays(403), "refused"],
+    ["a refused call", () => ({ body: { error: { code: -32602, message: SAYS } } }), "refused"],
+    ["access refused", () => ({ status: 403, body: { error: { code: 403, message: SAYS, status: "PERMISSION_DENIED" } } }), "refused"],
+    ["a failing server", () => ({ status: 503, body: { error: { code: 503, message: SAYS } } }), "unknown"],
+    ["a server's error", () => ({ body: { error: { code: -32603, message: SAYS } } }), "unknown"],
+  ])("%s: Gmail's own words, made safe, are kept on the card for the owner and go nowhere else (D240)", async (_n, how, outcome) => {
+    sends = [how];
+    const card = await asked();
+    expect(await answer(card, true)).toMatchObject({ outcome });
+    const views = listApprovals(env.store, { all: true });
+    const holding = outcome === "unknown" ? [waiting().id, card.id] : [card.id];
+    expect(views.filter((v) => stage(v)["gmail_said"] !== undefined).map((v) => [v.id, stage(v)["gmail_said"]])).toEqual(holding.map((id) => [id, SAFE]));
+    // Not in the log, an event, the queue to agents, a notice, a session's view of a card, or the phone's.
+    const texts = (sql: string): unknown => env.store.prepare(sql).all();
+    const elsewhere = [logged, texts("SELECT payload_json FROM events"), texts("SELECT payload_json FROM event_queue"), texts("SELECT * FROM notifications"), views.map(withoutEmail), await tool("email_send", { draft_id: "d1" }).catch(String), holding.map((id) => approvalCard(env.store, id))];
+    expect(JSON.stringify(elsewhere)).not.toMatch(/insufficient|scopes|gmail_said/);
+  });
+
+  it("asking again after such an error drops Gmail's words from the new card", async () => {
+    sends = [() => toolSays()];
+    await answer(await asked(), true);
+    await answer(waiting(), false);
+    expect(stage(waiting())).toMatchObject({ stage: "send", note: "asked_again" });
+    expect(stage(waiting())).not.toHaveProperty("gmail_said");
   });
 
   it("the owner settles an unknown one: it was sent, or a new card asks again", async () => {
