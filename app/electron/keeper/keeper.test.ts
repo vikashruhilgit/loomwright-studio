@@ -8,8 +8,6 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("electron", () => ({ app: {}, nativeTheme: {}, shell: {} }));
-
 import { windowsKernelPlace } from "../kernel-place";
 import { DOOR_FILENAME, askKeeper, openDoor } from "./door";
 import type { KeeperAnswer } from "./door";

@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TALK_LIMITS, TALK_LIMIT_CHOICES } from "../src/api/contract";
 import type { TalkLimits } from "../src/api/contract";
-import { writeAtomically } from "./settings";
+import { writeAtomically } from "./write-atomically";
 
 export const TALK_LIMITS_FILENAME = "talk.json";
 const KEYS = Object.keys(TALK_LIMITS) as (keyof TalkLimits)[];

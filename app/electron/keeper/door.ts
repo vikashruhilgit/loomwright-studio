@@ -9,7 +9,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import type { Server } from "node:net";
 import { join } from "node:path";
-import { writeAtomically } from "../settings";
+import { writeAtomically } from "../write-atomically";
 
 export const DOOR_FILENAME = "door.json";
 const ASK = "kernel\n";

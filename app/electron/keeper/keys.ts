@@ -2,7 +2,7 @@
 // `safeStorage`). The kernel's Linux never has them on its disk (D238). No value is ever in an error or a log.
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { writeAtomically } from "../settings";
+import { writeAtomically } from "../write-atomically";
 
 export const KEYS_FILENAME = "keys.json";
 
