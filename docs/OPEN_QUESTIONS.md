@@ -626,7 +626,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Checked 2026-12-28:** Apple's pages that could be read say nothing of options macOS adds when it opens an app; four newer ones came back empty. Chromium's own code says macOS "sometimes" adds `-psn_…`. On this Mac (26.6.2) none of the 19 apps still running from the first five minutes after a login had an option, except Apple's own AirPlay helper. Three of them were not Apple's.
 - [ ] **Owner, once after installing: open Studio at login, and restart with "Reopen windows when logging back in" ticked.** Studio should open both times. If it says "Studio didn't start", the box names the option, and that name is what has to be allowed.
 
-### D247, D252: the wallet's locked files and the signed-in sites
+### D247, D252: the wallet's locked files and the signed-in sites (NEEDS VERIFICATION of the real screen lock and sleep)
 
 - **Checked 2026-12-28** on macOS 26.6.2: the chip locks a file without asking and refuses to open it without a finger.
 - [x] **The owner's finger, 2026-12-28,** with `app/scripts/wallet-check.mjs` and a made-up login: one touch opened two files, Cancel opened nothing, and the question left the screen by itself when the helper was ended, as Studio's lock does.
