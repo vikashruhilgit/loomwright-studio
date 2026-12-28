@@ -4,6 +4,7 @@
 // through the preload's `window.api`, and every API call is made here, so the
 // token never enters the renderer, which is the surface that renders
 // untrusted text (invariant 3).
+import "./start-options"; // First: it ends a packaged start that was given a debug option.
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";

@@ -199,7 +199,7 @@ export function MergeSetting({ api, workspace, polled, facts }: { readonly api: 
             }}
             testId="loomwright-settings-merge-value"
           />
-          <OldRead testId="loomwright-settings-merge-old" polled={polled} />
+          <OldRead testId="loomwright-settings-merge-old" route="GET /loomwright/workspaces/:id/merge-mode" polled={polled} />
           <div className="loomwright-outcomes" aria-live="polite">
             {shown === "auto" ? <MergesItself facts={facts} /> : null}
             <WaitsForYou value={shown} facts={facts} />

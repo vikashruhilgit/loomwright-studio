@@ -216,7 +216,7 @@ describe("the Lanes page", () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => refused(404, "not_found", "no kernel-started parallel run x in this workspace"));
     render(<LanesTab {...props(fake.bridge, { run: "x" })} />);
-    await waitFor(() => expect(screen.getByTestId("lanes-state").textContent).toBe("no kernel-started parallel run x in this workspace"));
+    await waitFor(() => expect(screen.getByTestId("lanes-state").textContent).toBe("No kernel-started parallel run x in this workspace."));
     cleanup();
     const fake2 = fakeBridge();
     fake2.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
@@ -377,8 +377,8 @@ describe("reading the Lanes page again (2026-12-10)", () => {
   });
 
   it("words a stale read: too slow, unreachable, or the kernel's refusal", () => {
-    expect(staleLanesText({ kind: "unreachable", message: "the kernel took too long to answer", timedOut: true }, "08:41:02")).toBe("The lanes took too long to read; showing the read from 08:41:02. Reading again.");
-    expect(staleLanesText({ kind: "unreachable", message: "the kernel could not be reached" }, "08:41:02")).toBe("The lanes can't be read again: the kernel could not be reached. Showing the read from 08:41:02.");
+    expect(staleLanesText({ kind: "unreachable", message: "the kernel took too long to answer", timedOut: true }, "08:41:02", "the kernel took too long to answer")).toBe("The lanes took too long to read; showing the read from 08:41:02. Reading again.");
+    expect(staleLanesText({ kind: "unreachable", message: "the kernel could not be reached" }, "08:41:02", "the kernel didn't answer")).toBe("The lanes can't be read again: the kernel didn't answer. Showing the read from 08:41:02.");
     expect(clockText(new Date(2026, 11, 10, 8, 4, 9).getTime())).toBe("08:04:09");
   });
 });

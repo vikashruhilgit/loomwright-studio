@@ -275,7 +275,7 @@ export function cpuView(reading: HealthReading, old: string | null = null): CpuV
 }
 
 /** The system's memory-pressure level in plain words, said as the system's, never as Studio's judgement. */
-const PRESSURE_WORDS = { normal: "fine", warn: "getting tight", critical: "nearly full" } as const;
+export const PRESSURE_WORDS = { normal: "fine", warn: "getting tight", critical: "nearly full" } as const;
 
 /** The Memory card's words beside its dial: the system's own answer, what goes by it, and what "used" counts. */
 export interface MemoryView {

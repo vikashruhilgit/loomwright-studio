@@ -617,5 +617,6 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] Whether Studio's Linux stays up for days on a real computer, through sleep, sign-out and a Windows update.
 - [ ] The kernel leaves its own leftover sessions running after a crash in WSL2. To fix before any real session runs there.
 - [ ] How the kernel, as one Linux user, stops the processes of another. Before sessions get their own user.
-- [ ] The terms for putting the Claude CLI inside Studio's Linux when someone other than the owner installs it.
+- [ ] The terms for putting the Claude CLI inside Studio's Linux when someone other than the owner installs it. The build leaves it out unless it is run with `--own-use`.
+- [ ] Whether Studio's Linux is as closed on Windows 11 as on GitHub's Windows Server ([D245](decisions/D245.md)). `windows/linux/ways-out.py` can be run there.
 - [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.

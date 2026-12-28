@@ -220,7 +220,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
     return (
       <div className="loomwright-area lw-req" data-testid="lw-req-thread-view">
         {trail}
-        <ReadNote testId="lw-req-thread-state" latest={latest} reading="Reading the conversation…" failed="The conversation can't be read" route="GET /loomwright/requirement-threads/:id" shape="text" onRetry={polled.reload} />
+        <ReadNote testId="lw-req-thread-state" latest={latest} reading="Reading the conversation…" failed="The conversation can't be read" route="GET /loomwright/requirement-threads/:id" of={thread} shape="text" onRetry={polled.reload} />
       </div>
     );
   }

@@ -18,7 +18,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
-import { type Read, failureDetail } from "../schedules/model";
+import { type Read } from "../schedules/model";
 import { safe } from "../settings/model";
 import type { StudioBridge } from "../../api/contract";
 import { anyRunning, readLanes, usePolledRead } from "./cockpit-api";
@@ -53,6 +53,7 @@ import { lastPart } from "../../platform/paths";
 import { useKept } from "../../shell/navigation";
 import { FailureLine } from "../../components/Failure/Failure";
 import type { Told } from "../../components/Failure/failure-model";
+import { Unreadable } from "./reads";
 
 /** A workspace's name: its repo, else the last folder of its path. */
 export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "path">): string {
@@ -138,9 +139,13 @@ export function RunLanesLink({ api, workspace, runId, pollMs }: { readonly api: 
     // Not read yet and can't be read are said (2026-12-24, owner): an empty end means only that this run has no lanes.
     if (read.latest !== undefined && read.latest.kind !== "ok") {
       return (
-        <span className="loomwright-quiet loomwright-ws-lanes-link" data-testid="loomwright-running-lanes-failed">
-          Lanes can't be read
-        </span>
+        <Unreadable latest={read.latest} route="GET /loomwright/workspaces/:id/lanes" of={workspace}>
+          {() => (
+            <span className="loomwright-quiet loomwright-ws-lanes-link" data-testid="loomwright-running-lanes-failed">
+              Lanes can't be read
+            </span>
+          )}
+        </Unreadable>
       );
     }
     return (
@@ -519,8 +524,7 @@ export function Overview({ read, refreshing, catching, offline, onRefresh, onCat
           <SkeletonLines shape="cards" count={3} />
         </Loading>
       );
-    else if (latest.kind === "unreachable") content = <Note testId="loomwright-overview-state">Unknown until the kernel answers.</Note>;
-    else if (latest.kind !== "ok") content = <Note testId="loomwright-overview-state">{`Couldn't read the overview: ${failureDetail("GET /loomwright/overview", latest)}.`}</Note>;
+    else if (latest.kind !== "ok") content = <Unreadable latest={latest} route="GET /loomwright/overview">{(why) => <Note testId="loomwright-overview-state">{`Your projects can't be read: ${why}.`}</Note>}</Unreadable>;
   } else if (body.workspaces.length === 0) {
     content = (
       <p className="loomwright-note" data-testid="loomwright-overview-state">
@@ -560,7 +564,7 @@ export function Overview({ read, refreshing, catching, offline, onRefresh, onCat
       </ol>
     );
   }
-  const stale = body !== undefined && latest !== undefined && latest.kind !== "ok";
+  const stale = body !== undefined && latest !== undefined && latest.kind !== "ok" ? latest : undefined;
   return (
     <div className="loomwright-overview" data-testid="loomwright-overview">
       <div className="loomwright-bar">
@@ -586,7 +590,7 @@ export function Overview({ read, refreshing, catching, offline, onRefresh, onCat
           />
         </div>
       )}
-      {stale ? <Note testId="loomwright-overview-stale">The kernel did not answer the last read; what is shown is the one before it.</Note> : null}
+      {stale === undefined ? null : <Unreadable latest={stale} route="GET /loomwright/overview">{(why) => <Note testId="loomwright-overview-stale">{`The last read failed (${why}); what is shown is the one before it.`}</Note>}</Unreadable>}
       {notice === undefined ? null : (
         <FailureLine report={notice.report}>
           <p className={noticeTone === "note" ? "loomwright-note" : "loomwright-problem"} role="alert" data-testid="loomwright-notice">

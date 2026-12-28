@@ -11,6 +11,7 @@ import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel, FixtureRequest } from "./fixture-kernel";
 import { chatThreadsFixture } from "./fixtures/chat-threads";
+import { quietReads } from "./fixtures/loomwright-reads";
 import { settingsFixture } from "./fixtures/settings";
 
 const EVIDENCE = fileURLToPath(new URL("../../docs/design/evidence/wright-opens-screens/", import.meta.url));
@@ -179,6 +180,7 @@ async function open(posted: unknown[] = []): Promise<Page> {
     ...chat.options,
     routes: {
       ...chat.options.routes,
+      ...quietReads,
       "GET /approvals": ok({ approvals: [CARD] }),
       "GET /approvals/grants": ok({ grants: [] }),
       "GET /threads/:agent": async (req: FixtureRequest) => {

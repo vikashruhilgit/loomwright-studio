@@ -3767,6 +3767,27 @@ export interface HealthProcess {
   readonly kill: { readonly offered: boolean; readonly why: string };
 }
 
+export interface HealthDisk {
+  readonly mount: string;
+  readonly holds: readonly string[];
+  readonly free_mb: number;
+  readonly total_mb: number;
+  /** What is used, by Linux's own count: total less free is more, because Linux keeps a part back. Only from Studio's Linux on Windows; absent when not read, then it is "Not known". */
+  readonly used_mb?: number;
+}
+
+/** The whole computer's figures, given by Windows. A figure it does not know is null. Mirrors `ComputerReading` in `kernel/src/health/types.ts`. */
+export interface HealthComputer {
+  readonly at: IsoTime;
+  /** 0 to 100. */
+  readonly cpu_percent: number | null;
+  readonly memory_total_mb: number;
+  readonly memory_free_mb: number | null;
+  /** Windows' own word that memory is short. */
+  readonly memory_low: boolean | null;
+  readonly disks: readonly { readonly name: string; readonly free_mb: number; readonly total_mb: number }[];
+}
+
 export interface HealthReading {
   readonly schema_version: 1;
   readonly at: IsoTime;
@@ -3794,7 +3815,7 @@ export interface HealthReading {
     readonly swap_used_mb: number | null;
     readonly swap_total_mb: number | null;
   };
-  readonly disks: readonly { readonly mount: string; readonly holds: readonly string[]; readonly free_mb: number; readonly total_mb: number }[];
+  readonly disks: readonly HealthDisk[];
   readonly processes: readonly HealthProcess[];
   readonly processes_note: string | null;
   readonly admission: {
@@ -3806,6 +3827,8 @@ export interface HealthReading {
   } | null;
   /** Loomwright's own warnings, in its words (D70 ruling 2: low free disk warns at Loomwright's level). Studio ships none. */
   readonly warnings: readonly string[];
+  /** The whole PC, by Windows' word, where the rest of this reading is only Studio's Linux (D238); null when not known. Absent on the Mac. */
+  readonly computer?: HealthComputer | null;
 }
 
 /** A kill card's state: `outcome` is null until the kernel settles it. Mirrors `kernel/src/health/kill.ts`. */

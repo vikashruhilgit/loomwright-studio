@@ -20,6 +20,7 @@ import type {
 } from "../../src/api/contract";
 import { cannedStatus } from "../fixture-kernel";
 import type { FixtureAnswer, FixtureRequest } from "../fixture-kernel";
+import { quietReads } from "./loomwright-reads";
 
 type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
 type Item = Run["items"][number];
@@ -282,6 +283,7 @@ export function runsRoutes(scene: RunsScene): Record<string, FixtureAnswer | ((r
   };
   const queue: RunQueueResponse = { limit: { state: "unset", runs_at_once: null, effective: 1 }, running: [], queued: [], checkouts: [{ checkout: CHECKOUT, running: null, queued: [], busy: null, blocked_by: [] }] };
   return {
+    ...quietReads,
     "GET /status": ok(cannedStatus()),
     "GET /agents": ok({ agents: [{ id: "lw-manager", display_name: "LW Manager", avatar: { shape: "octopus", hue: "crew-teal" }, status: "active" }] }),
     "GET /approvals": () => ok({ approvals: scene.approvals }),

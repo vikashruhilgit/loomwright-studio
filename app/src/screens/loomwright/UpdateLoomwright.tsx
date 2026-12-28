@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import type { PluginUpdateHoldSession, PluginUpdateHoldView, PluginUpdateResponse, PluginUpdateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { cancelUpdateHold, readPluginUpdate, replyProblem, setUnattendedUpdate, startPluginUpdate, startUpdateHold, stopForUpdateHold, usePolledRead } from "./cockpit-api";
+import { cancelUpdateHold, readPluginUpdate, setUnattendedUpdate, startPluginUpdate, startUpdateHold, stopForUpdateHold, usePolledRead } from "./cockpit-api";
 import { cockpitText } from "./cockpit-text";
 import { About } from "./parts";
 import { workspaceLink } from "./route";
@@ -20,6 +20,7 @@ import { WORDS } from "../../platform/words";
 import { FailureText } from "../../components/Failure/Failure";
 import type { FailedStep, Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
+import { Unreadable } from "./reads";
 
 export { cockpitText } from "./cockpit-text";
 
@@ -158,9 +159,13 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
     const latest = read.latest;
     if (latest === undefined || latest.kind === "ok") return null;
     return (
-      <p className="loomwright-update loomwright-quiet" data-testid="loomwright-update">
-        Update Loomwright: {replyProblem("GET /loomwright/plugin-update", latest)}
-      </p>
+      <Unreadable latest={latest} route="GET /loomwright/plugin-update">
+        {(why) => (
+          <p className="loomwright-update loomwright-quiet" data-testid="loomwright-update">
+            {`The Loomwright update can't be read: ${why}.`}
+          </p>
+        )}
+      </Unreadable>
     );
   }
 

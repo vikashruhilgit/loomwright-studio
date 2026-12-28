@@ -23,7 +23,7 @@ import { countText } from "../../components/format";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { EarlierTries, foldTries, putOffWords } from "./lane-tries";
-import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
+import { answerLane, readLanes, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
 import { waitingSentence } from "../approvals/delivery";
 import { pendingLaneCards } from "../approvals/LaneQuestionAnswer";
@@ -35,6 +35,7 @@ import { useDraft } from "../../shell/navigation";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
+import { Unreadable } from "./reads";
 
 const NO_PICKS: readonly (string | undefined)[] = [];
 
@@ -504,7 +505,7 @@ export function LaneRuns({ api, workspace, pollMs, onCard = [] }: { readonly api
   return (
     <section className="loomwright-group" aria-label="Parallel lanes" data-testid="loomwright-lane-runs">
       <h3 className="loomwright-label">Parallel lanes</h3>
-      {read.latest !== undefined && read.latest.kind !== "ok" ? <Note testId="loomwright-lanes-stale">{`The lanes can't be read: ${replyProblem("GET …/lanes", read.latest)}.`}</Note> : null}
+      {read.latest !== undefined && read.latest.kind !== "ok" ? <Unreadable latest={read.latest} route="GET /loomwright/workspaces/:id/lanes">{(why) => <Note testId="loomwright-lanes-stale">{`The lanes can't be read: ${why}.`}</Note>}</Unreadable> : null}
       {runs.map((run) => (
         <LaneRunCard key={run.lane_run} api={api} workspace={workspace} run={run} onCard={onCard.includes(run.parent_run_id)} onChanged={reload} />
       ))}

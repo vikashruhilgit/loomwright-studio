@@ -1,0 +1,24 @@
+{
+  "base": {
+    "version": "24.04.5",
+    "from": "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-{chip}.tar.gz",
+    "amd64": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "arm64": "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"
+  },
+  "node": {
+    "version": "22.24.0",
+    "from": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-{node}.tar.gz",
+    "amd64": "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
+    "arm64": "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85"
+  },
+  "gh": {
+    "version": "2.108.0",
+    "from": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_{chip}.tar.gz",
+    "amd64": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
+    "arm64": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+  },
+  "ubuntu": {
+    "day": "20261227T000000Z",
+    "wanted": ["bash", "bsdextrautils", "ca-certificates", "curl", "file", "git", "jq", "less", "lsof", "openssh-client", "openssl", "perl", "procps", "python3", "tzdata", "tzdata-legacy"]
+  }
+}

@@ -13,11 +13,12 @@
 import { useState } from "react";
 import type { ProjectManagerStatus, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
-import { assignManager, offerManager, readManager, replyProblem, usePolledRead } from "./cockpit-api";
+import { assignManager, offerManager, readManager, usePolledRead } from "./cockpit-api";
 import { workspaceLink } from "./route";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
+import { Unreadable } from "./reads";
 
 /** One status in words, with at most one link and one owner action. Pure. */
 export interface ManagerLine {
@@ -63,7 +64,15 @@ export function ManagerStatus({ api, workspace, pollMs }: ManagerStatusProps) {
   if (body === undefined) {
     const latest = read.latest;
     if (latest === undefined || latest.kind === "ok") return null;
-    return <p className="loomwright-manager" data-testid="loomwright-manager">Manager: {replyProblem("GET /loomwright/workspaces/:id/manager", latest)}</p>;
+    return (
+      <Unreadable latest={latest} route="GET /loomwright/workspaces/:id/manager">
+        {(why) => (
+          <p className="loomwright-manager" data-testid="loomwright-manager">
+            {`The Manager can't be read: ${why}.`}
+          </p>
+        )}
+      </Unreadable>
+    );
   }
   const line = managerLine(body.status, body.manager);
   const candidates = body.status?.state === "none" ? (body.status.candidates ?? []) : [];

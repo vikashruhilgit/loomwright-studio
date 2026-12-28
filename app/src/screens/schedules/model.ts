@@ -112,7 +112,7 @@ export function replyOf<R>(result: ApiResult<R> | undefined): Reply<R> {
 }
 
 /** The answer a `Reply` was made of. A reply that doesn't say why it had no answer counts as sent: nobody knows. */
-function resultOf(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): ApiResult<unknown> | undefined {
+export function resultOf(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): ApiResult<unknown> | undefined {
   if (reply.kind === "refused") return { ok: false, status: reply.status, body: reply.body };
   if (reply.kind === "failed") return undefined;
   return { ok: false, status: 0, connection: reply.connection ?? { state: "unreachable", reason: reply.timedOut === true ? "timeout" : "connection_failed" } };

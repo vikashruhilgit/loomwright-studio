@@ -19,13 +19,15 @@ import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightActionStartBo
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { POLL_MS, readActionRun, readManager, readParallelPrefill, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
+import { POLL_MS, readActionRun, readManager, readParallelPrefill, setMode, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 import { useKept } from "../../shell/navigation";
 import { FailureLine, FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
+import type { FailedReply } from "../../components/Failure/ReadFailure";
+import { Unreadable } from "./reads";
 
 /** The cockpit action a page start sends (lq2). */
 export const PAGE_RUN_ACTION = "automate";
@@ -200,6 +202,8 @@ export interface StartContext {
   readonly workspace: number;
   /** Why no row can start now (no Manager, no `/automate`, still reading), or null. */
   readonly blocked: string | null;
+  /** The failed read behind `blocked`, when that is why. */
+  readonly unread?: FailedReply;
   readonly mode: LoomwrightActionMode | null;
   /** The queue as last read, for "Queued at position N" (absent: the row links to the Queue tab). */
   readonly queue?: RunQueueResponse;
@@ -245,12 +249,14 @@ async function followStart(api: StudioBridge, run: number, pollMs: number, live:
 export function useStartContext(api: StudioBridge, workspace: number, data: LoomwrightWorkspaceResponse, pollMs: number): Omit<StartContext, "queue" | "onStarted"> {
   const manager = usePolledRead(`start-manager:${workspace}`, () => readManager(api, workspace), () => false, pollMs);
   const entry = data.actions.find((a) => a.name === PAGE_RUN_ACTION);
+  const { latest } = manager.read;
+  const unread = entry !== undefined && manager.read.lastOk === undefined && latest !== undefined && latest.kind !== "ok" ? latest : undefined;
   let blocked: string | null = null;
   if (entry === undefined) blocked = "This project's Loomwright install lists no /automate command.";
   else if (manager.read.lastOk === undefined)
-    blocked = manager.read.latest === undefined || manager.read.latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", manager.read.latest)}.`;
+    blocked = unread === undefined ? "Reading the Manager…" : "Nothing can start while the Manager can't be read.";
   else if (manager.read.lastOk.manager === null) blocked = "Start needs a Manager: pick one in Settings. A page run is the Manager's run.";
-  return { api, workspace, blocked, mode: entry === undefined ? null : effectiveMode(entry) };
+  return { api, workspace, blocked, ...(unread === undefined ? {} : { unread }), mode: entry === undefined ? null : effectiveMode(entry) };
 }
 
 /**
@@ -262,6 +268,17 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
   const [setTo, setSetTo] = useState<{ readonly from: LoomwrightActionMode | null; readonly mode: LoomwrightActionMode } | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Failure | null>(null);
+  if (ctx.unread !== undefined) {
+    return (
+      <Unreadable latest={ctx.unread} route="GET /loomwright/workspaces/:id/manager">
+        {(why) => (
+          <p className="loomwright-note" data-testid="loomwright-start-why">
+            {`The Manager can't be read: ${why}. Nothing can start until it can.`}
+          </p>
+        )}
+      </Unreadable>
+    );
+  }
   if (ctx.blocked !== null) {
     return (
       <p className="loomwright-note" data-testid="loomwright-start-why">
@@ -427,7 +444,7 @@ export function useStartOptions(ctx: StartContext, key: string, canParallel: boo
     if (!open || prefill !== null || !canParallel) return;
     let live = true;
     void readParallelPrefill(ctx.api, ctx.workspace).then((reply) => {
-      if (live) setPrefill(reply.kind === "ok" ? reply.body.prefill : { state: "unreadable", why: replyProblem("GET …/parallel-resolve", reply) });
+      if (live) setPrefill(reply.kind === "ok" ? reply.body.prefill : { state: "unreadable", why: "it couldn't be read" });
     });
     return () => {
       live = false;

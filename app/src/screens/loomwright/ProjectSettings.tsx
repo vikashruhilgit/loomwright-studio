@@ -203,7 +203,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
         )
       }
     >
-      <OldRead testId="loomwright-settings-manager-old" polled={manager} />
+      <OldRead testId="loomwright-settings-manager-old" route="GET /loomwright/workspaces/:id/manager" polled={manager} />
       {crew.length === 0 && roster.read.lastOk !== undefined ? <Note testId="loomwright-settings-manager-none">{current === null ? "No crew member to pick yet. Switching automation on asks Wright to draft one." : "No other crew member to switch to."}</Note> : null}
       <FailureText failure={problem} className="loomwright-problem" testId="loomwright-settings-manager-problem" />
     </SettingRow>
@@ -375,7 +375,7 @@ function SoFar({ api, workspace, pollMs, ticked }: Pick<TabProps, "api" | "works
       ) : (
         <>
           {body.total === undefined ? null : <p>{soFarWords(body.total, body.first_at ?? null, body.handed ?? 0)}</p>}
-          <OldRead testId="loomwright-settings-so-far-old" polled={polled} words="Newer answers may be missing." />
+          <OldRead testId="loomwright-settings-so-far-old" route="GET /loomwright/workspaces/:id/manager/answers" polled={polled} words="Newer answers may be missing." />
         </>
       )}
       <p>
@@ -469,7 +469,7 @@ function QuestionSettings({ api, workspace, pollMs, polled }: Pick<TabProps, "ap
   return frame(
     <>
       {autoKnown ? <ChoiceList labelledBy={headId} choices={ANSWERERS} value={auto ? "all" : "ticked"} disabled={busy} onPick={(next) => edit({ auto: next === "all" })} testId="loomwright-settings-auto" /> : null}
-      <OldRead testId="loomwright-settings-questions-old" polled={polled} />
+      <OldRead testId="loomwright-settings-questions-old" route="GET /loomwright/workspaces/:id/manager/questions" polled={polled} />
       {settings.answers_nothing || (settings.manager_grant_missing ?? []).length === 0 ? null : (
         <Note testId="loomwright-settings-grant-missing">
           The Manager can't answer or hand a question back to you yet: its charter doesn't include the job "Answer run questions", so Studio doesn't wake it for questions. Wright has been asked to draft that change; approve it in Approvals and the Manager starts answering.
@@ -735,7 +735,7 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
           </form>
         ) : null}
       </div>
-      <OldRead testId="loomwright-settings-overlap-old" polled={polled} />
+      <OldRead testId="loomwright-settings-overlap-old" route="GET /loomwright/workspaces/:id/merge-overlap/policy" polled={polled} />
       {policy.note === null ? null : <Note testId="loomwright-settings-overlap-note">{`Loomwright: ${safe(policy.note)}`}</Note>}
       {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-overlap-saved">

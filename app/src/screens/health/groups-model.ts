@@ -3,7 +3,11 @@
 import type { HealthGroup, HealthGroupMember, HealthGroupsResponse, HealthProcess } from "../../api/contract";
 import { formatHomePath } from "../../shell/home-path";
 import { lastPart } from "../../platform/paths";
+import { platform } from "../../platform/platform";
 import { WORDS } from "../../platform/words";
+
+/** On Windows the list is what runs in Studio's Linux: its processes are not in Windows' own Task Manager. */
+export const inLinux = (): boolean => platform() === "windows";
 
 /** The most lines, unless tests and leftovers alone need more: those always have one. */
 export const LINES_MAX = 8;
@@ -15,8 +19,8 @@ export const GROUPS_POLL_MS = 10_000;
 /** The kernel answers with its last reading while it takes a newer one: ask again this soon to show that one. */
 export const GROUPS_REFRESHING_MS = 2_000;
 
-export const GROUPS_ABOUT =
-  "Processes with the same starter and the same kind of work share a line, and an app's processes share one. The lines that use the most come first, at most eight, but test runs and leftovers always have a line. CPU counts one core as 100%, as Activity Monitor does. A leftover is a process in one of your saved checkouts, their worktrees or lanes with no live session on its parent chain: open its line for Kill…, which asks for an approval card. Everything else is only shown.";
+export const groupsAbout = (): string =>
+  `Processes with the same starter and the same kind of work share a line, and an app's processes share one. The lines that use the most come first, at most eight, but test runs and leftovers always have a line. CPU counts one core as 100%${inLinux() ? "" : ", as Activity Monitor does"}. A leftover is a process in one of your saved checkouts, their worktrees or lanes with no live session on its parent chain: open its line for Kill…, which asks for an approval card. Everything else is only shown.`;
 
 export interface Totals {
   readonly count: number;
@@ -106,7 +110,7 @@ export function starterText(g: HealthGroup, home: string | undefined): string {
 function startedByFact(g: HealthGroup, home: string | undefined): string {
   const s = g.started_by;
   if (s.kind === "ended") return "Not known. What started it has ended.";
-  if (s.kind === "unknown") return `Not known. ${WORDS.system} may have started it, or what started it has ended.`;
+  if (s.kind === "unknown") return `Not known. ${inLinux() ? "Linux" : WORDS.system} may have started it, or what started it has ended.`;
   if (s.kind === "app" && g.kind === "app") return `You, or the ${WORDS.computer} at login`;
   if (s.kind === "claude_session" && s.lane !== null) return `Lane ${s.lane.lane} of the Loomwright run ${s.lane.run_id}${s.title === null ? "" : `, in the Claude session “${s.title}”`}`;
   const who = starterText(g, home);
@@ -128,7 +132,7 @@ function stopFact(g: HealthGroup, leftover: boolean): string {
     case "app":
       return g.kind === "app" ? "Quit the app. Studio only shows it." : `Stop ${them} in ${s.name}. Studio only shows ${them}.`;
     case "ended":
-      return `Studio only shows ${them}. You can quit ${them} in Activity Monitor.`;
+      return `Studio only shows ${them}.${inLinux() ? "" : ` You can quit ${them} in Activity Monitor.`}`;
     case "unknown":
       return `Studio only shows ${them}.`;
   }
@@ -143,7 +147,8 @@ export function groupFacts(g: HealthGroup, leftover: boolean, home: string | und
   else facts.push([g.kind === "session" ? "Session" : "Started by", startedByFact(g, home)]);
   if (g.kind !== "app" && g.kind !== "studio") facts.push([g.folders.length > 1 ? "Folders" : "Folder", g.folders.length === 0 ? "Not known" : g.folders.map((f) => formatHomePath(f, home)).join(", ")]);
   facts.push([g.kind === "tests" && g.count > 1 ? "To stop them" : "To stop it", stopFact(g, leftover)]);
-  if (g.memory_from !== "system") facts.push(["Memory", `The system gave no figure for ${g.memory_from === "mixed" ? "some of these" : "this"}, so its compressed memory is not counted.`]);
+  if (g.memory_from !== "system" && inLinux()) facts.push(["Memory", "What was moved to disk is not counted."]);
+  else if (g.memory_from !== "system") facts.push(["Memory", `The system gave no figure for ${g.memory_from === "mixed" ? "some of these" : "this"}, so its compressed memory is not counted.`]);
   return facts;
 }
 
