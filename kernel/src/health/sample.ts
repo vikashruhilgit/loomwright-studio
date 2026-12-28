@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { host } from "../host/current.js";
 import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } from "./attribute.js";
 import { parseAdmission, readLoomwrightMachine } from "./loomwright-sample.js";
-import { PS_ARGS, parseDf, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "./parse.js";
+import { PS_ARGS, parseDf, parseDfUsed, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "./parse.js";
 import type { PsRow } from "./parse.js";
 import type { AdmissionReading, ComputerReading, DiskReading, HealthReading, LoadReading, LoomwrightHealthCapability, MemoryReading, MemoryUse, ProcessReading } from "./types.js";
 
@@ -253,6 +253,16 @@ async function kernelDisks(deps: HealthDeps): Promise<DiskReading[]> {
   return [...byMount.entries()].map(([mount, d]) => ({ mount, holds: d.holds, free_mb: d.free_mb, total_mb: d.total_mb }));
 }
 
+/** On Linux, each disk with what is used of it (`DiskReading.used_mb`), whoever read the rest. On the Mac, the disks as they are. */
+async function withUsed(deps: HealthDeps, disks: readonly DiskReading[]): Promise<readonly DiskReading[]> {
+  if (deps.os.platform !== "linux" || disks.length === 0) return disks;
+  const used = parseDfUsed((await deps.exec("/bin/df", ["-kP", ...disks.map((d) => d.mount)])).stdout);
+  return disks.map((d) => {
+    const used_mb = used.get(d.mount);
+    return used_mb === undefined ? d : { ...d, used_mb };
+  });
+}
+
 /** Every process once, or why not. */
 export async function readProcessTable(deps: HealthDeps): Promise<{ readonly table: PsRow[]; readonly note: string | null }> {
   const ps = await deps.exec("/bin/ps", PS_ARGS);
@@ -305,13 +315,13 @@ export async function readHealth(ctx: HealthContext, deps: HealthDeps = HOST_DEP
   if (loomwright.machine_health && ctx.loomwright.status === "ok") {
     const lw = await readLoomwrightMachine(deps, ctx, join(ctx.loomwright.install_path, "scripts", "machine-health.sh"));
     if (lw.ok) {
-      return { schema_version: 1, at, source: "loomwright", fallback_reason: null, loomwright, ...lw.reading, memory: { ...lw.reading.memory, use: await useP }, admission: lw.reading.admission ?? (await admissionP), ...computer };
+      return { schema_version: 1, at, source: "loomwright", fallback_reason: null, loomwright, ...lw.reading, disks: await withUsed(deps, lw.reading.disks), memory: { ...lw.reading.memory, use: await useP }, admission: lw.reading.admission ?? (await admissionP), ...computer };
     }
     fallback_reason = lw.reason;
   }
   const [memory, disks, procs, admission] = await Promise.all([
     kernelMemory(deps),
-    kernelDisks(deps),
+    kernelDisks(deps).then((read) => withUsed(deps, read)),
     ctx.withoutProcesses === true ? Promise.resolve({ processes: [], note: null }) : kernelProcesses(deps, ctx),
     admissionP,
   ]);

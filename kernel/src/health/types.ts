@@ -50,6 +50,11 @@ export interface DiskReading {
   readonly holds: readonly string[];
   readonly free_mb: number;
   readonly total_mb: number;
+  /**
+   * What is used, by `df`'s own Used column. Linux only, and left out when not read. Never total less free: Linux keeps
+   * a part of a disk back (5% as a rule), which is neither used nor free.
+   */
+  readonly used_mb?: number;
 }
 
 /**

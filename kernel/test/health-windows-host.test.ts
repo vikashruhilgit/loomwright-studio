@@ -75,6 +75,28 @@ describe("the whole PC beside Studio's Linux", () => {
     expect((await readHealth(CONTEXT, linux())).computer).toBeNull();
   });
 
+  // A new WSL2 disk of 1 TB: 12 GB used, and about 50 GB that Linux keeps back, which total less free would call used.
+  const DF = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sdd 1055762868 12582912 989476484 2% /\n";
+  const withDf = (stdout: string): HealthDeps => ({ ...linux(), exec: async (file) => (file === "/bin/df" ? { ok: true, stdout, message: "" } : { ok: false, stdout: "", message: "none" }) });
+
+  it("a disk says what is used by df's own count, never total less free", async () => {
+    const r = await readHealth(CONTEXT, withDf(DF));
+    expect(r.disks).toEqual([{ mount: "/", holds: ["home"], free_mb: 966_286, total_mb: 1_031_018, used_mb: 12_288 }]);
+  });
+
+  it("also when Loomwright gives the other figures; and a df that can't be read or lacks the column leaves it out", async () => {
+    const lw = { ...CONTEXT, loomwright: { status: "ok", install_path: "/lw", version: "19.3.0" } } as const;
+    const given = JSON.stringify({ schema_version: 1, cpus: 4, load: { load1: 1, load5: 1, load15: 1 }, memory: { pressure: "ok", total_mb: 8192 }, disks: [{ mount: "/", total_mb: 1_031_018, free_mb: 966_286, used_pct: 2, paths: ["/home/studio"] }], admission: null, warnings: [], processes: { state: "ok", note: null }, top: { by_cpu: [], by_rss: [] } });
+    const read = async (df: string) => {
+      const d = withDf(df);
+      const r = await readHealth(lw, { ...d, fileExists: (p) => p.endsWith("machine-health.sh"), exec: async (file, args, o) => (args.some((a) => a.endsWith("machine-health.sh")) ? { ok: true, stdout: given, message: "" } : d.exec(file, args, o)) });
+      expect([r.source, r.fallback_reason]).toEqual(["loomwright", null]);
+      return r.disks[0];
+    };
+    expect(await read(DF)).toMatchObject({ free_mb: 966_286, used_mb: 12_288 });
+    for (const df of ["", "Filesystem 1024-blocks Available Capacity Mounted on\n/dev/sdd 1055762868 989476484 2% /\n", "/dev/sdd 1055762868 - 989476484 2% /\n", DF.replace("% /", "% /other")]) expect(await read(df)).not.toHaveProperty("used_mb");
+  });
+
   it("on the Mac the reading has no such field: what it reads is the whole computer", async () => {
     const mac = standInHost();
     useHost(mac);
