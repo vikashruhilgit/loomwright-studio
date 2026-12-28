@@ -8,7 +8,7 @@ import type { Migration } from "./types.js";
  * Creates no SQL trigger. Safe to re-run: the column is added only when it is not there.
  */
 export const mcpFormerAddress: Migration = {
-  version: 59,
+  version: 60,
   name: "mcp_former_address",
   up: (db: Database.Database) => {
     const existing = db.prepare<[string], string>("SELECT name FROM pragma_table_info(?)").pluck().all("mcp_connections");

@@ -57,6 +57,8 @@ The brain's `message` handler hands any message whose payload carries `playbook`
 
 A run is `done` when its session ends `completed`, or ends `stopped` after the session's own `kernel_request_stop` (a `stop_requested` event for that session). Any other ending is `failed` with `{"error": "session_<status>"}` (`session_failed`, `session_stopped` when the stop was not the session's own, `session_interrupted`, …).
 
+**A run that ended without words, or was cut short (D266).** A run whose session ended `completed` with no words is `failed` (`{"error": "session_silent: …"}`) when it did nothing: no tool call was allowed, and none left a card or a draft with the owner. So the same item is tried again. When it did something it stays `done`, with `{"note": "the session used its tools and reported nothing"}`, so finished work is never done twice. A cut-short session ends `failed` (`{"error": "session_cut_short: …"}`), whatever it had done. A `deferred` run, and one stopped on its own request, are as they were.
+
 **A deferred run (phase 8 item 28d).** A session that deliberately starts nothing for its item (a ticket playbook that finds a /automate run already live, say) calls `kernel_run_defer(reason, idempotency_key?)` (`kernel/src/automate/runner.ts`, the `automate_tickets` job). The tool is refused by name from any session that is not a playbook's `fire` or `run_now` run carrying an item (`not_a_playbook_session`, `not_a_playbook_run`, `run_has_no_item`, `run_not_running`). Otherwise it appends one `run_deferred` event for the session (`{run_id, playbook_id, item_ref, reason, idempotency_key}`; a repeat returns the first deferral and records nothing) and answers what will happen. When the session then ends the way that would make the run `done`, the run ends `deferred` instead, with `result_json` `{"reason": …, "deferrals": N}`, where N counts this item's `deferred` runs under the playbook, this one included (`kernel/src/playbooks/deferral.ts`). Any other ending is `failed` as before. The dedupe check counts only `done` runs, so the next poll's message for the item runs again, and that poll's `poll_item_queued` event carries `deferrals: N` once N is above 0. The kernel caps nothing: how often a playbook defers, and when, is its own policy. The Tasks card's run row and the playbook's run history show the run as deferred with its reason (`deferred_reason`, served only for a deferred run).
 
 ### Run statuses
@@ -66,7 +68,7 @@ A run is `done` when its session ends `completed`, or ends `stopped` after the s
 | Status | Meaning |
 |---|---|
 | `running` | the run row is written; its session is starting or running (or the event is parked) |
-| `done` | the session ended `completed`, or `stopped` on its own request |
+| `done` | the session ended `completed` (without words only when it did something), or `stopped` on its own request |
 | `failed` | refused (`result_json` names why) or the session ended any other way |
 | `skipped_duplicate` | a run with the same dedupe key already ended `done`; nothing started |
 | `skipped_not_enabled` | the playbook was off, or at a newer version, when the event was handled; nothing started |

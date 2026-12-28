@@ -8,7 +8,8 @@
 //
 // The kinds, and where each comes from:
 // - `owner_chat`: the owner's own message to Wright or a crew member (chat, console, the `studio ask` CLI), the owner's
-//   decision on a card continuing its conversation, or a Requirements conversation turn.
+//   decision on a card continuing its conversation, what came of a browser task they asked for (D230), or a Requirements
+//   conversation turn.
 // - `playbook_trigger`: a playbook's run, from its trigger or a manual run (`../playbooks/runs.ts`), or its dry run.
 // - `coordinator_wake`: a kernel wake of a parallel run's coordinator (`../loomwright/coordinator-wake.ts`), with its
 //   keys and the owners that asked for it (`lane_watch`, `watchdog`, `run_step`, `refill`, …).
@@ -111,7 +112,8 @@ const MANAGER_STOP_PREFIX = "lw-manager-stop";
  * The reason of a brain message's session (`../brain/handler.ts`), from the kernel-written queue `source_ref` and the
  * message row's `source` (`messageSourceOf`, or `ask` for the CLI). A Manager wake is told by its ref (D78's prefixes,
  * passed in as `managerWake` so this module imports nothing of the automate tree), a crew member's message by its
- * `agent:` source, a playbook trigger's by `trigger:`, an approval's decision by `approval:`. Any other kernel-queued
+ * `agent:` source, a playbook trigger's by `trigger:`, an approval's decision by `approval:`, a browser
+ * task's by `browser:`. Any other kernel-queued
  * message (it carries a ref) is `other`, named by its ref prefix; a message with no ref is the owner's.
  */
 export function brainStartReason(input: { readonly sourceRef: string | null; readonly source: string; readonly managerWake: boolean; readonly agent: string }): StartReason {
@@ -122,6 +124,7 @@ export function brainStartReason(input: { readonly sourceRef: string | null; rea
   if (input.source.startsWith("agent:")) return { kind: "message", detail: { from: input.source.slice("agent:".length) } };
   if (input.source.startsWith("trigger:")) return { kind: "playbook_trigger", detail: { trigger: input.source.slice("trigger:".length) } };
   if (input.source.startsWith("approval:")) return { kind: "owner_chat", detail: { via: "approval", approval: input.source.slice("approval:".length) } };
+  if (input.source.startsWith("browser:")) return { kind: "owner_chat", detail: { via: "browser", task: input.source.slice("browser:".length) } };
   if (prefix !== null && prefix !== "approval") return { kind: "other", detail: { ref: prefix } };
   return { kind: "owner_chat", detail: { via: input.source === "ask" ? "cli" : "chat" } };
 }

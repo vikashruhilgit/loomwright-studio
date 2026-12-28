@@ -232,9 +232,9 @@ Gmail is the one shipped service that allows it (`several` on its definition).
 - **The row.** Migration 56 rebuilds `mcp_connections`: ids and values stay, `(kind, slot)` is unique instead of `kind`, and a second index keeps one address from being connected twice.
 - **The Keychain.** The first account keeps both its names, so nobody signs in again. A later one has `loomwright-studio-mcp-<kind>-<slot>` and `…-<slot>-client`. The address is never in a name.
 - **One at a time.** Connect, cancel, renewal, its wait after a failure, the unfinished setup and Disconnect are each about one connection. There is still one sign-in window for all of them.
-- **A later account's row is written before its key is kept.** Only the row knows the random slot, so without it a setup that was left could never be found or removed. Remove deletes the key and leaves the row, empty.
+- **A later account's row is written before its key is kept.** Only the row knows the random slot, so without it a setup that was left could never be found or removed. Remove deletes both the key and the row.
 - **Which account a request is for.** Connect and disconnect take the row's number, `connection`; a connect may say `another: true` instead, for one more. With neither it is the only account there is, or the one being set up; with several connected it is refused (`account_needed`), never guessed. A number that isn't a row of that kind is `no_connector`. Cancel and the setup routes name none: there is one sign-in window and one unfinished setup at a time.
-- **What `GET /connectors` adds.** Each row has its number `id` and `first`, true for the empty slot. `mcp_former` lists accounts that were connected and aren't now (`{id, kind, account_address}`, from `former_address`, migration 59), so an old link can say whose it was.
+- **What `GET /connectors` adds.** Each row has its number `id` and `first`, true for the empty slot. `mcp_former` lists accounts that were connected and aren't now (`{id, kind, account_address}`, from `former_address`, migration 60), so an old link can say whose it was.
 - **Refusals.** `one_account_only` for a later slot when the definition doesn't say `several`; `account_already_connected` when another connection has that address, as typed or as the service names it.
 
 ### Ticks and tools for each mailbox

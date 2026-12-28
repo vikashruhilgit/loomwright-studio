@@ -68,8 +68,7 @@ const go = (page: Page, hash: string): Promise<void> => page.evaluate((h) => voi
 async function claimsNoZero(page: Page): Promise<void> {
   await expect(page.getByTestId("tasks-col-work")).not.toContainText("Nothing is running.");
   await expect(page.getByTestId("tasks-subtitle")).not.toContainText("0 working");
-  await expect(page.getByTestId("tasks-chip-state-work").locator(".tasks-chip-count")).toContainText("–");
-  await expect(page.getByTestId("tasks-chip-kind-loomwright_run").locator(".tasks-chip-count")).toContainText("–");
+  for (const id of ["wait", "work"]) await expect(page.getByTestId(`tasks-col-${id}`).locator(".tasks-col-head .badge")).toContainText("–");
 }
 
 /** The state in both themes, with its words at 4.5:1. */
@@ -77,7 +76,7 @@ async function shoot(page: Page, info: TestInfo, state: string): Promise<void> {
   await page.mouse.move(0, 0);
   for (const theme of ["light", "dark"]) {
     await page.evaluate((t) => void (document.documentElement.dataset.theme = t), theme);
-    const words = await contrastRows(page, ".tasks-none, .tasks-filter-status, .tasks-chip");
+    const words = await contrastRows(page, ".tasks-none, .tasks-runs-line, .tasks-col-label, .tasks-col-head .badge");
     expect(words.filter((r) => r.ratio < 4.5), `${state} ${theme}: text under 4.5:1`).toEqual([]);
     if (EVIDENCE) mkdirSync(DIR, { recursive: true });
     const path = EVIDENCE ? join(DIR, `${state}-${theme}.png`) : info.outputPath(`${state}-${theme}.png`);

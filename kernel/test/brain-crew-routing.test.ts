@@ -622,12 +622,12 @@ describe("a delegation is wrapped as data from its sender and replies back once 
     expect(sessions.starts).toHaveLength(1);
   });
 
-  it("an empty reply goes back as (empty reply); a long one is cut to 8000 characters", async () => {
+  it("an empty reply goes back as a failed delegation (D266); a long one is cut to 8000 characters", async () => {
     const store = openStore();
     addMason(store);
     const empty = await deliver(store, delegation(), stubSessions(store, { ending: { status: "completed", reply: "" } }));
     await vi.waitFor(() => expect(queuedFor(store, "wright")).toHaveLength(1));
-    expect(queuedFor(store, "wright")[0]?.payload).toMatchObject({ text: "(empty reply)", reply_to: getBrainMessageByQueueId(store, empty)?.id });
+    expect(queuedFor(store, "wright")[0]?.payload).toMatchObject({ text: "Delegation to mason failed: session_completed_without_reply: the session ended without saying anything", reply_to: getBrainMessageByQueueId(store, empty)?.id });
     await deliver(store, delegation(), stubSessions(store, { ending: { status: "completed", reply: "r".repeat(9_000) } }));
     await vi.waitFor(() => expect(queuedFor(store, "wright")).toHaveLength(2));
     expect((queuedFor(store, "wright")[1]?.payload.text as string).length).toBe(8_000);

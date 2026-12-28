@@ -256,6 +256,21 @@ describe("thread", () => {
     expect(within(charter).getByTestId("charter-job").textContent).toBe(`${XSS_LINK}Used for:${XSS_IMG}`);
   });
 
+  it("a reply that never came, or was cut short, reads in plain words, without the kernel's code (D266)", async () => {
+    const k = kit({
+      threads: {
+        wright: thread([
+          message(1, { status: "failed", detail: "session_completed_without_reply: the session ended without saying anything", reply_text: null }),
+          message(2, { status: "failed", detail: "session_cut_short: the answer was cut off at the model's length limit; what it wrote is in session #7", reply_text: null }),
+        ]),
+      },
+    });
+    const view = await renderChat(k);
+    expect(await screen.findByText("the session ended without saying anything")).toBeTruthy();
+    expect(view.container.querySelector('[data-message="1"] .chat-state')?.textContent).toBe("Failed: the session ended without saying anything");
+    expect(view.container.querySelector('[data-message="2"] .chat-state')?.textContent).toBe("Failed: the answer was cut off at the model's length limit; what it wrote is in session #7");
+  });
+
   it("failed shows the kernel's reason; parked row shows retry time", async () => {
     const k = kit({
       threads: {
@@ -553,6 +568,22 @@ describe("thread", () => {
     await focusAndClick(within(card).getByRole("button", { name: "Edit priority" }));
     await focusAndClick(within(card).getByRole("button", { name: "Set priority" }));
     await waitFor(() => expect(k.posted("POST /playbooks/:id/set").map((r) => r.body)).toEqual([{ field: "priority", value: "normal" }]));
+  });
+
+  it("what came of a browser task is the kernel's card, with the report closed and as plain text, never the owner's bubble", async () => {
+    const told = message(1, { source: "browser:7", text: `Browser task 7 is done, after 3 pages. Its report:\n\nPassports: valid.\n\n${XSS_IMG}`, reply_text: "Your passport is fine." });
+    const cut = message(2, { source: "browser:8", text: "Browser task 8 is over, after 1 page. The owner stopped it.", reply_text: "You stopped me." });
+    const k = kit({ threads: { wright: thread([told, cut]) } });
+    const view = await renderChat(k);
+    await screen.findByText("Your passport is fine.");
+    const [done, stopped] = screen.getAllByRole("region", { name: "Browser task" });
+    expect(done?.textContent).toContain("Browser task 7 is done, after 3 pages.");
+    const report = done?.querySelector("details");
+    expect(report?.open).toBe(false);
+    expect(report?.querySelector("p")?.textContent).toBe(`Passports: valid.\n\n${XSS_IMG}`);
+    expect(stopped?.querySelector("details")).toBeNull();
+    expect(view.container.querySelector("img[src=x]")).toBeNull();
+    expect(screen.queryByText("You")).toBeNull();
   });
 
   it("a kernel approval decision (source approval:<id>) renders as the kernel's card, never the owner's bubble", async () => {

@@ -211,6 +211,15 @@ describe("waking the coordinator (applyWake)", () => {
     expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: false, why: "coordinator_failed" });
   });
 
+  it("a coordinator whose last answer was cut short ends failed (D266), and its run still wakes as after a completed turn", () => {
+    const run = coordinator("failed");
+    const ended = store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'session_status', 'kernel', ?, ?)");
+    ended.run(NOW.toISOString(), COORD, JSON.stringify({ to: "failed", reason: "result_error" }));
+    expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: false, why: "coordinator_failed" });
+    ended.run(NOW.toISOString(), COORD, JSON.stringify({ to: "failed", reason: "result_cut_short", stop_reason: "max_tokens" }));
+    expect(applyWake(store, run, doc([["L1", "stalled"]]), deps())).toMatchObject({ woke: true });
+  });
+
   // D87 gap 1 (run automate-2026-12-09-005520, 2026-12-12): session 524 was woken for `state L8 stalled` and a kernel
   // restart for an install interrupted it 10 s later (`kernel_shutdown`). `interrupted` is not a terminal status (it is
   // resumable), so the wake read it as `coordinator_live`, a block that clears by itself, for 7 hours: no wake, no

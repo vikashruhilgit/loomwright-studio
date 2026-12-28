@@ -99,6 +99,7 @@ import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { appendEvent, errorMessage } from "../loop/internal.js";
 import type { EventSessions } from "../loop/types.js";
 import { isInsidePath, isInsideResolved } from "../protected-paths.js";
+import { cutShortWords, isSilent } from "../sessions/ending.js";
 import { isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
@@ -1884,7 +1885,7 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
     appendEvent(deps.store, "loomwright_action_started", { sessionId: handle.id, taskId: null }, { source: COCKPIT_RUN_SOURCE, run_id: id, workspace_id: target.workspace.id, action: action.name }, at);
   });
   const status = await handle.done;
-  return closeFromSession(deps, id, handle.id, status, status === "completed" ? await handle.result : null);
+  return closeFromSession(deps, id, handle.id, status, await handle.result);
 }
 
 /**
@@ -1909,10 +1910,20 @@ function deniedCallsOf(deps: CockpitActionDeps, sessionId: number): { readonly c
   }
 }
 
-/** Close command run `id` from its session's end `status`. */
-function closeFromSession(deps: CockpitActionDeps, id: number, sessionId: number, status: SessionStatus, result: string | null): LoomwrightActionRunRow {
-  const ok = status === "completed";
-  let outcome = ok ? (result === null || result.trim() === "" ? "the session completed" : `completed: ${result}`) : (SESSION_OUTCOME[status] ?? `the session ended ${status}`);
+/**
+ * Close command run `id` from its session's end `status` and its text `result`: `undefined` when the text is not known (a
+ * run closed after a restart). A completed session that said nothing is `failed` (D266): nobody can tell what it did.
+ */
+function closeFromSession(deps: CockpitActionDeps, id: number, sessionId: number, status: SessionStatus, result: string | null | undefined): LoomwrightActionRunRow {
+  const silent = status === "completed" && result !== undefined && isSilent(result);
+  const ok = status === "completed" && !silent;
+  let outcome = silent
+    ? "the session ended without saying what it did"
+    : ok
+      ? result === undefined
+        ? "the session completed"
+        : `completed: ${result}`
+      : (SESSION_OUTCOME[status] ?? cutShortWords(deps.store, sessionId) ?? `the session ended ${status}`);
   // The kill switch engages before it stops every session (`POST /stop-all`), so a session stopped while it is engaged
   // was ended by it: marked `kill_switch:` so a signal run it ended does not consume its fingerprint.
   // A session that was denied tool calls may report `completed` having changed nothing (lc-5: `setup` once was denied
@@ -2068,7 +2079,7 @@ export function reconcileCockpitRuns(deps: CockpitActionDeps): LoomwrightActionR
       closed.push(finish(deps, r.id, "failed", "the run's session is gone"));
       continue;
     }
-    if (isTerminalStatus(session.status)) closed.push(closeFromSession(deps, r.id, r.session_id, session.status as SessionStatus, null));
+    if (isTerminalStatus(session.status)) closed.push(closeFromSession(deps, r.id, r.session_id, session.status as SessionStatus, undefined));
   }
   return closed;
 }

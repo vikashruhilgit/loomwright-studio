@@ -82,6 +82,7 @@ import { stepLoopHold } from "../sessions/step-loop.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
 import { watchRunRefill } from "./run-refill.js";
 import { watchUpdateWake } from "./update-wake.js";
+import { cutShortWords } from "../sessions/ending.js";
 import { recoveryKeyOf, recoveryOf } from "./coordinator-recovery.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
@@ -513,7 +514,8 @@ export function wakeBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
   // D87: a coordinator a kernel restart interrupted ran nothing since; the kernel ended it, not the owner, so its run
   // wakes as after a completed turn. A stopped, failed or abandoned one is the owner's to resume. D123: except a failed
   // one whose CLI process died mid-turn, once (`recoveryOf`): no one decided that end either.
-  if (coord.status !== "completed" && coord.status !== "interrupted" && !(coord.status === "failed" && recoveryOf(store, run) !== undefined)) return `coordinator_${coord.status}`;
+  // D266: nor of one whose last answer was cut short: its turn is over, and its run wakes as after a completed one.
+  if (coord.status !== "completed" && coord.status !== "interrupted" && !(coord.status === "failed" && (cutShortWords(store, run.coordinator_session) !== undefined || recoveryOf(store, run) !== undefined))) return `coordinator_${coord.status}`;
   const reason = endReason(store, run.coordinator_session);
   if (reason === "owner_stop" || reason === "owner_kill") return reason;
   const stopped = store
@@ -610,7 +612,7 @@ function endedAt(store: Store, id: number): string | undefined {
 /**
  * D81: the kernel policy denials of `run`'s last coordinator session (the newer of the linked coordinator and the run's
  * newest kernel run session, `latestRunSessionOf`) that leave its current `keys` worth one more wake under this kernel
- * process, or `undefined`. That session must have ended `completed` (not the owner's Stop or Kill). The keys are
+ * process, or `undefined`. That session must have ended `completed` or cut short (not the owner's Stop or Kill). The keys are
  * re-armed only when the session ended before this process
  * started (the policy that refused it is not the one running now), it was refused at least one call that is not a
  * hold (`NOT_MISTAKE_DENY_REASONS`), it was not re-armed before, and nothing waits for the owner: no lane
@@ -631,7 +633,7 @@ export function policyRearm(store: Store, run: LaneRunRow, doc: WakeDoc, keys: r
   // lane watch's next pass), so `coordinator_session` alone can name an older one (live: 507 beside linked 505).
   const session = Math.max(run.coordinator_session, latestRunSessionOf(store, run.checkout, run.parent_run_id) ?? 0);
   const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(session);
-  if (status !== "completed") return undefined;
+  if (status !== "completed" && cutShortWords(store, session) === undefined) return undefined;
   const reason = endReason(store, session);
   if (reason === "owner_stop" || reason === "owner_kill") return undefined;
   const ended = endedAt(store, session);
