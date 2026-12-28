@@ -57,6 +57,7 @@ import { readBounded } from "./bounded-read.js";
 import { resolveInstallCockpit } from "./pin-adoption.js";
 import type { CockpitReport, CockpitSignal, CockpitSignalResolve, CockpitSource, ResolvedCockpitContract, SignalSeverity } from "./cockpit-contract.js";
 import type { LoomwrightContract, LoomwrightHostSwitch } from "./contract.js";
+import { sinceWrite } from "../store/since-write.js";
 
 // ---- Constants ------------------------------------------------------------------------------------------------------
 
@@ -292,7 +293,10 @@ const ROW_COLUMNS = "workspace_id, report, source, plugin_version, started_at, f
 
 /** Every result row of `workspaceId`, by report name. */
 export function readReportResults(store: Store, workspaceId: number): ReportResultRow[] {
-  return store.prepare<[number], ReportResultRow>(`SELECT ${ROW_COLUMNS} FROM loomwright_report_results WHERE workspace_id = ? ORDER BY report`).all(workspaceId);
+  const rows: readonly ReportResultRow[] = sinceWrite(store, `report-results:${workspaceId}`, () =>
+    store.prepare<[number], ReportResultRow>(`SELECT ${ROW_COLUMNS} FROM loomwright_report_results WHERE workspace_id = ? ORDER BY report`).all(workspaceId),
+  );
+  return [...rows];
 }
 
 /** A saved workspace as the engine needs it. */

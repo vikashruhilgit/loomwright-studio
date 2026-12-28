@@ -536,6 +536,21 @@ function recordApprovalNotice(store: Store, id: number, agent: string, sessionId
 /** D140: the event that records a deferred notice's release (`releaseDeferredNotices`), once per card. */
 export const APPROVAL_NOTICE_RELEASED_EVENT = "approval_notice_released";
 
+/** Whether a pending card's notice is deferred and not yet released, due or not: with none, `releaseDeferredNotices` has nothing to look for. */
+export function anyDeferredNotice(store: Store): boolean {
+  return (
+    store
+      .prepare<[string], number>(
+        `SELECT 1 FROM events e JOIN approvals a ON a.id = json_extract(e.payload_json, '$.id')
+          WHERE e.kind = 'approval_requested' AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.notice_after') IS NOT NULL
+            AND a.status = 'pending'
+            AND NOT EXISTS (SELECT 1 FROM events r WHERE r.kind = ? AND json_extract(r.payload_json, '$.id') = a.id) LIMIT 1`,
+      )
+      .pluck()
+      .get(APPROVAL_NOTICE_RELEASED_EVENT) !== undefined
+  );
+}
+
 /**
  * D140: send every deferred `kernel:approval` notification whose time has come (`ApprovalRequest.noticeAfter`): a card
  * still pending gets the notification it would have had when it was held, with `approval_notice_released`; a card the

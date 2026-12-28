@@ -819,9 +819,9 @@ const setItemRefreshRoute = withEngine((engine, req) => {
  * (`built-evidence.ts`), when the owner's GitHub connection reaches the repo. Never awaited. Starts nothing while the
  * kill switch is engaged; the read is due again once the owner releases it.
  */
-function builtEvidenceDue(engine: Engine): void {
+function builtEvidenceDue(engine: Engine, saved: readonly SavedWorkspace[]): void {
   if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
-  for (const ws of listSavedWorkspaces(engine.store)) {
+  for (const ws of saved) {
     if (ws.state !== "ready" || ws.repo === null || !isRepoSlug(ws.repo)) continue;
     const { repo } = ws;
     const row = readReportResults(engine.store, ws.id).find((r) => r.report === BOARD_REPORT);
@@ -2064,17 +2064,20 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     return;
   }
   await settleCockpitApprovals(engine.actions);
-  const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });
+  // One read of the saved folders for this pass: nothing below it waits, so every step sees the same folders.
+  const saved = listSavedWorkspaces(engine.store);
+  const listWorkspaces = (): readonly SavedWorkspace[] => saved;
+  const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces });
   // D155: a report whose last run timed out runs again on its own (backoff, capped, only while Loomwright's machine-load
   // reads ok). Not awaited: the loop tick never waits on a report run.
-  for (const pass of runDueReportRetries({ ...engine.reports, listWorkspaces: listSavedWorkspaces }).passes) pass.done.catch(() => undefined);
+  for (const pass of runDueReportRetries({ ...engine.reports, listWorkspaces }).passes) pass.done.catch(() => undefined);
   // 28r: a scheduled refresh fetches the meta branch too (not awaited: the loop tick never waits on the network).
   for (const { workspace_id } of due.refreshed) {
     const ws = getSavedWorkspace(engine.store, workspace_id);
     if (ws !== undefined) metaFetchOf(engine, ws)?.catch(() => undefined);
   }
   // D193: the owner's "keep item states fresh" switch, then what merged pull requests say about the board's items.
-  for (const { workspace_id, done } of runDueItemRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces })) {
+  for (const { workspace_id, done } of runDueItemRefreshes({ ...engine.reports, listWorkspaces })) {
     const ws = getSavedWorkspace(engine.store, workspace_id);
     done
       .then((outcome) => {
@@ -2085,7 +2088,7 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
       })
       .catch(() => undefined);
   }
-  builtEvidenceDue(engine);
+  builtEvidenceDue(engine, saved);
   // D66: with the owner's unattended switch on, a pending Loomwright update installs at a safe point (off: reads nothing
   // more). Never awaited: the update runs its two commands in the background.
   const update = unattendedUpdateDue({ ...pluginUpdateDeps(engine), paused: () => isPaused(engine.store) });
@@ -2096,7 +2099,7 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   // D183: a page start whose add to the live run gave no answer (or met a busy run lock) tries the join again when due
   // (not while the update hold or the kill switch is on). Never awaited: an add can take minutes on a loaded machine.
   for (const t of joinRetriesDue(engine.actions)) t.catch(() => undefined);
-  await startSignalActions(engine, listSavedWorkspaces(engine.store));
+  await startSignalActions(engine, saved);
 }
 
 /** The loomwright part's one due work. */

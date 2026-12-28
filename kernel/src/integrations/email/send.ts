@@ -33,6 +33,7 @@ import { emptyConsolePart } from "../../console/types.js";
 import type { DueWorkContext } from "../../loop/types.js";
 import { NO_REF, appendEvent } from "../../loop/internal.js";
 import { enqueueEvent } from "../../loop/queue.js";
+import { sinceWrite } from "../../store/since-write.js";
 import type { Store } from "../../store/store.js";
 import type { McpHttpOptions } from "../mcp/client.js";
 import { mcpRow } from "../mcp/rows.js";
@@ -144,7 +145,7 @@ const CARDS = `SELECT id, action, requesting_agent, status, decision, decided_by
   WHERE requesting_session IS NULL AND json_valid(payload_json) AND json_extract(payload_json, '$.source') = '${EMAIL_SEND_CARD_SOURCE}'`;
 
 /** The email cards that still need something: pending, or decided and not settled. Oldest first. */
-function openCards(store: Store): CardRow[] {
+function openCards(store: Store): readonly CardRow[] {
   return store
     .prepare<[string], CardRow>(`${CARDS} AND (status = 'pending' OR NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = ? AND json_extract(e.payload_json, '$.approval_id') = a.id)) ORDER BY id`)
     .all(EMAIL_SEND_SETTLED);
@@ -259,7 +260,7 @@ export class EmailSender {
   pass(store: Store, now: () => Date): void {
     const connection = mcpRow(store, "gmail");
     const mailbox = connection === undefined || connection.status === "disconnected" ? undefined : connection.account_address?.toLowerCase();
-    for (const row of openCards(store)) {
+    for (const row of sinceWrite(store, "email-open-cards", () => openCards(store))) {
       if (this.#running.has(row.id)) continue;
       const card = cardOf(row);
       if (row.status === "pending") {

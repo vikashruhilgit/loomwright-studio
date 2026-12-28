@@ -13,6 +13,7 @@
 import { basename, dirname, join } from "node:path";
 import { DISK_CLEAN_CARD_SOURCE, requestApproval } from "../../approvals/store.js";
 import { NO_REF, appendEvent } from "../../loop/internal.js";
+import { sinceWrite } from "../../store/since-write.js";
 import type { Store } from "../../store/store.js";
 import type { ExecFn } from "../sample.js";
 import { cacheAction, cacheDefs, cacheFolder, downloadsAction, guardTrashTarget, trashName } from "./caches.js";
@@ -156,6 +157,13 @@ function eventFor(store: Store, kind: string, approvalId: number): { at: string;
   return row === undefined ? undefined : { at: row.at, payload: JSON.parse(row.payload_json) as Record<string, unknown> };
 }
 
+/** The decided clean cards not yet settled, oldest first: usually none, so a caller asks before it looks for the tools. */
+export function dueCards(store: Store): readonly CardRow[] {
+  return sinceWrite(store, "disk-clean-due", () =>
+    store.prepare<[string], CardRow>(`${cardSql} AND status != 'pending' ORDER BY id`).all(DISK_CLEAN_CARD_SOURCE).filter((card) => eventFor(store, DISK_CLEAN_SETTLED, card.id) === undefined),
+  );
+}
+
 export type CleanRequestAnswer = { readonly ok: true; readonly approval_id: number; readonly deduped: boolean } | { readonly ok: false; readonly error: "not_offered" | "refused"; readonly message: string };
 
 /** The owner's ask: one card per action; an open card for the same action is answered, not doubled. */
@@ -208,9 +216,8 @@ export class DiskCleaner {
 
   async settle(store: Store, ctx: CleanContext): Promise<{ approval_id: number; action_id: string; outcome: CleanOutcome | "started" }[]> {
     const out: { approval_id: number; action_id: string; outcome: CleanOutcome | "started" }[] = [];
-    const decided = store.prepare<[string], CardRow>(`${cardSql} AND status != 'pending' ORDER BY id`).all(DISK_CLEAN_CARD_SOURCE);
-    for (const card of decided) {
-      if (this.#running.has(card.id) || eventFor(store, DISK_CLEAN_SETTLED, card.id) !== undefined) continue;
+    for (const card of dueCards(store)) {
+      if (this.#running.has(card.id)) continue;
       const payload = JSON.parse(card.payload_json) as { action_id?: unknown; removes?: unknown };
       const actionId = typeof payload.action_id === "string" ? payload.action_id : "";
       const settle = (outcome: CleanOutcome, text: string): void => {

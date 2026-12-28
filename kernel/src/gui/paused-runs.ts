@@ -105,6 +105,7 @@ import { beginCheckoutWork, checkoutWorkBlockIn, endDiscard } from "../automate/
 import { closeRunForLoomwright } from "../loomwright/run-close.js";
 import type { LoomwrightRetire } from "../loomwright/run-close.js";
 import type { GuiPart } from "./types.js";
+import { sinceWrite } from "../store/since-write.js";
 
 /** The newest kernel run events read per agent when looking for a checkout's attribution. */
 const SOURCE_SCAN_LIMIT = 500;
@@ -216,7 +217,8 @@ export interface UnclosedRunView {
 /** The runs retired in `checkout` that Loomwright has not closed (`UnclosedRunView`), listed under `agent`. Reads only. */
 export function unclosedRetiredRuns(store: Store, agent: string, checkout: string): UnclosedRunView[] {
   const latest = latestRetiredRecords(store, checkout);
-  if (latest.size === 0) return [];
+  // Loomwright closed them all: no run file need be read.
+  if (![...latest.values()].some((r) => r.loomwright?.close !== undefined && r.loomwright.close.outcome !== "done")) return [];
   const raw = readRunState(checkout);
   if (!raw.ok) return [];
   const out: UnclosedRunView[] = [];
@@ -233,7 +235,12 @@ export function unclosedRetiredRuns(store: Store, agent: string, checkout: strin
 type Source = Omit<ResumeRunPayload, "kind" | "run_id">;
 
 /** The newest `automate_run` event's attribution for `agent` in `checkout` (realpath-free `resolve` compare), with its queue id, or `undefined`. */
-function sourceOf(store: Store, agent: string, checkout: string): { source: Source; id: number } | undefined {
+function sourceOf(store: Store, agent: string, checkout: string): { readonly source: Readonly<Source>; readonly id: number } | undefined {
+  // Every queued message there ever was is searched, and the app asks every few seconds for each project's crew.
+  return sinceWrite(store, `run-source:${agent}\0${checkout}`, () => readSourceOf(store, agent, checkout));
+}
+
+function readSourceOf(store: Store, agent: string, checkout: string): { source: Source; id: number } | undefined {
   const rows = store
     .prepare<[string, number], { id: number; payload_json: string }>(
       `SELECT id, payload_json FROM event_queue

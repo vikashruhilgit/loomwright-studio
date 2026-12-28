@@ -47,7 +47,7 @@
 // since each wake is a fresh session; the answer tool refuses an answer that does not acknowledge them.
 
 import { isRunLoginFailure } from "../sessions/run-login.js";
-import { releaseDeferredNotices } from "../approvals/store.js";
+import { anyDeferredNotice, releaseDeferredNotices } from "../approvals/store.js";
 import { join, resolve } from "node:path";
 import type { DueWorkFn } from "../features/contribution.js";
 import { WRIGHT_ID, readAgentSettings } from "../agents/settings.js";
@@ -80,6 +80,7 @@ import {
   questionSettings,
   readGateCatalog,
   runContextOf,
+  type RunContext,
 } from "./question-routing.js";
 import type { CatalogRead, ManagerResult, QuestionSettings } from "./question-routing.js";
 import { endReason, resumeComing } from "../loomwright/coordinator-wake.js";
@@ -107,6 +108,7 @@ import { OWNER_RULING, asksOwnerRuling } from "../loomwright/owner-ruling.js";
 import { FIX_SELECTED_LABEL, isFixSelected } from "../loomwright/answer-picks.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
+import { sinceWrite } from "../store/since-write.js";
 
 export { MANAGER_RUN_REF, staleManagerRunWake } from "./stale-run-wake.js";
 
@@ -484,6 +486,24 @@ function isQueued(store: Store, sourceRef: string): boolean {
   return store.prepare<[string], number>("SELECT 1 FROM event_queue WHERE source_ref = ?").pluck().get(sourceRef) !== undefined;
 }
 
+/** The run of session `id`, while its stop stands: `undefined` once the database says nothing here is the Manager's to answer. */
+function standingStopOf(store: Store, p: Project, id: number): RunContext | undefined {
+  const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(id);
+  if (status === undefined || !(CONTINUABLE_STATUSES as readonly string[]).includes(status)) return undefined;
+  // D93: the owner stopped it for the Loomwright update hold, which resumes its run when it lifts: nothing stalled.
+  if (status === "stopped" && endReason(store, id) === HOLD_STOP_REASON) return undefined;
+  // D102: it could not sign in with the run login (`cli-login`): the kernel's run-login card asks the owner to sign in
+  // again and retries the run on their yes. Nothing here is the Manager's (live: 652 was woken for 651 and did nothing).
+  if (isRunLoginFailure(store, id)) return undefined;
+  const ctx = runContextOf(store, id);
+  if ("error" in ctx || ctx.workspaceId !== p.workspaceId) return undefined;
+  const held = store.prepare<[number], number>("SELECT COUNT(*) FROM approvals WHERE requesting_session = ? AND status = 'pending'").pluck().get(id) as number;
+  if (held > 0 || laterRunSessionOf(store, id, ctx.launch) !== undefined || continuationQueued(store, id)) return undefined;
+  // D78: the run moved on without the owner (its resume or a coordinator wake is queued): nothing stopped.
+  if (stopMovedOn(store, id) !== undefined) return undefined;
+  return ctx;
+}
+
 /** Any crew member's run sessions in this project's checkout (a playbook's runs too, not only the Manager's page runs) that ended a turn with no held call while their run is open; matched to the project by `runContextOf`, as cards are. */
 function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, blocks: ReadonlyMap<string, Block>): number {
   const recent = store
@@ -499,23 +519,13 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
   let active: { readonly id: string | undefined } | undefined;
   let n = 0;
   for (const id of ids) {
-    const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(id);
-    if (status === undefined || !(CONTINUABLE_STATUSES as readonly string[]).includes(status)) continue;
-    const endedAt = store.prepare<[number], string | null>("SELECT ended_at FROM sessions WHERE id = ?").pluck().get(id) ?? "";
+    const endedAt = sinceWrite(store, `stop-ended:${id}`, () => store.prepare<[number], string | null>("SELECT ended_at FROM sessions WHERE id = ?").pluck().get(id) ?? "");
     // Its wake is already queued and nothing blocks it now, so a pass could only queue the same one again (`enqueueEvent`
     // keeps one per `source_ref`): said first, since the rest reads every run file in the project, on every tick.
     if (blockNow === undefined && isQueued(store, stopRef(id, blocks, endedAt))) continue;
-    // D93: the owner stopped it for the Loomwright update hold, which resumes its run when it lifts: nothing stalled.
-    if (status === "stopped" && endReason(store, id) === HOLD_STOP_REASON) continue;
-    // D102: it could not sign in with the run login (`cli-login`): the kernel's run-login card asks the owner to sign in
-    // again and retries the run on their yes. Nothing here is the Manager's (live: 652 was woken for 651 and did nothing).
-    if (isRunLoginFailure(store, id)) continue;
-    const ctx = runContextOf(store, id);
-    if ("error" in ctx || ctx.workspaceId !== p.workspaceId) continue;
-    const held = store.prepare<[number], number>("SELECT COUNT(*) FROM approvals WHERE requesting_session = ? AND status = 'pending'").pluck().get(id) as number;
-    if (held > 0 || laterRunSessionOf(store, id, ctx.launch) !== undefined || continuationQueued(store, id)) continue;
-    // D78: the run moved on without the owner (its resume or a coordinator wake is queued): nothing stopped.
-    if (stopMovedOn(store, id) !== undefined) continue;
+    // Read from the database alone, so asked again only once a row is written.
+    const ctx = sinceWrite(store, `stop-stands:${p.workspaceId}:${id}`, () => standingStopOf(store, p, id));
+    if (ctx === undefined) continue;
     // Its own run is done, so it did not stop short of it: one file, before every run file in the project is read.
     if (typeof ctx.launch.run.run_id === "string" && isRunFileDone(p.path, ctx.launch.run.run_id)) continue;
     const runId = (active ??= { id: activeRunId(store, p.path) }).id;
@@ -610,13 +620,13 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
   const auto = p.settings.auto_mode;
   // D100: every open linked run's notified question is read (a block is recorded even while the owner allows nothing),
   // and one asked before the settings is offered only once a block recorded against it clears (`offerOf`).
-  const rows = store
+  const rows: readonly (NotifiedLaneQuestion & { readonly at: string })[] = sinceWrite(store, `lane-questions:${p.path}`, () => store
     .prepare<[string, string], NotifiedLaneQuestion & { readonly at: string }>(
       `SELECT e.id, e.at, r.id AS lane_run, r.parent_run_id, r.coordinator_session, r.checkout, e.payload_json FROM events e
          JOIN lane_runs r ON r.id = json_extract(e.payload_json, '$.lane_run')
         WHERE e.kind = ? AND r.checkout = ? AND r.settled_at IS NULL AND json_valid(e.payload_json) ORDER BY e.id`,
     )
-    .all(LANE_QUESTION_NOTIFIED_EVENT, resolvedPath(p.path));
+    .all(LANE_QUESTION_NOTIFIED_EVENT, resolvedPath(p.path)));
   let n = 0;
   for (const row of rows) {
     const e = JSON.parse(row.payload_json) as { lane?: unknown; tool_use_id?: unknown; header?: unknown; question?: unknown; options?: unknown; multiSelect?: unknown; parts?: unknown; [INTRODUCED_FIELD]?: unknown };
@@ -827,7 +837,7 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
 export function wakeManagersOnRunEvents(store: Store, now: Date, catalog: CatalogRead = readGateCatalog()): number {
   let n = 0;
   // D100: every question's latest recorded block, read once per sweep.
-  const blocks = latestBlocks(store);
+  const blocks: ReadonlyMap<string, Block> = sinceWrite(store, "question-blocks", () => latestBlocks(store));
   for (const p of projects(store)) {
     const missing = managerGrantMissing(store, p.manager);
     if (missing.length > 0) {
@@ -871,14 +881,15 @@ export const wakeManagersDueWork: DueWorkFn = (ctx) => {
   try {
     // D140: a question card held for the Manager in auto mode notifies the owner once its deferral ran out, if it is
     // still pending; on every pass whatever the settings, so turning auto mode off never leaves one unannounced.
-    releaseDeferredNotices(ctx.store, ctx.now());
+    if (sinceWrite(ctx.store, "deferred-notices", () => anyDeferredNotice(ctx.store))) releaseDeferredNotices(ctx.store, ctx.now());
   } catch {
     // Tried again on a later pass.
   }
   try {
     // D96: the owner's escalation cards, on every pass whatever the settings: a decided one acts once, one whose
     // question moved on is withdrawn. A card outlives the settings that let the Manager escalate it.
-    settleEscalationCards(ctx.store, ctx.now());
+    // What it does rests on the database alone, so a pass that wrote nothing is not repeated until a row is written.
+    sinceWrite(ctx.store, "escalation-cards", () => settleEscalationCards(ctx.store, ctx.now()));
   } catch {
     // Tried again on a later pass.
   }
