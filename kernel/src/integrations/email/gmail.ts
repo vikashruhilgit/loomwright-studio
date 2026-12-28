@@ -135,9 +135,15 @@ export class EmailServiceError extends Error {
   }
 }
 
+/** What a search found. */
+export interface EmailSearch {
+  readonly conversations: readonly EmailConversation[];
+  readonly more: boolean;
+}
+
 /** A mail service, in the kernel's words. Every call throws only `EmailServiceError`. */
 export interface EmailService {
-  search(query: string, limit: number): Promise<{ readonly conversations: readonly EmailConversation[]; readonly more: boolean }>;
+  search(query: string, limit: number): Promise<EmailSearch>;
   readConversation(threadId: string): Promise<EmailConversation>;
   readMessage(messageId: string): Promise<EmailMessage>;
   createDraft(fields: EmailDraftFields, replyTo: string | undefined): Promise<SavedDraft>;

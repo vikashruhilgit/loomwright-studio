@@ -19,6 +19,12 @@ export const CONNECTOR_KINDS = Object.freeze(["github", "jira", "clickup", "slac
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
 
 /**
+ * What an agent may do in each mailbox (D226): its address in lower case, and the email actions ticked there. The form a
+ * grant takes once a later Gmail is ticked; a plain list is the first Gmail's only, never a later one's.
+ */
+export type MailboxGrants = Readonly<Record<string, readonly string[]>>;
+
+/**
  * Every `connectors.status`, closed in code: `connected` (verified),
  * `rejected` (the last token offered was refused), `disconnected` (the owner
  * removed it), `expiring` (verified, and its token expires soon),

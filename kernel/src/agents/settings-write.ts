@@ -14,7 +14,7 @@ import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import type { AgentAuditKind } from "./charter-files.js";
 import { listAgents } from "./registry.js";
-import { WRIGHT_ID, agentSettingsPath, mergeConnectorsGrant, parseConnectorsGrant } from "./settings.js";
+import { WRIGHT_ID, agentSettingsPath, dropMailboxGrant, mergeConnectorsGrant, parseConnectorsGrant } from "./settings.js";
 import type { ConnectorsGrantChange } from "./settings.js";
 
 type Body = Record<string, unknown>;
@@ -107,8 +107,16 @@ export interface ClearedGrants {
   readonly not_cleared: readonly string[];
 }
 
+/** Which Gmail a Disconnect is for, when there may be others (`dropMailboxGrant`). */
+export interface ClearedMailbox {
+  readonly isFirst: boolean;
+  /** The addresses of the other connected Gmail accounts, the first one's among them as `first`. */
+  readonly others: readonly string[];
+  readonly first?: string;
+}
+
 /** One agent's clear: `none` when its file is absent or holds no grant of `kind`. */
-function clearOne(req: Pick<ContributedRouteRequest, "store" | "now">, id: string, kind: ConnectorKind): "cleared" | "none" | "failed" {
+function clearOne(req: Pick<ContributedRouteRequest, "store" | "now">, id: string, kind: ConnectorKind, mailbox?: ClearedMailbox): "cleared" | "none" | "failed" {
   const file = agentSettingsPath(req.store.dataDir, id);
   try {
     if (statSync(file).size > MAX_SETTINGS_BYTES) return "failed";
@@ -121,7 +129,8 @@ function clearOne(req: Pick<ContributedRouteRequest, "store" | "now">, id: strin
     if (!read.ok) return "failed";
     if (!read.grant.connectors.includes(kind)) return "none";
     const change: ConnectorsGrantChange = kind === "github" ? { kind, level: null } : { kind, tools: null };
-    const left = mergeConnectorsGrant(old, change);
+    const left = mailbox === undefined ? mergeConnectorsGrant(old, change) : dropMailboxGrant(old, mailbox.isFirst, mailbox.others, mailbox.first);
+    if (left === old) return "none";
     const next: Body = { ...(json as Body) };
     if (left === null) delete next.connectors;
     else next.connectors = left;
@@ -135,12 +144,13 @@ function clearOne(req: Pick<ContributedRouteRequest, "store" | "now">, id: strin
  * D205: remove `kind`'s grant from Wright and every crew member (off and archived ones too), so connecting that service
  * again starts with nobody ticked. Other kinds' grants stay. One `agent_settings_set` event per changed agent. A file
  * that can't be read or changed is left as it is and named in `not_cleared`, never rewritten. Never throws for a file.
+ * With `mailbox` (D226), only that Gmail's ticks go.
  */
-export function clearConnectorGrants(req: Pick<ContributedRouteRequest, "store" | "now">, kind: ConnectorKind): ClearedGrants {
+export function clearConnectorGrants(req: Pick<ContributedRouteRequest, "store" | "now">, kind: ConnectorKind, mailbox?: ClearedMailbox): ClearedGrants {
   const cleared: string[] = [];
   const notCleared: string[] = [];
   for (const id of [WRIGHT_ID, ...listAgents(req.store, { archived: "include" }).map((row) => row.id)]) {
-    const outcome = clearOne(req, id, kind);
+    const outcome = clearOne(req, id, kind, mailbox);
     if (outcome === "cleared") cleared.push(id);
     else if (outcome === "failed") notCleared.push(id);
   }

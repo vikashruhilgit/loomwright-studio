@@ -432,7 +432,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       asked_again: "you said it wasn't sent, so Studio asked you again",
       refused: "Gmail did not send the email",
       denied: "you said no; nothing was sent",
-      withdrawn: "the mailbox was disconnected; nothing was sent",
+      withdrawn: fields(p).unclear !== true ? "the mailbox was disconnected; nothing was sent" : "the card didn't say which connected Gmail it was for; nothing was sent",
       replaced: "a newer card took its place; nothing was sent",
       owner_says_sent: "you said the email was sent",
     };
