@@ -133,7 +133,6 @@ say(leader.status === "present" && leaderBasename(leader.command) === "bwrap", "
 await killGroupUntilGone(box.pid);
 say((await marks(3222)) === 0, "a stop ends everything in the box");
 
-other.kill();
 open(`kill -9 ${other.pid}`, home);
 for (const d of made) rmSync(d, { recursive: true, force: true });
 open("rm -rf ~/.claude/boxed/box-*", home);
