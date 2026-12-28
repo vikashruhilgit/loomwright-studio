@@ -7,7 +7,7 @@ Part of [the architecture](../ARCHITECTURE.md). One file installs Studio on a Wi
 - **One file for Intel and ARM.** It takes the part for the PC's chip.
 - **For this Windows user only,** in `%LOCALAPPDATA%\Programs\loomwright-studio-app`. It asks for no administrator.
 - **One double-click.** It shows the standard installer window and opens Studio. It makes a shortcut on the desktop and one in the Start menu.
-- **[Studio's Linux](studios-linux.md) comes with it,** as `resources\studio-linux.tar.gz`. The installer doesn't put it into WSL: Studio's first start does.
+- **[Studio's Linux](studios-linux.md) comes with it,** as `resources\studio-linux.tar.gz`. The installer doesn't put it into WSL. That is the first start's part, which is a change of its own; without it the app opens but no kernel starts.
 
 **Windows will warn**, because the file isn't signed. It says "Windows protected your PC". "More info" and then "Run anyway" goes on. Where Smart App Control is on, Windows can refuse the file with no way around it.
 
