@@ -362,6 +362,21 @@ function cachedRunFile(cache: Map<string, CacheEntry>, dir: string, name: string
   return read;
 }
 
+/**
+ * Whether run `runId`'s own file in `checkout` reads `done`: one file, never the whole folder. `false` when it is not
+ * done, not there or not readable, so a caller goes on to the full read (`readRunState`).
+ */
+export function isRunFileDone(checkout: string, runId: string): boolean {
+  if (!isRunId(runId)) return false;
+  const dir = join(checkout, ".supervisor", "automate");
+  try {
+    const read = cachedRunFile(folderCache(dir), dir, `${runId}.md`);
+    return typeof read === "object" && read.status === "done";
+  } catch {
+    return false;
+  }
+}
+
 /** One run-folder file read as `readRunState` always has: the title first, then the name, the size and the text. */
 function readRunFileAt(path: string, name: string, size: bigint): CachedRead {
   if (!head(path, RUN_FILE_TITLE.length + 1).startsWith(RUN_FILE_TITLE)) return "skip";
