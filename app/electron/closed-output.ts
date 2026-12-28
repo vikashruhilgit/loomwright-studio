@@ -1,4 +1,4 @@
-// Studio goes on when nobody can read its output any more. `main.ts` imports this file before anything else that logs.
+// Studio goes on when nobody can read its output any more. `main.ts` imports this file first, before anything that logs. It reads no start option.
 //
 // Started from a terminal or by another program, Studio writes its few lines there. Once that is gone every line fails, and
 // Electron would show a box about each one and stop until it is answered. Such a line is dropped. Any other error still shows.
