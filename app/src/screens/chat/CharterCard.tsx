@@ -28,6 +28,7 @@
 // Every kernel string is untrusted: `printable`, as a React text child only.
 import { useEffect, useRef, useState } from "react";
 import type { Approval, ApprovalsResponse, ConnectorsResponse, McpCapability, McpConnection, McpConnectionKind, OwnerGrant, RoutePath, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
+import { cardTitle } from "../../components/EventCard/CardHeader";
 import { Button } from "../../components/Button/Button";
 import { useResource } from "../../store/react";
 import { CharterDisplay } from "../approvals/CharterDisplay";
@@ -299,7 +300,7 @@ function OlderVersion({ approval, version, next, nextDisplay }: { readonly appro
   return (
     <details className="chat-charter-old" data-testid="charter-old" data-approval={approval.id} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="chat-charter-old-line">
-        {printable(memberOf(approval))} · v{version} · {REPLACED_BY} v{next} · {printable(changed)}
+        {cardTitle(approval.id, printable(memberOf(approval)))} · v{version} · {REPLACED_BY} v{next} · {printable(changed)}
       </summary>
       {open ? (
         parts === undefined ? (
@@ -358,12 +359,12 @@ export function CharterCard({ api, approval, agent, items, threads }: CharterCar
       {older.map((a, i) => (
         <OlderVersion key={a.id} approval={a} version={i + 1} next={i + 2} nextDisplay={(older[i + 1] ?? approval).display ?? ""} />
       ))}
-      <section className="chat-card chat-charter" aria-label={`Drafted crew member, approval ${approval.id}`} data-approval={approval.id}>
+      <section className="chat-card chat-charter" aria-label={cardTitle(approval.id, "Drafted crew member")} data-approval={approval.id}>
         <div className="chat-card-head">
-          <span className="chat-card-title">Waiting on you · {update ? "crew member update" : "new crew member"}</span>
+          <span className="chat-card-title">{cardTitle(approval.id, update ? "crew member update" : "new crew member")}</span>
           <span className="chat-card-meta">
-            {printable(member)}
-            {older.length === 0 ? null : ` · v${version}`} · approval {approval.id} · proposed by Wright
+            Waiting on you · {printable(member)}
+            {older.length === 0 ? null : ` · v${version}`} · proposed by Wright
           </span>
         </div>
         {versionsFailed ? (

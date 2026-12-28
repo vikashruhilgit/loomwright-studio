@@ -312,7 +312,7 @@ describe("the cards", () => {
       messages: [message({ id: 9, agent: "mason", text: "Reviewing PR #12" })],
     });
     const mason = card("Mason");
-    expect(within(mason).getByTestId("team-card-task").textContent).toBe("Waiting on you · Comment on PR #12");
+    expect(within(mason).getByTestId("team-card-task").textContent).toBe("Waiting on you · Card 4 · Comment on PR #12");
     expect(mason.querySelector(".card-task-line .status-dot")?.getAttribute("data-state")).toBe("waiting");
     // A decided approval is not waiting.
     expect(within(card("Pim")).getByTestId("team-card-task").textContent).toBe("idle");
@@ -324,7 +324,7 @@ describe("the cards", () => {
       messages: [message({ id: 1, agent: "wright", text: "Planning the week", session_id: 7 }), message({ id: 2, agent: "mason", text: "done", status: "replied" })],
       sessions: [session({ id: 7, agent: "wright", status: "running" })],
     });
-    expect(within(card("Pim")).getByTestId("team-card-task").textContent).toBe("Waiting on you · gh_issue_comment");
+    expect(within(card("Pim")).getByTestId("team-card-task").textContent).toBe("Waiting on you · Card 6 · gh_issue_comment");
     const wright = card("Wright");
     expect(within(wright).getByTestId("team-card-task").textContent).toBe("Planning the week");
     expect(wright.querySelector(".card-task-line .status-dot")?.getAttribute("data-state")).toBe("working");
@@ -377,7 +377,7 @@ describe("the cards", () => {
   it("a refused GET /messages still shows a pending approval as waiting; every other card is unavailable, never idle", async () => {
     await startTeam({ approvals: [approval({ id: 4, requesting_agent: "mason", display: "Comment on PR #12" })] }, { messages: () => refused(500, { error: "internal", message: "messages down" }) });
     await waitFor(() => expect(within(card("Wright")).getByTestId("team-card-task").textContent).toBe("status unavailable"));
-    expect(within(card("Mason")).getByTestId("team-card-task").textContent).toBe("Waiting on you · Comment on PR #12");
+    expect(within(card("Mason")).getByTestId("team-card-task").textContent).toBe("Waiting on you · Card 4 · Comment on PR #12");
     expect(within(card("Pim")).getByTestId("team-card-task").textContent).toBe("status unavailable");
     expect(screen.getByTestId("team-tasks-error").textContent).toBe("Couldn't read what the agents are doing. Something failed inside the kernel.");
   });
@@ -396,7 +396,7 @@ describe("the cards", () => {
     const pending = [approval({ id: 1, requesting_agent: "mason", display: "Push" })];
     const running = [message({ id: 2, agent: "mason", text: "Working", session_id: 7 })];
     const live = [session({ id: 7, agent: "mason", status: "running" })];
-    expect(taskLineFor("mason", pending, undefined, undefined)).toEqual({ state: "waiting", text: "Waiting on you · Push" });
+    expect(taskLineFor("mason", pending, undefined, undefined)).toEqual({ state: "waiting", text: "Waiting on you · Card 1 · Push" });
     expect(taskLineFor("mason", undefined, running, live)).toEqual({ state: "unknown", text: "status unavailable" });
     expect(taskLineFor("mason", [], undefined, live, "checking status…")).toEqual({ state: "unknown", text: "checking status…" });
     expect(taskLineFor("mason", [], running, undefined)).toEqual({ state: "unknown", text: "status unavailable" });
@@ -459,7 +459,7 @@ describe("the cards", () => {
       { sessions: () => refused(500, { error: "internal", message: "sessions down" }) },
     );
     await waitFor(() => expect(within(card("Wright")).getByTestId("team-card-task").textContent).toBe("status unavailable"));
-    expect(within(card("Mason")).getByTestId("team-card-task").textContent).toBe("Waiting on you · Comment on PR #12");
+    expect(within(card("Mason")).getByTestId("team-card-task").textContent).toBe("Waiting on you · Card 4 · Comment on PR #12");
     for (const name of ["Wright", "Pim"]) {
       const task = within(card(name)).getByTestId("team-card-task");
       expect(task.textContent).toBe("status unavailable");

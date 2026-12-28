@@ -192,7 +192,7 @@ export function chatFixture(scenario: ChatScenario = "populated"): ChatFixture {
       { type: "message", ...row(32, "wright", "Set up a reviewer for this.", { status: "parked", detail: "admission_refused: cap; retry at 2026-10-22T09:00:00.000Z" }) },
       // A kernel approval decision, queued to Wright with `source` approval:<id> (kernel/src/approvals/store.ts).
       { type: "message", ...row(38, "wright", "approved approval 6: github_comment.", { source: "approval:6", reply_text: "Posted the review on vikashruhilgit/loomwright#398." }) },
-      { type: "event", id: 104, at: AT(40), kind: "approval_requested", summary: "Approval 9 requested (kernel_agent_create) <b>not bold</b>", ref: { approval_id: 9 } },
+      { type: "event", id: 104, at: AT(40), kind: "approval_requested", summary: "Card 9 requested (kernel_agent_create) <b>not bold</b>", ref: { approval_id: 9 } },
     );
     pending.push(
       approvalOf(7, "github_comment", "Comment on vikashruhilgit/loomwright#401: 0 blocking, 3 nits", { playbook: { id: 3, slug: "pr-review", version: 2 } }),

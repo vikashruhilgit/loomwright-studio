@@ -73,6 +73,7 @@ import type { CommandRegistry } from "../../commands/registry";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
+import { cardName, cardTitle } from "../../components/EventCard/CardHeader";
 import { FailureLine } from "../../components/Failure/Failure";
 import type { FailureReport } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
@@ -233,7 +234,7 @@ function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): st
 /** The list row's title: an email card's subject is the owner's to see here, never in the card's `action`. */
 function rowTitle(a: Approval): string {
   const email = emailApprovalOf(a);
-  return email === undefined ? (accessRequestOf(a)?.title ?? printable(a.action)) : emailRowTitle(email);
+  return cardTitle(a.id, email === undefined ? (accessRequestOf(a)?.title ?? printable(a.action)) : emailRowTitle(email));
 }
 
 /** The mailbox an email goes from, in the list row (D226). */
@@ -1121,7 +1122,7 @@ function ApprovalDetail({
           <span data-testid="approval-source">{approvalSourceText(a)}</span>
           <span aria-hidden="true">·</span>
           <span>
-            #{a.id} · requested <time dateTime={a.requested_at}>{clock(a.requested_at)}</time>
+            {cardName(a.id)} · requested <time dateTime={a.requested_at}>{clock(a.requested_at)}</time>
           </span>
         </div>
         {cwd === undefined || email !== undefined ? null : (

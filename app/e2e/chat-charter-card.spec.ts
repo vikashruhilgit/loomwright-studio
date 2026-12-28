@@ -175,7 +175,7 @@ async function scriptPicker(chosen: string): Promise<void> {
 test("AC1 + AC2 + AC3: compact first; Show full details shows every character in its blocks; Copy all text puts the exact display on the clipboard", async () => {
   expect(V1.length).toBeGreaterThan(4000);
   const { page } = await launch();
-  const card = page.getByRole("region", { name: "Drafted crew member, approval 9" });
+  const card = page.getByRole("region", { name: "Card 9 · Drafted crew member" });
   await expect(card).toBeVisible();
   await expect(card.getByTestId("charter-never")).toHaveText("Push to a git remote");
   await expect(card.getByTestId("charter-limits")).toHaveText("200,000 tokens a day · 1 session at once · no delegation depth limit");
@@ -199,7 +199,7 @@ test("AC1 + AC2 + AC3: compact first; Show full details shows every character in
 
 test("AC4: Ask or change posts a Reply continuing the drafting message; a v2 collapses the withdrawn v1 to Replaced by v2 with what changed", async () => {
   const first = await launch();
-  const card = first.page.getByRole("region", { name: "Drafted crew member, approval 9" });
+  const card = first.page.getByRole("region", { name: "Card 9 · Drafted crew member" });
   await expect(card.getByTestId("charter-ask-where")).toContainText("“Mason's charter”");
   await card.getByRole("textbox", { name: "Ask or change" }).fill("add comment replies");
   await card.getByRole("textbox", { name: "Ask or change" }).press("Enter");
@@ -211,13 +211,13 @@ test("AC4: Ask or change posts a Reply continuing the drafting message; a v2 col
 
   const second = await launch({ replaced: true });
   const old = second.page.getByTestId("charter-old");
-  await expect(old.locator("summary")).toHaveText("mason · v1 · Replaced by v2 · adds Triage PR comments; workspace set");
-  await expect(second.page.getByRole("region", { name: "Drafted crew member, approval 9" }).locator(".chat-card-meta")).toContainText("mason · v2 · approval 9");
+  await expect(old.locator("summary")).toHaveText("Card 8 · mason · v1 · Replaced by v2 · adds Triage PR comments; workspace set");
+  await expect(second.page.getByRole("region", { name: "Card 9 · Drafted crew member" }).locator(".chat-card-meta")).toContainText("mason · v2 · proposed by Wright");
 });
 
 test("AC5 + AC10 + AC13: the workspace question posts a chosen folder, refuses a protected one in the kernel's words, and posts a clone request", async () => {
   const { page, s } = await launch();
-  const card = page.getByRole("region", { name: "Drafted crew member, approval 9" });
+  const card = page.getByRole("region", { name: "Card 9 · Drafted crew member" });
   await card.getByRole("button", { name: "Choose workspace" }).click();
   const question = card.getByTestId("charter-workspace-question");
   await expect(question.getByRole("heading")).toHaveText("Where's your copy of acme/widgets?");
@@ -242,7 +242,7 @@ test("AC5 + AC10 + AC13: the workspace question posts a chosen folder, refuses a
 
 test("AC14: after Ask or change the card offers Go to the reply, which scrolls the Reply row into view; Wright answered · View once it is replied", async () => {
   const { page, s } = await launch({ replies: true });
-  const card = page.getByRole("region", { name: "Drafted crew member, approval 9" });
+  const card = page.getByRole("region", { name: "Card 9 · Drafted crew member" });
   await card.getByRole("textbox", { name: "Ask or change" }).fill("add comment replies");
   await card.getByRole("textbox", { name: "Ask or change" }).press("Enter");
   await expect.poll(() => s.asks).toEqual([{ text: "From the card's Ask or change (approval 9): add comment replies", agent: "wright", continues: 4 }]);

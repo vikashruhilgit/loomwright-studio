@@ -203,6 +203,8 @@ describe("a waiting lane nobody acts on gets a wake or a card within one period"
     expect(cards).toHaveLength(1);
     expect(cards[0]?.payload).toMatchObject({ source: "lane-watchdog", lane_run: run.id, lane: "L11", state: "held_for_load", no_wake: "automate_mode_manual" });
     expect(store.prepare("SELECT title FROM notifications").pluck().all()).toEqual(["Lane L11 is stuck: held_for_load for 20 min"]);
+    const held = store.prepare("SELECT id FROM approvals ORDER BY id DESC LIMIT 1").pluck().get() as number;
+    expect(store.prepare("SELECT body FROM notifications").pluck().get()).toContain(`Approve card ${held} in Approvals to wake it`);
     // A pending card is in front of the owner: nothing more.
     expect(watchLanes(store, run, doc(lanes), deps(at(90)))).toEqual([]);
     watchLanes(store, run, doc([["L11", "running"]]), deps(at(91)));
