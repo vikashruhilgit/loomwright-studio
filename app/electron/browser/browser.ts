@@ -261,13 +261,22 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       if (worker) refused("background-worker");
       answer({ cancel: worker });
     });
-    ses.webRequest.onCompleted((details) => void page?.asked.delete(details.id));
-    ses.webRequest.onErrorOccurred((details) => {
-      page?.asked.delete(details.id);
-      // A move that was given up. The page that made it stays, and pays for what came in.
-      if (page?.move === undefined || page.move.id !== details.id) return;
+    // A move that led nowhere. The page that made it stays, and pays for what came in: counted apart until now, the two
+    // together can be over the limit with nothing more to come.
+    const moveLedNowhere = (id: number): void => {
+      if (page?.move === undefined || page.move.id !== id) return;
       page.bytes += page.move.bytes;
       page.move = undefined;
+      if (!opening && page.bytes > limits.pageBytes) end("too-big");
+    };
+    ses.webRequest.onCompleted((details) => {
+      page?.asked.delete(details.id);
+      // "No content": to Chromium that request went well, yet the page never changes.
+      if (details.statusCode === 204 || details.statusCode === 205) moveLedNowhere(details.id);
+    });
+    ses.webRequest.onErrorOccurred((details) => {
+      page?.asked.delete(details.id);
+      moveLedNowhere(details.id);
     });
     ses.webRequest.onHeadersReceived((details, answer) => {
       if (page?.move?.id === details.id && (details.statusCode < 300 || details.statusCode > 399)) page.move.answered = true;

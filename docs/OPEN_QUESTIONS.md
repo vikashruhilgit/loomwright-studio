@@ -601,6 +601,9 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
   - Not known: whether the script had run and only its answer was lost, or Studio ended the page before its time. The second would be a fault in Studio's browser.
   - Tried: 814 rounds of the same moment on a Mac, some slowed down, all answered. Not tried on Linux.
   - Next time the test fails at once and gives Studio's reason. Any reason but `too-big` points to the second. `too-big` fits both, so it doesn't settle this alone.
+- [x] **The same test failing once in another way (CI, 2026-12-28): a race in the test.** While a move waits for its site's answer, the page can load nothing. On a slow machine all three of the test's loads fell into that wait, so the page stayed under its limit. It was reproduced by making the answer slow; the test now waits for each load.
+  - The look turned up a real gap, now closed. When a move led nowhere, what came in after it was counted apart from the page, or together with it but not held against the limit until something more came. A page could stay open at up to twice its limit.
+  - Still so: until a move ends, what comes in counts as the move's alone, so for that moment a page and its move can each hold up to the limit.
 
 ### D244: the installed app refuses start options (NEEDS VERIFICATION on the owner's Mac)
 

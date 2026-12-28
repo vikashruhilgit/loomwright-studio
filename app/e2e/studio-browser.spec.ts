@@ -520,7 +520,7 @@ test("counts all of a page's data, also what comes before the move is reported, 
     res.writeHead(200, { "Content-Type": "text/html" }).write("x".repeat(1_500_000));
     setTimeout(() => res.end("x".repeat(1_500_000)), 900);
   };
-  PAGES["site.test/none"] = (_req, res) => void res.writeHead(204).end();
+  PAGES["site.test/none"] = (_req, res) => void setTimeout(() => res.writeHead(204).end(), 500);
   const limits = { pageBytes: 2_000_000, settleMs: 300 };
   await start({ limits });
   for (const path of ["halves", "big", "to-big"]) {
@@ -538,10 +538,23 @@ test("counts all of a page's data, also what comes before the move is reported, 
   for (const address of ["http://site.test/most", "http://other.test/most", "http://site.test/most"]) expect(await call("open", address)).toMatchObject({ ok: true });
   await inPage("setTimeout(() => { location = 'http://other.test/most' }, 0); 1");
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "moved", address: "http://other.test/most" });
-  // Moves that lead nowhere don't start the count again.
-  const wander = "(async () => { for (let i = 0; i < 3; i += 1) { location = 'http://site.test/none'; await new Promise((r) => setTimeout(r, 200)); await fetch('/most').then((r) => r.text()).catch(() => 0); } })()";
-  await inPage(`void ${wander}; 1`);
-  await expect.poll(async () => (await events()).at(-1), { timeout: 15_000 }).toMatchObject({ kind: "ended", reason: "too-big" });
+  // Moves that lead nowhere don't start the count again: it takes all three parts to pass the limit. While a move waits for
+  // its answer the page can load nothing, so each part is asked for until it comes, however slow the machine is.
+  PAGES["site.test/part"] = send(700_000);
+  await call("open", "http://site.test/");
+  const part = "(async () => { while ((await fetch('/part').then((r) => r.text()).catch(() => '')) === '') await new Promise((r) => setTimeout(r, 20)); return 1; })()";
+  for (const turn of [1, 2, 3]) {
+    const before = requests.filter((r) => r === "site.test/none").length;
+    await inPage("setTimeout(() => { location = '/none' }, 0); 1");
+    await expect.poll(() => requests.filter((r) => r === "site.test/none").length).toBe(before + 1);
+    await inPage(turn < 3 ? part : `void ${part}; 1`);
+  }
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "too-big" });
+  // What came during a move that is given up counts at once, not only when the page loads something more.
+  PAGES["site.test/begun"] = (_req, res) => void res.writeHead(200).write("x");
+  await call("open", "http://site.test/most");
+  await inPage(`void (async () => { location = '/begun'; await new Promise((r) => setTimeout(r, 100)); await ${part}; await ${part}; stop(); })(); 1`);
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "too-big" });
   // A move that is given up doesn't leave the page unable to load anything.
   PAGES["site.test/never"] = () => undefined;
   await call("open", "http://site.test/");
