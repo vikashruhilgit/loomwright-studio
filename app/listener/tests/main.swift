@@ -114,7 +114,7 @@ do {  // Whether everything in a stretch was heard: it began at 0, and the quest
   test("a quiet room was heard", { let w = watch(5.3); return w.due(at: 5.3) && w.answer() == .watched(1, ok: true) }() && Said.watched(1, ok: true).line == #"{"n":1,"ok":true,"t":"watched"}"#)
   test("there is no answer before the sound from then is here", !watch(5.1).due(at: 5.1) && !watch(5).due(at: 5.3))
   test("a fifth of a second that is missing is a no", { let w = watch(5.5); return !w.due(at: 5.7) && w.due(at: 6.1) && w.answer() == .watched(1, ok: false) }())
-  test("a word nobody was told is a no", { let w = watch(5.3); w.unsure(); return w.due(at: 5) && w.answer() == .watched(1, ok: false) }())
+  test("a word nobody was told is a no", { let w = watch(5.3); w.unsure(.word); return w.due(at: 5) && w.answer() == .watched(1, ok: false) }())
   test("a stretch it never began is a no, and one question has one answer", { let w = watch(5.3); w.ask(2, at: 5); return w.due(at: 5) && w.answer() == .watched(2, ok: false) && w.answer() == nil }())
 }
 do {  // All sound is measured while Studio waits for a "no", without the reader or the classifier.
@@ -126,7 +126,7 @@ do {  // All sound is measured while Studio waits for a "no", without the reader
     return x.map { $0 + 0.0002 }
   }
   func sounded(_ then: (inout Hearing) -> Void) -> Bool {
-    var h = Hearing(); h.hear(quiet); h.hear(buzz(0.6, 0)); h.hear(quiet); h.watch(); then(&h); h.hear(quiet); return h.somethingSounded
+    var h = Hearing(); h.hear(quiet); h.hear(buzz(0.6, 0)); h.passedOn(["phrase"], turn: false); h.hear(quiet); h.watch(); then(&h); h.hear(quiet); return h.somethingSounded
   }
   func over(_ a: [Float], _ b: [Float], at: Int) -> [Float] { var x = a + [Float](repeating: 0, count: max(0, at + b.count - a.count)); for k in b.indices { x[at + k] += b[k] }; return x }
   let levels: [Float] = [1, 0.3, 0.1, 0.05], echoes: [Float] = [-60, -30, -15, -6, 0]
@@ -137,7 +137,32 @@ do {  // All sound is measured while Studio waits for a "no", without the reader
   // As loud as it was played it counts, and the card stays: that is the safe side.
   let taken = echoes.filter { e in e < 0 && sounded { $0.hear(tone(e), ringing: true) } }
   test("quiet and the tone itself are nothing", !sounded { _ in } && taken.isEmpty, "\(taken)")
-  test("nor are clicks", !sounded { h in for _ in 0..<8 { h.hear([Float](repeating: 0.1, count: 640) + [Float](repeating: 0.0002, count: 1600)) } })
+  let click = [Float](repeating: 0.1, count: 640) + [Float](repeating: 0.0002, count: 1600)
+  test("nor are two clicks", !sounded { $0.hear(click + click) })
+  // As echo removal can leave a word: no piece of it is as long as one. Many clicks close together are the same to it.
+  test("a word in pieces is noticed", levels.allSatisfy { l in sounded { $0.hear((click + click + click).map { $0 * l }) } })
+  // A word that begins as the reader is asked to settle the phrase can be lost to it, and Studio begins to wait only after it.
+  func still(_ seconds: Double) -> [Float] { [Float](repeating: 0.0002, count: Int(seconds * 16000)) }
+  /// `over`: the phrase was passed on as a turn before `then`, or else as live words only.
+  func before(over: Bool = false, _ then: (inout Hearing) -> Void) -> Bool {
+    var h = Hearing(); h.hear(quiet); h.hear(said + still(0.2)); h.passedOn(["phrase"], turn: false)
+    if over { h.hear(still(0.52)); h.passedOn(["phrase"], turn: true); h.newTurn() }
+    then(&h); h.watch(); h.hear(quiet + quiet); return h.somethingSounded
+  }
+  let rest = still(0.72), said = Array(buzz(0.2, 0).prefix(3200) + buzz(0.2, 0).prefix(3200) + buzz(0.2, 0).prefix(3200))
+  let all = { (what: (Float) -> Bool) in levels.allSatisfy(what) }
+  test("a word between the phrase and the wait is noticed", all { l in before { $0.hear(rest + word.map { $0 * l } + rest) } })
+  test("also with a click after it, or before", before { $0.hear(rest + word + rest + click) } && before { $0.hear(still(0.45) + click + still(0.35) + word + still(0.44)) })
+  test("also in pieces", before { $0.hear(rest + click + click + click + rest) })
+  test("also when the phrase's turn ended as it began", before { h in h.hear(rest + word.prefix(1280)); h.passedOn(["phrase"], turn: true); h.newTurn(); h.hear(Array(word.dropFirst(1280))) })
+  test("also when that turn went on for it, and its words lack it", before { h in h.hear(rest + word + rest); h.passedOn(["phrase"], turn: true); h.newTurn() })
+  test("also when it was over long before the wait", all { l in before(over: true) { $0.hear(word.map { $0 * l } + still(1.5)) } } && before(over: true) { h in h.hear(word + rest); h.newTurn(); h.hear(rest) })
+  test("also behind another sound", before { $0.hear(still(0.2) + word.prefix(1600) + still(0.45) + word + rest) } && before { $0.hear(still(0.1) + buzz(0.2, 0).prefix(3200) + buzz(0.2, 0).prefix(3200) + still(0.2) + word + quiet) })
+  test("the phrase itself is not such a word, nor with a pause in it", !before { $0.hear(rest) } && !before(over: true) { $0.hear(quiet) } && !before { h in h.hear(still(0.3) + said + still(0.2)); h.passedOn(["phrase", "more"], turn: false); h.hear(rest) })
+  test("nor when its last word is written only once it is over", !before { h in h.hear(still(0.1) + said + rest); h.passedOn(["phrase", "more"], turn: true); h.newTurn(); h.hear(quiet) })
+  test("nor a click after it", !before { $0.hear(quiet + click + quiet) } && !before(over: true) { $0.hear(click + quiet) })
+  test("nor is what was said before the phrase", !before { h in h.hear(rest + word.prefix(1280)); h.passedOn(["phrase"], turn: true); h.newTurn(); h.hear(Array(word.dropFirst(1280)) + rest); h.newTurn(); h.hear(still(1.2) + said); h.passedOn(["phrase"], turn: false); h.hear(rest) })
+  test("a wait has its own number, so the last one's sound isn't its", { var h = Hearing(); h.hear(quiet); h.watch(1); h.hear(word + rest); let first = h.somethingSounded && h.wait == 1; h.newTurn(); h.hear(rest + said); h.passedOn(["phrase"], turn: false); h.hear(rest); h.watch(2); return first && !h.somethingSounded && h.wait == 2 }())
 }
 do {  // The tone: it is played though somebody speaks, and isn't taken for the voice.
   let got = OSAllocatedUnfairLock(initialState: [Voiced]()), m = Mouth { v in got.withLock { $0.append(v) } }

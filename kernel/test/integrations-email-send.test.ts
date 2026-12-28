@@ -295,7 +295,7 @@ describe("asking to send", () => {
     const card = await asked();
     const phone = approvalCard(env.store, card.id);
     if (phone === undefined) throw new Error("no card");
-    expect(phone).toMatchObject({ kind: "email_send", shape: "text", body: ["To: ana@example.test", "Cc: cy@example.test", "Bcc: bo@example.test", "Subject: SUBJ-1"] });
+    expect(phone).toMatchObject({ kind: "email_send", shape: "text", body: ["From: owner@example.test", "To: ana@example.test", "Cc: cy@example.test", "Bcc: bo@example.test", "Subject: SUBJ-1"] });
     const shown = renderMessage(phone, "card", "main", {} as never, "n");
     expect(shown.message.buttons).toEqual([]);
     expect(shown.message.text).toContain("SUBJ-1");
