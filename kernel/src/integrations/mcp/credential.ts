@@ -20,23 +20,29 @@
 // so a sign-in that ends, or was never finished, does not lose them (Google
 // shows a secret once). Same value form, same rules.
 //
+// A service's second account and later ones (D226) have items of their own: the
+// same names with the connection's slot after the kind. The first keeps the
+// names above.
+//
 // Nothing here logs, and no error carries a value: a failure is a fixed
 // sentence.
 //
 // The `studio` CLI loads it, so it imports only the Keychain module's types
 // and the kinds: never the Agent SDK, the session manager or `kernel.ts`.
 import type { KeychainReader } from "../../auth/keychain.js";
-import type { McpKind } from "./rows.js";
+import { mcpAccount } from "./rows.js";
+import type { McpTarget } from "./rows.js";
 import { words } from "../../host/words.js";
 
-/** The Keychain item's service for `kind`: `loomwright-studio-mcp-<kind>`. */
-export function mcpKeychainService(kind: McpKind): string {
-  return `loomwright-studio-mcp-${kind}`;
+/** The Keychain item's service for `target`: `loomwright-studio-mcp-<kind>`, and `-<slot>` for a later account. */
+export function mcpKeychainService(target: McpTarget): string {
+  const { kind, slot } = mcpAccount(target);
+  return `loomwright-studio-mcp-${kind}${slot === "" ? "" : `-${slot}`}`;
 }
 
-/** The Keychain item's service for the owner's own client of `kind`: `loomwright-studio-mcp-<kind>-client`. */
-export function mcpClientKeychainService(kind: McpKind): string {
-  return `${mcpKeychainService(kind)}-client`;
+/** The Keychain item's service for the owner's own client of `target`: the sign-in's name and `-client`. */
+export function mcpClientKeychainService(target: McpTarget): string {
+  return `${mcpKeychainService(target)}-client`;
 }
 
 /** The Keychain item's account label: a fixed constant, never a login or the OS user name. */
@@ -162,12 +168,12 @@ export function decodeCredential(value: string): McpCredential | undefined {
 }
 
 /**
- * The stored credential of `kind`, or `undefined` when there is no item or it
+ * The stored credential of `target`, or `undefined` when there is no item or it
  * is not a credential. A Keychain failure other than "not found" throws
  * `KeychainError` (built from the service and exit status only).
  */
-export function readMcpCredential(reader: KeychainReader, kind: McpKind): McpCredential | undefined {
-  const value = reader.read(mcpKeychainService(kind));
+export function readMcpCredential(reader: KeychainReader, target: McpTarget): McpCredential | undefined {
+  const value = reader.read(mcpKeychainService(target));
   return value === undefined ? undefined : decodeCredential(value);
 }
 
@@ -176,9 +182,9 @@ export function encodeOwnerClient(client: McpOwnerClient): string {
   return encode({ c: client.client_id, s: client.client_secret, ...(client.account_address === undefined ? {} : { f: client.account_address }) });
 }
 
-/** The owner's stored client of `kind`, or `undefined` when there is none. A Keychain failure other than "not found" throws. */
-export function readOwnerClient(reader: KeychainReader, kind: McpKind): McpOwnerClient | undefined {
-  const value = reader.read(mcpClientKeychainService(kind));
+/** The owner's stored client of `target`, or `undefined` when there is none. A Keychain failure other than "not found" throws. */
+export function readOwnerClient(reader: KeychainReader, target: McpTarget): McpOwnerClient | undefined {
+  const value = reader.read(mcpClientKeychainService(target));
   const o = value === undefined ? undefined : decode(value);
   const id = optionalString(o?.["c"]);
   const secret = optionalString(o?.["s"]);
