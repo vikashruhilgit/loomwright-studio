@@ -76,7 +76,18 @@ async function press(button, picture, close = false) {
       [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
       [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder s, int n);
       [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, StringBuilder s, int n);
-      [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+      [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
+      [StructLayout(LayoutKind.Sequential)] struct Dot { public int X, Y; }
+      [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Rect r);
+      [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Dot p);
+      [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint how);
+      // Whether another window covers the middle or a corner of this one.
+      public static bool Covered(IntPtr w) {
+        Rect r; GetWindowRect(w, out r);
+        foreach (var x in new[] { r.L + 30, (r.L + r.R) / 2, r.R - 30 }) foreach (var y in new[] { r.T + 30, (r.T + r.B) / 2, r.B - 30 })
+          if (GetAncestor(WindowFromPoint(new Dot { X = x, Y = y }), 2) != w) return true;
+        return false;
+      }
       [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
       public static string Text(IntPtr w) { var s = new StringBuilder(4000); GetWindowTextW(w, s, 4000); return s.ToString(); }
       public static string Kind(IntPtr w) { var s = new StringBuilder(300); GetClassNameW(w, s, 300); return s.ToString(); }
@@ -102,7 +113,8 @@ async function press(button, picture, close = false) {
         $p = New-Object Drawing.Bitmap $s.Width, $s.Height
         [Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size)
         $p.Save('${file}')
-        if ([Win]::GetForegroundWindow() -ne $w) { Write-Output "behind other windows: $seen"; exit 1 }
+        # The standard boxes are not Studio's, and Windows keeps what a script starts in the background.
+        if ('${button}' -ne 'OK' -and [Win]::Covered($w)) { Write-Output "behind another window: $seen"; exit 1 }
         $null = [Win]::PostMessageW(${close ? "$w, 0x10" : "$b, 0xF5"}, [IntPtr]::Zero, [IntPtr]::Zero)
         # Gone before the next one is looked for: two boxes can have a button of the same name.
         while (([Win]::Boxes() -contains $w) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
@@ -120,7 +132,7 @@ async function press(button, picture, close = false) {
       const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { env, stdio: ["ignore", "pipe", "inherit"] });
       let said = "";
       child.stdout.setEncoding("utf8").on("data", (part) => (said += part));
-      child.once("close", (status) => (status === 0 ? done(said.trim()) : fail(new Error(`no window in front has the button "${button}"; ${said}`))));
+      child.once("close", (status) => (status === 0 ? done(said.trim()) : fail(new Error(`no window that can be seen has the button "${button}"; ${said}`))));
     }),
   );
   console.log(text.split(/\r?\n/).map((l) => `  | ${l}`).join("\n"));
