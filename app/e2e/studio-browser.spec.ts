@@ -82,7 +82,7 @@ async function start(setup: Partial<BrowserTestSetup> = {}): Promise<ElectronApp
   return app;
 }
 
-type Method = "open" | "read" | "scroll" | "follow" | "hide" | "stop" | "clearProfile" | "state";
+type Method = "open" | "read" | "scroll" | "follow" | "search" | "hide" | "stop" | "clearProfile" | "state";
 type Answer<M extends Method> = Awaited<ReturnType<StudioBrowser[M]>>;
 const call = <M extends Method>(method: M, ...args: string[]): Promise<Answer<M>> =>
   (app as ElectronApplication).evaluate((_electron, [handle, name, rest]) => ((globalThis as unknown as Record<string, Record<string, (...a: string[]) => unknown>>)[handle]?.[name]?.(...rest) ?? null) as never, [BROWSER_TEST_HANDLE, method, args] as const);
@@ -541,7 +541,7 @@ test("counts all of a page's data, also what comes before the move is reported, 
   // Moves that lead nowhere don't start the count again: it takes all three parts to pass the limit. While a move waits for
   // its answer the page can load nothing, so each part is asked for until it comes, however slow the machine is.
   PAGES["site.test/part"] = send(700_000);
-  await call("open", "http://site.test/");
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
   const part = "(async () => { while ((await fetch('/part').then((r) => r.text()).catch(() => '')) === '') await new Promise((r) => setTimeout(r, 20)); return 1; })()";
   for (const turn of [1, 2, 3]) {
     const before = requests.filter((r) => r === "site.test/none").length;
@@ -561,6 +561,50 @@ test("counts all of a page's data, also what comes before the move is reported, 
   await inPage("location = 'http://site.test/never'; setTimeout(() => stop(), 500); 1");
   await expect.poll(() => requests.includes("site.test/never")).toBe(true);
   await expect.poll(() => inPage("fetch('/').then((r) => r.status, () => 0)")).toBe(200);
+});
+
+test("a page that is left while it still loads doesn't fail the one after it, and a page that does fail still counts", async () => {
+  /** A page that never comes to its end, with or without its length told: Chromium reports the two differently when cut. */
+  const unending = (headers: Record<string, string>, script = "") => (_req: IncomingMessage, res: ServerResponse) =>
+    void res.writeHead(200, { "Content-Type": "text/html", ...headers }).write(`<title>x</title>${script}${"x".repeat(50_000)}`);
+  const leave = "<script>setTimeout(() => { location = 'http://site.test/late' }, 100)</script>";
+  const told = { "Content-Length": "4000000" };
+  PAGES["site.test/"] = html("small");
+  PAGES["site.test/late"] = (req, res) => void setTimeout(() => html("late")(req, res), 300);
+  PAGES["site.test/file"] = (_req, res) => void setTimeout(() => res.writeHead(200, { "Content-Type": "application/zip" }).end("zip"), 300);
+  PAGES["site.test/dead"] = (_req, res) => void setTimeout(() => res.destroy(), 300);
+  PAGES["other.test/told"] = unending(told);
+  PAGES["other.test/untold"] = unending({});
+  PAGES["other.test/told-leaves"] = unending(told, leave);
+  PAGES["other.test/untold-leaves"] = unending({}, leave);
+  PAGES["site.test/breaks"] = (_req, res) => void (unending(told)(_req, res), setTimeout(() => res.destroy(), 300));
+  await start({ limits: { settleMs: 5_000 } });
+  const last = async (): Promise<BrowserEvent | undefined> => (await events()).at(-1);
+  /** Leaves the browser on a page that is still loading. */
+  const goTo = async (path: string): Promise<void> => {
+    expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+    await inPage(`setTimeout(() => { location = 'http://other.test/${path}' }, 0); 1`);
+    await expect.poll(last).toMatchObject({ kind: "moved", address: `http://other.test/${path}` });
+  };
+  for (const path of ["told", "untold"]) {
+    await goTo(path);
+    expect(await call("open", "http://site.test/late"), path).toMatchObject({ ok: true, value: { address: "http://site.test/late" } });
+    await goTo(`${path}-leaves`);
+    await expect.poll(last, path).toMatchObject({ kind: "moved", address: "http://site.test/late" });
+    // The next page's own fate is still told, for what it is.
+    await goTo(path);
+    expect(await call("open", "http://site.test/file"), path).toMatchObject({ ok: false, reason: "download" });
+    await goTo(path);
+    expect(await call("open", "http://site.test/dead"), path).toMatchObject({ ok: false, reason: "could-not-load" });
+    expect(await call("state")).toMatchObject({ open: false });
+  }
+  // The page's own move to a site that doesn't answer, and a page that breaks off halfway by itself.
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await inPage("setTimeout(() => { location = '/dead' }, 0); 1");
+  await expect.poll(last).toMatchObject({ kind: "ended", reason: "could-not-load" });
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await inPage("setTimeout(() => { location = '/breaks' }, 0); 1");
+  await expect.poll(last).toMatchObject({ kind: "ended", reason: "could-not-load" });
 });
 
 test("a page still sending when the next one opens adds nothing to it, and is not taken for it", async () => {
@@ -632,4 +676,72 @@ test("keeps what sites store in its own profile, apart from Studio's, writes no 
   PAGES["site.test/"] = html("now without a cookie");
   await call("open", "http://site.test/");
   expect(await inPage("[document.cookie, localStorage.kept ?? null]")).toEqual(["", null]);
+});
+
+test("uses a site's own search box by its address: nothing typed, no page code run, and only a form that asks for a page", async () => {
+  const caught = "<script>addEventListener('submit', () => { document.title = 'code ran'; }); addEventListener('input', () => { document.title = 'typed'; });</script>";
+  const boxes: Record<string, string> = {
+    good: `<form action="/found?old=1"><input type="hidden" name="lang" value="en"><input type="checkbox" name="off" value="1"><input name="q"><button name="b" value="1">Go</button></form>${caught}`,
+    marked: `<form role="search" action="/found"><input name="odd" aria-label="Search"></form>`,
+    post: `<form method="post" action="/found"><input type="search" name="q"></form>`,
+    login: `<form action="/found"><input name="q"><input type="password" name="p"></form>`,
+    elsewhere: `<form action="http://other.test/found"><input type="search" name="q"></form>`,
+    plain: `<form action="/found"><input name="email"></form>`,
+    script: `<input type="search" name="q">`,
+    hidden: `<form action="/found"><input type="search" name="q" style="display:none"></form>`,
+  };
+  let asked: string[] = [];
+  for (const [name, body] of Object.entries(boxes)) PAGES[`site.test/box-${name}`] = html(body);
+  PAGES["site.test/found"] = (req, res) => {
+    asked.push(`${req.method ?? ""} ${req.url ?? ""}`);
+    html("results")(req, res);
+  };
+  await start();
+  await call("open", "http://site.test/box-good");
+  expect(await call("search", 'ice & "snow"')).toMatchObject({ ok: true, value: { status: 200 } });
+  expect(asked).toEqual(["GET /found?lang=en&q=ice+%26+%22snow%22"]);
+  expect((await events()).filter((e) => e.kind === "opened").at(-1)?.address).toBe("http://site.test/found");
+  await call("open", "http://site.test/box-marked");
+  expect(await call("search", "x")).toMatchObject({ ok: true });
+  asked = [];
+  for (const name of ["post", "login", "elsewhere", "plain", "script", "hidden"]) {
+    await call("open", `http://site.test/box-${name}`);
+    expect(await call("search", "x"), name).toMatchObject({ ok: false, reason: "no-search-box" });
+  }
+  expect(asked).toEqual([]);
+});
+
+test("does what the kernel asks while a browser task is on, and ends at once when it is over", async () => {
+  PAGES["site.test/slow"] = () => undefined;
+  let on = true;
+  const todo: object[] = [{ do: "open", address: "http://site.test/" }, { do: "read" }, { do: "open", address: "http://forbidden.test/" }, { do: "open", address: "http://site.test/slow" }];
+  const answers: { ok: boolean; reason?: string; value?: { text?: string } }[] = [];
+  PAGES["site.test/"] = html(`<p>${MARKER}</p>`);
+  let id = 0;
+  let waiting = false;
+  kernel = await startFixtureKernel({
+    browserTask: () => on,
+    routes: {
+      "GET /browser/asks": async () => {
+        const next = waiting ? undefined : todo.shift();
+        if (next === undefined) await new Promise((done) => setTimeout(done, 50));
+        else waiting = true;
+        return { status: 200, body: { on, ...(next === undefined ? {} : { ask: { id: (id += 1), action: next } }) } };
+      },
+      "POST /browser/asks/:id": ({ body }) => {
+        answers.push((body as { result: (typeof answers)[number] }).result);
+        waiting = false;
+        return { status: 200, body: { ok: true } };
+      },
+    },
+  });
+  await start();
+  await expect.poll(() => requests.includes("site.test/slow")).toBe(true);
+  expect(answers.map((a) => a.reason ?? a.ok)).toEqual([true, true, "site-not-allowed"]);
+  expect(answers[1]?.value?.text).toContain(MARKER);
+  on = false;
+  const from = Date.now();
+  await expect.poll(async () => (await call("state")).open).toBe(false);
+  expect(Date.now() - from).toBeLessThan(2_000);
+  expect(output).not.toContain(MARKER);
 });

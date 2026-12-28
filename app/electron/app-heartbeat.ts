@@ -19,6 +19,8 @@ export interface AppHeartbeatDeps {
   readonly pid: number;
   /** Reasons only: never a token or a body. */
   readonly log: (line: string) => void;
+  /** The kernel says a browser task is on (D230): `browser/kernel-link.ts` goes and asks it what to do. */
+  readonly browserAsked?: () => void;
 }
 
 export interface AppHeartbeat {
@@ -41,6 +43,7 @@ export function startAppHeartbeat(deps: AppHeartbeatDeps): AppHeartbeat {
     let line: string | undefined;
     try {
       const result = await kernel.request({ method: "POST", path: APP_HEARTBEAT_PATH, body });
+      if (result.ok && (result.body as { readonly browser?: unknown } | null)?.browser === true) deps.browserAsked?.();
       if (!result.ok) line = `heartbeat failed: ${failure(result)}`;
     } catch (err) {
       line = `heartbeat failed (${err instanceof Error ? err.name : "error"})`;

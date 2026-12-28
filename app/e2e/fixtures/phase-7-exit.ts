@@ -155,7 +155,7 @@ export interface Phase7ExitInit {
   readonly settings?: SettingsFixtureOptions;
   /** Default: a token connected (the screen's token detail, the mockup's `integrations-token`). */
   readonly integrations?: IntegrationsFixtureOptions;
-  /** `GET /status` answers 503: the shell's unreachable state over whatever the screen read. */
+  /** `GET /status` gets no answer (its connection breaks off): the shell's unreachable state over whatever the screen read. */
   readonly unreachable?: boolean;
   /**
    * A route of the table answered another way: a never-settling promise for a loading state, a 500 for an error
@@ -210,7 +210,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
 
   const table: Phase7ExitRoutes = {
     // The shell and Chat: one source per shared key (the reasons are in the header).
-    "GET /status": init.unreachable === true ? () => ({ status: 503, body: { error: "unavailable" } }) : b("GET /status"),
+    "GET /status": init.unreachable === true ? () => ({ status: 0, body: null }) : b("GET /status"),
     "GET /agents": b("GET /agents"),
     "GET /approvals": p("GET /approvals"),
     "GET /messages": p("GET /messages"),

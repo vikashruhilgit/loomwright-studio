@@ -112,7 +112,8 @@ import { cutChars, ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
 import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, messageFieldsOf, messageSourceOf, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow, BrainMessageStatus } from "./messages.js";
 import { messagePlaceOf, placeSection } from "./place.js";
-import { SPOKEN_LINES, aroundLines, messageAroundOf, messageSpokenOf, talkPolicy, talkYesOf, yesLines } from "./spoken.js";
+import { voiceApprovalOn } from "../approvals/voice.js";
+import { aroundLines, messageAroundOf, messageSpokenOf, spokenLines, talkPolicy, talkYesOf, yesLines } from "./spoken.js";
 import { readWrightSettings } from "./settings.js";
 import { studioView, wrightSelf } from "./studio-view.js";
 import type { StudioSelf } from "./studio-view.js";
@@ -502,7 +503,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const place = messagePlaceOf(store, row);
     const placeOf = place === null ? {} : { place: placeSection(store, place) };
     const around = spoken ? messageAroundOf(store, row) : undefined;
-    const spokenOf = spoken ? { spoken: [SPOKEN_LINES, ...(around === undefined ? [] : [aroundLines(around)]), ...(yes === undefined ? [] : [yesLines(yes)])].join("\n") } : {};
+    const spokenOf = spoken ? { spoken: [spokenLines(voiceApprovalOn(store.dataDir)), ...(around === undefined ? [] : [aroundLines(around)]), ...(yes === undefined ? [] : [yesLines(yes)])].join("\n") } : {};
     // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
     const managerWake = isManagerWakeRef(event.sourceRef);
     // D222: read now, not when the wake was queued: it may have waited for hours.

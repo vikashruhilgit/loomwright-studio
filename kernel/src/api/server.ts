@@ -58,6 +58,7 @@ import { isAiRoutingWrite } from "../loomwright/ai-routing-write.js";
 import { isLaneLimitWrite } from "../automate/lane-slots.js";
 import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
+import { isVoiceApprovalPath } from "../console/voice-approval.js";
 import { isFenceWrite } from "../fence/setting.js";
 import { isGatewayWrite } from "../gateway/routes.js";
 import type { AwayState } from "../console/away.js";
@@ -965,6 +966,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D235: the fence around the owner's keys is the owner's alone.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the fence is the owner's to turn on or off: a session can't" });
+      return;
+    }
+    if (isVoiceApprovalPath(path) && seenClientOf(req.headers) === "session") {
+      // D243: approving by voice, its switch and what it reads out are the owner's alone.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "approval by voice is the owner's: a session can't use it, turn it on or see it" });
       return;
     }
     if (isLaneLimitWrite(req.method, path) && seenClientOf(req.headers) === "session") {

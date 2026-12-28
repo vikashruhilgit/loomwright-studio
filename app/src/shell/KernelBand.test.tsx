@@ -2,13 +2,14 @@
 // The shared kernel band and the screen contract (`last-known.ts`). The shell shows one red band
 // (`KernelBand`, `role="alert"`) while the store reads `reconnecting` or `unreachable`; it never renders request
 // text (method, path, connection state, reason, port). `useKernelReach` tells a screen when to keep its last data.
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { KernelConnectionState, KernelUnreachableReason, StatusBody, StudioBridge } from "../api/contract";
 import { createCommandRegistry } from "../commands/registry";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import type { FakeBridge } from "../store/fake-bridge";
+import { createFailureLog, installFailureLog } from "../components/Failure/failure-log";
 import { KernelBand } from "./KernelStates";
 import { LAST_KNOWN, useKernelReach, withLastKnown } from "./last-known";
 
@@ -44,10 +45,12 @@ afterEach(() => {
   cleanup();
   window.location.hash = "";
   delete (window as unknown as { api?: StudioBridge }).api;
+  installFailureLog(undefined);
   vi.useRealTimers();
 });
 
 async function renderApp(fake: FakeBridge): Promise<void> {
+  installFailureLog(createFailureLog(fake.bridge));
   render(<App api={fake.bridge} registry={createCommandRegistry()} />);
   await act(async () => undefined);
 }
@@ -74,6 +77,61 @@ function expectNoRequestText(text: string): void {
     expect(text.toLowerCase()).not.toContain(word);
   }
 }
+
+describe("a kernel that answered with an error (D240)", () => {
+  const ERROR: KernelConnectionState = { state: "unreachable", reason: "answered_error", answer: { status: 500, body: { error: "internal", message: "The disk is full" } } };
+  const SAID = "Something failed inside the kernel. This window tries again on its own.";
+
+  function expectSaid(fake: FakeBridge): void {
+    const bands = screen.getAllByTestId("kernel-unreachable-band");
+    expect(bands).toHaveLength(1);
+    const band = bands[0] as HTMLElement;
+    expect(band.textContent).toContain(SAID);
+    expect(band.textContent).not.toContain("Couldn't reach the kernel");
+    fireEvent.click(within(band).getByTestId("failure-info"));
+    const details = within(band).getByTestId("failure-details").textContent;
+    expect(details).toContain("internal (status 500)");
+    expect(details).toContain("GET /status");
+    expect(details).toContain("The disk is full");
+    expect(fake.requestsTo("POST /app/failures").map((r) => r.req.body)).toEqual([expect.objectContaining({ action: "Check the kernel", request: "GET /status", code: "internal", status: 500 })]);
+  }
+
+  it("at the start: the band says so, opens the actual error, and records it once however often it is asked again", async () => {
+    const fake = fakeBridge(ERROR);
+    await renderApp(fake);
+    fake.connectionAnswer = { ...ERROR, answer: { status: 500, body: { error: "internal", message: "The disk is full" } } } as KernelConnectionState;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(fake.connectionCalls.length).toBeGreaterThan(2);
+    expectSaid(fake);
+  });
+
+  it("after the window was live: the same words once the kernel answers so, and the usual ones when it is gone again", async () => {
+    vi.setSystemTime(new Date("2026-10-22T10:30:15Z"));
+    const fake = await reconnecting();
+    expect(screen.getByTestId("kernel-unreachable-band").textContent).toBe(BAND_TEXT);
+    fake.connectionAnswer = ERROR;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expectSaid(fake);
+    fake.connectionAnswer = { state: "unreachable", reason: "daemon_not_running" };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.getByTestId("kernel-unreachable-band").textContent).toBe(BAND_TEXT);
+  });
+
+  it.each([
+    [{ state: "unreachable", reason: "token_rejected", answer: { status: 401, body: { error: "unauthorized" } } }, "The kernel answered, but didn't recognise this window."],
+    [{ state: "unreachable", reason: "answered_error", answer: { status: 200, body: { error: "invalid_response" } } }, "Studio couldn't read the kernel's answer."],
+    [{ state: "unreachable", reason: "answered_error", answer: { status: 404, body: { error: "not_found" } } }, "The kernel answered, but refused this window's question."],
+  ] as const)("other answers have words of their own: %j", async (answer, words) => {
+    await renderApp(fakeBridge(answer));
+    expect(screen.getByTestId("kernel-unreachable-band").textContent).toContain(`${words} This window tries again on its own.`);
+  });
+});
 
 describe("KernelBand", () => {
   it("is a red alert with the fixed copy and the warning glyph, under the default test id", () => {

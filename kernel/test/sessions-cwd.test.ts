@@ -171,6 +171,21 @@ describe("a start records the cwd's realpath in sessions.cwd (AC1, AC5, AC7)", (
   });
 });
 
+describe("a folder the gate can't read (D238)", () => {
+  it("a start and a resume are refused before anything starts, with one session_refused event and no launch", async () => {
+    const s = setup();
+    for (const cwd of ["C:\\code", "/mnt/c/code", "code"]) {
+      const err = await refusal(s.manager.startSession(startParams(cwd)));
+      expect([err.code, err.message]).toEqual(["folder_unreadable", expect.stringContaining(`The session's folder, ${cwd}, can't be used`)]);
+    }
+    expect(s.store.prepare("SELECT count(*) FROM sessions").pluck().get()).toBe(0);
+    const id = interruptedRow(s.store, null);
+    expect((await refusal(s.manager.resumeSession(id, resumeIn("/mnt/d/code")))).code).toBe("folder_unreadable");
+    expect(s.refusals().map((r) => [r.session_id, (r.payload as { reason: string }).reason])).toEqual([...[null, null, null].map((n) => [n, "folder_unreadable"]), [id, "folder_unreadable"]]);
+    expect(s.calls).toEqual([]);
+  });
+});
+
 describe("a refused start records no session cwd (AC6)", () => {
   it("protected_cwd, invalid_params and an admission refusal insert no row; the only trace is protected_cwd's own session_refused event", async () => {
     const s = setup();

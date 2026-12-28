@@ -21,9 +21,11 @@
 //    and writes, pushes and merges stay behind the approval gate and Loomwright's merge gate.
 //
 // Paths are compared after `realpath` of the nearest existing ancestor (`resolvedPath`), so a symlink inside a root
-// that points outside it is read as where it points. A Glob pattern with a `..` segment is refused unread.
+// that points outside it is read as where it points. A Glob pattern with a `..` segment is refused unread, with `\` or `/`
+// around it. A path written as Windows writes one, or on a Windows drive (`/mnt/c`), is outside every root (D238).
 import { isAbsolute, resolve, sep } from "node:path";
 import { resolvedPath } from "../protected-paths.js";
+import { isOnWindowsDrive, isWindowsPath } from "./windows-names.js";
 
 /** The kernel's GitHub read tools a Manager wake lists (`../integrations/github/tools.ts`), by tool name. */
 export const SCOPED_GITHUB_READ_TOOLS: readonly string[] = Object.freeze([
@@ -66,6 +68,9 @@ function within(path: string, base: string): boolean {
   const root = base.toLowerCase();
   return p === root || p.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
+
+/** A `..` segment of a Glob pattern, between `/` or `\`, or at an edge of a brace alternative. */
+const CLIMBS = /(^|[\\/{},])\.\.($|[\\/{},])/;
 
 /** The literal directory a Glob pattern starts from: its segments up to the first one holding a glob character. */
 function globBase(pattern: string): string {
@@ -120,7 +125,7 @@ export function readScopeVerdict(scope: ReadScope, tool: string, input: unknown,
     named.push(typeof args.path === "string" ? args.path : base);
     if (tool === "Glob") {
       const pattern = typeof args.pattern === "string" ? args.pattern : "";
-      if (pattern.split("/").includes("..")) return { ok: false, detail: "read_scope: a Glob pattern may not hold a .. segment" };
+      if (CLIMBS.test(pattern)) return { ok: false, detail: "read_scope: a Glob pattern may not hold a .. segment" };
       const wider = scope.folderSafeGlob === true ? folderBlindGlob(pattern) : undefined;
       if (wider !== undefined) return { ok: false, detail: `read_scope: Glob lists files, never folders, so this pattern would miss a folder of that name. Use ${JSON.stringify(wider)}` };
       if (isAbsolute(pattern)) named.push(globBase(pattern));
@@ -128,8 +133,10 @@ export function readScopeVerdict(scope: ReadScope, tool: string, input: unknown,
   }
   const roots = rootsOf(scope);
   for (const p of named) {
+    // The CLI trims a path and opens `~` as the home folder after this check, so neither is read here.
+    if (p !== p.trim() || p.startsWith("~")) return { ok: false, detail: `read_scope: write ${JSON.stringify(p)} as a plain path from /, with no ~ and no space at either end` };
     const abs = resolvedPath(isAbsolute(p) ? p : resolve(base, p));
-    if (!roots.some((r) => within(abs, r))) {
+    if (isWindowsPath(p) || isOnWindowsDrive(abs) || !roots.some((r) => within(abs, r))) {
       return { ok: false, detail: `read_scope: ${p} is outside what a Manager reads. Read inside: ${scope.roots.join("; ")}` };
     }
   }

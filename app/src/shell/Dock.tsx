@@ -38,6 +38,7 @@ const HEALTH_STATE: Readonly<Record<KernelWord, string>> = {
   paused: "paused",
   connecting: "idle",
   "kernel unreachable": "failed",
+  "kernel error": "failed",
 };
 
 function tokensToday(status: StatusBody | undefined): number | undefined {
