@@ -271,8 +271,17 @@ describe("the kernel's life", () => {
 describe("the app's way to the keeper", () => {
   const connectionStateOf = async (from: string): Promise<unknown> => {
     const place = windowsKernelPlace(from);
-    return { where: await place.where(), token: await place.token() };
+    const where = await place.where();
+    return { where, token: where.state === "found" ? await place.token(where) : undefined };
   };
+
+  it("keeps each port with its own token when two ask at once", async () => {
+    const answers: (KeeperAnswer | undefined)[] = [{ state: "running", port: 1, token: "a" }, { state: "running", port: 2, token: "b" }, undefined];
+    const place = windowsKernelPlace(dir, async () => answers.shift());
+    const [one, two] = await Promise.all([place.where(), place.where(), place.where()]);
+    if (one.state !== "found" || two.state !== "found") throw new Error("not found");
+    expect([one.port, await place.token(one), two.port, await place.token(two)]).toEqual([1, "a", 2, "b"]);
+  });
 
   it("gives the port and the token, and neither is in the file", async () => {
     let answer: KeeperAnswer = { state: "running", port: 4321, token: "a".repeat(64) };

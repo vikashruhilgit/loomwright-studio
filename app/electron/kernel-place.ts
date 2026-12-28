@@ -47,13 +47,14 @@ const KEYCHAIN_READ_TIMEOUT_MS = 10_000;
 export type NoKernel = Exclude<KernelConnectionState, { readonly state: "connected" }>;
 
 /** The port on 127.0.0.1 a kernel should answer on, or why there is none to ask. `found` is not yet "alive". */
-export type KernelWhere = { readonly state: "found"; readonly port: number } | NoKernel;
+export type FoundKernel = { readonly state: "found"; readonly port: number };
+export type KernelWhere = FoundKernel | NoKernel;
 
 export interface KernelPlace {
   /** Where the kernel is, read fresh on every call. Never carries the token. */
   where(): Promise<KernelWhere>;
-  /** The token: `undefined` when there is none; throws (with no secret in it) when the read fails. Asked only after `where()` found a kernel. */
-  token(): Promise<string | undefined>;
+  /** The token: `undefined` when there is none; throws (with no secret in it) when the read fails. Asked only with the answer in which `where()` found the kernel. */
+  token(found: FoundKernel): Promise<string | undefined>;
 }
 
 /** The data dir: `STUDIO_DATA_DIR` when set and non-empty, else `~/.loomwright-studio` (the kernel's `resolveDataDir`). */
@@ -147,15 +148,17 @@ export function macKernelPlace(deps: MacKernelPlaceDeps): KernelPlace {
 
 /** The kernel in Studio's Linux on a Windows PC, as the keeper whose folder is `keeperDir` tells it. */
 export function windowsKernelPlace(keeperDir: string, ask: (dir: string) => Promise<KeeperAnswer | undefined> = askKeeper): KernelPlace {
-  let token: string | undefined;
+  // By the answer that gave the port: the window, the tray and the heartbeat ask at the same time.
+  const tokens = new WeakMap<FoundKernel, string>();
   return {
     async where() {
       const now = await ask(keeperDir);
-      token = now?.state === "running" ? now.token : undefined;
-      return now?.state === "running" ? { state: "found", port: now.port } : { state: "unreachable", reason: "daemon_not_running" };
+      if (now?.state !== "running") return { state: "unreachable", reason: "daemon_not_running" };
+      const found: FoundKernel = { state: "found", port: now.port };
+      tokens.set(found, now.token);
+      return found;
     },
-    // From the answer that gave the port, so the two always belong together.
-    token: async () => token,
+    token: async (found) => tokens.get(found),
   };
 }
 
