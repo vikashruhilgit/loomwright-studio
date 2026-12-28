@@ -44,6 +44,8 @@ interface Ask {
 }
 
 interface Link {
+  /** The only sites this task may open, sent with every ask. */
+  readonly sites: readonly string[] | null;
   ask: Ask | undefined;
   /** Answers the request that is being held. */
   held: ((body: unknown) => void) | undefined;
@@ -55,8 +57,9 @@ let nextId = 1;
 /** Whether a browser task is on: what the heartbeat tells the app. */
 export const browserIsOn = (store: Store): boolean => links.has(store);
 
-export function openBrowser(store: Store): void {
-  if (!links.has(store)) links.set(store, { ask: undefined, held: undefined });
+/** `sites`: the only ones the browser may open for this task, or null for any public page. */
+export function openBrowser(store: Store, sites: readonly string[] | null): void {
+  if (!links.has(store)) links.set(store, { sites, ask: undefined, held: undefined });
 }
 
 /** The task is over or stopped: the app is told at once, and a waiting ask is answered `stopped`. Safe to call at any time. */
@@ -74,7 +77,7 @@ function handOver(link: Link): void {
   ask.fetched = true;
   clearTimeout(ask.timer);
   ask.timer = setTimeout(() => ask.settle({ answered: false, why: "not-answering" }), ANSWER_MS);
-  held({ on: true, ask: { id: ask.id, action: ask.action } });
+  held({ on: true, ask: { id: ask.id, action: ask.action, sites: link.sites } });
 }
 
 /** Asks the app for one look and waits for it. One at a time. Never throws. */

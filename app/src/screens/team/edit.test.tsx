@@ -12,6 +12,7 @@ import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { MANAGER_NEEDS, MODES_NARROW_TO_WIDE, changesBetween, changesBody, fieldKey, formOf, rebase, startOf, whenText, withFittingEffort } from "./edit";
+import { BROWSER_LIMITS, siteOf } from "./browser";
 import { navigation } from "../../shell/navigation";
 import { EditCrewMember } from "./EditCrewMember";
 import { TeamView } from "./TeamView";
@@ -35,9 +36,10 @@ const VALUES: AgentEditResponse["values"] = {
   tool_policy: { allowedTools: ["Read", "Grep"], allowedBashPrefixes: ["gh pr view"] },
   never: ["git_push", "gh_pr_review"],
   workspaces: ["/code/site"],
+  browser: null,
 };
 const OPENED: AgentEditResponse = { id: "mason", version: "v1", values: VALUES, role: { state: "written", file: "/d/memory/mason/role.md" }, manages: [] };
-const WRIGHT_OPENED: AgentEditResponse = { id: "wright", version: "w1", values: { model: "opus", effort: null, limits: VALUES.limits }, role: null, manages: [] };
+const WRIGHT_OPENED: AgentEditResponse = { id: "wright", version: "w1", values: { model: "opus", effort: null, limits: VALUES.limits, browser: null }, role: null, manages: [] };
 
 const row = (o: Partial<RosterEntry> & Pick<RosterEntry, "id" | "display_name">): RosterEntry => ({
   avatar: { shape: "fish", hue: "crew-teal" },
@@ -374,6 +376,66 @@ describe("the Edit form (D198)", () => {
     await waitFor(() => expect(s.fake.requestsTo("POST /agents/:id/edit")[0]?.req).toMatchObject({ params: { id: "wright" }, body: { version: "w1", changes: { limits: { delegation_depth: 3 } } } }));
   });
 
+  it("turns the browser on with the suggested limits, asks first, and sends the whole of it (D230)", async () => {
+    const s = await openEdit();
+    s.fake.route("POST /agents/:id/edit", (req) =>
+      (req.body as { confirm?: string }).confirm === "c1"
+        ? ok({ id: "mason", fields: ["browser"], changed: true })
+        : refuse({ error: "confirm_required", message: "m", confirm: "c1", gains: [{ field: "browser", text: "Read any public page that allows it" }, { field: "browser", text: "Use up to 25 pages" }] }),
+    );
+    expect((screen.getByRole("radio", { name: "Off" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByTestId("team-browser-limits")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Public pages" }));
+    expect(screen.getByTestId("team-browser-limits").textContent).toContain("Suggested: 150,000, not saved");
+    expect(rows()).toEqual(["BrowserUndoOff → Public pagesGives Mason more", "Model for web pagesUndonot set → Same as Mason", "Pages for one taskUndonot set → 25", "Tokens for one taskUndonot set → 150,000", "Seconds between pagesUndonot set → 5", "Minutes for one taskUndonot set → 30"]);
+    set("Pages", "0");
+    expect(screen.getByTestId("team-browser-problem").textContent).toBe("Each limit needs a whole number above zero.");
+    expect(button("Save…").disabled).toBe(true);
+    set("Pages", "20");
+    fireEvent.click(button("Save…"));
+    expect(within(await screen.findByTestId("team-gains")).getAllByRole("listitem").map((l) => l.textContent)).toHaveLength(2);
+    expect(screen.getByRole("dialog").textContent).toContain("From its next browser task, Mason can do all of this.");
+    fireEvent.click(button("Give and save"));
+    await screen.findByTestId("team-inspector");
+    expect(saves(s)[1]).toEqual({ version: "v1", confirm: "c1", changes: { browser: { access: "public", model: "same", limits: { pages: 20, tokens: 150_000, pause_seconds: 5, minutes: 30 } } } });
+  });
+
+  it("takes sites as the owner types them, and won't save without one", async () => {
+    await openEdit();
+    fireEvent.click(screen.getByRole("radio", { name: "Only these sites" }));
+    expect(screen.getByTestId("team-browser-problem").textContent).toBe("Add at least one site first.");
+    const add = (site: string): void => {
+      set("Add a site", site);
+      fireEvent.keyDown(screen.getByLabelText("Add a site"), { key: "Enter" });
+    };
+    add("not a site");
+    expect(screen.getByText("Type a site such as nodejs.org.")).toBeTruthy();
+    add("https://www.NodeJS.org/en/docs");
+    add("nodejs.org");
+    add("mdn.test");
+    expect(within(screen.getByTestId("team-browser-sites")).getAllByRole("button", { name: /^Remove/ })).toHaveLength(2);
+    expect(rows()[1]).toBe("SitesUndoadded nodejs.org, mdn.test");
+    fireEvent.click(button("Remove nodejs.org"));
+    expect(document.activeElement).toBe(screen.getByLabelText("Add a site"));
+    expect(button("Save…").disabled).toBe(false);
+  });
+
+  it("warns about Haiku, whoever chose it", async () => {
+    await openEdit();
+    fireEvent.click(screen.getByRole("radio", { name: "Public pages" }));
+    expect(screen.queryByTestId("team-browser-haiku")).toBeNull();
+    set("Model", "haiku");
+    expect(screen.getByTestId("team-browser-haiku").textContent).toMatch(/^Mason runs on Haiku/);
+    fireEvent.click(screen.getByRole("radio", { name: "A model I choose" }));
+    // It starts on Sonnet, the safer one.
+    expect((screen.getByTestId("team-browser-own") as HTMLSelectElement).value).toBe("sonnet");
+    expect(screen.queryByTestId("team-browser-haiku")).toBeNull();
+    set("Model for web pages", "haiku");
+    expect(screen.getByTestId("team-browser-haiku").textContent).toMatch(/^Haiku is the easiest to fool/);
+    fireEvent.click(screen.getByRole("radio", { name: "Ask me each time" }));
+    expect(screen.queryByTestId("team-browser-haiku")).toBeNull();
+  });
+
   it("Escape in a picker closes the picker; Escape in the form leaves it, back to the inspector, and forgets the changes", async () => {
     await openEdit();
     set("Name", "Mace");
@@ -386,6 +448,31 @@ describe("the Edit form (D198)", () => {
     fireEvent.click(within(await screen.findByTestId("team-inspector")).getByRole("button", { name: "Edit" }));
     await screen.findByRole("form", { name: "Edit Mason" });
     expect(rows()).toEqual([]);
+  });
+});
+
+describe("the browser's part of the form (D230)", () => {
+  const limits = { pages: 25, tokens: 150_000, pause_seconds: 5, minutes: 30 };
+  const on = formOf("mason", { ...VALUES, browser: { access: "sites", sites: ["a.test"], model: { use: "opus" }, limits } });
+  it("turning it off lists one change, keeps the rest saved, and gives nothing", () => {
+    const off = { ...on, browserAccess: "off" as const, browserPages: "9" };
+    expect(changesBetween(on, off).map((c) => [c.label, c.from, c.to, c.more])).toEqual([["Browser", "Only these sites", "Off", false]]);
+    expect(changesBody(on, off)).toEqual({ browser: { access: "off", sites: ["a.test"], model: { use: "opus" }, limits } });
+  });
+  it("says what gives more: a site added, or public pages; not one taken away, a model or a limit", () => {
+    const more = (patch: Partial<typeof on>) => changesBetween(on, { ...on, ...patch }).map((c) => c.more);
+    expect(more({ browserSites: "a.test\nb.test" })).toEqual([true]);
+    expect(more({ browserAccess: "public" })).toEqual([true]);
+    expect(more({ browserModel: "ask", browserPages: "900" })).toEqual([false, false]);
+    expect(more({ browserSites: "" })).toEqual([false]);
+  });
+  it("reads a site from what is typed", () => {
+    expect(["nodejs.org", " https://WWW.nodejs.org/x?y ", "docs.a.test:8443", "nodejs", "127.0.0.1", "a b.test", "ftp://a.test", ""].map(siteOf)).toEqual(["nodejs.org", "nodejs.org", "docs.a.test", undefined, undefined, undefined, undefined, undefined]);
+  });
+  it("mirrors the kernel's upper limits and names every field it can refuse", () => {
+    const max = /BROWSER_LIMIT_MAX[^{]*\{([^}]*)\}/.exec(kernel("browser/settings.ts"))?.[1] ?? "";
+    expect(Object.fromEntries([...max.matchAll(/(\w+): ([\d_]+)/g)].map((m) => [m[1], Number(m[2]?.replaceAll("_", ""))]))).toEqual(Object.fromEntries(BROWSER_LIMITS.map((l) => [l.wire, l.max])));
+    expect(["browser", "browser.sites.0", "browser.model", "browser.limits", "browser.limits.minutes"].map(fieldKey)).toEqual(["browserAccess", "browserSites", "browserModel", "browserAccess", "browserMinutes"]);
   });
 });
 
@@ -430,6 +517,9 @@ describe("the form's model", () => {
     expect(whenText("Mason", change({ persona: "M" }), 0)).toBe("Used from Mason's next session.");
     expect(whenText("Mason", change({ persona: "M" }), 1)).toBe("Mason's running session keeps what it started with. The next one uses these.");
     expect(whenText("Mason", change({ persona: "M" }), 2)).toBe("Mason's running sessions keep what they started with. The next one uses these.");
+  });
+  it("says the browser's part applies to the next task, also in a session that runs", () => {
+    expect(whenText("Mason", changesBetween(was, { ...was, browserAccess: "public", browserPages: "9" }), 1)).toBe("Used from Mason's next browser task.");
   });
   it("knows the kernel's field names", () => {
     expect(["limits.tokens_per_day", "tool_policy.allowedTools", "tool_policy.never.0", "odd", undefined].map(fieldKey)).toEqual(["tokensPerDay", "allowedTools", "never", undefined, undefined]);

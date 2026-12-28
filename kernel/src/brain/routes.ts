@@ -175,9 +175,11 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
   const sized = referencesHistory(req.store, references);
   if (!sized.ok) return { status: 409, body: { error: "history_too_large", ...sized.tooLarge } };
 
+  // Not typed in Studio's window: kept, since only what the owner types there can change a browser task's model (D230).
+  const via = req.caller === undefined || req.caller.client === "app" ? undefined : req.caller.client;
   const at = req.now();
   const { messageId, queueId } = req.store.transaction(() => {
-    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }), ...(spoken === true ? { spoken } : {}), ...(heard === true ? { heard } : {}), ...(around === undefined ? {} : { around }) };
+    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }), ...(spoken === true ? { spoken } : {}), ...(heard === true ? { heard } : {}), ...(around === undefined ? {} : { around }), ...(via === undefined ? {} : { via }) };
     const queued = enqueueEvent(req.store, { kind: "message", payload }, at);
     const row = ensureBrainMessage(
       req.store,

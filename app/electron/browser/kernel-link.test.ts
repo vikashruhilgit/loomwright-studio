@@ -11,7 +11,7 @@ const gone: ApiResult<unknown> = { ok: false, status: 0, connection: { state: "u
 function setUp(gets: (ApiResult<unknown> | Promise<ApiResult<unknown>>)[], over: Partial<Record<keyof StudioBrowser, unknown>> = {}) {
   const posts: ApiRequest[] = [];
   let asked = 0;
-  const browser = { open: vi.fn(async (address: string) => ({ ok: true, value: { address, title: "", status: 200 } })), stop: vi.fn(), ...over };
+  const browser = { open: vi.fn(async (address: string) => ({ ok: true, value: { address, title: "", status: 200 } })), stop: vi.fn(), onlySites: vi.fn(), ...over };
   const kernel = {
     request: async (req: ApiRequest): Promise<ApiResult<unknown>> => {
       if (req.method === "POST") {
@@ -23,7 +23,7 @@ function setUp(gets: (ApiResult<unknown> | Promise<ApiResult<unknown>>)[], over:
   };
   return { posts, browser, asked: () => asked, link: createBrowserLink({ kernel, browser: browser as unknown as StudioBrowser, retryMs: 1 }) };
 }
-const ask = (id: number, action: object): ApiResult<unknown> => ok({ on: true, ask: { id, action } });
+const ask = (id: number, action: object, sites: object = { sites: null }): ApiResult<unknown> => ok({ on: true, ask: { id, action, ...sites } });
 
 describe("the browser link", () => {
   it("does what is asked, answers it, and ends the browser when the task is over", async () => {
@@ -34,6 +34,15 @@ describe("the browser link", () => {
     await vi.waitFor(() => expect(browser.stop).toHaveBeenCalledTimes(1));
     expect(posts).toEqual([{ method: "POST", path: "/browser/asks/:id", params: { id: "4" }, body: { result: { ok: true, value: { address: "https://a.example/", title: "", status: 200 } } } }]);
     expect(asked()).toBe(3);
+  });
+
+  it("holds the browser to the task's sites before it acts, and to none when the kernel doesn't say", async () => {
+    const seen: unknown[] = [];
+    const open = { do: "open", address: "https://a.example/" };
+    const { link, posts } = setUp([ask(1, open, { sites: ["a.example"] }), ask(2, open), ask(3, open, {})], { onlySites: (sites: unknown) => seen.push(sites), open: async () => (seen.push("open"), { ok: false, reason: "busy" }) });
+    link.wake();
+    await vi.waitFor(() => expect(posts).toHaveLength(3));
+    expect(seen).toEqual([["a.example"], "open", null, "open", [], "open"]);
   });
 
   it("hears a Stop while a page is loading", async () => {
