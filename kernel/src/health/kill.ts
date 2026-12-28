@@ -13,6 +13,7 @@
 // `settleKills` runs each loop tick (the console's health part's due work) and moves each decided card one step on.
 import { HEALTH_KILL_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
+import { sinceWrite } from "../store/since-write.js";
 import type { Store } from "../store/store.js";
 import { attributeProcesses, commandHash } from "./attribute.js";
 import type { PsRow } from "./parse.js";
@@ -168,9 +169,10 @@ export interface SettleDeps extends HealthDeps {
 /** One step for each decided kill card not yet settled. Returns the settlements written (for tests). */
 export async function settleKills(store: Store, ctx: () => HealthContext, deps: SettleDeps): Promise<{ approval_id: number; outcome: KillOutcome }[]> {
   const out: { approval_id: number; outcome: KillOutcome }[] = [];
-  const decided = store.prepare<[string], CardRow>(`${cardSql} AND status != 'pending' ORDER BY id`).all(HEALTH_KILL_CARD_SOURCE);
-  for (const card of decided) {
-    if (eventFor(store, HEALTH_KILL_SETTLED, card.id) !== undefined) continue;
+  const due = sinceWrite(store, "health-kill-due", () =>
+    store.prepare<[string], CardRow>(`${cardSql} AND status != 'pending' ORDER BY id`).all(HEALTH_KILL_CARD_SOURCE).filter((card) => eventFor(store, HEALTH_KILL_SETTLED, card.id) === undefined),
+  );
+  for (const card of due) {
     const payload = JSON.parse(card.payload_json) as unknown;
     const settle = (outcome: KillOutcome, text: string): void => {
       appendEvent(store, HEALTH_KILL_SETTLED, NO_REF, { approval_id: card.id, pid: isKillTarget(payload) ? payload.pid : null, outcome, text }, deps.now().toISOString());

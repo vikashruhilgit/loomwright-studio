@@ -20,7 +20,7 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { HOST_DEPS } from "../health/index.js";
 import type { ExecFn } from "../health/index.js";
 import { scanCaches, scanDownloads } from "../health/disk/caches.js";
-import { DiskCleaner, isCleanRequest, recentCleans, requestClean } from "../health/disk/clean.js";
+import { DiskCleaner, dueCards, isCleanRequest, recentCleans, requestClean } from "../health/disk/clean.js";
 import type { CleanContext } from "../health/disk/clean.js";
 import { scanDocker } from "../health/disk/docker.js";
 import type { DiskFs } from "../health/disk/fs.js";
@@ -160,6 +160,7 @@ export function makeDiskPart(options: DiskPartOptions = {}): ConsolePart {
     },
   ];
   const settle = async (ctx: DueWorkContext): Promise<void> => {
+    if (dueCards(ctx.store).length === 0) return;
     const settled = await cleaner.settle(ctx.store, contextOf(ctx.store, ctx.now));
     // A clean changes what its section shows: the page must not show the old sizes as current.
     for (const s of settled) if (s.outcome === "started") stale.add(sectionOfAction(s.action_id));

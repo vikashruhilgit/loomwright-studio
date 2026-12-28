@@ -5,6 +5,7 @@
 // The value sets are closed here, in code (migration 11 has no SQL CHECK).
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
+import { sinceWrite } from "../store/since-write.js";
 
 /** `notifications.delivery_status`: `pending` until the delivery due work settles it, once. */
 export const NOTIFICATION_STATUSES = ["pending", "delivered", "failed", "unsupported"] as const;
@@ -117,5 +118,5 @@ export function listNotifications(store: Store, limit: number): NotificationRow[
 
 /** The ids of up to `limit` `pending` notifications, oldest first. */
 export function pendingNotificationIds(store: Store, limit: number): number[] {
-  return store.prepare<[number], number>("SELECT id FROM notifications WHERE delivery_status = 'pending' ORDER BY id LIMIT ?").pluck().all(limit);
+  return sinceWrite(store, `pending-notifications:${limit}`, () => store.prepare<[number], number>("SELECT id FROM notifications WHERE delivery_status = 'pending' ORDER BY id LIMIT ?").pluck().all(limit));
 }

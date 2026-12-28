@@ -33,6 +33,7 @@ import { emptyConsolePart } from "../../console/types.js";
 import type { DueWorkContext } from "../../loop/types.js";
 import { NO_REF, appendEvent } from "../../loop/internal.js";
 import { enqueueEvent } from "../../loop/queue.js";
+import { sinceWrite } from "../../store/since-write.js";
 import type { Store } from "../../store/store.js";
 import type { McpHttpOptions } from "../mcp/client.js";
 import { mcpRow } from "../mcp/rows.js";
@@ -259,7 +260,7 @@ export class EmailSender {
   pass(store: Store, now: () => Date): void {
     const connection = mcpRow(store, "gmail");
     const mailbox = connection === undefined || connection.status === "disconnected" ? undefined : connection.account_address?.toLowerCase();
-    for (const row of openCards(store)) {
+    for (const row of sinceWrite(store, "email-open-cards", () => openCards(store))) {
       if (this.#running.has(row.id)) continue;
       const card = cardOf(row);
       if (row.status === "pending") {
