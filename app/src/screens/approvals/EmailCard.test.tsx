@@ -98,6 +98,15 @@ describe("on the Approvals screen", () => {
     expect(posts).toEqual([["approve", { decision: "once" }]]);
   });
 
+  it("Don't send posts one no, and the card then says which mailbox still has the draft", async () => {
+    const { posts } = mount(emailApproval(), decidedEmail("denied", "You said no. The draft is still in your Drafts folder."));
+    fireEvent.click(await screen.findByRole("button", { name: /^Don't send/ }));
+    await waitFor(() => expect(screen.getByTestId("email-band").textContent).toContain("You said no."));
+    expect(screen.getByTestId("email-band").textContent).toContain("The draft is still in owner@example.test.");
+    expect(screen.getByTestId("approval-action").textContent).toBe("Not sent from owner@example.test");
+    expect(posts.map((p) => (p as [string])[0])).toEqual(["deny"]);
+  });
+
   it("an email that wasn't sent says so, and the info icon opens what was recorded and nothing else (D240)", async () => {
     const reason = { case: "sign_in", http_status: 403, service_code: 403, fields: ["code", "message"] };
     mount(emailApproval(), decidedEmail("refused", "Nothing was sent: Google refused access. Studio doesn't know why.", { email_send: { outcome: "refused", text: "Nothing was sent: Google refused access. Studio doesn't know why.", at: "2026-12-26T09:14:02.000Z", reason } }));

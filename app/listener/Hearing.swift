@@ -61,15 +61,55 @@ struct Hearing {
   var needed: Float { max(floor + 12, -52) }
 
   /// While Studio waits for a "no" (D243) all sound is measured, whatever turn it is in, since the reader may write nothing for a
-  /// word. One sound as long as a short word is enough, also one that nobody spoke. It starts again only after a gap.
+  /// word. As much sound as a short word has is enough, also when nobody spoke it. Echo removal can leave a word in pieces, so
+  /// they are added up, over no longer a gap than a turn's own: what is dropped as nobody speaking was always noticed here.
   private var watching = false, sounded = 0.0, silent = 0.0
-  /// There was such a sound since `watch`.
+  /// There was such a sound since `watch`, or between the phrase and it.
   private(set) var somethingSounded = false
-  static let likeAWord = 0.1, gap = 0.06
-  mutating func watch() { (watching, sounded, silent, somethingSounded) = (true, 0, 0, false) }
+  /// Since `watch`: the most sound there was together, in seconds, and the loudest 20 ms, in dB.
+  private(set) var mostSounded = 0.0, loudestSounded: Float = -90
+  static let likeAWord = 0.1, gap = 1.0
+  /// Which wait that was, so the last one's sound isn't taken for this one's.
+  private(set) var wait = -1
+  /// Whether there was sound, 20 ms at a time, for the last half minute.
+  private var trace: [Bool] = []
+  /// Words of this turn were passed on, and when the last turn that was passed on began.
+  private var hasWords = false, saidFrom = 0.0, newest: [String] = [], newestAt = 0.0
+  /// A word that begins as the reader is asked to settle the phrase can be lost to it (`quietToAsk`), so sound this long after the
+  /// phrase counts, whatever turn it is in. Within the phrase a pause is shorter.
+  static let apart = 0.6
+  /// These words may be the phrase. Once they are all there, no later sound is a part of them.
+  mutating func passedOn(_ words: [String], turn: Bool) {
+    if words != newest || !hasWords { (newest, newestAt) = (words, fed) }
+    if turn { saidFrom = began } else { hasWords = true }
+  }
+  /// Seconds of sound since the phrase, which is in this turn when that has words, and else in the last one that was passed on.
+  private var sincePhrase: Double {
+    let first = max(0, trace.count - Int((fed - (hasWords ? began : saidFrom)) / 0.02) - 1)
+    let complete = trace.count - Int((fed - newestAt) / 0.02) + 5  // 0.1 s for the end of the last word
+    var end: Int?, piece = 0, gap = 0, after = 0, all = 0
+    for k in first..<max(first, trace.count) {
+      guard trace[k] else { gap += 1; continue }
+      if gap > 3 { piece = 0 }
+      gap = 0; piece += 1; all += 1
+      // A click after the phrase is not its end.
+      if k > complete { after += 1 } else if let end, k - end >= Int(Self.apart / 0.02) { after += 1 } else if piece >= 4 { end = k }
+    }
+    return Double(end == nil ? all : after) * 0.02
+  }
+  /// Studio waits from here on.
+  mutating func watch(_ n: Int = 0) {
+    (wait, watching, sounded, silent, somethingSounded, mostSounded, loudestSounded) = (n, true, sincePhrase, quiet, false, 0, -90)
+    count()
+  }
   mutating func watched() { (watching, somethingSounded) = (false, false) }
   private mutating func measure(_ db: Float) {
     if db > needed { sounded += 0.02; silent = 0 } else { silent += 0.02; if silent > Self.gap { sounded = 0 } }
+    loudestSounded = max(loudestSounded, db)
+    count()
+  }
+  private mutating func count() {
+    mostSounded = max(mostSounded, sounded)
     if sounded > Self.likeAWord { somethingSounded = true }
   }
   /// Everything that the two notes of Studio's own tone can be in 20 ms, also while they grow or fade: each part at right angles
@@ -91,7 +131,7 @@ struct Hearing {
     return 10 * log10(max((all - tone) / Float(x.count), 1e-9))
   }
 
-  mutating func newTurn() { recent.removeAll(keepingCapacity: true); loudFor = 0; clearFor = 0; mostOver = -90 }
+  mutating func newTurn() { recent.removeAll(keepingCapacity: true); loudFor = 0; clearFor = 0; mostOver = -90; hasWords = false }
   /// A fan or a machine: this turn's sound has hardly changed. Somebody's voice rises and falls.
   var steady: Bool { loudest - softest < 4 }
   /// What was taken for the owner turned out to be Wright's own voice: it comes back louder than thought.
@@ -122,6 +162,8 @@ struct Hearing {
           if leakAt == 0 { knowsEcho = true }
         }
       }
+      trace.append(db > least)
+      if trace.count > 3000 { trace.removeFirst(1500) }
       if watching { measure(ringing ? Self.withoutTone(part) : db) }
       if db > least {
         let counted = hasTurn
