@@ -608,25 +608,45 @@ function heldTarget(t: Pick<LaneCardTarget, "parent_run_id" | "lane" | "tool_use
   return { parent_run_id: t.parent_run_id, lane: t.lane, tool_use_id: t.tool_use_id };
 }
 
+/** The change mark (and kernel) of the last pass that found no card to deliver. */
+const nothingDue = new WeakMap<Store, string>();
+
+/** Each card's last `lane_card_delivery` record, in one read: a query per card walks every delivery once per card. */
+function lastDeliveries(store: Store): ReadonlyMap<number, Record<string, unknown>> {
+  const last = new Map<number, Record<string, unknown>>();
+  for (const json of store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(LANE_CARD_DELIVERY_EVENT)) {
+    const p = JSON.parse(json) as Record<string, unknown>;
+    if (typeof p.approval_id === "number") last.set(p.approval_id, p);
+  }
+  return last;
+}
+
 /**
  * S5: deliver every lane question card the owner (or the Manager) approved and the kernel has not settled: no delivery
  * record yet, or a claim another kernel left with no outcome (invariant 2). A claim of this kernel's own is a delivery
- * still running and is skipped. Each goes through `deliverCardAnswer`, so a card is sent at most once. Answers what each
- * came to. Never throws: a card that fails to read is tried on a later pass.
+ * still running and is skipped. What is due rests on the database alone, so a pass that found nothing is not repeated
+ * until a row is written (`Store.changeMark`): this runs every second, over every lane card there ever was. Each goes
+ * through `deliverCardAnswer`, so a card is sent at most once. Answers what each came to. Never throws: a card that fails
+ * to read is tried on a later pass.
  */
 export async function settleLaneCards(store: Store, deps: CardDeliveryDeps): Promise<({ readonly approval_id: number } & CardDelivery)[]> {
   const boot = deps.boot ?? KERNEL_BOOT;
   const out: ({ readonly approval_id: number } & CardDelivery)[] = [];
   let due: number[];
+  // Read before the rows: a write during the pass is then a change for the next one.
+  const mark = `${boot}:${store.changeMark()}`;
+  if (nothingDue.get(store) === mark) return out;
   try {
     const approved = new Set(store.prepare<[], number>("SELECT id FROM approvals WHERE status = 'approved' AND requesting_session IS NULL").pluck().all());
+    const deliveries = lastDeliveries(store);
     due = laneCardsOf(store)
       .map((c) => c.approval_id)
       .filter((id) => {
         if (!approved.has(id)) return false;
-        const prior = priorDelivery(store, id);
-        return prior === undefined || (prior.payload.kind === "claimed" && prior.payload.boot !== boot);
+        const prior = deliveries.get(id);
+        return prior === undefined || (prior.kind === "claimed" && prior.boot !== boot);
       });
+    if (due.length === 0) nothingDue.set(store, mark);
   } catch {
     return out;
   }

@@ -39,7 +39,7 @@ import type { BaseEnv } from "../auth/types.js";
 import { readWorkspaceRepos } from "../automate/checkout.js";
 import type { WorkspaceRepos } from "../automate/checkout.js";
 import type { LoomwrightInstallSettings } from "../loop/types.js";
-import { isInsideResolved, isProtectedPath } from "../protected-paths.js";
+import { isInsideResolved, isProtectedPath, protectsFolders } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { resolveLoomwrightInstall } from "./active-install.js";
 import { resolveInstallCockpit } from "./pin-adoption.js";
@@ -278,6 +278,7 @@ function installCheck(ctx: Ctx): ReadinessCheck {
 }
 
 function protectedCheck(ctx: Ctx): ReadinessCheck {
+  if (!protectsFolders()) return check("not_protected", "ok", `${ctx.workspace.path} can be used: no folder is closed to Studio on this computer`, manual("Nothing to do."));
   const home = (ctx.deps.homeDir ?? homedir)();
   const fix = manual("Move or clone the project outside Documents, Desktop, Downloads and iCloud Drive, then save that folder instead. Studio never moves your files.");
   return isProtectedPath(ctx.workspace.path, home)

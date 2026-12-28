@@ -17,6 +17,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { DETECT_APPS, DETECT_CLIS, DETECT_ENV_NAMES, DETECT_FILES, DETECT_MCP_SOURCES } from "./catalog.js";
 import type { DetectCli, DetectKind } from "./catalog.js";
+import { computer } from "../host/current.js";
 
 /** What one command gave: its exit code (null when it was killed or could not start) and the start of its stdout. */
 export interface CommandResult {
@@ -198,7 +199,7 @@ function loginShell(deps: MachineDeps): string {
   } catch {
     // no account shell: the default below
   }
-  return "/bin/zsh";
+  return process.platform === "darwin" ? "/bin/zsh" : "/bin/bash";
 }
 
 async function loginOf(cli: DetectCli, path: string, run: CommandRunner, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<LoginState | null> {
@@ -216,7 +217,7 @@ async function loginOf(cli: DetectCli, path: string, run: CommandRunner, env: No
   }
 }
 
-/** One reading of this Mac. Total: every failure is an absent or unknown value, never a throw. */
+/** One reading of this computer (on Windows, of the Linux the kernel runs in). Total: every failure is an absent or unknown value, never a throw. */
 export async function readMachine(deps: MachineDeps = {}): Promise<MachineReading> {
   const run = deps.run ?? execRunner;
   const fs = deps.fs ?? realFs;
@@ -240,7 +241,8 @@ export async function readMachine(deps: MachineDeps = {}): Promise<MachineReadin
     }),
   );
 
-  const mcp = DETECT_MCP_SOURCES.map((source) => {
+  const onMac = computer() === "mac";
+  const mcp = DETECT_MCP_SOURCES.filter((source) => onMac || source.macOnly !== true).map((source) => {
     const text = fs.readText(join(home, source.path));
     return { source: source.id, name: source.name, found: text !== undefined, servers: text === undefined ? [] : mcpServerNames(text, source.projects) };
   });
@@ -252,6 +254,6 @@ export async function readMachine(deps: MachineDeps = {}): Promise<MachineReadin
     env: DETECT_ENV_NAMES.map((name) => ({ name, set: shellOk ? (probe.env.get(name) ?? null) : null })),
     files: DETECT_FILES.map((f) => ({ id: f.id, name: f.name, present: fs.exists(join(home, f.path)) })),
     mcp_servers: mcp,
-    apps: DETECT_APPS.map((a) => ({ id: a.id, name: a.name, present: fs.exists(join("/Applications", `${a.name}.app`)) })),
+    apps: (onMac ? DETECT_APPS : []).map((a) => ({ id: a.id, name: a.name, present: fs.exists(join("/Applications", `${a.name}.app`)) })),
   };
 }

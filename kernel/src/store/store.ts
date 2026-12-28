@@ -69,6 +69,7 @@ export class Store {
   readonly dbPath: string;
   readonly #db: Database.Database;
   readonly #lock: StoreLock;
+  #changeReads: readonly [Database.Statement<[], number>, Database.Statement<[], number>] | undefined;
 
   constructor(options: StoreOptions = {}, seam: StoreTestSeam = {}) {
     this.dataDir = options.dataDir ?? resolveDataDir(process.env);
@@ -112,6 +113,19 @@ export class Store {
 
   pragma(source: string, options?: Database.PragmaOptions): unknown {
     return this.#db.pragma(source, options);
+  }
+
+  /**
+   * A mark that differs whenever a row was written since the last one: by this connection (`total_changes`) or by any
+   * other (`data_version`). Equal marks mean the database holds the same rows, so a pass that reads only the database
+   * and found nothing to do need not read it again. It says nothing about files or the time.
+   */
+  changeMark(): string {
+    const [own, others] = (this.#changeReads ??= [
+      this.#db.prepare<[], number>("SELECT total_changes()").pluck(),
+      this.#db.prepare<[], number>("PRAGMA data_version").pluck(),
+    ]);
+    return `${own.get()}:${others.get()}`;
   }
 
   /** Whether a transaction is open on this connection (a `transaction` call nested in it is a savepoint). */

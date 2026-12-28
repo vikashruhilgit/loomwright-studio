@@ -1,6 +1,6 @@
 # The host
 
-Part of [the architecture](../ARCHITECTURE.md). Code: `kernel/src/host/`. Tests: `kernel/test/host.test.ts`, `kernel/test/host-mac-programs.test.ts`, `kernel/test/host-pipe.test.ts`.
+Part of [the architecture](../ARCHITECTURE.md). Code: `kernel/src/host/`. Tests: `kernel/test/host.test.ts`, `kernel/test/host-words.test.ts`, `kernel/test/host-mac-programs.test.ts`, `kernel/test/host-pipe.test.ts`.
 
 The host is the one place the kernel asks for what only the computer can do. There are two: the Mac's, and one at the other end of a pipe (below).
 
@@ -11,6 +11,7 @@ The host is the one place the kernel asks for what only the computer can do. The
 | `awake` | makes a "stay awake" request | `caffeinate` (`health/keep-awake.ts`) |
 | `power` | power, battery and sleep | `ioreg`, `pmset`, `sysctl` (`health/power.ts`, `loop/system-wake.ts`) |
 | `machine` | what System health reads through | `vm_stat`, `sysctl`, `top`, `ps`, `lsof`, `df` (`health/sample.ts`, `health/groups.ts`) |
+| `computer` | which computer the owner sits at: its words, and the rules that are only its own | `mac` |
 | `computerName` | the name Loomwright's scripts see, which a run's claim is matched by | `os.hostname()` |
 
 ## How it is picked
@@ -20,6 +21,14 @@ The host is the one place the kernel asks for what only the computer can do. The
 - The shipped parts are built when their file loads, before the pick. So they ask for the host when they use it, not when they are built.
 - A host set with `useHost()` before the start is used as it is, on any system.
 - **A computer with no host stops the start** (`NoHostError`) with one line, and nothing is written. Under launchd it is not tried again. There is no fallback, and never a plain file for keys.
+
+## The computer's words and rules
+
+The host at the end of the pipe is on Windows, so `computer` is `windows` there, though the kernel itself runs in Linux.
+
+- **Words.** `host/words.ts` has the few words that differ: Mac or PC, macOS or Windows, Keychain or key store. A sentence is written once and asks for them when it is made, because the host is picked after the files load. The app has its own list with the same words. `host-words.test.ts` fails a sentence that names one by hand, and names the files it leaves out.
+- **Protected folders** ([D31](../decisions/D31.md)) are the Mac's own. On Windows a project in `~/Documents` of Studio's Linux can be used.
+- **Installed tools.** On Windows the kernel looks in its own Linux. It can't see Windows' apps, so it lists none instead of calling them missing.
 
 ## The host at the other end of a pipe
 

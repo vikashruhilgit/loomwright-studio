@@ -421,6 +421,9 @@ describe("wrong-typed entries and fields, and escaping scripts, are dropped with
       readLoomwrightContract(dir);
       expect(write.mock.calls.map((call) => String(call[0])).filter((l) => l.includes("cockpit field dropped"))).toHaveLength(25);
       write.mockClear();
+      // D241: the contract is read many times a minute, so a line is said once.
+      readLoomwrightContract(dir);
+      expect(write).not.toHaveBeenCalled();
       const refused = badInstall((c) => {
         c.hooks = "not an array";
       });

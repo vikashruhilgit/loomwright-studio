@@ -22,6 +22,7 @@ import { getChannel, setTextMode, unpinChannel } from "../ledger.js";
 import { cancelPairing, pairingPendingUntil, startPairing } from "../pairing.js";
 import { TelegramAdapter, TELEGRAM_CHANNEL } from "./adapter.js";
 import { TelegramApiError } from "./bot-api.js";
+import { words } from "../../host/words.js";
 
 type Answer = ContributedRouteResponse;
 
@@ -66,7 +67,7 @@ function viewOf(req: ContributedRouteRequest, adapter: TelegramAdapter): Answer 
 /** A failure of a Telegram or Keychain step as a typed answer, from its kind only (never its message's request). */
 function failureOf(err: unknown): Answer {
   if (err instanceof RangeError) return fail(400, "invalid_input", "that is not a BotFather token: it looks like 123456789:AAE… (copy it whole from @BotFather)");
-  if (err instanceof KeychainError) return fail(500, "keychain_failed", "the Keychain could not keep the token");
+  if (err instanceof KeychainError) return fail(500, "keychain_failed", `the ${words().keyStore} could not keep the token`);
   if (err instanceof TelegramApiError) {
     if (err.unauthorized) return fail(422, "token_refused", "Telegram refused this token: check it in @BotFather (/token), or make a new one");
     return fail(502, "telegram_unreachable", "Telegram could not be reached, or answered something unreadable: try again");
@@ -132,7 +133,7 @@ async function postDisconnect(req: ContributedRouteRequest): Promise<Answer> {
   try {
     adapter.forgetToken();
   } catch {
-    return fail(500, "keychain_failed", "the Keychain could not delete the token: the chat is unpaired, so nothing from it is accepted");
+    return fail(500, "keychain_failed", `the ${words().keyStore} could not delete the token: the chat is unpaired, so nothing from it is accepted`);
   }
   appendEvent(req.store, "gateway_token_deleted", NO_REF, { channel: TELEGRAM_CHANNEL }, req.now().toISOString());
   return viewOf(req, adapter);

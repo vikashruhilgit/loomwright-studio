@@ -119,6 +119,7 @@ import type { RunFlags } from "../automate/run-flags.js";
 import type { PageRunAttribution } from "./project-crew.js";
 import type { JanitorRunner } from "./attempt-leftovers.js";
 import type { CockpitEffect, CockpitSource, ResolvedCockpitContract } from "./cockpit-contract.js";
+import { words } from "../host/words.js";
 
 // ---- Closed sets ------------------------------------------------------------------------------------------------
 
@@ -831,7 +832,7 @@ export function changesOf(action: CockpitActionDef, project: string, args: reado
     : effect === "read"
       ? `It only reads ${project}; it changes nothing.`
       : effect === "local-write"
-        ? `It may change files in ${project} on this Mac; it pushes nothing.`
+        ? `It may change files in ${project} on this ${words().computer}; it pushes nothing.`
         : `It may push branches and open or update pull requests for ${project} on GitHub; it never merges.`;
   return action.refuses === null ? base : `${base} Loomwright says it ${action.refuses}.`;
 }

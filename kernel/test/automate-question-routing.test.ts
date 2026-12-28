@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentMemoryDir } from "../src/agents/memory.js";
 import { getApproval, requestApproval } from "../src/approvals/store.js";
 import {
@@ -286,6 +286,31 @@ describe("wakes (the kernel's, never the Manager's loop)", () => {
     store = new Store({ dataDir: dbPath });
     resetRunFileSweep();
     expect(wakeManagersOnRunEvents(store, T1, CATALOG)).toBe(0);
+  });
+
+  it("D241: a stop whose wake is queued, or whose own run is done, reads no run folder again; a new stop wakes on the very next pass", () => {
+    allow([RUN_STOP_QUESTION], new Date("2026-12-06T09:00:00.000Z"));
+    const first = runSession(MANAGER, "completed", T1.toISOString());
+    expect(wakeManagersOnRunEvents(store, T1, CATALOG)).toBe(1);
+    // Each read of the run folder asks once which of its runs the owner retired.
+    const prepare = vi.spyOn(store, "prepare");
+    const folderReads = (): number => prepare.mock.calls.filter(([sql]) => sql === "SELECT payload_json FROM events WHERE kind = ? ORDER BY id").length;
+    expect(wakeManagersOnRunEvents(store, T1, CATALOG)).toBe(0);
+    const idle = folderReads();
+    // Its own run ended: nothing stopped short of it, though another run in the project is open.
+    const doneRun = "automate-2026-12-01-101010";
+    writeFileSync(join(checkout, ".supervisor", "automate", `${doneRun}.md`), `# Automate Run: ${doneRun}\n## Status: done\n`);
+    const done = runSession(MANAGER, "completed", T1.toISOString());
+    const launch = { agent: MANAGER, [AUTOMATE_RUN_KEY]: { kind: "continue", checkout, repo: "o/r", workspace_id: ws, run_id: doneRun, session: done } };
+    store.prepare("UPDATE event_queue SET payload_json = ? WHERE id = (SELECT max(id) FROM event_queue WHERE status = 'done')").run(JSON.stringify(launch));
+    prepare.mockClear();
+    expect(wakeManagersOnRunEvents(store, T1, CATALOG)).toBe(0);
+    expect(folderReads()).toBe(idle);
+    prepare.mockRestore();
+    const next = runSession("other", "completed", T1.toISOString());
+    expect(next).toBeGreaterThan(first);
+    expect(wakeManagersOnRunEvents(store, T1, CATALOG)).toBe(1);
+    expect(store.prepare("SELECT count(*) FROM event_queue WHERE source_ref = ?").pluck().get(`lw-manager-stop:${next}`)).toBe(1);
   });
 
   it("a stop in a run another crew member drives (a playbook's run) wakes the project's Manager, who may answer it (PR #379 review)", () => {

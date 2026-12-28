@@ -49,6 +49,8 @@ describe("the pipe", () => {
     expect(host.secrets.read("one")).toBe("made-up");
     expect(host.secrets.read("two")).toBeUndefined();
     expect(host.computerName()).toBe(hostname());
+    // Its sentences name the computer the owner sits at, not the Linux it runs in.
+    expect(host.computer).toBe("windows");
   });
 
   it("no keys in time, or a pipe that closes first, is an error and never a host", async () => {

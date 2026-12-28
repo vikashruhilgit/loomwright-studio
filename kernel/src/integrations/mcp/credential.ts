@@ -27,6 +27,7 @@
 // and the kinds: never the Agent SDK, the session manager or `kernel.ts`.
 import type { KeychainReader } from "../../auth/keychain.js";
 import type { McpKind } from "./rows.js";
+import { words } from "../../host/words.js";
 
 /** The Keychain item's service for `kind`: `loomwright-studio-mcp-<kind>`. */
 export function mcpKeychainService(kind: McpKind): string {
@@ -116,7 +117,7 @@ export function encodeCredential(credential: McpCredential): string {
 /** `compact` as a Keychain value, or the `RangeError` `encodeCredential` documents. */
 function encode(compact: Record<string, string>): string {
   const value = `${PREFIX}${escape(JSON.stringify(compact))}`;
-  if (value.length > MCP_CREDENTIAL_MAX_CHARS) throw new RangeError("the MCP credential is too long for one Keychain item");
+  if (value.length > MCP_CREDENTIAL_MAX_CHARS) throw new RangeError(`the MCP credential is too long for one ${words().keyStore} item`);
   return value;
 }
 

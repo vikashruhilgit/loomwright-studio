@@ -86,15 +86,18 @@ export const DETECT_FILES: readonly { readonly id: string; readonly name: string
   { id: "gcloud-adc", name: "Google Cloud application default credentials", path: ".config/gcloud/application_default_credentials.json" },
 ].map((f) => Object.freeze(f)));
 
-/** MCP client configs whose server NAMES (never their commands, URLs or env) are listed, relative to the home folder. */
-export const DETECT_MCP_SOURCES: readonly { readonly id: string; readonly name: string; readonly path: string; readonly projects: boolean }[] = Object.freeze([
+/**
+ * MCP client configs whose server NAMES (never their commands, URLs or env) are listed, relative to the home folder.
+ * `macOnly`: on Windows the kernel can't see that app's files, so it is left out rather than read as missing.
+ */
+export const DETECT_MCP_SOURCES: readonly { readonly id: string; readonly name: string; readonly path: string; readonly projects: boolean; readonly macOnly?: boolean }[] = Object.freeze([
   { id: "claude-cli", name: "Claude command line", path: ".claude.json", projects: true },
-  { id: "claude-desktop", name: "Claude desktop", path: "Library/Application Support/Claude/claude_desktop_config.json", projects: false },
+  { id: "claude-desktop", name: "Claude desktop", path: "Library/Application Support/Claude/claude_desktop_config.json", projects: false, macOnly: true },
   { id: "cursor", name: "Cursor", path: ".cursor/mcp.json", projects: false },
   { id: "gemini", name: "Gemini CLI", path: ".gemini/settings.json", projects: false },
 ].map((s) => Object.freeze(s)));
 
-/** Desktop apps whose presence hints a connector may be wanted. */
+/** Desktop apps whose presence hints a connector may be wanted. Looked for on the Mac only: the kernel can't see Windows' apps. */
 export const DETECT_APPS: readonly { readonly id: string; readonly name: string }[] = Object.freeze(
   ["Linear", "Notion", "Slack", "Docker", "Ollama", "LM Studio", "Cursor", "ChatGPT", "Claude"].map((name) =>
     Object.freeze({ id: name.toLowerCase().replace(/\s+/g, "-"), name }),

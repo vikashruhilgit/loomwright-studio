@@ -15,6 +15,7 @@ import { openHostPipe } from "./host/pipe.js";
 import type { HostPipe } from "./host/pipe.js";
 import { startKernel } from "./kernel.js";
 import type { Kernel } from "./kernel.js";
+import { keepLogBounded } from "./service/log-bound.js";
 import { kernelVersion } from "./version.js";
 
 /** Never an exit without its one stderr line. */
@@ -54,6 +55,9 @@ async function main(args: readonly string[]): Promise<void> {
     exitWith(startFailureExit(err, keeper));
   }
   console.log(`${DAEMON_NAME} ${kernelVersion()}: listening on ${kernel.api.host}:${kernel.api.port} (pid ${process.pid})`);
+
+  // Only once it is up: a failed start's lines are read from where the log ended before it (`service/launchd.ts`).
+  if (keeper === "launchd") keepLogBounded(kernel.dataDir);
 
   // A second signal during the graceful stop gets Node's default (an
   // immediate exit); the next start's `reapOrphans` then cleans up.

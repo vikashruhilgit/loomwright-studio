@@ -28,6 +28,7 @@ import type { BatteryReading } from "./power.js";
 import { readPowerAlerts } from "./power-alerts.js";
 import { readOpenRuns } from "./power-runs.js";
 import type { OpenRun, OpenRunsRead } from "./power-runs.js";
+import { words } from "../host/words.js";
 
 export const POWER_READ_MS = 15_000;
 /** No reading for longer than this: the Mac slept, or the kernel stood still. What came before counts for nothing. */
@@ -91,17 +92,18 @@ export interface AlertAbout {
 
 /** The alert's title and body, in the approved words. Pure. */
 export function powerAlertText(kind: PowerWarningKind, p: BatteryReading, slept: Slowed | null, of: AlertAbout = { run: true, keepAwake: false }): { readonly title: string; readonly body: string } {
+  const pc = words().computer;
   const left = p.minutes_left;
   if (kind === "unplugged") {
-    return { title: "Plug in the Mac", body: `${of.run ? "A run is working on battery" : "Keep awake is on, and the Mac is on battery"}${p.battery_percent === null ? "" : `: ${p.battery_percent}%`}${left === null ? "" : `, about ${about(left)}`}.` };
+    return { title: `Plug in the ${pc}`, body: `${of.run ? "A run is working on battery" : `Keep awake is on, and the ${pc} is on battery`}${p.battery_percent === null ? "" : `: ${p.battery_percent}%`}${left === null ? "" : `, about ${about(left)}`}.` };
   }
   if (kind === "low") {
     const then = of.run ? "sleeps and the run stops" : "sleeps";
-    return { title: `Plug in the Mac now: ${p.battery_percent}% left`, body: `${left === null ? `When it runs out, the Mac ${then}.` : `About ${about(left)} until it ${then}.`}${of.keepAwake ? " Keep awake has stopped." : ""}` };
+    return { title: `Plug in the ${pc} now: ${p.battery_percent}% left`, body: `${left === null ? `When it runs out, the ${pc} ${then}.` : `About ${about(left)} until it ${then}.`}${of.keepAwake ? " Keep awake has stopped." : ""}` };
   }
   // Only what still needs doing: the lid may be open again, or the charger in.
   const unplugged = p.plugged_in === false;
-  const title = p.lid_closed === true ? (unplugged ? "Open the lid and plug in the Mac" : "Open the Mac's lid") : unplugged ? "Plug in the Mac and keep the lid open" : "Keep the Mac's lid open";
+  const title = p.lid_closed === true ? (unplugged ? `Open the lid and plug in the ${pc}` : `Open the ${pc}'s lid`) : unplugged ? `Plug in the ${pc} and keep the lid open` : `Keep the ${pc}'s lid open`;
   return { title, body: `It keeps sleeping, so your run is barely moving. Asleep ${duration(slept?.asleep_ms ?? 0)} so far.` };
 }
 
