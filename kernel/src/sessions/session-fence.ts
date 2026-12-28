@@ -78,7 +78,7 @@ export function fenceLaunch(req: FenceRequest): FencedLaunch | undefined {
   if (!checked.ok) refuse(req, checked.reason);
   const apiPort = req.apiPort;
   if (apiPort === "unknown") refuse(req, "Studio is still starting");
-  if (!req.hasCredential) refuse(req, "the session signs in with this Mac's own Claude login, which is in the Keychain the fence closes. Choose an API key in Settings");
+  if (!req.hasCredential) refuse(req, process.platform === "darwin" ? "the session signs in with this Mac's own Claude login, which is in the Keychain the fence closes. Choose an API key in Settings" : "the session would sign in with a Claude login of its own, which its box doesn't have. Choose an API key in Settings");
   const tmp = mkdtempSync(join(sharedTmp(req.store.dataDir), `studio-${req.sessionId}-`));
   const tag = `studio-fence-${req.sessionId}-${tmp.slice(-6)}`;
   const gh = req.env["GH_CONFIG_DIR"];
