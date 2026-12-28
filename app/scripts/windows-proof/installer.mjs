@@ -180,6 +180,13 @@ async function check() {
   start(entry().usual);
   await press("OK", "3-windows-asks-again");
   await press("Delete them…", "4-delete");
+  await press("Cancel", "5-for-good-cancel");
+  await step("after Cancel there the keeper is back too", 150, () => until(async () => (await keeper())?.state === "running"));
+  expect("and Studio is still installed", existsSync(EXE), true);
+
+  start(entry().usual);
+  await press("OK", "5-windows-asks");
+  await press("Delete them…", "5-delete");
   const last = await press("Keep everything", "5-for-good");
   expect("it counts the projects", last.includes("2 projects"), true);
   expect("it names the one with unsaved work", last.includes("shop-site: changed files"), true);

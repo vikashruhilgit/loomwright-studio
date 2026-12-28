@@ -25,7 +25,7 @@ After Windows' own "Are you sure?", Studio asks whether the projects and data st
 |---|---|---|
 | **What** | The app, its shortcuts, its links, its start at sign-in | Studio's Linux with the projects and Wright's memory; settings, saved keys and the log |
 
-- **Two deliberate clicks delete.** Enter, Escape and a box that is closed never do.
+- **Two deliberate clicks delete.** Enter never does. Cancel, Escape and closing either box leave Studio installed.
 - **The second box names each project with work that is only on this PC:** changed files, commits on no remote, and stashes. A remote that is a folder on the same PC doesn't count. If Studio can't check, the box says so.
 - **Not named:** files that git ignores, and files outside a git project.
 - **A silent uninstall asks nothing and keeps everything.** So does an uninstall whose question can't be shown.
@@ -40,6 +40,8 @@ The `Studio's Linux` workflow makes it on GitHub's Windows machine from the two 
 ```
 npm run package:windows -- <the folder with the two Linux files and their .sha256>
 ```
+
+For the owner's own PC, the Linux file can be one built with `--own-use`, which has the Claude tool inside. `--one-chip` makes the installer from one Linux file only. The result is then called `Loomwright-Studio-Setup-own-use.exe`. Don't share it: the script refuses to make it on a CI machine, where it would be uploaded.
 
 - **Every download has a pinned checksum.** Electron's come with its pinned npm package, and those of the build tool's own programs are inside that tool. A download without one stops the build.
 - **The Claude tool is not inside** the file that the workflow keeps, because anyone can download it there. So that file alone can't run a session.

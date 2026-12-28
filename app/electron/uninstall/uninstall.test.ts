@@ -51,9 +51,14 @@ describe("the uninstall question", () => {
     expect(boxes).toHaveLength(1);
   });
 
-  it.each(["Keep everything", "Enter", "Escape"])("%s in the second box deletes nothing, and the app is uninstalled", async (press) => {
+  it.each([
+    ["Keep everything", GO_ON],
+    ["Enter", GO_ON],
+    ["Cancel", STAY_INSTALLED],
+    ["Escape", STAY_INSTALLED],
+  ])("%s in the second box deletes nothing", async (press, status) => {
     const { deps, did } = pc(["Delete them…", press]);
-    expect(await uninstall(deps)).toBe(GO_ON);
+    expect(await uninstall(deps)).toBe(status);
     expect(did).toEqual([]);
   });
 
