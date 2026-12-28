@@ -91,4 +91,6 @@ An attack-style review tried the finished fence with made-up secrets. macOS's pa
 
 `fence-attacks.test.ts` tries each way in twice with made-up secrets: without the fence it must get through, with it it must not. `fence-cli.test.ts` runs a session on the real CLI with a stand-in for the model. `fence-notes.test.ts` checks that a noted run is refused nothing. All three need a Mac and run in CI's `fence-macos` job. The Keychain try needs `STUDIO_LIVE=1` and uses a throwaway Keychain file.
 
+The app itself, which is outside the fence, has its own locks: [D244](../decisions/D244.md).
+
 What the fence does not cover is in [D235](../decisions/D235.md#what-it-does-not-cover).

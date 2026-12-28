@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the listening helper (listener/) into dist-listener/, beside its model and that model's licence. electron-builder
-// copies the folder into the app and signs the helper with it. It uses Apple's own compiler and adds no package.
+// copies the folder into the app as it is. It uses Apple's own compiler and adds no package.
 //
 // - Only on a Mac with macOS 26's SDK. Anywhere else (Linux CI, an older Xcode) it says so and builds nothing; Studio then
 //   answers "Talking isn't available". `--strict` makes that an error, for the CI job that must build it.
@@ -51,7 +51,7 @@ copyFileSync(join(from, MODEL), join(to, MODEL));
 copyFileSync(join(from, "smart-turn-LICENSE"), join(to, "smart-turn-LICENSE"));
 
 const build = (main, folder, name, extra = []) => {
-  const files = [...SHARED, main, ...SHIMS, "Catch.h", "Voice.h", "Info.plist"];
+  const files = [...SHARED, main, ...SHIMS, "Catch.h", "Voice.h", "Info.plist", "entitlements.plist"];
   const stamp = sha(sdk, FLAGS.join(" "), readFileSync(fileURLToPath(import.meta.url)), ...files.map((f) => readFileSync(join(from, f))));
   const out = join(folder, name);
   const stampFile = join(cache, `${name}.sha256`);
@@ -59,6 +59,8 @@ const build = (main, folder, name, extra = []) => {
   const objects = SHIMS.map((shim) => join(cache, `listener-${shim}.o`));
   SHIMS.forEach((shim, i) => run("/usr/bin/xcrun", ["clang", "-c", "-O2", "-fobjc-arc", "-target", "arm64-apple-macosx26.0", shim, "-o", objects[i]]));
   run("/usr/bin/xcrun", ["swiftc", ...FLAGS, "-import-objc-header", "Catch.h", ...SHARED, main, ...objects, "-framework", "ApplicationServices", "-o", out, ...extra]);
+  // Signed here, not by electron-builder, which gives every program in the app the same rights: this one gets the microphone only.
+  run("/usr/bin/codesign", ["--force", "--sign", "-", "--options", "runtime", "--entitlements", "entitlements.plist", out]);
   writeFileSync(stampFile, stamp);
   return out;
 };
