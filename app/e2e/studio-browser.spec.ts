@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication } from "@playwright/test";
 import type { StudioBrowser } from "../electron/browser/browser";
+import { ROBOTS_NAME } from "../electron/browser/robots";
 import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE } from "../electron/browser/test-seam";
 import type { BrowserTestSetup } from "../electron/browser/test-seam";
 import type { BrowserEvent } from "../electron/browser/types";
@@ -292,7 +293,7 @@ test("a name that turns private between the check and the connection still leads
   expect(await call("open", "http://turned.test/")).toMatchObject({ ok: false, reason: "private-address" });
 });
 
-test("asks the site check before every site, and refuses all of them until one is wired", async () => {
+test("asks the site check before every site, redirect and move", async () => {
   await start();
   const message = "Not on the test's list.";
   expect(await call("open", "http://forbidden.test/")).toEqual({ ok: false, reason: "site-not-allowed", message });
@@ -302,10 +303,29 @@ test("asks the site check before every site, and refuses all of them until one i
   await call("open", "http://site.test/");
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "site-not-allowed" });
   expect(requests.filter((r) => r.startsWith("forbidden"))).toEqual([]);
-  await app?.close();
+});
+
+test("reads a site's rules file before its pages, and goes by the name it reads them for", async () => {
+  let named = "";
+  PAGES["site.test/robots.txt"] = (_req, res) => void res.writeHead(200, { "Content-Type": "text/plain" }).end(`# ${MARKER}\nUser-agent: *\nDisallow: /private\n`);
+  PAGES["other.test/robots.txt"] = (_req, res) => void res.writeHead(503).end(MARKER);
+  PAGES["site.test/"] = (req, res) => {
+    named = req.headers["user-agent"] ?? "";
+    html("<script>setTimeout(() => { location = '/private/2' }, 1000)</script>")(req, res);
+  };
   await start({ allow: undefined });
-  expect(await call("open", "http://site.test/")).toMatchObject({ ok: false, reason: "site-not-allowed" });
-  expect(requests).toEqual([]);
+  const refused = await call("open", "http://site.test/private/1");
+  expect(refused).toMatchObject({ ok: false, reason: "site-not-allowed", site: { verdict: "forbidden", by: "robots.txt", source: "http://site.test/robots.txt" } });
+  expect(await call("open", "http://other.test/")).toMatchObject({ ok: false, reason: "site-not-allowed", site: { verdict: "not-known" } });
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  expect(named).toContain(ROBOTS_NAME);
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "site-not-allowed" });
+  expect((await events()).filter((e) => e.kind === "refused").at(-1)?.site).toMatchObject({ verdict: "forbidden", by: "robots.txt" });
+  // One read of each rules file, and no page the rules forbid.
+  expect(requests.filter((r) => !r.endsWith("favicon.ico"))).toEqual(["site.test/robots.txt", "other.test/robots.txt", "site.test/"]);
+  expect(JSON.stringify([refused, await events()]) + output).not.toContain(MARKER);
+  delete PAGES["site.test/robots.txt"];
+  delete PAGES["other.test/robots.txt"];
 });
 
 test("gives a page no permission, window, download, dialog, outside app, background code, Studio bridge or Node", async () => {

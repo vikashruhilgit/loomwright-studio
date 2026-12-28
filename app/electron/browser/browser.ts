@@ -14,7 +14,7 @@ import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
 import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, scrollScript } from "./page-reader";
 import { LIMITS, failure } from "./types";
-import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck } from "./types";
+import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
 
 /** The profile's folder is `Partitions/studio-browser` under the app's user data. */
 export const PARTITION = "persist:studio-browser";
@@ -121,9 +121,9 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
   /** Bumped by every end, so an `open` that was stopped before its page existed doesn't go on to make one. */
   let ends = 0;
 
-  const emit = (kind: BrowserEvent["kind"], more: { address?: string; reason?: BrowserReason } = {}): void => {
+  const emit = (kind: BrowserEvent["kind"], more: { address?: string; reason?: BrowserReason; site?: SiteRefusal | undefined } = {}): void => {
     const address = more.address === undefined ? undefined : shortAddress(more.address);
-    const event: BrowserEvent = { at: new Date().toISOString(), kind, ...(address === undefined ? {} : { address }), ...(more.reason === undefined ? {} : { reason: more.reason }) };
+    const event: BrowserEvent = { at: new Date().toISOString(), kind, ...(address === undefined ? {} : { address }), ...(more.reason === undefined ? {} : { reason: more.reason }), ...(more.site === undefined ? {} : { site: more.site }) };
     for (const listener of listeners) {
       try {
         listener(event);
@@ -132,10 +132,10 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       }
     }
   };
-  const refused = (reason: BrowserReason): void => {
+  const refused = (reason: BrowserReason, site?: SiteRefusal): void => {
     if (page === undefined || page.told.has(reason)) return;
     page.told.add(reason);
-    emit("refused", { reason });
+    emit("refused", { reason, site });
   };
 
   /** Waits for `work`, but no longer than `ms`, and not past the page's end. `work`'s own error is dropped: it can quote the page. */
@@ -180,7 +180,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     if (!judged.ok) return failure(judged.reason);
     try {
       const site = await siteCheck(address);
-      return site.allowed ? undefined : failure("site-not-allowed", site.message);
+      return site.allowed ? undefined : failure("site-not-allowed", site.message, site.site);
     } catch {
       return failure("site-not-allowed");
     }
@@ -250,7 +250,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
         if (page !== current) return answer({ cancel: true });
         if (refusal !== undefined) {
           current.refusal = refusal;
-          refused(refusal.reason);
+          refused(refusal.reason, refusal.site);
         } else current.heading = hostOf(address);
         answer({ cancel: refusal !== undefined });
       });
@@ -476,7 +476,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       const judged = await within(left(), "too-slow", gate(address), "could-not-load");
       if (!judged.ok) return judged;
       if (judged.value !== undefined) {
-        emit("refused", { reason: judged.value.reason });
+        emit("refused", { reason: judged.value.reason, site: judged.value.site });
         return judged.value;
       }
       const target = page ?? (await startPage());
