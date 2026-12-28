@@ -151,19 +151,22 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
   }
 
   /** Removes what a stopped copy left. Windows does that itself when the copy ends, and may need a moment. */
-  async function cleared(): Promise<boolean> {
+  async function cleared(): Promise<"gone" | "busy" | "no_answer"> {
     for (const until = now() + CLEARED_WITHIN_MS; ; await sleep(1000)) {
       const found = await pc.linux();
-      if (found === "none") return true;
-      if (found !== "half" && found !== "unknown") return false;
-      if (now() >= until) break;
+      if (found === "none") return "gone";
+      if (found !== "half" && found !== "unknown") return "busy";
+      if (now() < until) continue;
+      // Without Windows' own word that it is unfinished, nothing is removed.
+      if (found === "unknown") return "no_answer";
+      break;
     }
     try {
       await pc.removeHalf();
     } catch {
-      return false;
+      return "busy";
     }
-    return (await pc.linux()) === "none";
+    return (await pc.linux()) === "none" ? "gone" : "busy";
   }
 
   async function bringIn(): Promise<void> {
@@ -172,7 +175,10 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
     if (found === "whole") return startKernel();
     if (found === "unknown") return fail({ at: "linux", why: "no_answer", code: "registry_no_answer" });
     if (found === "name_taken" || found === "unknown_disk") return fail({ at: "linux", why: found, code: found });
-    if (found === "half" && !(await cleared())) return fail({ at: "linux", why: "busy", code: "half_made_linux_stays" });
+    if (found === "half") {
+      const left = await cleared();
+      if (left !== "gone") return fail({ at: "linux", why: left, code: "half_made_linux_stays" });
+    }
     const free = await pc.freeGb();
     if (free !== null && free < COPY_NEEDS_GB) return fail({ at: "linux", why: "space", code: "disk_full" });
     await pc.save({ yes: true });
@@ -185,9 +191,9 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
       });
     } catch (err) {
       const stopped = err instanceof SetupError ? err : new SetupError("windows", err instanceof Error ? err.name : "error");
-      const gone = await cleared();
+      const rest = await cleared();
       const left = await pc.freeGb();
-      const why = !gone ? "busy" : left !== null && left < COPY_NEEDS_GB ? "space" : stopped.why;
+      const why = rest !== "gone" ? rest : left !== null && left < COPY_NEEDS_GB ? "space" : stopped.why;
       return fail({ at: "linux", why, code: stopped.code, ...(stopped.said === undefined ? {} : { said: stopped.said }) });
     }
     return startKernel();

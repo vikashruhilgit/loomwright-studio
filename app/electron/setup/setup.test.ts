@@ -211,6 +211,18 @@ describe("the first start", () => {
     expect(await stuck.state()).toMatchObject({ failure: { at: "linux", why: "busy" } });
   });
 
+  it("removes nothing while Windows doesn't say what is there", async () => {
+    const { setup, world, asked, state } = play({ reading: reading({ linux: "on" }) });
+    world.bringIn = () => {
+      world.linux = "unknown";
+      throw new SetupError("windows", "wsl_1");
+    };
+    await setup.begin();
+    await setup.press("go");
+    expect(asked).toEqual(["save", "bring in"]);
+    expect(await state()).toMatchObject({ failure: { at: "linux", why: "no_answer" } });
+  });
+
   it("never brings one in over another, nor removes one that may be the owner's", async () => {
     for (const linux of ["name_taken", "unknown_disk"] as const) {
       const { setup, asked, state } = play({ linux, reading: reading({ linux: "on" }) });
