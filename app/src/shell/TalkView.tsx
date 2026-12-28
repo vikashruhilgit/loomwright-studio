@@ -370,7 +370,7 @@ const CARD_ENDS: Readonly<Record<Extract<TalkState["last"], { readonly kind: "ca
 
 function shownOf(s: TalkState, level: ReactNode): Shown {
   const busy = <Loader />;
-  if (s.keychain) return { pose: "idle", icon: busy, state: `${WORDS.system} is asking`, hint: "Microphone off", words: `It asks if Studio may use the Keychain, where the key to your approval phrase is. The talk starts once you answer. End talk stops waiting.`, tone: "soon" };
+  if (s.keychain) return { pose: "idle", icon: busy, state: `${WORDS.system} is asking`, hint: "Microphone off", words: `It asks if Studio may use the ${WORDS.keyStore}, where the key to your approval phrase is. The talk starts once you answer. End talk stops waiting.`, tone: "soon" };
   if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
   if (s.phase === "hold") {
     const went = s.working !== null ? "Wright finishes its answer meanwhile, and tells you when you carry on." : "Wright kept its place.";

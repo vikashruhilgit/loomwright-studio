@@ -6,6 +6,7 @@ import type { PhraseHeard, PhraseTry, PhraseWeakness, StudioBridge, VoiceApprova
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { talkOf, useTalking } from "../../shell/TalkView";
+import { dateText } from "../../components/format";
 import { WORDS } from "../../platform/words";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { Skeleton, Switch } from "./parts";
@@ -152,8 +153,8 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
                 <b>Approval phrase</b>
                 <span className="settings-cap" data-tone={state.unreadable ? "attention" : undefined}>
                   {state.unreadable || state.since === null
-                    ? `Studio can't read it, so don't say it.${on ? " Until you pick a new one or turn this off, no talk starts." : ""} If you said no to ${WORDS.system}'s question about the Keychain, starting Studio again asks once more.`
-                    : `Set on ${new Date(state.since).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}. It's hidden, and only this ${WORDS.computer} has it.`}
+                    ? `Studio can't read it, so don't say it.${on ? " Until you pick a new one or turn this off, no talk starts." : ""} If you said no to ${WORDS.system}'s question about the ${WORDS.keyStore}, starting Studio again asks once more.`
+                    : `Set on ${dateText(new Date(state.since), { day: "numeric", month: "long" }, "en-GB")}. It's hidden, and only this ${WORDS.computer} has it.`}
                 </span>
               </span>
               <Button size="row" variant="secondary" disabled={talking} onClick={() => setPanel({ step: "pick", hearing: false })}>
