@@ -1,0 +1,51 @@
+# The Windows installer
+
+Part of [the architecture](../ARCHITECTURE.md). One file installs Studio on a Windows PC ([D238](../decisions/D238.md)). It is for the owner only: not signed, and published nowhere.
+
+## Installing
+
+- **One file for Intel and ARM.** It takes the part for the PC's chip.
+- **For this Windows user only,** in `%LOCALAPPDATA%\Programs\loomwright-studio-app`. It asks for no administrator.
+- **One double-click.** It shows the standard installer window and opens Studio. It makes a shortcut on the desktop and one in the Start menu.
+- **[Studio's Linux](studios-linux.md) comes with it,** as `resources\studio-linux.tar.gz`. The installer doesn't put it into WSL: Studio's first start does.
+
+**Windows will warn**, because the file isn't signed. It says "Windows protected your PC". "More info" and then "Run anyway" goes on. Where Smart App Control is on, Windows can refuse the file with no way around it.
+
+## Updating
+
+Running a newer file replaces the app's folder and nothing else. Projects, settings, saved keys and the start at sign-in stay. The keeper is stopped first, and with it the kernel and what it runs; Studio opens again at the end.
+
+**The app's folder is deleted whole with each update.** So nothing of the owner's may ever be in it, Studio's Linux least of all.
+
+## Uninstalling
+
+After Windows' own "Are you sure?", Studio asks whether the projects and data stay.
+
+| | Always removed | Kept, unless the owner chooses "Delete for good" |
+|---|---|---|
+| **What** | The app, its shortcuts, its links, its start at sign-in | Studio's Linux with the projects and Wright's memory; settings, saved keys and the log |
+
+- **Two deliberate clicks delete.** Enter, Escape and a box that is closed never do.
+- **The second box names each project with work that is only on this PC:** changed files, commits on no remote, and stashes. A remote that is a folder on the same PC doesn't count. If Studio can't check, the box says so.
+- **Not named:** files that git ignores, and files outside a git project.
+- **A silent uninstall asks nothing and keeps everything.** So does an uninstall whose question can't be shown.
+- **WSL stays,** because other programs may use it.
+
+The app itself asks, started by the uninstaller with the word `uninstall` (`app/electron/uninstall/`). It is a word and not an option, as for [the keeper](keeper.md). `app/build/installer.nsh` holds the few steps that only the uninstaller can do.
+
+## Making it
+
+The `Studio's Linux` workflow makes it on GitHub's Windows machine from the two Linux files of the same run, and keeps it with the run for a week. By hand, on Windows, in `app/`:
+
+```
+npm run package:windows -- <the folder with the two Linux files and their .sha256>
+```
+
+- **Every download has a pinned checksum.** Electron's come with its pinned npm package, and those of the build tool's own programs are inside that tool. A download without one stops the build.
+- **The Claude tool is not inside** the file that the workflow keeps, because anyone can download it there. So that file alone can't run a session.
+
+## The check
+
+`app/scripts/windows-proof/installer.mjs` runs with each build, on the finished file. It installs as an ordinary user with no administrator rights, installs by double-click, updates, uninstalls silently, and uninstalls by pressing the real buttons. After each it looks at what is left, and that the project's changed file is still there. The pictures of the windows are kept with the run.
+
+**Not tried there:** a real Windows 11 PC, its warnings, and the ARM half.
