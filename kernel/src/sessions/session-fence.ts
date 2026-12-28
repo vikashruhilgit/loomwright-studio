@@ -109,7 +109,6 @@ export function fenceLaunch(req: FenceRequest): FencedLaunch | undefined {
     async end() {
       if (ended) return;
       ended = true;
-      req.fence.after?.(scope);
       try {
         tell(req, await listener.stop());
       } catch {

@@ -98,6 +98,19 @@ async function views() {
   }
   expect("a session has these parts of the kernel's folder, and no more", await kernel(`${STARTER} ls ${d} | tr '\\n' ' '`), "lane-notes loomwright-state memory run-steps session-github session-tmp");
   expect("they work both ways", await kernel(`echo one > ${d}/memory/check-a; ${work(`echo two > ${d}/memory/check-b; cat ${d}/memory/check-a`)}; cat ${d}/memory/check-b; rm ${d}/memory/check-?`), "one\ntwo");
+  // What a session leaves in its own home for the next start, which root does the first part of.
+  await root(["bash", "-c", "mkdir -p /opt/check-root/plugins; chmod 700 /opt/check-root /opt/check-root/plugins"]);
+  const p = "/home/studio-work/.claude";
+  for (const [what, leave] of [
+    ["a link in place of one folder", `rm -rf ${p}/plugins; ln -s /opt/check-root/plugins ${p}/plugins`],
+    ["a link in place of both", `rm -rf ${p}; ln -s /opt/check-root ${p}`],
+    ["a file in place of the folder", `rm -rf ${p}; echo x > ${p}`],
+  ]) {
+    await closed("studio-work", ["bash", "-c", leave]);
+    expect(`the next start works after ${what}`, await kernel(work("touch ~/.claude/plugins/x 2>/dev/null && echo yes || echo no")), "no");
+    expect("and gives nothing of root's away", await root(["stat", "-c", "%U %a", "/opt/check-root", "/opt/check-root/plugins"]), "root 700\nroot 700");
+  }
+  await root(["rm", "-rf", "/opt/check-root"]);
   expect("a session can't change Loomwright", await kernel(work("touch ~/.claude/plugins/x 2>/dev/null && echo yes || echo no")), "no");
   expect("the kernel keeps every processor", await kernel("nproc"), await root(["nproc"]));
   expect("it starts where the kernel says", await kernel(`cd ${w}; ${STARTER} pwd`), w);

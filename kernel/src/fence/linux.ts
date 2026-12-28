@@ -4,7 +4,7 @@
 //
 // Everything is there to read except the homes, which hold only what is this session's. Writing is closed except there.
 import { spawnSync } from "node:child_process";
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
@@ -37,26 +37,37 @@ function ensure(path: string, want: "file" | "folder"): string {
   return path;
 }
 
-/** What git would run or obey later, outside the box: closed for writing. And the folders that hold it, so none can be swapped for another. */
-function gitParts(git: GitDirs): { readonly closed: string[]; readonly held: string[] } {
+/** A file with exactly `says` in it. Git writes nothing else there, so anything else is put right. */
+function saying(path: string, says: string): string {
+  if (readFileSync(ensure(path, "file"), "utf8").trim() !== says) writeFileSync(path, `${says}\n`);
+  return path;
+}
+
+/**
+ * The lines for a project's git folder: what git would run or obey later, outside the box, is closed for writing, and
+ * the folders that hold it can't be swapped for others. All worktrees' own folders are closed too, but this session's:
+ * so it can't add or remove one.
+ */
+function gitLines(git: GitDirs): string[] {
   const at = (...p: string[]): string => join(git.common, ...p);
-  const held = [ensure(at("info"), "folder"), ensure(at("objects"), "folder"), ensure(at("objects", "info"), "folder"), ensure(at("worktrees"), "folder")];
+  const held = [ensure(at("info"), "folder"), ensure(at("objects"), "folder"), ensure(at("objects", "info"), "folder")];
   const closed = [
-    ...["hooks", "modules"].map((d) => ensure(at(d), "folder")),
+    ...["hooks", "modules", "worktrees"].map((d) => ensure(at(d), "folder")),
     // Empty, each of these says nothing.
     ...["config", "config.worktree", join("info", "attributes"), join("objects", "info", "alternates"), join("objects", "info", "http-alternates")].map((f) => ensure(at(f), "file")),
+    // Where the shared part is: here. Git leaves it out of a main folder and takes this as the same.
+    saying(at("commondir"), "."),
   ];
-  for (const name of readdirSync(at("worktrees"))) {
-    const own = at("worktrees", name);
-    if (kindOf(own) !== "folder") continue;
-    held.push(own);
-    // `commondir` and `gitdir` say where that worktree belongs. One without them is broken already, and git makes neither again.
-    closed.push(ensure(join(own, "config.worktree"), "file"), ...["commondir", "gitdir"].map((f) => join(own, f)).filter((f) => kindOf(f) === "file"));
+  const lines = [git.common, ...held].flatMap(write).concat(closed.flatMap(read));
+  if (git.own !== undefined) {
+    const mine = (f: string): string => join(git.own as string, f);
+    lines.push(...write(git.own), ...[ensure(mine("config.worktree"), "file"), saying(mine("commondir"), "../.."), mine("gitdir"), join(git.top, ".git")].flatMap(read));
   }
-  const pointer = join(git.top, ".git");
-  if (kindOf(pointer) === "file") closed.push(pointer);
-  return { closed, held };
+  return lines;
 }
+
+const write = (p: string): string[] => ["--bind", p, p];
+const read = (p: string): string[] => ["--ro-bind", p, p];
 
 /** The folder where Claude keeps one conversation. Each has its own, so no session reads another's. */
 const recordsOf = (home: string, conversation: string): string => join(home, ".claude", "boxed", basename(conversation));
@@ -66,8 +77,6 @@ export function linuxBox(scope: FenceScope): string[] {
   const [cwd, home, data, tmp] = [scope.cwd, scope.homeDir, scope.dataDir, scope.tmpDir].map(resolvedPath) as [string, string, string, string];
   const git = gitDirsOf(cwd);
   const work = [...new Set([cwd, ...(git === undefined ? [] : [git.top, git.common])])].filter((d) => mayWriteIn(d, home, data));
-  const write = (p: string): string[] => ["--bind", p, p];
-  const read = (p: string): string[] => ["--ro-bind", p, p];
   const args = ["--unshare-user", "--disable-userns", "--unshare-pid", "--unshare-ipc", ...read("/"), "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", data];
   for (const p of [".gitconfig", join(".config", "git"), join(".claude", "plugins")].map((n) => join(home, n))) args.push("--ro-bind-try", p, p);
   if (scope.conversation !== undefined) {
@@ -80,53 +89,12 @@ export function linuxBox(scope: FenceScope): string[] {
   // A folder it may see but not write in, such as one that holds a home: only what the lines above left of it.
   for (const d of scope.readOnly) args.push(...read(resolvedPath(d)));
   for (const d of [...scope.readWrite.map(resolvedPath), tmp]) args.push(...write(d));
-  if (git !== undefined && work.some((d) => isInsideResolved(git.common, d))) {
-    const parts = gitParts(git);
-    for (const d of [git.common, ...parts.held]) args.push(...write(d));
-    for (const p of parts.closed) args.push(...read(p));
-  }
+  if (git !== undefined && work.some((d) => isInsideResolved(git.common, d))) args.push(...gitLines(git));
   return [...args, "--chdir", cwd];
 }
 
 function wrap(command: { readonly command: string; readonly args: readonly string[] }, scope: FenceScope): FencedCommand {
-  after(scope); // A session that ended with its kernel had no end of its own.
-  knownWorktrees.set(scope.tag, new Set(gitOf(scope)?.worktrees ?? []));
   return { command: BOX, args: [...linuxBox(scope), "--", command.command, ...command.args] };
-}
-
-/** The worktrees that were there when a session started, by its tag: `gitParts` closed theirs. */
-const knownWorktrees = new Map<string, ReadonlySet<string>>();
-
-/** The project's git folder and its worktrees, when the session could write there. */
-function gitOf(scope: FenceScope): { readonly common: string; readonly worktrees: string[] } | undefined {
-  const git = gitDirsOf(scope.cwd);
-  if (git === undefined || !mayWriteIn(git.common, resolvedPath(scope.homeDir), resolvedPath(scope.dataDir))) return undefined;
-  const all = join(git.common, "worktrees");
-  return { common: git.common, worktrees: kindOf(all) === "folder" ? readdirSync(all).filter((n) => kindOf(join(all, n)) === "folder") : [] };
-}
-
-/**
- * What a box can't close, because it wasn't there yet: a `commondir` in a main `.git` (git never makes one, and an empty
- * one would break it), and what a worktree that the session added says about where it belongs. Put right here.
- */
-function after(scope: FenceScope): void {
-  const known = knownWorktrees.get(scope.tag);
-  knownWorktrees.delete(scope.tag);
-  try {
-    const git = gitOf(scope);
-    if (git === undefined) return;
-    if (basename(git.common) === ".git") rmSync(join(git.common, "commondir"), { force: true });
-    if (known === undefined) return;
-    for (const name of git.worktrees.filter((n) => !known.has(n))) {
-      const own = join(git.common, "worktrees", name);
-      rmSync(join(own, "config.worktree"), { recursive: true, force: true });
-      // Git writes exactly this. Anything else leads out of the project: without the file, git no longer takes it for a worktree.
-      const says = join(own, "commondir");
-      if (kindOf(says) !== "file" || readFileSync(says, "utf8").trim() !== "../..") rmSync(says, { recursive: true, force: true });
-    }
-  } catch {
-    // Gone with its folder.
-  }
 }
 
 /** Try it with made-up secrets: each must be readable without the box, or the try proves nothing, and closed inside it. */
@@ -177,7 +145,6 @@ export function linuxFence(): Fence {
       return result;
     },
     wrap,
-    after,
     // Linux tells nobody what it refused: a session is told "no such file", and that is all.
     listen: () => ({ stop: async () => [] }),
   };

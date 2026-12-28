@@ -303,6 +303,21 @@ describe("Worktrees and Loomwright leftovers (D133)", () => {
     expect(by[`${C}/.claude/worktrees/gone`]).toMatchObject({ size_mb: null, why: "Nothing to lose: the folder is already gone." });
   });
 
+  it("where another user runs the sessions, it asks as that user too, and an empty answer is no answer", async () => {
+    const list = `worktree ${C}\n\nworktree ${C}/.claude/worktrees/w\nbranch refs/heads/w\n`;
+    const scan = async (theirs: string): Promise<string> => {
+      const exec: ExecFn = async (file, args, options) => {
+        if (file === "/usr/sbin/lsof") return okR(options?.asSessions === true ? theirs : "p1\nfcwd\nn/\n");
+        if (args.includes("list")) return okR(list);
+        return okR(args.includes("--abbrev-ref") ? "origin/w\n" : args.includes("--count") ? "0\n" : "");
+      };
+      return (await scanWorktrees({ exec, git: "/usr/bin/git", secondUser: true, checkouts: [C], workspaceIds: {}, now: () => new Date(NOW) })).rows[0]?.why ?? "";
+    };
+    expect(await scan("p2\nfcwd\nn/\n")).toMatch(/^Clean and pushed/);
+    expect(await scan(`p77\nfcwd\nn${C}/.claude/worktrees/w/app\n`)).toContain("in use: process 77 runs in it");
+    expect(await scan("")).toContain("in use: unknown");
+  });
+
   it("treats every worktree as possibly in use when the process read fails (fail closed)", async () => {
     const { exec } = fakeExec({
       [`/usr/bin/git -C ${C} worktree list --porcelain`]: okR(`worktree ${C}\n\nworktree ${C}/.claude/worktrees/clean\nbranch refs/heads/x\n`),

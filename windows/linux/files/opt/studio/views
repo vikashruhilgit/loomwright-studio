@@ -16,11 +16,15 @@ H=/home/studio W=/home/studio-work D=/home/studio/.loomwright-studio
 # The parts of the kernel's folder that sessions work with. `kernel/src/sessions/work-user.ts` says what each is for.
 SHARED="loomwright-state session-github run-steps lane-notes memory session-tmp"
 k=$(id -u studio) w=$(id -u studio-work)
-install -d -o studio -g studio -m 700 $D $H/.claude
-install -d -o studio -g studio -m 755 $H/.claude/plugins
-install -d -o studio-work -g studio-work -m 700 $W/.claude
-install -d -o studio-work -g studio-work -m 755 $W/.claude/plugins
-for s in $SHARED; do install -d -o studio-work -g studio-work -m 700 $D/$s; done
+# Each home belongs to its user, who can put a link anywhere in it. So root makes and changes nothing there by name: the
+# user makes the folders, and what is in the way of one is taken away.
+folders() {
+  setpriv --reuid "$1" --regid "$1" --clear-groups bash -c \
+    'umask 077; for p; do if [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; then rm -f "$p"; fi; mkdir -p "$p"; done' folders "${@:2}"
+}
+folders "$k" $D $H/.claude $H/.claude/plugins $(for s in $SHARED; do echo $D/$s; done)
+folders "$w" $W/.claude $W/.claude/plugins || echo "views: the sessions' home isn't as it should be" >&2
+for s in $SHARED; do chown -h studio-work:studio-work $D/$s; done
 mkdir -p /run/studio; mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run/studio
 : > /run/studio/work-view
 sessions() {
@@ -29,8 +33,16 @@ sessions() {
   mount -t tmpfs -o mode=755,nosuid,nodev tmpfs $H
   local r=/run/studio/real
   for s in $SHARED; do mkdir -p $D/$s; mount --bind $r/.loomwright-studio/$s $D/$s; done
-  mkdir -p $H/.claude/plugins
-  for p in $H $W; do mount --bind $r/.claude/plugins $p/.claude/plugins; mount -o remount,bind,ro,nosuid,nodev $p/.claude/plugins; done
+  mkdir -p $H/.claude/plugins /run/studio/plugins
+  mount --bind $r/.claude/plugins /run/studio/plugins
+  mount -o remount,bind,ro,nosuid,nodev /run/studio/plugins
+  for p in $H/.claude/plugins $W/.claude/plugins; do
+    # Opened first, so that it is the very folder that was looked at. A session's own link gets nothing.
+    # The older call is the one that takes an open folder by its number.
+    if exec 9<$p && [ "$(readlink /proc/self/fd/9)" = $p ]; then LIBMOUNT_FORCE_MOUNT2=always mount --no-canonicalize --bind /run/studio/plugins /proc/$$/fd/9; fi
+    exec 9<&-
+  done
+  umount /run/studio/plugins
   mount -o remount,ro,nosuid,nodev $H
   umount $r; umount /run/studio
 }

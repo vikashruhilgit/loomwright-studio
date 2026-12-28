@@ -1,10 +1,10 @@
 // The rules of the Linux box, as text: what each line does on a real Linux is tried in CI (`windows/linux/box.mjs`).
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { linuxBox, linuxFence } from "../src/fence/linux.js";
+import { linuxBox } from "../src/fence/linux.js";
 import type { FenceScope } from "../src/fence/types.js";
 
 let root: string;
@@ -46,16 +46,20 @@ describe("linuxBox", () => {
     const args = linuxBox(scope);
     const git = (f: string): string => p("home/work/.git", f);
     const from = last(args, p("home/work"))?.at ?? 0;
-    for (const f of ["hooks", "modules", "config", "config.worktree", "info/attributes", "objects/info/alternates", "objects/info/http-alternates", "worktrees/wt/config.worktree", "worktrees/wt/commondir", "worktrees/wt/gitdir"]) {
+    for (const f of ["hooks", "modules", "config", "config.worktree", "info/attributes", "objects/info/alternates", "objects/info/http-alternates", "commondir", "worktrees"]) {
       expect([f, last(args, git(f))?.how]).toEqual([f, "read"]);
       expect(last(args, git(f))?.at).toBeGreaterThan(from);
     }
-    for (const f of ["", "info", "objects", "objects/info", "worktrees", "worktrees/wt"]) expect([f, last(args, git(f))?.how]).toEqual([f, "write"]);
+    for (const f of ["", "info", "objects", "objects/info"]) expect([f, last(args, git(f))?.how]).toEqual([f, "write"]);
     // The files made for it change nothing for git.
     expect(execFileSync("git", ["-C", p("home/work"), "fsck"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })).toBe("");
     expect(execFileSync("git", ["-C", p("home/wt"), "status", "--porcelain"], { encoding: "utf8" })).toBe("");
     // In the worktree, its pointer too.
-    expect(last(linuxBox({ ...scope, cwd: p("home/wt") }), p("home/wt/.git"))?.how).toBe("read");
+    const there = linuxBox({ ...scope, cwd: p("home/wt") });
+    expect(last(there, p("home/wt/.git"))?.how).toBe("read");
+    expect(last(there, git("worktrees/wt"))?.how).toBe("write");
+    expect(last(there, git("worktrees/wt"))?.at).toBeGreaterThan(last(there, git("worktrees"))?.at ?? 0);
+    for (const f of ["config.worktree", "commondir", "gitdir"]) expect(last(there, git(`worktrees/wt/${f}`))?.how).toBe("read");
   });
 
   it("refuses a link where it would close a file, and never makes one's target", () => {
@@ -78,27 +82,23 @@ describe("linuxBox", () => {
     expect(lstatSync(p("home/.claude/boxed/x")).mode & 0o777).toBe(0o700);
   });
 
-  it("puts right what a worktree that the session added says, and leaves the others alone", () => {
-    const g = (...a: string[]): string => execFileSync("git", ["-C", p("home/work"), "-c", "user.name=a", "-c", "user.email=a@b", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    g("commit", "-q", "--allow-empty", "-m", "one");
-    g("worktree", "add", "-q", p("home/old"));
-    const own = (n: string, f: string): string => p("home/work/.git/worktrees", n, f);
-    writeFileSync(own("old", "config.worktree"), "[a]\n\tb = c\n");
-    const fence = linuxFence();
-    fence.wrap({ command: "x", args: [] }, scope);
-    g("worktree", "add", "-q", p("home/good"));
-    g("worktree", "add", "-q", p("home/bad"));
-    writeFileSync(own("good", "config.worktree"), "[a]\n\tb = c\n");
-    writeFileSync(own("bad", "commondir"), `${p("elsewhere")}\n`);
-    fence.after?.(scope);
-    expect(["old", "good"].map((n) => existsSync(own(n, "config.worktree")))).toEqual([true, false]);
-    expect(["old", "good", "bad"].map((n) => existsSync(own(n, "commondir")))).toEqual([true, true, false]);
-    expect(execFileSync("git", ["-C", p("home/good"), "status", "--porcelain"], { encoding: "utf8" })).toBe("");
-  });
-
-  it("removes what would send a later git to other settings", () => {
-    writeFileSync(p("home/work/.git/commondir"), "/elsewhere\n");
-    linuxFence().after?.(scope);
-    expect(existsSync(p("home/work/.git/commondir"))).toBe(false);
+  it("closes the other worktrees whole, and says in each place where the shared part is", () => {
+    const g = (dir: string, ...a: string[]): string => execFileSync("git", ["-C", p(dir), "-c", "user.name=a", "-c", "user.email=a@b", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    g("home/work", "commit", "-q", "--allow-empty", "-m", "one");
+    g("home/work", "worktree", "add", "-q", p("home/wt"));
+    const own = (f: string): string => p("home/work/.git/worktrees/wt", f);
+    writeFileSync(own("commondir"), `${p("elsewhere")}\n`);
+    writeFileSync(p("home/work/.git/commondir"), `${p("elsewhere")}\n`);
+    linuxBox({ ...scope, cwd: p("home/wt") });
+    expect([own("commondir"), p("home/work/.git/commondir")].map((f) => readFileSync(f, "utf8"))).toEqual(["../..\n", ".\n"]);
+    // Git takes both as it did before.
+    for (const dir of ["home/work", "home/wt"]) {
+      g(dir, "commit", "-q", "--allow-empty", "-m", "two");
+      g(dir, "branch", "-q", `b-${dir.slice(5)}`);
+      expect(g(dir, "status", "--porcelain")).toBe("");
+    }
+    g("home/work", "worktree", "add", "-q", p("home/more"));
+    expect(g("home/more", "fsck") + g("home/work", "gc", "-q")).toBe("");
+    expect(g("home/work", "worktree", "list").trim().split("\n")).toHaveLength(3);
   });
 });

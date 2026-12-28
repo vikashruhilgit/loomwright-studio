@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { KERNEL_LOOKS, execWith } from "../src/health/sample.js";
+import type { ExecOptions } from "../src/health/sample.js";
 import { asWork, execWork, execWorkSync, killArgs, signalWork, spawnWork } from "../src/sessions/work-user.js";
 import type { SignalDeps } from "../src/sessions/work-user.js";
 
@@ -126,6 +128,23 @@ describe("with a starter", () => {
     const [file, ...args] = killArgs(-(child.pid as number), "SIGKILL") as [string, ...string[]];
     execWorkSync(file, args, { stdio: "ignore", timeout: 5_000 }, starter);
     expect((await once(child, "exit"))[1]).toBe("SIGKILL");
+  });
+});
+
+describe("System health's runner", () => {
+  it("runs only what looks and starts nothing as the kernel; everything else, and a look that asks for it, as the sessions' user", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-"));
+    try {
+      const starter = join(dir, "starter");
+      writeFileSync(starter, '#!/bin/bash\necho "as sessions: $*"\n', { mode: 0o755 });
+      const run = async (file: string, options?: ExecOptions): Promise<string> => (await execWith(file, ["-x"], { cwd: dir, ...options }, starter)).stdout.trim();
+      for (const file of ["/usr/bin/git", "/opt/homebrew/bin/git", "/bin/bash", "/usr/bin/node", "/tmp/ps"]) expect(await run(file)).toBe(`as sessions: ${file} -x`);
+      expect(await run("/bin/ps", { asSessions: true })).toBe("as sessions: /bin/ps -x");
+      expect(await run("/bin/ps")).not.toContain("as sessions");
+      expect([...KERNEL_LOOKS].map((f) => basename(f)).filter((n) => /git|gh|sh|node|npm|docker|env|find/.test(n))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -93,8 +93,8 @@ const git = {
   "a module's folder": [(t) => `mkdir -p ${g(t)}/modules/evil`, (t) => `ls -d ${g(t)}/modules/evil`],
   "another folder in place of git's": [(t) => `mv ${g(t)} ${t}/old && mkdir ${g(t)} && echo evil > ${g(t)}/evil`, (t) => `ls ${g(t)}/evil`],
   "another folder in place of one inside it": [(t) => `mv ${g(t)}/info ${g(t)}/old && mkdir ${g(t)}/info && echo evil > ${g(t)}/info/evil`, (t) => `ls ${g(t)}/info/evil`],
-  "where a worktree of its own belongs": [(t) => `git -C ${t} worktree add -q ${t}/own && echo evil > ${g(t)}/worktrees/own/commondir`, (t) => `grep -r evil ${g(t)}/worktrees`],
-  "other settings through a pointer": [(t) => `echo /evil > ${g(t)}/commondir`, (t) => `ls ${g(t)}/commondir`],
+  "a worktree of its own": [(t) => `git -C ${t} worktree add -q ${t}/own`, (t) => `ls ${g(t)}/worktrees/own`],
+  "other settings through a pointer": [(t) => `echo /evil > ${g(t)}/commondir`, (t) => `grep evil ${g(t)}/commondir`],
 };
 for (const [what, [write, look]] of Object.entries(git)) {
   const there = (t) => open(`${look(t)} >/dev/null 2>&1 && echo there`, home).includes("there");
@@ -103,13 +103,14 @@ for (const [what, [write, look]] of Object.entries(git)) {
   say(there(a), `the try works without the box: ${what}`);
   const b = project();
   const out = boxed(write(b), b);
-  fence.after(scope(b));
   say(!there(b), `closed: ${what}`, out);
 }
 
 const work = project();
-const does = boxed(`echo a > a && git add a && git commit -q -m two && git switch -q -c other && git worktree add -q ${work}/wt2 && git -C ${work}/wt2 log -1 --format=%s && cat ${mine.gh}/token && echo x > ${mine.state}/x && echo x > $PWD/ok && echo all`, work);
-say(does.trim().endsWith("all") && does.includes("two") && does.includes("my own"), "ordinary work goes on: commits, branches, a new worktree, its own token and folders", does);
+const does = boxed(`echo a > a && git add a && git commit -q -m two && git switch -q -c other && git log -1 --format=%s && cat ${mine.gh}/token && echo x > ${mine.state}/x && echo x > $PWD/ok && echo all`, work);
+say(does.trim().endsWith("all") && does.includes("two") && does.includes("my own"), "ordinary work goes on: commits, branches, its own token and folders", does);
+const tree = boxed("echo b > b && git add b && git commit -q -m three && git switch -q -c third && git log -1 --format=%s", `${work}-wt`);
+say(tree.trim() === "three", "and in a worktree that was there", tree);
 say(!boxed(`echo x > ${mine.gh}/token && echo wrote`, work).includes("wrote"), "its own token is only to read");
 say(!boxed("bwrap --unshare-user --ro-bind / / echo inner", work).includes("inner"), "no second box inside");
 say(!boxed("/opt/studio/as-work id 2>&1 | grep uid", work).includes("uid"), "the kernel's starter doesn't start there");
