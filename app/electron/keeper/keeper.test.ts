@@ -287,9 +287,10 @@ describe("the app's way to the keeper", () => {
     let answer: KeeperAnswer = { state: "running", port: 4321, token: "a".repeat(64) };
     const door = await openDoor(dir, () => answer);
     expect(await askKeeper(dir)).toEqual(answer);
-    const text = readFileSync(join(dir, DOOR_FILENAME), "utf8");
-    expect(text).not.toContain("4321");
-    expect(text).not.toContain(answer.state === "running" ? answer.token : "");
+    // Only the pipe's name and the code. Both are random, so looking for the port's digits in the text would fail by chance.
+    const told = JSON.parse(readFileSync(join(dir, DOOR_FILENAME), "utf8")) as Record<string, string>;
+    expect(told).toEqual({ name: expect.stringMatching(process.platform === "win32" ? /^\\\\\.\\pipe\\loomwright-studio-[0-9a-f]{32}$/ : /[/\\][0-9a-f]{8}\.sock$/), code: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(Object.values(told)).not.toContain("a".repeat(64));
     expect(await connectionStateOf(dir)).toEqual({ where: { state: "found", port: 4321 }, token: "a".repeat(64) });
     answer = { state: "starting" };
     expect(await connectionStateOf(dir)).toEqual({ where: { state: "unreachable", reason: "daemon_not_running" }, token: undefined });
