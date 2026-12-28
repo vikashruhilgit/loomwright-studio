@@ -55,6 +55,11 @@ interface Stored {
 const DEFAULTS: Stored = Object.freeze({ voice: null, wordsPerMinute: VOICE_SPEED.normal });
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** The system's own code for a failure (`ENOSPC`), never its words, which can name a path. */
+const codeOf = (err: unknown): string => {
+  const code = isRecord(err) ? err.code : undefined;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{0,39}$/.test(code) ? code : "unknown";
+};
 const isSpeed = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= VOICE_SPEED.min && value <= VOICE_SPEED.max && value % VOICE_SPEED.step === 0;
 
@@ -127,6 +132,7 @@ export function createVoice(options: { readonly dir: () => string; readonly spea
   let tail: Promise<unknown> = Promise.resolve();
   // What macOS listed last. The slider sends a change per step, and asking `say` for each would lag behind it.
   let known: readonly VoiceOption[] = [];
+  let unread: string | undefined;
 
   const read = (): Promise<Stored> => {
     stored ??= (async () => parseStoredVoice(await readFile(join(dir(), VOICE_FILENAME), "utf8")))().catch(() => DEFAULTS);
@@ -135,15 +141,17 @@ export function createVoice(options: { readonly dir: () => string; readonly spea
   const voices = async (): Promise<readonly VoiceOption[]> => {
     try {
       known = parseVoices(await speaker.list());
-    } catch {
+      unread = undefined;
+    } catch (err) {
       known = [];
+      unread = codeOf(err);
       console.warn("loomwright-studio: could not list this Mac's voices");
     }
     return known;
   };
   const settings = ({ voice, wordsPerMinute }: Stored, list: readonly VoiceOption[]): VoiceSettings => {
     const gone = voice !== null && !list.some((v) => v.name === voice);
-    return { voices: list, voice: gone || voice === null ? defaultVoice(list) : voice, wordsPerMinute, gone: gone ? voice : null };
+    return { voices: list, voice: gone || voice === null ? defaultVoice(list) : voice, wordsPerMinute, gone: gone ? voice : null, ...(unread === undefined ? {} : { unread }) };
   };
   const stop = (): void => {
     turn += 1;
@@ -162,14 +170,15 @@ export function createVoice(options: { readonly dir: () => string; readonly spea
         // What is being heard is no longer what is chosen.
         stop();
         const next: Stored = { ...now, ...change };
-        stored = Promise.resolve(next);
         try {
           await mkdir(dir(), { recursive: true });
           await writeAtomically(join(dir(), VOICE_FILENAME), `${JSON.stringify(next)}\n`);
-        } catch {
-          // As `prefs.json`: the change holds for this run.
+        } catch (err) {
+          // What was kept stays in use, so what Settings shows and what a restart finds are the same.
           console.warn("loomwright-studio: could not save the voice");
+          return { ...settings(now, list), unsaved: codeOf(err) };
         }
+        stored = Promise.resolve(next);
         return settings(next, list);
       });
       tail = run.catch(() => undefined);

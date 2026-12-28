@@ -24,6 +24,7 @@ import { INTEGRATIONS_TEST_IDS as IDS, mcpRefusalCopy } from "./model";
 import { BoxGlyph, CheckGlyph, ChevronGlyph, ConnectFact, ExternalGlyph, LockGlyph, ServiceTile, WarnGlyph } from "./parts";
 import "./integrations.css";
 import { WORDS } from "../../platform/words";
+import { FailureInfo } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
 
@@ -399,6 +400,7 @@ function RefusedBand({ attempt }: Pick<GmailSetupProps, "attempt">) {
       <span>
         <b>{copy.title}.</b> {copy.text}
       </span>
+      {refused.refusal.kind === "unanswered" ? <FailureInfo report={refused.refusal.failure.report} /> : null}
     </div>
   );
 }

@@ -244,6 +244,18 @@ describe("before and instead of a talk", () => {
     expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message Wright" }).value).toBe("Half a thought\nWhat is running?");
   });
 
+  it("one refused try is never called three, and the actual error is one press away", async () => {
+    const t = await show();
+    t.fake.route("POST /ask", () => ({ ok: false, status: 409, body: { error: "settings_invalid" } }));
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "turn", text: "What is running?" });
+    expect(screen.getByRole("alert").textContent).toContain("That didn't reach WrightThe kernel refused, so nothing was sent. Your words wait in the message box.");
+    expect(screen.getByRole("alert").textContent).not.toContain("three");
+    await t.press("Show the actual error");
+    expect(screen.getByTestId("failure-details").textContent).toContain("settings_invalid");
+  });
+
   it("a window that can't reach the microphone shows no control", () => {
     render(<App api={fakeBridge().bridge} registry={createCommandRegistry()} />);
     expect(screen.queryByTestId("talk-control")).toBeNull();

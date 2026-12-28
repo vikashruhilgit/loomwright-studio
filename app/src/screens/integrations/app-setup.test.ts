@@ -319,8 +319,16 @@ describe("Cancel, Escape and the backdrop", () => {
   it("says so when the kernel could not be told to close the window", async () => {
     const kernel = await startSetup({ appCancel: () => UNREACHABLE });
     fireEvent.click(screen.getByTestId(IDS.appCancel));
-    await waitFor(() => expect(dialog().textContent).toContain("couldn't reach the kernel to close the setup window"));
+    await waitFor(() => expect(dialog().textContent).toContain("Couldn't reach the kernel, so the setup window is still open. It closes by itself at"));
+    expect(dialog().textContent).not.toContain("the setup window is closed");
     expect(cancelCalls(kernel)).toHaveLength(1);
+  });
+
+  it("doesn't say the window is closed when the kernel failed inside", async () => {
+    await startSetup({ appCancel: () => refused(500, { error: "internal" }) });
+    fireEvent.click(screen.getByTestId(IDS.appCancel));
+    await waitFor(() => expect(dialog().textContent).toContain("Something failed inside the kernel, so Studio can't tell if that worked."));
+    expect(dialog().textContent).not.toContain("the setup window is closed");
   });
 
   it("a dialog that goes away while the setup runs cancels its window", async () => {
@@ -400,12 +408,14 @@ describe("every refusal shows the mockup's copy, never the kernel's message", ()
     expectCopy(viewOf(reason));
   });
 
-  it("not_implemented (the route before the kernel item lands) and an unknown code show setup-failed's copy", async () => {
+  it("a kernel that has no such route doesn't blame GitHub, and an unknown reason from GitHub shows setup-failed's copy", async () => {
     await startScreen({ connectors: none, appSetup: () => refused(501, { error: "not_implemented", message: RAW }) });
     fireEvent.click(screen.getByTestId(IDS.emptyConnect));
     fireEvent.click(screen.getByTestId(IDS.choiceApp));
     await waitFor(() => expect(phase()).toBe("failed"));
-    expectCopy("failed");
+    expect(screen.getByTestId(IDS.appOutcome).textContent).toContain("Something failed inside the kernel, so Studio can't tell if that worked.");
+    expect(dialog().textContent).not.toContain("GitHub didn't finish");
+    expect(dialog().textContent).not.toContain(RAW);
     expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Not connected · setup did not finish");
 
     cleanup();
@@ -420,6 +430,11 @@ describe("every refusal shows the mockup's copy, never the kernel's message", ()
     fireEvent.click(screen.getByTestId(IDS.emptyConnect));
     fireEvent.click(screen.getByTestId(IDS.choiceApp));
     await waitFor(() => expect(phase()).toBe("failed"));
+    // GitHub was never asked, so it isn't blamed.
+    expect(screen.getByTestId(IDS.appOutcome).textContent).toContain("Couldn't reach the kernel, so nothing was connected.");
+    expect(dialog().textContent).not.toContain("GitHub didn't finish");
+    fireEvent.click(within(dialog()).getByTestId("failure-info"));
+    expect(within(dialog()).getByTestId("failure-details").textContent).toContain("daemon_not_running");
     expect(kernel.opened).toEqual([]);
     expect(cancelCalls(kernel)).toHaveLength(0);
   });
@@ -444,13 +459,14 @@ describe("every refusal shows the mockup's copy, never the kernel's message", ()
 });
 
 describe("the channel refuses the setup_url", () => {
-  it("shows setup-failed's copy, never nothing, and does not leave the window open", async () => {
+  it("says that the browser didn't open, never nothing, and does not leave the window open", async () => {
     const kernel = await startScreen({ connectors: none });
     kernel.openAnswer = () => false;
     fireEvent.click(screen.getByTestId(IDS.emptyConnect));
     fireEvent.click(screen.getByTestId(IDS.choiceApp));
     await waitFor(() => expect(phase()).toBe("failed"));
-    expect(dialog().textContent).toContain("GitHub didn't finish setting the App up.");
+    expect(dialog().textContent).toContain("Studio couldn't open GitHub in your browser, so nothing was connected.");
+    expect(dialog().textContent).not.toContain("GitHub didn't finish");
     expect(kernel.opened).toEqual([SETUP_URL]);
     await waitFor(() => expect(cancelCalls(kernel)).toHaveLength(1));
   });

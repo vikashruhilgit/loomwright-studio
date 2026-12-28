@@ -19,6 +19,7 @@
 // - Words that couldn't be sent wait in Chat's message box. Nothing heard is written to disk here.
 import { TALK_LIMITS } from "../api/contract";
 import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkEnd, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
+import type { Failure } from "../components/Failure/failure-model";
 import { askBodyOf } from "../screens/chat/continuity";
 import { WRIGHT, write } from "../screens/chat/model";
 import { CHECKING, STILL_CHECKING, isNicety, plainlyAsks } from "./meant";
@@ -93,7 +94,10 @@ type HeldByMac = "locked" | "asleep" | "dark";
 export type HeldWhy = "asked" | "quiet" | "again" | HeldByMac;
 
 /** Why there is no talk: it couldn't start, or it ended without the owner's press. */
-export type TalkProblem = Exclude<TalkStart, "started" | "ask"> | Exclude<TalkEnd, "stopped" | HeldByMac> | "held" | "killed" | "unsent" | "waits";
+export type TalkProblem = Exclude<TalkStart, "started" | "ask"> | Exclude<TalkEnd, "stopped" | HeldByMac> | "held" | "killed" | "unsent" | "waits" | "queued";
+
+/** The kernel's reasons for a message that waits which are limits (`kernel/src/budget`); any other is not called one. */
+const AT_A_LIMIT = /^admission_refused: (?:cap_parked|agent_daily_limit|agent_sessions_at_once);/;
 
 /** The newest answer as it is said aloud. */
 export interface TalkAnswer {
@@ -128,11 +132,13 @@ export interface TalkState {
   /** What the last turn came to. */
   readonly last: { readonly kind: "answer" | "failed"; readonly text: string } | { readonly kind: "not-for-wright"; readonly text: string; /** A change waited for the owner's yes, and the kernel let it go. */ readonly dropped: boolean } | { readonly kind: "stopped" | "dropped" } | null;
   readonly problem: TalkProblem | null;
+  /** Why the words that ended the talk (`unsent`) weren't taken. */
+  readonly failure: Failure | null;
   /** The first-use panel is up: macOS hasn't been asked yet. */
   readonly asking: boolean;
 }
 
-const OFF: TalkState = Object.freeze({ phase: "off", held: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, last: null, problem: null, asking: false });
+const OFF: TalkState = Object.freeze({ phase: "off", held: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, last: null, problem: null, failure: null, asking: false });
 
 export interface TalkParts {
   readonly api: StudioBridge;
@@ -313,8 +319,14 @@ export class Talk {
     if (this.#state.phase !== "off") this.#end(why);
   }
 
+  /** The talk ends over words that were not taken, or may not have been. */
+  #unsent(failure: Failure): void {
+    this.end("unsent");
+    this.#change({ failure });
+  }
+
   dismiss(): void {
-    if (this.#state.problem !== null || this.#state.asking) this.#set({ ...this.#state, problem: null, asking: false });
+    if (this.#state.problem !== null || this.#state.asking) this.#set({ ...this.#state, problem: null, failure: null, asking: false });
   }
 
   #end(problem: TalkProblem | null): void {
@@ -585,6 +597,8 @@ export class Talk {
   async #ask(text: string, heard: boolean, around: AskAround, talk: number, mine: number, current: () => boolean): Promise<void> {
     const place = this.#parts.place();
     let id: number | undefined;
+    // A try with no usable answer may have arrived: a later one that surely didn't doesn't change that.
+    let unsure: Failure | undefined;
     for (let attempt = 0; id === undefined; attempt += 1) {
       const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues, ...(heard ? { heard: true as const } : {}) }), ...(place === undefined ? {} : { place }), ...(Object.keys(around).length === 0 ? {} : { around }) });
       this.#sending = true;
@@ -607,7 +621,8 @@ export class Talk {
         continue;
       }
       const pause = why === undefined ? RETRY_MS[attempt] : undefined;
-      if (pause === undefined) return this.end(why === "kill_switch_engaged" ? "killed" : "unsent");
+      if (sent.failure.report.happened === "unknown") unsure ??= sent.failure;
+      if (pause === undefined) return why === "kill_switch_engaged" ? this.end("killed") : this.#unsent(unsure ?? sent.failure);
       this.#change({ retrying: true });
       await wait(pause);
       if (!current()) return;
@@ -641,8 +656,8 @@ export class Talk {
         this.#voice({ t: "end", n: this.#n });
         return this.#done({ kind: "failed", text: "" });
       }
-      // A limit: the message waits its turn in Chat, and the talk doesn't (D216).
-      if (row?.status === "parked") return this.end("waits");
+      // The message waits its turn in Chat, and the talk doesn't (D216).
+      if (row?.status === "parked") return this.end(AT_A_LIMIT.test(row.detail ?? "") ? "waits" : "queued");
       if (row !== undefined) this.#saysChecking(text, row.session_id);
       await wait(POLL_MS);
     }
