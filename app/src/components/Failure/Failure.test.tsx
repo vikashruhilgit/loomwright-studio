@@ -25,6 +25,7 @@ describe("the sentence", () => {
   it.each([
     ["a deadline", lost("timeout"), "The kernel took too long to answer"],
     ["a lost connection", lost("connection_failed"), "The kernel didn't answer"],
+    ["one call's dropped connection", lost("connection_dropped"), "The connection to the kernel broke off"],
     ["a failure inside the kernel", no(500, { error: "internal_error" }), "Something failed inside the kernel"],
     ["a yes nobody can read", { ok: true, status: 200, body: {} } as ApiResult<unknown>, "Studio couldn't read the kernel's answer"],
     ["an answer nobody can read", no(200, { error: "invalid_response" }), "Studio couldn't read the kernel's answer"],

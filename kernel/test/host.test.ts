@@ -163,8 +163,8 @@ describe("picking the host", () => {
 
 describe("only the Mac's own files know the Mac", () => {
   const MAC_FILES = ["auth/keychain.ts", "notifications/notifier.ts", "health/power.ts", "health/keep-awake.ts"];
-  /** Files that name a program without starting it: a word of the app's contract, a name in the process table, and a hint after a Mac install. */
-  const NAMES_ONLY = ["gui/settings.ts", "health/groups.ts", "service/launchd.ts"];
+  /** Files that name a program without starting it: a word of the app's contract, a name in the process table, a hint after a Mac install, and the safety gate's list of programs that run another. */
+  const NAMES_ONLY = ["gui/settings.ts", "health/groups.ts", "service/launchd.ts", "sessions/windows-names.ts"];
   /** Every source file but the host's own, without its comments. */
   const files = (readdirSync(SRC, { recursive: true, encoding: "utf8" }) as string[])
     .filter((f) => f.endsWith(".ts") && !f.startsWith("host/"))

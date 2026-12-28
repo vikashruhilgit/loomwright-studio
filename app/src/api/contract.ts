@@ -83,6 +83,7 @@ export type RouteOrigin =
   | "d93"
   | "d99"
   | "d112"
+  | "d230"
   | "d115"
   | "d116"
   | "d119"
@@ -392,6 +393,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/health/disk/clean", origin: "d133" },
   { method: "POST", path: "/app/heartbeat", origin: "d112" },
   { method: "POST", path: "/app/failures", origin: "d240" },
+  { method: "GET", path: "/browser/asks", origin: "d230" },
+  { method: "POST", path: "/browser/asks/:id", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
   { method: "PUT", path: "/power/keep-awake", origin: "d222" },
@@ -817,6 +820,8 @@ export interface Approval {
    * `ApprovalView.withdrawn_for_discard`). Present only then. Untrusted text: render escaped.
    */
   readonly withdrawn_for_discard?: string;
+  /** D243: the owner approved it with their phrase, not a press. Present only then. */
+  readonly by_voice?: true;
   /** D220: on a decided email card, what became of the email, in the kernel's words. Absent while Studio is still at it, and on every other card. */
   readonly email_send?: EmailSendView;
   /**
@@ -2977,6 +2982,8 @@ export interface ContractRouteMap {
   "PUT /power/keep-awake": Route<NoQuery, KeepAwakeBody, KeepAwakeResponse>;
   "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
   "POST /app/failures": Route<NoQuery, AppFailureBody, AppHeartbeatResponse>;
+  "GET /browser/asks": Route<NoQuery, undefined, BrowserAskResponse>;
+  "POST /browser/asks/:id": Route<NoQuery, BrowserAnswerBody, { readonly ok: boolean }>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
   "GET /approvals/:id/standing-answer": Route<NoQuery, undefined, CardStandingResponse>;
@@ -5277,9 +5284,19 @@ export type KernelConnectionState =
   /** No `api.json`: the kernel was never started here (the "kernel not installed" state, with the setup commands). */
   | { readonly state: "not_installed"; readonly dataDir: string }
   /** `api.json` exists but its pid is gone, the Keychain token is unreadable, or the API did not answer. */
-  | { readonly state: "unreachable"; readonly reason: KernelUnreachableReason };
+  | { readonly state: "unreachable"; readonly reason: KernelUnreachableReason; readonly answer?: KernelErrorAnswer };
 
-export type KernelUnreachableReason = "api_info_unreadable" | "daemon_not_running" | "token_unavailable" | "token_rejected" | "connection_failed" | "timeout";
+/** What a kernel that did answer its status check said instead of a status (D240): the HTTP status, the code and the kernel's own words. */
+export interface KernelErrorAnswer {
+  readonly status: number;
+  readonly body: ApiError;
+}
+
+/**
+ * `connection_failed`: no connection, and none right after it either, so the kernel is down. `connection_dropped`: one call lost
+ * its connection while nothing says the kernel is down. `answered_error`: the kernel answered its status check with an error.
+ */
+export type KernelUnreachableReason = "api_info_unreadable" | "daemon_not_running" | "token_unavailable" | "token_rejected" | "connection_failed" | "connection_dropped" | "answered_error" | "timeout";
 
 /** One API call's outcome, as the main process hands it to the renderer. */
 export type ApiResult<R> =
@@ -5359,6 +5376,8 @@ export interface StudioBridge {
   microphone?: MicrophoneBridge;
   /** A talk with Wright (D216). It carries words and states, never sound. Optional, as `prefs`. */
   talk?: TalkBridge;
+  /** Approving a card by voice (D243): the switch and the phrase. Optional, as `prefs`. */
+  voiceApproval?: VoiceApprovalBridge;
 }
 
 /**
@@ -5466,9 +5485,10 @@ export interface MicrophoneBridge {
 
 /**
  * What pressing Start talk came to: `started`, or why not. A `MicrophoneState` means what it means there; `older` is a Mac
- * without macOS 26 or Apple silicon, `missing` a Studio built without the listening helper.
+ * without macOS 26 or Apple silicon, `missing` a Studio built without the listening helper; `phrase`: approving by voice is on,
+ * and the owner's phrase can't be read, so it couldn't be kept from Wright (D243).
  */
-export type TalkStart = "started" | "older" | "missing" | Exclude<MicrophoneState, "allowed">;
+export type TalkStart = "started" | "older" | "missing" | "phrase" | Exclude<MicrophoneState, "allowed">;
 
 /**
  * Why the microphone closed. `stopped` is the owner's press or the window going away, and isn't told to the window; `locked`, `asleep`, `dark` (the screen turned
@@ -5486,7 +5506,73 @@ export type TalkEvent =
   /** Right before a `turn`: it was much softer than the ones before it, or other sounds went with it. */
   | { readonly t: "about"; readonly faint: boolean; readonly noise: boolean }
   | TalkVoice
+  /** D243: what was said had the owner's approval phrase in it, or something close, so it goes nowhere. */
+  | { readonly t: "kept-back" }
+  /** D243: the talk waits to start: macOS asks the owner about the Keychain, where the phrase's key is. */
+  | { readonly t: "keychain" }
+  | TalkCard
   | { readonly t: "ended"; readonly why: TalkEnd };
+
+/**
+ * D243: a card being approved by voice. It never holds what the owner said. `until` is a time as `Date.now()` gives it.
+ * `over`: `sent`, `approved` (or `unsent`: approved, and Gmail didn't confirm it), `unclear` (the kernel stopped answering), or why the card still waits. `text` is the
+ * sentence that says why it needs a press.
+ */
+export type TalkCard = { readonly t: "card" } & (
+  | { readonly s: "reading"; readonly id: number; readonly now: string; readonly rest: string }
+  | { readonly s: "listening"; readonly id: number; readonly ask: string; readonly until: number; readonly again?: "yes" | "wrong" | "early" }
+  | { readonly s: "again"; readonly id: number; readonly why: "yes" | "wrong" }
+  | { readonly s: "stopping"; readonly id: number; readonly until: number }
+  | { readonly s: "sending"; readonly id: number }
+  | {
+      readonly s: "over";
+      readonly id: number | null;
+      readonly how: "approved" | "sent" | "unsent" | "unclear" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "deaf" | "voice" | "failed" | "off" | "none" | "hold" | "end-talk" | "ended";
+      readonly text?: string;
+    }
+);
+
+/** D243: which cards to read: those that the owner's spoken message asked for, one of them, or all that wait. */
+export type TalkCards = { readonly message: number } | { readonly card: number } | { readonly all: true };
+
+/** Why words can't be an approval phrase: under three words, too long, everyday words, or words Studio uses itself. */
+export type PhraseWeakness = "short" | "long" | "common" | "taken";
+
+/** D243: approving by voice, as Settings shows it. The phrase itself is never here. */
+export interface VoiceApprovalState {
+  /** `null`: the kernel didn't answer. */
+  readonly on: boolean | null;
+  /** When the phrase was set, or `null` for none. */
+  readonly since: IsoTime | null;
+  /** Studio has no phrase it can read although one is needed: the Keychain said no, or the file is damaged or gone. */
+  readonly unreadable: boolean;
+}
+
+/** How often the owner says a phrase before it is kept. */
+export const VOICE_TRIES = 3;
+/** One time the owner said the phrase to try it: what the Mac wrote, and whether that is close enough to it. */
+export interface PhraseTry {
+  readonly n: number;
+  readonly words: string;
+  readonly same: boolean;
+}
+/** How listening for a phrase ended. `works`: it can be saved. */
+export type PhraseHeard = "works" | "differs" | "heard" | "quiet" | "talking" | "stopped" | Exclude<TalkStart, "started" | "phrase"> | TalkEnd;
+
+export interface VoiceApprovalBridge {
+  get(): Promise<VoiceApprovalState>;
+  /** Turns it off, or on again with the phrase that is kept. Rejects when nothing changed. */
+  set(on: boolean): Promise<VoiceApprovalState>;
+  /** Whether these words could be a phrase; `null` when they could. */
+  weakness(text: string): Promise<PhraseWeakness | null>;
+  /** Opens the microphone once, to pick a phrase by saying it (`null`), or three times to try `text`. `onTry` tells each. */
+  listen(text: string | null): Promise<PhraseHeard>;
+  onTry(listener: (heard: PhraseTry) => void): () => void;
+  /** Closes the microphone, and forgets what was tried. */
+  cancel(): Promise<void>;
+  /** Keeps the phrase that was just tried, and turns approving by voice on. Rejects when it couldn't. */
+  save(): Promise<VoiceApprovalState>;
+}
 
 /**
  * How Wright's voice is getting on with answer `n`: `on` as sentence `i` begins, `done` when all of it was said, `cut` when
@@ -5525,6 +5611,10 @@ export interface TalkBridge {
   limits(): Promise<TalkLimits>;
   /** One or more of the choices above. Anything else changes nothing. Counts from the next talk. */
   setLimits(patch: Partial<TalkLimits>): Promise<TalkLimits>;
+  /** D243: reads these cards to the owner, who may approve one with their phrase. `false`: that is off, and nothing was done. Answers when it is over. */
+  cards(which: TalkCards): Promise<boolean>;
+  /** Stops the card that is read, answered or about to be approved: it waits. */
+  stopCard(): Promise<void>;
   onEvent(listener: (event: TalkEvent) => void): () => void;
 }
 
@@ -6325,6 +6415,30 @@ export interface AppHeartbeatBody {
 
 export interface AppHeartbeatResponse {
   readonly ok: true;
+  /** D230: a browser task is on, so the app should ask what to do (`GET /browser/asks`). */
+  readonly browser?: true;
+}
+
+/** D230: one thing the kernel asks Studio's browser to do (`kernel/src/browser/link.ts`, mirrored). There is no "already checked": the browser checks the site itself. */
+export type BrowserAction =
+  | { readonly do: "open"; readonly address: string }
+  | { readonly do: "follow"; readonly link: string }
+  | { readonly do: "search"; readonly words: string }
+  | { readonly do: "scroll"; readonly step: "down" | "up" | "top" | "bottom" }
+  | { readonly do: "read" };
+
+/**
+ * D230: `GET /browser/asks`, asked by the main process alone and held for some seconds. `on: false`: no browser task is
+ * on, or it was stopped, so the browser is ended. 403 `session_refused` and `cli_refused` to a session and the CLI.
+ */
+export interface BrowserAskResponse {
+  readonly on: boolean;
+  readonly ask?: { readonly id: number; readonly action: BrowserAction };
+}
+
+/** D230: `POST /browser/asks/:id`, what came of it: the browser's own result. The kernel treats all of it as untrusted. */
+export interface BrowserAnswerBody {
+  readonly result: unknown;
 }
 
 /**

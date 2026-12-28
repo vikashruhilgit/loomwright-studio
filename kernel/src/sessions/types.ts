@@ -276,6 +276,13 @@ export interface ToolPolicy {
    */
   readonly talk?: TalkPolicy;
   /**
+   * D230: a session that reads web pages in Studio's browser (`../browser/looking.ts`), so what it reads may try to turn
+   * it. It gets nothing it wasn't named: no connector or proxy tool of the agent it works for, and no Loomwright plugin.
+   * No text of it is kept: the session log says only which tools ran, and the CLI writes no transcript. It can't be
+   * resumed. Set only by `LOOKING_POLICY`, never by a charter or a settings file. It only narrows.
+   */
+  readonly looking?: true;
+  /**
    * The exact absolute paths `bash <path>` may run (`matchLoomwrightScript`,
    * `loomwright-scripts.ts`): `loomwrightScripts` under the install the
    * session loads, each a regular file whose realpath is that install's
@@ -531,6 +538,8 @@ export type SessionErrorCode =
   | "admission_refused"
   /** `cwd` is inside a macOS-protected folder (D31, `PROTECTED_LOCATIONS`): refused before anything starts. */
   | "protected_cwd"
+  /** The session's folder, Studio's data folder or the home folder is not a plain `/…` path, or is on a Windows drive (D238): refused before anything starts, one `session_refused` event. */
+  | "folder_unreadable"
   /**
    * A resume's `cwd` resolves (`resolvedPath`) to another folder than the one
    * recorded on the session's row (`sessions.cwd`, migration 15): refused
