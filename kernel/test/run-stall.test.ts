@@ -9,7 +9,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { approvalView, decideApproval, getApproval } from "../src/approvals/store.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
@@ -34,6 +34,8 @@ import {
 } from "../src/loomwright/run-stall.js";
 import { enqueueEvent } from "../src/loop/index.js";
 import { detectSystemWake, wakeUnread } from "../src/loop/system-wake.js";
+import { RUN_STEP_ENDED_EVENT, startRunStep } from "../src/sessions/run-steps.js";
+import { isProcessGroupAlive, killGroupUntilGone } from "../src/sessions/spawner.js";
 import { Store } from "../src/store/index.js";
 import { makeCheckout, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
 import { standInHost } from "./host-stand-in.js";
@@ -405,6 +407,28 @@ describe("on Windows, while the PC hasn't said yet how long it slept", () => {
     expect(pendingCards()).toEqual([]);
     await tick(at(441));
     expect(pendingCards()).toHaveLength(1);
+  });
+
+  it("a run's step that ended in the sleep is judged only once the sleep is known, and is told with it", async () => {
+    // Pin: running the run-step check during the wait records the step as died, with no word of the sleep.
+    const step = await startRunStep(store, { sessionId: COORD, command: "sleep 600", cwd: checkout, env: { PATH: "/usr/bin:/bin" } }, T0);
+    const ended = (): unknown[] => store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ?").pluck().all(RUN_STEP_ENDED_EVENT).map((p) => JSON.parse(p));
+    try {
+      await tick(T0);
+      expect(ended()).toEqual([]);
+    } finally {
+      await killGroupUntilGone(step.pgid);
+    }
+    await vi.waitFor(() => expect(isProcessGroupAlive(step.pgid)).toBe(false), { timeout: 5_000 });
+    awaited = true;
+    await tick(at(420));
+    expect(wakeUnread(store)).toBe(true);
+    expect(ended()).toEqual([]);
+    awaited = false;
+    slept = 420 * 60_000;
+    await tick(new Date(at(420).getTime() + 5_000));
+    expect(wakeUnread(store)).toBe(false);
+    await vi.waitFor(() => expect(ended()).toEqual([expect.objectContaining({ step: step.step, outcome: "died", after_sleep: { from: expect.any(String), to: expect.any(String) } })]));
   });
 
   it("a card the owner has decided is handed on at once", async () => {

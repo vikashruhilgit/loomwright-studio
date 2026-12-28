@@ -19,6 +19,7 @@ import { DISK_LIMITS, DISK_POLL_MS, DISK_TEST_IDS as IDS, KIND_WORDS, SAFETY_WOR
 import { formatMb } from "./model";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { FailureText } from "../../components/Failure/Failure";
+import { platform } from "../../platform/platform";
 import type { Failure } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
 
@@ -314,16 +315,28 @@ function useHomeVolume(api: StudioBridge): HealthReading["disks"][number] | unde
 /** Used against total, and how much of the used space the measured sections account for: plain ink, no verdict. */
 function Composition({ disk, sections }: { readonly disk: HealthReading["disks"][number] | undefined; readonly sections: readonly DiskSection[] }) {
   if (disk === undefined || disk.total_mb <= 0) return null;
-  const used = Math.max(0, disk.total_mb - disk.free_mb);
+  // Studio's Linux has a disk that grows on the PC's own (D238): its free space says nothing, so used is shown, by Linux's own count.
+  const linux = platform() === "windows";
+  if (linux && disk.used_mb == null) return null;
+  const used = linux ? (disk.used_mb as number) : Math.max(0, disk.total_mb - disk.free_mb);
+  const whole = linux ? Math.max(1, used) : disk.total_mb;
   const measured = sections.filter((s) => s.state === "ok" && s.total_mb > 0);
-  const pct = (mb: number): number => Math.round((Math.min(mb, disk.total_mb) / disk.total_mb) * 1000) / 10;
+  const pct = (mb: number): number => Math.round((Math.min(mb, whole) / whole) * 1000) / 10;
   return (
     <div className="disk-composition" data-testid={IDS.composition}>
       <p className="disk-headline">
-        <span className="health-num">{formatMb(disk.free_mb)}</span> free of <span className="health-num">{formatMb(disk.total_mb)}</span>
-        <span className="health-detail disk-volume">{`on ${disk.mount}`}</span>
+        {linux ? (
+          <>
+            <span className="health-num">{formatMb(used)}</span> used by Studio's Linux
+          </>
+        ) : (
+          <>
+            <span className="health-num">{formatMb(disk.free_mb)}</span> free of <span className="health-num">{formatMb(disk.total_mb)}</span>
+            <span className="health-detail disk-volume">{`on ${disk.mount}`}</span>
+          </>
+        )}
       </p>
-      <div className="disk-bar" role="img" aria-label={`${formatMb(used)} used of ${formatMb(disk.total_mb)}; the measured sections below account for ${formatMb(measured.reduce((s, x) => s + x.total_mb, 0))}`}>
+      <div className="disk-bar" role="img" aria-label={`${formatMb(used)} used${linux ? "" : ` of ${formatMb(disk.total_mb)}`}; the measured sections below account for ${formatMb(measured.reduce((s, x) => s + x.total_mb, 0))}`}>
         {measured.map((s, i) => (
           <span key={s.id} className="disk-bar-part" data-step={i % 5} style={{ width: `${pct(s.total_mb)}%` }} title={`${s.title}: ${formatMb(s.total_mb)}`} />
         ))}

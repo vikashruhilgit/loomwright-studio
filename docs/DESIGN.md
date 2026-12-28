@@ -485,6 +485,7 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **Kept from the page before:** About beside CPU and Memory, and one more quiet line saying what "used" counts. The approved page left both out.
 - **The list, "What is using this Mac"** (part 3), adds four things the approved page left open. Test runs always have a line, however light, because a crowd that is left out was the owner's complaint. A leftover's Kill… is beside that process in the opened line, never on the line. No command line is shown, because it can hold a secret: a process is named by its program, and the approval card still names the command. A line whose memory figure leaves out compressed memory says so.
 - Pictures, light and dark, wide and narrow: [the dials](evidence/system-health/dials/README.md) and [the list](evidence/system-health/list/README.md) (fixture kernel).
+- **On Windows** (approved 2026-12-28; no new token) the same dials and cards stand in two parts, "This PC" and "Studio's Linux". The PC's dials have no coloured zones, because no limit there is Loomwright's or Windows'. Pictures: [Windows](evidence/system-health/windows/README.md).
 
 **Ticking requirements to start them (D194, 2026-12-24).** From the same approved mockup; no new token.
 

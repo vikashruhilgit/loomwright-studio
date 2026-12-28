@@ -15,7 +15,7 @@ import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
 import { safe } from "../settings/model";
 import { FilterChip } from "../tasks/TasksFilterBar";
-import { readAutomateRuns, refreshWorkspace, replyProblem, usePolledRead } from "./cockpit-api";
+import { readAutomateRuns, refreshWorkspace, usePolledRead } from "./cockpit-api";
 import { type BacklogView, type StaleRun, agoText, boardRuns, matchesSearch, planView, readBacklog, reportAbsence, reportNamed, searchTerms, staleWords, timeText, uncheckedVersion } from "./model";
 import { About, NoMatch, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
@@ -30,7 +30,7 @@ import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, builtQuestion
 import { NO_FILES } from "./requirement-items";
 import { readPendingApprovals, readRequirements, startRequirementThread } from "./requirements-api";
 import { automateRunLink, workspaceLink } from "./route";
-import { useRunReads } from "./run-reads";
+import { RunReadsProblem, useRunReads } from "./run-reads";
 import { type Run, itemsDone, runName } from "./runs-model";
 import "../tasks/tasks.css";
 import "./runs.css";
@@ -40,6 +40,7 @@ import { useDraft, useKept } from "../../shell/navigation";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
+import { Unreadable } from "./reads";
 
 /** The kernel lists unfinished runs first, so this many name every run an item can be in. */
 const RUN_NAMES = 10;
@@ -478,7 +479,7 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
       </Loading>
     );
   }
-  const filesProblem = data === undefined && latest !== undefined && latest.kind !== "ok" ? replyProblem("GET /loomwright/workspaces/:id/requirements", latest) : null;
+  const filesProblem = data === undefined && latest !== undefined && latest.kind !== "ok" ? latest : null;
 
   const waiting = waitingSessions(approvals.read.lastOk?.approvals);
   const terms = searchTerms(query);
@@ -535,12 +536,16 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
       </div>
       <AboutList project={project} view={data} />
       {filesProblem === null ? null : (
-        <p className="loomwright-problem" data-testid="lw-req-state">
-          {`The requirement files can't be read: ${filesProblem}.${boardOk === null ? "" : " Only the items in Loomwright's list are shown."}`}
-        </p>
+        <Unreadable latest={filesProblem} route="GET /loomwright/workspaces/:id/requirements">
+          {(why) => (
+            <p className="loomwright-problem" data-testid="lw-req-state">
+              {`The requirement files can't be read: ${why}.${boardOk === null ? "" : " Only the items in Loomwright's list are shown."}`}
+            </p>
+          )}
+        </Unreadable>
       )}
       <ListBand api={api} workspace={workspace} data={project} problem={problem} reload={reload} />
-      {runReads.problem === null ? null : <Note testId="lw-req-reads-problem">{runReads.problem}</Note>}
+      <RunReadsProblem problem={runReads.problem} testId="lw-req-reads-problem" />
       {data?.meta?.error == null ? null : <p className="loomwright-problem">{`The meta branch ${data.meta.branch} can't be read (${data.meta.error}), so only this checkout's files are listed.`}</p>}
       {data === undefined || data.checkout_error === null ? null : <p className="loomwright-problem">{`This checkout's requirement folder can't be read (${data.checkout_error}).`}</p>}
       {data?.truncated === true ? <Note>The checkout holds more requirement files than Studio lists; some are left out.</Note> : null}

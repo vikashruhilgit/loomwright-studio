@@ -689,3 +689,49 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* On Windows a stack may hold one card (the PC's disk): it takes the whole row. The Mac's stack always holds two. */
+.health-stack > :only-child {
+  grid-column: 1 / -1;
+}
+/* A contrast theme, which only Windows gives a page. It replaces colours in boxes and text, but not in a drawing, and it
+   drops every ground; so the dials and the bar say their parts in the theme's own colours. Zones still differ in width. */
+@media (forced-colors: active) {
+  .health-gauge {
+    forced-color-adjust: none;
+  }
+  .health-gauge text,
+  .health-gauge .health-gauge-number,
+  .health-gauge[data-state="old"] .health-gauge-number {
+    fill: CanvasText;
+  }
+  .health-gauge-face {
+    /* Its edge would run through the number. */
+    fill: none;
+    stroke: none;
+  }
+  .health-gauge .health-gauge-zone[data-zone] {
+    stroke: CanvasText;
+    opacity: 1;
+  }
+  .health-gauge-tick {
+    stroke: CanvasText;
+  }
+  .health-gauge-needle,
+  .health-gauge-hub {
+    fill: CanvasText;
+  }
+  .health-gauge[data-state="old"] .health-gauge-needle {
+    fill: Canvas;
+    stroke: GrayText;
+  }
+  .health-gauge[data-state="old"] .health-gauge-hub {
+    fill: GrayText;
+  }
+  .health-bar {
+    border: 1px solid CanvasText;
+  }
+  .health-bar-fill {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

@@ -68,7 +68,7 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
       }
       about={ABOUT}
     >
-      <OldRead testId="loomwright-settings-item-refresh-old" polled={polled} />
+      <OldRead testId="loomwright-settings-item-refresh-old" route="GET /loomwright/workspaces/:id/item-refresh" polled={polled} />
       <FailureText failure={problem} className="loomwright-problem" />
     </SettingRow>
   );

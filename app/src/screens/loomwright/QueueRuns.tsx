@@ -11,7 +11,7 @@ import type { LoomwrightAutomateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
-import { readAutomateRuns, replyProblem, usePolledRead } from "./cockpit-api";
+import { readAutomateRuns, usePolledRead } from "./cockpit-api";
 import { Chevron, Note, ReadNote } from "./parts";
 import { PlanRunBody, PlanRunHead } from "./PlanRunStatus";
 import type { PlanRunCalls } from "./PlanRunStatus";

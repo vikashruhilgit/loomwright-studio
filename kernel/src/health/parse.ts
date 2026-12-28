@@ -87,6 +87,16 @@ export function parseDf(text: string, folders: readonly string[]): DfRow[] {
   return rows;
 }
 
+/** The Used column of `df -kP`, in MB, by mount. A row without all its columns is left out. */
+export function parseDfUsed(text: string): Map<string, number> {
+  const used = new Map<string, number>();
+  for (const line of text.split("\n")) {
+    const m = /\s\d+\s+(\d+)\s+\d+\s+\d+%\s+(\/.*)$/.exec(line);
+    if (m !== null) used.set(m[2] as string, Math.round(Number(m[1]) / 1024));
+  }
+  return used;
+}
+
 const SIZE = /(\d+(?:\.\d+)?)([KMGT])/;
 const UNIT_MB: Readonly<Record<string, number>> = { K: 1 / 1024, M: 1, G: 1024, T: 1024 * 1024 };
 

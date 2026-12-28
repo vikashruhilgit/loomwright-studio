@@ -104,7 +104,12 @@ Built by job 07 of Studio on Windows ([D238](../decisions/D238.md)). Nothing her
 - **Notifications** (`app/electron/notices.ts`): `postNotice` posts one with the app's own name, and a press opens `loomwright-studio://notifications/<id>`, so it works when Studio was quit too. Nothing calls it yet. The keeper will, for the kernel (job 11).
 - **No talk yet:** the preload leaves out `talk`, `voice` and `microphone`, so no control for a talk appears, and Settings, Talk says it in one line.
 
-**Tests:** `window-frame.test.ts`, `notices.test.ts`, `deeplink.test.ts`, `tray.test.ts` and `preload.test.ts` in `app/electron/`, and `app/e2e/windows.spec.ts`, which GitHub's Windows machine runs on a pull request (`.github/workflows/windows.yml`). The contrast test in it runs everywhere. A launch on Windows gets its own profile from the harness, because a second Studio on one profile ends.
+- **System health** (`app/src/screens/health/PcMachine.tsx`, words in `pc-model.ts`) has two headed parts. "This PC" shows Windows' own figures (`HealthReading.computer`): processor, memory, disk and power. "Studio's Linux" shows what the kernel reads where it runs. It shows disk used and not free, because Linux's disk is a file that grows on the PC's.
+  - A figure Windows did not give is "Not known", never a zero, and never the Linux's own in its place.
+  - A read that fails is worded by `read-failure.ts` in the shared failure words (D240). A read changes nothing, so it never says "Studio can't tell if that worked". The page reads again every few seconds, so a failure is kept once, when it is first shown.
+  - The contrast rules for the dials and the bar are at the end of `health.css`.
+
+**Tests:** `PcMachine.test.tsx` in `app/src/screens/health/`, and `window-frame.test.ts`, `notices.test.ts`, `deeplink.test.ts`, `tray.test.ts` and `preload.test.ts` in `app/electron/`, and `app/e2e/windows.spec.ts`, which GitHub's Windows machine runs on a pull request (`.github/workflows/windows.yml`). The contrast test in it runs everywhere. A launch on Windows gets its own profile from the harness, because a second Studio on one profile ends.
 
 ## Failures (D240)
 
@@ -113,10 +118,11 @@ Decision: [D240](../decisions/D240.md). Code: `app/src/components/Failure/`.
 - **`failure-model.ts`** words a failed call. `failureOf(result, step)` gives the sentence and a report. `mayHaveHappened` decides which: the reasons that come before anything is sent (`daemon_not_running`, `token_unavailable` and so on), a rejected token and every 4xx mean that nothing was done. `timeout`, `connection_failed`, a 5xx and an unreadable answer mean that nobody can tell. A step may word the refusals it knows by code. `safeWords` strips addresses, home paths and key-like runs from what the kernel answered, in the sentence as well as in the details.
 - **`Failure.tsx`** draws it. `FailureLine` wraps the screen's own line, which stays the only thing announced, and puts the info icon at its end. The details open under it.
 - **`failure-log.ts`** keeps it. `failed()` is `failureOf` plus the record, and is called once, where the call failed. Records go to `POST /app/failures` and wait (at most 50) while the kernel doesn't answer. `main.tsx` installs the log and sends what waits when the store goes live. The tray has a log of its own and shows its failures in a message box.
+- **`ReadFailure.tsx`** is a page, or a part of one, that couldn't be read. `readFailureOf` gives the reason as a clause ("something failed inside the kernel") and a report that says nothing was read, since a read changes nothing. A page reads again every few seconds, so the same failure of the same read is one failure: it is kept once, its details stay open, and its time is the first one. It counts as new after a minute without it, or when the reason changes. An outage (no answer, or a 5xx) is one failure of that route, however many projects or runs it hits. A refusal is about one of them, so each has its own (`ReadOf`, `of`), and which one it was is never recorded. Loomwright's pages use it through `Unreadable` (`app/src/screens/loomwright/reads.tsx`), which names each read. The other screens don't yet, and a read that fails there isn't kept. It is the one way to word a failed read: a screen that knows a refusal gives its own words for it in `refused`, instead of a second set of words.
 - **The route** (`kernel/src/console/app-failures.ts`) writes an `app_failure` event, which Budget & audit words. It takes closed shapes only: the app's own words for the step, a code, a status, a declared route pattern and a time. A session and the CLI are refused it, and it doesn't count as the owner being there.
 - **Retire and "Try closing again"** wait as long as the kernel may take (`LONG_REQUEST_ROUTES`).
 
-Chat's `write()` words and keeps a failure itself, except the two refusals that only ask for a next step (`needs_confirmation`, `summary_exists`). A read that fails is not kept. The screens that still use their own words are listed in the pull request of D240.
+Chat's `write()` words and keeps a failure itself, except the two refusals that only ask for a next step (`needs_confirmation`, `summary_exists`). A read that fails is kept where the page shows it with the icon: Loomwright's pages (`ReadFailure.tsx`) and System health on Windows (`read-failure.ts`). The screens that still use their own words are listed in the pull request of D240.
 
 **A yes that isn't whole.** `POST /stop-all` answers yes once the kill switch is on, even when a session or a lane may still run. `app/src/screens/menubar/not-stopped.ts` reads the answer (`sessions`, `lanes`) for the menu, the tray's box and Budget & audit, and names what isn't confirmed stopped; `studio stop --all` says the same and exits 1. An outcome it doesn't know counts as not confirmed. The line in the menu stands until the switch is released. The call is one of `LONG_REQUEST_ROUTES`, because stopping lanes can take minutes and a shorter wait would lose the answer.
 
@@ -224,9 +230,30 @@ A known limit: the step-2 signal is any non-refusal `connector_status` after the
 - **Words** are handed to the window and not logged or written. Sound never leaves the helper.
 - **Speech files:** it uses English already on the Mac (Indian English first, then the Mac's own, US, UK) and never downloads. macOS lends files only to an app that reserves them, so the helper reserves that one language; the reservation stays.
 - **Build:** `npm run build` compiles it into `app/dist-listener/` on a Mac with Xcode 26 and skips it elsewhere, with a line that says so. `npm run test:listener` builds it and runs its tests, and fails instead of skipping. The Linux jobs can't build it, so `.github/workflows/listener.yml` does when it changes.
-- **Packaging:** `extraResources` puts it in `Resources/listener`, and electron-builder signs it with the app (ad hoc). A hardened runtime would need the entitlement `com.apple.security.device.audio-input`.
+- **Packaging:** `extraResources` puts it in `Resources/listener`, and `build-listener.mjs` signs it (ad hoc) with a right to the microphone and nothing else ([the packaged app](#the-packaged-apps-locks-d244)).
 - **By hand:** `wright-listener check <model>` says whether this Mac could listen, and never touches the microphone. `app/node_modules/.cache/listener-tests <model> talk` (or `edges`) plays a computer voice from memory through the whole path; it needs the speech files. `stop1`, `stop2`, `cutin`, `alone1`, `alone2`, `burst1` to `burst4`, `soft` and `line` do the same while Wright speaks. `others1` to `others4` play a made-up baby, music, a kitchen, a dog and more, `others5` other people and a TV, and `beside1` to `beside4` the owner's words with such a sound beside them, also over an answer. Run them in `app/listener`; none makes a sound.
 - **Test seam:** under `STUDIO_APP_FAKE_OS=1`, unpackaged only, the lines added to `talk-fake.jsonl` are what the helper says, `talk-calls.json` records each open and close, and `talk-spoken.jsonl` what the voice was told.
+
+## The packaged app's locks (D244)
+
+[D244](../decisions/D244.md) says why. `npm run package` ends with `app/scripts/check-package.mjs`, which reads the built app and fails if any of this is missing; CI's `package-macos` job does the same and also starts the app.
+
+- **Electron's switches** (`build.electronFuses` in `app/package.json`): the installed app can't be run as plain Node, and takes neither Node's settings from its environment nor Node's debug options.
+- **No start options** (`app/electron/start-options.ts`): the packaged app started with any option, bar the few the system adds itself, says so in a box and ends before anything of Studio's is loaded. "Packaged" is read from where Electron loaded Studio, which no option or environment variable changes. `npm start` and the e2e tests run from a folder and keep every option, so Playwright can drive only those.
+- **The hardened runtime:** macOS refuses to let another program attach to Studio or load a library into it through the environment.
+- **Rights**, as few as an ad hoc signature allows:
+
+| Program | JIT | Libraries signed by others | Microphone |
+|---|---|---|---|
+| Studio (`build/entitlements.mac.plist`) | yes, JavaScript needs it | yes, see below | yes, or macOS never asks the owner |
+| Electron's helpers (`build/entitlements.mac.inherit.plist`) | yes | yes | no |
+| The listener (`listener/entitlements.plist`) | no | no | yes |
+
+Without Apple's paid certificate macOS can't tell that Electron's framework belongs to Studio, so the app doesn't start unless it may load libraries signed by others.
+
+**To try a packaged build beside the installed one,** package it with another `appId` and `productName` (also under `extraMetadata`), so it has its own profile, link scheme and permissions. `--user-data-dir` no longer works on a packaged build.
+
+**Tests:** `app/electron/start-options.test.ts`, and the `package-macos` job.
 
 ## The talk (Start talk, ⌘J)
 

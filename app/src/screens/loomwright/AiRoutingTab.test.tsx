@@ -323,7 +323,7 @@ describe("when the section doesn't know", () => {
     const fake = kernel(available(status()));
     fake.route("GET /loomwright/workspaces/:id/ai-routing", down);
     mount(fake);
-    await waitFor(() => expect(screen.getByTestId("loomwright-routing-state").textContent).toBe("Can't read which AI runs each step. It may not be Claude. (The report timed out.) Try again"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-state").textContent).toBe("Can't read which AI runs each step. It may not be Claude. Something failed inside the kernel. Try again"));
     expect(screen.queryByTestId("loomwright-routing-stage-plan")).toBeNull();
     expect(screen.getByTestId("loomwright-ai-routing").textContent).not.toContain("Claude runs every step");
   });
@@ -332,7 +332,7 @@ describe("when the section doesn't know", () => {
     const fake = kernel(available(status()));
     fake.route("GET /detect", down);
     mount(fake);
-    await waitFor(() => expect(screen.getByTestId("loomwright-routing-detect-problem").textContent).toBe("Can't tell which AIs are on this Mac. (The report timed out.) Try again"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-detect-problem").textContent).toBe("Can't tell which AIs are on this Mac. Something failed inside the kernel. Try again"));
     expect(screen.queryByTestId("loomwright-routing-providers-absent")).toBeNull();
     expect(screen.getByTestId("loomwright-routing-provider-claude").textContent).toContain("Not checked");
   });
