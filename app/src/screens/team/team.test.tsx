@@ -370,7 +370,7 @@ describe("the cards", () => {
       expect(c.querySelector(".card-task-line .status-dot")).toBeNull();
     }
     // A running message is not shown as working: a pending approval would outrank it, and approvals were not read.
-    expect(screen.getByTestId("team-tasks-error").textContent).toBe("Couldn't read what the agents are doing (approvals: internal: approvals down)");
+    expect(screen.getByTestId("team-tasks-error").textContent).toBe("Couldn't read what the agents are doing. Something failed inside the kernel.");
     expect(screen.getByTestId("team-tasks-error").getAttribute("role")).toBe("alert");
   });
 
@@ -379,7 +379,7 @@ describe("the cards", () => {
     await waitFor(() => expect(within(card("Wright")).getByTestId("team-card-task").textContent).toBe("status unavailable"));
     expect(within(card("Mason")).getByTestId("team-card-task").textContent).toBe("Waiting on you · Comment on PR #12");
     expect(within(card("Pim")).getByTestId("team-card-task").textContent).toBe("status unavailable");
-    expect(screen.getByTestId("team-tasks-error").textContent).toContain("messages: internal: messages down");
+    expect(screen.getByTestId("team-tasks-error").textContent).toBe("Couldn't read what the agents are doing. Something failed inside the kernel.");
   });
 
   it('approvals and messages still loading read "checking status…", with no dot and no alert, never "idle"', async () => {
@@ -466,7 +466,7 @@ describe("the cards", () => {
       expect(task.getAttribute("data-unknown")).toBe("true");
       expect(task.getAttribute("data-idle")).toBeNull();
     }
-    expect(screen.getByTestId("team-tasks-error").textContent).toBe("Couldn't read what the agents are doing (sessions: internal: sessions down)");
+    expect(screen.getByTestId("team-tasks-error").textContent).toBe("Couldn't read what the agents are doing. Something failed inside the kernel.");
   });
 
   it('Wright\'s model_unset: its limits were read (null is "no limit") and its model is "not set"', async () => {
@@ -561,14 +561,14 @@ describe("the designed states", () => {
     expect(screen.queryAllByTestId("team-card")).toEqual([]);
   });
 
-  it("error: the refusal's error and message, as text", async () => {
+  it("error: why, in plain words", async () => {
     const fake = fakeBridge();
     fake.route("GET /status", () => ok(STATUS));
     fake.route("GET /agents", () => refused(500, { error: "internal", message: "<b>boom</b>" }));
     render(<TeamView api={fake.bridge} registry={createCommandRegistry()} />);
     const error = await screen.findByTestId("team-error");
     expect(error.textContent).toContain("Couldn't load the team");
-    expect(error.textContent).toContain("internal: <b>boom</b>");
+    expect(error.textContent).toContain("Something failed inside the kernel.");
     expect(error.querySelector("b")).toBeNull();
   });
 
@@ -957,7 +957,7 @@ describe("refusals and unreadable answers", () => {
     const mason = card("Mason");
     await waitFor(() => expect(within(mason).getByTestId("team-card-role").textContent).toBe("Role unavailable"));
     const inspector = await openInspector("Mason");
-    expect(within(inspector).getByTestId("team-detail-error").textContent).toBe("not_found: no crew member mason");
+    expect(within(inspector).getByTestId("team-detail-error").textContent).toBe("No crew member mason.");
   });
 
   it("outcomeOf names the connection, a failed IPC call, and a refusal with no message", () => {
@@ -970,7 +970,7 @@ describe("refusals and unreadable answers", () => {
   it("a bridge call that throws is reported, never swallowed", async () => {
     const fake = fakeBridge();
     const throwing = { ...fake.bridge, request: async () => Promise.reject(new Error("ipc down")) };
-    expect(await fetchAgentDetail(throwing, "mason")).toEqual({ ok: false, message: "The request did not reach the kernel." });
+    expect(await fetchAgentDetail(throwing, "mason")).toMatchObject({ ok: false, unread: { kind: "failed" } });
   });
 
   it("reads the settings file's tool policy defensively", () => {

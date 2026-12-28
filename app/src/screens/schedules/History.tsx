@@ -19,6 +19,8 @@ import { Button } from "../../components/Button/Button";
 import type { Trigger } from "../../api/contract";
 import { Skeleton } from "./parts";
 import type { HistoryView } from "./useHistory";
+import { ReadFailure, isDown, untold } from "../../components/Failure/ReadFailure";
+import type { ReadStep } from "../../components/Failure/failure-model";
 import {
   type FireGroup,
   type HistoryFilter,
@@ -26,7 +28,6 @@ import {
   NO_REASON_TEXT,
   SCHEDULES_TEST_IDS as IDS,
   countFires,
-  failureDetail,
   filterGroups,
   fireTime,
   fireView,
@@ -34,6 +35,9 @@ import {
   linksToIntegrations,
   safe,
 } from "./model";
+
+/** What the firing history's reads are, for a failure's details. */
+export const READ_FIRES: ReadStep = { action: "Read the firing history", request: "GET /triggers/:id/fires" };
 
 export interface HistoryProps {
   readonly trigger: Trigger;
@@ -195,12 +199,12 @@ export function History({ trigger, name, view, filter, onFilter, offline, now, m
   const countText = (f: HistoryFilter) => `${countFires(fires, f)}${more ? "+" : ""}`;
   const busy = view.olderBusy;
   const { section, arm } = useLoadOlderFocus(busy, more);
-  const failed = latest !== undefined && (latest.kind === "refused" || latest.kind === "failed") ? latest : undefined;
+  const failed = untold(latest);
 
   let body: ReactNode;
   if (history === undefined) {
     if (latest === undefined) body = <Skeleton testId={IDS.historyLoading} what="the firing history" />;
-    else if (latest.kind === "unreachable") {
+    else if (isDown(latest)) {
       body = (
         <p className="schedules-cap" data-testid={IDS.historyError}>
           The firing history is unavailable while the kernel is unreachable.
@@ -208,9 +212,13 @@ export function History({ trigger, name, view, filter, onFilter, offline, now, m
       );
     } else if (failed !== undefined) {
       body = (
-        <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.historyError}>
-          {`Couldn't load the firing history: ${failureDetail(`GET /triggers/${trigger.id}/fires`, failed)}`}
-        </p>
+        <ReadFailure latest={failed} step={READ_FIRES} of={trigger.id}>
+          {(why) => (
+            <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.historyError}>
+              {`Couldn't load the firing history: ${why}.`}
+            </p>
+          )}
+        </ReadFailure>
       );
     } else body = <Skeleton testId={IDS.historyLoading} what="the firing history" />;
   } else if (groups.length === 0) {
@@ -239,9 +247,13 @@ export function History({ trigger, name, view, filter, onFilter, offline, now, m
         <FilterChips filter={filter} onFilter={onFilter} countText={countText} missedChipRef={missedChipRef} />
       </div>
       {failed !== undefined && history !== undefined ? (
-        <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.historyError}>
-          {`Couldn't refresh the firing history: ${failureDetail(`GET /triggers/${trigger.id}/fires`, failed)}. The rows below are the last read.`}
-        </p>
+        <ReadFailure latest={failed} step={READ_FIRES} of={trigger.id}>
+          {(why) => (
+            <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.historyError}>
+              {`Couldn't refresh the firing history: ${why}. The rows below are the last read.`}
+            </p>
+          )}
+        </ReadFailure>
       ) : null}
       {body}
       {more ? (
@@ -254,7 +266,7 @@ export function History({ trigger, name, view, filter, onFilter, offline, now, m
             Load older
           </Button>
           {view.olderError === undefined ? null : (
-            <span className="schedules-cap" role="alert">{`Couldn't load older fires: ${view.olderError}`}</span>
+            <ReadFailure latest={view.olderError} step={READ_FIRES} of={trigger.id}>{(why) => <span className="schedules-cap" role="alert">{`Couldn't load older fires: ${why}.`}</span>}</ReadFailure>
           )}
         </div>
       ) : null}

@@ -196,23 +196,23 @@ describe("the rows", () => {
     for (const id of ["wright", "mason", "ada"]) expect(hintText(id), id).toBe(HINT_NOT_SET);
   });
 
-  it("a failed read names the request; an unreachable one is unknown; the other rows still show", async () => {
+  it("a failed read says why; an unreachable one is unknown; the other rows still show", async () => {
     const kernel = createKernel();
     kernel.wright = () => UNREACHABLE;
     kernel.detail = (id) => (id === "mason" ? refused(500, { error: "store_unreadable", message: "the store could not be read" }) : detail(id, { thread_summarize_hint_tokens: 5_000 }));
     await mount(kernel);
     await settled();
     expect(hintText("wright")).toBe("Unknown until the kernel answers.");
-    expect(hintText("mason")).toBe("Couldn't read it: GET /agents/mason · 500 · the store could not be read");
+    expect(hintText("mason")).toBe("Couldn't read it: something failed inside the kernel.");
     expect(hintText("ada")).toBe("5,000 tokens · set by you");
   });
 
-  it("a refused Wright read names its thread route", async () => {
+  it("a failed Wright read says why", async () => {
     const kernel = createKernel([WRIGHT]);
     kernel.wright = () => refused(500, { error: "store_unreadable" });
     await mount(kernel);
     await settled();
-    expect(hintText("wright")).toBe("Couldn't read it: GET /threads/wright · 500 · store_unreadable");
+    expect(hintText("wright")).toBe("Couldn't read it: something failed inside the kernel.");
   });
 
   it("shows a kernel name, id and refusal literally, never as markup", async () => {
@@ -250,11 +250,11 @@ describe("the roster's states", () => {
     expect((await screen.findByTestId(IDS.threadsEmpty)).textContent).toBe("The kernel lists no agents.");
   });
 
-  it("refused: names the request and the kernel's words", async () => {
+  it("failed: says why", async () => {
     const kernel = createKernel();
     kernel.roster = () => refused(500, { error: "store_unreadable" });
     await mount(kernel);
-    expect((await screen.findByTestId(IDS.threadsError)).textContent).toBe("Couldn't read the agents: GET /agents · 500 · store_unreadable.");
+    expect((await screen.findByTestId(IDS.threadsError)).textContent).toBe("Couldn't read the agents: something failed inside the kernel.");
   });
 });
 

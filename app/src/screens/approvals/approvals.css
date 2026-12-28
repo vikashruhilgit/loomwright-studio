@@ -98,6 +98,14 @@
   line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
 }
+.failure-line:has(> .approvals-stale) {
+  flex: none;
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--hairline);
+}
+.failure-line > .approvals-stale {
+  border-bottom: 0;
+}
 .approvals-meta {
   display: flex;
   flex-wrap: wrap;

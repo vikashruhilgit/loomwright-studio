@@ -18,7 +18,8 @@ import { type ReactNode, type Ref, useMemo } from "react";
 import type { PlaybookListing, Trigger } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { type AllFireGroup, countAllFires, filterAllGroups, groupAllFires, hasOlder, mergeFires } from "./all-fires";
-import { FilterChips, FireRow, FireTable, useLoadOlderFocus } from "./History";
+import { ReadFailure } from "../../components/Failure/ReadFailure";
+import { FilterChips, FireRow, FireTable, READ_FIRES, useLoadOlderFocus } from "./History";
 import { type HistoryFilter, SCHEDULES_TEST_IDS as IDS, triggerName } from "./model";
 import { Skeleton } from "./parts";
 import type { AllFiresView } from "./useAllFires";
@@ -74,9 +75,13 @@ export function AllHistory({ triggers, triggersFailed, playbooks, view, filter, 
           The firing history is unavailable while the kernel is unreachable.
         </p>
       ) : view.failure !== undefined ? (
-        <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.historyError}>
-          {`Couldn't load the firing history: ${view.failure}`}
-        </p>
+        <ReadFailure latest={view.failure.reply} step={READ_FIRES} of={view.failure.id}>
+          {(why) => (
+            <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.historyError}>
+              {`Couldn't load the firing history: ${why}.`}
+            </p>
+          )}
+        </ReadFailure>
       ) : (
         <Skeleton testId={IDS.historyLoading} what="the firing history" />
       );
@@ -99,7 +104,6 @@ export function AllHistory({ triggers, triggersFailed, playbooks, view, filter, 
     );
   }
 
-  const stale = histories.size > 0 && view.failure !== undefined;
   return (
     <section ref={section} className="schedules-sec" aria-labelledby="schedules-history-h" data-testid={IDS.history}>
       <div className="schedules-sech">
@@ -109,10 +113,14 @@ export function AllHistory({ triggers, triggersFailed, playbooks, view, filter, 
         <span className="schedules-spacer" />
         <FilterChips filter={filter} onFilter={onFilter} countText={countText} missedChipRef={missedChipRef} />
       </div>
-      {stale ? (
-        <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.historyError}>
-          {`Couldn't refresh the firing history: ${view.failure}. The rows below are the last read.`}
-        </p>
+      {histories.size > 0 && view.failure !== undefined ? (
+        <ReadFailure latest={view.failure.reply} step={READ_FIRES} of={view.failure.id}>
+          {(why) => (
+            <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.historyError}>
+              {`Couldn't refresh the firing history: ${why}. The rows below are the last read.`}
+            </p>
+          )}
+        </ReadFailure>
       ) : null}
       {body}
       {more ? (
@@ -131,7 +139,9 @@ export function AllHistory({ triggers, triggersFailed, playbooks, view, filter, 
           >
             Load older
           </Button>
-          {view.olderError === undefined ? null : <span className="schedules-cap" role="alert">{`Couldn't load older fires: ${view.olderError}`}</span>}
+          {view.olderError === undefined ? null : (
+            <ReadFailure latest={view.olderError.reply} step={READ_FIRES} of={view.olderError.id}>{(why) => <span className="schedules-cap" role="alert">{`Couldn't load older fires: ${why}.`}</span>}</ReadFailure>
+          )}
         </div>
       ) : null}
       <p className="schedules-cap">A fire that did not happen keeps its reason, written to the audit log when it was due.</p>

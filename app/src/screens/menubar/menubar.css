@@ -144,6 +144,10 @@
   line-height: var(--type-caption-line);
   font-weight: var(--type-caption-weight);
 }
+.failure-line:has(> .menubar-failure) {
+  flex: none;
+  padding: var(--space-1) var(--space-3);
+}
 
 /* Recent: the newest notifications, newest first. The List is its own scroll container, at most five and a half
    data rows tall (the half row shows there is more), so up to 20 rows never grow the panel past the window, and once
@@ -182,5 +186,9 @@
   padding: var(--space-1) var(--space-3) var(--space-2);
 }
 .menubar-recent-line {
+  padding: var(--space-1) var(--space-3);
+}
+.failure-line:has(> .menubar-recent-line) {
+  flex: none;
   padding: var(--space-1) var(--space-3);
 }

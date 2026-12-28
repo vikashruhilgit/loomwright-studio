@@ -565,7 +565,7 @@ describe("the empty and loading states", () => {
     render(<TasksScreen api={fake.bridge} registry={createCommandRegistry()} />);
     await waitFor(() => expect(screen.getByTestId("screen-tasks").dataset.state).toBe("error"));
     expect(screen.getByRole("alert").textContent).toContain("Couldn't load tasks");
-    expect(screen.getByTestId("tasks-error-detail").textContent).toBe("GET /tasks · 500 · store_unreadable · boom\\x1b");
+    expect(screen.getByTestId("tasks-error-detail").textContent).toBe("Something failed inside the kernel. Nothing on this screen was changed.");
     answer = ok({ groups: groupsOf(board()), next_before: null });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -867,7 +867,7 @@ describe("the kernel going away", () => {
     await act(async () => {
       fake.emit(event("task_updated", null, 9));
     });
-    await waitFor(() => expect(screen.getByTestId("tasks-stale").textContent).toContain("GET /tasks · 500 · store_unreadable"));
+    await waitFor(() => expect(screen.getByTestId("tasks-stale").textContent).toContain("the latest one failed: something failed inside the kernel."));
     expect(keysIn("work")).toContain("task:9");
   });
 
@@ -1205,7 +1205,7 @@ describe("a remount keeps the last board", () => {
 
     fake.route(TASKS, () => ({ ok: false, status: 500, body: { error: "store_unreadable" } }));
     renderOn(fake);
-    await waitFor(() => expect(screen.getByTestId("tasks-stale").textContent).toContain("GET /tasks · 500 · store_unreadable"));
+    await waitFor(() => expect(screen.getByTestId("tasks-stale").textContent).toContain("the latest one failed: something failed inside the kernel."));
     expect(screen.getByTestId("screen-tasks").dataset.state).toBe("populated");
     expect(screen.queryByTestId("tasks-error")).toBeNull();
     expect(keysIn("work")).toContain("task:9");

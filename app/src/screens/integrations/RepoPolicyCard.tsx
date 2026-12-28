@@ -14,6 +14,7 @@
 //
 // Studio never changes branch protection. A link opens only through `openExternalUrl`, with a `false` answer shown as a
 // failure line. Every string from the kernel or GitHub (repo, logins, check names) is untrusted: a React text child.
+import { ReadSentence } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Connector, RepoPolicy, RepoPolicyChoice, RepoPolicyKind, StudioBridge, UnreachedRepo } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
@@ -36,7 +37,6 @@ import {
   presetBody,
   protectionOf,
   repoSettingsUrl,
-  replyText,
   reviewsValid,
   whenText,
 } from "./model";
@@ -80,7 +80,7 @@ export function useRepoPolicies(
         // D176: `unreached` is read defensively (absent from a kernel before it, and only well-formed entries kept).
         setRead({ phase: "ready", repos: reply.body.repos, unreached: unreachedOf(reply.body.unreached), error: undefined });
       } else {
-        setRead((prev) => ({ phase: "error", repos: prev.repos, unreached: prev.unreached, error: reply.kind === "ok" ? "the kernel's answer was not a list of repos" : replyText(reply) }));
+        setRead((prev) => ({ phase: "error", repos: prev.repos, unreached: prev.unreached, error: reply }));
       }
     });
   }, [api]);
@@ -640,10 +640,14 @@ export function RepoRules({ api, repos, read, offline, now, onUpdated }: RepoRul
   const reading = read.phase === "idle" || read.phase === "loading";
   return (
     <>
-      {read.phase === "error" ? (
-        <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.policyError}>
-          {`Couldn't read who approves a merge: ${read.error ?? "no answer"}`}
-        </p>
+      {read.phase === "error" && read.error !== undefined ? (
+        <ReadSentence latest={read.error} step={{ action: "Read who approves a merge", request: "GET /repos/policy" }} down="The kernel isn't answering.">
+          {(why) => (
+            <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.policyError}>
+              {`Couldn't read who approves a merge. ${why}`}
+            </p>
+          )}
+        </ReadSentence>
       ) : null}
       {repos.length + others.length === 0 ? null : (
         <ul className="integrations-repos" data-testid={IDS.repos}>

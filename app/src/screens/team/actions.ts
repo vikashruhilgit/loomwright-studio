@@ -4,6 +4,7 @@
 // `:segments`), never a hand-rolled fetch. A write's result reaches the cards
 // through the live feed (`agent_*` events refetch `agents`), never through a
 // local edit of the roster.
+import { type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import type {
   AgentAccessGain,
   AgentChangeResponse,
@@ -28,7 +29,10 @@ import { type CallOutcome, outcomeOf } from "./model";
 import type { FailedStep, Failure } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
 
-async function call<R>(api: StudioBridge, request: ApiRequest): Promise<CallOutcome<R>> {
+/** A read that failed keeps its whole answer, so the screen can say why (D240). */
+export type ReadOutcome<R> = Extract<CallOutcome<R>, { readonly ok: true }> | { readonly ok: false; readonly unread: Unread };
+
+async function call<R>(api: StudioBridge, request: ApiRequest): Promise<ReadOutcome<R>> {
   let result: ApiResult<R> | undefined;
   try {
     result = await api.request<R>(request);
@@ -36,7 +40,8 @@ async function call<R>(api: StudioBridge, request: ApiRequest): Promise<CallOutc
     // The IPC call itself failed (no answer from the main process): said as such, never swallowed.
     result = undefined;
   }
-  return outcomeOf(result);
+  const outcome = outcomeOf(result);
+  return outcome.ok ? outcome : { ok: false, unread: unreadOf(result) };
 }
 
 /** One owner write: a failure is worded and kept as every failure is (D240). */
@@ -54,7 +59,7 @@ async function write<R>(api: StudioBridge, request: ApiRequest, step: Pick<Faile
 }
 
 /** `GET /agents/:id`: a crew member's settings, never list, workspaces, memory files and charter prose. Never called for Wright. */
-export function fetchAgentDetail(api: StudioBridge, id: string): Promise<CallOutcome<AgentDetailResponse>> {
+export function fetchAgentDetail(api: StudioBridge, id: string): Promise<ReadOutcome<AgentDetailResponse>> {
   return call<AgentDetailResponse>(api, { method: "GET", path: "/agents/:id", params: { id } });
 }
 
@@ -64,7 +69,7 @@ export function createAgent(api: StudioBridge, charter: AgentCreateBody): Promis
 }
 
 /** `GET /agents/:id/edit` (D198): what the Edit form opens with. Wright's too. */
-export function fetchAgentEdit(api: StudioBridge, id: string): Promise<CallOutcome<AgentEditResponse>> {
+export function fetchAgentEdit(api: StudioBridge, id: string): Promise<ReadOutcome<AgentEditResponse>> {
   return call<AgentEditResponse>(api, { method: "GET", path: "/agents/:id/edit", params: { id } });
 }
 
@@ -122,7 +127,7 @@ export function addAgentWorkspace(api: StudioBridge, id: string, path: string): 
 }
 
 /** `GET /connectors`: every connector row, none when nothing is connected. Read here, not a store resource. */
-export function fetchConnectors(api: StudioBridge): Promise<CallOutcome<ConnectorsResponse>> {
+export function fetchConnectors(api: StudioBridge): Promise<ReadOutcome<ConnectorsResponse>> {
   return call<ConnectorsResponse>(api, { method: "GET", path: "/connectors" });
 }
 

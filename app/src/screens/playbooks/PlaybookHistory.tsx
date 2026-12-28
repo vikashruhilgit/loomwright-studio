@@ -2,6 +2,7 @@
 // what the picked one changed against the one before it, read-only. A snapshot is
 // partial (an older one lacks a column), so a field a snapshot does not carry is
 // listed as unrecorded, never shown as a change to or from a guessed value.
+import { ReadSentence } from "../../components/Failure/ReadFailure";
 import { useState } from "react";
 import type { PlaybookListing, PlaybookVersion } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
@@ -84,10 +85,12 @@ export function PlaybookHistory({ playbook, versions, onBack }: PlaybookHistoryP
         <span className="pb-cap pb-mono">{safe(playbook.slug)}</span>
       </div>
       {list === undefined ? (
-        versions.failed ? (
+        versions.unread !== undefined ? (
           <div className="pb-fail" role="alert">
             <h2>Couldn't load the versions</h2>
-            <p>The kernel did not answer the versions request. Nothing on this screen was changed.</p>
+            <ReadSentence latest={versions.unread} step={{ action: "Read the playbook's versions", request: "GET /playbooks/:id/versions" }} of={playbook.id} down="The kernel isn't answering.">
+              {(why) => <p>{`${why} Nothing on this screen was changed.`}</p>}
+            </ReadSentence>
             <div className="pb-fail-actions">
               <Button variant="secondary" size="standalone" onClick={versions.refetch}>
                 Try again

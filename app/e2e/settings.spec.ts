@@ -334,8 +334,7 @@ test("the error state: a route-failure card that names the settings request and 
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("role", "alert");
   await expect(card.getByRole("heading", { level: 3 })).toHaveText("Couldn't load how Claude is paid for");
-  await expect(card).toContainText("settings request failed (500)");
-  await expect(byId(page, IDS.errorDetail)).toHaveText("GET /settings · 500 · store_unreadable");
+  await expect(byId(page, IDS.errorDetail)).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
   await expect(page.getByTestId("kernel-unreachable-band")).toHaveCount(0);
   await expect(page.getByTestId("kernel-reconnecting-band")).toHaveCount(0);
   await expect(byId(page, IDS.commands)).toHaveCount(0);

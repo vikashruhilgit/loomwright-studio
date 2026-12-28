@@ -74,7 +74,7 @@ const KEY = JSON.stringify(["item.id", "item.revision"]);
 const INTERVAL = 300;
 const POLL_SPEC = { source: "github.pulls", repos: ["o/r"], filters: {}, interval_seconds: INTERVAL };
 const USAGE = { [PLAYBOOK_MODEL]: { inputTokens: 100, outputTokens: 20, cacheCreationInputTokens: 0, cacheReadInputTokens: 0, thinkingTokens: 0, costUSD: 0 } };
-const WRIGHT_POLICY: ToolPolicy = { allowedTools: [ENABLE, DRY_RUN], allowedBashPrefixes: ["gh"] };
+const WRIGHT_POLICY: ToolPolicy = { allowedTools: [ENABLE, DRY_RUN, `${K}kernel_playbook_create`, `${K}kernel_playbook_update`], allowedBashPrefixes: ["gh"] };
 
 // ---- ClickUp fixtures shared by the ticket poll's dry-run tests (phase 8 items 07, 21e and 22a) ----
 const CLICKUP_SPEC = { source: "clickup.tasks", filters: { list: "901", tags: ["studio"] }, interval_seconds: INTERVAL };

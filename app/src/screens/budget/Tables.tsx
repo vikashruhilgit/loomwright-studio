@@ -36,6 +36,7 @@ import { LimitCell, Meter, PaceMeter } from "./parts";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { FailureLine } from "../../components/Failure/Failure";
+import { type FailedReply, ReadFailure } from "../../components/Failure/ReadFailure";
 import type { FailureReport } from "../../components/Failure/failure-model";
 
 const rowTab = (first: boolean): number => (first ? 0 : -1);
@@ -293,7 +294,7 @@ export function Latest({
   readonly offline: boolean;
   readonly now: Date;
   /** The first read was refused: there is nothing to wait for. */
-  readonly failed: boolean;
+  readonly failed: FailedReply | undefined;
   readonly onRetry: () => void;
   readonly onOpen: () => void;
 }) {
@@ -309,12 +310,18 @@ export function Latest({
         </Button>
       </div>
       {rows.length === 0 ? (
-        loading && !offline && !failed ? (
+        loading && !offline && failed === undefined ? (
           <Loading text="Loading the latest events…" onRetry={onRetry}>
             <SkeletonLines count={3} />
           </Loading>
         ) : (
-          <p className="budget-cap budget-latest-note">{!loading ? "Nothing has been written to the log yet." : offline ? "The latest events need the kernel." : "The latest events can't be read right now."}</p>
+          <>
+            {loading && !offline && failed !== undefined ? (
+              <ReadFailure latest={failed} step={{ action: "Read the latest events", request: "GET /audit" }}>{(why) => <p className="budget-cap budget-latest-note">{`The latest events can't be read: ${why}.`}</p>}</ReadFailure>
+            ) : (
+              <p className="budget-cap budget-latest-note">{loading ? "The latest events need the kernel." : "Nothing has been written to the log yet."}</p>
+            )}
+          </>
         )
       ) : (
         <ul className="budget-evs" aria-labelledby="budget-latest-h" data-nav-group="latest">

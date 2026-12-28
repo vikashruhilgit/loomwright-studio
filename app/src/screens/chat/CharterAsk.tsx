@@ -28,6 +28,7 @@
 // Every kernel string (titles, paths, refusal messages) is untrusted data,
 // rendered as a React text child only; a path is shown through
 // `formatHomePath`, never built into markup.
+import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import type { Approval, AskResponse, SaveWorkspaceResponse, SavedWorkspace, SavedWorkspacesResponse, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
@@ -41,7 +42,7 @@ import { printable } from "../approvals/printable";
 import { askBodyOf, draftingMessage, refusalWords, summarizedInto, threadTitle } from "./continuity";
 import type { DraftingTarget } from "./continuity";
 import { useCardAction } from "./cardActions";
-import { focusLost, messageHash, messageUnfound, readErrorText, rehashIfCurrent, subscribeUnfound, unfoundSnapshot, write } from "./model";
+import { focusLost, messageHash, messageUnfound, READ_THREAD, THREAD_DOWN, rehashIfCurrent, subscribeUnfound, unfoundSnapshot, write } from "./model";
 import { RowStateText } from "./RowState";
 import "./chat.css";
 import type { MessagePart, WriteOutcome } from "./model";
@@ -217,8 +218,8 @@ export interface DraftingRead {
   readonly drafting: DraftingTarget | undefined;
   /** The thread was read and the drafting message looked for (found or not). A failed read is never `loaded`. */
   readonly loaded: boolean;
-  /** Why the thread read failed, in words (`readErrorText`), when it did and no items were given; otherwise `undefined`. */
-  readonly failed: string | undefined;
+  /** The thread read that failed, when it did and no items were given; otherwise `undefined`. */
+  readonly failed: Unread | undefined;
   /** The drafting thread's title, as the kernel names it. */
   readonly title: string | undefined;
   /** The thread the drafting one was summarized into in this window, if any. */
@@ -243,7 +244,7 @@ export function useDrafting(api: StudioBridge, approval: Approval, items?: reado
     // A successful read that lacks the message is a miss; a failed read is its own state, never shown as a miss.
     // Either way the message is not known, so nothing is sent.
     loaded: shown !== undefined,
-    failed: shown === undefined && resource?.error !== undefined ? readErrorText(resource.error) : undefined,
+    failed: shown === undefined && resource?.error !== undefined ? resource.error : undefined,
     title,
     summarizedInto: drafting === undefined ? undefined : summarizedInto(api, drafting.agent, drafting.thread),
     items: shown,
@@ -349,9 +350,13 @@ export function CharterAsk({ api, approval, items, threads, linkToThread = false
       </p>
       {failed === undefined ? null : (
         // The read's failure, in words; the kernel's message in it is untrusted, shown as text only.
-        <p className="chat-card-refusal" role="alert" data-testid="charter-ask-read-failed">
-          {printable(failed)}
-        </p>
+        <ReadSentence latest={failed} step={READ_THREAD} of={approval.requesting_agent} down={THREAD_DOWN}>
+          {(why) => (
+            <p className="chat-card-refusal" role="alert" data-testid="charter-ask-read-failed">
+              {why}
+            </p>
+          )}
+        </ReadSentence>
       )}
       <textarea
         id={fieldId}
@@ -562,9 +567,13 @@ export function WorkspaceQuestion({ api, approval, member, repos, items, threads
         </Button>
       </div>
       {failed !== undefined ? (
-        <p className="chat-card-refusal" role="alert" data-testid="charter-wsq-read-failed">
-          {READ_FAILED} {printable(failed)}
-        </p>
+        <ReadSentence latest={failed} step={READ_THREAD} of={approval.requesting_agent} down={THREAD_DOWN}>
+          {(why) => (
+            <p className="chat-card-refusal" role="alert" data-testid="charter-wsq-read-failed">
+              {`${READ_FAILED} ${why}`}
+            </p>
+          )}
+        </ReadSentence>
       ) : loaded && drafting === undefined ? (
         <p className="charter-wsq-note">{NOT_LOADED}</p>
       ) : null}

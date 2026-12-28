@@ -1,9 +1,10 @@
-// The two things a packaged Studio depends on: the test seam is shut whatever the environment says, and no site opens
-// until the site rules are wired.
+// The two things a packaged Studio depends on: the test seam is shut whatever the environment says, and the site
+// rules are always asked.
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanPlace, cleanReading, CAPS } from "./page-reader";
+import type { BrowserEvent } from "./types";
 import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE, browserTestSeam } from "./test-seam";
 
 /** Any use of Electron would mean something had started. */
@@ -12,6 +13,8 @@ vi.mock("electron", () => {
   const part = (name: string): unknown => new Proxy(function () {}, { get: (_t, key) => (touched.names.push(`${name}.${String(key)}`), undefined), construct: () => (touched.names.push(name), {}) });
   return { BaseWindow: part("BaseWindow"), WebContentsView: part("WebContentsView"), app: part("app"), session: part("session") };
 });
+/** No lookup leaves this machine: LinkedIn "resolves" to a public address and every other name to nothing. */
+vi.mock("node:dns/promises", () => ({ lookup: async (host: string) => (host.endsWith("linkedin.com") ? [{ address: "8.8.8.8", family: 4 }] : Promise.reject(new Error("ENOTFOUND"))) }));
 const { setUpBrowser } = await import("./index");
 
 const env = { [BROWSER_TEST_ENV]: JSON.stringify({ hosts: { "site.test": 1234, "real.example": 1234 }, allow: ["site.test"] }) };
@@ -26,9 +29,13 @@ describe("a packaged Studio", () => {
     expect((await browser.open("http://site.test/")).ok).toBe(false);
     expect(await browser.open("http://127.0.0.1:1234/")).toMatchObject({ ok: false, reason: "private-address" });
   });
-  it("opens no site yet, and starts nothing by being set up or refusing", async () => {
+  it("asks the real site rules, and starts nothing by being set up or refusing", async () => {
     const browser = setUpBrowser({}, true);
-    expect(await browser.open("https://8.8.8.8/")).toMatchObject({ ok: false, reason: "site-not-allowed" });
+    const events: BrowserEvent[] = [];
+    browser.onEvent((event) => events.push(event));
+    const site = { verdict: "forbidden", by: "list", source: "https://www.linkedin.com/help/linkedin/answer/a1341387" };
+    expect(await browser.open("https://www.linkedin.com/in/someone")).toMatchObject({ ok: false, reason: "site-not-allowed", message: expect.stringContaining("LinkedIn"), site });
+    expect(events).toMatchObject([{ kind: "refused", reason: "site-not-allowed", site }]);
     browser.stop();
     expect(browser.state()).toEqual({ open: false, shown: false });
     expect(touched.names).toEqual([]);

@@ -771,14 +771,14 @@ describe("the status panel", () => {
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
 
-  it("error when GET /status is refused, with the kernel's code", async () => {
+  it("error when GET /status is refused, in plain words", async () => {
     const fake = fakeBridge();
     fake.route("GET /status", () => ({ ok: false, status: 500, body: { error: "internal" } }));
     setApi(fake.bridge);
     render(<MenubarPanel actions={createMenubarActions()} />);
     await waitFor(() => expect(panelState()).toBe("error"));
     expect(screen.getByTestId("menubar-error").textContent).toContain("Couldn't read the kernel's state.");
-    expect(screen.getByTestId("menubar-error").textContent).toContain("500 internal");
+    expect(screen.getByTestId("menubar-error").textContent).toContain("Something failed inside the kernel.");
   });
 
   const STATES: readonly { readonly name: string; readonly kernel: Partial<Kernel>; readonly state: string; readonly word: string; readonly meta: string }[] = [
@@ -1296,7 +1296,7 @@ describe("the Recent list", () => {
     render(<MenubarPanel actions={m.actions} queue={m.queue} />);
     await waitFor(() => expect(screen.getByTestId("menubar-recent-error")).toBeTruthy());
     expect(screen.getByTestId("menubar-recent-error").textContent).toContain("Couldn't read the notifications.");
-    expect(screen.getByTestId("menubar-recent-error").textContent).toContain("500 internal");
+    expect(screen.getByTestId("menubar-recent-error").textContent).toBe("Couldn't read the notifications. Something failed inside the kernel.");
     expect(panelState()).toBe("waiting");
     expect(screen.queryByTestId("menubar-stale")).toBeNull();
     expect(recentRows()).toEqual([]);

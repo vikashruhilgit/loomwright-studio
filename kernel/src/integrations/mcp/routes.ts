@@ -52,6 +52,7 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   account_unknown: 502,
   account_changed: 409,
   account_not_expected: 409,
+  account_already_connected: 409,
   permission_missing: 409,
   tools_list_failed: 502,
   credential_failed: 500,
@@ -66,6 +67,7 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   client_not_accepted: 422,
   account_address_invalid: 422,
   setup_in_use: 409,
+  one_account_only: 409,
   permission_unknown: 422,
 });
 
