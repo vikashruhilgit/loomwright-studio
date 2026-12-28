@@ -87,7 +87,7 @@ import type {
   LaneLimitBody,
   LaneLimitResponse,
 } from "../../api/contract";
-import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } from "../schedules/model";
+import { type Read, type Reply, NOT_READ, nextRead, replyOf } from "../schedules/model";
 import { useLastReads } from "./last-reads";
 
 /** How often a read is repeated while something on it runs (ms). */
@@ -369,11 +369,6 @@ export const readStatus = (api: StudioBridge): Promise<Reply<StatusBody>> => sen
 
 /** The owner's Pause all / Unpause: the same routes the menu bar sends. */
 export const setPaused = (api: StudioBridge, paused: boolean): Promise<Reply<PauseResponse>> => send(api, { method: "POST", path: paused ? "/pause" : "/unpause" });
-
-/** A failed reply in words for a one-line notice. */
-export function replyProblem(request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): string {
-  return reply.kind === "unreachable" ? reply.message : failureDetail(request, reply);
-}
 
 /** Whether a row or a workspace read has something running that a later read will change. */
 export function anyRunning(body: { readonly reports: readonly Pick<LoomwrightReportState, "running">[]; readonly readiness: { readonly running: boolean } }): boolean {

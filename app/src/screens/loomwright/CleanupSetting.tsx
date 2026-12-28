@@ -130,7 +130,7 @@ export function CleanupSetting({ api, workspace, pollMs }: { readonly api: Studi
       }
       about={cleanupAbout(cleanup.repo)}
     >
-      <OldRead testId="loomwright-settings-cleanup-old" polled={polled} />
+      <OldRead testId="loomwright-settings-cleanup-old" route="GET /loomwright/workspaces/:id/cleanup-mode" polled={polled} />
       {cleanup.advisory === null ? null : <Note testId="loomwright-settings-cleanup-advisory">{`Loomwright: ${safe(cleanup.advisory)}`}</Note>}
       {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-cleanup-saved">

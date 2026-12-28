@@ -59,7 +59,7 @@ export function StandingAnswers({ api, workspace, pollMs, words = {} }: Pick<Tab
           ))}
         </ul>
       )}
-      <OldRead testId="loomwright-settings-standing-old" polled={polled} />
+      <OldRead testId="loomwright-settings-standing-old" route="GET /standing-answers" polled={polled} />
       <FailureText failure={problem} className="loomwright-note" testId="loomwright-settings-standing-problem" />
       {past.length === 0 ? null : (
         <details>

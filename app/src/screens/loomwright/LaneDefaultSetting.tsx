@@ -147,7 +147,7 @@ export function LaneDefaultSetting({ api, workspace, pollMs, wave: shared }: { r
       }
       about={about(view.repo)}
     >
-      <OldRead testId="loomwright-settings-lane-default-old" polled={polled} />
+      <OldRead testId="loomwright-settings-lane-default-old" route="GET /loomwright/workspaces/:id/lane-default" polled={polled} />
       {view.advisory === null ? null : <Note testId="loomwright-settings-lane-default-advisory">{`Loomwright: ${safe(view.advisory)}`}</Note>}
       {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-lane-default-saved">

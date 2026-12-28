@@ -11,7 +11,7 @@ import { safe } from "../settings/model";
 import { AnswerItem } from "./ProjectSettings";
 import type { TabProps } from "./ProjectTabs";
 import { RunMetrics } from "./RunMetrics";
-import { readManagerAnswers, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
+import { readManagerAnswers, readRunDetail, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note, ReadNote } from "./parts";
 import { lanesLink } from "./route";
@@ -82,7 +82,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
   if (detail === undefined) {
     const latest = read.latest;
     return (
-      <ReadNote testId="loomwright-run-details-state" latest={latest} reading="Reading this run's details…" failed="This run's details can't be read" route="GET /loomwright/workspaces/:id/automate-runs/:run_id" shape="text" count={3} />
+      <ReadNote testId="loomwright-run-details-state" latest={latest} reading="Reading this run's details…" failed="This run's details can't be read" route="GET /loomwright/workspaces/:id/automate-runs/:run_id" of={run.run_id} shape="text" count={3} />
     );
   }
   return (

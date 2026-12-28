@@ -7,10 +7,12 @@ import type { ManagerAnswer } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { readManagerAnswers, replyProblem, usePolledRead } from "./cockpit-api";
+import { readManagerAnswers, usePolledRead } from "./cockpit-api";
 import { dayText, matchesSearch, searchTerms, timeText } from "./model";
 import { Note, OldRead, Unread } from "./parts";
 import type { TabProps } from "./ProjectTabs";
+import type { FailedReply } from "../../components/Failure/ReadFailure";
+import { Unreadable } from "./reads";
 
 /** How many answers one read asks for. */
 export const ANSWERS_PAGE = 20;
@@ -31,7 +33,7 @@ export function ManagerAnswers({ api, workspace, pollMs, query = "" }: Pick<TabP
   const held = useRef<readonly ManagerAnswer[]>([]);
   const [, redraw] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<FailedReply | null>(null);
   if (body !== undefined) {
     const meets = body.answers.length < ANSWERS_PAGE || held.current.length === 0 || body.answers.some((a) => held.current.some((h) => h.id === a.id));
     held.current = meets ? joined(held.current, body.answers) : body.answers;
@@ -48,7 +50,7 @@ export function ManagerAnswers({ api, workspace, pollMs, query = "" }: Pick<TabP
     if (reply.kind === "ok") {
       held.current = joined(held.current, reply.body.answers);
       redraw((n) => n + 1);
-    } else setProblem(`The older answers can't be read: ${replyProblem(ROUTE, reply)}.`);
+    } else setProblem(reply);
   };
   const terms = searchTerms(query);
   const shown = all.filter((a) => matchesSearch(terms, a.question, a.answer, a.run_id, a.by, a.kind, a.reason));
@@ -70,7 +72,7 @@ export function ManagerAnswers({ api, workspace, pollMs, query = "" }: Pick<TabP
         <Note testId="loomwright-answers-none">The Manager has answered no question in this project.</Note>
       ) : (
         <div className="loomwright-machine-list">
-          <OldRead testId="loomwright-answers-old" polled={polled} words="Newer answers may be missing." />
+          <OldRead testId="loomwright-answers-old" route="GET /loomwright/workspaces/:id/manager/answers" polled={polled} words="Newer answers may be missing." />
           {shown.length === 0 ? <Note testId="loomwright-answers-no-match">{`None of the ${all.length} answers shown match.`}</Note> : null}
           {shown.map((a) => (
             <Answer key={a.id} answer={a} />
@@ -78,9 +80,13 @@ export function ManagerAnswers({ api, workspace, pollMs, query = "" }: Pick<TabP
           {more || problem !== null ? (
             <div className="loomwright-answers-more">
               {problem === null ? null : (
-                <p className="loomwright-problem" role="alert">
-                  {problem}
-                </p>
+                <Unreadable latest={problem} route={ROUTE}>
+                  {(why) => (
+                    <p className="loomwright-problem" role="alert">
+                      {`The older answers can't be read: ${why}.`}
+                    </p>
+                  )}
+                </Unreadable>
               )}
               {more ? (
                 <Button variant="ghost" size="row" loading={busy} onClick={() => void older()}>
