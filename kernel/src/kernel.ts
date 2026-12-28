@@ -9,6 +9,7 @@ import { withdrawOwnerQuestions } from "./approvals/replace.js";
 import { readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { LOOKING_TOOLS, countLooking, recoverLooking, stopLooking } from "./browser/looking.js";
 import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
 import { WRIGHT_ID, readAgentSettings } from "./agents/settings.js";
@@ -507,6 +508,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         failures.push(err);
       }
     };
+    // D230: first, so the app ends its browser, and the request it holds here doesn't hold up the API's close.
+    await step(() => stopLooking(store, "studio_stopped"));
     if (api !== undefined) await step(() => (api as ApiServer).close());
     if (stopLoopLagWatch !== undefined) await step(() => (stopLoopLagWatch as () => void)());
     if (loop !== undefined) await step(() => (loop as EventLoop).stop());
@@ -587,7 +590,10 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // Before the caller's session options, so a `sessionTokenMint` passed through `options.sessions` overrides the deps' one.
         ...mintOf,
         ...options.sessions,
-        onMessage: budget.observe,
+        onMessage: (sessionId, message) => {
+          countLooking(store, sessionId, message);
+          budget.observe(sessionId, message);
+        },
         // D95: a run session's background command runs as a kernel step, detached from the session (`sessions/run-steps.ts`).
         runSteps: async (request) => {
           const marker = await startRunStep(store, request, now(), undefined, (command, at) => runNotes?.wrap(command, at));
@@ -614,8 +620,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
           return {
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(
               { store, sessions: manager, sessionId, now, ...githubOf },
-              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them.
-              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : CARD_CHECK_TOOLS)], connectors, writeGrantOf(dataDir, agent), grants),
+              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them. D230: a browsing session's tools likewise.
+              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...LOOKING_TOOLS])], connectors, writeGrantOf(dataDir, agent), grants),
               toolCatalogue,
               only,
             ),
@@ -644,6 +650,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
     // D199: a check of a question card that a stopped kernel left running is closed, and its session never resumed.
     recoverCardChecks(store, now());
+    // D230: the same for a task in Studio's browser.
+    recoverLooking(store, now());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:
     // it runs Loomwright's lane commands, and never throws).
     void recoverCardDeliveries(store, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now });

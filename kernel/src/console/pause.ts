@@ -3,7 +3,7 @@
 // instant `missed_paused`) and no session starts or resumes (the kernel's
 // admission refuses `paused`, and the loop parks the event once), while
 // running sessions finish their turn: nothing here stops a session or the
-// loop. The state is derived from the append-only `events` log, exactly as
+// loop (one exception, D230: a task in Studio's browser ends, `../api/halt.ts`). The state is derived from the append-only `events` log, exactly as
 // the kill switch's is (`../api/kill-switch.ts`), never held in memory, so no
 // restart releases it. `POST /unpause` (here) and `POST /resume` (phase 1's,
 // in `../api/server.ts`) release it. Mechanism only (invariant 1), and owner
@@ -14,8 +14,8 @@
 // `away` via).
 //
 // The `studio` CLI loads this module through the feature registry, so its only
-// value imports are `./types.js` and the store helper `../loop/internal.js`
-// (which itself imports only a type), as `control.ts`'s
+// value imports are `./types.js`, `../api/halt.js` and the store helper
+// `../loop/internal.js` (which import only types), as `control.ts`'s
 // (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import type {
   CliApiClient,
@@ -25,6 +25,7 @@ import type {
   ContributedRouteResponse,
   ContributedSubcommand,
 } from "../features/contribution.js";
+import { tellHalt } from "../api/halt.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
@@ -125,6 +126,7 @@ export function engagePause(store: Store, at: string, via: PauseVia, cause?: Awa
   const payload =
     via === "away" ? { by: "away", via, seen_at: cause?.seen_at ?? null, ask_id: cause?.ask_id ?? null } : { by: "owner", via };
   appendEvent(store, PAUSE_ENGAGED, NO_REF, payload, at);
+  tellHalt(store, "paused");
 }
 
 /**

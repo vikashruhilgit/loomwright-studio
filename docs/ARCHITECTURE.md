@@ -226,7 +226,7 @@ Phase 5 adds the desktop app and the kernel mechanisms it needs. Item 01 (the fo
 - **The menu bar** (item 17): the tray's Pause all (Unpause while paused), Kill switch… (confirmed), Resume and Quit ([pause](architecture/pause.md)), and the `loomwright-studio://` links the kernel's notifications carry, which open the app on that approval or thread, launching it if it was closed.
 - **The ⌘K palette** (item 11): one command palette over every screen, to which each screen registers its own commands.
 
-**Studio's browser** (D230, step 2) is apart from these: one page with its own profile, with no link to the kernel or the window, behind the rules in [Studio's browser](architecture/browser.md). Nothing in the app opens it yet.
+**Studio's browser** (D230, steps 2 to 4) is apart from these: one page with its own profile, with no link to the window, behind the rules in [Studio's browser](architecture/browser.md). It is the one place where the kernel asks and the app does: the app fetches the kernel's asks from `GET /browser/asks` while a browser task is on. The task is a session that holds six looking tools and nothing else (`kernel/src/browser/`). Nothing starts one yet.
 
 The menu-bar panel's Recent list (`#/menubar`) shows the newest 20 notifications with their delivery status, so one missed on screen still has a row in the app; opening the row, like clicking the notification, opens the app on what it names. Closing the window leaves the tray running, and there is no autostart. Setup stays in the terminal: with no `api.json` the app shows the setup commands, and with no kernel answering the "kernel unreachable" band.
 

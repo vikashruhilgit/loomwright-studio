@@ -2044,6 +2044,7 @@ export function freezePolicy(policy: ToolPolicy): ToolPolicy {
     ...(policy.declaredChecks === undefined ? {} : { declaredChecks: Object.freeze(policy.declaredChecks.map((c) => Object.freeze([...c]))) }),
     ...(policy.declaredChecksBase === undefined ? {} : { declaredChecksBase: policy.declaredChecksBase }),
     ...(policy.onlyAllowedTools === true ? { onlyAllowedTools: true } : {}),
+    ...(policy.looking === true ? { looking: true } : {}),
     ...(policy.talk === undefined ? {} : { talk: Object.freeze(policy.talk.yes === undefined ? {} : { yes: Object.freeze({ ...policy.talk.yes }) }) }),
     ...(policy.readScope === undefined ? {} : { readScope: Object.freeze({ roots: Object.freeze([...policy.readScope.roots]), repos: Object.freeze([...policy.readScope.repos]), ...(policy.readScope.folderSafeGlob === true ? { folderSafeGlob: true as const } : {}) }) }),
   });

@@ -11,6 +11,7 @@ import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, ses
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal } from "../src/api/contract";
 import { startAppHeartbeat } from "./app-heartbeat";
+import { createBrowserLink } from "./browser/kernel-link";
 import { setUpBrowser } from "./browser";
 import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
@@ -291,8 +292,9 @@ async function main(): Promise<void> {
           openExternal: (url) => shell.openExternal(url),
         }),
   );
-  // Studio's own browser (D230). Nothing starts until a page is opened, and nothing in the app opens one yet.
+  // Studio's own browser (D230). Nothing starts until the kernel has a browser task and asks for a page.
   const browser = setUpBrowser(process.env, app.isPackaged);
+  const browserLink = createBrowserLink({ kernel, browser });
   let window: BrowserWindow | undefined;
   const talkLimits = createTalkLimits(voiceDir);
   const talk = createTalk({
@@ -377,9 +379,9 @@ async function main(): Promise<void> {
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => talk.stop("dark"));
   createTray({ kernel, showWindow, windows: WINDOWS });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
-  const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });
+  const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`), browserAsked: browserLink.wake });
   app.on("before-quit", () => {
-    browser.stop();
+    browserLink.stop();
     voice.stop();
     talk.stop("stopped");
     void heartbeat.closing();

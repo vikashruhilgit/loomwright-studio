@@ -754,7 +754,27 @@ function checkPolicy(policy: unknown): ToolPolicy {
   // D232: kernel-only, set by the brain handler for a spoken message.
   if (p.talk !== undefined && (typeof p.talk !== "object" || p.talk === null)) throw new SessionError("invalid_params", "policy talk must be an object or absent");
   if (p.onlyAllowedTools !== undefined && p.onlyAllowedTools !== true) throw new SessionError("invalid_params", "policy onlyAllowedTools must be true or absent");
+  if (p.looking !== undefined && (p.looking !== true || p.onlyAllowedTools !== true)) throw new SessionError("invalid_params", "policy looking must be true, with onlyAllowedTools, or absent");
   return freezePolicy(p as ToolPolicy);
+}
+
+/** What a log row keeps in place of anything a browsing session read, wrote or typed (D230). */
+export const BROWSING_TEXT_NOT_KEPT = "browsing text not kept";
+
+/** `message` with every text, tool input and tool result in it replaced: which tools ran, and nothing they carried. */
+function withoutText(message: SDKMessage): SDKMessage {
+  if (message.type !== "assistant" && message.type !== "user") return message;
+  const inner = message.message as { readonly content?: unknown };
+  const kept = (Array.isArray(inner.content) ? inner.content : []).flatMap((block: { readonly type?: unknown }): object[] =>
+    block.type === "text"
+      ? [{ ...block, text: BROWSING_TEXT_NOT_KEPT }]
+      : block.type === "tool_use"
+        ? [{ ...block, input: { note: BROWSING_TEXT_NOT_KEPT } }]
+        : block.type === "tool_result"
+          ? [{ ...block, content: BROWSING_TEXT_NOT_KEPT }]
+          : [],
+  );
+  return { ...message, message: { ...inner, content: kept } } as unknown as SDKMessage;
 }
 
 /**
@@ -2200,7 +2220,9 @@ export class SessionManager {
       // D199, D248: a session lists only the built-in tools its policy could allow (p24). A Loomwright run passes nothing
       // here and lists the CLI's own set.
       ...(builtIn === undefined ? {} : { tools: builtIn }),
-      plugins: [{ type: "local", path: config.loomwrightPath }],
+      // D230: a session that reads web pages gets no plugin, whose hooks and skills would join it, and leaves no transcript.
+      plugins: live.policy.looking === true ? [] : [{ type: "local", path: config.loomwrightPath }],
+      ...(live.policy.looking === true ? { persistSession: false } : {}),
       // Start and resume share this line, so they cannot diverge; the kernel's value wins.
       env: launchEnv,
       includeHookEvents: true,
@@ -2761,10 +2783,10 @@ export class SessionManager {
     }
   }
 
-  /** Both observers, each guarded on its own: one's throw never skips the other. `output: false` skips `onOutput` only. */
+  /** Both observers (a browsing session's output without its text, D230), each guarded on its own: one's throw never skips the other. `output: false` skips `onOutput` only. */
   #observe(live: LiveSession, message: SDKMessage, output: boolean): void {
     if (this.#onMessage !== undefined) this.#observeWith(live, message, this.#onMessage, {});
-    if (output && this.#onOutput !== undefined) this.#observeWith(live, message, this.#onOutput, { observer: "onOutput" });
+    if (output && this.#onOutput !== undefined) this.#observeWith(live, live.policy.looking === true ? withoutText(message) : message, this.#onOutput, { observer: "onOutput" });
   }
 
   #observeWith(
@@ -3753,7 +3775,8 @@ export class SessionManager {
           "tool_decision",
           live.id,
           {
-            ...toolDecisionPayload(tool, decision, reason, command, undefined, toolUseId),
+            // D230: a page may have written the command that a browsing session was refused.
+            ...toolDecisionPayload(tool, decision, reason, live.policy.looking === true ? undefined : command, undefined, toolUseId),
             ...(category === undefined ? {} : { category }),
             ...(runFile === undefined || (reason !== "loomwright_run_state" && reason !== "loomwright_run_file_created") ? {} : { run_file: runFile }),
           },
@@ -4325,6 +4348,8 @@ export class SessionManager {
    * nothing here reads the disk or refuses; absent when it is empty.
    */
   #sessionPolicy(policy: ToolPolicy, agent: string | null, playbook: number | null, forceDraft = false, githubToken = false, scriptPaths: readonly string[] = []): ToolPolicy {
+    // D230: nothing of the agent it works for.
+    if (policy.looking === true) return Object.freeze({ ...policy, connectors: Object.freeze([]) });
     // D96: a Manager wake's read scope names its projects' repos: it reads them through the kernel's GitHub read tools,
     // whatever its charter's connectors (a page run's charter may hold none, D56), and only those repos (the gate).
     const scopedRepos = (policy.readScope?.repos.length ?? 0) > 0;

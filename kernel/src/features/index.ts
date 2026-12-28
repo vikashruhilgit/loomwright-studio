@@ -1,7 +1,8 @@
 // The feature registry: every shipped feature's contribution (the five phase
 // 2 features, then phase 3's `playbooks`, then phase 4's `agents`, then phase
 // 5's `console`, then phase 6's `integrations`, then phase 7's `gui`, then D77's
-// `gateway`, then phase 8's `automate`, last), in a
+// `gateway`, then D230's `browser`, then phase 8's `automate`, last),
+// in a
 // fixed order. Each is empty until the item that builds it fills it in
 // (invariant 1: nothing is preinstalled). `startKernel` and the `studio` CLI
 // merge `SHIPPED_CONTRIBUTIONS` by default. The CLI imports this module, so neither
@@ -11,6 +12,7 @@ import { agentsContribution } from "../agents/index.js";
 import { approvalsContribution } from "../approvals/index.js";
 import { automateContribution } from "../automate/index.js";
 import { brainContribution } from "../brain/index.js";
+import { browserContribution } from "../browser/index.js";
 import { consoleContribution } from "../console/index.js";
 import { gatewayContribution } from "../gateway/index.js";
 import { guiContribution } from "../gui/index.js";
@@ -33,6 +35,7 @@ export const SHIPPED_CONTRIBUTIONS: readonly FeatureContribution[] = Object.free
   integrationsContribution,
   guiContribution,
   gatewayContribution,
+  browserContribution,
   automateContribution,
 ]);
 

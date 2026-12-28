@@ -70,6 +70,8 @@ export interface FixtureAnswer {
 export type FixtureRoute = FixtureAnswer | ((req: FixtureRequest) => FixtureAnswer | Promise<FixtureAnswer>);
 
 export interface FixtureKernelOptions {
+  /** Whether a browser task is on (D230): what the heartbeat's answer says. */
+  readonly browserTask?: () => boolean;
   /**
    * Keyed `"<METHOD> <path>"` as in `CONTRACT_ROUTES`; merged over the defaults: `GET /status`, phase 6's empty
    * `GET /connectors`, `GET /connectors/github/repos` and `GET /drafts`, and phase 7's eleven read routes
@@ -324,7 +326,7 @@ export async function startFixtureKernel(options: FixtureKernelOptions = {}): Pr
       const body = await readBody(req);
       if (heartbeat) {
         heartbeats.push(body);
-        send(res, 200, { ok: true });
+        send(res, 200, { ok: true, ...(options.browserTask?.() === true ? { browser: true } : {}) });
         return;
       }
       for (const [key, route] of Object.entries(routes)) {

@@ -83,6 +83,7 @@ export type RouteOrigin =
   | "d93"
   | "d99"
   | "d112"
+  | "d230"
   | "d115"
   | "d116"
   | "d119"
@@ -392,6 +393,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/health/disk/clean", origin: "d133" },
   { method: "POST", path: "/app/heartbeat", origin: "d112" },
   { method: "POST", path: "/app/failures", origin: "d240" },
+  { method: "GET", path: "/browser/asks", origin: "d230" },
+  { method: "POST", path: "/browser/asks/:id", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
   { method: "PUT", path: "/power/keep-awake", origin: "d222" },
@@ -2977,6 +2980,8 @@ export interface ContractRouteMap {
   "PUT /power/keep-awake": Route<NoQuery, KeepAwakeBody, KeepAwakeResponse>;
   "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
   "POST /app/failures": Route<NoQuery, AppFailureBody, AppHeartbeatResponse>;
+  "GET /browser/asks": Route<NoQuery, undefined, BrowserAskResponse>;
+  "POST /browser/asks/:id": Route<NoQuery, BrowserAnswerBody, { readonly ok: boolean }>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
   "GET /approvals/:id/standing-answer": Route<NoQuery, undefined, CardStandingResponse>;
@@ -6335,6 +6340,30 @@ export interface AppHeartbeatBody {
 
 export interface AppHeartbeatResponse {
   readonly ok: true;
+  /** D230: a browser task is on, so the app should ask what to do (`GET /browser/asks`). */
+  readonly browser?: true;
+}
+
+/** D230: one thing the kernel asks Studio's browser to do (`kernel/src/browser/link.ts`, mirrored). There is no "already checked": the browser checks the site itself. */
+export type BrowserAction =
+  | { readonly do: "open"; readonly address: string }
+  | { readonly do: "follow"; readonly link: string }
+  | { readonly do: "search"; readonly words: string }
+  | { readonly do: "scroll"; readonly step: "down" | "up" | "top" | "bottom" }
+  | { readonly do: "read" };
+
+/**
+ * D230: `GET /browser/asks`, asked by the main process alone and held for some seconds. `on: false`: no browser task is
+ * on, or it was stopped, so the browser is ended. 403 `session_refused` and `cli_refused` to a session and the CLI.
+ */
+export interface BrowserAskResponse {
+  readonly on: boolean;
+  readonly ask?: { readonly id: number; readonly action: BrowserAction };
+}
+
+/** D230: `POST /browser/asks/:id`, what came of it: the browser's own result. The kernel treats all of it as untrusted. */
+export interface BrowserAnswerBody {
+  readonly result: unknown;
 }
 
 /**
