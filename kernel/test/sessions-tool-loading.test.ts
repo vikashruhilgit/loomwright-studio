@@ -90,6 +90,18 @@ describe("the launch loads only the kernel's MCP servers (D189)", () => {
   });
 });
 
+describe("the launch turns the CLI's PowerShell tool off (D238)", () => {
+  it("a start and a resume both name it in disallowedTools, and the kernel's switch wins over an inherited one", async () => {
+    const passThrough = stubProvider({ buildEnv: (base) => ({ ...stripCredentialEnv(base), ANTHROPIC_API_KEY: SECRET }) });
+    const s = setup({ authProvider: passThrough, baseEnv: { PATH: "/usr/bin", CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" } });
+    await startThenResume(s);
+    expect(s.calls.map((c) => [c.options.disallowedTools, c.options.env?.["CLAUDE_CODE_USE_POWERSHELL_TOOL"]])).toEqual([
+      [["PowerShell"], "0"],
+      [["PowerShell"], "0"],
+    ]);
+  });
+});
+
 describe("the launch env turns the SDK's tool deferral off", () => {
   it("a start and a resume both pass ENABLE_TOOL_SEARCH=false, beside the auth env and the host switch", async () => {
     const s = setup();
@@ -99,7 +111,7 @@ describe("the launch env turns the SDK's tool deferral off", () => {
       ANTHROPIC_API_KEY: SECRET,
       LOOMWRIGHT_HOST_MODE: "1",
       LOOMWRIGHT_HOST_STATE_DIR: s.stateDirOf(id),
-      ENABLE_TOOL_SEARCH: "false",
+      ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
     };
     expect(envs).toEqual([expected, expected]);
   });
@@ -122,7 +134,7 @@ describe("the launch env turns the SDK's tool deferral off", () => {
     ]);
     const expected = {
       PATH: "/usr/bin",
-      ENABLE_TOOL_SEARCH: "false",
+      ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
       ANTHROPIC_API_KEY: SECRET,
       LOOMWRIGHT_HOST_MODE: "1",
       LOOMWRIGHT_HOST_STATE_DIR: s.stateDirOf(id),

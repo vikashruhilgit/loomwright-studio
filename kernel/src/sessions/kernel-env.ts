@@ -21,6 +21,12 @@ import type { ChildEnv } from "../auth/types.js";
 export const TOOL_DEFERRAL_OFF: Readonly<ChildEnv> = Object.freeze({ ENABLE_TOOL_SEARCH: "false" });
 
 /**
+ * The CLI's PowerShell tool, turned off on every launch (D238): the gate reads bash only, and refuses that tool by name
+ * (`windows_shell_blocked`). The launch also lists it in `disallowedTools`. Spread last, as the deferral switch is.
+ */
+export const POWERSHELL_OFF: Readonly<ChildEnv> = Object.freeze({ CLAUDE_CODE_USE_POWERSHELL_TOOL: "0" });
+
+/**
  * The fixed names the kernel sets in a live, write-granted session's
  * environment (phase 8 item 04), beside the `GIT_CONFIG_` family
  * (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`): `gh`'s config
@@ -136,7 +142,7 @@ export function claimOwnersFor(prClaim: "off" | "on", repo: string | null | unde
 const GIT_CONFIG_ENV_PREFIX = "GIT_CONFIG_";
 
 /** Every name the kernel may set in a session's environment. A contract may never name one. */
-const KERNEL_SESSION_ENV_NAMES: ReadonlySet<string> = new Set([...Object.keys(TOOL_DEFERRAL_OFF), ...GITHUB_SESSION_ENV_NAMES, STUDIO_SESSION_ENV, CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV]);
+const KERNEL_SESSION_ENV_NAMES: ReadonlySet<string> = new Set([...Object.keys(TOOL_DEFERRAL_OFF), ...Object.keys(POWERSHELL_OFF), ...GITHUB_SESSION_ENV_NAMES, STUDIO_SESSION_ENV, CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV]);
 
 /** Whether the kernel may set `name` in a session's environment (the tool deferral switch and the session marker everywhere, the GitHub names in a live, write-granted session, the claim holder and the claim scope in an `/automate` run session). */
 export function isKernelSessionEnvVar(name: string): boolean {
