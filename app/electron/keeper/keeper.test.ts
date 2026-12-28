@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { windowsKernelPlace } from "../kernel-place";
 import { DOOR_FILENAME, askKeeper, openDoor } from "./door";
 import type { KeeperAnswer } from "./door";
-import { KEYS_FILENAME, openSavedKeys } from "./keys";
+import { KEYS_FILENAME, lockSaved, openSavedKeys } from "./keys";
 import type { Cipher } from "./keys";
 import { openLog } from "./log";
 import { createComputerReader, createPowerReader } from "./readings";
@@ -73,6 +73,41 @@ describe("the saved keys", () => {
     await expect(openSavedKeys(dir, cipher, log)).rejects.toThrow("can't be read");
   });
 
+  it("waits for the lock as long as it takes, says so once, and goes on when it is there", async () => {
+    const state = join(dir, "Local State");
+    const texts = ["{ half", "null", "{}", '{"os_crypt":{}}', '{"os_crypt":{"encrypted_key":""}}'];
+    const late = vi.fn();
+    let waits = 0;
+    await lockSaved(dir, false, late, async () => {
+      waits += 1;
+      const text = texts[waits];
+      if (text !== undefined) writeFileSync(state, text);
+      if (waits === 149) expect(late).not.toHaveBeenCalled();
+      if (waits === 1000) writeFileSync(state, '{"os_crypt":{"encrypted_key":"made-up"}}');
+    });
+    expect(waits).toBe(1000);
+    expect(late).toHaveBeenCalledTimes(1);
+    // Later starts find it there.
+    await lockSaved(dir, false, late, () => Promise.reject(new Error("waited")));
+  });
+
+  it("when no saved key opens, it gives a new lock time to be written, and leaves the file as it is", async () => {
+    const text = JSON.stringify({ keys: { one: Buffer.from("broken").toString("base64"), two: Buffer.from("broken").toString("base64") } });
+    writeFileSync(file(), text);
+    writeFileSync(join(dir, "Local State"), '{"os_crypt":{"encrypted_key":"the old one"}}');
+    const keys = await openSavedKeys(dir, cipher, log);
+    expect(keys.lost).toBe(true);
+    const waited: number[] = [];
+    await lockSaved(dir, keys.lost, () => undefined, async (ms) => waited.push(ms));
+    expect(waited).toEqual([15_000]);
+    expect(readFileSync(file(), "utf8")).toBe(text);
+    // What is saved then doesn't touch the others.
+    await keys.set("three", "made-up");
+    const after = (JSON.parse(readFileSync(file(), "utf8")) as { keys: Record<string, string> }).keys;
+    expect(after).toMatchObject((JSON.parse(text) as { keys: Record<string, string> }).keys);
+    expect((await openSavedKeys(dir, cipher, log)).lost).toBe(false);
+  });
+
   it("says no when a key can't be saved, and goes on without it", async () => {
     const keys = await openSavedKeys(dir, { ...cipher, encrypt: () => { throw new Error("made-up"); } }, log);
     expect(await keys.set("one", "made-up")).toBe(false);
@@ -130,6 +165,7 @@ describe("the kernel's life", () => {
         return kernel;
       },
       keys: {
+        lost: false,
         all: () => Object.fromEntries(saved),
         get: (service) => saved.get(service),
         set: async (service, value) => {

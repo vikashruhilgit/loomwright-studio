@@ -25,6 +25,9 @@ The keeper runs `/opt/studio/start` as root through `wsl.exe`. That closes Linux
 
 `keys.json` in the keeper's own folder, `%APPDATA%\Loomwright Studio\keeper`. Each value is encrypted for this Windows user with Electron's `safeStorage`. Any program the owner runs can decrypt it, as D238 accepts.
 
+- **What locks the values is on the disk before the kernel starts.** Electron makes that key at the keeper's very first start and writes it to `Local State`, locked by Windows for this user, up to ten seconds later. A keeper that was ended in between, as an update does, lost every saved key. So the very first start of the kernel waits for it; later ones find it there.
+- **While it isn't there, there is no kernel, so nothing can be saved or written over.** After 30 seconds a notification and the log say so. The keeper goes on waiting and starts the kernel once it is there. When not one saved key can be opened, the keeper first waits 15 seconds, because the lock on the disk may still be the old one.
+- `keys.json` is written through to the disk with each change.
 - A key that can't be decrypted stays in the file, and the log names it.
 - A damaged file is kept as `keys.damaged.json`.
 - A file that Windows won't give stops the start, so no key is ever taken for missing and written over.

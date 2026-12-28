@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bringIn, endAll, expect, finish, step } from "../../../windows/linux/proof.mjs";
-import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, inLinux, keeper, powershell, running, studios, until } from "./studio.mjs";
+import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, powershell, running, saveKey, studios, until } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This installs and uninstalls Studio, so it runs only on a Windows CI machine.");
@@ -194,8 +194,11 @@ async function check() {
   await asStudio(PROJECTS);
   writeFileSync(SETTINGS, "made up");
 
+  // The update starts straight after Studio says that a key is saved.
+  expect("a key is saved", await saveKey(first), true);
   await silent(["--force-run"]);
   const updated = await step("an update brings the kernel back", 150, () => running(first.pid));
+  expect("the key saved just before is there", await hasKey(updated), true);
   expect("with the same saved keys", updated.token === first.token, true);
   expect("the settings are there", existsSync(SETTINGS), true);
   expect("the project is there", await projectIsThere(), "changed");
