@@ -18,6 +18,12 @@ export const NAV_GROUP_END = "integrations";
 /** The mockup's glyph per screen (its `I.chat`, `I.team`, `I.list`, …): the paths inside a 24px line-icon frame. */
 export const NAV_GLYPHS: Readonly<Record<string, ReactNode>> = {
   chat: <path d="M21 12a8 8 0 0 1-8 8H8l-5 3 1.5-4.5A8 8 0 1 1 21 12Z" />,
+  browser: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" />
+    </>
+  ),
   team: (
     <>
       <circle cx="9" cy="8" r="3" />

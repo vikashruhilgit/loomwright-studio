@@ -1,0 +1,15 @@
+/* The Browser screen's frame. It fills the window's content, so a part that shows a page can take all the height there is. */
+.browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  padding: var(--space-5);
+  overflow: auto;
+}
+.browser-empty {
+  margin: 0;
+  color: var(--ink-secondary);
+}
