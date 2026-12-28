@@ -4,7 +4,7 @@ import type { Cookie } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WalletAnswer } from "../wallet/helper";
 import type { StudioBrowser } from "./browser";
-import { createSignedInSites } from "./signed-in";
+import { createSignedInSites, packed } from "./signed-in";
 
 const MINUTE = 60_000;
 const cookie = (more: Partial<Cookie> = {}): Cookie => ({ name: "sign-in", value: "made-up", domain: "shop.test", hostOnly: true, path: "/", secure: true, httpOnly: true, sameSite: "lax", expirationDate: 4e9, ...more });
@@ -208,6 +208,38 @@ describe("saving", () => {
     site([]);
     await sites.lock();
     expect(file()).toBeUndefined();
+  });
+});
+
+describe("when something under it fails", () => {
+  it("empties the store at once although the helper hangs on a save", async () => {
+    const { sites, wallet, site, store } = setUp();
+    await sites.unlock();
+    wallet.seal.mockReturnValue(new Promise(() => undefined));
+    site([cookie()]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(wallet.seal).toHaveBeenCalledTimes(1);
+    void sites.lock();
+    await settle();
+    expect([store(), wallet.seal.mock.calls.length]).toEqual([[], 2]);
+  });
+  it("keeps the good file when the store was lost or takes nothing", async () => {
+    const { sites, site, file, cookies } = setUp([cookie({ value: "good" })]);
+    await sites.unlock();
+    site([]);
+    sites.lost();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect([sites.locked(), file()?.[0]?.value]).toEqual([true, "good"]);
+    cookies.set.mockRejectedValue(new Error("made-up"));
+    expect(await sites.unlock()).toEqual({ ok: false, why: "failed" });
+    expect(file()?.[0]?.value).toBe("good");
+  });
+  it("leaves out the largest site when it is too much for one file, under all its names", () => {
+    const flood = Array.from({ length: 40 }, (_, i) => cookie({ name: `n${i}`, domain: `s${i}.flood.test`, value: "x".repeat(200) }));
+    const mine = [cookie(), cookie({ domain: ".shop.co.uk" })];
+    const { cookies } = JSON.parse(packed([...flood, ...mine], 4_000).toString()) as { cookies: Cookie[] };
+    expect(cookies.map((c) => c.domain).sort()).toEqual([".shop.co.uk", "shop.test"]);
+    expect(packed([...flood, ...mine], 4_000).length).toBeLessThanOrEqual(4_000);
   });
 });
 

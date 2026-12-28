@@ -8,8 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication } from "@playwright/test";
+import type { StudioBrowser } from "../electron/browser/browser";
 import type { SignedInSites } from "../electron/browser/signed-in";
-import { BROWSER_TEST_ENV, SIGNED_IN_TEST_HANDLE } from "../electron/browser/test-seam";
+import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE, SIGNED_IN_TEST_HANDLE } from "../electron/browser/test-seam";
 import type { BrowserTestSetup } from "../electron/browser/test-seam";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
@@ -30,6 +31,9 @@ test.beforeAll(async () => {
   server = createServer((req, res) => {
     sent.push(req.headers.cookie ?? "");
     const signIn = req.url === "/sign-in" ? { "Set-Cookie": [`lasting=${MARKER}; Max-Age=86400; HttpOnly; SameSite=Strict`, `short=${MARKER}`] } : {};
+    // Cookies that keep coming, as many as the page can ask for.
+    if (req.url?.startsWith("/more")) return void res.writeHead(200, { "Set-Cookie": `${req.url.slice(6)}=${MARKER}; Max-Age=86400; HttpOnly` }).end();
+    if (req.url === "/busy") return void res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><script>let n = 0; const go = () => fetch("/more?n" + (n++ % 50)).then(go, go); for (let i = 0; i < 30; i++) go();</script>`);
     res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600", ...signIn });
     res.end(`<!doctype html><title>Shop</title><h1>${MARKER}</h1><input id="a"><script>localStorage.setItem("kept", "${MARKER}")</script>`);
   });
@@ -134,4 +138,44 @@ test("Sign out of everything works while locked, and nothing comes back", async 
   await call("unlock");
   await open(SITE);
   expect(sent.at(-1)).toBe("");
+});
+
+test("a page that keeps setting cookies leaves none behind when it is signed out", async () => {
+  await start();
+  for (let i = 0; i < 25; i += 1) {
+    await call("unlock");
+    await open(`${SITE}busy`);
+    await new Promise((done) => setTimeout(done, 60 + i * 3));
+    expect(await call("signOutOfEverything")).toEqual({ ok: true });
+    await new Promise((done) => setTimeout(done, 100));
+    expect(await held(), `round ${i}`).toEqual([]);
+  }
+});
+
+test("Chromium losing the store locks it, and the saved sign-in is still good", async () => {
+  await start();
+  await call("unlock");
+  await open(`${SITE}sign-in`);
+  await call("lock");
+  await call("unlock");
+  await studio().evaluate(({ app: electron }) => {
+    const network = electron.getAppMetrics().find((metric) => metric.serviceName === "network.mojom.NetworkService");
+    process.kill(network?.pid ?? Number.NaN, "SIGKILL");
+  });
+  await expect.poll(() => call("locked")).toBe(true);
+  await call("unlock");
+  expect(await held()).toEqual(["lasting"]);
+});
+
+test("what the public browser stored is off the disk after signing out and one restart", async () => {
+  await start();
+  const visit = () => studio().evaluate((_electron, [handle, to]) => (globalThis as unknown as Record<string, StudioBrowser>)[handle]?.open(to), [BROWSER_TEST_HANDLE, SITE] as const);
+  expect(await visit()).toMatchObject({ ok: true });
+  await studio().evaluate(({ session }) => session.fromPartition("persist:studio-browser").flushStorageData());
+  await expect.poll(() => plain().length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(await call("signOutOfEverything")).toEqual({ ok: true });
+  await studio().close();
+  await start();
+  expect(plain()).toEqual([]);
+  expect(await visit()).toMatchObject({ ok: true });
 });

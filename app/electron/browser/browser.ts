@@ -33,6 +33,7 @@ const DOWNLOAD_WORD_MS = 250;
 /** How often, and how far apart, the page being left is cut off: at most a second in all. */
 const CUT_TRIES = 50;
 const CUT_WAIT_MS = 20;
+const CLEAR_TRIES = 20;
 
 export interface StudioBrowser {
   /** Opens an address in the one page, replacing what was there. */
@@ -595,8 +596,15 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     async clearProfile() {
       end("stopped");
       profile ??= lockProfile();
+      await profile.closeAllConnections();
       await profile.clearData();
       await profile.clearAuthCache();
+      // A cookie from an answer that was already in can still be written after the clearing.
+      for (let tries = 0; (await profile.cookies.get({})).length > 0; tries += 1) {
+        if (tries === CLEAR_TRIES) throw new Error("not cleared");
+        await new Promise((done) => setTimeout(done, CUT_WAIT_MS));
+        await profile.clearData();
+      }
     },
     onEvent(listener) {
       listeners.add(listener);

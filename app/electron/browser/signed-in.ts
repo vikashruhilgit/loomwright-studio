@@ -19,6 +19,8 @@ const SAVED = Object.freeze({ item: "signed-in" });
 const IDLE_MS = 5 * 60_000;
 /** How long a changed cookie may wait for the file: what a crash can lose. */
 const SAVE_MS = 5_000;
+/** The helper takes no more in one file. */
+const MOST = 4 << 20;
 
 interface Kept {
   readonly version: number;
@@ -45,6 +47,8 @@ export interface SignedInSites {
    * deletes. It doesn't touch saved logins. A failure means that something may be left.
    */
   signOutOfEverything(): Promise<WalletAnswer>;
+  /** Chromium lost the store (its network process ended). Locks without saving, so the file keeps what it had. */
+  lost(): void;
   /** The owner is at the page. */
   used(): void;
   locked(): boolean;
@@ -63,7 +67,31 @@ export interface SignedInOptions {
 const DONE = Object.freeze({ ok: true } as const);
 const no = (why: WalletRefusal) => ({ ok: false, why }) as const;
 
-/** As it was set, or it would not come back the same: a cookie without `hostOnly` goes to the site's other names as well. */
+/**
+ * Whose cookie it is, near enough to group by: `shop.test` for `www.shop.test`, `shop.co.uk` for `www.shop.co.uk`. Chromium
+ * has the exact list but doesn't offer it. It only decides what is left out of a file that would be too big.
+ */
+function siteOf({ domain = "" }: Cookie): string {
+  const names = domain.replace(/^\./, "").split(".");
+  return names.slice((names.at(-2)?.length ?? 9) <= 3 ? -3 : -2).join(".");
+}
+
+/** What goes into the file. One site can store more than fits, and must not cost the others: the largest sites go first. */
+export function packed(cookies: readonly Cookie[], most = MOST): Buffer {
+  const sites = new Map<string, { size: number; cookies: Cookie[] }>();
+  for (const cookie of cookies) {
+    const site = sites.get(siteOf(cookie)) ?? { size: 0, cookies: [] };
+    site.size += Buffer.byteLength(JSON.stringify(cookie)) + 1;
+    site.cookies.push(cookie);
+    sites.set(siteOf(cookie), site);
+  }
+  const smallest = [...sites.values()].sort((a, b) => a.size - b.size);
+  let room = most - Buffer.byteLength(JSON.stringify(NOTHING));
+  const kept = smallest.filter((site) => (room -= site.size) >= 0).flatMap((site) => site.cookies);
+  return Buffer.from(JSON.stringify({ ...NOTHING, cookies: kept } satisfies Kept));
+}
+
+/** A cookie without `hostOnly` goes to the site's other names as well, so that must come back as it was. */
 function toSet({ name, value, domain = "", hostOnly, path = "/", secure = false, httpOnly = false, expirationDate, sameSite }: Cookie): CookiesSetDetails {
   const url = `${secure ? "https" : "http"}://${domain.replace(/^\./, "")}${path}`;
   return { url, name, value, path, secure, httpOnly, sameSite, ...(hostOnly === true ? {} : { domain }), ...(expirationDate === undefined ? {} : { expirationDate }) };
@@ -73,8 +101,9 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
   let open = false;
   /** Something may be in the store. */
   let filled = false;
-  /** The store holds something that the file doesn't. */
-  let changed = false;
+  /** How often the store has changed, and up to which change the file has it. */
+  let changes = 0;
+  let written = 0;
   let listening = false;
   /** Goes up with every lock. */
   let round = 0;
@@ -92,29 +121,29 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
   /** What is to be kept, read out of the store. */
   async function lasting(): Promise<Buffer | undefined> {
     const kept = (await cookies().get({})).filter((cookie) => cookie.expirationDate !== undefined);
-    return kept.length === 0 ? undefined : Buffer.from(JSON.stringify({ ...NOTHING, cookies: kept } satisfies Kept));
+    return kept.length === 0 ? undefined : packed(kept);
   }
-  async function keep(secret: Buffer | undefined): Promise<void> {
+  /** Not awaited `inTurn`: a helper that hangs must not hold up the emptying. Its own calls run in the order they were made. */
+  async function keep(secret: Buffer | undefined, upTo: number): Promise<void> {
     const kept = await (secret === undefined ? wallet.remove(SAVED.item) : wallet.seal(SAVED, secret));
     secret?.fill(0);
-    if (!kept.ok) changed = true;
+    if (kept.ok) written = Math.max(written, upTo);
   }
   function save(): void {
     saving = undefined;
     const mine = round;
     void inTurn(async () => {
-      if (round !== mine || !changed) return;
-      changed = false;
+      const upTo = changes;
+      if (round !== mine || written === upTo) return;
       const secret = await lasting();
-      if (round === mine) return keep(secret);
-      // A lock came meanwhile. It does the saving itself.
-      secret?.fill(0);
-      changed = true;
-    }).catch(() => (changed = true));
+      // After a lock that came meanwhile, the lock does the saving itself.
+      if (round === mine) void keep(secret, upTo);
+      else secret?.fill(0);
+    }).catch(() => undefined);
   }
   function onChange(): void {
     if (!open) return;
-    changed = true;
+    changes += 1;
     saving ??= setTimeout(save, saveMs);
   }
 
@@ -142,30 +171,32 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
     filled = false;
   }
 
-  function lock(): Promise<void> {
-    const was = shut();
-    return inTurn(async () => {
-      let secret: Buffer | undefined;
-      const save = was && changed;
-      let read = false;
+  async function lock(): Promise<void> {
+    const save = shut() && written !== changes;
+    const upTo = changes;
+    const saved = await inTurn(async () => {
+      let read: { readonly secret: Buffer | undefined } | undefined;
       try {
-        if (save) {
-          secret = await lasting();
-          read = true;
-        }
+        if (save) read = { secret: await lasting() };
       } catch {
         // The last saved file stays. Emptying the store matters more.
       }
       if (filled) await empty().catch(() => undefined);
-      changed = false;
-      if (read) await keep(secret);
+      return { done: read === undefined ? undefined : keep(read.secret, upTo) };
     });
+    await saved.done;
+  }
+
+  function lost(): void {
+    if (!open) return;
+    written = changes;
+    void lock();
   }
 
   async function fill(): Promise<WalletAnswer> {
     const mine = round;
     const over = (): boolean => round !== mine;
-    // A lock before this one may still be writing the file.
+    // A lock before this one may not have given the helper its file yet.
     await inTurn(async () => undefined);
     if (over()) return no("cancelled");
     const answer = await wallet.open([SAVED]);
@@ -176,17 +207,19 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
         if (over()) return no("cancelled");
         const kept = secret === undefined ? NOTHING : (JSON.parse(secret.toString("utf8")) as Kept);
         if (kept.version !== NOTHING.version) return no("failed");
-        // What an emptying that failed has left must not be taken over.
-        if (filled) await empty();
+        // Whatever is left there from before must not be taken over.
+        await empty();
         filled = true;
         const store = cookies();
         if (!listening) store.onChange(onChange);
         listening = true;
         // One that Chromium no longer takes is dropped. The others still work.
-        await Promise.allSettled(kept.cookies.map((cookie) => store.set(toSet(cookie))));
+        const set = await Promise.allSettled(kept.cookies.map((cookie) => store.set(toSet(cookie))));
         // The lock that came meanwhile waits for its turn, and empties the store.
         if (over()) return no("cancelled");
-        changed = false;
+        // The store itself doesn't work. Opened like this, the next save would replace the good file.
+        if (set.length > 0 && set.every((one) => one.status === "rejected")) return no("failed");
+        written = changes;
         open = true;
         used();
         return DONE;
@@ -215,11 +248,9 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
   async function signOutOfEverything(): Promise<WalletAnswer> {
     shut();
     return inTurn(async () => {
-      changed = false;
-      const cleared = await Promise.allSettled([empty(), publicBrowser.clearProfile()]);
-      const removed = await wallet.remove(SAVED.item);
-      if (!removed.ok) return removed;
-      return cleared.every((one) => one.status === "fulfilled") ? DONE : no("failed");
+      const [removed, ...cleared] = await Promise.allSettled([wallet.remove(SAVED.item), empty(), publicBrowser.clearProfile()]);
+      if (removed.status === "fulfilled" && !removed.value.ok) return removed.value;
+      return removed.status === "fulfilled" && cleared.every((one) => one.status === "fulfilled") ? DONE : no("failed");
     });
   }
 
@@ -249,6 +280,7 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
     unlock,
     lock,
     signOutOfEverything,
+    lost,
     used,
     locked: () => !open,
   };

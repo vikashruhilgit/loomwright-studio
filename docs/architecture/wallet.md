@@ -36,18 +36,19 @@ Decision: [D252](../decisions/D252.md). Code: `app/electron/browser/signed-in.ts
 |---|---|---|
 | `unlock` | once, if anything is saved | brings the saved cookies back. `refused` can't be helped by asking again; signing out of everything clears the way |
 | `lock` | no | closes the page at once, empties the store, saves the last change |
-| `signOutOfEverything` | no | empties both browsers and deletes the saved sign-ins. A failure means that something may be left |
+| `signOutOfEverything` | no | empties both browsers and deletes the saved sign-ins. The next start deletes the public browser's old files too. A failure means that something may be left |
 | `browser` | no | open, read and the rest; `stopped` while locked |
 | `used` | no | starts the five minutes again. Studio's calls and the owner's mouse and keys in the page do it by themselves |
 
 `main.ts` calls `lock` when the screen locks, the Mac sleeps, another account comes to the front, and on quit. Quitting doesn't wait for the file: a change of the last five seconds can be lost.
 
-One locked file, `signed-in`, holds every lasting cookie. If it can't be written, the older one stays and the next change tries again. If a lock can't empty the store, it stays locked and the next unlock empties it first or fails.
+One locked file, `signed-in`, holds every lasting cookie. If it can't be written, the older one stays, and the next change or the lock tries again. If it would be over 4 MiB, the largest sites are left out. If Chromium's network process ends, its store is gone, so Studio locks without saving. A cookie with odd characters in its path or value may not come back the same. If a lock can't empty the store, it stays locked and every unlock empties it first or fails.
 
 ## For the next steps
 
 - **The folder** is `wallet` in the packaged app's own folder. A development build has `wallet-development`, because it runs a helper that a session may have changed.
 - **The list of logins, with their sites, must be a locked item too,** and so must a list of the sites that are signed in to.
+- **Tell the owner when a sign-in could not be saved.** Today the lock tries again and says nothing.
 - **One touch for a login and the saved sign-ins together:** the helper can (`open` takes both), `unlock` doesn't offer it yet.
 
 ## Another system
