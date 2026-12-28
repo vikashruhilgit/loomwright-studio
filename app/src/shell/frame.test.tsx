@@ -5,7 +5,7 @@
 // through the real `App`, so a state the store reads is the state the row shows.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, SCREENS } from "../App";
 import type { StatusBody } from "../api/contract";
@@ -100,8 +100,7 @@ describe("the title bar", () => {
 
 describe("the sidebar's entries", () => {
   async function renderSidebar(): Promise<HTMLElement> {
-    const fake = fakeBridge();
-    render(<Sidebar api={fake.bridge} screens={SCREENS} currentId="chat" onGo={() => undefined} />);
+    render(<Sidebar screens={SCREENS} currentId="chat" onGo={() => undefined} />);
     await act(async () => undefined);
     return screen.getByRole("navigation", { name: "Screens" });
   }
@@ -150,25 +149,24 @@ describe("the sidebar's entries", () => {
   });
 
   it("the current entry is marked, and a click goes to its screen", async () => {
-    const fake = fakeBridge();
     const go = vi.fn();
-    render(<Sidebar api={fake.bridge} screens={SCREENS} currentId="tasks" onGo={go} />);
+    render(<Sidebar screens={SCREENS} currentId="tasks" onGo={go} />);
     await act(async () => undefined);
     expect(within(screen.getByRole("navigation", { name: "Screens" })).getAllByRole("button").filter((b) => b.getAttribute("aria-current") === "page").map((b) => b.querySelector(".nav-text")?.textContent)).toEqual(["Tasks"]);
     act(() => screen.getByRole("button", { name: "Memory" }).click());
     expect(go).toHaveBeenCalledWith("memory");
   });
 
-  it("the Crew group sits after the entries, and the bottom row after the Crew group", async () => {
+  it("the Crew group sits after the entries, and nothing sits under it", async () => {
     await renderSidebar();
     const aside = screen.getByTestId("sidebar");
     const order = [...aside.children].map((el) => el.className || el.tagName);
     expect(order.indexOf("nav")).toBeLessThan(order.indexOf("nav-group"));
-    expect(order.indexOf("nav-group")).toBeLessThan(order.indexOf("nav-item sidebar-fold"));
+    expect(order.at(-1)).toBe("nav-group");
   });
 });
 
-describe("the sidebar's bottom row", () => {
+describe("the bottom bar and the sidebar", () => {
   it("collapse hides the labels in the rail and expand brings them back", async () => {
     await renderShell(fakeBridge());
     const win = document.querySelector(".window");
@@ -178,6 +176,18 @@ describe("the sidebar's bottom row", () => {
     expect(screen.getByRole("button", { name: "Chat" }).querySelector(".nav-text")?.textContent).toBe("Chat");
     act(() => screen.getByRole("button", { name: "Expand sidebar" }).click());
     expect(win?.classList.contains("folded")).toBe(false);
+  });
+
+  it("the bar starts with the fold button, which says and shows what it does, and has no Wright where Studio can't talk", async () => {
+    await renderShell(fakeBridge());
+    const start = screen.getByTestId("dock").firstElementChild as HTMLElement;
+    expect(within(start).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Collapse sidebar"]);
+    expect(start.nextElementSibling?.getAttribute("aria-label")).toBe("System health");
+    const fold = screen.getByRole("button", { name: "Collapse sidebar" });
+    expect([fold.getAttribute("aria-expanded"), fold.getAttribute("data-tip")]).toEqual(["true", "Collapse sidebar"]);
+    fireEvent.click(fold);
+    expect([fold.getAttribute("aria-expanded"), fold.getAttribute("data-tip")]).toEqual(["false", "Expand sidebar"]);
+    expect(within(screen.getByTestId("sidebar")).queryByRole("button", { name: "Expand sidebar" })).toBeNull();
   });
 
   it("the command palette button sits outside the status region", async () => {
@@ -297,6 +307,7 @@ describe("the frame's contrast", () => {
   };
 
   const APP_CSS = readFileSync(join(import.meta.dirname, "../styles/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const TALK_CSS = readFileSync(join(import.meta.dirname, "talk.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const CHAT_CSS = readFileSync(join(import.meta.dirname, "../screens/chat/chat.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
   /** The `color:` token the last rule for exactly `selector` declares in `css`. */
@@ -315,6 +326,7 @@ describe("the frame's contrast", () => {
     [APP_CSS, ".nav-item.selected .nav-key", "accent", "accent-soft", "the current entry's shortcut"],
     [APP_CSS, ".dock-health", "ink-tertiary", "surface", "the system health icon"],
     [APP_CSS, ".dock-btn", "ink-secondary", "surface", "a bottom-bar icon"],
+    [TALK_CSS, ".dock-wright[data-lit]", "accent", "accent-soft", "Wright in the bottom bar during a talk"],
     [APP_CSS, ".titlebar-subtitle", "ink-tertiary", "ground", "the count line in the bar"],
     [CHAT_CSS, ".chat-crew-name", "ink", "ground", "a crew member's name"],
     [CHAT_CSS, ".chat-crew-last", "ink-tertiary", "ground", "a crew member's last line"],

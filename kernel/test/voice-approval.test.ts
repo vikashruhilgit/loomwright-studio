@@ -212,6 +212,10 @@ describe("what is read out", () => {
     settled(first, "service_asks", gmail);
     const question = "Before it goes out, Gmail asks: Send email? Studio wants to send to ana at example dot test";
     expect(read(gmail)).toMatchObject({ read: ["An email to ana at example dot test.", question], ask: 'To answer "Allow once", say your approval phrase again.' });
+    // Gmail's lasting answer takes a press (D257): the phrase means "Allow once", and nothing about it is read out.
+    env.store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.question.always', 'Always allow for this recipient') WHERE id = ?").run(gmail);
+    expect(JSON.stringify(read(gmail))).not.toMatch(/always/i);
+    expect(read(gmail).ask).toBe('To answer "Allow once", say your approval phrase again.');
     env.advance(3 * 60_000);
     expect(read(gmail).read).toEqual(["An email to ana at example dot test.", "The subject is: Friday.", "It says:", EMAIL.body, question]);
   });

@@ -43,6 +43,7 @@ import type {
   AgentJobGroup,
   AgentAccessGain,
   AgentEditBody,
+  BrowserSettings,
   AgentEditResponse,
   AgentEditSaved,
   AgentRow,
@@ -402,13 +403,15 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
   const notFound = (id: string): FixtureAnswer => ({ status: 404, body: { error: "no_such_agent", message: `no agent ${id}` } });
 
   let version = 1;
+  /** Each agent's browser once an edit saved it (D230). */
+  const browsers = new Map<string, BrowserSettings>();
   const editOf = (id: string): AgentEditResponse | undefined => {
     const found = id === "wright" ? { entry: wright.entry, charter: undefined, settings: { model: "default" } } : member(id);
     if (found === undefined) return undefined;
     const e = found.entry;
     const s = found.settings as { model: string; permission_mode?: string; tool_policy?: { allowedTools: string[]; allowedBashPrefixes: string[] }; never?: string[]; workspaces?: string[] };
     const charter = found.charter as { persona: string; duties: string[]; boundaries: string[] } | undefined;
-    const settable = { model: e.model, effort: e.effort ?? null, limits: { tokens_per_day: e.tokens_per_day, sessions_at_once: e.sessions_at_once, delegation_depth: id === "wright" ? 2 : null } };
+    const settable = { model: e.model, effort: e.effort ?? null, limits: { tokens_per_day: e.tokens_per_day, sessions_at_once: e.sessions_at_once, delegation_depth: id === "wright" ? 2 : null }, browser: browsers.get(id) ?? null };
     return {
       id,
       version: `v${version}`,
@@ -564,7 +567,8 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
           edits.push({ id, body: req.body });
           if (sent.version !== now.version) return { status: 409, body: { error: "changed", message: `${id}'s settings changed since this form opened; nothing was saved` } };
           if (options.gains !== undefined && sent.confirm !== "yes") return { status: 409, body: { error: "confirm_required", message: "this gives it more than it has today; confirm it first", gains: options.gains, confirm: "yes" } };
-          const c = sent.changes as { display_name?: string; effort?: string | null; model?: string; avatar?: { shape: string; hue: string }; limits?: { tokens_per_day?: number | null } };
+          const c = sent.changes as { display_name?: string; effort?: string | null; model?: string; avatar?: { shape: string; hue: string }; limits?: { tokens_per_day?: number | null }; browser?: BrowserSettings };
+          if (c.browser !== undefined) browsers.set(id, c.browser);
           const found = id === "wright" ? wright : member(id);
           if (found !== undefined) {
             found.entry = {
