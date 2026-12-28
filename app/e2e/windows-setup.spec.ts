@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { PLAYED_PC_ENV } from "../electron/setup/stand-in";
 import type { PlayedPc } from "../electron/setup/stand-in";
-import type { WindowsPc } from "../src/api/contract";
+import type { ProjectCopiesResponse, WindowsPc } from "../src/api/contract";
 import { contrastRows } from "./contrast";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
@@ -17,6 +17,17 @@ import type { FixtureKernel } from "./fixture-kernel";
 const PC: WindowsPc = { build: 26_100, chip_fits: true, memory_gb: 16, drive: "C:", free_gb: 212, virtualization: "on", linux: "off" };
 const pc = (change: Partial<WindowsPc> = {}): PlayedPc => ({ reading: { pc: { ...PC, ...change }, started: change.linux === "on" } });
 const ON = pc({ linux: "on" });
+/** Studio's Linux is in and the kernel answers, and the accounts haven't been done or left. */
+const RUNS: PlayedPc = { ...ON, linux: "whole", kernel: true, saved: { yes: true } };
+const COPIES: ProjectCopiesResponse = {
+  connected: true,
+  projects: [
+    { repo: "someone/studio-sandbox", state: "copying", percent: 42, mb: 40 },
+    { repo: "someone/garden-planner", state: "failed", why: "space", at: "2026-12-28T10:00:00.000Z" },
+    { repo: "someone/recipe-box", state: "done" },
+    { repo: "someone/a-project-with-quite-a-long-name-that-has-to-fit", state: "none" },
+  ],
+};
 
 let app: ElectronApplication | undefined;
 let fixture: FixtureKernel | undefined;
@@ -34,7 +45,7 @@ interface Played {
   asked(): string[];
 }
 
-async function start(first: PlayedPc): Promise<Played> {
+async function start(first: PlayedPc, copies?: ProjectCopiesResponse): Promise<Played> {
   const dir = mkdtempSync(join(tmpdir(), "studio-e2e-setup-"));
   const file = join(dir, "pc.json");
   const set = (next: PlayedPc): void => {
@@ -43,7 +54,7 @@ async function start(first: PlayedPc): Promise<Played> {
   };
   set(first);
   writeFileSync(`${file}.asked`, "");
-  fixture = await startFixtureKernel();
+  fixture = await startFixtureKernel(copies === undefined ? {} : { routes: { "GET /workspaces/copies": () => ({ status: 200, body: copies }) } });
   app = await launchApp({ ...fixture.env, STUDIO_APP_PREFS_DIR: dir, STUDIO_APP_FAKE_OS: "1", [PLAYED_PC_ENV]: file });
   const page = await app.firstWindow();
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
@@ -54,7 +65,7 @@ const heading = (page: Page, name: string) => page.getByRole("heading", { level:
 const YES = "Set up this PC";
 
 /** Each page, how to get to it, and its title. */
-const PAGES: readonly (readonly [name: string, title: string, first: PlayedPc, on?: (played: Played) => Promise<void>])[] = [
+const PAGES: readonly (readonly [name: string, title: string, first: PlayedPc, on?: (played: Played) => Promise<void>, copies?: ProjectCopiesResponse])[] = [
   ["check", "Set up Studio on this PC", pc()],
   ["ready", "Set up Studio on this PC", ON],
   ["asking", "Waiting for your yes in Windows", pc(), ({ page }) => page.getByRole("button", { name: YES }).click()],
@@ -75,11 +86,13 @@ const PAGES: readonly (readonly [name: string, title: string, first: PlayedPc, o
   ["not-allowed", "Your company has turned Linux off", pc({ linux: "not_allowed" })],
   ["no-space", "Not enough free space", pc({ free_gb: 4 })],
   ["no-answer", "Studio couldn't look at this PC", { reading: null }],
+  ["accounts", "Wright's kernel is running", RUNS],
+  ["project", "Choose your first project", RUNS, ({ page }) => expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42"), COPIES],
 ];
 
-for (const [name, title, first, on] of PAGES) {
+for (const [name, title, first, on, copies] of PAGES) {
   test(`the page "${name}" fits its window and can be read, light, dark and in a contrast theme`, async ({}, info) => {
-    const played = await start(first);
+    const played = await start(first, copies);
     const { page } = played;
     await expect(page.getByTestId("windows-setup")).toBeVisible();
     await on?.(played);
@@ -119,9 +132,12 @@ test("one yes, a no in Windows, a copy that breaks off, and at the end Studio's 
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(heading(page, "Starting Wright's kernel")).toBeVisible();
   set({ ...ON, linux: "whole", copy: 100, kernel: true });
+  await expect(heading(page, "Wright's kernel is running")).toBeVisible();
+  await expect(page.getByTestId("sidebar")).toHaveCount(0);
+  await page.getByRole("button", { name: "Do this later" }).click();
   await expect(page.getByTestId("sidebar")).toBeVisible();
   await expect(page.getByTestId("windows-setup")).toHaveCount(0);
-  expect(asked()).toEqual(["install", "install", "save", "bring in", "save", "bring in", "kernel", "forget", "don't open again"]);
+  expect(asked()).toEqual(["install", "install", "save", "bring in", "save", "bring in", "kernel", "don't open again", "forget"]);
 });
 
 test("after the restart it goes on by itself, and a PC that was put right goes on with Check again", async () => {

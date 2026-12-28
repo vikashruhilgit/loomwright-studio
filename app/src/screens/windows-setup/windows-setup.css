@@ -64,11 +64,11 @@
   padding-bottom: var(--space-1);
   font: 600 var(--type-body-size) / var(--type-body-line) var(--type-body-family);
 }
-.wset-col ol:not(.wset-where) {
+.wset-col ol:not(.wset-where, .wset-card) {
   padding-left: var(--space-5);
   color: var(--ink-secondary);
 }
-.wset-col ol:not(.wset-where) li {
+.wset-col ol:not(.wset-where, .wset-card) li {
   padding: var(--space-0-5) 0;
 }
 .wset-col li b {
@@ -90,7 +90,8 @@
   align-items: center;
   padding: var(--space-3) var(--space-4);
 }
-.wset-row + .wset-row {
+.wset-row + .wset-row,
+.wset-card > li:not(.wset-row) + li {
   border-top: 1px solid var(--hairline);
 }
 .wset-row strong {
@@ -164,6 +165,31 @@
   display: block;
   height: 100%;
   background: var(--accent);
+}
+
+/* What belongs to a row of the accounts, under its words. */
+.wset-in,
+.wset-key {
+  margin: 0 var(--space-4) var(--space-3) calc(var(--space-4) + 20px + var(--space-3));
+}
+.wset-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.wset-key .field {
+  flex: 1;
+}
+.wset-key > :nth-child(n + 4) {
+  flex: 1 1 100%;
+}
+.wset-wrong {
+  color: var(--danger);
+  font: var(--type-caption-weight) var(--type-caption-size) / var(--type-caption-line) var(--type-caption-family);
+}
+.wset-projects {
+  max-height: 300px;
+  overflow: auto;
 }
 
 .wset-fail {

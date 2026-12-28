@@ -333,6 +333,8 @@ describe("D77 build 3: Telegram", () => {
 
   it("allows exactly BotFather's page", () => {
     expect(isAllowedExternal("https://t.me/BotFather", PORT)).toBe(true);
+    expect(isAllowedExternal("https://platform.claude.com/settings/keys", PORT)).toBe(true);
+    expect(isAllowedExternal("https://platform.claude.com/settings/keys?x=1", PORT)).toBe(false);
     for (const off of ["https://t.me/botfather", "https://t.me/BotFather?start=x", "http://t.me/BotFather", "https://t.me/BotFather/", "https://t.me/someone_else"]) {
       expect(isAllowedExternal(off, PORT)).toBe(false);
     }
