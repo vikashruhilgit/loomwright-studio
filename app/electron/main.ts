@@ -16,6 +16,8 @@ import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
 import { createBrowserLink } from "./browser/kernel-link";
+import { createBrowserOnScreen } from "./browser/on-screen";
+import type { BrowserOnScreen } from "./browser/on-screen";
 import { setUpBrowser, setUpSignedIn } from "./browser";
 import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
@@ -77,7 +79,7 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, dataDir: string, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, onScreen: BrowserOnScreen, dataDir: string, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -122,6 +124,10 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.feedUnsubscribe, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     closeFeed();
+  });
+  ipcMain.handle(CHANNELS.browserPlace, async (event, place: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return onScreen.put(place);
   });
   // The one way out to the system browser. It answers `false` (never throws) for anything off the
   // allowlist, and for a kernel that is not connected, because the kernel's start page is only valid
@@ -361,9 +367,10 @@ async function main(): Promise<void> {
   const ears = usesFakeOs(process.env, app.isPackaged)
     ? fakeEars(voiceDir)
     : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) });
-  const send = (channel: string, value: TalkEvent | PhraseTry): void => {
+  const send = (channel: string, value: TalkEvent | PhraseTry | boolean): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
+  const onScreen = createBrowserOnScreen({ browser, window: () => window, tell: (shown) => send(CHANNELS.browserShown, shown) });
   const phrases = createPhraseStore(voiceDir, usesFakeOs(process.env, app.isPackaged) ? fakeVaultThatAsks(() => existsSync(join(voiceDir(), "keychain-asks"))) : keychainVault);
   const approval = createVoiceApproval({
     kernel: (method, path, body) => kernel.voiceApproval(method, path, body),
@@ -416,14 +423,21 @@ async function main(): Promise<void> {
     else created.webContents.setBackgroundThrottling(false);
     created.on("closed", () => {
       if (window === created) window = undefined;
+      onScreen.forget();
       voice.stop();
       quiet("stopped");
     });
-    // A page that reloads or crashes has lost its End talk button, so the talk ends with it.
+    // A page that reloads or crashes has lost its End talk button, so the talk ends with it. It has lost the frame of a
+    // browser task's page too, which would lie over whatever comes next.
     created.webContents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame && !details.isSameDocument) quiet("stopped");
+      if (!details.isMainFrame || details.isSameDocument) return;
+      quiet("stopped");
+      onScreen.forget();
     });
-    created.webContents.on("render-process-gone", () => quiet("stopped"));
+    created.webContents.on("render-process-gone", () => {
+      quiet("stopped");
+      onScreen.forget();
+    });
     void created.loadFile(join(app.getAppPath(), "dist", "index.html"));
     window = created;
     return created;
@@ -437,7 +451,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, approval, phrase, dataDir, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, approval, phrase, onScreen, dataDir, () => window?.webContents);
   const links = registerDeepLinks({
     navigate: (route) => {
       showWindow();

@@ -10,6 +10,7 @@ import type {
   ApiResult,
   AppPreferences,
   AppPreferencesPatch,
+  BrowserPlace,
   FeedRelayFrame,
   KernelConnectionState,
   KernelLogReveal,
@@ -107,6 +108,10 @@ const api: StudioBridge = {
     set: (patch: AppPreferencesPatch) => ipcRenderer.invoke(CHANNELS.prefsSet, patch) as Promise<AppPreferences>,
     // No argument: the main process opens its own data dir, never a path from here.
     revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
+  },
+  browser: {
+    place: (place: BrowserPlace | null) => ipcRenderer.invoke(CHANNELS.browserPlace, place) as Promise<boolean>,
+    onShown: (listener: (shown: boolean) => void) => listen(CHANNELS.browserShown, listener),
   },
   ...(WINDOWS ? {} : talking),
 };

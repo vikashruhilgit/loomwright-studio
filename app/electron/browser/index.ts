@@ -24,7 +24,7 @@ function optionsFor(seam: BrowserSeam | undefined): StudioBrowserOptions {
 
 export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): StudioBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  const browser = createStudioBrowser(optionsFor(seam));
+  const browser = createStudioBrowser({ ...optionsFor(seam), handsOff: true });
   if (seam !== undefined) (globalThis as Record<string, unknown>)[BROWSER_TEST_HANDLE] = browser;
   return browser;
 }

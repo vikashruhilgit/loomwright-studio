@@ -1,6 +1,6 @@
 # Studio's browser
 
-D230: the browser itself, the site rules it asks before it opens anything, the [looking session](#the-looking-session) that reads pages with it, [who may use it](#who-may-use-it) and [how a task starts](#starting-a-task-from-chat). It has no channel to the window yet: the owner sees its settings, and in Chat what came of a task. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
+D230: the browser itself, the site rules it asks before it opens anything, the [looking session](#the-looking-session) that reads pages with it, [who may use it](#who-may-use-it) and [how a task starts](#starting-a-task-from-chat). The window can only say where a task's page sits in it, and learns whether the page is there. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
 
 **This is Wright's browser,** and that of the crew members the owner allows. The owner's own ([D263](../decisions/D263.md)) will be a second one beside it. It is not built.
 
@@ -26,6 +26,10 @@ The main process calls `StudioBrowser` (`browser.ts`):
 **The search box.** Studio finds a visible search field in a form that asks for a page (`GET`), builds the address that form would ask for, and opens it like any other, site rules included. Nothing is typed into the page and none of its code runs. A form that sends (`POST`), leads to another site, or holds a password or file field is not used, and neither is a box that works only by the page's own code. The answer is then `no-search-box`.
 
 If the page changes while it is being read, `read` answers `page-changed` instead of mixing two pages.
+
+**In Studio's window** (`on-screen.ts`). The window names a place, and the main process puts the page there, cut to the window. It keeps it there when a task's page ends and its next one opens. The page goes to the background when the window says so, closes, reloads or crashes.
+
+**The owner watches and doesn't touch** (`hands-off.ts`). Chromium is told to ignore all input for the page: mouse, wheel and keys, in its frames too, on every page the task goes to. The task's own scrolling and links don't go that way, so they work. If that can't be set, or ends, the page is not shown. A click on the page still takes the keyboard from Studio, so Studio takes it back a moment later.
 
 Pressing anything other than a link is not offered. A refusal is `{ ok: false, reason, message }`; the reasons and their sentences are in `types.ts`.
 

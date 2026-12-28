@@ -63,10 +63,14 @@ export const CHANNELS = Object.freeze({
   homeDir: "studio:home-dir",
   /** Renderer -> main: the owner's folder picker (phase 8 item 18c); answers the chosen absolute path or `null`. Carries no argument. */
   chooseFolder: "studio:choose-folder",
+  /** Renderer -> main: where the page of a browser task goes in the window, or null for the background; the main process validates it. */
+  browserPlace: "studio:browser:place",
   /** Main -> renderer: one `FeedRelayFrame`. */
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
   navigate: "studio:navigate",
+  /** Main -> renderer: whether that page is in the window now. Never its address or its content. */
+  browserShown: "studio:browser:shown",
   /** Main -> renderer: one `TalkEvent`: words and states, never sound. */
   talkEvent: "studio:talk:event",
   /** Main -> renderer: one `PhraseTry`, while a phrase is being picked. */
@@ -109,4 +113,5 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.revealKernelLog,
   CHANNELS.homeDir,
   CHANNELS.chooseFolder,
+  CHANNELS.browserPlace,
 ];

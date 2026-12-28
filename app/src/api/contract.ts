@@ -5406,6 +5406,23 @@ export interface StudioBridge {
   talk?: TalkBridge;
   /** Approving a card by voice (D243): the switch and the phrase. Optional, as `prefs`. */
   voiceApproval?: VoiceApprovalBridge;
+  /** The page of a browser task (D230): where it sits in the window. Optional, as `prefs`. */
+  browser?: BrowserPageBridge;
+}
+
+/** A part of the window, in the page's own pixels, as `getBoundingClientRect` gives it. */
+export interface BrowserPlace {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** `window.api.browser`. The window names a place and learns whether the page is there; never its address or its content. */
+export interface BrowserPageBridge {
+  /** Puts the page there and keeps it there, also when the task's next page opens; null puts it in the background. Answers whether it is shown now. */
+  place(place: BrowserPlace | null): Promise<boolean>;
+  onShown(listener: (shown: boolean) => void): () => void;
 }
 
 /**
