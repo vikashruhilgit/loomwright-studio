@@ -1,6 +1,7 @@
 # Build and test output (node_modules/, dist/ and out/ are ignored at the repo root).
 dist-electron/
 dist-listener/
+dist-wallet/
 release/
 test-results/
 playwright-report/

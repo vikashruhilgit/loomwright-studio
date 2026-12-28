@@ -610,6 +610,12 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - **Checked 2026-12-28:** Apple's pages that could be read say nothing of options macOS adds when it opens an app; four newer ones came back empty. Chromium's own code says macOS "sometimes" adds `-psn_…`. On this Mac (26.6.2) none of the 19 apps still running from the first five minutes after a login had an option, except Apple's own AirPlay helper. Three of them were not Apple's.
 - [ ] **Owner, once after installing: open Studio at login, and restart with "Reopen windows when logging back in" ticked.** Studio should open both times. If it says "Studio didn't start", the box names the option, and that name is what has to be allowed.
 
+### D247: the wallet's locked files (NEEDS VERIFICATION with a real finger)
+
+- **Checked 2026-12-28** on macOS 26.6.2: the chip locks a file without asking and refuses to open it without a finger.
+- [ ] **Owner, once, from `app/`:** `node scripts/build-wallet.mjs && node scripts/wallet-check.mjs`. It uses a made-up login. To see: one touch opens two files, the question names the site and offers no password, Cancel opens nothing, and a question goes away when Studio locks.
+- **Not tried:** what happens after a finger is added or removed, with the lid closed, or after several wrong fingers. Apple's documentation says the first makes the files useless for good.
+
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
 
 - **Checked 2026-12-27:** on GitHub's Windows machine only. The [evidence](evidence/windows-wsl2-2026-12-27.md) has the results.
