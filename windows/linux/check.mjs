@@ -99,6 +99,7 @@ async function views() {
   expect("a session has these parts of the kernel's folder, and no more", await kernel(`${STARTER} ls ${d} | tr '\\n' ' '`), "lane-notes loomwright-state memory run-steps session-github session-tmp");
   expect("they work both ways", await kernel(`echo one > ${d}/memory/check-a; ${work(`echo two > ${d}/memory/check-b; cat ${d}/memory/check-a`)}; cat ${d}/memory/check-b; rm ${d}/memory/check-?`), "one\ntwo");
   expect("a session can't change Loomwright", await kernel(work("touch ~/.claude/plugins/x 2>/dev/null && echo yes || echo no")), "no");
+  expect("the kernel keeps every processor", await kernel("nproc"), await root(["nproc"]));
   expect("it starts where the kernel says", await kernel(`cd ${w}; ${STARTER} pwd`), w);
   expect("never in a folder only the kernel has", await kernel(`mkdir -p ~/own; cd ~/own; ${STARTER} pwd`), "as-work: the current folder isn't the sessions'");
   await root(["bash", "-c", `rm -rf ${w} ${d}/check-token /home/studio/own`]);
