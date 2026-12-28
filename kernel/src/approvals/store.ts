@@ -33,7 +33,7 @@
 //
 // The `studio` CLI loads this feature, so this module imports only kernel
 // modules that never load the Agent SDK.
-import { isMcpKind, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
+import { emailCardAccount, isMcpKind, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
 import type { McpKind, SendPermissionNeed } from "../integrations/mcp/rows.js";
 import { appendEvent, clip, errorMessage } from "../loop/internal.js";
 import { AUTOMATE_RUN_KEY, continuePayloadOf, runContinuationPrompt, runLaunchOf } from "../automate/run-sessions.js";
@@ -736,11 +736,12 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   };
 }
 
-/** What a waiting email card needs from the owner at Google first. "Was this sent?" needs nothing, and a mailbox that is gone has its cards withdrawn. */
+/** What a waiting email card needs from the owner at Google first, for the mailbox it is for (D226). "Was this sent?" needs nothing, and a mailbox that is gone has its cards withdrawn. */
 function emailNeedsOf(store: Store, payload: unknown): SendPermissionNeed | undefined {
-  if ((payload as { stage?: unknown }).stage === "unknown") return undefined;
-  const connection = mcpRow(store, "gmail");
-  return connection === undefined || connection.status === "disconnected" ? undefined : sendPermissionNeed(connection.granted_tools);
+  const { stage, account, mailbox } = payload as { stage?: unknown; account?: unknown; mailbox?: unknown };
+  if (stage === "unknown" || typeof mailbox !== "string") return undefined;
+  const own = emailCardAccount(store, { account, mailbox });
+  return typeof own === "string" ? undefined : sendPermissionNeed(mcpRow(store, own)?.granted_tools ?? null);
 }
 
 /** An email card without its email, for a session (D220): the text is the owner's to read, not a member's who holds no mailbox tick, and no session's log keeps it. */
