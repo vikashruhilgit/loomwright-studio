@@ -20,7 +20,8 @@
     "test:wallet": "node scripts/build-wallet.mjs --strict --tests && WALLET_TESTS=1 vitest run electron/wallet",
     "start": "electron .",
     "e2e": "playwright test e2e --workers=1",
-    "package": "npm run build && electron-builder --mac dir --publish never && node scripts/check-package.mjs"
+    "package": "npm run build && electron-builder --mac dir --publish never && node scripts/check-package.mjs",
+    "package:windows": "npm run build && node scripts/package-windows.mjs"
   },
   "dependencies": {
     "ws": "^8.22.0"
@@ -102,6 +103,32 @@
         "NSMicrophoneUsageDescription": "Studio listens only while you talk to Wright. Your voice is turned into words on this Mac, and no sound is saved.",
         "NSSpeechRecognitionUsageDescription": "Studio turns what you say to Wright into words on this Mac. No sound is saved or sent."
       }
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "dist-linux/${arch}/studio-linux.tar.gz",
+          "to": "studio-linux.tar.gz"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false,
+      "differentialPackage": false,
+      "artifactName": "Loomwright-Studio-Setup.${ext}"
     },
     "publish": null
   }

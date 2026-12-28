@@ -61,6 +61,28 @@ async function users() {
   expect("only root has a way to root", await root(["bash", "-c", "getent group sudo adm root | cut -d: -f4 | tr -d '\\n'"]), "");
 }
 
+/** Made-up projects, and what Windows is told about them before it would delete this Linux. */
+async function unsavedWork() {
+  const make = `
+    set -e; cd ~; mkdir -p in/pushed in/ahead in/near in/new in/pushed/broken/.git
+    g() { git -c user.name=t -c user.email=t@example.invalid "$@"; }
+    for p in pushed ahead near; do git init -q -b main in/$p; echo a > in/$p/a; g -C in/$p add a; g -C in/$p commit -qm a; done
+    for p in pushed ahead; do git -C in/$p remote add origin https://example.invalid/$p.git; done
+    git -C in/near remote add origin "$HOME/in/pushed"
+    for p in pushed ahead near; do git -C in/$p update-ref refs/remotes/origin/main HEAD; done
+    echo broken > in/pushed/.git/info/exclude
+    g -C in/ahead commit -q --allow-empty -m b; echo b > in/ahead/a; g -C in/ahead stash -q
+    git init -q in/new; echo a > in/new/a
+    git -C in/pushed worktree add -q --detach ../copy; g -C in/copy commit -q --allow-empty -m c`;
+  await closed("studio", ["bash", "-c", make]);
+  const { projects, unsaved } = JSON.parse(await closed("studio", ["/opt/studio/unsaved"]));
+  expect("the projects are counted", projects, 5);
+  const seen = unsaved.map(({ path, unknown, changed, commits, stash }) => `${path}: ${unknown ? "not known" : [changed, commits, stash].join()}`).sort();
+  expect("work that is nowhere else is named", seen.join("; "), "in/ahead: false,1,true; in/copy: false,1,false; in/near: false,1,false; in/new: true,0,false; in/pushed/broken: not known");
+  await closed("studio", ["rm", "-rf", "/home/studio/in"]);
+  expect("a home without projects", await closed("studio-work", ["/opt/studio/unsaved"]), '{"projects": 0, "unsaved": []}');
+}
+
 async function kernel() {
   const keys = new Map();
   const running = startKernel(...asRoot(["/opt/studio/start", "--auth-provider", "api-key"]), keys);
@@ -139,6 +161,7 @@ async function check() {
   }
   await step("each tool prints its version", 90, tools);
   await step("the two users", 90, users);
+  await step("unsaved work", 60, unsavedWork);
   await kernel();
   if (!WINDOWS) return filter();
   await closedToWindows();
