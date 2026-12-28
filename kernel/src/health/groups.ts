@@ -18,6 +18,7 @@ import { parseLstart, parseTopMem } from "./parse.js";
 import type { PsRow } from "./parse.js";
 import { readCwds, readProcessTable } from "./sample.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
+import { workHome, workStarter } from "../sessions/work-user.js";
 
 export type GroupStarter =
   | { readonly kind: "studio_session"; readonly session_id: number; readonly agent: string | null }
@@ -359,7 +360,7 @@ export function planGroups(input: GroupInput): GroupPlan {
  */
 export function sessionTitle(deps: Pick<HealthDeps, "readText" | "os">, pid: number, startedAtMs: number): string | null {
   try {
-    const j: unknown = JSON.parse(deps.readText(join(deps.os.homedir, ".claude", "sessions", `${pid}.json`)) ?? "null");
+    const j: unknown = JSON.parse(deps.readText(join(workStarter() === undefined ? deps.os.homedir : workHome(), ".claude", "sessions", `${pid}.json`)) ?? "null");
     if (typeof j !== "object" || j === null) return null;
     const { pid: whose, procStart, name } = j as { pid?: unknown; procStart?: unknown; name?: unknown };
     if (whose !== pid || typeof procStart !== "string" || parseLstart(procStart) !== startedAtMs || typeof name !== "string") return null;

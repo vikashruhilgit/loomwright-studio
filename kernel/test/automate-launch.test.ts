@@ -1953,7 +1953,7 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     // D238: what runs in a checkout goes through `sessions/work-user.ts`; only what stays in the kernel's own folders
     // (and `ps`) is still started here. `import type` starts nothing.
     expect(importers).toEqual(["gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "ready-check.ts", "ready-pull.ts", "run-lock.ts", "run-state-checkout.ts"]);
-    const throughWork = files.filter((f) => /from\s+["']\.\.\/sessions\/work-user\.js["']/.test(readFileSync(new URL(f, dir), "utf8")));
+    const throughWork = files.filter((f) => /import \{[^}]*\b(?:execWork|execWorkSync|spawnWork)\b[^}]*\} from\s+["']\.\.\/sessions\/work-user\.js["']/.test(readFileSync(new URL(f, dir), "utf8")));
     expect(throughWork).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "lanes.ts", "readiness.ts", "ready-pull.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts", "setup-review.ts"]);
     // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
     // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.

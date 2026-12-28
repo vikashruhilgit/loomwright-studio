@@ -1,6 +1,5 @@
 import { randomUUID as nodeRandomUUID } from "node:crypto";
 import { lstatSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -136,6 +135,7 @@ import type {
   ToolPolicy,
   WouldDoEntry,
 } from "./types.js";
+import { workHome } from "./work-user.js";
 
 /** Cap for a recorded stack or stderr tail. The error message itself is never truncated. */
 const MAX_RECORDED_TEXT = 64 * 1024;
@@ -1145,7 +1145,7 @@ export class SessionManager {
     this.#schedule = deps.schedule ?? defaultSchedule;
     this.#now = deps.now ?? (() => new Date());
     this.#randomUUID = deps.randomUUID ?? nodeRandomUUID;
-    this.#homeDir = deps.homeDir ?? homedir();
+    this.#homeDir = deps.homeDir ?? workHome();
     this.#githubWriteFor = options.githubWriteFor;
     // D88: like the other probes, a test that injects only the sync leader probe never reaches the real `ps`.
     const holders = deps.githubTokenHolders ?? (injectedLeader === undefined ? (ghDir: string) => pidsHoldingEnv("GH_CONFIG_DIR", ghDir) : undefined);

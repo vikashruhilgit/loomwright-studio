@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { execWork, execWorkSync, killArgs, signalWork, spawnWork } from "../src/sessions/work-user.js";
+import { asWork, execWork, execWorkSync, killArgs, signalWork, spawnWork } from "../src/sessions/work-user.js";
 import type { SignalDeps } from "../src/sessions/work-user.js";
 
 const failed = (code: string): Error => Object.assign(new Error(code), { code });
@@ -93,6 +93,12 @@ describe("with a starter", () => {
     child.stdout?.on("data", (d: Buffer) => (text += d.toString()));
     await once(child, "close");
     expect(text.trim()).toBe("starter none none kept");
+  });
+
+  it("launches a session through it, with file 3 only for a key", () => {
+    expect(asWork("/opt/cli", ["-p"], true, "/s")).toEqual({ command: "/s", args: ["--key", "/opt/cli", "-p"] });
+    expect(asWork("/bin/bash", ["-c", "x"], false, "/s")).toEqual({ command: "/s", args: ["/bin/bash", "-c", "x"] });
+    expect(asWork("/opt/cli", ["-p"], true, undefined)).toEqual({ command: "/opt/cli", args: ["-p"] });
   });
 
   it("answers and fails as Node's own calls do", () => {

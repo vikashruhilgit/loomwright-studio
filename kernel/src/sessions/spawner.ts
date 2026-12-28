@@ -23,7 +23,7 @@ import { basename } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import { CREDENTIAL_FD } from "./credential-pipe.js";
-import { signalWork } from "./work-user.js";
+import { asWork, execWorkSync, signalWork, workStarter } from "./work-user.js";
 import type { GroupLeader, ProcessEntry, ProcessTable, SpawnHooks, StderrSink } from "./types.js";
 
 /** The stderr tail kept for failure records (the last 64 KiB). */
@@ -112,7 +112,8 @@ export function spawnInNewProcessGroup(
   options: SpawnOptions,
   hooks: SpawnHooks = {},
 ): ChildProcessByStdio<Writable, Readable, Readable> {
-  const child = spawn(options.command, options.args, {
+  const launch = asWork(options.command, options.args, hooks.credential !== undefined);
+  const child = spawn(launch.command, launch.args, {
     cwd: options.cwd,
     env: options.env,
     stdio: hooks.credential === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "pipe"],
@@ -155,7 +156,8 @@ export function spawnInNewProcessGroup(
  * it to the kernel and a kernel restart leaves it running). Returns the leader's pid, which is the group's pgid. Throws when it did not start.
  */
 export function spawnDetachedToFd(command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv, outFd: number): number {
-  const child = spawn(command, [...args], { cwd, env, detached: true, stdio: ["ignore", outFd, outFd] });
+  const launch = asWork(command, args, false);
+  const child = spawn(launch.command, launch.args, { cwd, env, detached: true, stdio: ["ignore", outFd, outFd] });
   if (typeof child.pid !== "number") throw new Error(`${command} did not start`);
   return child.pid;
 }
@@ -569,6 +571,10 @@ export function envTailHolds(tail: string, entry: string): boolean {
   }
 }
 
+/**
+ * Linux shows a process's environment only to its own user. So the sessions' user looks at its own, and a look that
+ * fails throws: "nobody holds it" would let a token be removed while a session uses it.
+ */
 function pidsHoldingEnvLinux(entry: string): number[] {
   const holders: number[] = [];
   const mine = process.getuid?.();
@@ -580,6 +586,12 @@ function pidsHoldingEnvLinux(entry: string): number[] {
     } catch {
       // Gone between the listing and the read, or not ours to read.
     }
+  }
+  if (workStarter() !== undefined) {
+    const look = 'for p in /proc/[0-9]*; do [ -O "$p" ] && grep -qzxFe "$0" "$p/environ" 2>/dev/null && echo "${p#/proc/}"; done; echo done';
+    const said = execWorkSync("/bin/bash", ["-c", look, entry], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
+    if (said.pop() !== "done") throw new Error("the sessions' processes could not be read");
+    holders.push(...said.map(Number));
   }
   return holders;
 }

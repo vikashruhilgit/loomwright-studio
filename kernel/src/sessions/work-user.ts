@@ -6,13 +6,31 @@
 // session could have written them (`test/work-user.test.ts` looks for one that does).
 import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcess, ExecFileException, ExecFileOptionsWithStringEncoding, ExecFileSyncOptions, ExecFileSyncOptionsWithStringEncoding, SpawnOptions } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 
 /** The starter, or `undefined` on a computer without a second user. A parameter below only for the tests. */
 export function workStarter(): string | undefined {
   const path = "/opt/studio/as-work";
   return process.platform === "linux" && existsSync(path) ? path : undefined;
+}
+
+/** The home of the sessions' user, or this one's where there is no other. `~` in a session's command is this. */
+export function workHome(): string {
+  return workStarter() === undefined ? homedir() : "/home/studio-work";
+}
+
+/**
+ * The folder for what the kernel and a session both use for a short time. The two users share no temporary folder: this
+ * is one of the few folders in Studio's own that a session has (`windows/linux/files/opt/studio/views` lists them).
+ */
+export function sharedTmp(dataDir: string): string {
+  if (workStarter() === undefined) return realpathSync(tmpdir());
+  const dir = join(dataDir, "session-tmp");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
 }
 
 const SIGNAL_WITHIN_MS = 2_000;
@@ -78,6 +96,14 @@ function reachable<C extends ChildProcess>(child: C): C {
 /** `spawn` as the sessions' user. `C` says which pipes `options.stdio` opens, as `spawn`'s own types would. */
 export function spawnWork<C extends ChildProcess>(file: string, args: readonly string[], options: SpawnOptions, starter = workStarter()): C {
   return (starter === undefined ? spawn(file, [...args], options) : reachable(spawn(starter, [file, ...args], crossing(options)))) as C;
+}
+
+/**
+ * The launch of a session's own program, or of a step that outlives it, as the sessions' user. Its environment goes
+ * along whole: the kernel made it for this session. `key`: file 3 is the pipe with the session's key.
+ */
+export function asWork(command: string, args: readonly string[], key: boolean, starter = workStarter()): { readonly command: string; readonly args: string[] } {
+  return starter === undefined ? { command, args: [...args] } : { command: starter, args: [...(key ? ["--key"] : []), command, ...args] };
 }
 
 /** `execFile` as the sessions' user. */

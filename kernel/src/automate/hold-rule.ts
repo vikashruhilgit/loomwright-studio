@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { MachineSample } from "./machine-health-source.js";
+import { workHome, workStarter } from "../sessions/work-user.js";
 
 /** The memory-pressure levels in order, in Loomwright's words. */
 export const MEM_PRESSURE_LEVELS = Object.freeze(["normal", "busy", "overloaded"] as const);
@@ -37,7 +38,7 @@ export interface HoldRule {
 
 /** Where the rule lives: `${XDG_CONFIG_HOME:-$HOME/.config}/loomwright/hold-rule.json`. */
 export function holdRulePath(env: NodeJS.ProcessEnv = process.env): string {
-  const base = typeof env.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME !== "" ? env.XDG_CONFIG_HOME : join(env.HOME ?? homedir(), ".config");
+  const base = typeof env.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME !== "" ? env.XDG_CONFIG_HOME : join(workStarter() === undefined ? env.HOME ?? homedir() : workHome(), ".config");
   return join(base, "loomwright", "hold-rule.json");
 }
 

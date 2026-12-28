@@ -3,12 +3,16 @@
 //
 // --key keeps file 3 open: the pipe with a session's own key.
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 #ifndef WORK_ID
@@ -20,6 +24,14 @@ extern char **environ;
 static void refuse(const char *why) {
   fprintf(stderr, "as-work: %s\n", why);
   _exit(126);
+}
+
+// The sessions' own view of the files (`start` makes it, only root can change it): the kernel's folder isn't in it.
+static void enter_view(void) {
+  struct statfs kind;
+  int view = open("/run/studio/work-view", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (view < 0 || fstatfs(view, &kind) != 0 || kind.f_type != 0x6e736673 /* a namespace */) refuse("the sessions' view of the files isn't there");
+  if (setns(view, CLONE_NEWNS) != 0) refuse("could not enter the sessions' view of the files");
 }
 
 static int is_work(void) {
@@ -36,12 +48,18 @@ int main(int argc, char **argv) {
   char **command = argv + 1 + key;
   if (argc < 2 + key) refuse("no command");
 
+  char folder[PATH_MAX];
+  if (getcwd(folder, sizeof folder) == NULL || folder[0] != '/') refuse("the current folder has no path");
+  enter_view();
+
   gid_t group = WORK_ID;
   // Each fails when Linux didn't make this root, for example after `no_new_privs`.
   if (setgroups(1, &group) != 0 || setresgid(WORK_ID, WORK_ID, WORK_ID) != 0 || setresuid(WORK_ID, WORK_ID, WORK_ID) != 0) refuse("could not become the sessions' user");
   if (!is_work() || setuid(0) == 0 || seteuid(0) == 0 || setgid(0) == 0 || !is_work()) refuse("is not only the sessions' user");
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) refuse("could not give up new rights");
   if (syscall(SYS_close_range, 3 + key, ~0U, 0) != 0) refuse("could not close the open files");
+
+  if (chdir(folder) != 0) refuse("the current folder isn't the sessions'");
 
   // What the program loader obeys is not passed on.
   char **to = environ;

@@ -29,8 +29,10 @@ const ROOT = join(dir, "root");
 const asRoot = (command) =>
   WINDOWS
     ? ["wsl.exe", wsl(LINUX, "root", command)]
-    : ["unshare", ["--mount", "--pid", "--fork", "bash", "-ec", 'mount -t proc proc "$0/proc"; mount --rbind /dev "$0/dev"; exec chroot "$0" "$@"', ROOT, ...command]];
+    : ["unshare", ["--mount", "--pid", "--fork", "bash", "-ec", 'mount --bind "$0" "$0"; cd "$0"; mount -t proc proc proc; mount --rbind /dev dev; pivot_root . .; umount -l .; cd /; exec "$@"', ROOT, ...command]];
 const root = (command, options) => finish(...asRoot(command), options);
+/** As the kernel, with the views of the files it gets from `start`. */
+const asKernel = (command) => root(["/opt/studio/views", ...command]);
 /** As `user`, the way everything of Studio's runs. */
 const closed = (user, command) => root(["/opt/studio/closed", user, ...command]);
 
@@ -50,7 +52,7 @@ const STARTER = "/opt/studio/as-work";
 
 /** The kernel's way to the sessions' user, and that it is no way to anywhere else. */
 async function starter() {
-  const kernel = (script) => closed("studio", ["bash", "-c", `{ ${script}; } 2>&1 || true`]);
+  const kernel = (script) => asKernel(["bash", "-c", `{ ${script}; } 2>&1 || true`]);
   // The first also says that `closed` leaves the kernel able to use it: with `no_new_privs` there it could not.
   expect("it becomes the sessions' user", await kernel(`${STARTER} id`), "uid=1001(studio-work) gid=1001(studio-work) groups=1001(studio-work)");
   expect("with no rights, none to get, and the filter", (await kernel(`${STARTER} grep -E '^(CapPrm|CapEff|CapInh|CapAmb|NoNewPrivs|Seccomp):' /proc/self/status`)).replace(/\s+/g, " "), "CapInh: 0000000000000000 CapPrm: 0000000000000000 CapEff: 0000000000000000 CapAmb: 0000000000000000 NoNewPrivs: 1 Seccomp: 2");
@@ -67,13 +69,39 @@ async function starter() {
     try { process.kill(-child.pid, "SIGTERM"); } catch (err) { alone = err.code; }
     child.once("exit", (_, signal) => console.log(alone, signal));
     signalWork(-child.pid, "SIGKILL");`;
-  expect("the kernel stops what it started there, and only that way", await closed("studio", ["node", "--input-type=module", "-e", stop]), "EPERM SIGKILL");
+  expect("the kernel stops what it started there, and only that way", await asKernel(["node", "--input-type=module", "-e", stop]), "EPERM SIGKILL");
   const sync = `import { execWorkSync } from "/opt/studio/kernel/dist/sessions/work-user.js";
     const who = execWorkSync("bash", ["-c", "id -un; cat"], { encoding: "utf8", timeout: 10000, input: "in" }).replace("\\n", " ");
     let limit = "none";
     try { execWorkSync("sleep", ["60"], { timeout: 1000 }); } catch (err) { limit = err.code; }
     console.log(who, limit);`;
-  expect("a short command there answers, and keeps its time limit", await closed("studio", ["node", "--input-type=module", "-e", sync]), "studio-work in ETIMEDOUT");
+  expect("a short command there answers, and keeps its time limit", await asKernel(["node", "--input-type=module", "-e", sync]), "studio-work in ETIMEDOUT");
+}
+
+/** Which files each of the two has, and whose they are (`files/opt/studio/views`). */
+async function views() {
+  const kernel = (script) => asKernel(["bash", "-c", `{ ${script}; } 2>&1; true`]);
+  const [w, d] = ["/home/studio-work/check", "/home/studio/.loomwright-studio"];
+  const work = (script) => `${STARTER} bash -c '${script}'`;
+  expect("the kernel reads a session's private file", await kernel(work(`mkdir ${w}; umask 077; echo private > ${w}/f`) + `; cat ${w}/f`), "private");
+  expect("what it writes there is the session's", await kernel(`umask 077; echo new > ${w}/t; mv ${w}/t ${w}/f; ${STARTER} stat -c '%U %a' ${w}/f; ${STARTER} cat ${w}/f`), "studio-work 600\nnew");
+  const secret = `echo made-up-secret > ${d}/check-token; `;
+  for (const [what, script] of [
+    ["a session's link to the kernel's folder leads the kernel nowhere", `${STARTER} ln -s ${d}/check-token ${w}/link; cat ${w}/link`],
+    ["a linked folder neither", `${STARTER} ln -s ${d} ${w}/folder; cat ${w}/folder/check-token`],
+    ["a session doesn't have the kernel's files", `${STARTER} cat ${d}/check-token`],
+    ["not through the kernel's process either", `${STARTER} cat /proc/$$/root${d}/check-token`],
+    ["not by undoing its view", work(`umount ${d}/memory; umount /home/studio; nsenter --mount=/run/studio/work-view true; cat ${d}/check-token`)],
+  ]) {
+    const said = await kernel(secret + script);
+    expect(what, /made-up-secret/.test(said) ? said : /No such file|denied|symbolic links/.test(said), true);
+  }
+  expect("a session has these parts of the kernel's folder, and no more", await kernel(`${STARTER} ls ${d} | tr '\\n' ' '`), "lane-notes loomwright-state memory run-steps session-github session-tmp");
+  expect("they work both ways", await kernel(`echo one > ${d}/memory/check-a; ${work(`echo two > ${d}/memory/check-b; cat ${d}/memory/check-a`)}; cat ${d}/memory/check-b; rm ${d}/memory/check-?`), "one\ntwo");
+  expect("a session can't change Loomwright", await kernel(work("touch ~/.claude/plugins/x 2>/dev/null && echo yes || echo no")), "no");
+  expect("it starts where the kernel says", await kernel(`cd ${w}; ${STARTER} pwd`), w);
+  expect("never in a folder only the kernel has", await kernel(`mkdir -p ~/own; cd ~/own; ${STARTER} pwd`), "as-work: the current folder isn't the sessions'");
+  await root(["bash", "-c", `rm -rf ${w} ${d}/check-token /home/studio/own`]);
 }
 
 async function users() {
@@ -170,6 +198,7 @@ async function check() {
   await step("each tool prints its version", 90, tools);
   await step("the two users", 90, users);
   await step("the starter", 90, starter);
+  await step("the two views of the files", 90, views);
   await kernel();
   if (!WINDOWS) return filter();
   await closedToWindows();

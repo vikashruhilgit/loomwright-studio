@@ -1,0 +1,39 @@
+#!/bin/bash
+# views <command...>: as root. Runs the command as the kernel, with the two views of the files:
+# - the kernel sees the sessions' files as its own, and what it writes there is theirs; links there lead nowhere;
+# - the sessions (through as-work) don't have the kernel's folder at all, only the parts that are for them.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [ "${1-}" != --inside ]; then exec unshare --mount --propagation private "$0" --inside "$@"; fi
+shift
+H=/home/studio W=/home/studio-work D=/home/studio/.loomwright-studio
+# The parts of the kernel's folder that sessions work with. `kernel/src/sessions/work-user.ts` says what each is for.
+SHARED="loomwright-state session-github run-steps lane-notes memory session-tmp"
+k=$(id -u studio) w=$(id -u studio-work)
+install -d -o studio -g studio -m 700 $D $H/.claude
+install -d -o studio -g studio -m 755 $H/.claude/plugins
+install -d -o studio-work -g studio-work -m 700 $W/.claude
+install -d -o studio-work -g studio-work -m 755 $W/.claude/plugins
+for s in $SHARED; do install -d -o studio-work -g studio-work -m 700 $D/$s; done
+mkdir -p /run/studio; mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run/studio
+: > /run/studio/work-view
+sessions() {
+  set -eu
+  mkdir /run/studio/real; mount --bind $H /run/studio/real
+  mount -t tmpfs -o mode=755,nosuid,nodev tmpfs $H
+  local r=/run/studio/real
+  for s in $SHARED; do mkdir -p $D/$s; mount --bind $r/.loomwright-studio/$s $D/$s; done
+  mkdir -p $H/.claude/plugins
+  for p in $H $W; do mount --bind $r/.claude/plugins $p/.claude/plugins; mount -o remount,bind,ro,nosuid,nodev $p/.claude/plugins; done
+  mount -o remount,ro,nosuid,nodev $H
+  umount $r; umount /run/studio
+}
+export H W D SHARED; export -f sessions
+unshare --mount=/run/studio/work-view --propagation private bash -c sessions
+map="u:$w:$k:1 g:$w:$k:1"
+for p in $W $(for s in $SHARED; do echo $D/$s; done); do
+  mount --bind -o X-mount.idmap="$map" $p $p
+  mount -o remount,bind,nosymfollow,nosuid,nodev $p
+done
+mount -o remount,ro /run/studio
+exec /opt/studio/closed studio "$@"

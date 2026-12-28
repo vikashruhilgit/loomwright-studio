@@ -74,7 +74,6 @@
 // Mechanism only (invariant 1): every mode is the owner's; this module ships none. It imports no Agent SDK and no
 // session manager (the start function is injected, `deps.sessions`), so the CLI-safe console part may import it.
 import { lstatSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
@@ -105,6 +104,7 @@ import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_coc
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
+import { workHome } from "../sessions/work-user.js";
 import { cockpitBlockedScripts, neverAdmittedWhy, cockpitStartPolicy, startEffect } from "./action-policy.js";
 import type { CommandDeclaration } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
@@ -680,7 +680,7 @@ function fixedException(store: Store, args: readonly string[], cwd: string): { e
   for (const word of args) {
     for (const p of [word, ...word.split("=").slice(1)]) {
       if (!(p.includes("/") || p.startsWith("~"))) continue;
-      const path = p.startsWith("~") ? join(homedir(), p.slice(1)) : isAbsolute(p) ? p : resolve(cwd, p);
+      const path = p.startsWith("~") ? join(workHome(), p.slice(1)) : isAbsolute(p) ? p : resolve(cwd, p);
       if (isInsidePath(path, dataDir)) return { error: "protected_kernel_path", message: "a cockpit action never names a file in the kernel's data folder" };
     }
   }
