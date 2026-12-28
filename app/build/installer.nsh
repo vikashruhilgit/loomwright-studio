@@ -36,6 +36,12 @@
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "dev.loomwright.studio"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "dev.loomwright.studio.keeper"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "dev.loomwright.studio"
+    ; A first start that is still waiting for Windows to restart.
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\RunOnce" "dev.loomwright.studio.setup"
+    Delete "$LOCALAPPDATA\LoomwrightStudio\setup.json"
+    ; Where Studio's Linux was. Without /r this removes only an empty folder, so a Linux that stays is safe.
+    RMDir "$LOCALAPPDATA\LoomwrightStudio\linux"
+    RMDir "$LOCALAPPDATA\LoomwrightStudio"
     ; Studio's links, unless they open another copy of Studio.
     ReadRegStr $R0 HKCU "Software\Classes\loomwright-studio\shell\open\command" ""
     StrLen $R1 '"$INSTDIR\'

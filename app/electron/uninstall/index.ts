@@ -97,10 +97,6 @@ async function deleteLinux(): Promise<void> {
   await wsl(["--unregister", STUDIO_LINUX], DELETE_WITHIN_MS).catch(() => undefined);
   // WSL's own word isn't enough: what counts is whether it is gone.
   if (await hasLinux()) throw new Error("Studio's Linux is still there");
-  // Where the first start put it. WSL deletes the disk itself; a folder with anything else in it stays.
-  const local = process.env.LOCALAPPDATA;
-  if (local === undefined) return;
-  for (const folder of [join(local, "LoomwrightStudio", "linux"), join(local, "LoomwrightStudio")]) await rmdir(folder).catch(() => undefined);
 }
 
 /** Only folders that nobody but Studio writes to. */

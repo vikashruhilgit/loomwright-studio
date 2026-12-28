@@ -6,7 +6,7 @@
 // It presses the real buttons and keeps a picture of each window. No real key and no model.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -21,7 +21,10 @@ if (process.platform !== "win32" || process.env.CI === undefined) {
 const [setup, linuxFiles, pictures] = process.argv.slice(2).map((path) => resolve(path));
 const HOME = join(process.env.LOCALAPPDATA, "Programs", "loomwright-studio-app");
 const EXE = join(HOME, "Loomwright Studio.exe");
-const DISK = join(process.env.LOCALAPPDATA, "LoomwrightStudio");
+const PLACE = join(process.env.LOCALAPPDATA, "LoomwrightStudio");
+const DISK = join(PLACE, "linux");
+const RUN_ONCE = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
+const SETUP = join(PLACE, "setup.json");
 const LINKS = "HKCU\\Software\\Classes\\loomwright-studio";
 const SHORTCUTS = [join(process.env.APPDATA, "Microsoft\\Windows\\Start Menu\\Programs\\Loomwright Studio.lnk"), join(process.env.USERPROFILE, "Desktop\\Loomwright Studio.lnk")];
 const SETTINGS = join(PROFILE, "made-up-settings.txt");
@@ -43,10 +46,11 @@ function entry(hive = "HKCU") {
 
 /** What is left of Studio on this PC, in Studio's own places. */
 async function left() {
-  const places = { app: HOME, settings: PROFILE, logs: join(DATA, "logs"), linux: DISK };
+  const places = { app: HOME, settings: PROFILE, logs: join(DATA, "logs"), linux: DISK, "unfinished first start": SETUP };
   const there = Object.entries(places).filter(([, path]) => existsSync(path)).map(([name]) => name);
   if (entry() !== undefined) there.push("entry in the list of apps");
   if (startsAtSignIn()) there.push("start at sign-in");
+  if (query(RUN_ONCE).includes("dev.loomwright.studio")) there.push("first start after a restart");
   if (query(LINKS) !== "") there.push("links");
   if (SHORTCUTS.some((path) => existsSync(path))) there.push("shortcuts");
   if ((await linuxes()).includes(LINUX)) there.push("Studio's Linux");
@@ -194,6 +198,9 @@ async function check() {
   expect("the project is there", await projectIsThere(), "changed");
   expect("it still starts at sign-in", startsAtSignIn(), true);
 
+  // As a first start leaves them that waits for a restart.
+  writeFileSync(SETUP, "{}");
+  execFileSync("reg.exe", ["add", RUN_ONCE, "/v", "dev.loomwright.studio.setup", "/d", "made up", "/f"], { stdio: "ignore" });
   start(entry().silent);
   await step("a silent uninstall", 120, appIsGone);
   await sleep(3000);
@@ -240,8 +247,8 @@ async function check() {
   await press("Delete for good", "8-for-good");
   await step("the app is uninstalled", 150, appIsGone);
   await sleep(3000);
-  console.log(`  in the folder where Linux was: ${JSON.stringify(existsSync(DISK) ? readdirSync(DISK, { recursive: true }) : "gone")}`);
-  expect("nothing is left but that empty folder", (await left()).filter((what) => what !== "linux").join(", "), "");
+  expect("nothing is left", (await left()).join(", "), "");
+  expect("the folder where Linux was is gone too", existsSync(PLACE), false);
   expect("Studio's home folder is gone too", existsSync(DATA), false);
 }
 
