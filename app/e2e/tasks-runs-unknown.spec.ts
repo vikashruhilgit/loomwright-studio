@@ -112,12 +112,12 @@ test("D196: while the runs are first read the cards show and the board claims no
 test("D196: a failed first read says so and claims no zero, and the run comes back by itself with no kernel event", async ({}, info) => {
   answer = REFUSED;
   const page = await openTasks();
-  await expect(page.getByTestId("tasks-runs-failed")).toHaveText("The Loomwright runs couldn't be read (500 · internal).");
+  await expect(page.getByTestId("tasks-runs-failed")).toHaveText("The Loomwright runs couldn't be read. Something failed inside the kernel.");
   await claimsNoZero(page);
   await shoot(page, info, "failed");
   answer = UNREADABLE;
   await page.getByTestId("tasks-runs-retry").click();
-  await expect(page.getByTestId("tasks-runs-failed")).toHaveText("The kernel couldn't read the Loomwright runs in sandbox (lane_table_unreadable).");
+  await expect(page.getByTestId("tasks-runs-failed")).toHaveText("The kernel couldn't read the Loomwright runs in sandbox.");
   await claimsNoZero(page);
   await shoot(page, info, "one-project");
   answer = LISTED;

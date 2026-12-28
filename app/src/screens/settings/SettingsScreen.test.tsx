@@ -227,13 +227,12 @@ describe("the states", () => {
     expect(text(IDS.loomwright)).toBe("errornot_found");
   });
 
-  it("a route failure with no data: a card naming the settings request and its status, distinct from the band; the commands and kernel sections are left out; Try again reads once more", async () => {
+  it("a route failure with no data: a card saying why, distinct from the band; the commands and kernel sections are left out; Try again reads once more", async () => {
     const kernel = await start(() => refused(500, { error: "store_unreadable" }));
     const card = await screen.findByTestId(IDS.error);
     expect(card.getAttribute("role")).toBe("alert");
     expect(within(card).getByRole("heading", { level: 3 }).textContent).toBe("Couldn't load how Claude is paid for");
-    expect(card.textContent).toContain("settings request failed (500)");
-    expect(text(IDS.errorDetail)).toBe("GET /settings · 500 · store_unreadable");
+    expect(text(IDS.errorDetail)).toBe("Something failed inside the kernel. Nothing on this screen was changed.");
     expect(screen.queryByTestId(IDS.commands)).toBeNull();
     expect(screen.queryByTestId(IDS.kernel)).toBeNull();
     expect(screen.queryByTestId(IDS.dataDir)).toBeNull();
@@ -248,7 +247,7 @@ describe("the states", () => {
 
   it("an answer that is not the contract's shape is a failure card, never a throw", async () => {
     await start(() => ok({ nonsense: true }));
-    expect(text(IDS.errorDetail)).toBe("GET /settings · the settings answer was not understood");
+    expect(text(IDS.errorDetail)).toBe("Studio couldn't read the kernel's answer. Nothing on this screen was changed.");
   });
 
   it("with data held, a later failure shows a notice and keeps the rows", async () => {
@@ -256,7 +255,7 @@ describe("the states", () => {
     kernel.settings = () => refused(500, { error: "store_unreadable" });
     emit(kernel, "auth_token_expiring");
     const notice = await screen.findByTestId(IDS.notice);
-    expect(notice.textContent).toBe("Couldn't refresh the settings: GET /settings · 500 · store_unreadable. What is shown is the last read.");
+    expect(notice.textContent).toBe("Couldn't refresh the settings: something failed inside the kernel. What is shown is the last read.");
     expect(text(IDS.provider)).toBe("subscription-token");
     expect(screen.queryByTestId(IDS.error)).toBeNull();
   });

@@ -306,7 +306,7 @@ describe("the inbox", () => {
     expect(screen.queryByTestId("approvals-stale")).toBeNull();
     fake.route("GET /approvals", () => ({ ok: false, status: 500, body: { error: "internal", message: "db locked" } }));
     act(() => fake.emit(event("approval_requested")));
-    await waitFor(() => expect(screen.getByTestId("approvals-stale").textContent).toContain("The kernel refused the read (500 internal): db locked."));
+    await waitFor(() => expect(screen.getByTestId("approvals-stale").textContent).toContain("the latest one failed: something failed inside the kernel."));
     expect(screen.getByTestId("screen-approvals").dataset.state).toBe("populated");
     expect(rowIds()).toEqual([1]);
     fake.route("GET /approvals", () => ok({ approvals: [...kernel.approvals] }));
@@ -737,7 +737,7 @@ describe("decisions", () => {
     fake.route("GET /messages", () => ({ ok: false, status: 500, body: { error: "internal", message: "db locked" } }));
     press("a");
     await waitFor(() => expect(screen.getByTestId("approval-message-error").textContent).toContain("Couldn't read the agent's messages."));
-    expect(screen.getByTestId("approval-message-error").textContent).toContain("The kernel refused the read (500 internal): db locked.");
+    expect(screen.getByTestId("approval-message-error").textContent).toContain("Something failed inside the kernel.");
     expect(screen.queryByTestId("approval-message-pending")).toBeNull();
   });
 
@@ -845,7 +845,7 @@ describe("grants", () => {
     expect(screen.queryByTestId("grants-stale")).toBeNull();
     fake.route("GET /approvals/grants", () => ({ ok: false, status: 500, body: { error: "internal" } }));
     act(() => fake.emit(event("approval_decided")));
-    await waitFor(() => expect(screen.getByTestId("grants-stale").textContent).toContain("The kernel refused the read (500 internal)"));
+    await waitFor(() => expect(screen.getByTestId("grants-stale").textContent).toContain("the latest one failed: something failed inside the kernel."));
     expect(screen.getByTestId("grant-3")).toBeTruthy();
   });
 
@@ -1752,7 +1752,7 @@ describe("the charter card (phase 8 item 18d)", () => {
     expect(screen.getByTestId("charter-ask-where").textContent).not.toBe(NOT_LOADED_HERE);
     const alert = screen.getByTestId("charter-ask-read-failed");
     expect(alert.getAttribute("role")).toBe("alert");
-    expect(alert.textContent).toContain("db locked");
+    expect(alert.textContent).toBe("Something failed inside the kernel.");
     const send = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
     await act(async () => {

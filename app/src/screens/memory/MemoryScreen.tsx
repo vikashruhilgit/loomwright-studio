@@ -40,6 +40,7 @@
 //   (focus on that file's button) or an unchanged editor. ⌘K: `memory.open:<path>` and `memory.edit`.
 //
 // `index.tsx` hands this screen the bridge, so no store hook runs without one.
+import { ReadFailure, type Unread, isDown, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   ApiResult,
@@ -88,12 +89,10 @@ import {
   DELETE_STEP,
   SAVE_STEP,
   openDraft,
-  refusalLine,
-  refusalOf,
   versionOf,
 } from "./model";
-import type { MemoryDraft, Refusal } from "./model";
-import { ConflictView, FileView, MemoryEditor, MemoryEmpty, MemoryFailure, MemoryFrame, MemoryLoading, MemoryOverview, MemoryTree } from "./MemoryViews";
+import type { MemoryDraft } from "./model";
+import { ConflictView, FileView, MemoryEditor, MemoryEmpty, MemoryFailure, MemoryFrame, MemoryLoading, MemoryOverview, MemoryTree, READ_MEMORY } from "./MemoryViews";
 import type { MemoryState } from "./MemoryViews";
 import { navigation, useDraft, useKept, usePlaceName } from "../../shell/navigation";
 import type { Failure, Told } from "../../components/Failure/failure-model";
@@ -148,12 +147,12 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   // Seeded from what answered earlier in this session (`held.ts`), so a screen mounted while the kernel does not
   // answer draws the last-known tree, not the skeleton or an error card.
   const [tree, setTree] = useState<MemoryTreeResponse | undefined>(heldTree);
-  const [treeError, setTreeError] = useState<Refusal | undefined>();
+  const [treeError, setTreeError] = useState<Unread | undefined>();
   const [dataDir, setDataDir] = useState<string | undefined>(heldDataDir);
   const [now, setNow] = useState(() => Date.now());
   const [openPath, setOpenPath] = useKept<string | null>("memory:open", null);
   const [file, setFile] = useState<MemoryFileResponse | undefined>();
-  const [fileError, setFileError] = useState<Refusal | undefined>();
+  const [fileError, setFileError] = useState<Unread | undefined>();
   // D191: unsaved edits, by file, kept for the window's lifetime: leaving the screen or the file never loses one.
   const [edits, setEdits] = useDraft<ReadonlyMap<string, MemoryDraft>>("memory-edits", NO_EDITS);
   /** The file whose unsaved edit is set aside while the owner reads the file itself (the editor's breadcrumb). */
@@ -234,7 +233,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
       }
       returned.current = false;
     }
-    setTreeError(refusalOf(result));
+    setTreeError(result.ok ? undefined : unreadOf(result));
     setNow(Date.now());
   }, [api, showArchived, setOpenPath]);
 
@@ -265,7 +264,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
       const result = await readFile(api, path);
       if (!mounted.current || mine !== fileSeq.current || draft$.current !== undefined) return;
       if (result.ok) setFile(result.body);
-      setFileError(refusalOf(result));
+      setFileError(result.ok ? undefined : unreadOf(result));
     },
     [api],
   );
@@ -276,7 +275,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   }, [refetchFile, openPath, editing, feedMark]);
 
   // The kernel cannot be asked: the store says so (`reach.offline`), or the tree's own read got no answer.
-  const noAnswer = treeError?.status === 0;
+  const noAnswer = isDown(treeError);
   const offline = reach.offline || noAnswer;
   // Exactly one band on screen: the shell's when it shows one, else this screen's own for a read nobody answered.
   const ownBand = noAnswer && !reach.shellBand;
@@ -601,10 +600,14 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   }
 
   const stale =
-    treeError === undefined || treeError.status === 0 ? null : (
-      <p className="memory-stale" role="status" data-testid={IDS.stale}>
-        This tree is from the last read that answered; the latest one failed ({refusalLine("GET /memory", treeError)}).
-      </p>
+    treeError === undefined || isDown(treeError) ? null : (
+      <ReadFailure latest={treeError} step={READ_MEMORY}>
+        {(why) => (
+          <p className="memory-stale" role="status" data-testid={IDS.stale}>
+            {`This tree is from the last read that answered; the latest one failed: ${why}.`}
+          </p>
+        )}
+      </ReadFailure>
     );
   const toastStack = <ToastStack toasts={toasts} onDismiss={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />;
 

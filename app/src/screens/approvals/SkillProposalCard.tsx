@@ -16,6 +16,7 @@
 //   through `printable` and is rendered as React text, never as markup.
 // - A proposal is asked every time: the screen offers Allow once and Deny only
 //   (`isSkillProposal` is the screen's no-Always gate, keyed on the action).
+import { ReadSentence, type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import { useEffect, useId, useMemo, useState } from "react";
 import type { Approval, StudioBridge } from "../../api/contract";
 import { DiffView } from "../../components/DiffView/DiffView";
@@ -64,19 +65,17 @@ export type SkillCurrent =
   | { readonly state: "reading" }
   | { readonly state: "new" }
   | { readonly state: "replace"; readonly text: string }
-  | { readonly state: "unread"; readonly reason: string };
+  | { readonly state: "unread"; readonly latest: Unread };
 
 /** One read of the file the skill would be written to: `not_found` is a new skill; any other refusal (or no answer) is unread. */
 export async function readCurrentSkill(api: StudioBridge, file: string): Promise<SkillCurrent> {
   try {
     const result = await api.request<unknown>({ method: "GET", path: "/memory/file", query: { path: file } });
-    if (result.ok) return isFileBody(result.body) ? { state: "replace", text: lf(result.body.content) } : { state: "unread", reason: `${result.status} · invalid_response` };
-    if ("connection" in result) return { state: "unread", reason: "the kernel isn't answering" };
-    const code = (result.body as { error?: unknown } | null)?.error;
-    if (result.status === 404 && code === "not_found") return { state: "new" };
-    return { state: "unread", reason: `${result.status} · ${printable(typeof code === "string" ? code : "unknown_error")}` };
+    if (result.ok) return isFileBody(result.body) ? { state: "replace", text: lf(result.body.content) } : { state: "unread", latest: unreadOf(result) };
+    if (result.status === 404 && (result.body as { error?: unknown } | null)?.error === "not_found") return { state: "new" };
+    return { state: "unread", latest: unreadOf(result) };
   } catch {
-    return { state: "unread", reason: "the kernel isn't answering" };
+    return { state: "unread", latest: unreadOf(undefined) };
   }
 }
 
@@ -126,15 +125,23 @@ export function SkillProposalCard({ api, proposal, live }: SkillProposalCardProp
           <div className="approvals-merge-row">
             <dt className="approvals-label">On disk</dt>
             <dd className="approvals-merge-value">
-              <p className="approvals-merge-text" data-testid="skill-current">
-                {current.state === "reading"
-                  ? "Reading the file saved there now…"
-                  : current.state === "new"
-                    ? "A new skill: no file is saved there now."
-                    : current.state === "replace"
-                      ? "Replaces the skill saved there now, the whole file. The changes are below, read just now."
-                      : `Couldn't read the file saved there now (${current.reason}). If one exists, Allow once replaces the whole file.`}
-              </p>
+              {current.state === "unread" ? (
+                <ReadSentence latest={current.latest} step={{ action: "Read the skill's file", request: "GET /memory/file" }} of={proposal.file} down="The kernel isn't answering.">
+                  {(why) => (
+                    <p className="approvals-merge-text" data-testid="skill-current">
+                      {`Couldn't read the file saved there now. ${why} If one exists, Allow once replaces the whole file.`}
+                    </p>
+                  )}
+                </ReadSentence>
+              ) : (
+                <p className="approvals-merge-text" data-testid="skill-current">
+                  {current.state === "reading"
+                    ? "Reading the file saved there now…"
+                    : current.state === "new"
+                      ? "A new skill: no file is saved there now."
+                      : "Replaces the skill saved there now, the whole file. The changes are below, read just now."}
+                </p>
+              )}
             </dd>
           </div>
         ) : null}

@@ -7,6 +7,7 @@
 // Read-only on purpose: the kernel did not start these sessions and has no Stop or Kill for them as sessions. Stopping a
 // lane is the Lanes page's Stop (Loomwright's own `lane-remove --stop`), which the detail links to. While a lane row is
 // open, the screen's Stop / Kill / Abandon act on nothing (the coordinator is not what is on show).
+import { ReadSentence, type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import { useEffect, useState } from "react";
 import type { ApiRequest, ApiResult, LaneLogLine, LaneSessionLogResponse, LaneSessionRow, LaneSessionsResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
@@ -121,7 +122,7 @@ function lineText(l: LaneLogLine): string {
 /** The open lane session: its part of the lane's stream log, read on open and again while the screen is up. */
 export function LaneSessionDetail({ api, row }: { readonly api: StudioBridge; readonly row: LaneSessionRow }) {
   const [log, setLog] = useState<LaneSessionLogResponse | undefined>(undefined);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Unread | null>(null);
   const [reading, setReading] = useState(false);
   const [tick, setTick] = useState(0);
   const id = row.claude_session;
@@ -143,7 +144,7 @@ export function LaneSessionDetail({ api, row }: { readonly api: StudioBridge; re
         setLog(r.body);
         setProblem(null);
       } else {
-        setProblem(r === undefined ? "the kernel could not be reached" : r.ok === false && "body" in r ? printable(r.body.message ?? r.body.error) : "the kernel could not be reached");
+        setProblem(unreadOf(r));
       }
     });
     return () => {
@@ -172,7 +173,7 @@ export function LaneSessionDetail({ api, row }: { readonly api: StudioBridge; re
       </p>
       {problem === null ? null : (
         <p className="sessions-note sessions-output-error" role="status" data-testid="lane-session-error">
-          <span>{`The lane log can't be read: ${problem}.`}</span>
+          <ReadSentence latest={problem} step={{ action: "Read the lane's log", request: "GET /loomwright/lane-sessions/:session/log" }} of={id} down="Studio couldn't reach the kernel.">{(why) => <span>{`The lane's log can't be read. ${why}`}</span>}</ReadSentence>
           <Button size="row" variant="secondary" loading={reading} onClick={() => setTick((n) => n + 1)}>
             Read again
           </Button>

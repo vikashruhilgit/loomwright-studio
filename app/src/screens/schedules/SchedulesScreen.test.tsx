@@ -311,13 +311,12 @@ describe("the states", () => {
     expect(screen.getAllByTestId(IDS.select).every((b) => b.getAttribute("aria-current") === null)).toBe(true);
   });
 
-  it("a route failure with no data: a card naming the schedule request and its status, distinct from the band; Try again reads once more", async () => {
+  it("a route failure with no data: a card saying why, distinct from the band; Try again reads once more", async () => {
     const kernel = await start({ ...populated(), schedule: () => refused(500, { error: "store_unreadable" }) });
     const card = await screen.findByTestId(IDS.error);
     expect(card.getAttribute("role")).toBe("alert");
     expect(within(card).getByRole("heading", { level: 2 }).textContent).toBe("Couldn't load the schedule");
-    expect(card.textContent).toContain("schedule request failed (500)");
-    expect(screen.getByTestId(IDS.errorDetail).textContent).toBe("GET /schedule · 500 · store_unreadable");
+    expect(screen.getByTestId(IDS.errorDetail).textContent).toBe("Something failed inside the kernel. Nothing on this screen was changed.");
     expect(screen.queryByRole("alert", { name: /reach the kernel/i })).toBeNull();
     kernel.schedule = () => ok({ entries: kernel.entries });
     fireEvent.click(screen.getByTestId(IDS.retry));
@@ -370,7 +369,7 @@ describe("the states", () => {
     kernel.schedule = () => refused(500, { error: "store_unreadable" });
     emit(kernel, "trigger_fired");
     const notice = await screen.findByTestId(IDS.notice);
-    expect(notice.textContent).toContain("GET /schedule · 500 · store_unreadable");
+    expect(notice.textContent).toBe("Couldn't refresh the schedule: something failed inside the kernel. What is shown is the last read.");
     expect(screen.getAllByTestId(IDS.entry)).toHaveLength(4);
     expect(screen.queryByTestId(IDS.error)).toBeNull();
   });
@@ -723,7 +722,7 @@ describe("the firing history", () => {
     kernel.fireRoute = () => refused(404, { error: "not_found" });
     await mount(kernel);
     const error = await screen.findByTestId(IDS.historyError);
-    expect(error.textContent).toContain("GET /triggers/1/fires · 404 · not_found");
+    expect(error.textContent).toBe("Couldn't load the firing history: the kernel refused.");
     expect(screen.getAllByTestId(IDS.entry)).toHaveLength(4);
   });
 });

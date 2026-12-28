@@ -501,7 +501,7 @@ test("AC9: with the kernel unreachable from the start the band shows over the sc
 test("AC9: a failing first read shows the error state with the kernel's refusal and a retry", async () => {
   const { page } = await open({ failList: true });
   await expect(screenOf(page)).toHaveAttribute("data-state", "error");
-  await expect(page.getByTestId("playbooks-error")).toContainText("GET /playbooks · 500 · store_unreadable · the kernel could not read its store");
+  await expect(page.getByTestId("playbooks-error")).toContainText("Something failed inside the kernel. Nothing on this screen was changed.");
   await expect(page.locator('[data-testid="kernel-unreachable-band"]')).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 });

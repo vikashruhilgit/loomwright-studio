@@ -203,7 +203,7 @@ describe("what the board says while the runs are unknown", () => {
     let answer: ApiResult<unknown> = { ok: false, status: 500, body: { error: "internal" } };
     show(kernel(() => answer));
     await settle();
-    expect(text("tasks-runs-failed")).toBe("The Loomwright runs couldn't be read (500 · internal).");
+    expect(text("tasks-runs-failed")).toBe("The Loomwright runs couldn't be read. Something failed inside the kernel.");
     expect(text("tasks-col-work")).toContain("Not known: the Loomwright runs couldn't be read.");
     answer = listed([]);
     await act(async () => fireEvent.click(screen.getByTestId("tasks-runs-retry")));
@@ -243,7 +243,7 @@ describe("what the board says while the runs are unknown", () => {
   it("names the project the kernel could not read", async () => {
     show(kernel(() => ok({ runs: [], unreadable: [{ agent: "mason", checkout: "/work/loomwright", reason: "lane_table_unreadable" }] })));
     await settle();
-    expect(text("tasks-runs-failed")).toBe("The kernel couldn't read the Loomwright runs in loomwright (lane_table_unreadable).");
+    expect(text("tasks-runs-failed")).toBe("The kernel couldn't read the Loomwright runs in loomwright.");
   });
 
   it("a run whose coordinator is working now is a Working card with nothing to press", async () => {

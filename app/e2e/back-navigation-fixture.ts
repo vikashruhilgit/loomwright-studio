@@ -113,6 +113,9 @@ export function routes(s: State) {
   };
   return {
     ...quietReads,
+    // A real kernel always answers both: Chat opens first, and Approvals reads the grants.
+    "GET /threads/:agent": ok({ items: [], next_before: null, pending_approvals: [] }),
+    "GET /approvals/grants": ok({ grants: [] }),
     "GET /status": ok(cannedStatus()),
     "GET /agents": ok({ agents: [{ id: "wright", display_name: "Wright", avatar: { shape: "whale", hue: "accent" }, status: "active" }, { id: "lw-manager", display_name: "LW Manager", avatar: { shape: "octopus", hue: "crew-teal" }, status: "active" }] }),
     "GET /loomwright/overview": ok({ workspaces: [workspace] }),

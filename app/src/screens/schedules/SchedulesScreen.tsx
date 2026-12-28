@@ -49,7 +49,6 @@ import {
   type HistoryFilter,
   SCHEDULES_TEST_IDS as IDS,
   entryName,
-  failureDetail,
   iconOf,
   isPlaybookOff,
   newestScheduleEventId,
@@ -70,7 +69,8 @@ import { useHistory } from "./useHistory";
 import "./schedules.css";
 import { useKept, usePlaceName } from "../../shell/navigation";
 import { FailureLine } from "../../components/Failure/Failure";
-import type { Failure } from "../../components/Failure/failure-model";
+import { ReadFailure, isDown, untold } from "../../components/Failure/ReadFailure";
+import { type Failure, type ReadStep, asSentence } from "../../components/Failure/failure-model";
 
 function isEditable(target: HTMLElement): boolean {
   return target.isContentEditable || target.matches("input, textarea, select");
@@ -176,6 +176,8 @@ function Detail({ trigger, name, now }: { readonly trigger: Trigger; readonly na
 
 // ---- The screen ---------------------------------------------------------------------------------------
 
+const READ: ReadStep = { action: "Read the schedule", request: "GET /schedule" };
+
 export interface SchedulesScreenProps {
   readonly api: StudioBridge;
   /** Defaults to the app's one registry. */
@@ -217,8 +219,8 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
   // The shell draws the one band while the store reads `reconnecting` or `unreachable`; this screen draws it only
   // when its own read answered status 0 before the store noticed, so exactly one band is on screen.
   const reach = useKernelReach(api);
-  const scheduleUnreachable = read.latest?.kind === "unreachable";
-  const offline = reach.offline || scheduleUnreachable || allFires.unreachable || history.latest?.kind === "unreachable";
+  const scheduleUnreachable = isDown(read.latest);
+  const offline = reach.offline || scheduleUnreachable || allFires.unreachable || isDown(history.latest);
 
   const refetchHistory = history.refetch;
   const refetchFires = allFires.refetch;
@@ -348,7 +350,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
   const entries = read.lastOk?.entries;
   const hasData = entries !== undefined;
   const latest = read.latest;
-  const failed = latest !== undefined && (latest.kind === "refused" || latest.kind === "failed") ? latest : undefined;
+  const failed = untold(latest);
   const triggersLoaded = triggers !== undefined;
   const nothingScheduled = hasData && entries.length === 0 && triggersLoaded && triggers.length === 0;
 
@@ -361,10 +363,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
             <WarnGlyph />
             <h2 className="schedules-title">Couldn't load the schedule</h2>
           </div>
-          <p>{failed.kind === "refused" ? `The kernel answered, but the schedule request failed (${failed.status}). Nothing on this screen was changed.` : "The kernel did not answer the schedule request. Nothing on this screen was changed."}</p>
-          <div className="schedules-fail-detail schedules-mono" data-testid={IDS.errorDetail}>
-            {failureDetail("GET /schedule", failed)}
-          </div>
+          <ReadFailure latest={failed} step={READ}>{(why) => <p data-testid={IDS.errorDetail}>{`${asSentence(why)} Nothing on this screen was changed.`}</p>}</ReadFailure>
           <div>
             <Button size="row" variant="secondary" disabled={offline} onClick={() => {
                 retried.current = true;
@@ -377,7 +376,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
           </div>
         </div>
       );
-    } else if (latest?.kind === "unreachable" || (latest === undefined && reach.offline)) {
+    } else if (isDown(latest) || (latest === undefined && reach.offline)) {
       body = (
         <div className="schedules-empty" data-testid={IDS.unknown}>
           <h2 className="schedules-title">Status unknown</h2>
@@ -427,9 +426,13 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
               triggersRes?.error === undefined ? (
                 <Skeleton testId={IDS.triggersLoading} what="the triggers" />
               ) : (
-                <p className="schedules-notice" data-tone="danger" role="alert">
-                  Couldn't read the triggers.
-                </p>
+                <ReadFailure latest={triggersRes.error} step={{ action: "Read the triggers", request: "GET /triggers" }}>
+                  {(why) => (
+                    <p className="schedules-notice" data-tone="danger" role="alert">
+                      {`Couldn't read the triggers: ${why}.`}
+                    </p>
+                  )}
+                </ReadFailure>
               )
             ) : (
               <ul className="schedules-box" aria-label="Triggers" data-testid={IDS.triggers} data-nav-group="triggers">
@@ -546,9 +549,13 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
         ) : null}
       </div>
       {hasData && failed !== undefined ? (
-        <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.notice}>
-          {`Couldn't refresh the schedule: ${failureDetail("GET /schedule", failed)}. What is shown is the last read.`}
-        </p>
+        <ReadFailure latest={failed} step={READ}>
+          {(why) => (
+            <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.notice}>
+              {`Couldn't refresh the schedule: ${why}. What is shown is the last read.`}
+            </p>
+          )}
+        </ReadFailure>
       ) : null}
       {body}
       {confirm === undefined ? null : (

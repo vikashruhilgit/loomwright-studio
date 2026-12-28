@@ -396,7 +396,7 @@ describe("AwaySection", () => {
     const kernel = createKernel();
     kernel.fake.route("GET /away", () => ok({ away: { after_days: 0 } }));
     await mount(kernel);
-    await waitFor(() => expect(text(IDS.errorDetail)).toBe("GET /away · the answer is not the away setting"));
+    await waitFor(() => expect(text(IDS.errorDetail)).toBe("Studio couldn't read the kernel's answer. Nothing was changed."));
     expect(screen.queryByTestId(IDS.toggle)).toBeNull();
     kernel.fake.route("GET /away", () => ok({ away: null }));
     fireEvent.click(screen.getByTestId(IDS.retry));

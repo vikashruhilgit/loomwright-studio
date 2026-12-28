@@ -3,7 +3,7 @@
 // a code in the sentence, and the actual error behind the info icon, which stays open while the page reads again.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, StudioBridge } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { installFailureLog } from "../../components/Failure/failure-log";
@@ -31,6 +31,7 @@ import { row, workspace } from "./test-fixtures";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   installFailureLog(undefined);
   window.location.hash = "";
 });
@@ -76,8 +77,6 @@ function kernel(answer: ApiResult<never>, route: string): FakeBridge {
 describe.each(PAGES)("%s", (_name, route, testId, page) => {
   it.each([
     ["took too long", TIMEOUT, /the kernel took too long to answer/i, "timeout"],
-    ["lost the connection", LOST, /the kernel didn't answer/i, "connection_failed"],
-    ["isn't running", NOT_RUNNING, /couldn't reach the kernel/i, "daemon_not_running"],
     ["failed inside", BROKEN, /something failed inside the kernel/i, "boom_code (status 500)"],
     ["refused", NO, /Another check is still running/, "busy_code (status 409)"],
   ] as const)("the kernel %s", async (_how, answer, words, code) => {
@@ -97,6 +96,19 @@ describe.each(PAGES)("%s", (_name, route, testId, page) => {
     // The page reads again and again: what the owner opened stays open.
     await act(async () => void (await new Promise((r) => setTimeout(r, 60))));
     expect(details()).toContain(code);
+  });
+
+  it.each([
+    ["lost the connection", LOST, /the kernel didn't answer/i],
+    ["isn't running", NOT_RUNNING, /couldn't reach the kernel/i],
+  ] as const)("the kernel %s: the window's band says so for every page, so here the words have no icon and no record", async (_how, answer, words) => {
+    const kept: FailureReport[] = [];
+    installFailureLog({ keep: (r) => void kept.push(r), flush: async () => undefined });
+    render(page(kernel(answer, route).bridge));
+    await waitFor(() => expect(screen.getByTestId(testId).textContent).toMatch(words));
+    const line = (screen.getByTestId(testId).closest(".failure-line") ?? screen.getByTestId(testId)) as HTMLElement;
+    expect(line.querySelector('[data-testid="failure-info"]')).toBeNull();
+    expect(kept.filter((k) => k.request === route)).toEqual([]);
   });
 });
 
@@ -140,9 +152,12 @@ it("keeps a refusal about each run and each project", async () => {
 });
 
 it.each([
-  ["no answer", { ok: false, status: 0, connection: { state: "unreachable", reason: "token_unavailable" } } as ApiResult<never>, "token_unavailable"],
+  ["no answer", { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } } as ApiResult<never>, "timeout"],
   ["a failure inside the kernel", { ok: false, status: 503, body: { error: "starting_up" } } as ApiResult<never>, "starting_up"],
 ])("keeps an outage once, however many runs it hits: %s", async (_how, answer, code) => {
+  // Later than the cases above, so none of them told this one already.
+  const now = Date.now;
+  vi.spyOn(Date, "now").mockImplementation(() => now() + 10 * 60_000);
   const kept = siblings(answer);
   await allSaid();
   expect(kept).toEqual([expect.objectContaining({ code, request: METRICS })]);

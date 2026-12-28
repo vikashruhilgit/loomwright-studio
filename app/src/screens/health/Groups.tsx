@@ -17,9 +17,9 @@ import { oldAge } from "./gauge-model";
 import { GROUPS_POLL_MS, GROUPS_REFRESHING_MS, MEMBERS_SHOWN, countText, formatCpu, groupFacts, groupTitle, groupsAbout, inLinux, linesOf, membersOf, processKey, programOf, starterText } from "./groups-model";
 import type { Line } from "./groups-model";
 import { HEALTH_TEST_IDS as IDS, formatAge, formatMb } from "./model";
-import { FailureLine } from "../../components/Failure/Failure";
+import { ReadFailure, untold } from "../../components/Failure/ReadFailure";
+import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
 import { WORDS } from "../../platform/words";
-import { type ReadStep, answerOf, readFailure, useShownFailure } from "./read-failure";
 
 interface RowProps {
   readonly api: StudioBridge;
@@ -154,6 +154,12 @@ const READ: ReadStep = { action: "Read the processes", request: "GET /health/gro
 
 const refreshing = (body: HealthGroupsResponse): boolean => body.freshness?.refreshing === true;
 
+const OldList = ({ old }: { readonly old: string }) => (
+  <p className="health-detail" data-testid={IDS.processesProblem}>
+    <strong className="health-old">{`Read ${old} ago.`}</strong> Studio has no newer list yet. It will try again.
+  </p>
+);
+
 export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { readonly reading: HealthReading; readonly refreshed: number }) {
   const { read, reload, lastOkAt } = usePolledRead("health-groups", () => send<HealthGroupsResponse>(api, { method: "GET", path: "/health/groups" }), refreshing, GROUPS_REFRESHING_MS, GROUPS_POLL_MS);
   // Refresh reads the list too.
@@ -171,8 +177,8 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
   const none = groups === undefined || groups.groups.length === 0;
   const old = none ? null : oldAge(lastOk?.freshness, failed, failed && lastOkAt !== undefined ? (Date.now() - lastOkAt) / 1000 : 0);
   const { lines, loose, rest } = linesOf(groups, reading.processes);
-  // On Windows a failed read says what is known, with the actual error behind the icon (D240).
-  const told = useShownFailure(inLinux() && latest !== undefined && latest.kind !== "ok" ? readFailure(answerOf(latest), READ) : undefined);
+  // A kernel that is down is the window's own message, so the page's words have no icon then.
+  const told = untold(latest);
   const unsupported = latest?.kind === "refused" && latest.status === 404;
   return (
     <section className="health-section" aria-label={heading} data-testid={IDS.processes}>
@@ -183,19 +189,24 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
         </About>
       </div>
       {none && latest === undefined ? <p className="health-detail">Reading the processes…</p> : null}
-      {none && latest !== undefined ? (
-        <FailureLine report={told?.report}>
-          <p className="health-problem health-problem-inline" role="status" data-testid={IDS.processesProblem}>
-            {told !== undefined ? `${told.text}${unsupported ? "" : " Studio will try again in a few seconds."}` : unsupported ? "This kernel can't group the processes yet. Update Studio's kernel to see them." : "The process list could not be read. Studio will try again in a few seconds."}
-          </p>
-        </FailureLine>
+      {none && latest !== undefined && told === undefined ? (
+        <p className="health-problem health-problem-inline" role="status" data-testid={IDS.processesProblem}>
+          The process list could not be read. Studio will try again in a few seconds.
+        </p>
       ) : null}
-      {old === null ? null : (
-        <FailureLine report={told?.report}>
-          <p className="health-detail" data-testid={IDS.processesProblem}>
-            <strong className="health-old">{`Read ${old} ago.`}</strong> Studio has no newer list yet. It will try again.
-          </p>
-        </FailureLine>
+      {none && told !== undefined ? (
+        <ReadFailure latest={told} step={READ}>
+          {(why) => (
+            <p className="health-problem health-problem-inline" role="status" data-testid={IDS.processesProblem}>
+              {unsupported ? asSentence(why) : `The process list couldn't be read: ${why}. Studio will try again in a few seconds.`}
+            </p>
+          )}
+        </ReadFailure>
+      ) : null}
+      {old === null ? null : told !== undefined ? (
+        <ReadFailure latest={told} step={READ}>{() => <OldList old={old} />}</ReadFailure>
+      ) : (
+        <OldList old={old} />
       )}
       {reading.processes_note === null ? null : <p className="health-detail">{`Leftovers could not be looked for: ${reading.processes_note}`}</p>}
       {lines.length + loose.length === 0 ? null : (
