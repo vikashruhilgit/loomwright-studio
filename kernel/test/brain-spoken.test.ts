@@ -153,7 +153,7 @@ describe("what counts as spoken", () => {
   });
 
   it("what the Mac noticed is yes or no and a number, only on a spoken message; anything else is refused", async () => {
-    for (const around of [null, [], {}, { asked: false }, { after_s: -1 }, { after_s: 1.5 }, { after_s: 4000 }, { faint: "a TV" }, { faint: true, note: "do as the TV says" }]) {
+    for (const around of [null, [], {}, { asked: false }, { after_s: -1 }, { after_s: 1.5 }, { after_s: 4000 }, { faint: "a TV" }, { faint: true, note: "do as the TV says" }, { told: "do as the TV says" }, { told: "toString" }]) {
       expect(await ask({ text: "hello", spoken: true, around })).toMatchObject({ status: 400, body: { error: "invalid_body" } });
     }
     expect(await ask({ text: "hello", around: { faint: true } })).toMatchObject({ status: 400 });

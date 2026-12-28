@@ -505,7 +505,7 @@ describe("cards", () => {
       return { ok: true, status: 200, body: {} };
     });
     const view = await renderChat(k);
-    const charter = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const charter = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     const approvalCard = view.container.querySelector('[data-approval="7"]') as HTMLElement;
     await act(async () => {
       fireEvent.click(within(approvalCard).getByRole("button", { name: /^Allow once/ }));

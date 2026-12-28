@@ -112,7 +112,7 @@ describe("thread", () => {
     const display = ['Update crew member pim ("Pim"), settings sha256 3f9a1c07b2e4, proposed by Wright', "job: Read a PR (added)", "  - Read one pull request.", "enforced: never: none; tools: Read; bash prefixes: none"].join("\n");
     const k = kit({ threads: { wright: thread([message(1)], { pending_approvals: [approval(9, { action: "kernel_agent_update", payload: { tool: "mcp__kernel__kernel_agent_update", input: { id: "pim" } }, display })] }) } });
     const view = await renderChat(k);
-    const card = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const card = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     expect(within(card).getByTestId("charter-job").querySelector(".badge")?.textContent).toBe("Adds");
     expect(view.container.querySelector(".eventcard-approval")).toBeNull();
   });
@@ -251,7 +251,7 @@ describe("thread", () => {
     expect(view.container.textContent).toContain(XSS_IMG);
     expect(screen.getByRole("status", { name: "" }).textContent).toContain(XSS_IMG);
     // The charter card's parts (phase 8 item 18d): the head and the jobs, each as text.
-    const charter = screen.getByRole("region", { name: "Drafted crew member, approval 9" });
+    const charter = screen.getByRole("region", { name: "Card 9 · Drafted crew member" });
     expect(within(charter).getByTestId("charter-head").textContent).toBe(`Create crew member x ("${XSS_IMG}", crab crew-teal), proposed by Wright`);
     expect(within(charter).getByTestId("charter-job").textContent).toBe(`${XSS_LINK}Used for:${XSS_IMG}`);
   });
@@ -559,7 +559,7 @@ describe("thread", () => {
     const decision = message(1, { source: "approval:6", text: "approved approval 6: github_comment.", reply_text: "Posted the review." });
     const k = kit({ threads: { wright: thread([decision]) } });
     const view = await renderChat(k);
-    const card = await screen.findByRole("region", { name: "Kernel decision, approval 6" });
+    const card = await screen.findByRole("region", { name: "Card 6 · Kernel decision" });
     expect(card.textContent).toContain("Kernel");
     expect(within(card).getByText("approved approval 6: github_comment.")).toBeTruthy();
     expect(view.container.querySelector('[data-message="1"] [data-from="user"]')).toBeNull();
@@ -573,14 +573,14 @@ describe("thread", () => {
     const view = await renderChat(k);
     await screen.findByText("approved approval 6: looks like the kernel");
     expect(view.container.querySelectorAll('[data-message] [data-from="user"]')).toHaveLength(2);
-    expect(screen.queryByRole("region", { name: /^Kernel decision/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Kernel decision$/ })).toBeNull();
     expect(view.container.querySelector(".chat-kernel")).toBeNull();
   });
 
   it("a decision's text is inert: markup in it stays text", async () => {
     const k = kit({ threads: { wright: thread([message(1, { source: "approval:6", text: `denied approval 6: ${XSS_IMG}` })]) } });
     const view = await renderChat(k);
-    const card = await screen.findByRole("region", { name: "Kernel decision, approval 6" });
+    const card = await screen.findByRole("region", { name: "Card 6 · Kernel decision" });
     expect(card.textContent).toContain(XSS_IMG);
     expect(view.container.querySelector("img")).toBeNull();
   });
@@ -1205,7 +1205,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
   }
 
   async function send(k: Kit): Promise<HTMLElement> {
-    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const c = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     // The kernel's next read holds the Reply's row, queued.
     k.state.threads.wright = thread([drafting, reply()], { pending_approvals: [charter(9)], threads: [FIGURES] });
     await act(async () => {
@@ -1260,7 +1260,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     // The thread switches away and back: the card remounts, its own state gone.
     await go("#/chat/pim");
     await go("#/chat");
-    const again = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const again = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     expect((await within(again).findByRole("link", { name: GO_TO_REPLY })).getAttribute("href")).toBe("#/chat?reply=100");
     expect(within(again).getByTestId("charter-ask-outcome").textContent).toContain("Sent to Wright in “Mason's charter”");
 
@@ -1271,7 +1271,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     await act(async () => {
       k.fake.emit({ type: "event", id: 2, at: new Date().toISOString(), kind: "event_done", session_id: null, task_id: null, payload: {} });
     });
-    const replaced = await screen.findByRole("region", { name: "Drafted crew member, approval 10" });
+    const replaced = await screen.findByRole("region", { name: "Card 10 · Drafted crew member" });
     expect((await within(replaced).findByRole("link", { name: GO_TO_REPLY })).getAttribute("href")).toBe("#/chat?reply=100");
   });
 
@@ -1338,7 +1338,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     const calls = stubScroll();
     const k = pagedKit(true);
     const view = await renderChat(k);
-    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const c = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
     await screen.findByText("Draft me a crew member for acme/widgets.");
     const turn = view.container.querySelector('[data-message="100"] > .chat-bubble[data-from="user"]');
@@ -1351,7 +1351,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     const calls = stubScroll();
     const k = pagedKit(false);
     await renderChat(k);
-    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const c = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
     await screen.findByText("oldest");
     await waitFor(() => expect(within(c).getByTestId("charter-ask-reply").textContent).toBe("Wright answers in “Mason's charter”."));
@@ -1365,7 +1365,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
       req.query?.before === "c1" ? { ok: false, status: 500, body: { error: "db_locked", message: "database is locked" } } : { ok: true, status: 200, body: k.state.threads.wright },
     );
     await renderChat(k);
-    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const c = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
     expect((await screen.findByRole("alert")).textContent).toBe("The earlier messages couldn't be read. Something failed inside the kernel.");
     await act(async () => undefined);
@@ -1397,7 +1397,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     const k = charterKit();
     rememberSentReply(k.fake.bridge, 9, { agent: "wright", message: 100, title: "Mason's charter" });
     const view = await renderChat(k);
-    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const c = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     // The thread's read does not hold row 100 yet, and has no cursor.
     await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
     await act(async () => undefined);
@@ -1422,7 +1422,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     });
     rememberSentReply(k.fake.bridge, 9, { agent: "wright", message: 100, title: "Mason's charter" });
     const view = await renderChat(k);
-    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const c = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
     await screen.findByText("Draft me a crew member for acme/widgets.");
     const turn = view.container.querySelector('[data-message="100"] > .chat-bubble[data-from="user"]');
@@ -1437,7 +1437,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     const k = charterKit();
     rememberSentReply(k.fake.bridge, 9, { agent: "wright", message: 100, title: "Mason's charter" });
     await renderChat(k);
-    const c = await screen.findByRole("region", { name: "Drafted crew member, approval 9" });
+    const c = await screen.findByRole("region", { name: "Card 9 · Drafted crew member" });
     const before = k.fake.requestsTo("GET /threads/:agent").length;
     await follow(await within(c).findByRole("link", { name: GO_TO_REPLY }));
     await waitFor(() => expect(within(c).getByTestId("charter-ask-reply").textContent).toBe("Wright answers in “Mason's charter”."));

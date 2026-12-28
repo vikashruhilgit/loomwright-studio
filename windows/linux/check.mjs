@@ -61,6 +61,38 @@ async function users() {
   expect("only root has a way to root", await root(["bash", "-c", "getent group sudo adm root | cut -d: -f4 | tr -d '\\n'"]), "");
 }
 
+/** Made-up projects, and what Windows is told about them before it would delete this Linux. */
+async function unsavedWork() {
+  const make = `
+    set -e; cd ~; mkdir -p in/pushed in/ahead in/near in/new in/pushed/broken/.git
+    g() { git -c user.name=t -c user.email=t@example.invalid "$@"; }
+    for p in pushed ahead near; do git init -q -b main in/$p; echo a > in/$p/a; g -C in/$p add a; g -C in/$p commit -qm a; done
+    for p in pushed ahead; do git -C in/$p remote add origin https://example.invalid/$p.git; done
+    git -C in/near remote add origin "$HOME/in/pushed"
+    for p in pushed ahead near; do git -C in/$p update-ref refs/remotes/origin/main HEAD; done
+    echo broken > in/pushed/.git/info/exclude
+    g -C in/ahead commit -q --allow-empty -m b; echo b > in/ahead/a; g -C in/ahead stash -q
+    git init -q in/new; echo a > in/new/a
+    git -C in/pushed worktree add -q --detach ../copy; g -C in/copy commit -q --allow-empty -m c
+    g clone -q in/pushed in/outer; git -C in/outer remote set-url origin https://example.invalid/outer.git
+    g -C in/outer -c protocol.file.allow=always submodule --quiet add "$HOME/in/pushed" sub; git -C in/outer/sub remote set-url origin https://example.invalid/pushed.git
+    g -C in/outer/sub commit -q --allow-empty -m d; git -C in/outer add -A; g -C in/outer commit -qm d; git -C in/outer update-ref refs/remotes/origin/main HEAD
+    g clone -q in/pushed in/away; git -C in/away remote set-url origin https://example.invalid/away.git
+    g -C in/away -c protocol.file.allow=always submodule --quiet add "$HOME/in/pushed" gone; git -C in/away/gone remote set-url origin https://example.invalid/pushed.git
+    g -C in/away/gone commit -q --allow-empty -m f; git -C in/away reset -q --hard; rm -rf in/away/gone
+    git init -q in/looks-bare; mkdir in/looks-bare/objects in/looks-bare/refs; echo a > in/looks-bare/HEAD
+    g clone -q in/pushed in/quiet; git -C in/quiet remote set-url origin https://example.invalid/quiet.git
+    git -C in/quiet update-index --skip-worktree a; echo quiet > in/quiet/a
+    g -C in/quiet checkout -q --detach; g -C in/quiet commit -q --allow-empty -m e; git -C in/quiet tag kept; git -C in/quiet checkout -q main`;
+  await closed("studio", ["bash", "-c", make]);
+  const { projects, unsaved } = JSON.parse(await closed("studio", ["/opt/studio/unsaved"]));
+  expect("the projects are counted", projects, 9);
+  const seen = unsaved.map(({ path, unknown, changed, commits, stash, tags, hidden }) => `${path}: ${unknown ? "not known" : [changed && "changed", commits, stash && "stash", tags && "tags", hidden && "hidden"].filter(Boolean).join()}`).sort();
+  expect("work that is nowhere else is named", seen.join("; "), "in/ahead: 1,stash; in/away/.git/modules/gone: 1; in/copy: 1; in/looks-bare: changed; in/near: 1; in/new: changed; in/outer/sub: 1; in/pushed/broken: not known; in/quiet: tags,hidden");
+  await closed("studio", ["rm", "-rf", "/home/studio/in"]);
+  expect("a home without projects", await closed("studio-work", ["/opt/studio/unsaved"]), '{"projects": 0, "unsaved": []}');
+}
+
 async function kernel() {
   const keys = new Map();
   const running = startKernel(...asRoot(["/opt/studio/start", "--auth-provider", "api-key"]), keys);
@@ -139,6 +171,7 @@ async function check() {
   }
   await step("each tool prints its version", 90, tools);
   await step("the two users", 90, users);
+  await step("unsaved work", 60, unsavedWork);
   await kernel();
   if (!WINDOWS) return filter();
   await closedToWindows();

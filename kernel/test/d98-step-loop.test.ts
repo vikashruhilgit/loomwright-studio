@@ -138,6 +138,8 @@ describe("the live loop breaks at the ceiling, with one card", () => {
     expect(card.display).not.toMatch(/\/automate --resume|loomwright:automate/);
     expect(JSON.parse(card.payload_json)).toMatchObject({ source: STEP_LOOP_CARD_SOURCE, lane_run: run.id, parent_run_id: RUN, kind: "automate-wave.sh wave-build", repeats: 2 });
     expect(store.prepare<[], number>("SELECT COUNT(*) FROM notifications WHERE source = 'kernel:run-step-loop'").pluck().get()).toBe(1);
+    const held = store.prepare("SELECT id FROM approvals ORDER BY id DESC LIMIT 1").pluck().get() as number;
+    expect(store.prepare("SELECT body FROM notifications WHERE source = 'kernel:run-step-loop'").pluck().get()).toContain(`Card ${held} in Approvals resumes it`);
     expect(store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ?").pluck().get(RUN_STEP_LOOP_EVENT)).toContain('"card":"raised"');
     // The Manager's stop wake for 611 states it from the kernel's records.
     expect(sessionWorkFacts(store, 611, procs).join("\n")).toContain("The kernel did not wake the coordinator for step");

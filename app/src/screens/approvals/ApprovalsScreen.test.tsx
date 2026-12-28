@@ -629,6 +629,12 @@ describe("decisions", () => {
     expect(document.activeElement).toBe(screen.getByTestId("approval-outcome"));
   });
 
+  it("each row and the open card say which card it is, as Chat does", async () => {
+    await mount({ approvals: [approval(394, { action: "git push" })] });
+    expect(screen.getByRole("option", { name: "Card 394 · git push" })).toBeTruthy();
+    expect(screen.getByTestId("approval-detail").querySelector(".approvals-meta")?.textContent).toContain("Card 394 · requested");
+  });
+
   it("a decision with focus elsewhere (the list) leaves focus where it is", async () => {
     const one = approval(1);
     const { fake } = await mount({ approvals: [one] });

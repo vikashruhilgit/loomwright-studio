@@ -1,11 +1,12 @@
 // EventCard: the thread is a timeline (docs/design/design-system/components/EventCard/README.md).
 // Two forms: a one-line event (`role="status"`, one 14px Lucide icon per kind,
 // the subject linking to what it names, a tabular timestamp) and the inline
-// approval (`attention` edge, summary, the playbook's reason, Allow once `A`,
+// approval (`attention` edge, its number in Approvals, summary, the playbook's reason, Allow once `A`,
 // Always `⇧A`, Deny `D`, Full payload). An approval requested by another agent
 // renders nothing in this thread. Every kernel string is a React text child.
 import type { KeyboardEvent, ReactElement } from "react";
 import { showKeys } from "../../platform/keys";
+import { CardHeader, cardTitle } from "./CardHeader";
 import "./EventCard.css";
 
 /** The README's six event kinds; each has its own icon. */
@@ -30,10 +31,11 @@ export interface EventLine {
 
 /** A pending approval, as the inline card needs it. */
 export interface InlineApproval {
+  /** Its id in Approvals; a number is shown in the header ("Card 394"). */
   readonly id: string;
   /** The agent whose action waits on the user. */
   readonly requestingAgent: string;
-  /** What the action is, shown in the header after "Waiting on you". */
+  /** What the action is, shown in the header after the card's number. */
   readonly title?: string;
   /** A one-line summary of the payload. */
   readonly summary: string;
@@ -125,7 +127,7 @@ function EventLineView({ event, onOpen }: { readonly event: EventLine; readonly 
 
 function InlineApprovalView(props: EventCardApprovalProps) {
   const { approval, onAllowOnce, onAlways, offerAlways = true, onDeny, onFullPayload, allowLabel = "Allow once", denyLabel = "Deny" } = props;
-  const heading = approval.title ? `Waiting on you · ${approval.title}` : "Waiting on you";
+  const number = /^[1-9][0-9]*$/.test(approval.id) ? approval.id : undefined;
 
   // Shortcuts work only while focus is inside the card; the global keymap is not this component's.
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -142,11 +144,8 @@ function InlineApprovalView(props: EventCardApprovalProps) {
   }
 
   return (
-    <div className="eventcard-approval" role="group" aria-label={`Approval: ${approval.title ? approval.title : approval.summary}`} onKeyDown={onKeyDown}>
-      <div className="eventcard-approval-header">
-        <Icon kind="approval" />
-        <span>{heading}</span>
-      </div>
+    <div className="eventcard-approval" role="group" aria-label={cardTitle(number, `Approval: ${approval.title ? approval.title : approval.summary}`)} onKeyDown={onKeyDown}>
+      <CardHeader id={number} title={approval.title === "" ? undefined : approval.title} icon={<Icon kind="approval" />} />
       <div className="eventcard-approval-body">
         <p className="eventcard-approval-summary">{approval.summary}</p>
         <p className="eventcard-approval-reason">{approval.reason}</p>

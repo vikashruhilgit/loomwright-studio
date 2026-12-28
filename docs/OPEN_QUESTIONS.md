@@ -648,3 +648,5 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.
 - [ ] On a real PC, [the keeper](architecture/keeper.md): that Windows starts it after a real sign-in and how soon, whether Windows tells it of every sleep, the battery's figures, and that it keeps the PC awake.
 - [x] A second, ordinary user of the PC can neither read the keeper's `door.json` nor get anything from [its pipe](architecture/keeper.md). Tried 2026-12-28 on GitHub's Windows Server 2025, and tried again by each run of `keeper.mjs`. An administrator of the PC can read everything there, as on any PC.
+- [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
+- [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
