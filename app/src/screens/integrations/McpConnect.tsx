@@ -65,10 +65,10 @@ export interface McpAttempt {
   readonly more?: MoreAccess;
 }
 
-/** A tick the service must allow first: the permission asked for, and who the owner ticked. */
+/** A tick the service must allow first: the permission asked for, and who the owner ticked. No `agent`: the ticks are there already, and only the sign-in is needed (D251). */
 export interface MoreAccess {
   readonly permission: string;
-  readonly agent: string;
+  readonly agent?: string;
 }
 
 export interface McpController {
@@ -254,7 +254,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   const waitingConnected = mcpStateOf(waitingRow) === "connected" && (waitingMore === undefined || !(waitingRow?.can_ask ?? []).some((p) => p.id === waitingMore.permission));
   useEffect(() => {
     if (!waitingConnected || waitingKind === undefined) return;
-    if (waitingMore !== undefined) setAllowed({ kind: waitingKind, more: waitingMore });
+    if (waitingMore?.agent !== undefined) setAllowed({ kind: waitingKind, more: waitingMore });
     asked.current = undefined;
     put(undefined);
   }, [waitingConnected, waitingKind, waitingMore, put]);
@@ -326,13 +326,15 @@ interface ConnectedProps {
   readonly row: McpConnection;
   readonly expired: boolean;
   readonly offline: boolean;
+  /** Another service's sign-in is open: the kernel has one window. */
+  readonly busy: boolean;
   readonly controller: McpController;
   readonly roster: readonly RosterEntry[] | undefined;
   readonly rosterError: boolean;
 }
 
 /** The connected pane under its head: who can use it, what they would see, the boxes, then the folded names. */
-function Connected({ api, kind, row, expired, offline, controller, roster, rosterError }: ConnectedProps) {
+function Connected({ api, kind, row, expired, offline, busy, controller, roster, rosterError }: ConnectedProps) {
   const { name, sees } = MCP_VENDORS[kind];
   const gmail = kind === "gmail";
   const ticks = useTicks(api, kind);
@@ -344,6 +346,10 @@ function Connected({ api, kind, row, expired, offline, controller, roster, roste
   const locked = offline || expired;
   const askable = row.can_ask ?? [];
   const sends = gmail && row.granted_tools.includes("email_send");
+  const again = askable.find((p) => p.again !== undefined);
+  // Sending was allowed once: a card may wait for a yes, and a tick is kept.
+  const sent = sends || again !== undefined;
+  const waits = again !== undefined && crew?.some((agent) => again.again?.some((tool) => ticks.heldBy(agent)?.includes(tool) === true) === true) === true;
   const [asking, setAsking] = useState<MoreAccess | undefined>(undefined);
   useEscape(asking !== undefined, () => setAsking(undefined));
   // The service allowed what a tick needed: that tick is set now, as the owner asked.
@@ -360,10 +366,10 @@ function Connected({ api, kind, row, expired, offline, controller, roster, roste
   let mark: { readonly tone: "ok" | "waiting" | "danger" | "none"; readonly title: string; readonly text: string };
   if (offline) mark = { tone: "none", title: `Studio can't check ${name} right now`, text: "These are the last ticks Studio read. You can change them once the kernel answers." };
   else if (use === undefined || crew === undefined) mark = expired ? { tone: "danger", title: "Not working until you reconnect", text: "" } : { tone: "ok", title: "Connected", text: rosterError ? "Couldn't read the team, so the ticks can't be shown." : "Reading the team…" };
-  else if (expired) mark = { tone: "danger", title: "Not working until you reconnect", text: use.users.length === 0 ? "" : `${peopleText(use.users, use.total)} can't use ${name} until then. The ticks below are kept and work again as soon as you reconnect.${sends ? " Emails waiting for your approval stay unsent." : ""}` };
+  else if (expired) mark = { tone: "danger", title: "Not working until you reconnect", text: use.users.length === 0 ? "" : `${peopleText(use.users, use.total)} can't use ${name} until then. The ticks below are kept and work again as soon as you reconnect.${gmail && sent ? " Emails waiting for your approval stay unsent." : ""}` };
   else if (use.users.length > 0) mark = { tone: "ok", title: `Connected. ${peopleText(use.users, use.total)} can use it`, text: "A change is saved straight away and counts from the next time they start work." };
   else if (use.unsure) mark = { tone: "ok", title: "Connected", text: "Some of the ticks couldn't be read." };
-  else mark = { tone: "waiting", title: "Connected, but nobody can use it yet", text: "Tick what each of them may do. Nothing is ticked until you tick it." };
+  else mark = { tone: "waiting", title: "Connected, but nobody can use it yet", text: waits ? "The Send email tick below waits for one more sign-in." : "Tick what each of them may do. Nothing is ticked until you tick it." };
 
   const readers = crew === undefined || capabilities === undefined ? undefined : readersOf(crew, capabilities, ticks);
   const partly =
@@ -407,6 +413,21 @@ function Connected({ api, kind, row, expired, offline, controller, roster, roste
               </>
             )}
           </span>
+        </div>
+      )}
+      {again === undefined || expired ? null : (
+        <div className="integrations-inband" data-tone="attention" data-testid={IDS.gmailSignInAgain}>
+          <WarnGlyph />
+          <div>
+            <p>
+              <b>Sending needs one more sign-in.</b> {`Press Continue to Google, choose ${row.account_address ?? "the same mailbox"} and allow Studio to “Manage drafts and send emails”.`}
+            </p>
+            <p>Don&apos;t disconnect. Your ticks and the emails waiting for your yes stay, and nothing is sent until you have signed in.</p>
+            <Button size="row" variant="primary" disabled={locked || busy} title={busy ? "Another connect is open. Finish or cancel it first." : undefined} onClick={() => controller.askMore(kind, { permission: again.id })}>
+              Continue to Google
+            </Button>
+            <GoogleWarning />
+          </div>
         </div>
       )}
       {failure === undefined ? null : (
@@ -468,9 +489,9 @@ function Connected({ api, kind, row, expired, offline, controller, roster, roste
             {gmail ? (
               <>
                 <dt>Google allows Studio to</dt>
-                <dd>{sends ? "Read email, manage drafts and send email" : "Read email and manage drafts"}</dd>
+                <dd>{sends ? "Read email, manage drafts and send email" : again !== undefined ? "Read email and manage drafts. Sending waits for one more sign-in" : "Read email and manage drafts"}</dd>
                 <dt>Studio never</dt>
-                <dd>{`Sends ${sends ? "an email without your yes to that email" : "email"}, deletes or forwards email, or changes filters and settings`}</dd>
+                <dd>{`Sends ${sent ? "an email without your yes to that email" : "email"}, deletes or forwards email, or changes filters and settings`}</dd>
               </>
             ) : null}
             <dt>Address</dt>
@@ -510,7 +531,7 @@ function Connected({ api, kind, row, expired, offline, controller, roster, roste
           kind="decision"
           wide
           title="Let Google send for Studio?"
-          description="So far Google lets Studio read email and write drafts, not send. To tick this box, allow sending on Google's page."
+          description={again === undefined ? "So far Google lets Studio read email and write drafts, not send. To tick this box, allow sending on Google's page." : "Studio now needs another permission from Google to send. To tick this box, sign in once more. Nothing is disconnected."}
           action={{
             label: "Continue to Google",
             onAction: () => {
@@ -582,14 +603,30 @@ export interface McpConnectProps {
   readonly onChanged: () => void;
 }
 
-function Wait({ kind, phase, more, mailbox, controller }: { readonly kind: McpConnectionKind; readonly mailbox: string | undefined; readonly more: boolean; readonly phase: Extract<McpPhase, { kind: "starting" | "waiting" }>; readonly controller: McpController }) {
+/** What to do when Google warns about the owner's own key, or refuses it the permission to send (D251). */
+function GoogleWarning() {
+  return (
+    <details className="integrations-more-fold" data-testid={IDS.gmailGoogleWarning}>
+      <summary>
+        <ChevronGlyph />
+        If Google shows a warning
+      </summary>
+      <p>Google may say it hasn&apos;t verified this app. The app is the key you made yourself, so you can go on if it shows the name you gave it. The way on may be behind a small link, such as Advanced.</p>
+      <p>
+        If Google won&apos;t let you go on, add the permission to your key. Open console.cloud.google.com and choose your key&apos;s project at the top of the page. Open <b>Google Auth platform</b>, then <b>Data Access</b>, and press <b>Add or Remove Scopes</b>. Under <b>Manually add scopes</b> paste <span className="integrations-mono">https://www.googleapis.com/auth/gmail.compose</span>, press <b>Add to Table</b>, <b>Update</b> and <b>Save</b>. Then sign in from here again.
+      </p>
+    </details>
+  );
+}
+
+function Wait({ kind, phase, more, connected, mailbox, controller }: { readonly kind: McpConnectionKind; readonly mailbox: string | undefined; /** Google is also asked to let Studio send. */ readonly more: boolean; readonly connected: boolean; readonly phase: Extract<McpPhase, { kind: "starting" | "waiting" }>; readonly controller: McpController }) {
   const { vendor, app } = MCP_VENDORS[kind];
   const closes = phase.kind === "waiting" ? closesAtText(phase.expiresAt) : undefined;
   return (
     <section className="integrations-sec" data-testid={IDS.mcpWait} data-phase={phase.kind} data-expires-at={phase.kind === "waiting" ? phase.expiresAt : undefined}>
       <ServiceTile service={kind} size="big" />
       <h2 className="integrations-title">Finish in your browser</h2>
-      <p>{`${vendor}'s own page is open there. ${kind === "gmail" ? `Choose ${mailbox ?? "the same mailbox"}, leave every box ticked and allow Studio${more ? ". This time it also asks to send email" : ""}` : `Allow “${app}”`}, then come back. Studio never sees your password.`}</p>
+      <p>{`${vendor}'s own page is open there. ${kind === "gmail" ? `Choose ${mailbox ?? "the same mailbox"}, leave every box ticked and allow Studio` : `Allow “${app}”`}, then come back. ${more ? `This time Google also asks to manage drafts and send emails. ${connected ? "Your connection stays as it is until you allow that. " : ""}` : ""}Studio never sees your password.`}</p>
       <ul className="integrations-box" aria-label="Consent steps">
         <li>
           <span className="integrations-dot" data-state={phase.kind === "starting" ? "working" : "ok"} aria-hidden="true" />
@@ -617,6 +654,7 @@ function Wait({ kind, phase, more, mailbox, controller }: { readonly kind: McpCo
       <p className="integrations-cap" role="status">
         Waiting. Cancel discards this attempt and keeps nothing.
       </p>
+      {kind === "gmail" && more ? <GoogleWarning /> : null}
       <div className="integrations-actions">
         <Button variant="secondary" onClick={controller.cancel} data-testid={IDS.mcpCancel}>
           Cancel
@@ -629,7 +667,7 @@ function Wait({ kind, phase, more, mailbox, controller }: { readonly kind: McpCo
   );
 }
 
-function Refused({ kind, refusal, message, missing, more, controller, offline }: { readonly kind: McpConnectionKind; readonly more: boolean; readonly refusal: McpRefusal; readonly message: string | undefined; readonly missing: readonly string[] | undefined; readonly controller: McpController; readonly offline: boolean }) {
+function Refused({ kind, refusal, message, missing, more, connected, controller, offline }: { readonly kind: McpConnectionKind; readonly more: boolean; readonly connected: boolean; readonly refusal: McpRefusal; readonly message: string | undefined; readonly missing: readonly string[] | undefined; readonly controller: McpController; readonly offline: boolean }) {
   const copy = mcpRefusalCopy(kind, refusal, missing);
   const unavailable = refusal.kind === "code" && refusal.code === "client_unavailable";
   return (
@@ -639,7 +677,7 @@ function Refused({ kind, refusal, message, missing, more, controller, offline }:
           <b>{copy.title}</b>
         </p>
         <FailureLine report={refusal.kind === "unanswered" ? refusal.failure.report : undefined}>
-          <p>{more ? `Nothing changed. ${MCP_VENDORS[kind].name} is still connected, and still can't send.` : copy.text}</p>
+          <p>{more && connected ? `Nothing changed. ${MCP_VENDORS[kind].name} is still connected, and still can't send.` : copy.text}</p>
         </FailureLine>
         {/* client_unavailable's own words already say it; the kernel's message would say it again. */}
         {message === undefined || unavailable ? null : <p data-testid={IDS.mcpRefusedMessage}>{message}</p>}
@@ -650,6 +688,7 @@ function Refused({ kind, refusal, message, missing, more, controller, offline }:
       ) : (
         <p className="integrations-cap">{more ? "You can try again. Leave every box ticked on Google's page." : "You can try again. To connect, choose Allow on the page that opens."}</p>
       )}
+      {kind === "gmail" && more ? <GoogleWarning /> : null}
       <div className="integrations-actions">
         <Button variant={unavailable ? "primary" : "secondary"} onClick={controller.dismiss} data-testid={IDS.mcpDismiss}>
           Close
@@ -725,6 +764,10 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
   // Gmail's steps: always for a first connect, and for a reconnect only when the key itself is missing or wrong.
   const steps = kind === "gmail" && setup.steps.open && (state === "none" || !setup.steps.keyKept) && (state === "none" || setup.steps.pasting || refusedAs === "client_required");
 
+  // A sign-in that also asks Google to let Studio send (D251): one a tick needed, and any for a mailbox whose earlier permission can't.
+  const sendAgain = kind === "gmail" && (row?.can_ask ?? []).some((p) => p.again !== undefined);
+  const asksToSend = attempt?.more !== undefined || sendAgain;
+
   // A setup the kernel keeps and no sign-in finished (D226): signed in as another account than the one typed, or left at Google's page.
   const keyWaits = kind === "gmail" && state === "none" && mailbox === undefined && setup.steps.open && setup.steps.keyKept;
   const idle = attempt === undefined || attempt.phase.kind === "refused";
@@ -794,9 +837,9 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
     designed = attempt.phase.kind === "refused" ? "refused" : "connecting";
     body =
       attempt.phase.kind === "refused" ? (
-        <Refused kind={kind} refusal={attempt.phase.refusal} message={attempt.phase.message} missing={attempt.phase.missing} more={attempt.more !== undefined} controller={controller} offline={offline} />
+        <Refused kind={kind} refusal={attempt.phase.refusal} message={attempt.phase.message} missing={attempt.phase.missing} more={asksToSend} connected={state === "connected"} controller={controller} offline={offline} />
       ) : (
-        <Wait kind={kind} mailbox={mailbox} phase={attempt.phase} more={attempt.more !== undefined} controller={controller} />
+        <Wait kind={kind} mailbox={mailbox} phase={attempt.phase} more={asksToSend} connected={state === "connected"} controller={controller} />
       );
   } else if (state === "none") {
     designed = "none";
@@ -836,7 +879,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
           <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpExpired}>
             <WarnGlyph />
             <span>
-              <b>{`${vendor} signed Studio out.`}</b> {kind === "gmail" ? "This happens after a password change, after six months without use, or if you removed Studio at Google. " : ""}Your browser opens so you can allow it again.
+              <b>{`${vendor} signed Studio out.`}</b> {kind === "gmail" ? "This happens after a password change, after six months without use, or if you removed Studio at Google. " : ""}Your browser opens so you can allow it again.{sendAgain ? " This time Google also asks to manage drafts and send emails, which Studio needs before it can send." : ""}
             </span>
             <Button size="row" variant="primary" onClick={() => controller.connect(kind)} data-testid={IDS.mcpReconnect} {...connectDis}>
               Reconnect
@@ -848,7 +891,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
             {untried}
           </div>
         )}
-        {row === undefined ? null : <Connected key={kind} api={api} kind={kind} row={row} expired={expired} offline={offline} controller={controller} roster={roster} rosterError={rosterError} />}
+        {row === undefined ? null : <Connected busy={busyElsewhere} key={kind} api={api} kind={kind} row={row} expired={expired} offline={offline} controller={controller} roster={roster} rosterError={rosterError} />}
       </>
     );
   }

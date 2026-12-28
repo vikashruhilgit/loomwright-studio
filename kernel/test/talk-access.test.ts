@@ -69,7 +69,7 @@ beforeEach(async () => {
   writeFileSync(file, settings());
   await boot();
   const connect = kernel.store.prepare("INSERT INTO mcp_connections (kind, server_url, status, granted_tools, account_address) VALUES (?, 'https://mcp.example.test/mcp', 'connected', ?, 'owner@example.test')");
-  connect.run("gmail", JSON.stringify([stored("email_search", "kernel_email_search", true), stored("email_read", "kernel_email_read", true), stored("email_draft", "kernel_email_draft", false), stored("email_send", "kernel_email_send", false)]));
+  connect.run("gmail", JSON.stringify([stored("email_search", "kernel_email_search", true), stored("email_read", "kernel_email_read", true), stored("email_draft", "kernel_email_draft", false), { ...stored("email_send", "kernel_email_send", false), permission: "https://www.googleapis.com/auth/gmail.compose" }]));
   connect.run("jira", JSON.stringify([stored("getIssue", "kernel_mcp_r_jira_getissue", true), stored("addComment", "kernel_mcp_w_jira_addcomment", false)]));
 });
 afterEach(async () => {

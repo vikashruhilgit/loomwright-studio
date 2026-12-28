@@ -11,7 +11,7 @@ import { openExternalUrl } from "../integrations/actions";
 import { CheckGlyph, ExternalGlyph, WarnGlyph } from "../integrations/parts";
 import { Button } from "../../components/Button/Button";
 import { FailureInfo } from "../../components/Failure/Failure";
-import type { FailureReport } from "../../components/Failure/failure-model";
+import { type FailureReport, safeWords } from "../../components/Failure/failure-model";
 import { printable } from "./printable";
 import "../integrations/integrations.css";
 import "./approvals.css";
@@ -47,6 +47,8 @@ export interface EmailApproval {
   readonly why: string | undefined;
   /** What is recorded about the failure this card follows. */
   readonly reason: EmailFailureReason | undefined;
+  /** What Gmail said about that failure: its words, untrusted. */
+  readonly gmailSaid: string | undefined;
 }
 
 /** The kernel's `EmailUnknownWhy`. A card filed before it was recorded claims nothing. */
@@ -54,6 +56,7 @@ const UNKNOWN_WHY: Readonly<Record<string, string>> = {
   dropped: "The connection dropped while sending.",
   timeout: "Gmail took too long to answer.",
   answer: "Gmail's answer didn't say whether it was sent.",
+  error: "Gmail reported an error, and the draft is still in your Drafts folder, so the email was probably not sent.",
   stopped: "Studio stopped before it saw how the sending ended.",
   internal: "Something failed inside Studio while it was sending.",
 };
@@ -66,7 +69,7 @@ const STEPS: Readonly<Record<string, string>> = { sign_in: "Read the Gmail sign-
 const number = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 
 /** The actual error behind an email that wasn't sent, or that nobody can tell about. `undefined`: nothing was recorded. */
-export function emailReport(reason: EmailFailureReason | undefined, happened: FailureReport["happened"], at: string): FailureReport | undefined {
+export function emailReport(reason: EmailFailureReason | undefined, happened: FailureReport["happened"], at: string, gmailSaid?: string): FailureReport | undefined {
   const known = record(reason);
   if (known === undefined || text(known.case) === "") return undefined;
   const [status, rpc, service] = [number(known.http_status), number(known.rpc_code), number(known.service_code)];
@@ -78,6 +81,7 @@ export function emailReport(reason: EmailFailureReason | undefined, happened: Fa
     code: printable(text(known.case)),
     ...(status === undefined ? {} : { status }),
     more: [
+      ...(gmailSaid === undefined || known.step !== undefined ? [] : [["Gmail said", `“${safeWords(gmailSaid)}”`] as const]),
       ...(service === undefined ? [] : [["Google", `error ${service}`] as const]),
       ...(rpc === undefined ? [] : [["Reply", `error ${rpc}`] as const]),
       ...(fields === "" ? [] : [["Fields", fields] as const]),
@@ -107,6 +111,7 @@ export function emailApprovalOf(a: Pick<Approval, "payload">): EmailApproval | u
     unknownWhy: (Object.hasOwn(UNKNOWN_WHY, text(payload.unknown_why)) ? UNKNOWN_WHY[text(payload.unknown_why)] : undefined) ?? "Studio didn't get a clear answer from Gmail.",
     why: text(payload.why) === "" ? undefined : text(payload.why),
     reason: record(payload.reason) as EmailFailureReason | undefined,
+    gmailSaid: text(payload.gmail_said) === "" ? undefined : text(payload.gmail_said),
   };
 }
 
@@ -141,6 +146,12 @@ const NOTES: Readonly<Record<NonNullable<EmailApproval["note"]>, { readonly titl
   asked_again: { title: "You said it wasn't sent.", text: "This is the draft as it is now." },
 };
 
+/** What to do at Google before a yes can send (D251), by the kernel's `email_needs`. */
+const NEEDS: Readonly<Record<string, string>> = {
+  permission_changed: "Open Integrations, choose Gmail and press Continue to Google. Then come back: this email waits for you here.",
+  permission_needed: "Open Integrations, choose Gmail and tick Send email. Then come back: this email waits for you here.",
+};
+
 function Band({ tone, title, report, children }: { readonly tone: "attention" | "danger" | "ok"; readonly title: string; readonly report?: FailureReport | undefined; readonly children?: ReactNode }) {
   return (
     <div className="approvals-email-band" data-tone={tone} data-testid="email-band">
@@ -163,7 +174,7 @@ export function OpenInGmail({ api, url, children }: { readonly api: StudioBridge
 }
 
 export interface EmailCardProps {
-  readonly approval: Pick<Approval, "status" | "email_send" | "requested_at">;
+  readonly approval: Pick<Approval, "status" | "email_send" | "email_needs" | "requested_at">;
   readonly email: EmailApproval;
 }
 
@@ -171,16 +182,23 @@ export interface EmailCardProps {
 export function EmailCard({ approval, email }: EmailCardProps) {
   const pending = approval.status === "pending";
   const ended = approval.email_send;
+  const needs = pending && approval.email_needs !== undefined && Object.hasOwn(NEEDS, approval.email_needs) ? NEEDS[approval.email_needs] : undefined;
+  // Said by the band above it as long as it holds, and over once Google allowed it.
+  const wasPermission = text(email.reason?.case).startsWith("permission_");
   const people = (list: readonly string[]) => (list.length === 0 ? "Nobody" : list.map((p, i) => <span key={`${i}:${p}`}>{printable(p)}</span>));
   return (
     <div className="approvals-email" data-testid="email-card" data-stage={email.stage} data-outcome={ended?.outcome}>
       {!pending ? (
         ended === undefined ? null : (
-          <Band tone={ended.outcome === "sent" || ended.outcome === "owner_says_sent" || ended.outcome === "denied" ? "ok" : ended.outcome === "unknown" ? "danger" : "attention"} title={printable(ended.text)} report={emailReport(ended.reason, ended.outcome === "unknown" ? "unknown" : "no", ended.at)} />
+          <Band tone={ended.outcome === "sent" || ended.outcome === "owner_says_sent" || ended.outcome === "denied" ? "ok" : ended.outcome === "unknown" ? "danger" : "attention"} title={printable(ended.text)} report={emailReport(ended.reason, ended.outcome === "unknown" ? "unknown" : "no", ended.at, email.gmailSaid)} />
         )
       ) : email.stage === "unknown" ? (
-        <Band tone="danger" title={email.unknownWhy} report={emailReport(email.reason, "unknown", approval.requested_at)}>
+        <Band tone="danger" title={email.unknownWhy} report={emailReport(email.reason, "unknown", approval.requested_at, email.gmailSaid)}>
           Look in your Gmail Sent folder. Studio won&apos;t send it again unless you say so.
+        </Band>
+      ) : needs !== undefined ? (
+        <Band tone="attention" title="Sending needs one more sign-in at Google first." report={email.note === "not_reached" ? emailReport(email.reason, "no", approval.requested_at) : undefined}>
+          {needs}
         </Band>
       ) : email.stage === "service" ? (
         <Band tone="attention" title="Nothing was sent yet.">
@@ -190,7 +208,7 @@ export function EmailCard({ approval, email }: EmailCardProps) {
         <>
           {email.note === undefined ? null : (
             <Band tone="attention" title={NOTES[email.note].title} report={emailReport(email.reason, "no", approval.requested_at)}>
-              {email.note === "not_reached" && email.why !== undefined ? `${printable(email.why)} If this happens again, look at Gmail in Integrations.` : NOTES[email.note].text}
+              {email.note === "not_reached" && email.why !== undefined ? `${printable(email.why)}${wasPermission ? " It is allowed now." : " If this happens again, look at Gmail in Integrations."}` : NOTES[email.note].text}
             </Band>
           )}
           <p className="approvals-email-lead">If you allow it, Studio sends exactly this from your Gmail, once.</p>

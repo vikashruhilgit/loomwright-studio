@@ -775,7 +775,7 @@ export interface EmailSendView {
   readonly next?: number;
   /** The sent email's page in Gmail. */
   readonly url?: string;
-  /** Why it wasn't confirmed: a case, codes and field names, never a word of Gmail's (`EmailSendReason` in `kernel/src/integrations/email/gmail.ts`). */
+  /** Why it wasn't confirmed: a case, codes and field names, never a word of Gmail's, which only the card itself keeps (`EmailSendReason` in `kernel/src/integrations/email/gmail.ts`). */
   readonly reason?: EmailFailureReason;
 }
 
@@ -819,6 +819,11 @@ export interface Approval {
   readonly withdrawn_for_discard?: string;
   /** D220: on a decided email card, what became of the email, in the kernel's words. Absent while Studio is still at it, and on every other card. */
   readonly email_send?: EmailSendView;
+  /**
+   * D251: on a pending card to send an email, what Google hasn't allowed yet, as the connection is now: one more sign-in
+   * (`permission_changed`), or the first "Send email" tick (`permission_needed`). Absent when a yes can send.
+   */
+  readonly email_needs?: "permission_needed" | "permission_changed";
   /** 28o: an answered owner question's answers, question text to the chosen option(s). Untrusted text: render escaped. */
   readonly answers?: Readonly<Record<string, string>>;
   /** 28o: the owner's notes on those answers, by question text. */
@@ -2596,7 +2601,14 @@ export interface McpConnection {
   /** D212: the account the sign-in is for, when the service names one (the mailbox, for Gmail); untrusted text. Absent from an older kernel. */
   readonly account_address?: string | null;
   /** D220: what the service has not been asked to allow yet (Gmail: `send`), in the words of its tick. A connect naming the id asks for it too. Absent from an older kernel. */
-  readonly can_ask?: readonly { readonly id: string; readonly label: string }[];
+  readonly can_ask?: readonly McpAskable[];
+}
+
+/** Something the service can be asked to allow. `again` (D251): an earlier sign-in had it another way, so ticks for these tools are kept and wait for a new sign-in. */
+export interface McpAskable {
+  readonly id: string;
+  readonly label: string;
+  readonly again?: readonly string[];
 }
 
 /** One thing a crew member may be let do in a tracker, in words. `tools` are the server's own names (untrusted text), the enforced detail. */

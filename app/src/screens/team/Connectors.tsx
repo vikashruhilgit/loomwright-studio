@@ -173,6 +173,8 @@ export interface McpGrantRow {
   readonly capabilities: readonly McpCapability[] | null;
   /** The listed tools no capability names; null with `capabilities`. */
   readonly otherTools: readonly string[] | null;
+  /** Held tools the service must allow once more before they work (`can_ask`'s `again`, D251). */
+  readonly waiting?: readonly string[];
 }
 
 /** A connected (or expiring) MCP row is one the agent can be granted tools of. */
@@ -198,6 +200,7 @@ export function mcpGrantRows(state: ConnectorsState, settingsContent: unknown): 
       held,
       capabilities,
       otherTools: capabilities === null ? null : (row.other_tools ?? []),
+      waiting: (row.can_ask ?? []).flatMap((p) => p.again ?? []).filter((tool) => held?.includes(tool) === true),
     };
   });
 }
@@ -268,6 +271,8 @@ export interface CapabilityListProps {
   readonly otherTools: readonly string[];
   /** The tools the member holds of this kind; a card that has not created the member yet passes what the owner ticked. */
   readonly held: readonly string[];
+  /** Held tools that wait for one more sign-in at the service. */
+  readonly waiting?: readonly string[];
   readonly disabled?: boolean;
   /** The owner ticked (`on`) or unticked one capability. Absent: the boxes are read-only. */
   readonly onToggle?: (capability: McpCapability, on: boolean) => void;
@@ -291,9 +296,9 @@ export function otherToolsSummary(count: number, granted: number): string {
  * and pure of any route: the Team row posts a tick through `changeCapabilityGrant`; the
  * held card keeps the ticks until its approve. Every kernel string is a text child.
  */
-export function CapabilityList({ kind, capabilities, otherTools, held, disabled = false, onToggle, testId = `team-connector-mcp-${kind}-capabilities` }: CapabilityListProps) {
+export function CapabilityList({ kind, capabilities, otherTools, held, waiting = [], disabled = false, onToggle, testId = `team-connector-mcp-${kind}-capabilities` }: CapabilityListProps) {
   const label = MCP_KIND_LABELS[kind];
-  const named = new Set([...capabilities.flatMap((c) => c.tools), ...otherTools]);
+  const named = new Set([...capabilities.flatMap((c) => c.tools), ...otherTools, ...waiting]);
   const others = [...otherTools, ...held.filter((tool) => !named.has(tool))];
   return (
     <div className="team-insp-sub" data-testid={testId}>
@@ -325,6 +330,11 @@ export function CapabilityList({ kind, capabilities, otherTools, held, disabled 
           );
         })}
       </ul>
+      {waiting.length === 0 ? null : (
+        <p className="team-insp-note" data-testid={`${testId}-waiting`}>
+          Sending email is ticked and waits for one more sign-in. The button is in Integrations, under {label}.
+        </p>
+      )}
       {others.length === 0 ? null : (
         // Listed by name and never hidden (AC10), but folded like every other raw name, so the owner reads only words
         // until they open it: a live ClickUp server lists 21 tools no capability covers (21b Validation 2, step 2).
@@ -366,6 +376,7 @@ function McpRow({ row, busy, onMcpChange, onCapabilityChange }: { readonly row: 
           capabilities={row.capabilities}
           otherTools={row.otherTools ?? []}
           held={held}
+          {...(row.waiting === undefined ? {} : { waiting: row.waiting })}
           disabled={busy}
           onToggle={onCapabilityChange === undefined ? undefined : (capability, on) => onCapabilityChange(row.kind, capability, on)}
         />
