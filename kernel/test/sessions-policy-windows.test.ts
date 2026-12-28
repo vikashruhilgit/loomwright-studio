@@ -205,6 +205,8 @@ describe("a name is read as the shell and the disk read it", () => {
     ["! git push", "hold git push"],
     ["grep '[a-z][0-9]' a.txt", "runs"],
     ["jq '[.a[]|.b]' f.json", "runs"],
+    ["find . -regex '.*\\.\\(ts\\|js\\)'", "runs"],
+    ["npx jest --testPathPattern '.*\\.spec\\.ts'", "runs"],
     ["grep -o '[^\\]]*' a.txt", "runs"],
     ["git commit -m '[fix] close the ] bracket'", "runs"],
     ["cat 'app/[[...slug]]/page.tsx'", "runs"],
@@ -222,12 +224,14 @@ describe("a name is read as the shell and the disk read it", () => {
 it.each(["/Users/groß", "/Users/jose\u0301", "/Users/sam"])("a home folder called %s: its files stay closed, however they are matched", (homeDir) => {
   const dataDir = `${homeDir}/.studio`;
   const ask = (command: string) => classifyToolCall("Bash", { command }, { dataDir, homeDir, cwd: `${homeDir}/code` });
-  for (const command of [`cat ${dataDir}/api.json`, `cat ${homeDir.replace(/.$/su, "?")}/.studio/api.json`, `cat ${dataDir}/[[=c=]onf[i]g/a.json`]) expect(ask(command), command).toMatchObject({ kind: "deny", reason: "protected_kernel_path" });
+  const script = `${homeDir}/.claude/plugins/x/scripts/a.sh`;
+  expect(classifyToolCall("Bash", { command: `bash ${script} x` }, { dataDir, homeDir, cwd: `${homeDir}/code`, admittedScriptPaths: [script] }).kind).toBe("ordinary");
+  for (const command of [`cat ${dataDir}/[a/]pi.json`, `cat ${dataDir}/api.json`, `cat ${homeDir.replace(/.$/su, "?")}/.studio/api.json`, `cat ${dataDir}/[[=c=]onf[i]g/a.json`]) expect(ask(command), command).toMatchObject({ kind: "deny", reason: "protected_kernel_path" });
 });
 
 it("reads the longest command it takes in a moment", () => {
   const fill = (head: string, part: string): string => head + part.repeat(Math.floor((8192 - head.length) / part.length));
-  const commands = [fill("env -a ".repeat(8), "{,}{,}{,}{,}{,}{-a,b} "), fill("env -a ".repeat(8), "-a z* "), `${"echo "}${",..".repeat(2600)}{a,b}{a,b}{a,b}`, fill("cat ", "[x"), fill("cat ", "=.."), fill("bash -c '", "a[b]* "), `bash -c '${Array.from({ length: 1300 }, (_, i) => `ab${i.toString(36)}*`).join(" ")}{a,b}{a,b}{a,b}'`];
+  const commands = [fill("env -a ".repeat(8), "{,}{,}{,}{,}{,}{-a,b} "), fill("env -a ".repeat(8), "-a z* "), `${"echo "}${",..".repeat(2600)}{a,b}{a,b}{a,b}`, fill("cat ", "[x"), `cat ${"[:".repeat(4080)}']'`, `${fill("cat ", "[:")}:]`, fill("time ", "{"), fill("env ", "a{"), fill("cat ", "=.."), fill("bash -c '", "a[b]* "), `bash -c '${Array.from({ length: 1300 }, (_, i) => `ab${i.toString(36)}*`).join(" ")}{a,b}{a,b}{a,b}'`];
   for (const command of commands) {
     const from = performance.now();
     run(command);

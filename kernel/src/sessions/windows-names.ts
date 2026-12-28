@@ -68,7 +68,7 @@ const SHELLS: readonly string[] = ["sh", "bash", "zsh", "dash", "ksh", "fish", "
 /** Programs that run their words as a command line. */
 const TEXT_RUNNERS: readonly string[] = ["eval", "watch", "su", "script"];
 
-/** How the gate compares a shell word with a name (`policy.ts` `wordCouldBe`: braces and globs read as they could expand). */
+/** How the gate compares a brace-expanded shell word with a name (`policy.ts` `globCouldBe`: globs read as they could expand). */
 export type CouldBe = (word: string, literal: string) => boolean;
 
 /** Whether a word is a variable set before the program (`CI=1`, `a[0]=1`), or one of the shell's own words that a program follows. */
@@ -150,9 +150,9 @@ export function startsWindowsShell(all: readonly string[], couldBe: CouldBe): bo
 }
 
 /** Whether a charter's Bash prefix names a Windows shell as its program. */
-export function prefixStartsWindowsShell(prefix: string, couldBe: CouldBe): boolean {
+export function prefixStartsWindowsShell(prefix: string, couldBe: CouldBe, expand: (word: string) => string[]): boolean {
   const spellings = [...respeltWords(prefix), ...(parseBashCommand(prefix).kind === "words" ? [] : [prefix.split(/\s+/)])];
-  return spellings.some((words) => startsWindowsShell(words.filter((w) => w !== ""), couldBe));
+  return spellings.some((words) => startsWindowsShell(words.flatMap(expand).filter((w) => w !== ""), couldBe));
 }
 
 // ---- Paths ----

@@ -250,7 +250,7 @@ function windowsRefusal(policy: ToolPolicy, toolName: string, toolInput: unknown
     for (const stage of pipelineStages(command) ?? [command]) {
       for (const spelling of respeltWords(stage)) {
         const words = spelling.flatMap(braceExpand).filter((w) => w !== "");
-        if (startsWindowsShell(words, wordCouldBe)) return { decision: "deny", reason: "windows_shell_blocked" };
+        if (startsWindowsShell(words, globCouldBe)) return { decision: "deny", reason: "windows_shell_blocked" };
         const program = fromProgram(words)[0];
         if (runPolicy && program !== undefined && isWindowsProgram(program)) return { decision: "deny", reason: "checkout_confinement" };
       }
@@ -275,7 +275,7 @@ function respeltPath(path: string): string {
 
 /** Whether a charter's Bash prefix starts a Windows shell (D238): `charter-files.ts` refuses to save it. */
 export function isWindowsShellPrefix(prefix: string): boolean {
-  return prefixStartsWindowsShell(prefix, wordCouldBe);
+  return prefixStartsWindowsShell(prefix, globCouldBe, braceExpand);
 }
 
 /** `decideToolUse` for bash and `/` paths, before the reading for Windows' names. */
@@ -1339,7 +1339,7 @@ const RAILED_PROGRAMS: readonly string[] = ["gh", "git", "studio"];
 /** The names the rail should read program word `word` by: each it knows and `word` could be (`gh.exe`, `C:\\gh.cmd`, `g?`), else the word itself. */
 function programReadings(word: string): string[] {
   const name = programName(word);
-  const railed = RAILED_PROGRAMS.filter((p) => couldBeProgram(name, p, wordCouldBe));
+  const railed = RAILED_PROGRAMS.filter((p) => couldBeProgram(name, p, globCouldBe));
   return railed.length > 0 ? railed : [name.startsWith("git-") ? name : word];
 }
 
@@ -1368,7 +1368,7 @@ function classifyRespelt(toolName: string, toolInput: unknown, ctx: RailContext)
   const onDrive = (path: string): boolean => isOnWindowsDrive(normalisePath(path, false));
   const homeDir = resolve(ctx.homeDir);
   // The same folders respelt, so both sides of every comparison are.
-  const fold: RailContext = { ...ctx, dataDir: foldLetters(ctx.dataDir), homeDir: foldLetters(ctx.homeDir), ...(cwd === undefined ? {} : { cwd: foldLetters(cwd) }) };
+  const fold: RailContext = { ...ctx, dataDir: foldLetters(ctx.dataDir), homeDir: foldLetters(ctx.homeDir), ...(cwd === undefined ? {} : { cwd: foldLetters(cwd) }), ...(ctx.admittedScriptPaths === undefined ? {} : { admittedScriptPaths: ctx.admittedScriptPaths.map(foldLetters) }) };
   if (toolName === "Bash") {
     const command = bashCommandOf(toolInput);
     // `classifyAsWritten` already denied a command over the length bound.
@@ -1392,7 +1392,7 @@ function classifyRespelt(toolName: string, toolInput: unknown, ctx: RailContext)
       const text = textWords(words);
       const paths = words.map((w, i) => !text.has(i) || braceExpand(w).length > 1);
       if (words.some((w, i) => paths[i] === true && namesWindowsDrive(w, cwd, homeDir, budget))) return blocked;
-      const slashed = words.map((w, i) => (i > 0 && paths[i] === true && w.includes("\\") ? asSlashPath(w) : w));
+      const slashed = words.map((w, i) => (i > 0 && paths[i] === true && w.includes("\\") && !/[*(|^$]/.test(w) ? asSlashPath(w) : w));
       for (const [program, ...rest] of [words, slashed]) {
         if (program === undefined) continue;
         for (const reading of programReadings(program)) {
@@ -1745,7 +1745,9 @@ export function braceExpand(word: string): string[] {
 const BRACE_SEQUENCE = /^(-?\d+\.\.-?\d+|[a-z]\.\.[a-z])(\.\.-?\d+)?$/i;
 
 function expandBraces(s: string, from: number, out: string[]): boolean {
-  for (let i = s.indexOf("{", from); i !== -1; i = s.indexOf("{", i + 1)) {
+  // Past the last `}` no group can close.
+  const last = s.lastIndexOf("}");
+  for (let i = s.indexOf("{", from); i !== -1 && i < last; i = s.indexOf("{", i + 1)) {
     let depth = 0;
     let close = -1;
     const commas: number[] = [];
@@ -1950,6 +1952,11 @@ function outwardLabels(read: PathRead, targets: RailTargets): string[] {
   return labels;
 }
 
+/** `wordCouldBe` for a word that is brace-expanded already. */
+function globCouldBe(word: string, literal: string): boolean {
+  return tokensIntersect(segment(word, true), segment(literal, false));
+}
+
 /** Whether a shell word could be `literal` (case-folded), after brace expansion and as a glob. */
 function wordCouldBe(word: string, literal: string): boolean {
   const target = segment(literal, false);
@@ -1972,7 +1979,7 @@ export function programCouldBe(command: string, name: string): boolean {
     if (program !== undefined) break;
   }
   if (program !== undefined && wordCouldBe(basename(program), name)) return true;
-  return respeltWords(command).some((words) => couldBeProgram(programName(programFirst(words)[0] ?? ""), name, wordCouldBe));
+  return respeltWords(command).some((words) => couldBeProgram(programName(programFirst(words)[0] ?? ""), name, globCouldBe));
 }
 
 /**
