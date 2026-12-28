@@ -1,17 +1,58 @@
-// Where Studio's browser joins the app (D230): the main process makes one and ends it on quit. Making it starts nothing.
-import type { StudioBrowser } from "./browser";
+// Where Studio's browsers join the app (D230): the main process makes them and ends them on quit. Making them starts nothing.
+import { app, session } from "electron";
+import { join } from "node:path";
+import { createWalletHelper, walletProgram } from "../wallet/helper";
+import type { StudioBrowser, StudioBrowserOptions } from "./browser";
 import { createStudioBrowser } from "./browser";
 import { createVet, systemLookup } from "./addresses";
 import { createRobotsReader } from "./robots-read";
+import { createSignedInSites } from "./signed-in";
+import type { SignedInSites } from "./signed-in";
 import { createSiteRules } from "./site-rules";
-import { BROWSER_TEST_HANDLE, browserTestSeam } from "./test-seam";
+import { BROWSER_TEST_HANDLE, SIGNED_IN_TEST_HANDLE, browserTestSeam } from "./test-seam";
+import type { BrowserSeam } from "./test-seam";
+
+/** No `persist:`: Chromium keeps it in memory and writes nothing. */
+const SIGNED_IN_PARTITION = "studio-signed-in";
+
+function optionsFor(seam: BrowserSeam | undefined): StudioBrowserOptions {
+  // The site rules are part of the browser: whoever holds it can only ask it to open, and it asks them first.
+  const siteCheck = createSiteRules(createRobotsReader(createVet(seam?.lookup ?? systemLookup, seam?.testPort)));
+  return seam === undefined ? { siteCheck } : { lookup: seam.lookup, testPort: seam.testPort, limits: seam.limits, siteCheck: seam.siteCheck ?? siteCheck };
+}
 
 export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): StudioBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  // The site rules are part of the browser: whoever holds it can only ask it to open, and it asks them first.
-  const siteCheck = createSiteRules(createRobotsReader(createVet(seam?.lookup ?? systemLookup, seam?.testPort)));
-  if (seam === undefined) return createStudioBrowser({ siteCheck });
-  const browser = createStudioBrowser({ ...seam, siteCheck: seam.siteCheck ?? siteCheck });
-  (globalThis as Record<string, unknown>)[BROWSER_TEST_HANDLE] = browser;
+  const browser = createStudioBrowser(optionsFor(seam));
+  if (seam !== undefined) (globalThis as Record<string, unknown>)[BROWSER_TEST_HANDLE] = browser;
   return browser;
+}
+
+/** The sites the owner is signed in to, and their lock. Call it once the app is ready. */
+export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, publicBrowser: StudioBrowser): SignedInSites {
+  const seam = browserTestSeam(env, isPackaged);
+  const store = () => session.fromPartition(SIGNED_IN_PARTITION, { cache: false });
+  const sites = createSignedInSites({
+    browser: createStudioBrowser({ ...optionsFor(seam), partition: SIGNED_IN_PARTITION }),
+    publicBrowser,
+    cookies: () => {
+      const { cookies } = store();
+      return { get: (filter) => cookies.get(filter), set: (cookie) => cookies.set(cookie), onChange: (listener) => void cookies.on("changed", listener) };
+    },
+    wallet: createWalletHelper({
+      program: seam?.wallet?.program ?? walletProgram(isPackaged, process.resourcesPath, app.getAppPath()),
+      // A development build has a folder of its own: it runs a helper that a session may have changed.
+      folder: join(app.getPath("userData"), isPackaged ? "wallet" : "wallet-development"),
+      ...(seam?.wallet === undefined ? {} : { env: { PATH: env.PATH } }),
+    }),
+    ...(seam?.wallet?.idleMs === undefined ? {} : { idleMs: seam.wallet.idleMs }),
+  });
+  // The owner's own mouse and keys in a page. What a page does itself makes no such event.
+  app.on("web-contents-created", (_event, contents) => {
+    // Asked first: naming the store would make it.
+    if (sites.locked() || contents.session !== store()) return;
+    contents.on("input-event", () => sites.used());
+  });
+  if (seam !== undefined) (globalThis as Record<string, unknown>)[SIGNED_IN_TEST_HANDLE] = sites;
+  return sites;
 }

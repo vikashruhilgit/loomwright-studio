@@ -58,6 +58,8 @@ export interface StudioBrowserOptions {
   readonly lookup?: Lookup;
   readonly testPort?: (host: string) => number | undefined;
   readonly limits?: BrowserLimits;
+  /** Where sites store things. Without `persist:` in front it is in memory only. */
+  readonly partition?: string;
 }
 
 /** The page on its way in: from its main request until Chromium says that it has replaced the one before. */
@@ -110,7 +112,7 @@ function shortAddress(address: string): string | undefined {
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 const withoutFragment = (address: string): string => address.split("#", 1)[0] ?? "";
 
-export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS }: StudioBrowserOptions): StudioBrowser {
+export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS, partition = PARTITION }: StudioBrowserOptions): StudioBrowser {
   const vet: Vet = createVet(lookup, testPort);
   const listeners = new Set<(event: BrowserEvent) => void>();
   let page: Page | undefined;
@@ -209,7 +211,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
   /** The profile's locks. Set once; they read `page`, so with no page open everything is refused. */
   function lockProfile(): Session {
     // No disk cache: what the profile keeps is what sites store on purpose, not the pages that were read.
-    const ses = session.fromPartition(PARTITION, { cache: false });
+    const ses = session.fromPartition(partition, { cache: false });
     ses.setPermissionRequestHandler((_contents, permission, decide) => {
       refused(permission === "openExternal" ? "outside-app" : "permission");
       decide(false);

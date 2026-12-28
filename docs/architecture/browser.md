@@ -89,3 +89,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 ## Tests
 
 `e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. No test reads a real site.
+
+## Signed-in sites
+
+They have a second browser, with a store in memory and a lock: see [the wallet](wallet.md#the-signed-in-sites).

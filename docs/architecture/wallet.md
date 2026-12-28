@@ -2,7 +2,7 @@
 
 Part of [the architecture](../ARCHITECTURE.md). Decision: [D247](../decisions/D247.md). Code: `app/wallet/` (the Mac's helper, Swift) and `app/electron/wallet/helper.ts` (Studio's side).
 
-**Nothing in Studio uses this yet.** Only the app's main process may. The window, the kernel and the sessions have no way to it.
+**Only the lock of the signed-in sites uses this** ([below](#the-signed-in-sites)), and no screen opens that yet. Only the app's main process may. The window, the kernel and the sessions have no way to it.
 
 ## The calls
 
@@ -18,7 +18,7 @@ The helper takes one line of JSON on its input and answers with one line, then e
 
 A call that fails answers with one of eight reasons (`WalletRefusal`), never with the system's own text. A file damaged on purpose can also crash the helper; that reads `failed`.
 
-The helper keeps nothing between calls. After `open` Studio holds the secret, so locking again also means that whoever asked for it lets it go. That comes with the browser's lock.
+The helper keeps nothing between calls. After `open` Studio holds the secret, so locking again also means that whoever asked for it lets it go.
 
 ## The files
 
@@ -28,11 +28,27 @@ The name and the site are bound to what is locked in. If any of the three was ch
 
 An item that is being written has a second file, `<name>.locked.new`, until it is whole. `remove`, `wipe` and the next `seal` take one that was left behind.
 
-## Before Studio uses it
+## The signed-in sites
 
-- **The folder:** `wallet` in the packaged app's own folder. A development build needs another one, because it runs a helper that a session may have changed.
-- **The list of logins, with their sites, must be a locked item too.**
-- **The touch check** in [OPEN_QUESTIONS](../OPEN_QUESTIONS.md) comes first.
+Decision: [D252](../decisions/D252.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it. It is a second [browser](browser.md) with the same refusals and a store in memory (`studio-signed-in`).
+
+| Call | Asks the owner | Does |
+|---|---|---|
+| `unlock` | once, if anything is saved | brings the saved cookies back. `refused` can't be helped by asking again; signing out of everything clears the way |
+| `lock` | no | closes the page at once, empties the store, saves the last change |
+| `signOutOfEverything` | no | empties both browsers and deletes the saved sign-ins. A failure means that something may be left |
+| `browser` | no | open, read and the rest; `stopped` while locked |
+| `used` | no | starts the five minutes again. Studio's calls and the owner's mouse and keys in the page do it by themselves |
+
+`main.ts` calls `lock` when the screen locks, the Mac sleeps, another account comes to the front, and on quit. Quitting doesn't wait for the file: a change of the last five seconds can be lost.
+
+One locked file, `signed-in`, holds every lasting cookie. If it can't be written, the older one stays and the next change tries again. If a lock can't empty the store, it stays locked and the next unlock empties it first or fails.
+
+## For the next steps
+
+- **The folder** is `wallet` in the packaged app's own folder. A development build has `wallet-development`, because it runs a helper that a session may have changed.
+- **The list of logins, with their sites, must be a locked item too,** and so must a list of the sites that are signed in to.
+- **One touch for a login and the saved sign-ins together:** the helper can (`open` takes both), `unlock` doesn't offer it yet.
 
 ## Another system
 
@@ -41,3 +57,5 @@ It needs a program that answers the same calls, in the same place (`walletProgra
 ## Tests
 
 `npm run test:wallet` in `app/`, on a Mac; CI runs it in `package-macos`. It builds two programs that never go into the app: one with a stand-in for the finger, and one that goes to the real chip without a finger, which has to refuse. That last one is skipped where there is no chip or no finger, as on GitHub's Macs, so run it on a real one after a change to `app/wallet`. No test asks anybody. `check-package.mjs` fails if the helper is missing, is the stand-in, or has another program beside it.
+
+The lock has `electron/browser/signed-in.test.ts` on stand-ins, and `e2e/signed-in.spec.ts` in the real app: a made-up site, Chromium's real store, and `e2e/fixtures/wallet-stand-in.mjs` for the helper. A packaged app ignores that stand-in.

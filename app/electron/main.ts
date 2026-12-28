@@ -11,7 +11,7 @@ import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, ses
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal } from "../src/api/contract";
 import { startAppHeartbeat } from "./app-heartbeat";
-import { setUpBrowser } from "./browser";
+import { setUpBrowser, setUpSignedIn } from "./browser";
 import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
@@ -370,11 +370,15 @@ async function main(): Promise<void> {
   powerMonitor.on("lock-screen", () => talk.stop("locked"));
   // A screen that turns off without locking. Electron has no event of its own for it.
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => talk.stop("dark"));
+  // The sites the owner is signed in to lock with the screen (D247). Nothing in the app opens one yet.
+  const signedIn = setUpSignedIn(process.env, app.isPackaged, browser);
+  for (const away of ["suspend", "lock-screen", "user-did-resign-active"] as const) powerMonitor.on(away as "suspend", () => void signedIn.lock());
   createTray({ kernel, showWindow, windows: WINDOWS });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });
   app.on("before-quit", () => {
     browser.stop();
+    void signedIn.lock();
     voice.stop();
     talk.stop("stopped");
     void heartbeat.closing();
