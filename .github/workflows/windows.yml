@@ -17,6 +17,7 @@ on:
       - kernel/package.json
       - kernel/package-lock.json
       - .gitattributes
+      - windows/linux/proof.mjs
       - .github/workflows/windows.yml
 
 permissions:
