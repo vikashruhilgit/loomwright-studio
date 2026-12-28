@@ -63,7 +63,16 @@ struct Hearing {
   /// While Studio waits for a "no" (D243) all sound is measured, whatever turn it is in, since the reader may write nothing for a
   /// word. As much sound as a short word has is enough, also when nobody spoke it. Echo removal can leave a word in pieces, so
   /// they are added up, over no longer a gap than a turn's own: what is dropped as nobody speaking was always noticed here.
-  private var watching = false, sounded = 0.0, silent = 0.0
+  /// Studio says a sentence in that time, too, and what comes back of it is nobody. How loud a sound is doesn't tell, since bursts
+  /// of its own can be as loud as a soft word, so sound over it (`beside`) is compared with what was just played.
+  private var watching = false, sounded = 0.0, silent = 0.0, beside = 0.0
+  /// How much of the last 0.3 s is that sentence before it counts as its own: `isOwn`'s measure.
+  static let ownBeside: Float = 0.35
+  /// How loud Studio's own voice comes back now, about, in dB: not its bursts, which are too short to hide a word.
+  var echo: Float { mostVoice + leaks.sorted()[leaks.count / 2] }
+  private var mostVoice: Float = -90
+  /// When `watch` was called.
+  private(set) var watchedFrom = 0.0
   /// There was such a sound since `watch`, or between the phrase and it.
   private(set) var somethingSounded = false
   /// Since `watch`: the most sound there was together, in seconds, and the loudest 20 ms, in dB.
@@ -99,16 +108,21 @@ struct Hearing {
   }
   /// Studio waits from here on.
   mutating func watch(_ n: Int = 0) {
-    (wait, watching, sounded, silent, somethingSounded, mostSounded, loudestSounded) = (n, true, sincePhrase, quiet, false, 0, -90)
-    count()
+    (wait, watching, sounded, beside, silent, somethingSounded, mostSounded, loudestSounded, watchedFrom) = (n, true, sincePhrase, 0, quiet, false, 0, -90, fed)
+    count { false }
   }
   mutating func watched() { (watching, somethingSounded) = (false, false) }
-  private mutating func measure(_ db: Float) {
-    if db > needed { sounded += 0.02; silent = 0 } else { silent += 0.02; if silent > Self.gap { sounded = 0 } }
-    loudestSounded = max(loudestSounded, db)
-    count()
+  /// `voice`: Studio may be heard now. `own`: whether what was heard until now is Studio.
+  private mutating func measure(_ db: Float, voice: Bool, own: () -> Bool) {
+    if db > needed { silent = 0; if voice { beside += 0.02 } else { sounded += 0.02 } } else { silent += 0.02; if silent > Self.gap { (sounded, beside) = (0, 0) } }
+    if !voice { loudestSounded = max(loudestSounded, db) }
+    count(own)
   }
-  private mutating func count() {
+  private mutating func count(_ own: () -> Bool) {
+    if beside > 0, sounded + beside > Self.likeAWord {
+      if !own() { sounded += beside }
+      beside = 0
+    }
     mostSounded = max(mostSounded, sounded)
     if sounded > Self.likeAWord { somethingSounded = true }
   }
@@ -153,6 +167,7 @@ struct Hearing {
       floor = db < floor ? db : min(floor + 0.02, -35)  // follows the room: down at once, up 1 dB a second
       var least = needed, clearly = least
       if let voice {
+        mostVoice = max(mostVoice, voice)
         least = max(least, voice + leak + Self.overEcho)
         clearly = max(least, voice + Self.burstLeak + Self.overEcho)
         if db > least { mostOver = max(mostOver, db - voice) } else if loudFor == 0 || quiet > 0.3 {
@@ -164,7 +179,10 @@ struct Hearing {
       }
       trace.append(db > least)
       if trace.count > 3000 { trace.removeFirst(1500) }
-      if watching { measure(ringing ? Self.withoutTone(part) : db) }
+      if watching {
+        let end = recent.count - (rest.count - at), last = recent[max(0, end - Int(0.3 * Double(Self.rate)))..<max(0, end)], likeOwn = likeOwn
+        measure(ringing ? Self.withoutTone(part) : db, voice: voice != nil) { (likeOwn?(Array(last)) ?? 0) > Self.ownBeside }
+      }
       if db > least {
         let counted = hasTurn
         if quiet > 0.3 { since = fed }

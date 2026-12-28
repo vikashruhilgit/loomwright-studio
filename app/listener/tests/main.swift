@@ -164,6 +164,37 @@ do {  // All sound is measured while Studio waits for a "no", without the reader
   test("nor is what was said before the phrase", !before { h in h.hear(rest + word.prefix(1280)); h.passedOn(["phrase"], turn: true); h.newTurn(); h.hear(Array(word.dropFirst(1280)) + rest); h.newTurn(); h.hear(still(1.2) + said); h.passedOn(["phrase"], turn: false); h.hear(rest) })
   test("a wait has its own number, so the last one's sound isn't its", { var h = Hearing(); h.hear(quiet); h.watch(1); h.hear(word + rest); let first = h.somethingSounded && h.wait == 1; h.newTurn(); h.hear(rest + said); h.passedOn(["phrase"], turn: false); h.hear(rest); h.watch(2); return first && !h.somethingSounded && h.wait == 2 }())
 }
+do {  // Studio's own sentence while the owner can stop an email: it is nobody, and what is said over it is somebody.
+  let sentence = "I heard your approval. After the tone, say no to stop it."
+  let own = ["", "I heard your approval.", "stop it.", "say no", "after the tone say no to stop it", "approval", "heard your a proval after the tone", "I heard your approval after the tone say no to stop it"]
+  let theirs = ["No.", "Stop.", "no no", "stop stop", "Wait", "Don't send it", "after the tone no", "I heard your approval no wait after the tone", "tone stop", "um", "purple garden window"]
+  let wrong = own.filter { !CutIn.isAside($0, sentence) } + theirs.filter { CutIn.isAside($0, sentence) }
+  test("its words are told from a no or a stop", wrong.isEmpty, "\(wrong)")
+  let stray = ["to...", "you", "to the"].filter { !CutIn.isStray($0, sentence) || CutIn.isStray($0, "") } + ["no", "stop", "wait", "no tone", "don't", "send it later"].filter { CutIn.isStray($0, sentence) }
+  test("what the reader makes of the little that comes back is nothing", stray.isEmpty, "\(stray)")
+  test("without it every word is somebody's", CutIn.isAside("", "") && !CutIn.isAside("tone", "") && !CutIn.isAside("stop it", ""))
+  func sounded(own: Float, _ x: [Float], after: [Float] = []) -> Bool {
+    var h = Hearing(); h.likeOwn = { _ in own }
+    h.hear(hum(1)); h.watch(); h.hear(hum(0.5), voice: -17); h.hear(x, voice: -17); h.hear(after + hum(0.5)); return h.somethingSounded
+  }
+  let word = Array(buzz(0.18, 0).prefix(2880)), click = [Float](repeating: 0.1, count: 640) + hum(0.1), levels: [Float] = [1, 0.3, 0.1, 0.05]
+  test("what comes back of it is nothing, however loud", levels.allSatisfy { l in !sounded(own: 0.6, (word + hum(0.1) + word).map { $0 * l }) })
+  test("a word over it is noticed, however soft beside the voice", levels.allSatisfy { l in sounded(own: 0.2, word.map { $0 * l }) })
+  test("so is typing, and one click isn't", sounded(own: 0.1, click + click + click) && !sounded(own: 0.1, click))
+  test("and a word that goes on after it", sounded(own: 0.2, Array(word.prefix(1280)), after: Array(word.dropFirst(1280))))
+  test("its own sound doesn't hide a word that comes later", sounded(own: 0.6, word, after: word))
+  // Where Studio's voice comes back as loud as the owner, a no under it could be lost, so it isn't said there.
+  let got = OSAllocatedUnfairLock(initialState: [Voiced]()), m = Mouth { v in got.withLock { $0.append(v) } }, w = Watch()
+  let say = { (n: Int) in obey(Data("{\"t\":\"say\",\"n\":\(n),\"i\":0,\"text\":\"Yes.\"}".utf8), m, w) }
+  w.echo(tooLoud: true); let before = w.drowned; w.begin(1); let during = w.drowned; say(4); w.ask(1); let asked = w.drowned; usleep(50_000)
+  test("where a no would drown it isn't said, only while Studio waits", !before && during && !asked && got.withLock { $0 } == [.failed(n: 4)] && !m.speaking, "\(got.withLock { $0 })")
+  got.withLock { $0 = [] }; m.ring(n: 5); _ = draw(m, 0.5); usleep(50_000)
+  test("and the tone still sounds", got.withLock { $0 } == [.on(n: 5, i: 0), .done(n: 5)], "\(got.withLock { $0 })")
+  var h = Hearing(); h.hear(hum(1)); h.hear(hum(3), voice: -17); let quiet = h.echo
+  h = Hearing(); h.hear(hum(1)); for _ in 0..<12 { h.hear(loud(0.1).map { $0 * 0.05 }, voice: -17); h.hear(hum(0.4), voice: -17) }
+  test("bursts of it don't make it loud", quiet < -60 && h.echo < -60, "\(quiet) \(h.echo)")
+  h.hear(loud(1).map { $0 * 0.5 }, voice: -17); h.wasEcho(); test("but a voice that comes back whole does", h.echo > -35, "\(h.echo)")
+}
 do {  // The tone: it is played though somebody speaks, and isn't taken for the voice.
   let got = OSAllocatedUnfairLock(initialState: [Voiced]()), m = Mouth { v in got.withLock { $0.append(v) } }
   m.hold(true); m.ring(n: 3)
@@ -186,6 +217,8 @@ do {  // When somebody spoke, from the classifier's looks: 0.1 s apart, at the l
   h.settle(from: 1, to: 9, [("Black,", 2), (" black.", 3), (" What", 6.5), (" is", 6.8), (" running?", 7.4), (" Blah,", 9)]); h.live(from: 10, to: 11, " blah")
   test("a baby's words before and after are left out", h.text(where: l.near) == "What is running?", h.text(where: l.near))
   var late = Heard(); late.settle(from: 5, to: 10, [("last", 7.5), (" night.", 9)], starts: [7.1, 7.5])
+  var when = Heard(); let never = when.began; when.settle(from: 5, to: 8, [(" to", 6), (" the", 7)], starts: [5.5, 6.5]); let first = when.began; when.forget(before: 6.2); let rest = when.began; when.forget(before: 9); when.live(from: 10, to: 11, "no")
+  test("when the first word began", never == nil && first == 5.5 && rest == 6.5 && when.began == 10, "\(first ?? -1) \(rest ?? -1) \(when.began ?? -1)")
   test("the last word stays, though its end is well into the quiet", late.text(where: l.near) == "last night.", late.text(where: l.near))
   test("leaving words out never makes a plain yes", Listener.theirs("Yes.", of: "Yes. but wait") == "Yes. but wait" && Listener.theirs("go ahead", of: "don't go ahead") == "don't go ahead" && Listener.theirs("Do it.", of: "blah Do it.") == "blah Do it." && Listener.theirs("What is running?", of: "blah What is running?") == "What is running?")
   test("a word whose time is off is not lost", Listener.theirs("", of: "Stop.") == "Stop.")

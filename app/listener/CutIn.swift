@@ -48,6 +48,28 @@ enum CutIn {
     if new.count * 2 < all.count { return listening.contains(all[all.count - 1]) ? .listening : .own }
     return said.count >= 2 || said.contains(where: alone.contains) ? .words : .word
   }
+  /// Whether `heard` is Studio's own sentence coming back while the owner can stop an email (D243), or nothing. That sentence has
+  /// "no" and "stop" in it, so its words count as its own only as a piece of it: two or more in its order. Some may be misheard.
+  static func isAside(_ heard: String, _ sentence: String) -> Bool {
+    let all = tokens(heard), own = tokens(sentence)
+    if all.isEmpty { return true }
+    if all.count == 1 { return own.contains(all[0]) && !alone.contains(all[0]) && all[0] != "stop" }
+    if " \(own.joined(separator: " ")) ".contains(" \(all.joined(separator: " ")) ") { return true }
+    // The rest in the sentence's order, with one word in three misheard. A "no" or "stop" has to follow the word before it there.
+    var at = 0, wrong = 0
+    for word in all {
+      let ends = alone.contains(word) || word == "stop" || word == "dont"
+      if ends, at == 0 || at == own.count || own[at] != word { return false }
+      if let k = own[at...].firstIndex(of: word) { at = k + 1 } else { wrong += 1 }
+    }
+    return all.count >= 4 && wrong * 3 <= all.count
+  }
+  /// Whether words that no sound went with may be left alone while Studio says that sentence: a piece of it, or one or two that the
+  /// reader made of the little that comes back. Never one that somebody stops it with.
+  static func isStray(_ heard: String, _ sentence: String) -> Bool {
+    let all = tokens(heard)
+    return isAside(heard, sentence) || (!sentence.isEmpty && all.count <= 2 && !all.contains { alone.contains($0) || ["stop", "dont", "not", "cancel", "nope"].contains($0) })
+  }
   /// `heard` without the answer's own words at its start: three or more in the answer's order, or fewer that
   /// end a sentence, with something after them.
   static func withoutEcho(_ heard: String, own answer: String) -> String {

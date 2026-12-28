@@ -339,6 +339,8 @@ function shownCard(card: NonNullable<TalkState["card"]>, level: ReactNode): Show
         hint: card.again === "early" ? "That was too early. Say it again" : card.again === undefined ? "10 seconds" : "One more try",
         words: <>{card.ask} <span className="talk-quiet" aria-hidden="true">•••</span><TimeLeft key={card.until} until={card.until} /></>,
       };
+    case "heard":
+      return { pose: "speak", icon: <VoiceIcon />, state: "That's your phrase", hint: "Say anything to keep it back", words: card.says };
     case "stopping":
       return { pose: "work", icon: <Loader />, state: "That's your phrase", hint: "Say anything to keep it back", words: <>It goes in <Countdown until={card.until} /><TimeLeft key={card.until} until={card.until} /></> };
     case "sending":

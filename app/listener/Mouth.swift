@@ -82,6 +82,8 @@ final class Mouth: @unchecked Sendable {
       return Float(sin(2 * Double.pi * hz * Double(k) / rate)) * 0.08 * edge
     }
   }
+  /// Answer `n` won't be said.
+  func fail(n: Int) { lock.withLock { refuse(n) }; tell(.failed(n: n)) }
   /// Nothing more is coming for answer `n`.
   func end(n: Int) { lock.withLock { ends = max(ends, n) } }
 
