@@ -213,11 +213,6 @@ function checkedVerdict(value: unknown): HeldToolVerdict | undefined {
  * it back: a session that started as a dry run stays one on every resume.
  */
 const DRY_RUN_EVENT = "session_dry_run";
-/**
- * The session name prefix of an MCP connector's proxy tools (`mcp__kernel__`
- * plus the kernel's `kernel_mcp_`): the only names `mcpProxyToolsFor` may add
- * to a session's `allowedTools` (`#grantedProxyTools`).
- */
 /** D128: the `session_status` reason of an `interrupted` session the owner dismissed (`abandonSession`). */
 export const DISMISSED_REASON = "dismissed_by_owner";
 /** The bundled CLI's executable name; the reaper kills only groups led by it (or leaderless). */

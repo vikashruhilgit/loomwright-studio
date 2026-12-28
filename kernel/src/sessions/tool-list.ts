@@ -9,7 +9,11 @@
 //    allow. Studio's own tools and its few email tools are marked `alwaysLoad` (`../tools/server.ts`), so they never wait.
 import type { ToolPolicy } from "./types.js";
 
-/** The session names of every connection's tools (`../integrations/mcp/tools.ts`), and of nothing else. */
+/**
+ * The session name prefix of an MCP connector's proxy tools (`mcp__kernel__`
+ * plus the kernel's `kernel_mcp_`): the only names `mcpProxyToolsFor` may add
+ * to a session's `allowedTools` (`#grantedProxyTools`).
+ */
 export const MCP_PROXY_SESSION_PREFIX = "mcp__kernel__kernel_mcp_";
 
 /** The Agent SDK's tool that loads other tools' descriptions. */
