@@ -23,6 +23,7 @@ import { wrapUntrusted } from "../brain/context.js";
 import { appIsOpen } from "../console/app-watch.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool, ContributedToolContext } from "../features/contribution.js";
+import { words } from "../host/words.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { AdmissionRefusedError } from "../sessions/types.js";
 import type { StopSessionOptions } from "../sessions/manager.js";
@@ -154,7 +155,7 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   const { pages, tokens, pauseMs } = params.limits;
   if (!whole(pages, 1, 1_000) || !whole(tokens, 1, 100_000_000) || !whole(pauseMs, 0, 600_000) || params.model.trim() === "") return refuse("limits_not_set", "The browser's limits and model aren't set, so no browser task starts.");
   const held = await (deps.machineHeld ?? machineHeld)();
-  if (held.length > 0) return refuse("machine_busy", `This Mac is over the level you set for new work (${held.join(", ")}), so no browser task starts now.`);
+  if (held.length > 0) return refuse("machine_busy", `This ${words().computer} is over the level you set for new work (${held.join(", ")}), so no browser task starts now.`);
   if (isKillSwitchEngaged(store)) return refuse("kill_switch", "The kill switch is on, so no browser task starts.");
   if (!(deps.appOpen ?? appIsOpen)()) return refuse("app_closed", "Studio's window app isn't running, and the browser is part of it. Open Studio and try again.");
   if (lives.has(store)) return refuse("busy", "Studio's browser is already on a task. It does one at a time.");

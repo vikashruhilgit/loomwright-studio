@@ -781,3 +781,10 @@ it("D240: stop_all_completed names what could not be confirmed stopped", () => {
   expect(said({ sessions: [{ id: 1, status: "stopped" }] })).toBe("Stop all finished for 1 session.");
   expect(said({ sessions: [], lanes: [{ parent_run_id: "r1", lanes: [{ lane: "L2", outcome: "failed", detail: "" }] }] })).toBe("Stop all finished for 0 sessions, but the kernel couldn't confirm that lane L2 of run r1 stopped.");
 });
+
+it("D230: says that a browser task started and how it ended, with counts only", () => {
+  expect(auditSentence("browser_task_started", { id: 1, agent: "mason" }, refs())).toBe("Mason started a task in Studio's browser.");
+  expect(auditSentence("browser_task_ended", { id: 1, status: "done", outcome: "reported", pages: 1, tokens: 12_345 }, refs())).toBe("A task in Studio's browser finished with a report, after 1 page and 12,345 tokens.");
+  expect(auditSentence("browser_task_ended", { id: 1, status: "failed", outcome: "token_limit", pages: 3, tokens: 900 }, refs())).toBe("A task in Studio's browser ended without a report (token limit), after 3 pages and 900 tokens.");
+  expect(auditSentence("browser_task_ended", {}, refs())).toBe("A task in Studio's browser ended without a report.");
+});
