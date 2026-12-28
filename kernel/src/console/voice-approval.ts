@@ -5,6 +5,7 @@
 //   PUT  /voice-approval {on}               the owner's switch
 //   GET  /voice-approval/cards[?message=N]  {cards}: the waiting cards that the owner's spoken message N asked for, or all of
 //                                           them, oldest first, each with whether it can be approved by voice, or why not
+//   GET  /voice-approval/names              {count, names}: how many cards wait, and the first three by name, also while this is off
 //   POST /voice-approval/:id/read {talk}    {pass, read, ask}
 //   POST /voice-approval/:id/listen {pass}  {listen_ms}
 //   POST /voice-approval/:id/heard {pass, heard: "matched" | "not_matched" | "none"}   {next}
@@ -14,7 +15,7 @@
 //                                           `null` while an email is being sent, `next` the card that carries on from it
 //
 // A refusal is a 409 with `error` and, for `needs_press`, the sentence the owner hears.
-import { VoiceError, finish, heard, listen, readCard, setVoiceApproval, stop, voiceApprovalOn, voiceCheck } from "../approvals/voice.js";
+import { VoiceError, cardNames, finish, heard, listen, readCard, setVoiceApproval, stop, voiceApprovalOn, voiceCheck } from "../approvals/voice.js";
 import type { Heard } from "../approvals/voice.js";
 import { approvalView, getApproval, isEmailSendPayload } from "../approvals/store.js";
 import { getBrainMessage } from "../brain/messages.js";
@@ -52,6 +53,9 @@ const appOnly = (run: Handler): ContributedRoute["handler"] => async (req) => {
     return { status: err.code === "no_such_card" ? 404 : 409, body: { error: err.code, message: err.message } };
   }
 };
+
+/** More than this many cards are counted, not named: it is said out loud. */
+const NAMED = 3;
 
 /** Whether the kill switch is on. A kernel that can't say reads as stopped. */
 const killed = (req: ContributedRouteRequest): boolean => req.killSwitch?.state().engaged ?? true;
@@ -99,6 +103,14 @@ export const voiceApprovalPart: ConsolePart = Object.freeze({
         const raw = req.query.message;
         if (raw !== undefined && !/^[1-9]\d{0,14}$/.test(raw)) return invalid("message is a message's number");
         return { status: 200, body: { cards: waitingCards(req.store, raw === undefined ? undefined : Number(raw)).map((id) => voiceCheck(req.store, id, killed(req), req.now())) } };
+      }),
+    },
+    {
+      method: "GET",
+      path: "/voice-approval/names",
+      handler: appOnly((req) => {
+        const ids = waitingCards(req.store, undefined);
+        return { status: 200, body: { count: ids.length, names: cardNames(req.store, ids.slice(0, NAMED)) } };
       }),
     },
     {

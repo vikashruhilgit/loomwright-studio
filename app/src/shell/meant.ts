@@ -30,3 +30,30 @@ export function isNicety(text: string): boolean {
   const words = wordsOf(text);
   return words.length > 0 && words.length < 7 && words.some((w) => w !== "wright") && words.every((w) => NICETIES.has(w));
 }
+
+/** Sounds of somebody who thinks, and what stands beside them. */
+const HESITATES = setOf("um umm uh uhh uhm erm er hm hmm hmmm mm mmm ah ahh");
+const BESIDE_THEM = setOf("so and but well like ok okay oh anyway");
+
+/** Only a hesitation: "um", "uh, so". Not "so?" or "and", which can ask Wright to go on. */
+export function isFiller(text: string): boolean {
+  const said = wordsOf(text).join(" ").replace(/\b(?:you know|i mean)\b/g, "um").split(" ");
+  return !text.includes("?") && said.length < 7 && said.some((w) => HESITATES.has(w)) && said.every((w) => HESITATES.has(w) || BESIDE_THEM.has(w));
+}
+
+const REQUESTS = setOf("you can could would will please check find look search show tell read open list explain compare remind give send write make stop start add delete remove change");
+const BEGINS = setOf("and but so because well i we he she they the a um uh");
+const HANGS = setOf("the a an my your his her our their and but or because if of");
+const HANGS_ON_TO = setOf("want wanted need needed going trying like supposed have");
+
+/**
+ * A few words that break off and ask nothing yet: "and then the", "I was going to". Whoever says more within a moment is heard with
+ * them, so a "don't" at the start is never lost. Anything that names what Wright looks after, or begins like a request, isn't one.
+ */
+export function isHalf(text: string): boolean {
+  const words = wordsOf(text);
+  const [last = "", before = ""] = [words.at(-1), words.at(-2)];
+  if (text.includes("?") || words.length < 2 || words.length > 6 || !BEGINS.has(words[0] ?? "")) return false;
+  if (words.includes("wright") || words.some((w) => THINGS.has(w)) || words.slice(1).some((w) => REQUESTS.has(w))) return false;
+  return HANGS.has(last) || (last === "to" && HANGS_ON_TO.has(before));
+}

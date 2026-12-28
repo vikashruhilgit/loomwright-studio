@@ -2,7 +2,7 @@ name: Studio's Linux
 
 # The small Linux that carries the kernel on a Windows PC (D238): built for both chips, built twice to see that the
 # result is the same, and tried on Windows. Not a required check. Nothing is published: the files are kept for a week
-# with the run. They have no Claude tool inside, because anyone can download them there.
+# with the run. They have no Claude tool inside, because anyone can download them there. The installer is made from them.
 on:
   pull_request:
     branches: [main]
@@ -13,11 +13,16 @@ on:
       - kernel/scripts/build.mjs
       - kernel/src/host/**
       - app/electron/keeper/**
+      - app/electron/uninstall/**
+      - app/build/installer.nsh
       - app/electron/kernel-place.ts
       - app/electron/main.ts
       - app/electron/start-options.ts
       - app/package.json
+      - app/scripts/package-windows.mjs
+      - app/scripts/windows-proof/installer.mjs
       - app/scripts/windows-proof/keeper.mjs
+      - app/scripts/windows-proof/studio.mjs
       - .github/workflows/linux-package.yml
   # For the owner, on any branch.
   workflow_dispatch:
@@ -143,3 +148,57 @@ jobs:
       - name: Start it, end it and start it again
         timeout-minutes: 13
         run: node app/scripts/windows-proof/keeper.mjs "app/release/win-unpacked/Loomwright Studio.exe" studio-linux-amd64.tar.gz
+
+  installer:
+    name: the installer
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Get Studio's Linux for both chips
+        uses: actions/download-artifact@v4
+        with:
+          pattern: studio-linux-*
+          path: linux
+          merge-multiple: true
+
+      - name: Make the installer
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+          node scripts/package-windows.mjs ../linux
+
+      # Not signed (D238). For the owner only: nothing is published.
+      - name: Keep it
+        uses: actions/upload-artifact@v4
+        with:
+          name: loomwright-studio-setup
+          path: app/release/Loomwright-Studio-Setup.exe*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Install it, update it and uninstall it
+        run: node app/scripts/windows-proof/installer.mjs app/release/Loomwright-Studio-Setup.exe linux pictures
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-pictures
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7

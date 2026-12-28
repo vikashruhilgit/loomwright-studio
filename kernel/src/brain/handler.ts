@@ -109,12 +109,14 @@ import { wrightAccessTools } from "./access.js";
 import { MAX_MESSAGE_CHARS, buildContext, isOwnerSource, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
 import { cutChars, ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
-import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, messageFieldsOf, messageSourceOf, updateBrainMessage } from "./messages.js";
+import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, getBrainMessage, messageFieldsOf, messageSourceOf, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow, BrainMessageStatus } from "./messages.js";
 import { messagePlaceOf, placeSection } from "./place.js";
 import { voiceApprovalOn } from "../approvals/voice.js";
-import { aroundLines, messageAroundOf, messageSpokenOf, spokenLines, talkPolicy, talkYesOf, yesLines } from "./spoken.js";
+import { SPOKEN_AGAIN, aroundLines, messageAroundOf, messageSpokenOf, spokenLines, talkPolicy, talkYesOf, yesLines } from "./spoken.js";
 import { readWrightSettings } from "./settings.js";
+import { createTalkContext, studioSince } from "./talk-context.js";
+import type { TalkSent } from "./talk-context.js";
 import { studioView, wrightSelf } from "./studio-view.js";
 import type { StudioSelf } from "./studio-view.js";
 import {
@@ -383,6 +385,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
   const timeZone = deps.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const loomwright = deps.loomwright ?? defaultLoomwright;
   const macState = deps.macState ?? ((store: Store, at: Date) => macStateLine(store, at));
+  const talk = createTalkContext();
 
   return async (ctx: EventContext): Promise<void> => {
     // A playbook's message: its run (no `brain_messages` row).
@@ -503,13 +506,19 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const place = messagePlaceOf(store, row);
     const placeOf = place === null ? {} : { place: placeSection(store, place) };
     const around = spoken ? messageAroundOf(store, row) : undefined;
-    const spokenOf = spoken ? { spoken: [spokenLines(voiceApprovalOn(store.dataDir)), ...(around === undefined ? [] : [aroundLines(around)]), ...(yes === undefined ? [] : [yesLines(yes)])].join("\n") } : {};
+    const lines = spokenLines(voiceApprovalOn(store.dataDir));
+    // Only an answered message surely has its prompt in the conversation.
+    const answered = thread?.continues != null && getBrainMessage(store, thread.continues)?.status === "replied";
+    const known = spoken ? talk.known(store, answered ? plan?.resumeFrom : undefined, lines, now()) : undefined;
+    const spokenOf = (whole: string): { spoken?: string } => (spoken ? { spoken: [whole, ...(around === undefined ? [] : [aroundLines(around)]), ...(yes === undefined ? [] : [yesLines(yes)])].join("\n") } : {});
     // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
     const managerWake = isManagerWakeRef(event.sourceRef);
     // D222: read now, not when the wake was queued: it may have waited for hours.
     const wording = managerWake ? `${row.text}\n${macState(store, now())}` : row.text;
-    const contextOf = (extra: Pick<ContextInput, "history" | "resumed">): string =>
-      buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...spokenOf, ...extra });
+    const contextOf = (extra: Pick<ContextInput, "history" | "resumed"> & Partial<Pick<ContextInput, "studio" | "spoken">>): string =>
+      buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...spokenOf(lines), ...extra });
+    /** The prompt of a message that resumes its conversation: in a talk, without what that already says (D262). */
+    const resumedContext = (): string => contextOf({ resumed: true, ...refs, ...(known === undefined ? {} : { studio: studioSince(known, studio), ...spokenOf(SPOKEN_AGAIN) }) });
     const refs = plan === undefined || plan.references.length === 0 ? {} : { history: plan.references };
     const continuing = plan !== undefined && plan.replay !== undefined;
     const prompt = continuing ? "" : contextOf(refs);
@@ -533,6 +542,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // D216: an answer in Wright's own chat shows as it is written. Never one to another agent, nor a Manager wake's.
     const written = agent === "wright" && row.from_agent === null && !managerWake ? { onText: (piece: string, fresh: boolean, whole?: boolean) => writeLiveReply(store, row.id, agent, piece, fresh, whole) } : {};
     let handle: SessionHandle | undefined;
+    /** Set when the prompt left out what this already says. */
+    let short: TalkSent | undefined;
     let started: { session_id: number; continuation?: Continuation } | { refused: string };
     try {
       started = await ctx.runStepAsync("start-session", async () => {
@@ -541,7 +552,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
           const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, effort, permissionMode, cwd, policy, ...beside, startReason, ...written };
           if (plan.resumeFrom !== undefined) {
             try {
-              handle = await sessions.startSession({ ...base, prompt: contextOf({ resumed: true, ...refs }), continueFrom: plan.resumeFrom });
+              handle = await sessions.startSession({ ...base, prompt: resumedContext(), continueFrom: plan.resumeFrom });
+              short = known;
               return { session_id: handle.id, continuation: "resumed" as const };
             } catch (err) {
               if (!isContinuationRefusal(err)) throw err;
@@ -577,6 +589,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
       fail(started.refused);
       return;
     }
+    if (spoken && handle !== undefined) talk.sent(started.session_id, { lines, at: short?.at ?? now().getTime(), studio });
     updateBrainMessage(store, row.id, ["queued", "parked"], { status: "running", sessionId: started.session_id, detail: null }, now());
     if (started.continuation !== undefined) setContinuation(store, row.id, started.continuation, now());
 

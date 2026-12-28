@@ -76,7 +76,10 @@ struct Store {
     var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: Store.suite, info: Store.purpose)
     let box = try sender.seal(padded, authenticating: item.bound)
     try prepare()
-    try write(JSONEncoder().encode(Sealed(key: key.dataRepresentation, start: sender.encapsulatedKey, box: box)), to: path(item))
+    let encoder = JSONEncoder()
+    // Otherwise each `/` takes two characters. How many there are is chance, and the size would tell more than its step.
+    encoder.outputFormatting = .withoutEscapingSlashes
+    try write(encoder.encode(Sealed(key: key.dataRepresentation, start: sender.encapsulatedKey, box: box)), to: path(item))
   }
 
   /// All of them with one question, or none. What can be seen to be wrong without the key is refused before asking.

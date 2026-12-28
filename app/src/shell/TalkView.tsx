@@ -399,6 +399,10 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
       return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : answer?.over === "done" && answer.says.at(-1) === ASKS_YES ? "Say “yes” to go ahead" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
     case "not-for-wright":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.{s.last.dropped ? " The change it read out was dropped. Ask again if you still want it." : ""}</span> };
+    case "studio":
+      return { ...listening, hint: mute ?? "Studio answered from its own records", words: answer?.says.join(" ") ?? s.last.text };
+    case "left-out":
+      return { ...listening, words: <span className="talk-quiet">“{s.last.text}” asked nothing, so Studio left it out.</span> };
     case "failed":
       return { ...listening, words: <span className="talk-quiet">Wright couldn't answer that. Chat says why.</span> };
     case "card": {
