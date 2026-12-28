@@ -84,6 +84,26 @@ describe("who started it", () => {
     expect(group([row(5, 6, "a"), row(6, 5, "b")]).groups.reduce((n, g) => n + g.count, 0)).toBe(2);
   });
 
+  it("in WSL2, where an /init of Windows' own adopts what is left, places it as on the Mac", () => {
+    // The table of 2026-12-27 on GitHub's Windows machine: a shell in its own group started a sleeper and ended.
+    const wsl = [
+      row(1, 0, "/init", { pgid: 0 }),
+      row(6, 1, "plan9 --control-socket 6 --log-level 4", { pgid: 0 }),
+      row(307, 1, "/init"),
+      row(308, 307, "/init", { pgid: 307 }),
+      row(309, 308, "/bin/sh -c node inside.mjs"),
+      row(310, 309, "bash -c node inside.mjs", { pgid: 309 }),
+      row(SELF, 310, "node inside.mjs", { pgid: 309 }),
+      row(320, 308, "sleep 314", { pgid: 319 }),
+    ];
+    const mac = [row(1, 0, "/sbin/launchd"), row(309, 1, "/bin/sh -c node inside.mjs"), row(310, 309, "bash -c node inside.mjs", { pgid: 309 }), row(SELF, 310, "node inside.mjs", { pgid: 309 }), row(320, 1, "sleep 314", { pgid: 319 })];
+    const placed = (table: readonly PsRow[]) => short(group(table)).filter(([, name]) => name !== "init" && name !== "launchd" && name !== "plan9").sort();
+    expect(placed(wsl)).toEqual(placed(mac));
+    expect(placed(wsl)).toContainEqual(["program", "sleep", 1, "ended"]);
+    // Windows' own helper has no process group; that says nothing of who started it.
+    expect(short(group(wsl))).toContainEqual(["program", "plan9", 1, "unknown"]);
+  });
+
   it("counts a helper left with launchd as its app only while that app is open, and an app left behind as ended", () => {
     const handler = "/Applications/Claude.app/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler --monitor";
     expect(short(group([row(10, 1, APP), row(20, 1, handler, { pgid: 19 })]))).toEqual([["app", "Claude", 2, "app"]]);

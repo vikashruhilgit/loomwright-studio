@@ -7,7 +7,7 @@
 //   - a live Studio session's process group (the kernel started that group itself), or this kernel's own pid;
 //   - a Claude Code session: the nearest ancestor whose program is `claude`;
 //   - an app: the chain's top is an app's own program, or the file being run is inside an app that is open.
-// A process whose parent has ended belongs to launchd (pid 1). When its process group's leader is gone too, what started
+// A process whose parent has ended belongs to launchd (pid 1), or in Linux to one of the system's own starters (`isStarter`). When its process group's leader is gone too, what started
 // it has provably `ended`. Otherwise launchd may have started it itself, so it is `unknown`.
 //
 // Privacy: no environment is ever read. Command lines are matched in memory; only a program's or a script's file name
@@ -183,14 +183,25 @@ interface Draft {
   readonly tests: Map<number, string>;
 }
 
+/**
+ * The system's own first processes, which adopt a process whose parent has ended: pid 1, and in Linux also WSL2's `/init`
+ * (one for each command Windows starts there) and a user's systemd. Seen in WSL2 on 2026-12-27: the adopter was an `/init`
+ * with pid 308.
+ */
+const isStarter = (r: PsRow): boolean => r.pid === 1 || /^(\/init|(\/usr)?\/lib\/systemd\/systemd)(?= |$)/.test(r.args);
+
 /** Place every process under what started it. Pure. */
 function placeAll(table: readonly PsRow[], sessions: readonly LiveStudioSession[], selfPid: number): Map<PsRow, Place> {
   const byPid = new Map(table.map((r) => [r.pid, r]));
   const byPgid = new Map(sessions.map((s) => [s.pgid, s]));
   const openApps = new Set<string>();
-  const ended = (r: PsRow): boolean => r.ppid === 1 && r.pgid !== r.pid && !byPid.has(r.pgid);
+  const starters = new Set(table.filter(isStarter).map((r) => r.pid));
+  /** Nothing but the system above it. */
+  const atTop = (r: PsRow): boolean => r.ppid <= 1 || starters.has(r.ppid);
+  // Group 0 is no group: Linux gives it to a process its first process started without one.
+  const ended = (r: PsRow): boolean => r.ppid > 0 && atTop(r) && r.pgid > 0 && r.pgid !== r.pid && !byPid.has(r.pgid);
   for (const r of table) {
-    if (r.ppid > 1 || ended(r)) continue;
+    if (!atTop(r) || ended(r)) continue;
     const app = appOf(r.args);
     if (app?.main === true) openApps.add(app.path);
   }
@@ -224,7 +235,7 @@ function placeAll(table: readonly PsRow[], sessions: readonly LiveStudioSession[
         break;
       }
       path.push(row);
-      const parent = row.ppid > 1 ? byPid.get(row.ppid) : undefined;
+      const parent = atTop(row) ? undefined : byPid.get(row.ppid);
       // A "parent" that started after its child is another process under a reused pid; a missing one ended mid-read.
       const real = parent !== undefined && parent !== row && parent.startedAtMs <= row.startedAtMs + 1000 && path.length < CHAIN_MAX && !path.includes(parent);
       const mine = own(row);
@@ -233,7 +244,7 @@ function placeAll(table: readonly PsRow[], sessions: readonly LiveStudioSession[
       const sameSession = mine?.starter.session !== undefined && real && parent.pgid === row.pgid;
       if (!real || (mine !== null && !sameSession)) {
         const tool = testToolOf(row.args);
-        above = { ...(mine ?? top(row, row.ppid > 1)), test: tool === null ? null : { row, tool } };
+        above = { ...(mine ?? top(row, !atTop(row))), test: tool === null ? null : { row, tool } };
         placed.set(row, above);
         path.pop();
         break;

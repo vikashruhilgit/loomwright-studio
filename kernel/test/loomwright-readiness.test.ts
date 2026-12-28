@@ -13,10 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engageKillSwitch } from "../src/api/kill-switch.js";
+import { decideApproval } from "../src/approvals/store.js";
 import { LOOMWRIGHT_COCKPIT_ROUTES, LOOMWRIGHT_DUE_WORK, loomwrightPart, registerLoomwrightCockpit } from "../src/console/loomwright.js";
 import type { LoomwrightCockpitDeps } from "../src/console/loomwright.js";
 import { workspacesPartWith } from "../src/console/workspaces.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/features/contribution.js";
+import { useHost } from "../src/host/current.js";
 import { getCockpitRun } from "../src/loomwright/actions.js";
 import type { JanitorRunner } from "../src/loomwright/attempt-leftovers.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
@@ -24,7 +26,9 @@ import { PINNED_SETUP_STATUS, READINESS_CHECKS, READINESS_STATES, readinessOf, r
 import type { GhRunner, ReadinessCheck, ReadinessDeps, ReadinessResult } from "../src/loomwright/readiness.js";
 import { LOOMWRIGHT_SCHEDULES_FILE, refreshReports } from "../src/loomwright/reports.js";
 import type { RefreshAnswer, ReportInstall, ReportRunner, ReportsDeps, ReportWorkspace } from "../src/loomwright/reports.js";
+import { wakeUnread } from "../src/loop/system-wake.js";
 import { Store } from "../src/store/store.js";
+import { standInHost } from "./host-stand-in.js";
 import { fakeEventSessions } from "./session-fakes.js";
 
 const T0 = new Date("2026-12-03T10:00:00.000Z");
@@ -692,6 +696,32 @@ describe("the loomwright part's due work", () => {
     followUp = 3;
     await refreshBacklog();
     expect(fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog --state follow_up", "/loomwright:backlog --state follow_up"]);
+  });
+
+  it("a PC that hasn't said yet how long it slept doesn't hold back the command the owner approved", async () => {
+    // Pin: returning from the tick while the sleep is awaited leaves the approved run waiting.
+    let clock = T0.getTime();
+    const now = (): Date => new Date(clock);
+    let awaited = false;
+    const pc = standInHost();
+    const before = useHost({ ...pc, power: { ...pc.power, awaited: () => awaited } });
+    try {
+      const fake = register({ now });
+      const ws = saveRow();
+      const ctx = { store, now };
+      await route("PUT", "/loomwright/workspaces/:id/modes")(req({ id: String(ws.id) }, { action: "backlog", mode: "ask" }));
+      await LOOMWRIGHT_DUE_WORK(ctx);
+      const ask = await route("POST", "/loomwright/workspaces/:id/actions/:action/start")(req({ id: String(ws.id), action: "backlog" }, { args: ["--unknown"] }));
+      const { id } = (ask.body as { run: { id: number } }).run;
+      awaited = true;
+      clock += 3_600_000;
+      decideApproval(store, { id: getCockpitRun(store, id)?.approval_id as number, decision: "once", by: "owner" }, now());
+      await LOOMWRIGHT_DUE_WORK(ctx);
+      expect(wakeUnread(store)).toBe(true);
+      await vi.waitFor(() => expect(fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog --unknown"]));
+    } finally {
+      useHost(before);
+    }
   });
 
   it("while the kill switch is engaged it starts no signal action", async () => {

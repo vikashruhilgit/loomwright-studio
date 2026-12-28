@@ -27,6 +27,8 @@ export const SYSTEM_WAKE_EVENT = "system_wake_detected";
 export const SYSTEM_WAKE_GAP_MS = 120_000;
 /** The least gap after which the asleep counter is read again, so a short sleep is never counted in a later gap. */
 const ASLEEP_REREAD_MS = 5_000;
+/** How long a gap waits for a computer that sends its readings (`Host.power.awaited`) to say how long it slept. */
+const SENT_WAIT_MS = 20_000;
 /** How long after a detected wake a death found is told as found after it. */
 export const SYSTEM_WAKE_WINDOW_MS = 10 * 60_000;
 
@@ -67,11 +69,18 @@ export interface SystemWakeReaders {
   readonly os?: OsSleepRead;
   readonly asleepSinceBoot?: () => number | undefined;
   readonly power?: () => PowerReading | undefined;
+  /** `Host.power.awaited`; `undefined` where the computer sends nothing by itself. */
+  readonly awaited?: () => boolean | undefined;
 }
 
-const HOST_READERS: SystemWakeReaders = Object.freeze({ os: () => host().power.lastSleep(), asleepSinceBoot: () => host().power.asleepSinceBoot(), power: () => host().power.now() });
+const HOST_READERS: SystemWakeReaders = Object.freeze({ os: () => host().power.lastSleep(), asleepSinceBoot: () => host().power.asleepSinceBoot(), power: () => host().power.now(), awaited: () => host().power.awaited?.() });
 
-const lastTick = new WeakMap<Store, { readonly at: number; readonly asleep: number | undefined }>();
+const lastTick = new WeakMap<Store, { readonly at: number; readonly asleep: number | undefined; readonly waitingSince?: number }>();
+
+/** The ticks stopped for a while, and the computer hasn't said yet whether it slept: what judges by elapsed time waits. */
+export function wakeUnread(store: Store): boolean {
+  return lastTick.get(store)?.waitingSince !== undefined;
+}
 
 /**
  * Called once per due-work tick: answers the gap when the wall clock moved `SYSTEM_WAKE_GAP_MS` or more since the last
@@ -81,7 +90,18 @@ export function detectSystemWake(store: Store, now: Date, readers: SystemWakeRea
   const t = now.getTime();
   const last = lastTick.get(store);
   const gap = last === undefined ? 0 : t - last.at;
-  const asleepNow = last === undefined || gap >= ASLEEP_REREAD_MS ? readers.asleepSinceBoot?.() : last.asleep;
+  const awaited = readers.awaited?.();
+  const sent = awaited !== undefined;
+  const read = last === undefined || sent || gap >= ASLEEP_REREAD_MS ? readers.asleepSinceBoot?.() : last.asleep;
+  if (awaited === true && last !== undefined && gap >= SYSTEM_WAKE_GAP_MS) {
+    const since = last.waitingSince ?? t;
+    if (t - since < SENT_WAIT_MS) {
+      lastTick.set(store, { ...last, waitingSince: since });
+      return undefined;
+    }
+  }
+  // Between two readings the last one stands, but never across a gap.
+  const asleepNow = sent && gap < SYSTEM_WAKE_GAP_MS ? (read ?? last?.asleep) : read;
   lastTick.set(store, { at: t, asleep: asleepNow });
   if (last === undefined || gap < SYSTEM_WAKE_GAP_MS) return undefined;
   const asleep = asleepNow === undefined || last.asleep === undefined ? undefined : Math.min(gap, Math.max(0, asleepNow - last.asleep));

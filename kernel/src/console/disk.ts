@@ -17,7 +17,7 @@
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { HOST_DEPS } from "../health/index.js";
+import { HOST_DEPS, lsofPath } from "../health/index.js";
 import type { ExecFn } from "../health/index.js";
 import { scanCaches, scanDownloads } from "../health/disk/caches.js";
 import { DiskCleaner, isCleanRequest, recentCleans, requestClean } from "../health/disk/clean.js";
@@ -96,7 +96,7 @@ export function makeDiskPart(options: DiskPartOptions = {}): ConsolePart {
         return scanLeftovers({ store, dataDir: store.dataDir, readText, now });
       case "worktrees": {
         const ws = checkoutsOf(store);
-        return scanWorktrees({ exec, git: findTool("git", dirs, fs) ?? "/usr/bin/git", checkouts: ws.map((w) => w.path), workspaceIds: Object.fromEntries(ws.map((w) => [w.path, w.id])), now });
+        return scanWorktrees({ exec, git: findTool("git", dirs, fs) ?? "/usr/bin/git", lsof: lsofPath(HOST_DEPS.fileExists), checkouts: ws.map((w) => w.path), workspaceIds: Object.fromEntries(ws.map((w) => [w.path, w.id])), now });
       }
       case "caches":
         return scanCaches({ exec, fs, home, tmpdir: tmp, toolDirs: dirs, now });

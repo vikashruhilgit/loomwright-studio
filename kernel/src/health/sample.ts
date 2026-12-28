@@ -14,7 +14,7 @@ import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } 
 import { parseAdmission, readLoomwrightMachine } from "./loomwright-sample.js";
 import { PS_ARGS, parseDf, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "./parse.js";
 import type { PsRow } from "./parse.js";
-import type { AdmissionReading, DiskReading, HealthReading, LoadReading, LoomwrightHealthCapability, MemoryReading, MemoryUse, ProcessReading } from "./types.js";
+import type { AdmissionReading, ComputerReading, DiskReading, HealthReading, LoadReading, LoomwrightHealthCapability, MemoryReading, MemoryUse, ProcessReading } from "./types.js";
 
 /** How many of the heaviest processes by CPU, and by RSS, are read (merged, so at most twice this). */
 export const PROCESS_TOP_N = 12;
@@ -126,6 +126,8 @@ export interface HealthDeps {
   readonly readText: (path: string) => string | undefined;
   readonly fileExists: (path: string) => boolean;
   readonly now: () => Date;
+  /** The whole computer's figures, or null when not known. Left out where what is read here is the whole computer. */
+  readonly computer?: () => ComputerReading | null;
   /** The kernel's own pid: its `ps` and `lsof` children are left out of the table. */
   readonly selfPid: number;
 }
@@ -162,6 +164,9 @@ export const HOST_DEPS: HealthDeps = {
   },
   get now() {
     return host().machine.now;
+  },
+  get computer() {
+    return host().machine.computer;
   },
   get selfPid() {
     return host().machine.selfPid;
@@ -256,9 +261,14 @@ export async function readProcessTable(deps: HealthDeps): Promise<{ readonly tab
   return { table, note: null };
 }
 
+/** Where `lsof` is: Debian's and Ubuntu's is in another folder than the Mac's. */
+export function lsofPath(fileExists: (path: string) => boolean): string {
+  return !fileExists("/usr/sbin/lsof") && fileExists("/usr/bin/lsof") ? "/usr/bin/lsof" : "/usr/sbin/lsof";
+}
+
 export async function readCwds(deps: HealthDeps, pids: readonly number[]): Promise<Map<number, string>> {
   if (pids.length === 0) return new Map();
-  const lsof = await deps.exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fn", "-p", pids.join(",")]);
+  const lsof = await deps.exec(lsofPath(deps.fileExists), ["-a", "-d", "cwd", "-Fn", "-p", pids.join(",")]);
   return parseLsofCwd(lsof.stdout);
 }
 
@@ -290,11 +300,12 @@ export async function readHealth(ctx: HealthContext, deps: HealthDeps = HOST_DEP
   const loomwright = loomwrightCapability(ctx.loomwright, deps.fileExists);
   const admissionP = readAdmission(deps, ctx);
   const useP = readMemoryUse(deps);
+  const computer = deps.computer === undefined ? {} : { computer: deps.computer() };
   let fallback_reason: string | null = null;
   if (loomwright.machine_health && ctx.loomwright.status === "ok") {
     const lw = await readLoomwrightMachine(deps, ctx, join(ctx.loomwright.install_path, "scripts", "machine-health.sh"));
     if (lw.ok) {
-      return { schema_version: 1, at, source: "loomwright", fallback_reason: null, loomwright, ...lw.reading, memory: { ...lw.reading.memory, use: await useP }, admission: lw.reading.admission ?? (await admissionP) };
+      return { schema_version: 1, at, source: "loomwright", fallback_reason: null, loomwright, ...lw.reading, memory: { ...lw.reading.memory, use: await useP }, admission: lw.reading.admission ?? (await admissionP), ...computer };
     }
     fallback_reason = lw.reason;
   }
@@ -319,5 +330,6 @@ export async function readHealth(ctx: HealthContext, deps: HealthDeps = HOST_DEP
     admission,
     // The kernel ships no threshold (invariant 1): a low-disk warning is Loomwright's, read only from its script.
     warnings: [],
+    ...computer,
   };
 }

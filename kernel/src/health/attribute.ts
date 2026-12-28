@@ -9,6 +9,7 @@
 // through Loomwright's `lane-remove --stop`.
 import { createHash } from "node:crypto";
 import { sep } from "node:path";
+import { computer } from "../host/current.js";
 import type { PsRow } from "./parse.js";
 import type { KillOffer, ProcessOwner, ProcessReading } from "./types.js";
 
@@ -118,6 +119,9 @@ export function ownerOfCwd(cwd: string, checkouts: readonly string[]): ProcessOw
   return undefined;
 }
 
+/** Why a process that is neither Studio's nor Loomwright's has no kill. Windows' Task Manager doesn't list Linux's. */
+export const NOT_OURS = (): string => `Not Studio's or Loomwright's: report only. Close it in its own app${computer() === "mac" ? " or in Activity Monitor" : ""}.`;
+
 function killOffer(owner: ProcessOwner, sessionOnChain: boolean): KillOffer {
   switch (owner.kind) {
     case "studio_session":
@@ -129,7 +133,7 @@ function killOffer(owner: ProcessOwner, sessionOnChain: boolean): KillOffer {
     case "loomwright":
       return { offered: false, why: "Loomwright's: stop it through Loomwright (Cleanup in the project's Settings, or lane-remove --stop for a lane)." };
     case "other":
-      return { offered: false, why: "Not Studio's or Loomwright's: report only. Close it in its own app or in Activity Monitor." };
+      return { offered: false, why: NOT_OURS() };
     case "lane":
       return sessionOnChain
         ? { offered: false, why: `Lane ${owner.lane}'s live session owns it: Loomwright stops a lane (lane-remove --stop).` }
