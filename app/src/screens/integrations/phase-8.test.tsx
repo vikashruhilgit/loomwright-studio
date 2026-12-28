@@ -312,8 +312,24 @@ describe("a connect that ends refused (S1)", () => {
     fireEvent.click(screen.getByTestId(IDS.mcpConnect));
     await waitFor(() => expect(state()).toBe("refused"));
     expect(screen.getByTestId(IDS.mcpRefused).getAttribute("data-refusal")).toBe("unanswered");
-    expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("couldn't reach the kernel to connect ClickUp");
+    expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("Couldn't reach the kernel, so nothing was connected.");
+    expect(requests(started.kernel, CANCEL)).toHaveLength(0);
     expect(screen.queryByTestId(IDS.mcpRefusedMessage)).toBeNull();
+  });
+
+  it("says a kernel that took too long is slow, never out of reach, and closes the window it may have opened", async () => {
+    const started = await start();
+    started.answer.connect = () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } });
+    select(IDS.rowClickup);
+    fireEvent.click(screen.getByTestId(IDS.mcpConnect));
+    await waitFor(() => expect(state()).toBe("refused"));
+    const said = screen.getByTestId(IDS.mcpRefused);
+    expect(said.textContent).toContain("The kernel took too long to answer, so Studio can't tell if that worked. ClickUp's page never opened, so nothing is connected yet.");
+    expect(said.textContent).not.toContain("couldn't reach");
+    fireEvent.click(within(said).getByTestId("failure-info"));
+    expect(within(said).getByTestId("failure-details").textContent).toContain("timeout");
+    // Left open, it would refuse the next try as `connect_in_progress`.
+    expect(requests(started.kernel, CANCEL)).toHaveLength(1);
   });
 
   it("refuses when 'Open ClickUp again' cannot open the address, and closes the window", async () => {
