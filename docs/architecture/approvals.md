@@ -197,6 +197,7 @@ The owner can approve four kinds of card by saying a phrase of their own ([D243]
 
 - **The list is code** (`VOICE_CARDS`, one entry for each card kind the gateway knows). A new kind doesn't compile until it is placed.
 - **An email** also needs every address on it to have had an email from this mailbox through Studio, no more than 150 words, and nothing a voice would skip or mangle: no link, no other script, and no formatting beyond plain paragraphs.
+- **A run's card** needs a press while the owner has stopped one of the run's lanes: read from the card and from the lane holds themselves (D208), at every step.
 - **One pass at a time.** `read` answers the words to say aloud and a pass, `listen` starts the 10 seconds, `heard` takes the app's answer, and `finish` decides the card after the 5 seconds to stop it. Each step checks the switch, the kill switch, the times and the card again, against a fingerprint of the card that was read. Any failure voids the pass, and so does a restart.
 - **Nothing happens by itself.** An app that goes quiet approves nothing.
 - **Sessions get `403 session_refused`** on every route, and the `studio` command `403 app_only`.

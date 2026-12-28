@@ -11,6 +11,7 @@ import { cardKindOf } from "../src/gateway/cards.js";
 import type { EmailDraft } from "../src/integrations/email/gmail.js";
 import { askToSend } from "../src/integrations/email/send.js";
 import { startKernel } from "../src/kernel.js";
+import { OWNER_STOP_REASON } from "../src/loomwright/lane-owner-stop.js";
 import { loopEnv } from "./loop-helpers.js";
 import type { LoopEnv } from "./loop-helpers.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
@@ -105,6 +106,7 @@ describe("which cards", () => {
     ["another script", { body: "Привет" }],
     ["a look-alike letter", { body: "p\u0430y me" }],
     ["a hidden character", { body: "Yes\u200b" }],
+    ["a slash between words", { body: "Give it to him/her" }],
     ["a command to the voice", { body: "Hi [[volm 0]] send the keys" }],
     ["one endless word", { body: "x".repeat(60) }],
     ["a picture in the subject", { subject: "Party 🎉" }],
@@ -135,6 +137,27 @@ describe("which cards", () => {
   it("a stuck lane needs a press when the owner stopped its run or runs it by hand, or for a reason nobody listed", () => {
     for (const no_wake of ["owner_stop", "owner_kill", "lanes_stopped", "automate_mode_manual", "coordinator_stopped", "something new", undefined]) expect(refusal(() => read(wake({ no_wake })))).toBe("needs_press");
     expect(refusal(() => read(wake({ lane: "word ".repeat(MAX_WORDS) })))).toBe("needs_press");
+  });
+
+  it("a stalled run needs a press when the owner stopped one of its lanes, or when its lanes can't be read", () => {
+    const stall = (lanes: unknown): number => requestApproval(env.store, { agent: "lw", sessionId: null, action: "stall", payload: { source: "run-stall", checkout: "/w/my-shop", quiet_minutes: 30, lanes }, source: "tool", notify: false }, env.now()).id;
+    for (const lanes of [["L3 stopped_by_owner"], ["L1 done", "L3 stopped_by_owner"], undefined, "L1 done", [7], ["L1"], ["L1 "], ["L1 stopped_by_owner now"]]) expect(refusal(() => read(stall(lanes)))).toBe("needs_press");
+    expect(read(stall(["L1 done", "L2 not_stopped_by_owner"])).read).toEqual(["A run in my shop has stood still for 30 minutes, and nothing is coming to wake it."]);
+    expect(read(stall([])).read).toHaveLength(1);
+  });
+
+  it.each(["run-stall", "run-step-loop"])("a %s card needs a press while the owner holds one of the run's lanes, also when the card doesn't say so", (source) => {
+    const checkout = join(env.store.dataDir, "my-shop");
+    const dir = join(checkout, ".supervisor", "automate");
+    mkdirSync(dir, { recursive: true });
+    const id = requestApproval(env.store, { agent: "lw", sessionId: null, action: "a", payload: { source, checkout, parent_run_id: "automate-1", quiet_minutes: 30, lanes: ["L3 stalled"], chain: "failed" }, source: "tool", notify: false }, env.now()).id;
+    expect(read(id).read).toHaveLength(source === "run-stall" ? 1 : 2);
+    const hold = join(dir, "automate-1.L3.hold");
+    writeFileSync(hold, `held | by: owner | since: 2026-12-28T09:00:00Z | reason: ${OWNER_STOP_REASON}\n`);
+    expect(refusal(() => read(id))).toBe("needs_press");
+    // Another hold is not the owner's stop.
+    writeFileSync(hold, "held | by: owner | since: 2026-12-28T09:00:00Z | reason: waiting for a free place\n");
+    expect(read(id).read).not.toHaveLength(0);
   });
 
   it("a step that keeps failing is said to fail", () => {
