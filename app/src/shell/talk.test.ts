@@ -7,9 +7,9 @@ import { TALK_LIMITS } from "../api/contract";
 import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkCards, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
-import { CHECKING, STILL_CHECKING, isNicety, plainlyAsks } from "./meant";
+import { CHECKING, STILL_CHECKING, isFiller, isHalf, isNicety, plainlyAsks } from "./meant";
 import { ASKS_YES } from "./spoken";
-import { CHECKING_MS, NOT_FOR_WRIGHT, SOON_MS, STILL_MS, Talk, afterStop, isEnd, isHold, isStop } from "./talk";
+import { CHECKING_MS, HALF_MS, NOT_FOR_WRIGHT, SOON_MS, STILL_MS, Talk, afterStop, isEnd, isHold, isStop } from "./talk";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -57,6 +57,13 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   });
   fake.route("GET /messages/:id", (req) => ok(rows.get(Number(req.params?.id))));
   fake.route("POST /sessions/:id/stop", () => ok({ id: 1, status: "stopped", reason: "owner_stop" }));
+  /** Studio's own records. Unset: they can't be read, so Wright answers. */
+  const records: { names?: object; approvals?: object[]; sessions?: object[]; projects?: object[] } = {};
+  const from = (body: object | undefined): ApiResult<unknown> => (body === undefined ? { ok: false, status: 500, body: { error: "unreadable" } } : ok(body));
+  fake.route("GET /voice-approval/names", () => from(records.names));
+  fake.route("GET /approvals", () => from(records.approvals && { approvals: records.approvals }));
+  fake.route("GET /sessions", (req) => from(records.sessions && { sessions: (req.query as { status: string }).status === "running" ? records.sessions : [] }));
+  fake.route("GET /loomwright/overview", () => from(records.projects && { workspaces: records.projects.map((loomwright) => ({ running: { loomwright } })) }));
   const talk = new Talk({
     api: bridge,
     reply: { text: (id) => written.get(id)?.text, whole: (id) => written.get(id)?.whole === true, subscribe: (l) => (readers.add(l), () => void readers.delete(l)) },
@@ -65,6 +72,8 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
   return {
     talk,
+    records,
+    writes: () => fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path}`),
     mic,
     refusals,
     kept,
@@ -1055,5 +1064,273 @@ describe("a card in a talk (D243)", () => {
     await t.hear({ t: "live", text: "Okay \u2022\u2022\u2022" });
     await t.hear({ t: "kept-back" });
     expect([t.asks(), t.talk.snapshot().live, t.talk.snapshot().last]).toEqual([[], "", { kind: "kept-back" }]);
+  });
+});
+
+describe("what Studio answers itself (D262)", () => {
+  const heard = async (t: Awaited<ReturnType<typeof talking>>) => {
+    const n = t.spoken.filter((s) => s.t === "say").at(-1)?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 0 });
+    await t.hear({ t: "voice", s: "done", n });
+  };
+  const over = (how: "press" | "kept" | "approved" | "sent" | "quiet", id = 394) => ({ t: "card", s: "over", id, how }) as const;
+  const lines = (t: Awaited<ReturnType<typeof talking>>) => t.spoken.flatMap((s) => (s.t === "say" ? [s.text] : []));
+
+  it("what waits, by number and name; Wright isn't asked, and nothing is written", async () => {
+    const t = await talking();
+    t.records.names = { count: 5, names: ["Card 7, your email to ana at example dot org", "Card 8, a stuck lane", "Card 9, a question for you"] };
+    await t.say("Okay, what's waiting for me?");
+    expect(lines(t).join(" ")).toBe("5 cards wait for you in Approvals. The oldest are these. Card 7, your email to ana at example dot org. Card 8, a stuck lane. Card 9, a question for you.");
+    expect([t.asks(), t.writes()]).toEqual([[], []]);
+    expect(t.talk.snapshot()).toMatchObject({ working: null, last: { kind: "studio" } });
+    t.records.names = { count: 0, names: [] };
+    await t.say("What is waiting on me right now?");
+    expect(lines(t).at(-1)).toBe("Nothing waits for you in Approvals.");
+    // Wright learns what kind of answer that was, never its words, and only once.
+    await heard(t);
+    await t.say("Open the second one");
+    expect(t.asks()[0]).toMatchObject({ text: "Open the second one", around: { told: "waiting" } });
+    await t.reply(1, { status: "replied", reply_text: "Done." });
+    await t.say("Tell me more about it");
+    expect(t.asks()[1]?.around).not.toHaveProperty("told");
+  });
+
+  it("what is running: sessions, and Loomwright's runs", async () => {
+    const t = await talking();
+    Object.assign(t.records, { sessions: [{}, {}], projects: [{ state: "live", run_ids: ["a"] }, { state: "parked", run_ids: ["b"] }, { state: "idle", run_ids: ["c"] }] });
+    await t.say("What's running?");
+    expect(lines(t)).toEqual(["2 sessions are running.", "One Loomwright run is going.", "One run is paused."]);
+    Object.assign(t.records, { sessions: [], projects: [] });
+    await t.say("What is running right now?");
+    expect(lines(t).at(-1)).toBe("Nothing is running now.");
+    // A project it can't read may have a run.
+    Object.assign(t.records, { projects: [{ error: "run_state_unreadable" }] });
+    await t.say("What is running?");
+    expect(t.asks()).toHaveLength(1);
+  });
+
+  it.each(["What is waiting for me in Gmail?", "Is Ana waiting for me?", "What's running late?", "What is running in lane three?", "What's waiting and why?", "Why is it running?", "No, the other one", "No, tell me about the lanes", "Yes, and the second one", "No?"])("%j goes to Wright", async (text) => {
+    const t = await talking();
+    Object.assign(t.records, { names: { count: 0, names: [] }, approvals: [], sessions: [], projects: [] });
+    await t.say(text);
+    expect(t.asks().map((a) => a.text)).toEqual([text]);
+  });
+
+  it("what comes while Studio looks isn't lost, and both go to Wright", async () => {
+    const t = await talking();
+    await t.hear({ t: "turn", text: "Hello Wright" });
+    await t.reply(1, { status: "replied", reply_text: "Hello." });
+    // Its records never answer.
+    t.records.names = undefined;
+    void t.hear({ t: "turn", text: "What is waiting for me?" });
+    void t.hear({ t: "turn", text: "And who asked?" });
+    await t.settle(5_000);
+    expect(t.asks().slice(1).map((a) => a.text).join(" ")).toContain("What is waiting for me? And who asked?");
+  });
+
+  it.each(["press", "kept", "quiet"] as const)("a no within a minute of a card (%s) is answered; the card stays and nothing is written", async (how) => {
+    const t = await talking();
+    t.records.approvals = [{ id: 394, status: "pending", payload: {} }];
+    await t.hear(over(how));
+    await t.settle(44_000);
+    await t.say("No.");
+    expect([lines(t), t.asks(), t.writes()]).toEqual([["OK.", "The card stays in Approvals."], [], []]);
+    await t.say("Yes.");
+    expect([lines(t).length, t.writes()]).toEqual([3, []]);
+  });
+
+  it("a yes to such a card approves nothing, and Studio says so", async () => {
+    const t = await talking();
+    t.records.approvals = [{ id: 394, status: "pending", payload: {} }];
+    await t.hear(over("press"));
+    await t.say("Yes.");
+    expect([lines(t).join(" "), t.asks(), t.writes()]).toEqual(["A yes doesn't approve a card. It stays in Approvals.", [], []]);
+  });
+
+  it("the no goes to Wright when the card has its answer, when it can't be read, or when it was approved", async () => {
+    for (const [cards, how] of [[[{ id: 394, status: "approved", payload: {} }], "press"], [undefined, "press"], [undefined, "sent"]] as const) {
+      const t = await talking();
+      t.records.approvals = cards === undefined ? undefined : [...cards];
+      await t.hear(over(how));
+      await t.say("No.");
+      expect(t.asks().map((a) => a.text)).toEqual(["No."]);
+    }
+  });
+
+  it("the no is about the card of Wright's newest answer too, though it isn't read yet", async () => {
+    const t = await talking();
+    t.records.approvals = [{ id: 12, status: "pending", payload: { asked_session: 101 } }];
+    await t.say("Mail Ana that Saturday works");
+    await t.write(1, "It's on a card.", true);
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "It's on a card." });
+    const n = t.spoken.find((s) => s.t === "say")?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 0 });
+    await t.hear({ t: "voice", s: "cut", n });
+    await t.say("No.");
+    expect([lines(t).at(-1), t.asks().length, t.cards]).toEqual(["The card stays in Approvals.", 1, []]);
+  });
+
+  it("a yes or no when nothing was asked: said once, then only shown", async () => {
+    const t = await talking();
+    t.records.approvals = [];
+    await t.say("No.");
+    expect(lines(t)).toEqual(["Nothing is waiting for a yes or a no."]);
+    await heard(t);
+    await t.say("Yes.");
+    expect(lines(t)).toHaveLength(1);
+    expect([t.asks(), t.talk.snapshot().last]).toEqual([[], { kind: "left-out", text: "Yes." }]);
+  });
+
+  it.each(["Two lanes run. Which one?", "I can open it if you want.", "Say yes and I'll look.", "Let me know if I should go on."])("after %j a no is Wright's", async (reply) => {
+    const t = await talking();
+    t.records.approvals = [];
+    await t.say("Tell me about the lanes");
+    await t.reply(1, { status: "replied", reply_text: reply });
+    await t.say("No.");
+    await t.settle(1_000);
+    expect(t.asks().map((a) => a.text)).toEqual(["Tell me about the lanes", "No."]);
+  });
+});
+
+describe("words that ask nothing (D262)", () => {
+  it.each(["Um.", "Uh, so", "Hmm, okay", "Um, you know"])("%j is left out, and the strip says so", async (text) => {
+    expect(isFiller(text)).toBe(true);
+    const t = await talking();
+    await t.say(text);
+    expect([t.asks(), t.talk.snapshot().last]).toEqual([[], { kind: "left-out", text }]);
+  });
+
+  it.each(["So?", "And", "Go on", "Hmm, why?", "Um, stop the lane", "Yes", "Uh, no", "Okay so what now", "Um, Ana"])("%j isn't a filler", (text) => expect(isFiller(text)).toBe(false));
+
+  it.each(["And then the", "I was going to", "So I want to", "Because my"])("%j breaks off", (text) => expect(isHalf(text)).toBe(true));
+  it.each([
+    "Show me the", "The email from my", "I want you to", "Can you open the", "And the lanes of", "Send it to", "I don't know", "That's what I asked for", "Wright, and the", "And the other one", "And then the?", "So tell me about the",
+    "And stop the", "What about the", "Read my", "No, because",
+  ])("%j may be a request, so it isn't held back", (text) => expect(isHalf(text)).toBe(false));
+
+  it("a half sentence waits for its end, and goes with it: a don't is never lost", async () => {
+    const t = await talking();
+    await t.say("I don't want to");
+    expect([t.asks(), t.talk.snapshot()]).toMatchObject([[], { live: "I don't want to", thinking: true }]);
+    await t.settle(HALF_MS - 1_000);
+    await t.hear({ t: "live", text: "merge that" });
+    await t.settle(5_000);
+    await t.hear({ t: "turn", text: "merge that one" });
+    expect(t.asks().map((a) => a.text)).toEqual(["I don't want to merge that one"]);
+    await t.settle(HALF_MS * 2);
+    expect(t.asks()).toHaveLength(1);
+  });
+
+  it("without an end it is left out, also after a noise; hold and stop forget it", async () => {
+    const t = await talking();
+    await t.say("And then the");
+    await t.hear({ t: "live", text: "x" });
+    await t.hear({ t: "noise" });
+    await t.settle(HALF_MS + 1_000);
+    expect([t.asks(), t.talk.snapshot()]).toMatchObject([[], { live: "", thinking: false, last: { kind: "left-out", text: "And then the" } }]);
+    await t.say("I was going to");
+    await t.say("Stop.");
+    await t.say("Tell me about the lanes");
+    expect(t.asks().map((a) => a.text)).toEqual(["Tell me about the lanes"]);
+  });
+
+  it("both go to Wright when it asked something, and a filler over its answer lets the answer go on", async () => {
+    const t = await talking();
+    await t.say("Tell me about the lanes");
+    await t.reply(1, { status: "replied", reply_text: "One waits. One runs." });
+    const n = t.spoken.find((s) => s.t === "say")?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 1 });
+    await t.hear({ t: "voice", s: "cut", n });
+    await t.say("Um.");
+    expect(t.said().at(-1)).toMatch(/\.1 One runs\.$/);
+    await t.say("And the first?");
+    await t.reply(2, { status: "replied", reply_text: "Shall I open it?" });
+    await t.say("Um.");
+    expect(t.asks().at(-1)?.text).toBe("Um.");
+  });
+});
+
+describe("nothing said is lost (D262)", () => {
+  const over = (how: "press" | "approved" | "unsent") => ({ t: "card", s: "over", id: 394, how }) as const;
+  const lines = (t: Awaited<ReturnType<typeof talking>>) => t.spoken.flatMap((s) => (s.t === "say" ? [s.text] : []));
+
+  it.each(["How do I stop lane 34?", "Don't stop.", "Stop lane 34"])("%j while Wright works stops nothing and goes after what waits", async (text) => {
+    const t = await talking();
+    await t.say("Mail Ana that Saturday works");
+    await t.write(1, "I look.", false);
+    await t.say("And tell Bob too");
+    await t.say(text);
+    expect(t.talk.snapshot()).toMatchObject({ working: { id: 1 }, waiting: `And tell Bob too ${text}` });
+    expect(t.writes().filter((w) => w.includes("stop"))).toEqual([]);
+  });
+
+  it.each(["Don't send it.", "Do not send it.", "Leave it.", "Not now."])("%j with no card that waits is Wright's, each time", async (text) => {
+    const t = await talking();
+    t.records.approvals = [];
+    await t.say("Send the report to the team at five");
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "Okay. The report goes out at five." });
+    await t.say(text);
+    expect(t.asks().map((a) => a.text)).toEqual(["Send the report to the team at five", text]);
+    await t.reply(2, { status: "replied", session_id: 102, reply_text: "Okay." });
+    await t.say(text);
+    expect(t.asks()).toHaveLength(3);
+    expect(lines(t)).not.toContain("Nothing is waiting for a yes or a no.");
+  });
+
+  it.each([["approved", "No."], ["approved", "Don't send it."], ["unsent", "No."], ["approved", "Yes."]] as const)("after a card that ended %s, %j is Wright's", async (how, text) => {
+    const t = await talking();
+    t.records.approvals = [];
+    await t.hear(over(how));
+    await t.say(text);
+    expect([t.asks().map((a) => a.text), lines(t)]).toEqual([[text], []]);
+  });
+
+  it("and so is a no to a card from more than a minute ago", async () => {
+    const t = await talking();
+    t.records.approvals = [{ id: 394, status: "pending", payload: {} }];
+    await t.hear(over("press"));
+    await t.settle(30_000);
+    await t.hear({ t: "level", n: 1 });
+    await t.settle(15_000);
+    await t.hear({ t: "live", text: "No" });
+    await t.settle(20_000);
+    await t.say("No.");
+    expect(t.asks().map((a) => a.text)).toEqual(["No."]);
+  });
+
+  it("a stop after a half sentence is only a stop", async () => {
+    const t = await talking();
+    await t.say("I was going to");
+    await t.say("Stop.");
+    await t.settle(HALF_MS + 1_000);
+    expect([t.asks(), t.talk.snapshot().last]).toEqual([[], { kind: "stopped" }]);
+  });
+
+  it("the cards of an answer are read after a half sentence that nobody finished", async () => {
+    const t = await talking();
+    await t.say("Mail Ana that Saturday works");
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "It's on a card." });
+    const n = t.spoken.find((s) => s.t === "say")?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 0 });
+    await t.hear({ t: "live", text: "And then the" });
+    await t.hear({ t: "voice", s: "done", n });
+    await t.hear({ t: "turn", text: "And then the" });
+    expect(t.cards).toEqual([]);
+    await t.settle(HALF_MS + 1_000);
+    expect(t.cards).toEqual([{ message: 1 }]);
+  });
+
+  it("a question Studio looks up is kept when the talk ends, and asked when it was only on hold", async () => {
+    const t = await talking();
+    void t.hear({ t: "turn", text: "What is waiting for me?" });
+    t.talk.stop();
+    expect(t.kept).toEqual(["What is waiting for me?"]);
+    const h = await talking();
+    void h.hear({ t: "turn", text: "What is waiting for me?" });
+    h.talk.hold();
+    expect(h.talk.snapshot().waiting).toBe("What is waiting for me?");
+    await h.talk.carryOn();
+    await h.hear({ t: "ready" });
+    expect(h.asks().map((a) => a.text)).toEqual(["What is waiting for me?"]);
   });
 });

@@ -72,7 +72,7 @@ export type RouteOrigin =
   | "lq2"
   | "lq3"
   | "lq8"
-  | "d61"
+  | "d61" | "d262"
   | "d72"
   | "d62"
   | "d66"
@@ -301,6 +301,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/away/off", origin: "d51" },
   { method: "POST", path: "/away/keep", origin: "d51" },
   { method: "GET", path: "/loomwright/overview", origin: "lc-1" },
+  { method: "GET", path: "/voice-approval/names", origin: "d262" },
   { method: "GET", path: "/loomwright/workspaces/:id", origin: "lc-1" },
   { method: "POST", path: "/loomwright/workspaces/:id/refresh", origin: "lc-1" },
   { method: "GET", path: "/loomwright/workspaces/:id/modes", origin: "lc-1" },
@@ -667,7 +668,10 @@ export interface AskAround {
   readonly faint?: true;
   /** There were other sounds. */
   readonly noise?: true;
+  /** D262: what Studio itself answered them since Wright's last answer. */
+  readonly told?: TalkTold;
 }
+export type TalkTold = "waiting" | "running" | "card" | "nothing";
 
 /**
  * D216: what the owner had open when they wrote to Wright (`MessagePlace` in `kernel/src/brain/place.ts`): the screen
@@ -2929,6 +2933,8 @@ export interface ContractRouteMap {
   "GET /automate/lane-limit": Route<NoQuery, undefined, LaneLimitResponse>;
   "PUT /automate/lane-limit": Route<NoQuery, LaneLimitBody, LaneLimitResponse>;
   "POST /automate/run-queue/:queue_id/remove": Route<NoQuery, Record<string, never>, RunQueueWriteResponse>;
+  /** D262: how many cards wait, and the oldest three by number and what they are for. */
+  "GET /voice-approval/names": Route<NoQuery, undefined, { readonly count: number; readonly names: readonly string[] }>;
   "GET /away": Route<NoQuery, undefined, AwayResponse>;
   "PUT /away": Route<NoQuery, AwaySetting, AwayResponse>;
   "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
