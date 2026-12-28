@@ -48,7 +48,7 @@ import { contrastRows } from "./contrast";
 import { launchApp } from "./electron-harness";
 import { appEnv, startFixtureKernel, unreachableDataDir } from "./fixture-kernel";
 import type { FixtureKernel, FixtureRoute } from "./fixture-kernel";
-import type { RouteKey } from "../src/api/contract";
+import type { RouteKey, TaskBoardItem } from "../src/api/contract";
 import {
   PENDING_TICKET,
   TICKET_REPO,
@@ -1416,20 +1416,22 @@ test("in the narrowest window nothing on a card reaches past its edge: a state w
   }
 });
 
-// ---- D126: search and quick filters ---------------------------------------------------------------------------------
+// ---- D126 as amended by D264: one field that searches and picks a kind, and empty columns as headings ----------------
 //
-// The search box and the chips in the built app: typing narrows the board, a chip narrows it to a state or a kind,
-// Esc clears, ⌘F comes back to the box, nothing matching shows the no-match state, and every control shows its edge at
-// rest (3:1 against the page, WCAG 1.4.11) with its text at 4.5:1, in both themes. Screenshots go to the committed
-// `docs/evidence/tasks-search/` with `TASKS_SEARCH_EVIDENCE=1`, else to the per-test output dir.
+// The field in the built app: typing narrows the board, a click opens the short list of what the board holds, a pick
+// stands in the field as a tag, Esc clears, ⌘F comes back, and nothing matching shows the no-match state. A column with
+// no card is a heading beside the field; a press on a heading shows only that column. Controls show their edge at rest
+// (3:1 against the page, WCAG 1.4.11) with their text at 4.5:1, in both themes, and nothing is cut at the narrowest
+// window. Screenshots go to the committed `docs/evidence/tasks-search/` with `TASKS_SEARCH_EVIDENCE=1`, else to the
+// per-test output dir.
 
 const SEARCH_EVIDENCE = process.env.TASKS_SEARCH_EVIDENCE === "1";
 const SEARCH_DIR = fileURLToPath(new URL("../../docs/evidence/tasks-search/", import.meta.url));
-const SEARCH_SHOTS = ["search", "chips", "no-match", "counts"] as const;
+const SEARCH_SHOTS = ["quiet", "quiet-narrow", "busy", "busy-narrow", "list", "picked", "column", "no-match"] as const;
 
 /**
  * A Loomwright run whose lanes work on: a Working run card (D129). The board's rows do not hold it, `GET
- * /automate/paused-runs` does, so it is the case where the title bar's line once disagreed with the chips.
+ * /automate/paused-runs` does, so it is the case where the title bar's line once disagreed with the board's other counts.
  */
 const WORKING_RUN = {
   "GET /automate/paused-runs": {
@@ -1471,106 +1473,177 @@ async function edgeRows(page: Page, selector: string): Promise<{ readonly what: 
   }, selector);
 }
 
-test("D126: the search box and chips narrow the board, Esc clears, ⌘F returns to the box, and nothing matching says so", async () => {
+const searchField = (page: Page): Locator => page.getByRole("combobox", { name: "Search tasks or pick a kind" });
+
+/** Only finished cards: Waiting on you, Working and Parked are empty. */
+function quietItems(): TaskBoardItem[] {
+  const names = ["Tidy the release notes", "Rename the export button", "Check the backup script", "Compare the two icon sets", "Find unused styles", "Plan the settings page", "Draft the welcome email", "List the open questions", "Move the help text", "Sort the photo folder", "Test the new search", "Write the weekly summary"];
+  return names.map((title, i) => item("task", 80 + i, "done", { title, agent: ["wright", "ada", "mason"][i % 3] ?? null, started: stamp(20 + i), ended: stamp(12 + i), updated: stamp(12 + i) }));
+}
+
+async function resize(page: Page, width: number, height = 760): Promise<void> {
+  await app?.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), [width, height] as const);
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+}
+
+test("D126: the field narrows the board, Esc clears, ⌘F returns to it, and nothing matching says so", async () => {
   const { fixture: started } = await startKernel(reviewInit(waitingItems()));
   const page = await openWith(started);
-  const search = page.getByRole("searchbox", { name: "Search tasks" });
-  await expect(search).toBeVisible();
-  await expect(page.getByTestId("tasks-filter-status")).toHaveText("");
+  const search = searchField(page);
+  await expect(search).toHaveAttribute("placeholder", "Search or pick a kind");
+  await expect(page.getByTestId("tasks-picks")).toHaveCount(0);
 
   await search.fill("studio-sandbox");
   await expect(page.locator("[data-card-key]")).toHaveCount(5);
+  await expect(page.getByTestId("tasks-subtitle")).toHaveText("5 of 10 cards");
   await expect(page.getByTestId("tasks-filter-status")).toHaveText("Showing 5 of 10 cards.");
+  await expect(page.getByTestId("tasks-picks")).toHaveCount(0);
   await expect(page.getByTestId("tasks-board").getByRole("region")).toHaveCount(4);
+  await page.getByTestId("tasks-clear").click();
+  await expect(search).toHaveValue("");
+  await expect(page.locator("[data-card-key]")).toHaveCount(10);
 
-  await page.getByRole("group", { name: "Filter by state" }).getByRole("button", { name: /^Done today/ }).click();
-  expect((await keysIn(page, "done")).sort()).toEqual(["playbook_run:16", "task:5"]);
-  await expect(page.locator("[data-card-key]")).toHaveCount(2);
-  await page.getByRole("group", { name: "Filter by kind" }).getByRole("button", { name: /^Tasks/ }).click();
-  expect(await keysIn(page, "done")).toEqual(["task:5"]);
-
-  // Nothing matching: the no-match state, and Clear filters brings the whole board back.
   await search.fill("nothing-like-this");
-  await expect(page.getByTestId("tasks-no-match")).toContainText('Nothing on the board matches "nothing-like-this" in Done today and Tasks.');
+  await expect(page.getByTestId("tasks-no-match")).toContainText('Nothing on the board matches "nothing-like-this"');
   await page.getByTestId("tasks-no-match-clear").click();
   await expect(page.locator("[data-card-key]")).toHaveCount(10);
-  await expect(search).toHaveValue("");
 
-  // Esc clears the box; a second Esc hands focus to the board, where J moves between cards; ⌘F comes back.
+  // Esc clears the field; a second Esc hands focus to the board, where J moves between cards; ⌘F comes back.
   await search.fill("review");
   await search.press("Escape");
   await expect(search).toHaveValue("");
   await search.press("Escape");
-  expect(await focusedKey(page)).not.toBeNull();
+  await expect.poll(() => focusedKey(page)).not.toBeNull();
   await page.keyboard.press("Meta+f");
   await expect(search).toBeFocused();
-  // Typing j in the box types it; it never moves between cards.
+  // Typing j in the field types it; it never moves between cards.
   await page.keyboard.type("j");
   await expect(search).toHaveValue("j");
 });
 
+test("D264: a click opens the list of what the board holds, never a zero; the pick is a tag in the field, and the list works by keyboard", async () => {
+  const { fixture: started } = await startKernel(reviewInit(waitingItems()));
+  const page = await openWith(started);
+  const search = searchField(page);
+  await search.click();
+  await expect(search).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("option")).toHaveText(["Tasks 4", "Playbook runs 2", "Sessions 4", "Failed 2"]);
+  await page.getByRole("option", { name: "Sessions 4" }).click();
+  await expect(page.getByTestId("tasks-picks")).toHaveCount(0);
+  await expect(page.getByTestId("tasks-tag")).toContainText("Sessions");
+  await expect(page.locator("[data-card-key]")).toHaveCount(4);
+  await expect(page.getByTestId("tasks-subtitle")).toHaveText("4 of 10 cards");
+  await page.getByRole("button", { name: "Stop showing only Sessions" }).click();
+  await expect(page.locator("[data-card-key]")).toHaveCount(10);
+
+  await expect(search).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("tasks-tag")).toContainText("Playbook runs");
+  await page.keyboard.press("Backspace");
+  await expect(page.getByTestId("tasks-tag")).toHaveCount(0);
+});
+
+test("D264: an empty column is a heading beside the field, and a press on a heading shows only that column", async () => {
+  const { fixture: started } = await startKernel(reviewInit());
+  const page = await openWith(started);
+  await expect(page.getByTestId("tasks-head-wait")).toContainText("Nothing waits on you.");
+  await expect(column(page, "wait")).toHaveCount(0);
+  await expect(page.getByTestId("tasks-board").getByRole("heading", { level: 2 })).toHaveText(["Working", "Parked", "Done today"]);
+
+  await page.getByRole("button", { name: "Done today", exact: true }).click();
+  await expect(page.getByTestId("tasks-board").getByRole("region")).toHaveCount(1);
+  await expect(page.getByTestId("tasks-head-work")).toContainText("3");
+  await expect(page.getByTestId("tasks-head-park")).toContainText("2");
+  await expect(page.getByRole("button", { name: "Done today", exact: true })).toHaveAttribute("aria-pressed", "true");
+  // By keyboard: the pressed heading brings the others back.
+  await page.getByRole("button", { name: "Done today", exact: true }).press("Enter");
+  await expect(page.getByTestId("tasks-board").getByRole("region")).toHaveCount(3);
+});
+
 // The owner's screenshot, 2026-12-21: "36 cards · 0 working" over "All · 37" and "Working · 1". The line counted only
-// the kernel's rows; the chips and the column badges count the run cards too. Now one tally feeds them all.
-test("D126: the title bar's line, the band, the chips and the column badges count the same cards, a Working run card included", async () => {
+// the kernel's rows; the other counts had the run cards too. Now one tally feeds them all.
+test("D126: the title bar's line, the band, the list and the headings count the same cards, a Working run card included", async () => {
   const { fixture: started } = await startKernel(reviewInit(waitingItems()), WORKING_RUN);
   const page = await openWith(started);
   await expect(page.getByTestId("parked-run-automate-2026-12-21-101500")).toBeVisible();
-  const count = (id: string) => page.getByTestId(`tasks-chip-${id}`).locator(".tasks-chip-count");
   await expect(page.getByTestId("tasks-subtitle")).toHaveText("11 cards · 4 working");
-  await expect(count("state-all")).toHaveText("11");
-  await expect(count("kind-all")).toHaveText("11");
-  await expect(count("state-work")).toHaveText("4");
-  await expect(count("state-wait")).toHaveText("2");
-  await expect(count("kind-loomwright_run")).toHaveText("1");
   await expect(page.getByTestId("tasks-attention-band")).toHaveText("2 things wait on you.");
   await expect(column(page, "work").locator(".tasks-col-head .badge")).toHaveText("4");
+  await searchField(page).click();
+  await expect(page.getByRole("option", { name: "Loomwright runs 1" })).toBeVisible();
+  // The two that wait are the whole Waiting on you column, so its heading is the way to them, not a row of the list.
+  await expect(page.getByTestId("tasks-pick-wait")).toHaveCount(0);
 });
 
-// The label column puts the search box and both chip rows on one left edge, and the box runs to the board's right edge.
-test("D126: the search box and the chip rows share one left edge, the box spans the board's width, and each row is labelled", async () => {
-  const { fixture: started } = await startKernel(reviewInit(waitingItems()));
-  const page = await openWith(started);
-  // Classic scrollbars, as Linux draws them (macOS overlays them, taking no width): the board keeps their room, and the
-  // bar must keep the same, or the box overshoots the last column by the scrollbar's width (seen on CI for #561).
-  await page.evaluate(() => {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync("::-webkit-scrollbar { width: 15px; height: 15px; } ::-webkit-scrollbar-thumb { background: #888; }");
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  });
-  const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
-  const field = await box(".tasks-filter .field");
-  const states = await box('[data-testid="tasks-state-chips"]');
-  const kinds = await box('[data-testid="tasks-kind-chips"]');
-  const lastColumn = await box('[data-testid="tasks-col-done"]');
-  expect(Math.round(states.x)).toBe(Math.round(field.x));
-  expect(Math.round(kinds.x)).toBe(Math.round(field.x));
-  expect(Math.abs(field.x + field.width - (lastColumn.x + lastColumn.width))).toBeLessThanOrEqual(1);
-  await expect(page.locator(".tasks-filter .field-label")).toHaveText(["Search tasks", "State", "Kind"]);
-  // Needs you holds two cards: the attention tone. Pull requests holds none: no fill.
-  await expect(page.getByTestId("tasks-chip-state-wait")).toHaveAttribute("data-alert", "true");
-  await expect(page.getByTestId("tasks-chip-kind-pr")).toHaveAttribute("data-empty", "true");
+test("D264: at 1440, 1164 and 900 wide the field, the headings and the title bar are whole, and the board never scrolls sideways", async () => {
+  test.setTimeout(90_000);
+  for (const [name, items] of [["quiet", quietItems()], ["busy", waitingItems()]] as const) {
+    const { fixture: started } = await startKernel({ items, sessions: runningSessions() });
+    const page = await openWith(started);
+    for (const width of [1440, 1164, 900]) {
+      await resize(page, width);
+      const seen = await page.evaluate(() => {
+        const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+        const input = document.querySelector<HTMLInputElement>('[data-testid="tasks-search-input"]')!;
+        const words = document.createElement("canvas").getContext("2d")!;
+        words.font = getComputedStyle(input).font;
+        const board = document.querySelector<HTMLElement>(".tasks-scroll")!;
+        const heads = [...document.querySelectorAll(".tasks-head-closed")].map((h) => Math.round(h.getBoundingClientRect().top));
+        const bar = document.querySelector(".titlebar")!;
+        return {
+          words: words.measureText(input.placeholder).width <= input.clientWidth,
+          sideways: board.scrollWidth - board.clientWidth,
+          lines: new Set(heads).size,
+          under: Math.round(box(".tasks-scroll").top - box(".tasks-field").bottom) >= 0,
+          past: [...bar.children].filter((el) => el.getBoundingClientRect().right > bar.getBoundingClientRect().right).length,
+        };
+      });
+      expect(seen, `${name} at ${width} px`).toEqual({ words: true, sideways: 0, lines: name === "quiet" ? 1 : 0, under: true, past: 0 });
+    }
+    // The narrowest window with the most in its title bar: Clear beside the count, and a talk's longest line.
+    await searchField(page).fill("a");
+    await expect(page.getByTestId("tasks-clear")).toBeVisible();
+    await page.getByTestId("talk-mic").evaluate((el) => void (el.textContent = "Waiting for your answer: microphone off"));
+    const ends = await page.locator(".titlebar button").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().right)));
+    expect(Math.max(...ends), `${name}: the title bar's last button`).toBeLessThanOrEqual(900);
+    await closeAll(started);
+  }
 });
 
-test("D126: every chip and the search box show their edge at rest (3:1) and their text at 4.5:1, in both themes", async () => {
+test("D126: the field and its list show their edge at rest (3:1) and their text at 4.5:1, in both themes", async () => {
   const { fixture: started } = await startKernel(reviewInit(waitingItems()));
   const page = await openWith(started);
-  await page.getByRole("group", { name: "Filter by state" }).getByRole("button", { name: /^Working/ }).click();
+  const check = async (what: string, edgesOf: string, textOf: string): Promise<void> => {
+    for (const theme of THEMES) {
+      await setTheme(page, theme);
+      expect((await edgeRows(page, edgesOf)).length, `${what} ${theme}: controls checked`).toBeGreaterThan(0);
+      // Polled: the field's edge fades to its resting colour when focus leaves it and when the theme changes.
+      await expect.poll(async () => (await edgeRows(page, edgesOf)).filter((r) => r.ratio < 3), `${what} ${theme}: an edge under 3:1`).toEqual([]);
+      const text = await contrastRows(page, textOf);
+      expect(text.length, `${what} ${theme}: words checked`).toBeGreaterThan(3);
+      expect(text.filter((r) => r.ratio < 4.5), `${what} ${theme}: text under 4.5:1`).toEqual([]);
+    }
+  };
+  const words = ".tasks-col-label:not(:has(button)), .tasks-head-press, .tasks-col-head .badge, .tasks-failed, .tasks-tag, .tasks-subtitle";
+  await searchField(page).click();
+  await check("list", ".tasks-failed", ".tasks-pick, .tasks-pick-count, .tasks-picks-head");
+  await page.getByRole("option", { name: "Sessions 4" }).click();
   await blur(page);
   await page.mouse.move(0, 0);
-  for (const theme of THEMES) {
-    await setTheme(page, theme);
-    const edges = await edgeRows(page, ".tasks-chip, .tasks-filter .field");
-    expect(edges.length, `${theme}: controls checked`).toBe(13);
-    expect(edges.filter((r) => r.ratio < 3), `${theme}: an edge under 3:1`).toEqual([]);
-    const text = await contrastRows(page, ".tasks-chip, .tasks-filter .field-label, .tasks-filter-status");
-    expect(text.filter((r) => r.ratio < 4.5), `${theme}: text under 4.5:1`).toEqual([]);
-  }
+  await check("picked", ".tasks-find .field", words);
+  await page.getByTestId("tasks-clear").click();
+  await page.getByTestId("tasks-press-done").click();
+  await blur(page);
+  await page.mouse.move(0, 0);
+  await check("one column", ".tasks-find .field", words);
   await page.evaluate(() => {
     delete document.documentElement.dataset.theme;
   });
 });
 
-test("D126: the search and filter states, in light and dark", async ({}, testInfo) => {
+test("D126: the field's and the board's states, in light and dark", async ({}, testInfo) => {
   test.setTimeout(120_000);
   if (SEARCH_EVIDENCE) {
     mkdirSync(SEARCH_DIR, { recursive: true });
@@ -1578,6 +1651,7 @@ test("D126: the search and filter states, in light and dark", async ({}, testInf
   }
   const shots: string[] = [];
   const shootSearch = async (page: Page, state: (typeof SEARCH_SHOTS)[number]): Promise<void> => {
+    await page.mouse.move(0, 0);
     for (const theme of THEMES) {
       await setTheme(page, theme);
       const file = `tasks-${state}-${theme}.png`;
@@ -1590,28 +1664,35 @@ test("D126: the search and filter states, in light and dark", async ({}, testInf
       delete document.documentElement.dataset.theme;
     });
   };
-  const { fixture: started } = await startKernel(reviewInit(waitingItems()));
+  const { fixture: calm } = await startKernel({ items: quietItems() });
+  const quiet = await openWith(calm);
+  await resize(quiet, 1440, 900);
+  await shootSearch(quiet, "quiet");
+  await resize(quiet, 900, 900);
+  await shootSearch(quiet, "quiet-narrow");
+  await closeAll(calm);
+
+  const { fixture: started } = await startKernel(reviewInit(waitingItems()), WORKING_RUN);
   const page = await openWith(started);
-  const search = page.getByRole("searchbox", { name: "Search tasks" });
-  await search.fill("review");
-  await expect(page.getByTestId("tasks-filter-status")).toHaveText("Showing 4 of 10 cards.");
-  await shootSearch(page, "search");
-  await search.fill("");
-  await page.getByRole("group", { name: "Filter by state" }).getByRole("button", { name: /^Needs you/ }).click();
-  await expect(page.locator("[data-card-key]")).toHaveCount(2);
+  await expect(page.getByTestId("tasks-subtitle")).toHaveText("11 cards · 4 working");
+  await resize(page, 900, 900);
+  await shootSearch(page, "busy-narrow");
+  await resize(page, 1440, 900);
+  await shootSearch(page, "busy");
+  await searchField(page).click();
+  await expect(page.getByTestId("tasks-picks")).toBeVisible();
+  await shootSearch(page, "list");
+  await page.getByRole("option", { name: "Sessions 4" }).click();
   await blur(page);
-  await shootSearch(page, "chips");
-  await search.fill("deploy");
+  await shootSearch(page, "picked");
+  await searchField(page).fill("deploy");
   await expect(page.getByTestId("tasks-no-match")).toBeVisible();
   await blur(page);
   await shootSearch(page, "no-match");
-  await closeAll(started);
-  // Counts: a Working run card on the board; the title bar's line and the chips agree.
-  const { fixture: withRun } = await startKernel(reviewInit(waitingItems()), WORKING_RUN);
-  const runPage = await openWith(withRun);
-  await expect(runPage.getByTestId("tasks-subtitle")).toHaveText("11 cards · 4 working");
-  await blur(runPage);
-  await shootSearch(runPage, "counts");
+  await page.getByTestId("tasks-no-match-clear").click();
+  await page.getByTestId("tasks-press-done").click();
+  await blur(page);
+  await shootSearch(page, "column");
   expect(shots.sort()).toEqual(SEARCH_SHOTS.flatMap((s) => THEMES.map((t) => `tasks-${s}-${t}.png`)).sort());
 });
 

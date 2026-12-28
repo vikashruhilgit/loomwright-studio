@@ -930,7 +930,7 @@ describe("routing a message (the handler)", () => {
     expect(rows(store)[0]?.detail).toMatch(/^session_failed: /);
   });
 
-  it("a session that completes with no successful result fails the row; an empty successful reply is still a reply", async () => {
+  it("a session that completes with no successful result fails the row, and so does a reply with no words (D266)", async () => {
     setModel();
     const store = openStore();
     enqueueMessage(store, { text: "hi", agent: "wright" });
@@ -939,7 +939,8 @@ describe("routing a message (the handler)", () => {
     expect(rows(store)[0]?.detail).toMatch(/^session_completed_without_reply: /);
     enqueueMessage(store, { text: "again", agent: "wright" });
     await tickBrain(store, stubSessions(store, { ending: { status: "completed", reply: "" } }));
-    await vi.waitFor(() => expect(rows(store)[1]).toMatchObject({ status: "replied", reply_text: "" }));
+    await vi.waitFor(() => expect(rows(store)[1]).toMatchObject({ status: "failed", reply_text: null }));
+    expect(rows(store)[1]?.detail).toBe("session_completed_without_reply: the session ended without saying anything");
   });
 
   it("malformed settings at the handler: the row fails settings_invalid naming the file, no session, the file untouched", async () => {

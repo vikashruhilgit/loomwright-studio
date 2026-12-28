@@ -1,16 +1,22 @@
 /* The talk with Wright (`TalkView.tsx`), from the approved mockup (docs/design/mockups/voice-mode.html). */
 .talk-control {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: var(--space-3);
   margin-left: auto;
   -webkit-app-region: no-drag;
 }
+.talk-control > .btn {
+  flex: none;
+}
+/* In a narrow window its longest line gives way, so the button never leaves the bar. */
 .talk-mic {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-secondary);
@@ -20,6 +26,8 @@
   color: var(--ink);
 }
 .talk-mic[data-on]::before {
+  display: inline-block;
+  margin-right: 6px;
   content: "";
   width: 8px;
   height: 8px;

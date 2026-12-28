@@ -40,6 +40,7 @@ import { EMAIL_ID, EmailServiceError, gmailService } from "./gmail.js";
 import type { EmailConversation, EmailFailureCode, EmailMessage, EmailSearch, EmailService } from "./gmail.js";
 import { draftMailboxes, recordMadeDraft } from "./made-drafts.js";
 import { askToSend } from "./send.js";
+import { HIDING, cleanBody, cleanLine, jsonBytes } from "../untrusted-text.js";
 
 /** The connector kind behind the email tools. */
 export const EMAIL_KIND = "gmail";
@@ -59,13 +60,6 @@ const MAX_RECIPIENTS = 50;
 const ADDRESS = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,250}[A-Za-z0-9])?\.[A-Za-z]{2,63}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-// eslint-disable-next-line no-control-regex
-const CONTROL_BUT_LINES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
-/** Characters that reorder or hide text: bidi controls, zero-width space, word joiner, byte-order mark, Unicode tags. Joiners stay: emoji and several scripts need them. */
-const HIDING = /[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
-
-const cleanBody = (text: string): string => text.replace(/\r\n?/g, "\n").replace(CONTROL_BUT_LINES, "").replace(HIDING, "");
-const cleanLine = (text: string): string => cleanBody(text).replace(/\s+/g, " ").trim().slice(0, 1_000);
 
 function cleanMessage(m: EmailMessage): EmailMessage {
   return {
@@ -81,17 +75,15 @@ function cleanMessage(m: EmailMessage): EmailMessage {
   };
 }
 
-const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
-
 /** `m` in at most `room` bytes of JSON: its body cut to fit, or `undefined` when even its header does not. */
 function fitMessage(m: EmailMessage, room: number): { readonly message: EmailMessage; readonly cut: boolean } | undefined {
-  if (bytes(m) <= room) return { message: m, cut: false };
+  if (jsonBytes(m) <= room) return { message: m, cut: false };
   if (m.body === undefined) return undefined;
   let low = 0;
   let high = m.body.length;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (bytes({ ...m, body: m.body.slice(0, mid) }) <= room) low = mid;
+    if (jsonBytes({ ...m, body: m.body.slice(0, mid) }) <= room) low = mid;
     else high = mid - 1;
   }
   // Never half of a surrogate pair.
@@ -113,7 +105,7 @@ function fitConversation(c: EmailConversation): { readonly value: Record<string,
       left.unshift(m.message_id);
       continue;
     }
-    room -= bytes(fit.message) + 1;
+    room -= jsonBytes(fit.message) + 1;
     cut ||= fit.cut;
     kept.unshift(fit.message);
   }
@@ -257,7 +249,7 @@ const search: Build = (m) =>
       let room = EMAIL_RESULT_MAX_BYTES;
       for (const { c, mailbox } of inTurn.slice(0, lists.length > 1 ? limit : EMAIL_SEARCH_MAX)) {
         const value = { ...where(ctx.store, mailbox), thread_id: c.thread_id, messages_total: c.messages_total, messages: c.messages.map(cleanMessage) };
-        room -= bytes(value) + 1;
+        room -= jsonBytes(value) + 1;
         if (room < 0) break;
         shown.push(value);
       }

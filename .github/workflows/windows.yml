@@ -40,13 +40,13 @@ jobs:
         run: git config --global core.autocrlf true
 
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Scripts keep their line endings
         run: node app/scripts/windows-proof/line-endings.mjs
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -88,7 +88,7 @@ jobs:
         run: git config --global core.autocrlf true
 
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Each part has its own shorter limit and says its name when it reaches it.
       - name: Start the kernel in Linux and ask it from Windows
