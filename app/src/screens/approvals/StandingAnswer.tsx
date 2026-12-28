@@ -19,6 +19,9 @@ import { readQuestionSettings, replyProblem, saveQuestionSettings, send } from "
 import type { Reply } from "../schedules/model";
 import { printable } from "./printable";
 import type { OwnerQuestion, QuestionDraft } from "./QuestionCard";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 const problemOf = (reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, request: string): string =>
   reply.kind === "refused" ? printable(reply.message ?? reply.error) : printable(replyProblem(request, reply));
@@ -99,7 +102,7 @@ function StandingRow({ api, approvalId, index, kind, row, playbook, preferred, s
   const [pick, setPick] = useState<string | undefined>(undefined);
   const [scope, setScope] = useState<"project" | "playbook">("project");
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const k = printable(kind);
   const chosen = pick ?? (allowed.some((o) => o.label === preferred) ? preferred : allowed[0]?.label);
@@ -110,7 +113,7 @@ function StandingRow({ api, approvalId, index, kind, row, playbook, preferred, s
     setProblem(null);
     const reply = await send<StandingAnswerResponse>(api, { method: "POST", path: "/approvals/:id/standing-answer", params: { id: approvalId }, body: { answer: chosen, question: index, scope } });
     setBusy(false);
-    if (reply.kind !== "ok") return setProblem(problemOf(reply, "POST /approvals/:id/standing-answer"));
+    if (reply.kind !== "ok") return setProblem(replyFailed(reply, { action: "Make a standing answer", request: "POST /approvals/:id/standing-answer", undone: "nothing was changed", check: "Look at the line here before you press it again." }));
     setOpen(false);
     setDone(`Done. Studio now answers ${k} with “${printable(reply.body.standing_answer.answer)}” for you${reply.body.standing_answer.playbook === null ? " in this project" : " in this playbook's runs"}, this card too if it's still waiting.`);
     onChanged();
@@ -120,7 +123,7 @@ function StandingRow({ api, approvalId, index, kind, row, playbook, preferred, s
     setProblem(null);
     const reply = await send<StandingAnswerResponse>(api, { method: "POST", path: "/standing-answers/:id/revoke", params: { id } });
     setBusy(false);
-    if (reply.kind !== "ok") return setProblem(problemOf(reply, "POST /standing-answers/:id/revoke"));
+    if (reply.kind !== "ok") return setProblem(replyFailed(reply, { action: "Revoke a standing answer", request: "POST /standing-answers/:id/revoke", undone: "nothing was changed", check: "Look at the line here before you press it again." }));
     setDone(`Undone. ${k} comes to you (or the Manager) again; cards it already answered stay answered.`);
     onChanged();
   };
@@ -176,11 +179,7 @@ function StandingRow({ api, approvalId, index, kind, row, playbook, preferred, s
         </fieldset>
       )}
       <ManagerRoute api={api} kind={kind} settings={settings} workspaceId={workspaceId} onChanged={onChanged} />
-      {problem === null ? null : (
-        <p className="approvals-well-note" role="alert" data-testid="standing-problem">
-          {`Nothing changed: ${problem}`}
-        </p>
-      )}
+      <FailureText failure={problem} className="approvals-well-note" testId="standing-problem" />
       {done === null ? null : (
         <p className="approvals-well-note" role="status" data-testid="standing-done">
           {done}
@@ -193,7 +192,7 @@ function StandingRow({ api, approvalId, index, kind, row, playbook, preferred, s
 /** D57 from the card: add the kind to the Manager's allowed kinds, or say why it can't be. */
 function ManagerRoute({ api, kind, settings, workspaceId, onChanged }: { readonly api: StudioBridge; readonly kind: string; readonly settings: ProjectQuestionSettingsResponse | undefined; readonly workspaceId: number; readonly onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   if (settings === undefined) return null;
   const k = printable(kind);
   if (settings.auto_mode === true) return <p className="approvals-well-note" data-testid="standing-manager-auto">{`Your Manager answers ${k} already: auto mode is on for this project.`}</p>;
@@ -203,29 +202,29 @@ function ManagerRoute({ api, kind, settings, workspaceId, onChanged }: { readonl
     setProblem(null);
     const reply = await saveQuestionSettings(api, workspaceId, { allowed_kinds: [...next], ...(settings.auto_mode === undefined ? {} : { auto_mode: false }) });
     setBusy(false);
-    if (reply.kind !== "ok") setProblem(problemOf(reply, "PUT /loomwright/workspaces/:id/manager/questions"));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save which questions the Manager answers", request: "PUT /loomwright/workspaces/:id/manager/questions", undone: "nothing was changed", check: "Look at the line here before you press it again." }));
     else onChanged();
   };
   if (allowed.includes(kind)) {
     return (
-      <p className="approvals-well-note" data-testid="standing-manager-allowed">
+      <div className="approvals-well-note" data-testid="standing-manager-allowed">
         {`Your Manager may answer ${k} (allowed kinds). `}
         <Button size="row" variant="ghost" loading={busy} onClick={() => void save(allowed.filter((x) => x !== kind))} data-testid="standing-manager-remove">
           Stop that
         </Button>
-        {problem === null ? null : <span role="alert">{` Nothing changed: ${problem}`}</span>}
-      </p>
+        <FailureText failure={problem} />
+      </div>
     );
   }
   if (!settings.selectable.includes(kind)) {
     return <p className="approvals-well-note" data-testid="standing-manager-locked">{`Loomwright lets no policy answer ${k}, so only auto mode lets the Manager answer it (Manager and questions, in Settings).`}</p>;
   }
   return (
-    <p className="approvals-well-note">
+    <div className="approvals-well-note">
       <Button size="row" variant="ghost" className="approvals-line-button" loading={busy} onClick={() => void save([...allowed, kind])} data-testid="standing-manager-add">
         {`Let the Manager answer ${k}`}
       </Button>
-      {problem === null ? null : <span role="alert">{` Nothing changed: ${problem}`}</span>}
-    </p>
+      <FailureText failure={problem} />
+    </div>
   );
 }

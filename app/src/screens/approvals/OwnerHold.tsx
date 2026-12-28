@@ -6,10 +6,13 @@
 // (`POST /approvals/:id/hold`, `/release`, each an event); this control sets and lifts it and says what it does. It
 // decides nothing: the card's own Answer and Decline stay as they are, and answering a held card is the owner's answer.
 import { useEffect, useState } from "react";
-import type { Approval, ApprovalDecisionResponse, StudioBridge } from "../../api/contract";
+import type { ApiResult, Approval, ApprovalDecisionResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { timeText } from "../../components/format";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 
 /** What the control says while the card is held. */
 export const HELD_TEXT = "Left for you. The Manager won't answer it, even in auto mode, and no run session can answer it for you.";
@@ -35,7 +38,7 @@ export function OwnerHold({ api, approval, disabled, onChanged }: OwnerHoldProps
   // The kernel's last answer for this card wins until the listing catches up with it.
   const [held, setHeld] = useState<{ readonly held_at: string } | undefined>(approval.owner_hold);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<Failure | undefined>(undefined);
   useEffect(() => {
     setHeld(approval.owner_hold);
     setError(undefined);
@@ -44,19 +47,18 @@ export function OwnerHold({ api, approval, disabled, onChanged }: OwnerHoldProps
   const toggle = async (): Promise<void> => {
     setBusy(true);
     setError(undefined);
+    const path = held === undefined ? "/approvals/:id/hold" : "/approvals/:id/release";
+    let result: ApiResult<ApprovalDecisionResponse> | undefined;
     try {
-      const result = await api.request<ApprovalDecisionResponse>({ method: "POST", path: held === undefined ? "/approvals/:id/hold" : "/approvals/:id/release", params: { id: approval.id } });
-      if (result.ok) {
-        setHeld(result.body.approval.owner_hold);
-        onChanged(result.body.approval);
-      } else {
-        setError("body" in result && typeof result.body.message === "string" ? result.body.message : "Studio couldn't change the hold. Nothing changed.");
-      }
+      result = await api.request<ApprovalDecisionResponse>({ method: "POST", path, params: { id: approval.id } });
     } catch {
-      setError("Studio couldn't reach the kernel. Nothing changed.");
-    } finally {
-      setBusy(false);
+      // `undefined`: it never left the app.
     }
+    setBusy(false);
+    if (result?.ok === true) {
+      setHeld(result.body.approval.owner_hold);
+      onChanged(result.body.approval);
+    } else setError(failed(result, { action: held === undefined ? "Leave a question for me" : "Let auto mode answer a question", request: `POST ${path}`, undone: "nothing was changed", check: "Look at the card before you press it again." }));
   };
 
   const at = held === undefined ? "" : clock(held.held_at);
@@ -74,9 +76,11 @@ export function OwnerHold({ api, approval, disabled, onChanged }: OwnerHoldProps
         {held === undefined ? "Leave for me" : "Let auto mode answer"}
       </Button>
       {error === undefined ? null : (
-        <p className="approvals-notice" data-tone="danger" role="status">
-          {error}
-        </p>
+        <FailureLine report={error.report}>
+          <p className="approvals-notice" data-tone="danger" role="status">
+            {error.text}
+          </p>
+        </FailureLine>
       )}
     </div>
   );

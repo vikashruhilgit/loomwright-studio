@@ -53,8 +53,8 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { type Reply } from "../schedules/model";
-import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveHelpHoldMinutes, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
+import { replyFailed } from "../schedules/model";
+import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, saveOverlapPolicy, saveHelpHoldMinutes, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { dayText, timeText } from "./model";
 import { workspaceLink } from "./route";
 import { AboutToggle, type Choice, ChoiceList, Note, OldRead, ROW_READING, ROW_UNREAD, SettingList, SettingPanel, SettingRow, Unread } from "./parts";
@@ -67,14 +67,11 @@ import { LaneDefaultSetting } from "./LaneDefaultSetting";
 import { StandingAnswers } from "./StandingAnswers";
 import { WaveSetting, repoLine, sourceWords, useWaveRead } from "./WaveSetting";
 import { useDraft, useKept } from "../../shell/navigation";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
 export const RUN_STOP_QUESTION = "run_stop_question";
-
-/** A refusal in words: the kernel's message when it sent one, else its code. */
-function refusalText(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, request: string): string {
-  return reply.kind === "refused" ? safe(reply.message ?? reply.error) : replyProblem(request, reply);
-}
 
 /** A whole number from `min` to `max`, null for an empty field, or undefined when the text is neither. */
 export function wholeOrEmpty(text: string, min: number, max: number): number | null | undefined {
@@ -157,7 +154,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
   // The owner's pick: a crew member's id, NO_MANAGER, or null for "what is stored".
   const [picked, setPicked] = useDraft<string | null>(`settings-manager:${workspace}:picked`, null);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const current = manager.read.lastOk?.manager ?? null;
   // Wright never fills the slot (the kernel refuses it); every other crew member is offered and the kernel checks it.
   const crew = (roster.read.lastOk?.agents ?? []).filter((a) => a.id !== WRIGHT_ID);
@@ -166,7 +163,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
     setProblem(null);
     const reply = await setManager(api, workspace, agent);
     setBusy(false);
-    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/manager"));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Set the project's Manager", request: "PUT /loomwright/workspaces/:id/manager", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else setPicked(null);
     manager.reload();
   };
@@ -208,11 +205,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
     >
       <OldRead testId="loomwright-settings-manager-old" polled={manager} />
       {crew.length === 0 && roster.read.lastOk !== undefined ? <Note testId="loomwright-settings-manager-none">{current === null ? "No crew member to pick yet. Switching automation on asks Wright to draft one." : "No other crew member to switch to."}</Note> : null}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-manager-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-settings-manager-problem" />
     </SettingRow>
   );
 }
@@ -323,14 +316,14 @@ const HELP_HOLD_CHOICES = [5, 10, 15, 30, 60, 120, 240] as const;
 /** D206: how long the Manager waits after "Help me decide" brings its help. Saved as it is picked. */
 function HelpHoldSetting({ api, workspace, minutes, reload }: Pick<TabProps, "api" | "workspace"> & { readonly minutes: number; readonly reload: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const choices = [...new Set([...HELP_HOLD_CHOICES, minutes])].sort((a, b) => a - b);
   const pick = async (next: number): Promise<void> => {
     setBusy(true);
     setProblem(null);
     const reply = await saveHelpHoldMinutes(api, workspace, next);
     setBusy(false);
-    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/manager/help-hold"));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save how long a question waits", request: "PUT /loomwright/workspaces/:id/manager/help-hold", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     reload();
   };
   const title = "After “Help me decide”, the Manager waits";
@@ -347,11 +340,7 @@ function HelpHoldSetting({ api, workspace, minutes, reload }: Pick<TabProps, "ap
         </SelectField>
       }
     >
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" />
     </SettingRow>
   );
 }
@@ -409,7 +398,7 @@ function QuestionSettings({ api, workspace, pollMs, polled }: Pick<TabProps, "ap
   const settings = read.lastOk;
   const form = useOwnerDraft<QuestionForm>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [saved, setSaved] = useState(false);
   const [open, setOpen] = useKept(`about:settings-questions:${workspace}`, false);
   const headId = useId();
@@ -470,7 +459,7 @@ function QuestionSettings({ api, workspace, pollMs, polled }: Pick<TabProps, "ap
     const reply = await saveQuestionSettings(api, workspace, { allowed_kinds: allowed, ...(autoKnown ? { auto_mode: auto } : {}) });
     setBusy(false);
     // A refused save keeps the owner's edit on screen; an accepted one gives way to the read that follows.
-    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/manager/questions"));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save which questions the Manager answers", request: "PUT /loomwright/workspaces/:id/manager/questions", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else {
       setSaved(true);
       form.saved();
@@ -566,11 +555,7 @@ function QuestionSettings({ api, workspace, pollMs, polled }: Pick<TabProps, "ap
           </span>
         ) : null}
       </div>
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-questions-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-settings-questions-problem" />
     </>,
     { "data-answers-nothing": settings.answers_nothing ? "true" : undefined, "data-auto": settings.auto_mode === true ? "true" : undefined, "data-allowed": String(settings.allowed_kinds.length) },
   );
@@ -649,7 +634,7 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
   const body = read.lastOk;
   const form = useOwnerDraft<OverlapForm>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const [open, setOpen] = useKept(`settings-merge-overlap:${workspace}:open`, false);
   const limitsId = useId();
@@ -680,7 +665,7 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
     setSaid(null);
     const reply = await saveOverlapPolicy(api, workspace, { mode: shown.mode, simple: { max_files: files, max_hunks: hunks, max_hunk_lines: lines } });
     setBusy(false);
-    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/merge-overlap/policy"));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save what counts as a simple overlap", request: "PUT /loomwright/workspaces/:id/merge-overlap/policy", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else {
       setSaid(`Saved. ${OVERLAP_WHEN}${reply.body.line === "" ? "" : ` Loomwright: ${safe(reply.body.line)}`}`);
       form.saved();
@@ -757,11 +742,7 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
           {said}
         </p>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-overlap-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-settings-overlap-problem" />
     </SettingRow>
   );
 }

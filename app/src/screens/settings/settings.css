@@ -152,6 +152,10 @@
   background: var(--surface-sunken);
   color: var(--ink-secondary);
 }
+.failure-line:has(> .settings-notice) {
+  margin: var(--space-3) var(--space-5) 0;
+}
+.settings-blk > .failure-line:has(> .settings-notice),
 .settings-blk > .settings-notice {
   margin: 0;
 }

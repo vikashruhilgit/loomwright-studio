@@ -162,7 +162,7 @@ describe("the disk detail page (D133)", () => {
     fireEvent.click(within(item).getByTestId(IDS.clean));
     fireEvent.click(within(item).getByTestId(IDS.confirmAsk));
     await settle();
-    expect(within(item).getByTestId(IDS.refused).textContent).toBe("/Users/owner/Downloads/Xcode_16.dmg is a link: Studio never moves a link's target.");
+    expect(within(item).getByTestId(IDS.refused).textContent).toBe("That path is a link: Studio never moves a link's target. Nothing was asked.");
     expect(within(item).queryByTestId(IDS.asked)).toBeNull();
   });
 

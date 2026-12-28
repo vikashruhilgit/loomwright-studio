@@ -25,6 +25,8 @@ import type {
   UnreachedRepo,
 } from "../../api/contract";
 import { githubGranted, isRecord, MCP_KIND_LABELS, orderRoster, outcomeOf } from "../team/model";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** The ids the unit tests and the e2e spec target; the screen sets no other test id. */
 export const INTEGRATIONS_TEST_IDS = {
@@ -244,7 +246,7 @@ export const INTEGRATIONS_TEST_IDS = {
  */
 export type Reply<R> =
   | { readonly kind: "ok"; readonly status: number; readonly body: R }
-  | { readonly kind: "unreachable"; readonly message: string }
+  | { readonly kind: "unreachable"; readonly message: string; readonly connection?: Extract<ApiResult<unknown>, { readonly status: 0 }>["connection"] }
   | { readonly kind: "refused"; readonly status: number; readonly error: string; readonly message: string | undefined; readonly body: ApiError }
   | { readonly kind: "failed"; readonly message: string };
 
@@ -258,7 +260,7 @@ function unansweredText(result: ApiResult<unknown> | undefined): string {
 export function replyOf<R>(result: ApiResult<R> | undefined): Reply<R> {
   if (result === undefined) return { kind: "failed", message: unansweredText(undefined) };
   if (result.ok) return { kind: "ok", status: result.status, body: result.body };
-  if ("connection" in result) return { kind: "unreachable", message: unansweredText(result) };
+  if ("connection" in result) return { kind: "unreachable", message: unansweredText(result), connection: result.connection };
   const body: ApiError = typeof result.body === "object" && result.body !== null ? result.body : { error: `HTTP ${result.status}` };
   const error = typeof body.error === "string" && body.error !== "" ? body.error : `HTTP ${result.status}`;
   const message = typeof body.message === "string" && body.message !== "" ? body.message : undefined;
@@ -518,7 +520,7 @@ export type Refusal =
   | { readonly kind: "write"; readonly drops: readonly string[] }
   /** `token_permissions_unknown`: the sheet's own copy, which points at the confirmation box. */
   | { readonly kind: "permissions_unknown" }
-  | { readonly kind: "other"; readonly text: string };
+  | { readonly kind: "other"; readonly failure: Failure };
 
 /** "Pull requests: write → set to Read-only": one line per write permission, with GitHub's level as reported. */
 export function dropLine(permission: string, level: string): string {
@@ -547,7 +549,7 @@ export function refusalOf(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }
   if (reply.kind === "refused" && reply.error === "token_invalid") return { kind: "invalid" };
   if (reply.kind === "refused" && reply.error === "token_write_scoped") return { kind: "write", drops: writePermissionsOf(reply.body) };
   if (reply.kind === "refused" && reply.error === "token_permissions_unknown") return { kind: "permissions_unknown" };
-  return { kind: "other", text: replyText(reply) };
+  return { kind: "other", failure: replyFailed(reply, { action: "Connect GitHub with a token", request: "POST /connectors/github/token", undone: "nothing was connected", check: "Look at the connection before you paste the token again." }) };
 }
 
 // ---- Agents ------------------------------------------------------------------------------------------

@@ -119,7 +119,7 @@ describe("Team: usage state and archive (hk-1)", () => {
     const inspector = await screen.findByTestId("team-inspector");
     expect(within(inspector).getByTestId("team-insp-usage").textContent).toMatch(/^In use/);
     fireEvent.click(within(inspector).getByRole("button", { name: "Archive" }));
-    await waitFor(() => expect(within(inspector).getByTestId("team-insp-notice").textContent).toBe("in_use_by_playbook: ada is used by enabled playbook #21 ticket-runner: turn it off or archive it first"));
+    await waitFor(() => expect(within(inspector).getByTestId("team-insp-notice").textContent).toBe("ada is used by enabled playbook #21 ticket-runner: turn it off or archive it first. Nothing was changed."));
     expect(requests(kernel, "POST /agents/:id/archive")[0]).toMatchObject({ params: { id: "ada" } });
     expect(names()).toEqual(["Wright", "Ada"]);
   });

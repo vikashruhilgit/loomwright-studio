@@ -44,6 +44,9 @@ import { ChevronGlyph, ExternalGlyph, ExternalLink, WarnGlyph } from "./parts";
 import { SavedToast } from "./saves";
 import "./integrations.css";
 import { useDraft, useKept } from "../../shell/navigation";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 // ---- Data ----------------------------------------------------------------------------------------
 
@@ -253,9 +256,6 @@ export function UnreachedRepos({
 
 const CHOICE_ORDER: readonly RepoPolicyChoice[] = ["make_public_or_upgrade", "trust_unprotected", "safe_mode"];
 
-/** The kernel's words for a write that did not land. */
-const failedText = (what: string, reason: string): string => `Couldn't ${what}: ${reason}`;
-
 interface RuleEditorProps {
   readonly api: StudioBridge;
   readonly policy: RepoPolicy;
@@ -272,7 +272,7 @@ function RuleEditor({ api, policy, offline, now, onUpdated }: RuleEditorProps) {
   const [confirmingTrust, setConfirmingTrust] = useState(false);
   const [trusting, setTrusting] = useState(false);
   const [safe, setSafe] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState<Failure | undefined>(undefined);
   const [linkFailure, setLinkFailure] = useState<string | undefined>(undefined);
   const sending = useRef(false);
   useEscape(confirmingTrust, () => setConfirmingTrust(false));
@@ -303,7 +303,7 @@ function RuleEditor({ api, policy, offline, now, onUpdated }: RuleEditorProps) {
     sending.current = false;
     setBusy(undefined);
     if (reply.kind !== "ok") {
-      setNotice(failedText(what === "detect" ? "read this repo again" : "save this", replyText(reply)));
+      setNotice(replyFailed(reply, { action: what === "detect" ? "Read a repo's protection again" : "Save who approves a merge", request: what === "detect" ? "POST /repos/policy/:owner/:repo/detect" : "POST /repos/policy/:owner/:repo", undone: what === "detect" ? "nothing was read" : "nothing was changed", check: "Look at the repo's rule here before you press it again." }));
       return;
     }
     if (what !== "detect") {
@@ -479,9 +479,11 @@ function RuleEditor({ api, policy, offline, now, onUpdated }: RuleEditorProps) {
       )}
 
       {notice === undefined ? null : (
-        <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.policyNotice}>
-          {notice}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.policyNotice}>
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
 
       <details className="integrations-more-fold" data-testid={IDS.policyDetected}>

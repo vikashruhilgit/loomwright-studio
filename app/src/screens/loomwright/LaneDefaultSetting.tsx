@@ -11,11 +11,14 @@ import type { LaneDefaultView, StudioBridge, WaveModeView } from "../../api/cont
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { readLaneDefault, replyProblem, setLaneDefault, usePolledRead } from "./cockpit-api";
+import { readLaneDefault, setLaneDefault, usePolledRead } from "./cockpit-api";
 import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { repoLine } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
 import { WORDS } from "../../platform/words";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** Loomwright's bounds for a set default; 0 is "not set". */
 export const LANE_DEFAULT_MIN = 2;
@@ -60,7 +63,7 @@ export function LaneDefaultSetting({ api, workspace, pollMs, wave: shared }: { r
   const wave: WaveModeView | undefined = shared?.state === "available" ? shared : read.lastOk?.wave;
   const form = useOwnerDraft<number>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   // An install that doesn't declare the key has nothing for the owner to set: no row at all.
   if (view?.state === "undeclared") return null;
@@ -91,8 +94,7 @@ export function LaneDefaultSetting({ api, workspace, pollMs, wave: shared }: { r
     setSaid(null);
     const reply = await setLaneDefault(api, workspace, { value: shown });
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem(`PUT ${PATH}`, reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save the default number of lanes", request: "PUT /loomwright/workspaces/:id/lane-default", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else if (reply.body.ok !== true) {
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
@@ -152,11 +154,7 @@ export function LaneDefaultSetting({ api, workspace, pollMs, wave: shared }: { r
           {said}
         </p>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-lane-default-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-settings-lane-default-problem" />
     </SettingRow>
   );
 }

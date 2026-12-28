@@ -8,9 +8,12 @@ import type { LaneLimitResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { readLaneLimit, replyProblem, setLaneLimit, usePolledRead } from "./cockpit-api";
+import { readLaneLimit, setLaneLimit, usePolledRead } from "./cockpit-api";
 import { Note, ReadNote, SettingRow } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** D139: the row's status: what is in effect, and the lanes the kernel last saw running (the box shows the number). */
 export function laneLimitLine(view: LaneLimitResponse): string {
@@ -31,7 +34,7 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
   const view = read.lastOk;
   const box = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const about = (max: number) => (
     <>
       <p data-testid="loomwright-lane-limit-help">{LANE_LIMIT_HELP}</p>
@@ -57,8 +60,7 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
     setProblem(null);
     const reply = await setLaneLimit(api, { lanes_at_once: value });
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /automate/lane-limit", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save the lane limit", request: "PUT /automate/lane-limit", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else box.saved();
     reload();
   };
@@ -99,11 +101,7 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
       {(view.seen?.unread ?? []).length === 0 ? null : (
         <Note testId="loomwright-lane-limit-unread">{`Some runs' holds can't be read: ${(view.seen?.unread ?? []).map((u) => safe(u)).join("; ")}.`}</Note>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-lane-limit-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-lane-limit-problem" />
     </SettingRow>
   );
 }

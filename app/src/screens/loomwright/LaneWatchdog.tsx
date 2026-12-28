@@ -8,10 +8,12 @@ import { useState } from "react";
 import type { LaneWatchdogAction, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
-import { safe } from "../settings/model";
-import { readLaneWatchdog, replyProblem, setLaneWatchdog, usePolledRead } from "./cockpit-api";
+import { readLaneWatchdog, setLaneWatchdog, usePolledRead } from "./cockpit-api";
 import { ReadNote, SettingRow } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** The watchdog's period bounds (`PUT /automate/lane-watchdog`). */
 export const WATCHDOG_MINUTES_MAX = 1440;
@@ -63,7 +65,7 @@ export function LaneWatchdog({ api, pollMs }: { readonly api: StudioBridge; read
   const setting = read.lastOk?.setting;
   const form = useOwnerDraft<{ readonly minutes: string; readonly action: LaneWatchdogAction }>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   if (setting === undefined) {
     const latest = read.latest;
     return (
@@ -79,8 +81,7 @@ export function LaneWatchdog({ api, pollMs }: { readonly api: StudioBridge; read
     setProblem(null);
     const reply = await setLaneWatchdog(api, value);
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /automate/lane-watchdog", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save the lane watchdog", request: "PUT /automate/lane-watchdog", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else form.saved();
     reload();
   };
@@ -135,11 +136,7 @@ export function LaneWatchdog({ api, pollMs }: { readonly api: StudioBridge; read
       }
       about={ABOUT}
     >
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" />
     </SettingRow>
   );
 }

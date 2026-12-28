@@ -288,12 +288,12 @@ describe("refusalOf", () => {
     expect(refusal(422, { error: "token_write_scoped", write_permissions: "pull_requests" })).toEqual({ kind: "write", drops: [] });
   });
 
-  it("any other refusal is the kernel's message as text, else its code; an unreachable kernel is its own words", () => {
-    expect(refusal(429, { error: "rate_limited", message: "GitHub says wait" })).toEqual({ kind: "other", text: "GitHub says wait" });
-    expect(refusal(500, { error: "connector_failed" })).toEqual({ kind: "other", text: "connector_failed" });
+  it("any other refusal is the shared failure: the kernel's words, that nothing was connected, and what nobody can tell", () => {
+    expect(refusal(429, { error: "rate_limited", message: "GitHub says wait" })).toMatchObject({ kind: "other", failure: { text: "GitHub says wait. Nothing was connected.", report: { code: "rate_limited" } } });
+    expect(refusal(500, { error: "connector_failed" })).toMatchObject({ kind: "other", failure: { text: "Something failed inside the kernel, so Studio can't tell if that worked. Look at the connection before you paste the token again.", report: { code: "connector_failed" } } });
     const down = replyOf<unknown>({ ok: false, status: 0, connection: { state: "not_installed", dataDir: "/x" } });
     if (down.kind === "ok") throw new Error("expected a refusal");
-    expect(refusalOf(down)).toEqual({ kind: "other", text: "The kernel isn't installed." });
+    expect(refusalOf(down)).toMatchObject({ kind: "other", failure: { text: "Couldn't reach the kernel, so nothing was connected.", report: { code: "not_installed" } } });
   });
 });
 

@@ -225,7 +225,8 @@
   min-width: 0;
 }
 .lw-req-dock-row > .loomwright-note,
-.lw-req-dock-row > .loomwright-problem {
+.lw-req-dock-row > .loomwright-problem,
+.lw-req-dock-row > .failure-line {
   flex: 1 1 20rem;
   min-width: 0;
   margin: 0;

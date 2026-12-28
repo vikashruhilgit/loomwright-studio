@@ -6,10 +6,13 @@ import { type ReactNode, useState } from "react";
 import type { StandingAnswer, StandingAnswerResponse, StandingAnswersResponse } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { replyProblem, send, usePolledRead } from "./cockpit-api";
+import { send, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { About, Note, OldRead, Unread } from "./parts";
+import { About, OldRead, Unread } from "./parts";
 import type { TabProps } from "./ProjectTabs";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** `words`: Loomwright's own words for each kind of question, by its code. */
 export function StandingAnswers({ api, workspace, pollMs, words = {} }: Pick<TabProps, "api" | "workspace" | "pollMs"> & { readonly words?: Readonly<Record<string, string>> | undefined }) {
@@ -21,7 +24,7 @@ export function StandingAnswers({ api, workspace, pollMs, words = {} }: Pick<Tab
   );
   const { read, reload } = polled;
   const [busy, setBusy] = useState<number | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const list = read.lastOk;
   if (list === undefined) return <Unread testId="loomwright-settings-standing-state" polled={polled} reading="Reading the standing answers…" failed="Can't read the standing answers. Some may still be in use." route="GET /standing-answers" shape="rows" count={2} />;
   const kindOf = (kind: string): ReactNode => {
@@ -36,7 +39,7 @@ export function StandingAnswers({ api, workspace, pollMs, words = {} }: Pick<Tab
     setProblem(null);
     const reply = await send<StandingAnswerResponse>(api, { method: "POST", path: "/standing-answers/:id/revoke", params: { id: s.id } });
     setBusy(null);
-    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? safe(reply.message ?? reply.error) : replyProblem("POST /standing-answers/:id/revoke", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Revoke a standing answer", request: "POST /standing-answers/:id/revoke", undone: "nothing was changed", check: "Look at the list before you press it again." }));
     reload();
   };
   return (
@@ -57,7 +60,7 @@ export function StandingAnswers({ api, workspace, pollMs, words = {} }: Pick<Tab
         </ul>
       )}
       <OldRead testId="loomwright-settings-standing-old" polled={polled} />
-      {problem === null ? null : <Note testId="loomwright-settings-standing-problem">{`Nothing changed: ${problem}`}</Note>}
+      <FailureText failure={problem} className="loomwright-note" testId="loomwright-settings-standing-problem" />
       {past.length === 0 ? null : (
         <details>
           <summary className="loomwright-quiet">{`Undone or replaced (${past.length})`}</summary>

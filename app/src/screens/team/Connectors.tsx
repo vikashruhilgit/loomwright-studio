@@ -42,6 +42,7 @@ import type { McpCapability, McpConnection, McpConnectionKind, RosterEntry, Stud
 import { Button } from "../../components/Button/Button";
 import { type GithubGrantValue, setAgentConnectors, setAgentMcpTools } from "./actions";
 import { type ConnectorsState, connectorStateText, githubGranted, isRecord, MCP_KIND_LABELS, mcpToolsHeld } from "./model";
+import type { FailureReport } from "../../components/Failure/failure-model";
 
 /** The GitHub level the owner can give an agent: none, read (`github`), or write (`github:write`). */
 export type GithubLevel = "none" | "read" | "write";
@@ -60,6 +61,8 @@ export const WRITE_LINE = "Write lets this member's live playbooks push and comm
 
 /** The result of one grant or revoke, in words: the owner's route answered, or refused. */
 export interface GrantOutcome {
+  /** The change itself failed: the actual error. */
+  readonly report?: FailureReport;
   readonly ok: boolean;
   readonly text: string;
 }
@@ -98,7 +101,7 @@ export function githubLevel(content: unknown, agent: Pick<RosterEntry, "connecto
  */
 export async function changeGithubGrant(api: StudioBridge, agent: { readonly id: string; readonly display_name: string }, level: GithubLevel): Promise<GrantOutcome> {
   const outcome = await setAgentConnectors(api, agent.id, GITHUB_GRANT_VALUES[level]);
-  if (!outcome.ok) return { ok: false, text: outcome.message };
+  if (!outcome.ok) return { ok: false, text: outcome.message, ...(outcome.failure === undefined ? {} : { report: outcome.failure.report }) };
   const name = agent.display_name;
   const changed = outcome.body.changed;
   if (level === "none") return { ok: true, text: changed ? `GitHub revoked from ${name}.` : `${name} already has no GitHub.` };
@@ -129,7 +132,7 @@ export async function changeMcpGrant(
   const label = MCP_KIND_LABELS[kind];
   if (tools.some((tool) => tool.includes(","))) return { ok: false, text: `A ${label} tool name holds a comma, which a grant cannot carry. Nothing was changed.` };
   const outcome = await setAgentMcpTools(api, agent.id, kind, tools);
-  if (!outcome.ok) return { ok: false, text: outcome.message };
+  if (!outcome.ok) return { ok: false, text: outcome.message, ...(outcome.failure === undefined ? {} : { report: outcome.failure.report }) };
   if (!outcome.body.changed) return { ok: true, text: `${agent.display_name}'s ${label} tools were already as set.` };
   if (capability !== undefined) return { ok: true, text: `${label}: ${capability.label} ${capability.on ? "granted to" : "revoked from"} ${agent.display_name}.` };
   if (tools.length === 0) return { ok: true, text: `${label} tools revoked from ${agent.display_name}.` };

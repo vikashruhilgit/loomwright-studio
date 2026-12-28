@@ -295,7 +295,7 @@ describe("Add folder…", () => {
     fireEvent.click(screen.getByTestId(IDS.add));
     await waitFor(() => expect(screen.getByTestId(IDS.notice)).toBeTruthy());
     expect(notice()).toBe(
-      `Not saved: ~/Documents/work/studio-sandbox. ~/Documents/work/studio-sandbox is inside a macOS-protected folder (~/Documents, ~/Desktop, ~/Downloads, ~/Library/Mobile Documents), so it can't be used: ${PROTECTED_WHY}; use a copy of the repo outside those folders.`,
+      `~/Documents/work/studio-sandbox is inside a macOS-protected folder (~/Documents, ~/Desktop, ~/Downloads, ~/Library/Mobile Documents), so it can't be used: ${PROTECTED_WHY}; use a copy of the repo outside those folders.`,
     );
     expect(screen.getByTestId(IDS.notice).dataset.tone).toBe("attention");
     expect(rows().map((r) => r.dataset.id)).toEqual(["1"]);
@@ -308,7 +308,7 @@ describe("Add folder…", () => {
     kernel.save = () => refused(400, { error: "not_checkout", message: `${HOME}/notes can't be saved: it is not a git checkout (no .git)` });
     await mountListed(kernel);
     fireEvent.click(screen.getByTestId(IDS.add));
-    await waitFor(() => expect(notice()).toBe("Not saved: ~/notes. ~/notes can't be saved: it is not a git checkout (no .git)."));
+    await waitFor(() => expect(notice()).toBe("~/notes can't be saved: it is not a git checkout (no .git)."));
     expect(screen.getByTestId(IDS.empty)).toBeTruthy();
   });
 
@@ -334,10 +334,10 @@ describe("Add folder…", () => {
     kernel.pick = async () => `${HOME}/code/x`;
     kernel.save = () => UNREACHABLE;
     fireEvent.click(screen.getByTestId(IDS.add));
-    await waitFor(() => expect(notice()).toBe("Not saved: ~/code/x: the kernel could not be reached. Nothing was changed."));
+    await waitFor(() => expect(notice()).toBe("Couldn't reach the kernel, so nothing was changed."));
     kernel.save = () => refused(500, { error: "store_unreadable" });
     fireEvent.click(screen.getByTestId(IDS.add));
-    await waitFor(() => expect(notice()).toBe("Not saved: ~/code/x: POST /workspaces · 500 · store_unreadable."));
+    await waitFor(() => expect(notice()).toBe("Something failed inside the kernel, so Studio can't tell if that worked. Look at the list before you try again."));
     expect(screen.getByTestId(IDS.notice).dataset.tone).toBe("danger");
   });
 
@@ -402,7 +402,7 @@ describe("remove and Undo (AC3)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove ~/code/a" }));
     kernel.save = (path) => refused(400, { error: "not_checkout", message: `${path} can't be saved: it does not exist` });
     fireEvent.click(await screen.findByTestId(IDS.undo));
-    await waitFor(() => expect(notice()).toBe("Couldn't put back ~/code/a. ~/code/a can't be saved: it does not exist."));
+    await waitFor(() => expect(notice()).toBe("~/code/a can't be saved: it does not exist."));
     expect(screen.getByTestId(IDS.gone)).toBeTruthy();
   });
 
@@ -411,7 +411,7 @@ describe("remove and Undo (AC3)", () => {
     await mountListed(kernel);
     kernel.list = [];
     fireEvent.click(screen.getByRole("button", { name: "Remove ~/code/a" }));
-    await waitFor(() => expect(notice()).toBe('Couldn\'t remove ~/code/a: POST /workspaces/1/remove · 404 · no saved workspace "1".'));
+    await waitFor(() => expect(notice()).toBe('no saved workspace "1". Nothing was changed.'));
     expect(rows().map((r) => r.dataset.id)).toEqual(["1"]);
     expect(screen.queryByTestId(IDS.gone)).toBeNull();
   });

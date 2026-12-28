@@ -12,12 +12,15 @@ import { useId, useState } from "react";
 import type { PathListKey, PathListView, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { type PolledRead, readAppendFiles, readRiskPaths, replyProblem, setAppendFiles, setRiskPaths, usePolledRead } from "./cockpit-api";
+import { type PolledRead, readAppendFiles, readRiskPaths, setAppendFiles, setRiskPaths, usePolledRead } from "./cockpit-api";
 import type { Reply } from "../schedules/model";
 import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { repoLine } from "./WaveSetting";
 import { useKept } from "../../shell/navigation";
 import { useOwnerDraft } from "./ProjectSettings";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** Loomwright's own bounds (`automation-profile.sh` `ap_valid`). */
 export const PATH_LIST_MAX = 100;
@@ -136,10 +139,10 @@ type ListRead = Reply<ListBody>;
 type ListReply = Reply<{ readonly ok: boolean; readonly awaiting_approval?: boolean }>;
 
 /** Each list's two calls; both bodies carry the view under the key's own name. */
-const API: Readonly<Record<PathListKey, { readonly read: (api: StudioBridge, id: number, fresh?: boolean) => Promise<ListRead>; readonly save: (api: StudioBridge, id: number, value: readonly string[]) => Promise<ListReply>; readonly path: string }>> =
+const API: Readonly<Record<PathListKey, { readonly read: (api: StudioBridge, id: number, fresh?: boolean) => Promise<ListRead>; readonly save: (api: StudioBridge, id: number, value: readonly string[]) => Promise<ListReply>; readonly path: string; readonly step: string }>> =
   Object.freeze({
-    risk_paths: { read: readRiskPaths, save: (api, id, value) => setRiskPaths(api, id, { value }), path: "/loomwright/workspaces/:id/risk-paths" },
-    append_files: { read: readAppendFiles, save: (api, id, value) => setAppendFiles(api, id, { value }), path: "/loomwright/workspaces/:id/append-files" },
+    risk_paths: { read: readRiskPaths, save: (api, id, value) => setRiskPaths(api, id, { value }), path: "/loomwright/workspaces/:id/risk-paths", step: "Save the risky paths" },
+    append_files: { read: readAppendFiles, save: (api, id, value) => setAppendFiles(api, id, { value }), path: "/loomwright/workspaces/:id/append-files", step: "Save the files many items may add to" },
   });
 
 export const usePathListRead = (api: StudioBridge, workspace: number, pollMs: number, listKey: PathListKey): PolledRead<ListBody> =>
@@ -153,7 +156,7 @@ export function PathListSetting({ api, workspace, polled, listKey, merges = true
   const view: PathListView | undefined = read.lastOk?.[listKey];
   const form = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const [open, setOpen] = useKept(`settings-${listKey}:${workspace}:open`, false);
   const boxId = useId();
@@ -191,8 +194,7 @@ export function PathListSetting({ api, workspace, polled, listKey, merges = true
     setSaid(null);
     const reply = await calls.save(api, workspace, list);
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem(`PUT ${calls.path}`, reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: calls.step, request: `PUT ${calls.path}`, undone: "nothing was changed", check: "Look at the list before you save it again." }));
     else if (reply.body.ok !== true) {
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
@@ -284,11 +286,7 @@ export function PathListSetting({ api, workspace, polled, listKey, merges = true
           {said}
         </p>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid={`${w.testId}-problem`}>
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId={`${w.testId}-problem`} />
     </SettingRow>
   );
 }

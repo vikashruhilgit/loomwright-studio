@@ -9,64 +9,67 @@
 //   There is still no field for the subscription token: that token is made in the owner's
 //   own terminal (D27), and a distributed Studio never holds one (D29, invariant 6).
 import { useId, useRef, useState } from "react";
-import type { StudioBridge } from "../../api/contract";
+import type { ApiRequest, ApiResult, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { NO_ANSWER_TEXT, timedOutResult } from "../schedules/model";
-import { API_KEY_KEYCHAIN_ITEM, API_KEY_PROVIDER, SETTINGS_TEST_IDS as IDS, type SettingsView, healthViewOf, isRecord, providerName, providerReady, safe } from "./model";
+import { timedOutResult } from "../schedules/model";
+import { API_KEY_KEYCHAIN_ITEM, API_KEY_PROVIDER, SETTINGS_TEST_IDS as IDS, type SettingsView, healthViewOf, isRecord, providerName, providerReady } from "./model";
 import { Dot } from "./parts";
 import { WORDS } from "../../platform/words";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 
 /** A note under the list or the field: what happened, in the owner's words. */
-interface Note {
+interface Note extends Told {
   readonly tone: "ok" | "danger";
-  readonly text: string;
 }
 
-function refusalCode(body: unknown): string | undefined {
-  return isRecord(body) && typeof body.error === "string" ? safe(body.error) : undefined;
-}
-
-/** The words for the kernel's answer to a switch. */
-export function choiceNote(status: number, body: unknown, provider: string, timedOut = false): Note {
+/** The words for the kernel's answer to a switch; `undefined` is a call that never left the app. */
+export function choiceNote(result: ApiResult<unknown> | undefined, provider: string): Note {
   const name = providerName(provider);
-  // A switch restarts the kernel: an answer that ran past its deadline may still have switched (2026-12-10, a slow kernel).
-  if (status === 0 && timedOut) return { tone: "danger", text: `The kernel took too long to answer. It may still be switching to the ${name}; this reads the settings again to show what happened.` };
-  if (status === 0) return { tone: "danger", text: "The kernel did not answer, so nothing was changed." };
-  if (status === 202 && isRecord(body)) {
-    return body.restarting === true
+  if (result?.ok === true && result.status === 202 && isRecord(result.body)) {
+    return result.body.restarting === true
       ? { tone: "ok", text: `Switching to the ${name}. The kernel is restarting, and this window reconnects on its own.` }
       : { tone: "ok", text: `Chose the ${name}. It applies the next time the kernel starts.` };
   }
-  if (status === 200) return { tone: "ok", text: `The ${name} stays in use, and is now your recorded choice.` };
-  switch (refusalCode(body)) {
-    case "sessions_running": {
+  if (result?.ok === true && result.status === 200) return { tone: "ok", text: `The ${name} stays in use, and is now your recorded choice.` };
+  const body: unknown = result !== undefined && "body" in result ? result.body : undefined;
+  const refused = (code: string): string | undefined => {
+    if (code === "sessions_running") {
       const count = isRecord(body) && typeof body.count === "number" ? body.count : undefined;
-      return { tone: "danger", text: `${count === undefined ? "Sessions are" : `${count} session${count === 1 ? " is" : "s are"}`} running. Switching restarts the kernel, so switch once they finish.` };
+      return `${count === undefined ? "Sessions are" : `${count} session${count === 1 ? " is" : "s are"}`} running. Switching restarts the kernel, so switch once they finish.`;
     }
-    case "provider_not_ready":
-      return { tone: "danger", text: provider === API_KEY_PROVIDER ? "Save an API key first: the kernel has none to run sessions on." : `The ${name} has no usable credential, so every session would fail on it.` };
-    case "provider_overridden":
-      return { tone: "danger", text: "The kernel was started with a provider set on its command line or in STUDIO_AUTH_PROVIDER, which wins over this choice." };
-    default:
-      return { tone: "danger", text: `The kernel refused the switch (${status}${refusalCode(body) === undefined ? "" : `, ${refusalCode(body)}`}). Nothing was changed.` };
-  }
+    if (code === "provider_not_ready") return provider === API_KEY_PROVIDER ? "Save an API key first: the kernel has none to run sessions on." : `The ${name} has no usable credential, so every session would fail on it.`;
+    if (code === "provider_overridden") return "The kernel was started with a provider set on its command line or in STUDIO_AUTH_PROVIDER, which wins over this choice.";
+    return undefined;
+  };
+  // A switch restarts the kernel: an answer that ran past its deadline may still have switched (2026-12-10, a slow kernel).
+  return { tone: "danger", ...failed(result, { action: "Choose what sessions run on", request: "PUT /settings/auth-provider", undone: "nothing was changed", check: "The list here is read again to show what happened.", refused }) };
 }
 
-/** The words for the kernel's answer to a saved key. */
-export function keyNote(status: number, body: unknown, timedOut = false): Note {
-  if (status === 0 && timedOut) return { tone: "danger", text: "The kernel took too long to answer, so the key may or may not be stored. Check the API key's status here before entering it again." };
-  if (status === 0) return { tone: "danger", text: "The kernel did not answer, so the key was not stored. Enter it again." };
-  if (status === 200) return { tone: "ok", text: `Stored in the ${WORDS.keyStore} as ${API_KEY_KEYCHAIN_ITEM}. Studio never shows it again.` };
-  if (refusalCode(body) === "invalid_key") return { tone: "danger", text: "That isn't a whole API key: it starts sk-ant-, is longer than 80 characters, and has no spaces. A subscription token (sk-ant-oat…) can't go here. Nothing was stored." };
-  if (refusalCode(body) === "keychain_write_failed") {
-    // 23u: the kernel deletes the old item before the add, and says whether it could put the old key back.
-    const previous = isRecord(body) ? body.previous_key : undefined;
-    if (previous === "removed") return { tone: "danger", text: `The ${WORDS.keyStore} refused the new key, and the old one could not be put back: there is no API key now. Enter the key again.` };
-    if (previous === "none") return { tone: "danger", text: `The ${WORDS.keyStore} refused the write. No key was stored.` };
-    return { tone: "danger", text: `The ${WORDS.keyStore} refused the write. Your previous key is still in place.` };
-  }
-  return { tone: "danger", text: `The kernel refused the key (${status}). Nothing was stored.` };
+/** What became of the old key when the key store refused the new one (23u: the kernel deletes the old item before the add). */
+function storeRefusedText(body: unknown): string {
+  const previous = isRecord(body) ? body.previous_key : undefined;
+  if (previous === "removed") return `The ${WORDS.keyStore} refused the new key, and the old one could not be put back: there is no API key now. Enter the key again.`;
+  if (previous === "none") return `The ${WORDS.keyStore} refused the write. No key was stored.`;
+  return `The ${WORDS.keyStore} refused the write. Your previous key is still in place.`;
+}
+
+/** The words for the kernel's answer to a saved key; `undefined` is a call that never left the app. */
+export function keyNote(result: ApiResult<unknown> | undefined): Note {
+  if (result?.ok === true && result.status === 200) return { tone: "ok", text: `Stored in the ${WORDS.keyStore} as ${API_KEY_KEYCHAIN_ITEM}. Studio never shows it again.` };
+  const failure = failed(result, {
+    action: "Save the API key",
+    request: "PUT /settings/api-key",
+    undone: "no key was stored",
+    check: "Check the API key's status here before entering it again.",
+    refused: (code) => (code === "invalid_key" ? "That isn't a whole API key: it starts sk-ant-, is longer than 80 characters, and has no spaces. A subscription token (sk-ant-oat…) can't go here. Nothing was stored." : undefined),
+  });
+  // The kernel knows what its key store did, so this 5xx is not one nobody can tell about.
+  if (failure.report.code !== "keychain_write_failed" || result === undefined || !("body" in result)) return { tone: "danger", ...failure };
+  const text = storeRefusedText(result.body);
+  return { tone: "danger", text, report: { ...failure.report, result: text } };
 }
 
 /**
@@ -100,25 +103,26 @@ export function ProviderChoice({ api, view, offline, onChanged }: ProviderChoice
   const inUse = view.providers.find((p) => p.inUse)?.id;
   const hasApiKey = view.providers.some((p) => p.id === API_KEY_PROVIDER);
 
+  const ask = async (request: ApiRequest): Promise<ApiResult<unknown> | undefined> => {
+    try {
+      return await api.request<unknown>(request);
+    } catch {
+      return undefined;
+    }
+  };
   const choose = async (provider: string): Promise<void> => {
     setBusy(true);
-    try {
-      const res = await api.request({ method: "PUT", path: "/settings/auth-provider", body: { provider } });
-      const body = "body" in res ? res.body : undefined;
-      const slow = timedOutResult(res);
-      setChoice(choiceNote(res.status, body, provider, slow));
-      if (res.status === 200) onChanged();
-      if (slow || (res.status === 202 && isRecord(body) && body.restarting === true)) {
-        setTimeout(() => {
-          setChoice(undefined);
-          onChanged();
-        }, RESTART_CHECK_MS);
-      }
-    } catch {
-      setChoice({ tone: "danger", text: NO_ANSWER_TEXT });
-    } finally {
-      setBusy(false);
+    const res = await ask({ method: "PUT", path: "/settings/auth-provider", body: { provider } });
+    const slow = res !== undefined && timedOutResult(res);
+    setChoice(choiceNote(res, provider));
+    if (res?.status === 200) onChanged();
+    if (slow || (res?.ok === true && res.status === 202 && isRecord(res.body) && res.body.restarting === true)) {
+      setTimeout(() => {
+        setChoice(undefined);
+        onChanged();
+      }, RESTART_CHECK_MS);
     }
+    setBusy(false);
   };
 
   const save = async (): Promise<void> => {
@@ -130,16 +134,10 @@ export function ProviderChoice({ api, view, offline, onChanged }: ProviderChoice
     setFilled(false);
     if (key === "") return;
     setBusy(true);
-    try {
-      const res = await api.request({ method: "PUT", path: "/settings/api-key", body: { key } });
-      const slow = timedOutResult(res);
-      setSaved(keyNote(res.status, "body" in res ? res.body : undefined, slow));
-      if (res.status === 200 || slow) onChanged();
-    } catch {
-      setSaved({ tone: "danger", text: NO_ANSWER_TEXT });
-    } finally {
-      setBusy(false);
-    }
+    const res = await ask({ method: "PUT", path: "/settings/api-key", body: { key } });
+    setSaved(keyNote(res));
+    if (res !== undefined && (res.status === 200 || timedOutResult(res))) onChanged();
+    setBusy(false);
   };
 
   return (
@@ -194,9 +192,11 @@ export function ProviderChoice({ api, view, offline, onChanged }: ProviderChoice
         </div>
       )}
       {choice === undefined ? null : (
-        <p className="settings-cap" data-tone={choice.tone} role="status" data-testid={IDS.choiceNote}>
-          {choice.text}
-        </p>
+        <FailureLine report={choice.report}>
+          <p className="settings-cap" data-tone={choice.tone} role="status" data-testid={IDS.choiceNote}>
+            {choice.text}
+          </p>
+        </FailureLine>
       )}
       <p className="settings-cap">Switching restarts the kernel, so it waits until no session is running.</p>
       {hasApiKey ? (
@@ -234,9 +234,11 @@ export function ProviderChoice({ api, view, offline, onChanged }: ProviderChoice
             Kept in the {WORDS.system} {WORDS.keyStore} as {API_KEY_KEYCHAIN_ITEM}. Studio never shows it again, and this field clears the moment you press Save. Sessions on the API key are billed to your Anthropic account.
           </div>
           {saved === undefined ? null : (
-            <p className="settings-cap" data-tone={saved.tone} role="status" data-testid={IDS.apiKeyNote}>
-              {saved.text}
-            </p>
+            <FailureLine report={saved.report}>
+              <p className="settings-cap" data-tone={saved.tone} role="status" data-testid={IDS.apiKeyNote}>
+                {saved.text}
+              </p>
+            </FailureLine>
           )}
         </form>
       ) : null}

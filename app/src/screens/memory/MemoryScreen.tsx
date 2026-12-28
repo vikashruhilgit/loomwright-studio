@@ -71,8 +71,6 @@ import {
   OLD_MANUAL_TEXT,
   contentToSend,
   countText,
-  deleteOutcomeUnknown,
-  deleteUnconfirmedText,
   draftOnTop,
   entryOf,
   fileCount,
@@ -87,8 +85,8 @@ import {
   isTreeBody,
   memoryRefetchMark,
   modifiedText,
-  notDeletedText,
-  notSavedText,
+  DELETE_STEP,
+  SAVE_STEP,
   openDraft,
   refusalLine,
   refusalOf,
@@ -98,6 +96,8 @@ import type { MemoryDraft, Refusal } from "./model";
 import { ConflictView, FileView, MemoryEditor, MemoryEmpty, MemoryFailure, MemoryFrame, MemoryLoading, MemoryOverview, MemoryTree } from "./MemoryViews";
 import type { MemoryState } from "./MemoryViews";
 import { navigation, useDraft, useKept, usePlaceName } from "../../shell/navigation";
+import type { Failure, Told } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 
 const NO_EDITS: ReadonlyMap<string, MemoryDraft> = new Map();
 
@@ -179,11 +179,11 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const [conflict, setConflict] = useState<MemoryConflictError | undefined>();
   const [openedAt, setOpenedAt] = useState(() => Date.now());
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | undefined>();
+  const [saveError, setSaveError] = useState<Failure | undefined>();
   /** The file a Delete asked about (its path and the hash it was opened at), while the confirm is open. */
   const [deleteAsk, setDeleteAsk] = useState<{ readonly path: string; readonly hash: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | undefined>();
+  const [deleteError, setDeleteError] = useState<Told | undefined>();
   /** hk-1: off until the owner asks to see archived crew. The tree is read again with the new query. */
   const [showArchived, setShowArchived] = useKept("memory:archived", false);
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
@@ -386,12 +386,11 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
       void refetchTree();
       return;
     }
-    const refusal = refusalOf(result) as Refusal;
     if (result.status === 409 && !isConflictBody(result.body)) {
       // A 409 that does not carry both versions cannot show them: it is a refusal like any other.
-      const text = notSavedText(refusal);
-      setSaveError(text);
-      announce(text);
+      const failure = failed(result, SAVE_STEP);
+      setSaveError(failure);
+      announce(failure.text);
       return;
     }
     if (result.status === 409) {
@@ -399,9 +398,9 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
       focusAfter.current = `[data-testid="${IDS.conflict}"]`;
       announce("Not saved. The file changed since you opened it. Both versions are shown.");
     } else {
-      const text = notSavedText(refusal);
-      setSaveError(text);
-      announce(text);
+      const failure = failed(result, SAVE_STEP);
+      setSaveError(failure);
+      announce(failure.text);
     }
   };
 
@@ -441,34 +440,32 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
       void refetchTree();
       return;
     }
-    const refusal = refusalOf(result) as Refusal;
     if (result.status === 409 && isConflictBody(result.body)) {
       // Changed since it was opened: nothing was deleted, and the text on disk now is what the view shows.
       if (stillOpen) {
         fileSeq.current += 1;
         setFile({ path, content: result.body.current_content, content_hash: result.body.current_hash });
         setFileError(undefined);
-        setDeleteError(DELETE_CONFLICT_TEXT);
+        setDeleteError({ text: DELETE_CONFLICT_TEXT });
       }
       announce(DELETE_CONFLICT_TEXT);
       void refetchTree();
       return;
     }
-    if (deleteOutcomeUnknown(refusal)) {
+    const failure = failed(result, DELETE_STEP);
+    if (failure.report.happened === "unknown") {
       // Sent, but no answer in time or a 2xx the screen does not recognise: the file may be gone. Say so, and read
       // the tree (and the open file) again so what is shown is what is on disk, never a row a retry finds missing.
-      const unknown = deleteUnconfirmedText(refusal);
       if (stillOpen) {
-        setDeleteError(unknown);
+        setDeleteError(failure);
         void refetchFile(path);
       }
-      announce(unknown);
+      announce(failure.text);
       void refetchTree();
       return;
     }
-    const text = notDeletedText(refusal);
-    if (stillOpen) setDeleteError(text);
-    announce(text);
+    if (stillOpen) setDeleteError(failure);
+    announce(failure.text);
   };
 
   const copyMine = async (): Promise<void> => {

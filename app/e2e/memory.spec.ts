@@ -434,7 +434,7 @@ test("AC8: a refusal other than a conflict (a 400, the 404, the API server's 413
   ] as const) {
     fx.refuse({ status, code });
     await byId(page, IDS.save).click();
-    await expect(byId(page, IDS.saveError)).toHaveText(`Not saved: the kernel refused it (${status} · ${code}). Your edit is kept here.`);
+    await expect(byId(page, IDS.saveError)).toHaveText(`${code === "body_too_large" ? "The file is too long" : "The kernel refused"}, so nothing was saved, and your edit is kept here.`);
     await expect(byId(page, IDS.saveError)).toHaveAttribute("role", "alert");
     await expect(byId(page, IDS.textarea)).toHaveValue(LESSONS_MINE);
     await expect(byId(page, IDS.conflict)).toHaveCount(0);
@@ -456,7 +456,7 @@ test("AC8: a save that gets no answer keeps the draft and says so", async () => 
   await expect.poll(() => fx.puts.length).toBe(1);
   // The kernel goes away with the save open: the main process reports no answer.
   await fixture?.close();
-  await expect(byId(page, IDS.saveError)).toContainText("Not saved: the kernel did not answer", { timeout: 20_000 });
+  await expect(byId(page, IDS.saveError)).toContainText("Studio can't tell if that worked. Your edit is kept here", { timeout: 20_000 });
   await expect(byId(page, IDS.textarea)).toHaveValue(LESSONS_MINE);
 });
 

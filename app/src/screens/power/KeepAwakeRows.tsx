@@ -3,6 +3,7 @@ import type { KeepAwakeBody, PowerView } from "../../api/contract";
 import { KEEP_AWAKE_CHOICES, ON_BATTERY_CHOICES, hasNoBattery, keepAwakeCaption } from "./model";
 import type { KeepAwakeControl } from "./useKeepAwake";
 import { WORDS } from "../../platform/words";
+import { FailureLine } from "../../components/Failure/Failure";
 
 interface ChipsProps<V extends string> {
   readonly labelledBy: string;
@@ -38,9 +39,11 @@ export function KeepAwakeRows({ control, view, offline }: { readonly control: Ke
             {keepAwakeCaption(offline ? null : keep, view?.power ?? null)}
           </span>
           {problem === null ? null : (
-            <span className="settings-cap" data-tone="danger" role="alert">
-              {problem}
-            </span>
+            <FailureLine report={problem.report}>
+              <span className="settings-cap" data-tone="danger" role="alert">
+                {problem.text}
+              </span>
+            </FailureLine>
           )}
         </span>
         <Chips labelledBy="settings-keep-awake-label" options={KEEP_AWAKE_CHOICES} value={keep.choice} control={control} offline={offline} body={(choice) => ({ choice })} />

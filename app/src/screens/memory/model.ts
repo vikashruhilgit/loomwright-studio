@@ -17,6 +17,7 @@ import type { ApiResult, EventFrame, MemoryConflictError, MemoryDeleteResponse, 
 import { formatHomePath } from "../../shell/home-path";
 import { isSkillPath } from "../approvals/kernel-mirror";
 import { printable } from "../approvals/printable";
+import type { FailedStep } from "../../components/Failure/failure-model";
 
 /** The ids the unit tests and the e2e spec target. */
 export const MEMORY_TEST_IDS = {
@@ -410,32 +411,17 @@ export function refusalLine(route: string, refusal: Refusal): string {
   return refusal.status === 0 ? `${route} · no answer · ${refusal.code}` : `${route} · ${refusal.status} · ${refusal.code}`;
 }
 
-/** A save that did not go through, in words: the draft is kept, and the code is named. */
-export function notSavedText(refusal: Refusal): string {
-  if (refusal.status === 0) return `Not saved: the kernel did not answer (${refusal.code}). Your edit is kept here; save again when it is back.`;
-  return `Not saved: the kernel refused it (${refusal.status} · ${refusal.code}). Your edit is kept here.`;
-}
+/** The refusals the owner can do something about, or should know the reason of. */
+const refusedWords =
+  (undone: string) =>
+  (code: string): string | undefined =>
+    code === "body_too_large" ? `The file is too long, so ${undone}.` : code === "path_protected" ? `Studio never changes this file, so ${undone}.` : undefined;
 
-/**
- * Whether a failed delete may still have deleted the file: the request was sent and no answer came in time
- * (`timeout`), or the kernel answered `2xx` with a body the screen does not recognise. Every other failure is a
- * refusal (`4xx`/`5xx`) or a request that never reached the kernel, so nothing was deleted.
- */
-export function deleteOutcomeUnknown(refusal: Refusal): boolean {
-  return (refusal.status === 0 && refusal.code === "timeout") || (refusal.status >= 200 && refusal.status < 300);
-}
+/** A save that did not go through: the draft is kept. */
+export const SAVE_STEP: FailedStep = { action: "Save a memory file", request: "PUT /memory/file", undone: "nothing was saved, and your edit is kept here", check: "Your edit is kept here, so you can save it again.", refused: refusedWords("nothing was saved, and your edit is kept here") };
 
-/** A delete whose outcome is unknown, in words: it may have gone through, so the list is read again. */
-export function deleteUnconfirmedText(refusal: Refusal): string {
-  if (refusal.status === 0) return "Not confirmed: the kernel did not answer in time, so the file may or may not be deleted. The list is read again.";
-  return `Not confirmed: the kernel answered (${refusal.status} · ${refusal.code}) but not as expected, so the file may or may not be deleted. The list is read again.`;
-}
-
-/** A delete that did not go through, in words: nothing was deleted, and the code is named. */
-export function notDeletedText(refusal: Refusal): string {
-  if (refusal.status === 0) return `Not deleted: the kernel did not answer (${refusal.code}). Nothing was deleted.`;
-  return `Not deleted: the kernel refused it (${refusal.status} · ${refusal.code}). Nothing was deleted.`;
-}
+/** A delete that did not go through, or that nobody can tell about: then the list is read again. */
+export const DELETE_STEP: FailedStep = { action: "Delete a memory file", request: "DELETE /memory/file", undone: "nothing was deleted", check: "The list is read again to show what is there.", refused: refusedWords("nothing was deleted") };
 
 /** What a `409` delete says: the file changed since it was opened, so nothing was deleted; the text on disk now is shown. */
 export const DELETE_CONFLICT_TEXT = "Not deleted: the file changed since you opened it. Nothing was deleted; the text on disk now is shown. Read it, then delete again if you still want to.";

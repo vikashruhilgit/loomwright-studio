@@ -35,6 +35,12 @@ export interface Failure {
   readonly report: FailureReport;
 }
 
+/** Words on the screen that may be a failed call's: `report` when they are. */
+export interface Told {
+  readonly text: string;
+  readonly report?: FailureReport;
+}
+
 /** What was being done, for the sentence and the report. */
 export interface FailedStep {
   readonly action: string;
@@ -78,9 +84,13 @@ export function safeWords(text: string): string {
   return clean.length > MAX_WORDS ? `${clean.slice(0, MAX_WORDS)}…` : clean;
 }
 
-const sentence = (text: string): string => (/[.!?…]$/.test(text) ? text : `${text}.`);
+/** The kernel's words as a sentence: a full stop, and "that path" where a hidden path stands first. */
+const sentence = (text: string): string => {
+  const said = text.replace(/^\[path\]/, "That path");
+  return /[.!?…]$/.test(said) ? said : `${said}.`;
+};
 /** The kernel's own words, then that nothing was done, unless they say so themselves. */
-const withUndone = (said: string, undone: string): string => (/\bnothing\b/i.test(said) ? said : `${said} ${undone.charAt(0).toUpperCase()}${undone.slice(1)}.`);
+const withUndone = (said: string, undone: string): string => (/\bnothing\b|^not [^:]*:/i.test(said) ? said : `${said} ${undone.charAt(0).toUpperCase()}${undone.slice(1)}.`);
 
 /** Why nobody can tell, in the words of what is known. */
 function unsureWhy(result: ApiResult<unknown>): string {

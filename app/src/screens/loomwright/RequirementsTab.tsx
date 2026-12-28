@@ -37,6 +37,9 @@ import "./runs.css";
 import "./requirements.css";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { useDraft, useKept } from "../../shell/navigation";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** The kernel lists unfinished runs first, so this many name every run an item can be in. */
 const RUN_NAMES = 10;
@@ -85,7 +88,7 @@ function NewRequirement({ api, workspace, refines, ask, onCancel, onStarted }: {
     setBrainstorm(ask === undefined);
   };
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const textId = useId();
   const start = (): void => {
     const words = text.trim();
@@ -97,7 +100,7 @@ function NewRequirement({ api, workspace, refines, ask, onCancel, onStarted }: {
       if (r.kind === "ok") {
         forget();
         onStarted(r.body.thread);
-      } else setProblem(replyProblem("POST /loomwright/workspaces/:id/requirements/threads", r));
+      } else setProblem(replyFailed(r, { action: "Start a requirement chat", request: "POST /loomwright/workspaces/:id/requirements/threads", undone: "nothing was started", check: "Look at the list of chats before you start it again." }));
     });
   };
   return (
@@ -150,11 +153,7 @@ function NewRequirement({ api, workspace, refines, ask, onCancel, onStarted }: {
       <p className="lw-req-fine">
         Runs Loomwright's <span className="loomwright-mono">/product-owner</span> in this project on Wright's model and limits. Its questions come back here as cards. Nothing is published until you approve its publish card.
       </p>
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="lw-req-new-problem">
-          {`Not started: ${problem}.`}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="lw-req-new-problem" />
       <div className="lw-req-new-actions">
         <Button type="submit" variant="primary" loading={busy} disabled={text.trim() === ""} kbd="⌘⏎" data-testid="lw-req-start">
           Start the conversation
@@ -227,7 +226,7 @@ const OLD_LIST_S = 12 * 3600;
 /** What the page says about the item list it stands on: that it can't be read, that it is an earlier one, or that it is old. */
 function ListBand({ api, workspace, data: project, problem, reload }: Pick<TabProps, "api" | "workspace" | "data" | "reload"> & { readonly problem: string | null }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Failure | null>(null);
   const report = reportNamed(project.reports, "backlog");
   const stale = project.stale_bodies.backlog === true || report?.stale === true;
   const old = report?.age_seconds != null && report.age_seconds >= OLD_LIST_S;
@@ -237,7 +236,7 @@ function ListBand({ api, workspace, data: project, problem, reload }: Pick<TabPr
     setFailed(null);
     void refreshWorkspace(api, workspace, ["backlog"]).then((r) => {
       setBusy(false);
-      if (r.kind !== "ok") setFailed(replyProblem("POST /loomwright/workspaces/:id/refresh", r));
+      if (r.kind !== "ok") setFailed(replyFailed(r, { action: "Read the backlog again", request: "POST /loomwright/workspaces/:id/refresh", undone: "nothing was read", check: "Look at when it was last read before you press it again." }));
       reload();
     });
   };
@@ -257,7 +256,7 @@ function ListBand({ api, workspace, data: project, problem, reload }: Pick<TabPr
             <strong>{`Item states were read ${agoText(report?.age_seconds ?? 0)}${report?.finished_at == null ? "" : `, at ${timeText(report.finished_at)}`}.`}</strong> Items finished since then already show as done, and new files are listed.
           </>
         )}
-        {failed === null ? null : <span className="loomwright-problem">{` Not read: ${failed}.`}</span>}
+        <FailureText failure={failed} className="loomwright-problem" />
       </p>
       {report?.declared === true ? (
         <Button size="row" variant="secondary" loading={busy || report.running} onClick={again} data-testid="lw-req-read-again">

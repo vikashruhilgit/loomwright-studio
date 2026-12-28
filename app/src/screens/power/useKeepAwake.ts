@@ -1,14 +1,16 @@
 // D222, part 5: keep awake as the kernel has it, and one change to it. The Power section, the strip's offer and the cup use it.
 import { useRef, useState } from "react";
 import type { KeepAwakeBody, KeepAwakeResponse, KeepAwakeView, StudioBridge } from "../../api/contract";
-import { replyProblem, send } from "../loomwright/cockpit-api";
+import { send } from "../loomwright/cockpit-api";
 import type { PowerRead } from "./useCupPower";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 export interface KeepAwakeControl {
   /** Undefined: not read, or a kernel without it. */
   readonly keep: KeepAwakeView | undefined;
   readonly busy: boolean;
-  readonly problem: string | null;
+  readonly problem: Failure | null;
   readonly change: (body: KeepAwakeBody) => void;
   /** Drops `problem`: it was seen. */
   readonly forget: () => void;
@@ -17,7 +19,7 @@ export interface KeepAwakeControl {
 export function useKeepAwake(api: StudioBridge, polled: PowerRead): KeepAwakeControl {
   const [saved, setSaved] = useState<{ readonly keep: KeepAwakeView; readonly after: number } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const sending = useRef(false);
   // The answer to a change stands until a read that started after it: the kernel can end a choice by itself.
   const newer = saved === null || (polled.lastOkSeq !== undefined && polled.lastOkSeq > saved.after);
@@ -32,7 +34,7 @@ export function useKeepAwake(api: StudioBridge, polled: PowerRead): KeepAwakeCon
       if (reply.kind === "ok") {
         setSaved({ keep: reply.body.keep_awake, after: polled.readsStarted() });
         polled.reload();
-      } else setProblem(`That wasn't saved. ${replyProblem("PUT /power/keep-awake", reply)}`);
+      } else setProblem(replyFailed(reply, { action: "Change keep awake", request: "PUT /power/keep-awake", undone: "nothing was changed", check: "Look at the choice here before you change it again." }));
       sending.current = false;
       setBusy(false);
     })();

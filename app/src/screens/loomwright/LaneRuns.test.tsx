@@ -298,7 +298,7 @@ describe("the Queue tab's lanes", () => {
       render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
       const row = await screen.findByTestId("loomwright-lane-scope-hold");
       fireEvent.click(within(row).getByText("Stop"));
-      await waitFor(() => expect(within(row).getByRole("alert").textContent).toBe("Loomwright didn't change L6: L6 is not held at the scope re-gate"));
+      await waitFor(() => expect(within(row).getByRole("alert").textContent).toBe("Loomwright didn't change L6: L6 is not held at the scope re-gate. Nothing was sent."));
     });
 
     it("an install older than 18.15.0: read-only, says what Studio needs, sends nothing", async () => {

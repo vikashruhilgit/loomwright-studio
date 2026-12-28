@@ -181,7 +181,7 @@ describe("UpdateLoomwright", () => {
     render(<UpdateLoomwright api={fake.bridge} pollMs={10_000} />);
     fireEvent.click(await screen.findByTestId("loomwright-update-start"));
     fireEvent.click(screen.getByTestId("loomwright-update-confirm-run"));
-    expect((await screen.findByTestId("loomwright-update-problem")).textContent).toBe("Loomwright is in use: /w: a Loomwright run is live");
+    expect((await screen.findByTestId("loomwright-update-problem")).textContent).toBe("Loomwright is in use: /w: a Loomwright run is live. Nothing was started.");
   });
 
   it("after an update with no pin, says plainly that the page falls back to Catch up and treats commands as outward, and links the note", async () => {

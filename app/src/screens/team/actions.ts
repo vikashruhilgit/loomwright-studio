@@ -25,6 +25,8 @@ import type {
   StudioBridge,
 } from "../../api/contract";
 import { type CallOutcome, outcomeOf } from "./model";
+import type { FailedStep, Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 
 async function call<R>(api: StudioBridge, request: ApiRequest): Promise<CallOutcome<R>> {
   let result: ApiResult<R> | undefined;
@@ -37,6 +39,20 @@ async function call<R>(api: StudioBridge, request: ApiRequest): Promise<CallOutc
   return outcomeOf(result);
 }
 
+/** One owner write: a failure is worded and kept as every failure is (D240). */
+async function write<R>(api: StudioBridge, request: ApiRequest, step: Pick<FailedStep, "action"> & Partial<FailedStep>): Promise<CallOutcome<R>> {
+  let result: ApiResult<R> | undefined;
+  try {
+    result = await api.request<R>(request);
+  } catch {
+    // `undefined`: it never left the app.
+  }
+  const outcome = outcomeOf(result);
+  if (outcome.ok) return outcome;
+  const failure = failed(result, { request: `${request.method} ${request.path}`, undone: "nothing was changed", check: "Look at the crew member before you press it again.", ...step });
+  return { ...outcome, message: failure.text, failure };
+}
+
 /** `GET /agents/:id`: a crew member's settings, never list, workspaces, memory files and charter prose. Never called for Wright. */
 export function fetchAgentDetail(api: StudioBridge, id: string): Promise<CallOutcome<AgentDetailResponse>> {
   return call<AgentDetailResponse>(api, { method: "GET", path: "/agents/:id", params: { id } });
@@ -44,7 +60,7 @@ export function fetchAgentDetail(api: StudioBridge, id: string): Promise<CallOut
 
 /** `POST /agents`: the owner's create, with the charter as the form built it. */
 export function createAgent(api: StudioBridge, charter: AgentCreateBody): Promise<CallOutcome<AgentCreateResponse>> {
-  return call<AgentCreateResponse>(api, { method: "POST", path: "/agents", body: charter });
+  return write<AgentCreateResponse>(api, { method: "POST", path: "/agents", body: charter }, { action: "Create a crew member", undone: "nobody was created", check: "Look at the team before you create it again." });
 }
 
 /** `GET /agents/:id/edit` (D198): what the Edit form opens with. Wright's too. */
@@ -57,7 +73,7 @@ export type SaveOutcome =
   | { readonly kind: "saved" }
   | { readonly kind: "confirm"; readonly gains: readonly AgentAccessGain[]; readonly confirm: string }
   | { readonly kind: "changed" }
-  | { readonly kind: "refused"; readonly message: string; readonly field?: string };
+  | { readonly kind: "refused"; readonly failure: Failure; readonly field?: string };
 
 /** `POST /agents/:id/edit` (D198): every change in one save, or none of it. */
 export async function saveAgentEdit(api: StudioBridge, id: string, body: AgentEditBody): Promise<SaveOutcome> {
@@ -72,8 +88,8 @@ export async function saveAgentEdit(api: StudioBridge, id: string, body: AgentEd
   if (answer.error === "changed") return { kind: "changed" };
   if (answer.error === "confirm_required" && typeof answer.confirm === "string" && Array.isArray(answer.gains)) return { kind: "confirm", gains: answer.gains as AgentAccessGain[], confirm: answer.confirm };
   const outcome = outcomeOf(result);
-  const message = typeof answer.message === "string" ? answer.message : outcome.ok ? "" : outcome.message;
-  return { kind: "refused", message, ...(outcome.ok || outcome.field === undefined ? {} : { field: outcome.field }) };
+  const failure = failed(result, { action: "Save a crew member", request: "POST /agents/:id/edit", undone: "nothing was saved", check: "What you typed stays here, so you can save it again." });
+  return { kind: "refused", failure, ...(outcome.ok || outcome.field === undefined ? {} : { field: outcome.field }) };
 }
 
 /**
@@ -85,7 +101,7 @@ export type GithubGrantValue = "github" | "github:write" | "github:none";
 /** `POST /agents/:id/set` with `{field: "connectors", value}`: the GitHub level only, every MCP tool grant kept. The owner's route only; a session cannot set it. */
 export function setAgentConnectors(api: StudioBridge, id: string, value: GithubGrantValue): Promise<CallOutcome<AgentSetResponse>> {
   const body: AgentConnectorsSetBody = { field: "connectors", value };
-  return call<AgentSetResponse>(api, { method: "POST", path: "/agents/:id/set", params: { id }, body });
+  return write<AgentSetResponse>(api, { method: "POST", path: "/agents/:id/set", params: { id }, body }, { action: "Change what a crew member may use" });
 }
 
 /**
@@ -96,13 +112,13 @@ export function setAgentConnectors(api: StudioBridge, id: string, value: GithubG
  */
 export function setAgentMcpTools(api: StudioBridge, id: string, kind: McpConnectionKind, tools: readonly string[]): Promise<CallOutcome<AgentSetResponse>> {
   const body: AgentConnectorsSetBody = { field: "connectors", value: `${kind}:${tools.length === 0 ? "none" : tools.join(",")}` };
-  return call<AgentSetResponse>(api, { method: "POST", path: "/agents/:id/set", params: { id }, body });
+  return write<AgentSetResponse>(api, { method: "POST", path: "/agents/:id/set", params: { id }, body }, { action: "Change what a crew member may use" });
 }
 
 /** D115: `POST /agents/:id/workspaces/add {path}`, the owner's confirm of one folder the kernel flagged. A session can't call it. */
 export function addAgentWorkspace(api: StudioBridge, id: string, path: string): Promise<CallOutcome<AgentWorkspaceAddResponse>> {
   const body: AgentWorkspaceAddBody = { path };
-  return call<AgentWorkspaceAddResponse>(api, { method: "POST", path: "/agents/:id/workspaces/add", params: { id }, body });
+  return write<AgentWorkspaceAddResponse>(api, { method: "POST", path: "/agents/:id/workspaces/add", params: { id }, body }, { action: "Add a workspace to a crew member" });
 }
 
 /** `GET /connectors`: every connector row, none when nothing is connected. Read here, not a store resource. */
@@ -112,7 +128,7 @@ export function fetchConnectors(api: StudioBridge): Promise<CallOutcome<Connecto
 
 /** `POST /agents/:id/off` or `/on`. */
 export function turnAgent(api: StudioBridge, id: string, to: "on" | "off"): Promise<CallOutcome<AgentChangeResponse>> {
-  return call<AgentChangeResponse>(api, { method: "POST", path: to === "on" ? "/agents/:id/on" : "/agents/:id/off", params: { id } });
+  return write<AgentChangeResponse>(api, { method: "POST", path: to === "on" ? "/agents/:id/on" : "/agents/:id/off", params: { id } }, { action: to === "on" ? "Turn a crew member on" : "Turn a crew member off" });
 }
 
 /**
@@ -121,10 +137,10 @@ export function turnAgent(api: StudioBridge, id: string, to: "on" | "off"): Prom
  * Restore brings it back, still off.
  */
 export function archiveAgent(api: StudioBridge, id: string, to: "archive" | "restore"): Promise<CallOutcome<AgentChangeResponse>> {
-  return call<AgentChangeResponse>(api, { method: "POST", path: to === "archive" ? "/agents/:id/archive" : "/agents/:id/restore", params: { id } });
+  return write<AgentChangeResponse>(api, { method: "POST", path: to === "archive" ? "/agents/:id/archive" : "/agents/:id/restore", params: { id } }, { action: to === "archive" ? "Archive a crew member" : "Restore a crew member" });
 }
 
 /** `POST /ask` to Wright (no `agent`: Wright). */
 export function askWright(api: StudioBridge, text: string): Promise<CallOutcome<AskResponse>> {
-  return call<AskResponse>(api, { method: "POST", path: "/ask", body: { text } });
+  return write<AskResponse>(api, { method: "POST", path: "/ask", body: { text } }, { action: "Ask Wright", undone: "nothing was sent", check: "Read the chat before you ask again." });
 }

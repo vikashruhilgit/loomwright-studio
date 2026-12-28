@@ -23,6 +23,9 @@ import { POLL_MS, readActionRun, readManager, readParallelPrefill, replyProblem,
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 import { useKept } from "../../shell/navigation";
+import { FailureLine, FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** The cockpit action a page start sends (lq2). */
 export const PAGE_RUN_ACTION = "automate";
@@ -116,9 +119,10 @@ export function parallelHint(prefill: ParallelPrefill | null): string {
 /** The refusals the kernel already words for the owner (D194): which ticked item is in the way, and why. */
 const SAID_BY_KERNEL: ReadonlySet<string> = new Set(["items_not_ready", "items_finished"]);
 
-export function startRefusalText(error: string, message: string | undefined): string {
+/** This refusal in the page's own words; undefined when it has none and the shared sentence says it. */
+export function startRefusalText(error: string, message: string | undefined): string | undefined {
   if (SAID_BY_KERNEL.has(error) && message !== undefined) return safe(message);
-  return START_REFUSALS[error] ?? `The kernel refused the start (${safe(error)})${message === undefined ? "" : `: ${safe(message)}`}.`;
+  return START_REFUSALS[error];
 }
 
 /** What a Start answered, as the row shows it. */
@@ -130,7 +134,8 @@ export type StartShown =
   | { readonly kind: "added"; readonly text: string }
   /** D170 (2026-12-22): every open item was already in the live run's Queue, so nothing was added or queued. */
   | { readonly kind: "already"; readonly text: string }
-  | { readonly kind: "problem"; readonly text: string };
+  /** `failure`: the press itself failed; without it, a start that ended badly. */
+  | { readonly kind: "problem"; readonly text: string; readonly failure?: Failure };
 
 /**
  * A settled page start's run as the row shows it (D170): `added: <words>` is what joined the live run; `queued: run queue
@@ -256,7 +261,7 @@ export function useStartContext(api: StudioBridge, workspace: number, data: Loom
 export function StartNote({ ctx }: { readonly ctx: StartContext }) {
   const [setTo, setSetTo] = useState<{ readonly from: LoomwrightActionMode | null; readonly mode: LoomwrightActionMode } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   if (ctx.blocked !== null) {
     return (
       <p className="loomwright-note" data-testid="loomwright-start-why">
@@ -278,7 +283,7 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
     const reply = await setMode(ctx.api, ctx.workspace, PAGE_RUN_ACTION, "ask");
     setBusy(false);
     if (reply.kind !== "ok") {
-      setProblem(`Mode not changed: ${replyProblem("PUT /loomwright/workspaces/:id/modes", reply)}.`);
+      setProblem(replyFailed(reply, { action: "Change how an action starts", request: "PUT /loomwright/workspaces/:id/modes", undone: "nothing was changed", check: "Look at the action before you change it again." }));
       return;
     }
     setSetTo({ from: ctx.mode, mode: reply.body.modes.find((m) => m.action === PAGE_RUN_ACTION)?.mode ?? "ask" });
@@ -298,11 +303,7 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
           Change it in Actions
         </a>
       </p>
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-start-mode-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-start-mode-problem" />
     </>
   );
 }
@@ -352,8 +353,11 @@ export function useStart(ctx: StartContext, startKey: string): StartControl {
     setShown(null);
     const reply = await startAction(ctx.api, ctx.workspace, PAGE_RUN_ACTION, body);
     setBusy(false);
-    if (reply.kind === "refused") setShown({ kind: "problem", text: startRefusalText(reply.error, reply.message) });
-    else if (reply.kind !== "ok") setShown({ kind: "problem", text: `Nothing started: ${replyProblem("POST …/actions/automate/start", reply)}.` });
+    if (reply.kind !== "ok") {
+      const words = reply.kind === "refused" ? startRefusalText(reply.error, reply.message) : undefined;
+      const failure = replyFailed(reply, { action: "Start a run", request: "POST /loomwright/workspaces/:id/actions/:action/start", undone: "nothing was started", check: "Look at the runs before you start it again.", refused: () => words });
+      setShown({ kind: "problem", text: failure.text, failure });
+    }
     else if (reply.body.mode === "manual") setShown({ kind: "manual", text: safe(reply.body.step) });
     else if (reply.body.run.status === "awaiting_approval" || reply.body.run.status === "running") {
       // Read the start again until it settles: the owner's card (D186), then Loomwright's add to the live run (D170).
@@ -368,9 +372,19 @@ export function useStart(ctx: StartContext, startKey: string): StartControl {
   return { busy, shown, start, clear: () => setShown(null) };
 }
 
+/** A start whose press failed: its sentence and the actual error. */
+const StartFailed = ({ failure }: { readonly failure: Failure }) => (
+  <FailureLine report={failure.report}>
+    <span className="loomwright-problem" role="status" data-testid="loomwright-plan-start-outcome" data-kind="problem">
+      {failure.text}
+    </span>
+  </FailureLine>
+);
+
 /** What a start answered, in words. */
 export function StartOutcome({ shown, queue }: { readonly shown: StartShown | null; readonly queue: RunQueueResponse | undefined }) {
   if (shown === null) return null;
+  if (shown.kind === "problem" && shown.failure !== undefined) return <StartFailed failure={shown.failure} />;
   return (
     <span className={shown.kind === "problem" ? "loomwright-problem" : "loomwright-note"} role="status" data-testid="loomwright-plan-start-outcome" data-kind={shown.kind}>
       {shown.kind === "manual" ? `Nothing ran: ${shown.text}` : null}

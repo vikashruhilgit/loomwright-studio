@@ -11,10 +11,13 @@ import type { CleanupModeValue, CleanupModeView, StudioBridge } from "../../api/
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { readCleanupMode, replyProblem, setCleanupMode, usePolledRead } from "./cockpit-api";
+import { readCleanupMode, setCleanupMode, usePolledRead } from "./cockpit-api";
 import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { repoLine, sourceWords } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 const TITLE = "Leftovers after a merge";
 /** When a change counts: Loomwright reads `cleanup` at each close-out, lanes included. */
@@ -47,7 +50,7 @@ export function CleanupSetting({ api, workspace, pollMs }: { readonly api: Studi
   const cleanup: CleanupModeView | undefined = read.lastOk?.cleanup;
   const form = useOwnerDraft<CleanupModeValue>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   if (cleanup === undefined || cleanup.state === "reading")
     return <SettingRow title={TITLE} testId="loomwright-settings-cleanup-row" status={<Unread testId="loomwright-settings-cleanup-state" polled={polled} reading={ROW_READING} failed={ROW_UNREAD} route={"GET /loomwright/workspaces/:id/cleanup-mode"} />} about={cleanupAbout(null)} />;
@@ -75,8 +78,7 @@ export function CleanupSetting({ api, workspace, pollMs }: { readonly api: Studi
     setSaid(null);
     const reply = await setCleanupMode(api, workspace, { value: shown });
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /loomwright/workspaces/:id/cleanup-mode", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save how cleanup works", request: "PUT /loomwright/workspaces/:id/cleanup-mode", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else if (reply.body.ok !== true) {
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
@@ -135,11 +137,7 @@ export function CleanupSetting({ api, workspace, pollMs }: { readonly api: Studi
           {said}
         </p>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-cleanup-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-settings-cleanup-problem" />
     </SettingRow>
   );
 }

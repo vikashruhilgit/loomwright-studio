@@ -53,7 +53,7 @@ describe("StartNote", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("loomwright-start-to-ask"));
     });
-    expect((await screen.findByTestId("loomwright-start-mode-problem")).textContent).toMatch(/^Mode not changed: /);
+    expect((await screen.findByTestId("loomwright-start-mode-problem")).textContent).toMatch(/ Nothing was changed\.$/);
     expect(screen.getByTestId("loomwright-start-mode").getAttribute("data-mode")).toBe("manual");
   });
 });

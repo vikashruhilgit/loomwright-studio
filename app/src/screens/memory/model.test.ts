@@ -10,8 +10,6 @@ import {
   carryOver,
   contentToSend,
   countText,
-  deleteOutcomeUnknown,
-  deleteUnconfirmedText,
   draftOnTop,
   entryOf,
   fileCount,
@@ -34,7 +32,6 @@ import {
   memoryRefetchWanted,
   memoryRoot,
   modifiedText,
-  notSavedText,
   openDraft,
   refusalLine,
   refusalOf,
@@ -299,15 +296,6 @@ describe("the tree", () => {
     expect(helpText("wright/skills/lessons.md")).toMatch(/never grants a tool/);
   });
 
-  it("calls a delete's outcome unknown only after a timeout or an unrecognised 2xx; every other failure deleted nothing", () => {
-    expect(deleteOutcomeUnknown({ status: 0, code: "timeout" })).toBe(true);
-    expect(deleteOutcomeUnknown({ status: 200, code: "invalid_response" })).toBe(true);
-    for (const refusal of [{ status: 0, code: "connection_failed" }, { status: 0, code: "daemon_not_running" }, { status: 400, code: "invalid_path" }, { status: 404, code: "not_found" }, { status: 500, code: "internal" }])
-      expect(deleteOutcomeUnknown(refusal), refusal.code).toBe(false);
-    expect(deleteUnconfirmedText({ status: 0, code: "timeout" })).toMatch(/^Not confirmed: the kernel did not answer in time/);
-    expect(deleteUnconfirmedText({ status: 200, code: "invalid_response" })).toMatch(/^Not confirmed: the kernel answered \(200 · invalid_response\)/);
-  });
-
   it("shows the memory root under the data folder, and just memory/ until Settings has answered", () => {
     expect(memoryRoot("/Users/me/.loomwright-studio")).toBe("/Users/me/.loomwright-studio/memory/");
     expect(memoryRoot("/Users/me/.loomwright-studio///")).toBe("/Users/me/.loomwright-studio/memory/");
@@ -411,9 +399,7 @@ describe("reading an answer", () => {
     expect(refusalOf(refused(400, "bad\u001bcode"))).toEqual({ status: 400, code: "bad\\x1bcode" });
   });
 
-  it("says a save was not saved, names the status and the code, and says the edit is kept", () => {
-    expect(notSavedText({ status: 400, code: "not_markdown" })).toBe("Not saved: the kernel refused it (400 · not_markdown). Your edit is kept here.");
-    expect(notSavedText({ status: 0, code: "timeout" })).toMatch(/^Not saved: the kernel did not answer \(timeout\)\. Your edit is kept here/);
+  it("names a failed read by its request, status and code", () => {
     expect(refusalLine("GET /memory", { status: 500, code: "store_unreadable" })).toBe("GET /memory · 500 · store_unreadable");
     expect(refusalLine("GET /memory", { status: 0, code: "timeout" })).toBe("GET /memory · no answer · timeout");
   });

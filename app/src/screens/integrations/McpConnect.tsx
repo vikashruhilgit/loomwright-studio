@@ -39,14 +39,16 @@ import {
   mcpStateOf,
   mcpUse,
   peopleText,
-  replyText,
 } from "./model";
 import { CheckGlyph, ChevronGlyph, ConnectFacts, ExternalGlyph, ExternalLink, EyeGlyph, ServiceTile, WarnGlyph } from "./parts";
-import { SavedToast } from "./saves";
+import { SaveFailed, SavedToast } from "./saves";
 import { TickBoxes, type Ticks, useTicks } from "./ticks";
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { WORDS } from "../../platform/words";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 // ---- The connect, kept by the screen ----------------------------------------------------------------
 
@@ -407,9 +409,9 @@ function Connected({ api, kind, row, expired, offline, controller, roster, roste
       {failure === undefined ? null : (
         <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpTickFailed}>
           <WarnGlyph />
-          <span>
-            <b>That tick wasn&apos;t saved.</b> {`${failure.agent.display_name}'s “${failure.what.capability.label}” is as it was. ${failure.message}`}
-          </span>
+          <FailureLine report={failure.report}>
+            <SaveFailed failure={failure} choice={`${failure.agent.display_name}'s “${failure.what.capability.label}”`} />
+          </FailureLine>
           <Button size="row" variant="secondary" disabled={locked} onClick={() => ticks.toggle(failure.agent, failure.what.capability, failure.what.on)} data-testid={IDS.mcpTickRetry}>
             Try again
           </Button>
@@ -664,7 +666,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
   // The kernel's one window is another kind's: Connect waits for it.
   const busyElsewhere = controller.attempt !== undefined && controller.attempt.kind !== kind && (controller.attempt.phase.kind === "starting" || controller.attempt.phase.kind === "waiting");
   const [confirming, setConfirming] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState<Told | undefined>(undefined);
   /** The service was not told to end the sign-in: the owner can do it on its page. */
   const [untold, setUntold] = useState(false);
   const disconnecting = useRef(false);
@@ -693,13 +695,13 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
     setConfirming(false);
     if (reply.kind === "ok") {
       const kept = (reply.body.grants?.not_cleared ?? []).map((id) => roster?.find((agent) => agent.id === id)?.display_name ?? id);
-      setNotice(kept.length === 0 ? undefined : `${name} is disconnected, but Studio couldn't clear the ticks of ${kept.join(", ")}: their settings file can't be read. Check them before you connect again.`);
+      setNotice(kept.length === 0 ? undefined : { text: `${name} is disconnected, but Studio couldn't clear the ticks of ${kept.join(", ")}: their settings file can't be read. Check them before you connect again.` });
       setUntold(reply.body.service_told === false);
       controller.dismiss();
       setup.reset();
       onChanged();
     } else {
-      setNotice(`Couldn't disconnect ${name}: ${replyText(reply)}`);
+      setNotice(replyFailed(reply, { action: "Disconnect a service", request: "POST /connectors/mcp/:kind/disconnect", undone: "nothing was disconnected", check: "Look at the connection here before you press it again." }));
     }
   };
 
@@ -850,9 +852,11 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
   return (
     <div className="integrations-detail" aria-label={name} data-testid={IDS.mcp} data-kind={kind} data-state={designed}>
       {notice === undefined ? null : (
-        <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.mcpNotice}>
-          {notice}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.mcpNotice}>
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
       {untold && state === "none" && attempt === undefined && kind === "gmail" ? (
         <div className="integrations-inband" data-tone="attention" role="status" data-testid={IDS.mcpNotice}>

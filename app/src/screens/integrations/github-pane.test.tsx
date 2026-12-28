@@ -82,7 +82,7 @@ describe("who can use GitHub", () => {
     kernel.fake.route(SET, () => refused(409, { error: "settings_unreadable", message: "the settings file can't be read" }));
     fireEvent.click(radio("Mason", "Write"));
     const failed = await screen.findByTestId(IDS.levelFailed);
-    expect(failed.textContent).toContain("Mason's level is as it was. The settings file can't be read.");
+    expect(failed.textContent).toContain("Mason's level wasn't saved. The settings file can't be read. Nothing was changed.");
     expect(shown("Mason")).toEqual(["Read"]);
     kernel.fake.route(SET, () => ok({ agent: MASON }));
     fireEvent.click(screen.getByTestId(IDS.levelRetry));

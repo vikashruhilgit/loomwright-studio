@@ -17,14 +17,9 @@ import { Button } from "../../components/Button/Button";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { formatHomePath } from "../../shell/home-path";
 import { HEALTH_TEST_IDS as IDS, formatMb, killOutcomeText, storageActionText } from "./model";
-
-function messageOf(result: ApiResult<unknown> | undefined, fallback: string): string {
-  if (result === undefined) return "The window could not ask the kernel.";
-  if (result.ok) return fallback;
-  if (result.status === 0) return "The kernel can't be reached.";
-  const body = "body" in result ? (result.body as { message?: unknown } | undefined) : undefined;
-  return typeof body?.message === "string" ? body.message : `The kernel answered ${result.status}.`;
-}
+import { FailureLine, FailureText } from "../../components/Failure/Failure";
+import type { Failure, Told } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 
 async function ask<T>(api: StudioBridge, req: Parameters<StudioBridge["request"]>[0]): Promise<ApiResult<T> | undefined> {
   try {
@@ -34,7 +29,7 @@ async function ask<T>(api: StudioBridge, req: Parameters<StudioBridge["request"]
   }
 }
 
-type KillState = { readonly kind: "idle" } | { readonly kind: "asking" } | { readonly kind: "card"; readonly id: number } | { readonly kind: "refused"; readonly text: string };
+type KillState = { readonly kind: "idle" } | { readonly kind: "asking" } | { readonly kind: "card"; readonly id: number } | { readonly kind: "refused"; readonly failure: Failure };
 
 /** A leftover's "Kill…": asks for the approval card, then points at it. */
 export function KillControl({ api, p, onAsked }: { readonly api: StudioBridge; readonly p: HealthProcess; readonly onAsked: () => void }) {
@@ -53,7 +48,7 @@ export function KillControl({ api, p, onAsked }: { readonly api: StudioBridge; r
     void (async () => {
       const result = await ask<HealthKillResponse>(api, { method: "POST", path: "/health/kill", body: { pid: p.pid, started_at: p.started_at, cmd_hash: p.cmd_hash } });
       if (result?.ok === true && typeof result.body?.approval_id === "number") setState({ kind: "card", id: result.body.approval_id });
-      else setState({ kind: "refused", text: messageOf(result, "The kernel gave no card.") });
+      else setState({ kind: "refused", failure: failed(result, { action: "Ask to end a process", request: "POST /health/kill", undone: "nothing was asked", check: "Look in Approvals for its card before you press it again." }) });
       onAsked();
     })();
   };
@@ -63,9 +58,11 @@ export function KillControl({ api, p, onAsked }: { readonly api: StudioBridge; r
         Kill…
       </Button>
       {state.kind === "refused" ? (
-        <span className="health-detail" role="alert">
-          {state.text}
-        </span>
+        <FailureLine report={state.failure.report}>
+          <span className="health-detail" role="alert">
+            {state.failure.text}
+          </span>
+        </FailureLine>
       ) : null}
     </span>
   );
@@ -90,7 +87,7 @@ export function RecentKills({ kills }: { readonly kills: readonly HealthKillReco
   );
 }
 
-type StorageState = { readonly kind: "unmeasured" } | { readonly kind: "measuring"; readonly last?: HealthStorageResponse["storage"] } | { readonly kind: "measured"; readonly storage: HealthStorageResponse["storage"] } | { readonly kind: "failed"; readonly text: string };
+type StorageState = { readonly kind: "unmeasured" } | { readonly kind: "measuring"; readonly last?: HealthStorageResponse["storage"] } | { readonly kind: "measured"; readonly storage: HealthStorageResponse["storage"] } | { readonly kind: "failed"; readonly failure: Failure };
 
 function cleanupLink(workspaceId: number | null): string {
   return workspaceId === null ? "#/loomwright" : `#/loomwright/${encodeURIComponent(String(workspaceId))}/cleanup`;
@@ -106,7 +103,7 @@ export function Optimise({ api, reading, home }: { readonly api: StudioBridge; r
     void (async () => {
       const result = await ask<HealthStorageResponse>(api, { method: "GET", path: "/health/storage", ...(fresh ? { query: { fresh: "1" } } : {}) });
       if (result?.ok === true && typeof result.body?.storage === "object" && result.body.storage !== null) setState({ kind: "measured", storage: result.body.storage });
-      else setState({ kind: "failed", text: messageOf(result, "The kernel gave no storage reading.") });
+      else setState({ kind: "failed", failure: failed(result, { action: "Measure storage", request: "GET /health/storage", undone: "nothing was measured", check: "Measure it again." }) });
     })();
   };
   const storage = state.kind === "measured" ? state.storage : state.kind === "measuring" ? state.last : undefined;
@@ -129,9 +126,7 @@ export function Optimise({ api, reading, home }: { readonly api: StudioBridge; r
         </Button>
       </div>
       {state.kind === "failed" ? (
-        <p className="health-problem" role="alert">
-          {state.text}
-        </p>
+        <FailureText failure={state.failure} className="health-problem" />
       ) : null}
       {storage === undefined || storage.rows.length === 0 ? null : (
         <table className="health-table health-storage">
@@ -175,14 +170,15 @@ function holdWord(run: HealthHoldRun): string {
 /** Hold and Release, per linked parallel run, through Loomwright's automate-hold.sh. Shown only when Loomwright has it. */
 export function HoldControls({ api, reading, holds, home, onDone }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly holds: readonly HealthHoldRun[]; readonly home: string | undefined; readonly onDone: () => void }) {
   const [busy, setBusy] = useState<number | null>(null);
-  const [said, setSaid] = useState<{ readonly run: number; readonly text: string; readonly failed: boolean } | null>(null);
+  const [said, setSaid] = useState<{ readonly run: number; readonly told: Told; readonly failed: boolean } | null>(null);
   if (!reading.loomwright.hold) return null;
   const send = (run: HealthHoldRun, verb: "hold" | "release"): void => {
     setBusy(run.lane_run);
     void (async () => {
       const result = await ask<HealthHoldResponse>(api, { method: "POST", path: "/health/hold", body: { lane_run: run.lane_run, verb } });
       const done = result?.ok === true;
-      setSaid({ run: run.lane_run, failed: !done, text: done ? (result.body.output === "" ? (verb === "hold" ? "Held." : "Released.") : result.body.output) : messageOf(result, "Loomwright gave no answer.") });
+      const told = done ? { text: (result.body.output === "" ? (verb === "hold" ? "Held." : "Released.") : result.body.output) } : failed(result, { action: verb === "hold" ? "Hold a run" : "Release a run", request: "POST /health/hold", undone: "nothing was changed", check: "Look at the run here before you press it again." });
+      setSaid({ run: run.lane_run, failed: !done, told });
       setBusy(null);
       onDone();
     })();
@@ -211,9 +207,11 @@ export function HoldControls({ api, reading, holds, home, onDone }: { readonly a
                   </Button>
                 )}
                 {said?.run === run.lane_run ? (
-                  <span className="health-detail" role={said.failed ? "alert" : "status"}>
-                    {said.text}
-                  </span>
+                  <FailureLine report={said.told.report}>
+                    <span className="health-detail" role={said.failed ? "alert" : "status"}>
+                      {said.told.text}
+                    </span>
+                  </FailureLine>
                 ) : null}
               </li>
             );

@@ -167,7 +167,7 @@ describe("the tick boxes", () => {
     started.set = () => refused(500, { error: "settings_write_failed", message: "the settings file could not be written" });
     fireEvent.click(box("mason", "read"));
     const failed = await screen.findByTestId(IDS.mcpTickFailed);
-    expect(failed.textContent).toContain("That tick wasn't saved.");
+    expect(failed.textContent).toContain("may not be saved. Something failed inside the kernel, so Studio can't tell if that worked.");
     expect([boxState("mason", "read"), boxState("mason", "post")]).toEqual(["none", "granted"]);
     started.set = answer;
     fireEvent.click(screen.getByTestId(IDS.mcpTickRetry));

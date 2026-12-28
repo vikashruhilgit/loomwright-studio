@@ -17,6 +17,9 @@ import { cockpitText } from "./cockpit-text";
 import { About } from "./parts";
 import { workspaceLink } from "./route";
 import { WORDS } from "../../platform/words";
+import { FailureText } from "../../components/Failure/Failure";
+import type { FailedStep, Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 export { cockpitText } from "./cockpit-text";
 
@@ -109,6 +112,7 @@ export const HOLD_KEEPS_RUNNING_TEXT =
 
 /** A click whose answer ran past its deadline: the update may have started; its own record says how it ended. */
 export const UPDATE_CLICK_SLOW_TEXT = "The kernel took too long to answer the click. The update may have started; how it ends shows here once the kernel answers.";
+const UPDATE: FailedStep = { action: "Update Loomwright", request: "POST /loomwright/plugin-update", undone: "nothing was started", check: "Look at the update here before you press it again." };
 
 export interface UpdateLoomwrightProps {
   readonly api: StudioBridge;
@@ -121,7 +125,8 @@ export interface UpdateLoomwrightProps {
 export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightProps) {
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
+  const [slow, setSlow] = useState(false);
   /**
    * Watching an update the owner started here: the `started_at` of the run shown when they clicked (null: none), so
    * an earlier run's outcome is never taken for this one's. False when not watching.
@@ -145,9 +150,10 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
     if (!ended) return;
     setWatching(false);
     // The update's own record now says how it ended: the slow click's "may have started" no longer applies.
-    setProblem((p) => (p === UPDATE_CLICK_SLOW_TEXT ? null : p));
+    if (slow) setProblem(null);
+    setSlow(false);
     onUpdated?.();
-  }, [ended, onUpdated]);
+  }, [ended, slow, onUpdated]);
   if (body === undefined) {
     const latest = read.latest;
     if (latest === undefined || latest.kind === "ok") return null;
@@ -173,19 +179,20 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
       // The kernel starts the update before it answers, so a slow answer may still have started it (2026-12-09: 18.12.0
       // installed while this said "the kernel could not be reached"). Watch the update's own record for how it ended.
       setWatching(shownBefore);
-      setProblem(UPDATE_CLICK_SLOW_TEXT);
-    } else setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("POST /loomwright/plugin-update", reply));
+      setSlow(true);
+      setProblem({ ...replyFailed(reply, UPDATE), text: UPDATE_CLICK_SLOW_TEXT });
+    } else setProblem(replyFailed(reply, UPDATE));
     reload();
   };
 
   /** D93: one of the hold's three owner acts; `key` names the button that shows its spinner. */
-  const holdAct = async (key: string, act: () => ReturnType<typeof startUpdateHold>, route: string): Promise<void> => {
+  const holdAct = async (key: string, act: () => ReturnType<typeof startUpdateHold>, step: FailedStep): Promise<void> => {
     setHoldSending(key);
     setProblem(null);
     const reply = await act();
     setHoldSending(null);
     setHoldConfirming(false);
-    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem(route, reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, step));
     reload();
   };
 
@@ -194,7 +201,7 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
     setProblem(null);
     const reply = await setUnattendedUpdate(api, enabled);
     setSwitching(false);
-    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("PUT /loomwright/plugin-update/unattended", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Choose if Loomwright updates on its own", request: "PUT /loomwright/plugin-update/unattended", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     reload();
   };
 
@@ -221,8 +228,8 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
           view={body.hold}
           blockers={body.blockers}
           sending={holdSending}
-          onStop={(id) => void holdAct(`stop-${id}`, () => stopForUpdateHold(api, id), "POST /loomwright/plugin-update/hold/stop")}
-          onCancel={() => void holdAct("cancel", () => cancelUpdateHold(api), "POST /loomwright/plugin-update/hold/cancel")}
+          onStop={(id) => void holdAct(`stop-${id}`, () => stopForUpdateHold(api, id), { action: "Stop a session for the update", request: "POST /loomwright/plugin-update/hold/stop", undone: "nothing was stopped", check: "Look at the update here before you press it again." })}
+          onCancel={() => void holdAct("cancel", () => cancelUpdateHold(api), { action: "Stop holding for the update", request: "POST /loomwright/plugin-update/hold/cancel", undone: "nothing was changed", check: "Look at the update here before you press it again." })}
         />
       )}
       {blocked && hold === null ? (
@@ -249,7 +256,7 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
                   size="row"
                   variant="primary"
                   loading={holdSending === "start"}
-                  onClick={() => void holdAct("start", () => startUpdateHold(api), "POST /loomwright/plugin-update/hold")}
+                  onClick={() => void holdAct("start", () => startUpdateHold(api), { action: "Hold new work for the update", request: "POST /loomwright/plugin-update/hold", undone: "nothing was changed", check: "Look at the update here before you press it again." })}
                   data-testid="loomwright-update-hold-confirm-run"
                 >
                   Hold and update when ready
@@ -337,11 +344,7 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
           </Button>
         </div>
       )}
-      {problem === null ? null : (
-        <p role="alert" className="loomwright-problem" data-testid="loomwright-update-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-update-problem" />
       {run === null ? null : <RunResult run={run} now={body} />}
     </details>
   );

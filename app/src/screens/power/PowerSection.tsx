@@ -4,12 +4,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { PowerAlertChoice, PowerAlertsSetting, StudioBridge } from "../../api/contract";
 import { SelectField, TextField } from "../../components/Input/Input";
-import { replyProblem } from "../loomwright/cockpit-api";
 import { KeepAwakeRows } from "./KeepAwakeRows";
 import { ALERT_CHOICES, LOW_PERCENT_MAX, LOW_PERCENT_MIN, alertsCaption, hasNoBattery } from "./model";
 import { useKeepAwake } from "./useKeepAwake";
 import { setPowerAlerts, usePower } from "./usePower";
 import "./power.css";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 export function PowerSection({ api, offline, active }: { readonly api: StudioBridge; readonly offline: boolean; readonly active: boolean }) {
   const polled = usePower(api, active);
@@ -18,7 +20,7 @@ export function PowerSection({ api, offline, active }: { readonly api: StudioBri
   const [typed, setTyped] = useState<string | null>(null);
   const [saved, setSaved] = useState<PowerAlertsSetting | null>(null);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   // Locking the field while a save is sent also blurs it, and that blur would save the same change twice. The blur can
   // land after the reply, so this clears only once the unlocked field is drawn.
   const sending = useRef(false);
@@ -47,7 +49,7 @@ export function PowerSection({ api, offline, active }: { readonly api: StudioBri
         setSaved(reply.body.alerts);
         setTyped(null);
         reload();
-      } else setProblem(`That wasn't saved. ${replyProblem("PUT /power/alerts", reply)}`);
+      } else setProblem(replyFailed(reply, { action: "Change the battery alerts", request: "PUT /power/alerts", undone: "nothing was changed", check: "Look at the choice here before you change it again." }));
     } finally {
       setBusy(false);
     }
@@ -70,9 +72,11 @@ export function PowerSection({ api, offline, active }: { readonly api: StudioBri
               {alertsCaption(view, setting.alerts)}
             </span>
             {problem === null ? null : (
-              <span className="settings-cap" data-tone="danger" role="alert">
-                {problem}
-              </span>
+              <FailureLine report={problem.report}>
+                <span className="settings-cap" data-tone="danger" role="alert">
+                  {problem.text}
+                </span>
+              </FailureLine>
             )}
           </span>
           <form

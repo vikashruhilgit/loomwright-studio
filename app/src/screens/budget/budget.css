@@ -127,6 +127,10 @@
   background: var(--danger-soft);
   color: var(--danger);
 }
+.failure-line:has(> .budget-notice) {
+  margin: var(--space-3) var(--space-5) 0;
+}
+.budget-pad > .failure-line:has(> .budget-notice),
 .budget-pad > .budget-notice {
   margin: 0;
 }
