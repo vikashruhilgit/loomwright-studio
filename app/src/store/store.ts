@@ -50,6 +50,7 @@ import type {
   EventsResponse,
   FeedRelayFrame,
   KernelConnectionState,
+  KernelErrorAnswer,
   ReplyTextFrame,
   StatusBody,
   StudioBridge,
@@ -80,13 +81,13 @@ type NotConnected = Exclude<KernelConnectionState, { readonly state: "connected"
  * The store's connection view. `connecting` until the first attempt
  * succeeds; `live` while the feed is open; `reconnecting` once it was live and
  * is not now (with the time the store last received data from the kernel, ms
- * since the epoch, `null` if never). `not_installed` and `unreachable` are the
+ * since the epoch, `null` if never, and what the kernel answered when the last attempt got an error from it). `not_installed` and `unreachable` are the
  * bridge's own answer, passed through unchanged, before the store was ever live.
  */
 export type LiveConnection =
   | { readonly state: "connecting" }
   | { readonly state: "live" }
-  | { readonly state: "reconnecting"; readonly lastUpdated: number | null }
+  | { readonly state: "reconnecting"; readonly lastUpdated: number | null; readonly answer?: KernelErrorAnswer }
   | NotConnected;
 
 /** Why a read did not answer: the kernel's refusal, the bridge's connection state, or a failed IPC call. */
@@ -509,7 +510,8 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
     attemptSeq += 1;
     cancel(settleTimer);
     settleTimer = undefined;
-    if (everLive) setView({ state: "reconnecting", lastUpdated });
+    const answer = state?.state === "unreachable" ? state.answer : undefined;
+    if (everLive) setView({ state: "reconnecting", lastUpdated, ...(answer === undefined ? {} : { answer }) });
     else if (state !== undefined) setView(state);
     scheduleRetry();
     emit();

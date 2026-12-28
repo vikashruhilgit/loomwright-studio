@@ -61,6 +61,7 @@ export interface FixtureRequest {
 }
 
 export interface FixtureAnswer {
+  /** 0 breaks the connection off without an answer. */
   readonly status: number;
   readonly body: unknown;
 }
@@ -332,7 +333,8 @@ export async function startFixtureKernel(options: FixtureKernelOptions = {}): Pr
         const params = match(pattern, url.pathname);
         if (params === undefined) continue;
         const answer = typeof route === "function" ? await route({ method, path: url.pathname, params, query: Object.fromEntries(url.searchParams), body }) : route;
-        send(res, answer.status, answer.body);
+        if (answer.status === 0) req.socket.destroy();
+        else send(res, answer.status, answer.body);
         return;
       }
       send(res, 404, { error: "not_found" });

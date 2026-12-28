@@ -70,11 +70,11 @@ export const NAV_GLYPHS: Readonly<Record<string, ReactNode>> = {
 };
 
 /** What the status row says, derived only from the connection and `GET /status`. */
-export type KernelWord = "idle" | "working" | "paused" | "connecting" | "kernel unreachable";
+export type KernelWord = "idle" | "working" | "paused" | "connecting" | "kernel unreachable" | "kernel error";
 
 /**
  * The state word. A kernel that does not answer (`reconnecting`, `unreachable`) or is not installed reads
- * "kernel unreachable", the same as the shell's band; before the store is live it is "connecting". Live: "paused"
+ * "kernel unreachable", or "kernel error" when it answered with one, the same as the shell's band; before the store is live it is "connecting". Live: "paused"
  * while new work is paused or the kill switch is engaged, "working" while a session is starting or running (the
  * kernel's `GET /status` lists only those), else "idle".
  */
@@ -82,6 +82,7 @@ export function kernelWord(connection: LiveConnection, status: StatusBody | unde
   switch (connection.state) {
     case "reconnecting":
     case "unreachable":
+      return connection.answer === undefined ? "kernel unreachable" : "kernel error";
     case "not_installed":
       return "kernel unreachable";
     case "live":
