@@ -251,6 +251,8 @@ function windowsRefusal(policy: ToolPolicy, toolName: string, toolInput: unknown
       for (const spelling of respeltWords(stage)) {
         const words = spelling.flatMap(braceExpand).filter((w) => w !== "");
         if (startsWindowsShell(words, globCouldBe)) return { decision: "deny", reason: "windows_shell_blocked" };
+        // Only the first program: no run policy admits one that runs another (`env`, `xargs`; `automate/launch.ts`
+        // RUN_BASH_PREFIXES). One that did would need the words behind it read here too.
         const program = fromProgram(words)[0];
         if (runPolicy && program !== undefined && isWindowsProgram(program)) return { decision: "deny", reason: "checkout_confinement" };
       }

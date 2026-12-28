@@ -603,6 +603,7 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
 
 - **Checked 2026-12-27:** on GitHub's Windows machine only. The [evidence](evidence/windows-wsl2-2026-12-27.md) has the results.
+- [ ] Whether a real session is never offered the PowerShell tool. Every launch names it in `disallowedTools` and sets `CLAUDE_CODE_USE_POWERSHELL_TOOL=0`; read in the bundled CLI (SDK 0.3.284), not run on Windows. The gate refuses the tool by name either way, which is tested.
 - [ ] Whether Studio's Linux stays up for days on a real computer, through sleep, sign-out and a Windows update.
 - [ ] The kernel leaves its own leftover sessions running after a crash in WSL2. To fix before any real session runs there.
 - [ ] How the kernel, as one Linux user, stops the processes of another. Before sessions get their own user.
