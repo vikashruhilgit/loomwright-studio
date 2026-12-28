@@ -145,7 +145,7 @@ const CARDS = `SELECT id, action, requesting_agent, status, decision, decided_by
   WHERE requesting_session IS NULL AND json_valid(payload_json) AND json_extract(payload_json, '$.source') = '${EMAIL_SEND_CARD_SOURCE}'`;
 
 /** The email cards that still need something: pending, or decided and not settled. Oldest first. */
-function openCards(store: Store): CardRow[] {
+function openCards(store: Store): readonly CardRow[] {
   return store
     .prepare<[string], CardRow>(`${CARDS} AND (status = 'pending' OR NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = ? AND json_extract(e.payload_json, '$.approval_id') = a.id)) ORDER BY id`)
     .all(EMAIL_SEND_SETTLED);

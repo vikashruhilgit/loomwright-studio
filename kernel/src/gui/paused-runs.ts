@@ -235,7 +235,7 @@ export function unclosedRetiredRuns(store: Store, agent: string, checkout: strin
 type Source = Omit<ResumeRunPayload, "kind" | "run_id">;
 
 /** The newest `automate_run` event's attribution for `agent` in `checkout` (realpath-free `resolve` compare), with its queue id, or `undefined`. */
-function sourceOf(store: Store, agent: string, checkout: string): { source: Source; id: number } | undefined {
+function sourceOf(store: Store, agent: string, checkout: string): { readonly source: Readonly<Source>; readonly id: number } | undefined {
   // Every queued message there ever was is searched, and the app asks every few seconds for each project's crew.
   return sinceWrite(store, `run-source:${agent}\0${checkout}`, () => readSourceOf(store, agent, checkout));
 }

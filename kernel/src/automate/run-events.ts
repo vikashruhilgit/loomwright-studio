@@ -620,7 +620,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
   const auto = p.settings.auto_mode;
   // D100: every open linked run's notified question is read (a block is recorded even while the owner allows nothing),
   // and one asked before the settings is offered only once a block recorded against it clears (`offerOf`).
-  const rows = sinceWrite(store, `lane-questions:${p.path}`, () => store
+  const rows: readonly (NotifiedLaneQuestion & { readonly at: string })[] = sinceWrite(store, `lane-questions:${p.path}`, () => store
     .prepare<[string, string], NotifiedLaneQuestion & { readonly at: string }>(
       `SELECT e.id, e.at, r.id AS lane_run, r.parent_run_id, r.coordinator_session, r.checkout, e.payload_json FROM events e
          JOIN lane_runs r ON r.id = json_extract(e.payload_json, '$.lane_run')
@@ -837,7 +837,7 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
 export function wakeManagersOnRunEvents(store: Store, now: Date, catalog: CatalogRead = readGateCatalog()): number {
   let n = 0;
   // D100: every question's latest recorded block, read once per sweep.
-  const blocks = sinceWrite(store, "question-blocks", () => latestBlocks(store));
+  const blocks: ReadonlyMap<string, Block> = sinceWrite(store, "question-blocks", () => latestBlocks(store));
   for (const p of projects(store)) {
     const missing = managerGrantMissing(store, p.manager);
     if (missing.length > 0) {

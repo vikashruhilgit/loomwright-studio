@@ -117,6 +117,6 @@ export function listNotifications(store: Store, limit: number): NotificationRow[
 }
 
 /** The ids of up to `limit` `pending` notifications, oldest first. */
-export function pendingNotificationIds(store: Store, limit: number): number[] {
+export function pendingNotificationIds(store: Store, limit: number): readonly number[] {
   return sinceWrite(store, `pending-notifications:${limit}`, () => store.prepare<[number], number>("SELECT id FROM notifications WHERE delivery_status = 'pending' ORDER BY id LIMIT ?").pluck().all(limit));
 }

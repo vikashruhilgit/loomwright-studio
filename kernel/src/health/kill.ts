@@ -169,7 +169,7 @@ export interface SettleDeps extends HealthDeps {
 /** One step for each decided kill card not yet settled. Returns the settlements written (for tests). */
 export async function settleKills(store: Store, ctx: () => HealthContext, deps: SettleDeps): Promise<{ approval_id: number; outcome: KillOutcome }[]> {
   const out: { approval_id: number; outcome: KillOutcome }[] = [];
-  const due = sinceWrite(store, "health-kill-due", () =>
+  const due: readonly CardRow[] = sinceWrite(store, "health-kill-due", () =>
     store.prepare<[string], CardRow>(`${cardSql} AND status != 'pending' ORDER BY id`).all(HEALTH_KILL_CARD_SOURCE).filter((card) => eventFor(store, HEALTH_KILL_SETTLED, card.id) === undefined),
   );
   for (const card of due) {

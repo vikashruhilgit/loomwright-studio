@@ -293,7 +293,7 @@ const ROW_COLUMNS = "workspace_id, report, source, plugin_version, started_at, f
 
 /** Every result row of `workspaceId`, by report name. */
 export function readReportResults(store: Store, workspaceId: number): ReportResultRow[] {
-  const rows = sinceWrite(store, `report-results:${workspaceId}`, () =>
+  const rows: readonly ReportResultRow[] = sinceWrite(store, `report-results:${workspaceId}`, () =>
     store.prepare<[number], ReportResultRow>(`SELECT ${ROW_COLUMNS} FROM loomwright_report_results WHERE workspace_id = ? ORDER BY report`).all(workspaceId),
   );
   return [...rows];
