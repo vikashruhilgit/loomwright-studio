@@ -141,7 +141,7 @@ const aloud = (address: string): string => address.replace(/[@.\-_+%]/g, (c) => 
 
 /**
  * What the Mac's voice speaks, measured with `say` (docs/evidence/p27-spoken-signs.md). It drops the rest without a word: other scripts,
- * pictures, hidden characters, most Latin letters past U+017E, the twelve before it that are left out here, and `*`, `#` and `_`.
+ * pictures, hidden characters, most Latin letters past U+017E, the thirteen before it that are left out here, and `*`, `#` and `_`.
  * A `/` it speaks only between numbers.
  */
 const SPOKEN = /^[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u0113\u0116-\u012b\u012e-\u0131\u0134-\u013e\u0141-\u0148\u014a-\u014d\u0150-\u017e0-9 \n\r\t\u00a0\u202f.,;:!?'"()&/%+=@€$£₹‘’“”•–—…[\]-]*$/u;

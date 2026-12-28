@@ -109,6 +109,14 @@ do {  // One sound again and again is nobody's sentence. Short answers and what 
   test("what goes with a turn, as a line", Said.about(faint: false, noise: true).line == #"{"faint":false,"noise":true,"t":"about"}"#, Said.about(faint: false, noise: true).line)
   test("babble is no turn, and no words over the voice", Listener.turn("Yum yum yum.", stopped: false) == .noise && Listener.turn("Yes.", stopped: false) == .turn("Yes.") && CutIn.meaning("yum yum yum", own: "Two lanes are running.") == .nothing)
 }
+do {  // Whether everything in a stretch was heard: 0.02 s of sound at a time, on made-up time.
+  func watch(_ until: Double, _ quiet: (Double) -> Bool? = { _ in true }) -> Watch { let w = Watch(); w.begin(1, at: 0); for k in 1...Int(until * 50) { if let real = quiet(Double(k) / 50) { w.sound(real, at: Double(k) / 50) } }; return w }
+  func ask(_ w: Watch, _ n: Int = 1, settled: Bool = true, sound: Bool = true) -> Said? { w.ask(n, at: 5); if sound { for k in 251...280 { w.sound(true, at: Double(k) / 50) } }; return w.answer(settled: settled, at: 5.6) }
+  test("a quiet room was heard", ask(watch(5)) == .watched(1, ok: true) && Said.watched(1, ok: true).line == #"{"n":1,"ok":true,"t":"watched"}"#)
+  test("there is no answer while somebody speaks, or before the sound from then is here", ask(watch(5), settled: false) == nil && { let w = watch(5); w.ask(1, at: 5); return w.answer(settled: true, at: 5.1) == nil }())
+  test("a gap, a dead microphone, sound that stops and words nobody understood are a no", ask(watch(5) { $0 > 2 && $0 < 2.6 ? nil : true }) == .watched(1, ok: false) && ask(watch(5) { $0 < 1 }) == .watched(1, ok: false) && ask(watch(5), sound: false) == .watched(1, ok: false) && { let w = watch(5); w.unsure(); return ask(w) == .watched(1, ok: false) }())
+  test("a stretch it never began is a no, and one question has one answer", ask(watch(5), 2) == .watched(2, ok: false) && { let w = watch(5); _ = ask(w); return w.answer(settled: true, at: 5.6) == nil }())
+}
 do {  // When somebody spoke, from the classifier's looks: 0.1 s apart, at the last 0.5 s and the last second.
   var l = SpeechSense.Looks()
   func look(_ from: Int, _ to: Int, _ speech: Double, long: Double, baby: Double = 0) { for k in from..<to { l.long(Double(k) / 10, speech: long); l.short(Double(k) / 10, speech: speech, baby: baby) } }

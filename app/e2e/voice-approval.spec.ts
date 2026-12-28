@@ -243,6 +243,19 @@ test("a kernel that stops answering after the phrase: Studio never says that not
   expect(said().at(-1)?.text).toBe("I can't tell if it was approved. Look at the card.");
 });
 
+test("a listener that can't say it heard everything sends nothing", async ({}, info) => {
+  const page = await open();
+  await pick(page);
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  await listening(page);
+  appendFileSync(join(dir, "talk-fake.jsonl"), "deaf\n");
+  hears({ t: "turn", text: PHRASE });
+  await expect(strip(page)).toContainText("couldn't hear well enough", { timeout: 20_000 });
+  await shots(page, info.outputDir, "deaf");
+  expect(steps("finish")).toBe(0);
+});
+
 test("stop, Esc, a wrong phrase and silence each leave the card waiting", async ({}, info) => {
   const page = await open();
   await pick(page);

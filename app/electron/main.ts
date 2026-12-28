@@ -360,6 +360,7 @@ async function main(): Promise<void> {
     phrase: () => phrases.read(),
     say: (lines) => talk.say(lines),
     hush: (n) => talk.hush(n),
+    watch: (t, n) => talk.watch(t, n),
     tell: (event) => send(CHANNELS.talkEvent, event),
   });
   const talk: Talk = createTalk({

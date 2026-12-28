@@ -2,7 +2,7 @@ import AVFoundation
 
 /// What the helper tells Studio, one line of JSON each. Words go only to Studio, through its own pipe.
 enum Said: Equatable {
-  case ready, level(Int), live(String), thinking, about(faint: Bool, noise: Bool), turn(String), noise, failed(String), voice(Voiced)
+  case ready, level(Int), live(String), thinking, about(faint: Bool, noise: Bool), turn(String), noise, failed(String), voice(Voiced), watched(Int, ok: Bool)
   var line: String {
     let o: [String: Any] = switch self {
     case .ready: ["t": "ready"]
@@ -13,6 +13,7 @@ enum Said: Equatable {
     case .turn(let s): ["t": "turn", "text": s]
     case .noise: ["t": "noise"]
     case .failed(let why): ["t": "failed", "why": why]
+    case .watched(let n, let ok): ["t": "watched", "n": n, "ok": ok]
     case .voice(.on(let n, let i)): ["t": "voice", "s": "on", "n": n, "i": i]
     case .voice(.done(let n)): ["t": "voice", "s": "done", "n": n]
     case .voice(.cut(let n)): ["t": "voice", "s": "cut", "n": n]
@@ -23,7 +24,7 @@ enum Said: Equatable {
 }
 
 /// What Studio tells the helper, one line of JSON each. Anything else is dropped.
-func obey(_ line: Data, _ mouth: Mouth) {
+func obey(_ line: Data, _ mouth: Mouth, _ watch: Watch? = nil) {
   guard let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], let t = o["t"] as? String else { return }
   if t == "voice", let name = o["name"] as? String, let speed = o["speed"] as? Double { return mouth.use(name, wordsPerMinute: speed) }
   guard let n = o["n"] as? Int else { return }
@@ -31,19 +32,21 @@ func obey(_ line: Data, _ mouth: Mouth) {
   case "say": if let i = o["i"] as? Int, let text = o["text"] as? String { mouth.say(n: n, i: i, text) }
   case "end": mouth.end(n: n)
   case "hush": mouth.hush(n: n)
+  case "watch": watch?.begin(n)
+  case "watched": watch?.ask(n)
   default: break
   }
 }
 
 /// Reads Studio's lines. Studio holds the other end of the input open for as long as it lives, so its closing ends the
 /// helper, and the microphone and the voice with it, even when Studio is killed.
-func endWhenInputCloses(_ mouth: Mouth? = nil) {
+func endWhenInputCloses(_ mouth: Mouth? = nil, _ watch: Watch? = nil) {
   Thread.detachNewThread {
     var rest = Data()
     while case let more = FileHandle.standardInput.availableData, !more.isEmpty {
       rest += more
       while let end = rest.firstIndex(of: 10) {
-        if let mouth { obey(rest[rest.startIndex..<end], mouth) }
+        if let mouth { obey(rest[rest.startIndex..<end], mouth, watch) }
         rest = Data(rest[(end + 1)...])
       }
       if rest.count > 100_000 { rest = Data() }
@@ -52,14 +55,46 @@ func endWhenInputCloses(_ mouth: Mouth? = nil) {
   }
 }
 
+/// Whether everything said in a stretch of time was heard. Studio sends an approved email only after a yes from here (D243), so
+/// silence because nobody spoke is told from silence because nothing was heard.
+final class Watch: @unchecked Sendable {
+  /// Sound comes many times a second. After a longer gap, something may have been missed.
+  static let gap = 0.5
+  /// Exact zeros for this long are a dead or muted microphone. A quiet room is never that quiet.
+  static let dead = 2.0
+  /// Sound from this long after the question holds everything said before it.
+  static let onItsWay = 0.3
+  private let lock = NSLock()
+  private var n: Int?, asked: (n: Int, at: Double)?, missed = false, came = 0.0, real = 0.0
+
+  func begin(_ n: Int, at time: Double = now()) { lock.withLock { (self.n, asked, missed, came, real) = (n, nil, false, time, time) } }
+  func ask(_ n: Int, at time: Double = now()) { lock.withLock { asked = (n, time) } }
+  /// Sound arrived; `any` is that it wasn't all zeros.
+  func sound(_ any: Bool, at time: Double = now()) { lock.withLock { look(time); came = time; if any { real = time } } }
+  /// Somebody may have said something, and there are no words for it.
+  func unsure() { lock.withLock { missed = true } }
+  private func look(_ time: Double) { if time - came > Self.gap || time - real > Self.dead { missed = true } }
+  /// The answer, once there is one. `settled`: nobody is in the middle of anything, and what was said has been passed on.
+  func answer(settled: Bool, at time: Double = now()) -> Said? {
+    lock.withLock {
+      guard let q = asked else { return nil }
+      look(time)
+      let ok = n == q.n && !missed
+      guard !ok || (settled && came >= q.at + Self.onItsWay) else { return nil }
+      (n, asked) = (nil, nil)
+      return .watched(q.n, ok: ok)
+    }
+  }
+}
+
 /// Turns one stream of sound into turns of words, and ends Wright's voice when the owner speaks over it. It never opens a
 /// microphone: `Microphone` or a test hands it sound.
 final class Listener: @unchecked Sendable {
-  private let words: Transcriber, check: FinishCheck, mouth: Mouth, sense = SpeechSense(), say: (Said) -> Void
+  private let words: Transcriber, check: FinishCheck, mouth: Mouth, watch: Watch, sense = SpeechSense(), say: (Said) -> Void
   private let q = DispatchQueue(label: "sound")
   private var hearing = Hearing(), toWords: AVAudioConverter?, from: AVAudioFormat?, arrivedAt = now(), nobody = 0
 
-  init(words: Transcriber, check: FinishCheck, mouth: Mouth, say: @escaping (Said) -> Void) { self.words = words; self.check = check; self.mouth = mouth; self.say = say; hearing.likeOwn = mouth.like }
+  init(words: Transcriber, check: FinishCheck, mouth: Mouth, watch: Watch = Watch(), say: @escaping (Said) -> Void) { self.words = words; self.check = check; self.mouth = mouth; self.watch = watch; self.say = say; hearing.likeOwn = mouth.like }
   /// Bursts of Wright's own voice that were left alone, since the talk began.
   var bursts: Int { held { hearing.bursts } }
   /// Sounds that were nobody speaking, since the talk began.
@@ -77,8 +112,9 @@ final class Listener: @unchecked Sendable {
       }
       guard out.frameLength > 0 else { return }
       arrivedAt = now()
-      let voice = mouth.loudness
-      hearing.hear(Self.floats(out), voice: voice)
+      let voice = mouth.loudness, sound = Self.floats(out)
+      watch.sound(sound.contains { $0 != 0 })
+      hearing.hear(sound, voice: voice)
       sense.hear(out)
       words.hear(out)
     }
@@ -131,6 +167,7 @@ final class Listener: @unchecked Sendable {
       let others = gone || seen.from > h.began
       if words.failed { return say(.failed("reader")) }
       if now() - arrived > 3 { return say(.failed("sound")) }
+      if let answer = watch.answer(settled: !h.hasTurn || (!somebody && !speech && h.fed - h.began >= SpeechSense.toKnow)) { say(answer) }
       tick += 1
       if tick % 4 == 0, h.level != level { level = h.level; say(.level(level)) }
       // Wright doesn't begin while the owner is in the middle of something.
@@ -185,12 +222,13 @@ final class Listener: @unchecked Sendable {
           let echo = how == .own && (!h.knowsEcho || !h.clear)
           if echo { held { hearing.wasEcho() } }
           if how != .listening, !echo, mouth.paused { if let n = mouth.answer { mouth.hush(n: n) } } else { mouth.resume() }
+          if !echo, speech || somebody || (how != .own && wordCount(whole) > 0) { watch.unsure() }
           say(.noise); newTurn()
           continue
         }
       }
       // A "stop" counts sooner than anything else: one look is enough.
-      guard over || somebody || (seen.looks > 0 && CutIn.isStop(CutIn.tokens(whole))) else { say(.noise); newTurn(); continue }
+      guard over || somebody || (seen.looks > 0 && CutIn.isStop(CutIn.tokens(whole))) else { if seen.looks > 0 || wordCount(whole) > 0 { watch.unsure() }; say(.noise); newTurn(); continue }
       let turn = Self.turn(over ? CutIn.withoutEcho(whole, own: mouth.words) : whole, stopped: meant == .stop)
       if case .turn = turn, meant != .stop {
         // Beside other sound, how loud somebody was isn't known.
@@ -198,6 +236,7 @@ final class Listener: @unchecked Sendable {
         if faint || others { say(.about(faint: faint, noise: others)) }
         if !others, !over { loud.append(h.loudest) }
       }
+      if turn == .noise { watch.unsure() }
       say(turn)
       newTurn()
     }

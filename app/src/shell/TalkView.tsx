@@ -359,6 +359,7 @@ const CARD_ENDS: Readonly<Record<Extract<TalkState["last"], { readonly kind: "ca
   pressed: { text: "The card has its answer." },
   changed: { state: "The card changed", text: "It isn't what was read out any more, so nothing was done." },
   noise: { state: "Not approved", text: "Something kept cutting in, so this one needs your press." },
+  deaf: { state: "Not approved", text: "Studio couldn't hear well enough to know if you said stop, so nothing was done. The card stays in Approvals." },
   voice: { state: "Not approved", text: `This ${WORDS.computer}'s voice didn't work, so the card needs your press.` },
   failed: { state: "Not approved", text: "Something went wrong, so nothing was done. The card waits in Approvals." },
   off: { text: "Approving by voice is off. The card waits in Approvals." },

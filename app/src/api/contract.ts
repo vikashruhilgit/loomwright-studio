@@ -5500,7 +5500,7 @@ export type TalkCard = { readonly t: "card" } & (
   | {
       readonly s: "over";
       readonly id: number | null;
-      readonly how: "approved" | "sent" | "unsent" | "unclear" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "voice" | "failed" | "off" | "none" | "hold" | "end-talk" | "ended";
+      readonly how: "approved" | "sent" | "unsent" | "unclear" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "deaf" | "voice" | "failed" | "off" | "none" | "hold" | "end-talk" | "ended";
       readonly text?: string;
     }
 );

@@ -81,7 +81,7 @@ export function macEars(mac: { readonly platform: NodeJS.Platform; readonly arch
   };
 }
 
-/** Never touches the microphone. A test adds lines to the file while Studio runs. */
+/** Never touches the microphone. A test adds lines to the file while Studio runs. It hears everything until a line says `deaf`. */
 export function fakeEars(dir: () => string): Ears {
   const calls: string[] = [];
   const record = (call: string): void => {
@@ -97,12 +97,14 @@ export function fakeEars(dir: () => string): Ears {
     open(on) {
       record("open");
       let next = read().length;
+      let deaf = false;
       on.line('{"t":"ready"}');
       const timer = setInterval(() => {
         const lines = read();
         while (next < lines.length) {
           const line = lines[next++] ?? "";
           if (line === "gone") on.gone();
+          else if (line === "deaf") deaf = true;
           else on.line(line);
         }
       }, 25);
@@ -111,7 +113,11 @@ export function fakeEars(dir: () => string): Ears {
           clearInterval(timer);
           record("close");
         },
-        tell: (line) => appendFileSync(join(dir(), TALK_SPOKEN_FILENAME), `${line}\n`),
+        tell(line) {
+          const { t, n } = JSON.parse(line) as { t: string; n: number };
+          if (t === "watched" && !deaf) setTimeout(() => on.line(JSON.stringify({ t, n, ok: true })), 0);
+          if (t !== "watch" && t !== "watched") appendFileSync(join(dir(), TALK_SPOKEN_FILENAME), `${line}\n`);
+        },
       };
     },
   };
@@ -128,6 +134,16 @@ export function parseSpeak(part: unknown): TalkSpeak | null {
   if (!isCount(n)) return null;
   if (t === "end" || t === "hush") return { t, n };
   return t === "say" && isCount(i) && typeof text === "string" && text.trim() !== "" && text.length <= LINE_LIMIT ? { t, n, i, text } : null;
+}
+
+/** The helper's answer whether it heard everything since `watch` (D243). */
+export function parseWatched(line: string): { readonly n: number; readonly ok: boolean } | null {
+  try {
+    const o = JSON.parse(line) as Record<string, unknown> | null;
+    return o?.t === "watched" && isCount(o.n) && typeof o.ok === "boolean" ? { n: o.n, ok: o.ok } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One of the helper's lines, or `null` for anything it doesn't say. */
@@ -164,6 +180,8 @@ export interface Talk {
   say(lines: readonly string[]): number | undefined;
   /** Ends them. */
   hush(n: number): void;
+  /** `watch`: from now on, the helper notices whether it hears everything. `watched`: it answers that, by `gate.watched`. */
+  watch(t: "watch" | "watched", n: number): void;
   /** Whether the microphone is open, or about to be. */
   on(): boolean;
 }
@@ -176,19 +194,21 @@ export interface TalkGate {
   hears(event: TalkEvent): TalkEvent | null;
   /** How Studio's own lines are getting on. */
   voiced(event: { readonly s: "on"; readonly n: number; readonly i: number } | { readonly s: "done" | "cut" | "failed"; readonly n: number }): void;
+  /** Whether everything since `watch` was heard. */
+  watched(answer: { readonly n: number; readonly ok: boolean }): void;
   /** The microphone closed. */
   end(): void;
   /** The window's voice waits. */
   busy(): boolean;
 }
-const OPEN: TalkGate = { begin: async () => null, hears: (event) => event, voiced: () => undefined, end: () => undefined, busy: () => false };
+const OPEN: TalkGate = { begin: async () => null, hears: (event) => event, voiced: () => undefined, watched: () => undefined, end: () => undefined, busy: () => false };
 
 /** What puts a talk on hold instead of ending it (D221). */
 const HOLDS: ReadonlySet<string> = new Set(["locked", "asleep", "dark"] satisfies TalkEnd[]);
 
 export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; /** The longest talk, `null` for no limit. */ readonly longest: () => Promise<number | null>; readonly tell: (event: TalkEvent) => void; readonly gate?: TalkGate }): Talk {
   const gate = parts.gate ?? OPEN;
-  let now: { readonly close: () => void; readonly speak: (part: TalkSpeak) => void } | undefined;
+  let now: { readonly close: () => void; readonly speak: (part: TalkSpeak) => void; readonly watch: (t: "watch" | "watched", n: number) => void } | undefined;
   // The voice takes one row of rising numbers. The window's are moved up by one for each of Studio's own between them.
   let top = 0;
   let shift = 0;
@@ -240,6 +260,7 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       return n;
     },
     hush: (n) => now?.speak({ t: "hush", n }),
+    watch: (t, n) => now?.watch(t, n),
     async start() {
       if (now !== undefined) return "started";
       const problem = parts.ears.problem();
@@ -301,6 +322,7 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
           clearTimeout(ready);
           ears?.close();
         },
+        watch: (t: "watch" | "watched", n: number) => ears?.tell(JSON.stringify({ t, n })),
         speak(part: TalkSpeak) {
           if (part.t === "hush") return ears?.tell(JSON.stringify(part));
           spoken = spoken.then(async () => {
@@ -312,6 +334,8 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       now = talk;
       ears = parts.ears.open({
         line(line) {
+          const watched = ended ? null : parseWatched(line);
+          if (watched !== null) return gate.watched(watched);
           const event = ended ? null : parseLine(line);
           if (event === null) return;
           if (event.t === "ready") clearTimeout(ready);

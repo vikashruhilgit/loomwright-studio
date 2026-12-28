@@ -6,6 +6,7 @@
 //   with the phrase in it is dropped, and the window is told only that.
 // - Studio is silent while it listens, and begins `HUSH_MS` after its own last word. What was begun to be said before that
 //   doesn't count, so nothing it reads out can answer it. A card with the phrase in its text isn't read at all.
+// - An email goes out only after the listening helper says that it heard everything in the 5 seconds.
 // - Nothing happens by itself: whatever ends a talk, or goes wrong, leaves the card waiting.
 import { randomUUID } from "node:crypto";
 import type { ApiResult, TalkCard, TalkCards, TalkEvent } from "../src/api/contract";
@@ -29,6 +30,8 @@ const SENT_LOOK_MS = 500;
 /** How long what the owner says is still written down after the 5 seconds, and how long somebody still speaking may go on. The kernel takes the end for 5 s more. */
 export const AFTER_MS = 1_500;
 const SPEAKING_MS = 4_000;
+/** The helper is asked whether it heard everything this long before that is over. */
+const ASK_MS = 500;
 /** Studio's own line, coming back, is heard while it is said. A turn that begins this long after it is somebody else's, whatever the Mac wrote. */
 const ECHO_MS = 500;
 /** The phrase alone, unchanged for this long, counts though the Mac still waits for more words. */
@@ -68,6 +71,8 @@ export interface VoiceApprovalParts {
   /** Says `lines` in Wright's voice, and answers the number the voice tells about it by; `undefined` without a talk. */
   readonly say: (lines: readonly string[]) => number | undefined;
   readonly hush: (n: number) => void;
+  /** Asks the helper to notice, and then to tell, whether it hears everything. */
+  readonly watch: (t: "watch" | "watched", n: number) => void;
   readonly tell: (event: TalkEvent) => void;
 }
 
@@ -84,6 +89,8 @@ export interface VoiceApproval {
   hears(event: TalkEvent): TalkEvent | null;
   /** How Studio's own words (`say`) are getting on. */
   voiced(event: { readonly s: "on"; readonly n: number; readonly i: number } | { readonly s: "done" | "cut" | "failed"; readonly n: number }): void;
+  /** The helper heard everything since it was asked to notice, or didn't. */
+  watched(answer: { readonly n: number; readonly ok: boolean }): void;
   /** Reads the cards the owner asked for: one card, those of one message, or all that wait. Answers when it is over; `false` when this is off. */
   cards(ask: TalkCards): Promise<boolean>;
   /** The owner's Cancel or Esc. */
@@ -101,7 +108,7 @@ class Over extends Error {
   }
 }
 
-type Heard = { readonly t: "live" | "turn"; readonly text: string } | { readonly t: "voice"; readonly s: "on" | "done" | "cut" | "failed"; readonly n: number; readonly i?: number } | { readonly t: "cancel" | "end" | "quiet" | "early" };
+type Heard = { readonly t: "live" | "turn"; readonly text: string } | { readonly t: "voice"; readonly s: "on" | "done" | "cut" | "failed"; readonly n: number; readonly i?: number } | { readonly t: "watched"; readonly n: number; readonly ok: boolean } | { readonly t: "cancel" | "end" | "quiet" | "early" };
 
 export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
   let spellings: readonly string[] = [];
@@ -129,6 +136,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
   /** The last of those, for a phrase said in two of them. */
   let recent: { readonly at: number; readonly text: string }[] = [];
   let begins = 0;
+  let watches = 0;
 
   const over = (id: number | null, how: Extract<TalkCard, { s: "over" }>["how"], text?: string): void => parts.tell({ t: "card", s: "over", id, how, ...(text === undefined ? {} : { text }) });
 
@@ -229,19 +237,33 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
 
   /**
    * The time to stop it. Any word counts, also one that is still being said: a noise then costs an approval, never an email
-   * the owner didn't want. What was begun in time is written down a moment later, so that moment is waited for.
+   * the owner didn't want. What was begun in time is written down a moment later, so that moment is waited for. Hearing nothing
+   * isn't enough: the helper must say that it heard everything, or the card stays.
    */
   const stoppable = async (q: Queue, until: number, line: number | undefined): Promise<void> => {
     let [open, echo] = [speaking, true];
     let over: number | undefined;
+    const watch = (watches += 1);
+    parts.watch("watch", watch);
+    let [asked, sure] = [false, false];
     for (let doubt = false; ; ) {
-      const last = until + (speaking ? SPEAKING_MS : AFTER_MS);
-      if (Date.now() >= last) {
+      const now = Date.now();
+      if (!asked && now >= until + AFTER_MS - ASK_MS) {
+        asked = true;
+        parts.watch("watched", watch);
+      }
+      if (now >= until + SPEAKING_MS) throw new Over(doubt ? "kept" : "deaf");
+      if (now >= until + AFTER_MS && !speaking && sure) {
         if (doubt) throw new Over("kept");
         return;
       }
-      const what = await q.next(Math.min(last - Date.now(), 250));
+      const what = await q.next(Math.min(until + SPEAKING_MS - now, 100));
       mind(what);
+      if (what?.t === "watched" && what.n === watch) {
+        if (!what.ok) throw new Over("deaf");
+        sure = true;
+      }
+      if (what?.t === "voice" && what.n === line && what.s === "failed") throw new Over("voice");
       if (what?.t === "voice" && what.n === line && what.s !== "on") over = Date.now();
       if (what?.t === "quiet") open = doubt = false;
       if (what?.t !== "live" && what?.t !== "turn") continue;
@@ -372,6 +394,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     quiet: "Nobody answered, so nothing was done. The card stays in Approvals.",
     wrong: "Not approved. The card needs your press.",
     changed: "The card changed while I read it, so nothing was done.",
+    deaf: "I couldn't hear well enough to know if you said stop, so nothing was done. The card stays in Approvals.",
     noise: "Something keeps cutting in, so this one needs your press.",
     failed: "Something went wrong, so nothing was done. The card stays in Approvals.",
   };
@@ -467,6 +490,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       }
     },
     voiced: (event) => running?.take({ t: "voice", ...event }),
+    watched: (answer) => running?.take({ t: "watched", ...answer }),
     async cards(ask) {
       if (running !== undefined) return true;
       if (spellings.length === 0) return false;
