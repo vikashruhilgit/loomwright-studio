@@ -12,6 +12,8 @@
 //   3. read the bearer token from the Keychain item `loomwright-studio-api` through `/usr/bin/security` (an argument
 //      array, never a shell).
 //
+// On Windows the place is the keeper (`keeper/`), which started the kernel and holds its token.
+//
 // A token goes to the connection and nowhere else: never logged, never in an error, never in `where()`'s answer.
 //
 // Seams, for the fixture kernel only, read from the MAIN process's environment (Playwright's `electron.launch({ env })`
@@ -22,6 +24,8 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { KernelConnectionState } from "../src/api/contract";
+import { askKeeper } from "./keeper/door";
+import type { KeeperAnswer } from "./keeper/door";
 
 /** The Keychain item (service name) the kernel keeps its API token in. */
 export const API_TOKEN_KEYCHAIN_SERVICE = "loomwright-studio-api";
@@ -43,13 +47,14 @@ const KEYCHAIN_READ_TIMEOUT_MS = 10_000;
 export type NoKernel = Exclude<KernelConnectionState, { readonly state: "connected" }>;
 
 /** The port on 127.0.0.1 a kernel should answer on, or why there is none to ask. `found` is not yet "alive". */
-export type KernelWhere = { readonly state: "found"; readonly port: number } | NoKernel;
+export type FoundKernel = { readonly state: "found"; readonly port: number };
+export type KernelWhere = FoundKernel | NoKernel;
 
 export interface KernelPlace {
   /** Where the kernel is, read fresh on every call. Never carries the token. */
   where(): Promise<KernelWhere>;
-  /** The token: `undefined` when there is none; throws (with no secret in it) when the read fails. Asked only after `where()` found a kernel. */
-  token(): Promise<string | undefined>;
+  /** The token: `undefined` when there is none; throws (with no secret in it) when the read fails. Asked only with the answer in which `where()` found the kernel. */
+  token(found: FoundKernel): Promise<string | undefined>;
 }
 
 /** The data dir: `STUDIO_DATA_DIR` when set and non-empty, else `~/.loomwright-studio` (the kernel's `resolveDataDir`). */
@@ -139,4 +144,25 @@ export function macKernelPlace(deps: MacKernelPlaceDeps): KernelPlace {
     },
     token: deps.readToken,
   };
+}
+
+/** The kernel in Studio's Linux on a Windows PC, as the keeper whose folder is `keeperDir` tells it. */
+export function windowsKernelPlace(keeperDir: string, ask: (dir: string) => Promise<KeeperAnswer | undefined> = askKeeper): KernelPlace {
+  // By the answer that gave the port: the window, the tray and the heartbeat ask at the same time.
+  const tokens = new WeakMap<FoundKernel, string>();
+  return {
+    async where() {
+      const now = await ask(keeperDir);
+      if (now?.state !== "running") return { state: "unreachable", reason: "daemon_not_running" };
+      const found: FoundKernel = { state: "found", port: now.port };
+      tokens.set(found, now.token);
+      return found;
+    },
+    token: async (found) => tokens.get(found),
+  };
+}
+
+/** The kernel of a test (`STUDIO_APP_FIXTURE_TOKEN`, unpackaged runs only) is found through its data folder on any computer. */
+export function usesFixtureKernel(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): boolean {
+  return !isPackaged && (env[FIXTURE_TOKEN_ENV] ?? "") !== "";
 }
