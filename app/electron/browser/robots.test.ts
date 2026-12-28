@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseRobots, robotsAllow, ROBOTS_NAME } from "./robots";
-import { MAX_ADDRESS } from "./site-rules";
+import { MAX_STEPS, parseRobots, robotsAllow, ROBOTS_NAME } from "./robots";
 
-const may = (text: string, path: string): boolean => robotsAllow(parseRobots(text), new URL(path, "https://site.example"));
+const may = (text: string, path: string): boolean | undefined => robotsAllow(parseRobots(text), new URL(path, "https://site.example"));
 const all = (rules: string) => `User-agent: *\n${rules}`;
 
 describe("which group applies", () => {
@@ -57,11 +56,26 @@ describe("which rule applies", () => {
   ])("a rule for %s covers %s, however it is spelled", (rule, path) => expect(may(all(`Disallow: ${rule}`), path)).toBe(false));
 });
 
-it("a rules file made to be slow can't hold Studio up", () => {
-  const address = `/${"a".repeat(MAX_ADDRESS)}`;
-  for (const line of [`Disallow: /${"*a".repeat(1_500)}b\n`, `Disallow: /*${"a".repeat(1_900)}b\n`, "Disallow: /*b\n"]) {
-    const started = performance.now();
-    expect(may(all(line.repeat(Math.floor((512 * 1024) / line.length))), address)).toBe(true);
-    expect(performance.now() - started, line.slice(0, 20)).toBeLessThan(2_000);
-  }
+/** Counted in steps, not seconds, so a slow machine can't change the outcome. */
+describe("a rules file made to be heavy", () => {
+  const SIZE = 512 * 1024;
+  const fill = (line: string) => line.repeat(Math.floor(SIZE / line.length));
+  const address = new URL(`https://site.example/${"a".repeat(3_900)}`);
+
+  it.each([8, 40, 1_900])("gets no answer once the steps run out, and never a yes (parts of %i)", (length) => {
+    const steps = { left: MAX_STEPS };
+    expect(robotsAllow(parseRobots(all(fill(`Disallow: /*${"a".repeat(length)}b\n`))), address, steps)).toBeUndefined();
+    // It stops where it is: at most one more comparison.
+    expect(steps.left).toBeGreaterThan(-address.href.length);
+  });
+  it("takes no more room than its own rules, however often it repeats a name", () => {
+    const [group, ...others] = parseRobots(`${"User-agent: *\n".repeat(1_000)}User-agent: other\n${"Disallow: /b\n".repeat(1_000)}`);
+    expect([group?.length, others.length]).toEqual([1_000, 0]);
+  });
+  it("a long, ordinary file is far inside the limit", () => {
+    const rules = Array.from({ length: 5_000 }, (_, i) => `Disallow: /folder-${i}/\nDisallow: /*?sort=${i}&\n`).join("");
+    const steps = { left: MAX_STEPS };
+    expect(robotsAllow(parseRobots(all(rules)), new URL("https://site.example/news/2026/12/a-long-headline-about-nothing-much?from=front&section=world"), steps)).toBe(true);
+    expect(MAX_STEPS - steps.left).toBeLessThan(MAX_STEPS / 4);
+  });
 });

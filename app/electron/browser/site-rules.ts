@@ -14,7 +14,7 @@ export const KEEP_MS = 60 * 60_000;
 /** A failed read is tried again sooner. */
 export const KEEP_UNKNOWN_MS = 60_000;
 const KEEP_SITES = 100;
-/** Longer than any honest address, and it bounds the work a hostile rules file can cause. */
+/** Longer than any honest address. */
 export const MAX_ADDRESS = 4_000;
 
 const ASK_THE_SITE = "See whether the site offers what you need another way, such as email updates or a feed.";
@@ -66,7 +66,9 @@ export function createSiteRules(read: ReadRobots, now: () => number = Date.now):
     const known = await rulesOf(url.origin);
     if (known.kind === "none") return { allowed: true, verdict: "allowed", message: "The site has no rules file (robots.txt), so nothing in one forbids this page." };
     if (known.kind === "unknown") return notKnown("Studio couldn't read this site's rules for automated visitors, so it hasn't opened the page.", ["Try again later.", LOOK_YOURSELF]);
-    if (!robotsAllow(known.rules, url)) {
+    const allowed = robotsAllow(known.rules, url);
+    if (allowed === undefined) return notKnown("This site's rules file is too tangled for Studio to check, so it hasn't opened the page.", [LOOK_YOURSELF]);
+    if (!allowed) {
       return {
         allowed: false,
         verdict: "forbidden",

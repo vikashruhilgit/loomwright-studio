@@ -62,6 +62,7 @@ A refusal is `site-not-allowed`, with the sentence in `message` and the rest in 
 - **Stricter than the standard** where that is in doubt. The standard lets a crawler in after any 4xx answer. Here only 404 and 410 mean "no rules": Stack Overflow, for one, sends its rules with status 418, and they forbid everything. A redirect from https to http, a sixth redirect, a compressed answer, a file broken off half way, and a file over the limit that didn't already forbid the address are all "not known".
 - **The request** goes only to an address that `addresses.ts` judged, again after each redirect. It sends no cookie and gives up after 5 seconds in all.
 - **Kept in memory only:** an hour for an answer, a minute for a failed read, 100 sites at most. One read at a time for a site.
+- **The work is bounded too.** A file can be written to be slow to check, and the check runs in Studio's main process. After 5 million compared characters for one address the answer is "not known". At the worst that took 14 ms, and reading a file 22 ms, on the owner's Mac.
 - **Its text is untrusted.** Nothing of it leaves `robots.ts`, not even in an error, and it can't undo the list or a "not known".
 
 **What it doesn't catch.** A site whose terms nobody has read and whose `robots.txt` says nothing passes. So does one that says it in another way, such as Cloudflare's `Content-Signal` line or a tag in the page. Terms change after the day they were read. This is not legal advice, and "allowed" is not the site's permission.
