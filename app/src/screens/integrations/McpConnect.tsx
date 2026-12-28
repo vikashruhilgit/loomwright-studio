@@ -173,7 +173,10 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
           return;
         }
         if (reply.kind !== "ok") {
-          refuse(run, mcpRefusalOfReply(reply));
+          const view = mcpRefusalOfReply(kind, reply, client?.client_id !== undefined);
+          // The kernel may have opened a window nobody can use: left open, it would refuse the next try.
+          if (view.refusal.kind === "unanswered" && view.refusal.failure.report.happened === "unknown") void sendCancel(run);
+          refuse(run, view);
           return;
         }
         const url: unknown = reply.body.authorize_url;
@@ -635,7 +638,9 @@ function Refused({ kind, refusal, message, missing, more, controller, offline }:
         <p>
           <b>{copy.title}</b>
         </p>
-        <p>{more ? `Nothing changed. ${MCP_VENDORS[kind].name} is still connected, and still can't send.` : copy.text}</p>
+        <FailureLine report={refusal.kind === "unanswered" ? refusal.failure.report : undefined}>
+          <p>{more ? `Nothing changed. ${MCP_VENDORS[kind].name} is still connected, and still can't send.` : copy.text}</p>
+        </FailureLine>
         {/* client_unavailable's own words already say it; the kernel's message would say it again. */}
         {message === undefined || unavailable ? null : <p data-testid={IDS.mcpRefusedMessage}>{message}</p>}
       </div>
