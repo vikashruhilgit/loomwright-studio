@@ -316,6 +316,9 @@ describe("with two mailboxes connected", () => {
     row(LATER.slot, "granted_tools = (SELECT json_group_array(json_remove(value, '$.permission')) FROM json_each(granted_tools))");
     const needs = () => Object.fromEntries(listApprovals(env.store).map((c) => [c.id, c.email_needs]));
     expect(needs()).toEqual({ [a]: undefined, [b]: "permission_changed" });
+    // Each waiting card names its own connection's row, for its link.
+    const card = (id: number) => listApprovals(env.store).find((c) => c.id === id)?.email_account;
+    expect([card(a), card(b)]).toEqual([mcpRow(env.store, "gmail")?.id, mcpRow(env.store, LATER)?.id]);
     // It is ticked, so it is never called "not allowed": it needs the owner's sign-in.
     await expect(call("email_send", { draft_id: "d1", mailbox: SECOND })).rejects.toThrow(/^tool_unavailable: second@example\.test can't be used for this until the owner signs in again in Integrations/);
     expect(await call("email_search", { query: "x", mailbox: SECOND })).toContain("b1");

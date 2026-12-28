@@ -286,6 +286,8 @@ export interface McpConnectionView {
   readonly token_expiry: string | null;
   /** The account the sign-in is for, when the service names one (Gmail: the mailbox); `null` for the others and once disconnected. */
   readonly account_address: string | null;
+  /** The service's first account: an agent's plain ticks for the kind (no address with them) are for this one. */
+  readonly first: boolean;
 }
 
 /** The names of the tools a row's stored list holds, or `null` when the list is absent or not a JSON array (`storedToolsOf` reads that as no tool, which would pass for "nothing listed"). */
@@ -321,6 +323,7 @@ export function mcpConnectionView(row: McpRow): McpConnectionView {
     can_ask: isUsableMcpStatus(row.status) || row.status === "expired" ? unasked(row, listed ?? []) : [],
     token_expiry: row.token_expiry,
     account_address: row.account_address,
+    first: row.slot === "",
   };
 }
 

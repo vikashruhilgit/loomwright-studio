@@ -216,7 +216,7 @@ describe("connecting (AC1, AC5)", () => {
     expect(storedToolsOf(row?.granted_tools ?? null).map((t) => t.name)).toEqual(["search_issues", "create_issue"]);
     expect(listMcpConnections(env.store)).toEqual([
       // The fake server's tool names are in no capability, so they are all `other_tools` (named, never hidden).
-      { id: 1, kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], can_ask: [], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null },
+      { id: 1, kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], can_ask: [], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null, first: true },
     ]);
 
     // One event, with the counts and no secret.
@@ -1107,12 +1107,12 @@ describe("GET /connectors carries mcp_connections (AC11)", () => {
     const body = res.body as { connectors: unknown[]; mcp_connections: Record<string, unknown>[] };
     expect(body.connectors).toEqual([]);
     expect(body.mcp_connections).toEqual([
-      { id: 1, kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], can_ask: [], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null },
+      { id: 1, kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], can_ask: [], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null, first: true },
       // No tool list was ever stored: the plain list cannot be built (null, never an empty one), so the app falls back to the raw list.
-      { id: 2, kind: "clickup", server_url: null, status: "disconnected", granted_tools: [], capabilities: null, other_tools: null, can_ask: [], token_expiry: null, account_address: null },
+      { id: 2, kind: "clickup", server_url: null, status: "disconnected", granted_tools: [], capabilities: null, other_tools: null, can_ask: [], token_expiry: null, account_address: null, first: true },
     ]);
     // Exactly the contract's fields: no proxy names, no read-only flags, no token.
-    for (const row of body.mcp_connections) expect(Object.keys(row).sort()).toEqual(["account_address", "can_ask", "capabilities", "granted_tools", "id", "kind", "other_tools", "server_url", "status", "token_expiry"]);
+    for (const row of body.mcp_connections) expect(Object.keys(row).sort()).toEqual(["account_address", "can_ask", "capabilities", "first", "granted_tools", "id", "kind", "other_tools", "server_url", "status", "token_expiry"]);
     const text = JSON.stringify(res.body);
     for (const leak of ["kernel_mcp_", "read_only", "proxy", "access_token", "refresh_token", ...r.f.secrets()]) expect(text, leak).not.toContain(leak);
   });
