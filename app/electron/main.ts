@@ -44,6 +44,7 @@ import { createVoiceApprovalSetup } from "./voice-approval-setup";
 import type { VoiceApprovalSetup } from "./voice-approval-setup";
 import type { Voice } from "./voice";
 import { MAC_FRAME, followTheme, windowsFrame } from "./window-frame";
+import { isUninstallStart, runUninstall } from "./uninstall";
 
 const WINDOWS = process.platform === "win32";
 
@@ -487,7 +488,14 @@ async function main(): Promise<void> {
   });
 }
 
-(WINDOWS && isKeeperStart(process.argv) ? runKeeper() : main()).catch((err: unknown) => {
+/** On Windows the app is also its own keeper, and the question its uninstaller asks. */
+function begin(): Promise<void> {
+  if (WINDOWS && isKeeperStart(process.argv)) return runKeeper();
+  if (WINDOWS && isUninstallStart(process.argv)) return runUninstall();
+  return main();
+}
+
+begin().catch((err: unknown) => {
   console.error(`loomwright-studio: could not start (${err instanceof Error ? err.name : "error"})`);
   app.quit();
 });

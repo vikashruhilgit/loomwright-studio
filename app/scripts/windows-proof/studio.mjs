@@ -1,0 +1,71 @@
+// What the checks of the packaged app on Windows share: where Studio keeps its things, which of its programs run, and
+// asking the keeper and the kernel. For CI machines only.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { connect } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { ask, finish } from "../../../windows/linux/proof.mjs";
+
+export const LINUX = "LoomwrightStudio";
+export const PROFILE = join(process.env.APPDATA, "Loomwright Studio");
+export const DATA = join(homedir(), ".loomwright-studio");
+export const LOG = join(DATA, "logs", "kernel.err.log");
+export const RUN_LIST = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+// Without the newer PowerShell's own module list, which the one that is part of Windows can't use.
+const { PSModulePath: _newer, ...env } = process.env;
+export const powershell = (script, timeout = 60_000) => execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8", timeout, env }).trim();
+/** Studio's main processes (not Electron's helpers): the app, and the keeper. */
+export function studios() {
+  const found = JSON.parse(powershell(`ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Filter "Name='Loomwright Studio.exe'" | Select-Object ProcessId, CommandLine)`) || "[]");
+  const mains = found.filter((p) => !p.CommandLine?.includes("--type="));
+  const isKeeper = (p) => /\skeeper\s*$/.test(p.CommandLine);
+  return { app: mains.filter((p) => !isKeeper(p)).map((p) => p.ProcessId), keeper: mains.filter(isKeeper).map((p) => p.ProcessId), lines: found.map((p) => p.CommandLine) };
+}
+export const endHard = (pid) => execFileSync("taskkill.exe", ["/F", "/PID", String(pid)], { stdio: "ignore" });
+
+/** Asks the keeper as the app does (`electron/keeper/door.ts`). */
+export function keeper() {
+  return new Promise((done) => {
+    let name;
+    try {
+      ({ name } = JSON.parse(readFileSync(join(PROFILE, "keeper", "door.json"), "utf8")));
+    } catch {
+      return done(undefined);
+    }
+    let got = "";
+    const socket = connect(name, () => socket.write("kernel\n"));
+    socket.setTimeout(5000, () => socket.destroy());
+    socket.on("data", (part) => (got += part));
+    socket.on("error", () => undefined);
+    socket.on("close", () => {
+      try {
+        done(JSON.parse(got));
+      } catch {
+        done(undefined);
+      }
+    });
+  });
+}
+
+/** Waits until `look` gives something. */
+export async function until(look, every = 1000) {
+  for (;;) {
+    const seen = await look();
+    if (seen !== undefined && seen !== false) return seen;
+    await sleep(every);
+  }
+}
+
+export const inLinux = (command, options) => finish("wsl.exe", ["-d", LINUX, "-u", "root", "--cd", "/", "--exec", ...command], options);
+export const kernelPid = () => inLinux(["pgrep", "-u", "studio", "-f", "dist/daemon.js"], { fine: [0, 1] });
+/** The kernel answers with the keeper's token, and is another one than `before`. */
+export const running = (before) =>
+  until(async () => {
+    const now = await keeper();
+    if (now?.state !== "running" || (await ask(now.port, now.token)) !== 200) return undefined;
+    const pid = await kernelPid();
+    return pid !== "" && pid !== before && { ...now, pid };
+  });
