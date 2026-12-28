@@ -125,7 +125,7 @@ final class Listener: @unchecked Sendable {
       let voice = mouth.loudness, sound = Self.floats(out)
       if sound.contains(where: { $0 != 0 }) { watch.sound(Double(sound.count) / Double(Hearing.rate)) }
       if watch.starts() { hearing.watch() }
-      hearing.hear(sound, voice: voice, tone: mouth.toneLoudness)
+      hearing.hear(sound, voice: voice, ringing: mouth.ringing)
       sense.hear(out)
       words.hear(out)
     }
@@ -160,7 +160,7 @@ final class Listener: @unchecked Sendable {
     var live = "", level = 0, tick = 0, asked = -1.0, sounding = false
     /// The turn began over Wright's voice, so its words may be Wright's own; what it has turned out to be so far.
     var over = false, begun = false, speech = false, meant = CutIn.Meaning.nothing
-    func newTurn() { if held({ hearing.somethingJoined }) { watch.unsure() }; held { hearing.newTurn() }; words.clear(); live = ""; asked = -1; begun = false; over = false; speech = false; meant = .nothing }
+    func newTurn() { held { hearing.newTurn() }; words.clear(); live = ""; asked = -1; begun = false; over = false; speech = false; meant = .nothing }
     func end(_ how: CutIn.Meaning) {
       meant = how
       if let n = mouth.answer { mouth.hush(n: n) }
@@ -181,13 +181,13 @@ final class Listener: @unchecked Sendable {
       if now() - arrived > 3 { return say(.failed("sound")) }
       // Every word counts for `watch`, also one too soft to be a turn, or beside a fan.
       if !somebody, !speech, wordCount(words.text) > 0 { watch.unsure() }
-      if h.somethingJoined { watch.unsure() }
+      if h.somethingSounded { watch.unsure() }
       if h.needed > (somebody ? h.loudest : lastLoudest) - Watch.softer { watch.unsure() }
       if !h.hasTurn || (!somebody && !speech && h.fed - h.began >= SpeechSense.toKnow), watch.due() {
         await words.settle(lastSound: h.fed)
         // Somebody began meanwhile, and that goes first.
         if held({ hearing.hasTurn }) == h.hasTurn {
-          if wordCount(words.text) > 0 { watch.unsure() }
+          if wordCount(words.text) > 0 || held({ hearing.somethingSounded }) { watch.unsure() }
           if let answer = watch.answer() { held { hearing.watched() }; say(answer) }
         }
         continue

@@ -71,12 +71,14 @@ final class Mouth: @unchecked Sendable {
       ends = max(ends, n)
     }
   }
-  /// How loud the tone may be in the room now, in dB, or nil when it isn't there.
-  var toneLoudness: Float? { lock.withLock { now() - toneAt < 0.3 ? -25 : nil } }
-  private static let tone: [Float] = [660.0, 880.0].flatMap { hz in
+  /// Whether the tone may be in the room now.
+  var ringing: Bool { lock.withLock { now() - toneAt < 0.3 } }
+  /// The two notes, in Hz.
+  static let notes = [660.0, 880.0]
+  static let tone: [Float] = notes.flatMap { hz in
     let count = Int(0.09 * rate)
     return (0..<count).map { k in
-      let edge = min(1, Float(min(k, count - 1 - k)) / Float(0.01 * rate))
+      let edge = pow(sin(min(1, Float(min(k, count - 1 - k)) / Float(0.03 * rate)) * .pi / 2), 2)
       return Float(sin(2 * Double.pi * hz * Double(k) / rate)) * 0.08 * edge
     }
   }

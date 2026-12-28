@@ -117,14 +117,27 @@ do {  // Whether everything in a stretch was heard: it began at 0, and the quest
   test("a word nobody was told is a no", { let w = watch(5.3); w.unsure(); return w.due(at: 5) && w.answer() == .watched(1, ok: false) }())
   test("a stretch it never began is a no, and one question has one answer", { let w = watch(5.3); w.ask(2, at: 5); return w.due(at: 5) && w.answer() == .watched(2, ok: false) && w.answer() == nil }())
 }
-do {  // Sound that joins the turn that was open when the watch began.
-  func joined(_ after: [Float], tone: Float? = nil, open: Bool = true) -> Bool {
-    var h = Hearing(); h.hear([Float](repeating: 0.0002, count: 16000)); if open { h.hear(buzz(0.6, 0)) }
-    h.hear([Float](repeating: 0.0002, count: 8000)); h.watch(); h.hear(after, tone: tone); h.hear([Float](repeating: 0.0002, count: 3200)); return h.somethingJoined
+do {  // All sound is measured while Studio waits for a "no", without the reader or the classifier.
+  let quiet = [Float](repeating: 0.0002, count: 8000), word = Array(buzz(0.18, 0).prefix(2880))
+  /// Studio's own tone, as loud as `echo` dB leave of it, in a room that goes on for a while.
+  func tone(_ echo: Float) -> [Float] {
+    var x = stride(from: 0.0, to: Double(Mouth.tone.count - 1), by: Mouth.rate / 16000).map { Mouth.tone[Int($0)] * pow(10, echo / 20) } + [Float](repeating: 0, count: 2400)
+    for (late, much) in [(160, Float(0.5)), (590, 0.3), (1130, 0.2)] { for k in (late..<x.count).reversed() { x[k] += much * x[k - late] } }
+    return x.map { $0 + 0.0002 }
   }
-  let soft = buzz(0.18, 0).map { $0 * 0.03 }
-  test("a word that joins the phrase's turn is noticed, also beside the tone", joined(buzz(0.3, 0)) && joined(buzz(0.3, 0), tone: -25))
-  test("quiet, the tone itself and a turn of its own aren't that", !joined([]) && !joined(soft, tone: -25) && !joined(buzz(0.3, 0), open: false))
+  func sounded(_ then: (inout Hearing) -> Void) -> Bool {
+    var h = Hearing(); h.hear(quiet); h.hear(buzz(0.6, 0)); h.hear(quiet); h.watch(); then(&h); h.hear(quiet); return h.somethingSounded
+  }
+  func over(_ a: [Float], _ b: [Float], at: Int) -> [Float] { var x = a + [Float](repeating: 0, count: max(0, at + b.count - a.count)); for k in b.indices { x[at + k] += b[k] }; return x }
+  let levels: [Float] = [1, 0.3, 0.1, 0.05], echoes: [Float] = [-60, -30, -15, -6, 0]
+  test("a short word is noticed in the phrase's own turn", levels.allSatisfy { l in sounded { $0.hear(word.map { $0 * l }) } })
+  test("and after that turn and another one ended", levels.allSatisfy { l in sounded { $0.newTurn(); $0.hear(quiet + quiet); $0.newTurn(); $0.hear(quiet + quiet + quiet + word.map { $0 * l }) } })
+  let missed = levels.flatMap { l in echoes.flatMap { e in [0, 400, 1280, 2400].filter { at in !sounded { $0.hear(over(tone(e), word.map { $0 * l }, at: at), ringing: true) } }.map { "\(l) at \($0), echo \(e)" } } }
+  test("and when it begins during the tone, however loud the tone comes back", missed.isEmpty, missed.joined(separator: "; "))
+  // As loud as it was played it counts, and the card stays: that is the safe side.
+  let taken = echoes.filter { e in e < 0 && sounded { $0.hear(tone(e), ringing: true) } }
+  test("quiet and the tone itself are nothing", !sounded { _ in } && taken.isEmpty, "\(taken)")
+  test("nor are clicks", !sounded { h in for _ in 0..<8 { h.hear([Float](repeating: 0.1, count: 640) + [Float](repeating: 0.0002, count: 1600)) } })
 }
 do {  // The tone: it is played though somebody speaks, and isn't taken for the voice.
   let got = OSAllocatedUnfairLock(initialState: [Voiced]()), m = Mouth { v in got.withLock { $0.append(v) } }
