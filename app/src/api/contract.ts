@@ -879,6 +879,8 @@ export interface Approval {
    * `deny` one denies, and the card takes no Always. Absent on every other approval, which keeps Allow once / Deny.
    */
   readonly choices?: readonly ApprovalChoice[];
+  /** D257: on Gmail's own question about an email, its lasting answer for the email's recipients, in Gmail's words. Absent when Gmail didn't offer it. */
+  readonly gmail_always?: { readonly label: string };
   /**
    * D169: on a question card held for the owner, the advice it carries: the Manager's plain summary, a plain line per
    * option, the recommended option and whether it may be taken in one click (`one_click`); or only Loomwright's own
@@ -1036,6 +1038,8 @@ export interface ApproveBody {
    * refused `invalid_approval`.
    */
   readonly findings?: Readonly<Record<string, readonly number[]>>;
+  /** D257: with `once`, on a card that has `gmail_always`: the owner pressed that answer. Anywhere else it is refused `invalid_approval`. */
+  readonly gmail_always?: true;
 }
 
 /** The tracker tools the owner ticks on a held card: one MCP kind and the server's own tool names its connection lists. */

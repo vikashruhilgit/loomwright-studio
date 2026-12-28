@@ -266,9 +266,12 @@ async function send<R>(api: StudioBridge, req: ApiRequest): Promise<ApiResult<R>
 
 // ---- the inbox -------------------------------------------------------------------------
 
+/** The button in flight. `gmail_always`: Gmail's own lasting answer (D257), a yes with a button of its own. */
+type BusyDecision = Decision | "gmail_always";
+
 interface InFlightDecision {
   readonly id: number;
-  readonly decision: Decision;
+  readonly decision: BusyDecision;
 }
 
 /** Why the selected approval is no longer in the list. Only what the screen itself knows; never a guessed cause. */
@@ -464,9 +467,9 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   }, []);
 
   const decide = useCallback(
-    // D169: `answer` is a draft sent in place of the form's (a click on the card's advice), `recommended` when it is the
+    // `gmailAlways`: Gmail's own lasting answer, by its button only (D257). D169: `answer` is a draft sent in place of the form's (a click on the card's advice), `recommended` when it is the
     // card's one-click recommendation (the kernel checks it again).
-    async (approval: Approval, decision: Decision, answer?: { readonly draft: QuestionDraft; readonly recommended: boolean }): Promise<void> => {
+    async (approval: Approval, decision: Decision, answer?: { readonly draft: QuestionDraft; readonly recommended: boolean }, gmailAlways = false): Promise<void> => {
       if (approval.status !== "pending" || inFlight.current.has(approval.id)) return;
       // D107: a kernel-held card takes only its own two answers, whichever way `always` got here.
       if (decision === "always" && heldChoiceLabels(approval) !== undefined) {
@@ -508,7 +511,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         }
       }
       inFlight.current.add(approval.id);
-      setBusy({ id: approval.id, decision });
+      setBusy({ id: approval.id, decision: gmailAlways ? "gmail_always" : decision });
       const ownerGrant = decision === "once" && isCharterApproval(approval) ? ownerGrantsRef.current.get(approval.id) : undefined;
       // D50: the owner's Live rides on Allow once of a held enable the listing reads as Draft only; Draft (the default),
       // an already-Live playbook and a mode still being read or unreadable send no mode.
@@ -525,6 +528,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
                 ...(chosen === "live" ? { mode: chosen } : {}),
                 ...(questions !== undefined && decision === "once" ? questionBody(questions, draft) : {}),
                 ...(questions !== undefined && decision === "once" && answer?.recommended === true ? { recommended: true } : {}),
+                ...(gmailAlways ? { gmail_always: true as const } : {}),
               },
             };
       const result = await send<ApprovalDecisionResponse>(api, req);
@@ -903,6 +907,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
               questionDraft={questionDrafts.get(selected.id) ?? EMPTY_DRAFT}
               onQuestionDraft={(draft) => draftQuestion(selected.id, draft)}
               onDecide={(decision) => void decide(selected, decision)}
+              onGmailAlways={() => void decide(selected, "once", undefined, true)}
               onAnswer={(draft, recommended) => void decide(selected, "once", { draft, recommended })}
             />
           )}
@@ -930,7 +935,7 @@ interface ApprovalDetailProps {
   readonly messagesError: ResourceError | undefined;
   readonly notice: Notice | undefined;
   /** The decision on this approval that is in flight: only its button shows busy. */
-  readonly busyDecision: Decision | undefined;
+  readonly busyDecision: BusyDecision | undefined;
   readonly disabled: boolean;
   /** What the owner ticked on this held charter, sent with Allow once. */
   readonly ownerGrant: OwnerGrant | undefined;
@@ -944,6 +949,8 @@ interface ApprovalDetailProps {
   readonly questionDraft: QuestionDraft;
   readonly onQuestionDraft: (draft: QuestionDraft) => void;
   readonly onDecide: (decision: Decision) => void;
+  /** D257: Gmail's own lasting answer, on its question. No key: a key pressed out of habit must never give it. */
+  readonly onGmailAlways: () => void;
   /** D169: answer a question card with `draft` (a click on its advice); `recommended`: the one-click recommendation. */
   readonly onAnswer: (draft: QuestionDraft, recommended: boolean) => void;
 }
@@ -1001,6 +1008,7 @@ function ApprovalDetail({
   questionDraft,
   onQuestionDraft,
   onDecide,
+  onGmailAlways,
   onAnswer,
 }: ApprovalDetailProps) {
   const titleId = useId();
@@ -1053,9 +1061,9 @@ function ApprovalDetail({
     const slot = modeRootRef.current;
     keepFocus(slot?.querySelector<HTMLElement>("input:checked") ?? slot ?? sectionRef.current, null);
   }, [heldMode, pending]);
-  const busyOn = (decision: Decision): boolean => busyDecision === decision;
+  const busyOn = (decision: BusyDecision): boolean => busyDecision === decision;
   /** Every button but the busy one is disabled while any decision is in flight; the busy one stays focusable. */
-  const off = (decision: Decision): boolean => disabled && !busyOn(decision);
+  const off = (decision: BusyDecision): boolean => disabled && !busyOn(decision);
 
   // The display and payload wells: in place, or under Details when a cockpit card leads with its summary (D171).
   const displayWell = (
@@ -1145,7 +1153,7 @@ function ApprovalDetail({
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
       {access === undefined ? null : <AccessRequestCard request={access} />}
-      {email === undefined ? null : <EmailCard approval={a} email={email} />}
+      {email === undefined ? null : <EmailCard api={api} approval={a} email={email} />}
       {questions === undefined ? null : (
         // D169: the card's advice first (summary, Use recommended, the other options), the form under Details.
         <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} draft={questionDraft} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled} help={help} shortcut>
@@ -1233,6 +1241,11 @@ function ApprovalDetail({
                 Always for this playbook
               </Button>
             ) : null}
+            {email === undefined || a.gmail_always === undefined || a.email_needs !== undefined ? null : (
+              <Button variant="secondary" loading={busyOn("gmail_always")} disabled={off("gmail_always")} onClick={onGmailAlways} data-testid="email-gmail-always">
+                {printable(a.gmail_always.label)}
+              </Button>
+            )}
             <Button variant="danger" kbd="D" aria-keyshortcuts="D" loading={busyOn("deny")} disabled={off("deny")} onClick={() => onDecide("deny")}>
               {questions !== undefined ? "Decline" : held !== undefined ? held.deny : "Deny"}
             </Button>

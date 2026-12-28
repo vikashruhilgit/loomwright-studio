@@ -38,7 +38,7 @@ About five minutes. Do it only once steps 1 to 10 worked.
 13. Start a **new** chat. Ask Wright to draft a short email **to your own address** and send it.
 14. A card shows who it goes to, the subject and the whole text. Nothing has been sent yet. Press **Send**.
 15. The card should turn to **Email sent**. In Gmail's **Sent** folder it is there once.
-16. Do the same with an email to a second address of yours, or to someone who expects it. After **Send**, a second card should appear: **Gmail asks you too**. That is Google's own question. Press **Allow once**, then check **Sent** again.
+16. Do the same with an email to a second address of yours, or to someone who expects it. After **Send**, a second card should appear: **Gmail asks you too**. That is Google's own question. Press **Allow once**, then check **Sent** again. If there is also a button **Always allow for this recipient**, you may press that instead: Gmail then stops asking about this address for 90 days. Studio still asks you before every email.
 17. Ask for one more and press **Don't send**. Nothing is sent, and the draft stays in Drafts.
 
 If a card says **Studio can't tell if this was sent**, look in Sent first, then answer what you see. **It wasn't. Ask me again** brings a new card with the same draft, and nothing is sent until you press **Send** on it.
@@ -56,3 +56,5 @@ If a card says **Studio can't tell if this was sent**, look in Sent first, then 
 ## To undo it all
 
 Press **Disconnect** in Studio. That clears the ticks, deletes the key from this Mac and ends the sign-in at Google. Drafts stay in your mailbox.
+
+If you pressed **Always allow for this recipient**, Google keeps that for 90 days, also after a Disconnect. Remove it at [Google's Workspace Studio settings](https://studio.workspace.google.com/settings), signed in as that Gmail account: open **Permissions**, then **Non-Google** if there are two tabs.

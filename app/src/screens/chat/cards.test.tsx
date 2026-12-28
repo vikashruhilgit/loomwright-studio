@@ -539,7 +539,7 @@ describe("cards", () => {
       fireEvent.keyDown(within(card).getByRole("button", { name: /^Retry/ }), { key: "A", shiftKey: true });
     });
     expect(k.posted("POST /approvals/:id/approve")).toHaveLength(0);
-    expect(card.textContent).toContain("This card takes only its own two answers");
+    expect(card.textContent).toContain("This card takes only its own answers");
     await act(async () => {
       fireEvent.click(within(card).getByRole("button", { name: /^Retry/ }));
     });

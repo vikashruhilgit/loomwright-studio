@@ -514,7 +514,8 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 
 - [ ] Google's page adds `gmail.compose` (D251) for the owner's own key, and the connection keeps reading and drafting.
 - [ ] An email to yourself is sent on one yes, and is in Sent once.
-- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26; no real answer has been seen.
+- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26. Seen for real on 2026-12-28: the title is "Allow (the owner's key) to use send_message for this recipient?", the message holds the address, the subject and the whole text, and the address has a full-width at sign and a hidden sign in it.
+- [ ] Google offers "Always allow for this recipient" to the owner's personal account (D257). The next real send answers it: the kernel's log says "offered: yes" or "no". If yes, after a press the next email to that address goes out on Studio's card alone, and Google's Workspace Studio settings list it and can remove it.
 - [ ] After a send the draft is gone, so asking to send it again is refused. Google's tool pages don't say so.
 - **2026-12-28:** the first real send ended as unknown, because Studio's call lacked two headers and Google turned it down ([finding 12](design/evidence/email-connections/README.md#findings-a-builder-needs)). Fixed; the send itself is still unproven.
 - **2026-12-28:** the next real send reached Gmail's tool, which reported an error. Its words weren't kept; they are from now on (D250). The likely cause is the permission `gmail.send`, not proven ([finding 13](design/evidence/email-connections/README.md#findings-a-builder-needs)).
