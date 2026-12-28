@@ -19,9 +19,11 @@ interface TemplateItem {
 }
 
 const electron = vi.hoisted(() => {
-  const trays: { image: unknown; setImages: number; title?: string; tooltip?: string; tooltips: string[]; menu?: { template: TemplateItem[] } }[] = [];
+  const theme = { shouldUseDarkColorsForSystemIntegratedUI: true, listeners: new Set<() => void>() };
+  const trays: { onClick?: () => void; image: unknown; setImages: number; title?: string; tooltip?: string; tooltips: string[]; menu?: { template: TemplateItem[] } }[] = [];
   return {
     trays,
+    theme,
     trayThrows: false,
     app: { isPackaged: false, quit: (): void => undefined },
     dialog: { showMessageBox: async (_options: Record<string, unknown>): Promise<{ response: number }> => ({ response: 0 }) },
@@ -40,6 +42,9 @@ vi.mock("electron", () => {
       this.record.image = image;
       this.record.setImages += 1;
     }
+    on(event: string, listener: () => void): void {
+      if (event === "click") this.record.onClick = listener;
+    }
     setTitle(title: string): void {
       this.record.title = title;
     }
@@ -57,12 +62,21 @@ vi.mock("electron", () => {
     nativeImage: {
       createFromBitmap: (buffer: Buffer, options: unknown) => {
         const image = { buffer, options, template: false, setTemplateImage: (on: boolean) => void (image.template = on) };
-        return image;
+        return Object.assign(image, { resize: (size: { width: number }) => ({ toBitmap: () => Buffer.alloc(size.width ** 2 * 4, Buffer.from([0, 0, 0, 100])) }) });
+      },
+      createEmpty: () => {
+        const sizes: { scaleFactor: number; width: number; buffer: Buffer }[] = [];
+        return { sizes, addRepresentation: (one: (typeof sizes)[number]) => void sizes.push(one) };
       },
     },
+    nativeTheme: Object.assign(electron.theme, {
+      on: (_event: string, listener: () => void) => void electron.theme.listeners.add(listener),
+      off: (_event: string, listener: () => void) => void electron.theme.listeners.delete(listener),
+    }),
     app: electron.app,
     clipboard: { writeText: () => undefined },
     dialog: electron.dialog,
+    systemPreferences: { on: () => undefined, off: () => undefined },
   };
 });
 
@@ -735,6 +749,46 @@ describe("the feed", () => {
       spy.mockRestore();
       timeouts.mockRestore();
     }
+  });
+});
+
+describe("the tray on Windows", () => {
+  interface Drawn {
+    readonly sizes: readonly { scaleFactor: number; width: number; buffer: Buffer }[];
+  }
+  it("draws the picture in white on a dark taskbar and black on a light one, at every size Windows asks for", async () => {
+    electron.theme.shouldUseDarkColorsForSystemIntegratedUI = true;
+    const { kernel } = fakeKernel();
+    const stop = createTray({ kernel, showWindow, windows: true });
+    await settle();
+    expect(electron.trays).toHaveLength(1);
+    expect((electron.trays[0]?.image as Drawn).sizes.map((one) => [one.scaleFactor, one.width, one.buffer.length / one.width / 4])).toEqual([[1, 16, 16], [1.25, 20, 20], [1.5, 24, 24], [2, 32, 32], [3, 48, 48]]);
+    // The white is whole, and stronger than the Mac's.
+    expect([...((electron.trays[0]?.image as Drawn).sizes[0]?.buffer.subarray(0, 4) ?? [])]).toEqual([255, 255, 255, 150]);
+    electron.theme.shouldUseDarkColorsForSystemIntegratedUI = false;
+    for (const listener of electron.theme.listeners) listener();
+    expect([...((electron.trays[0]?.image as Drawn).sizes[0]?.buffer.subarray(0, 4) ?? [])]).toEqual([0, 0, 0, 150]);
+    stop();
+    expect(electron.theme.listeners.size).toBe(0);
+  });
+
+  it("opens Studio on a plain click, and says how many wait in its tip", async () => {
+    const { kernel } = fakeKernel({ pending: 2 });
+    stops.push(createTray({ kernel, showWindow, windows: true }));
+    await settle();
+    expect(electron.trays[0]?.tooltip).toBe("Loomwright Studio: 2 waiting on you");
+    expect(showWindow).not.toHaveBeenCalled();
+    electron.trays[0]?.onClick?.();
+    expect(showWindow).toHaveBeenCalledOnce();
+  });
+
+  it("the Mac's tray has no click of its own, a template picture and the plain tip", async () => {
+    const { kernel } = fakeKernel({ pending: 2 });
+    await start(kernel);
+    expect(electron.trays[0]?.onClick).toBeUndefined();
+    expect((electron.trays[0]?.image as { template: boolean }).template).toBe(true);
+    expect(electron.trays[0]?.tooltip).toBe("Loomwright Studio: waiting on you");
+    expect(electron.theme.listeners.size).toBe(0);
   });
 });
 

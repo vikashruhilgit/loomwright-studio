@@ -75,7 +75,7 @@ describe("Telegram on Integrations (D77 build 3)", () => {
     s.tokenAnswer = () => refused(422, { error: "token_refused", message: "Telegram refused this token" });
     fireEvent.change(field, { target: { value: BOT_TOKEN } });
     select(IDS.telegramSave);
-    await waitFor(() => expect(screen.getByTestId(IDS.telegramNotice).textContent).toBe("Telegram refused this token"));
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramNotice).textContent).toBe("Telegram refused this token. Nothing was saved."));
     s.tokenAnswer = () => ok({ telegram: (s.view = STORED) });
     select(IDS.telegramSave);
     await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toContain("One step left: pair your phone"));

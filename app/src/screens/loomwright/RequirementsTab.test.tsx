@@ -201,7 +201,7 @@ describe("the Requirements list", () => {
     fireEvent.click(await screen.findByTestId("lw-req-new-open"));
     fireEvent.change(screen.getByTestId("lw-req-new-text"), { target: { value: "x" } });
     fireEvent.click(screen.getByTestId("lw-req-start"));
-    expect((await screen.findByTestId("lw-req-new-problem")).textContent).toMatch(/^Not started: .*kill switch/);
+    expect((await screen.findByTestId("lw-req-new-problem")).textContent).toMatch(/kill switch.* Nothing was started\.$/);
     expect(window.location.hash).toBe("");
   });
 
@@ -476,7 +476,7 @@ describe("the groups", () => {
     mount(fake, {}, old({ stale: true, status: "failed", age_seconds: 3600 }, { backlog: true }));
     expect((await screen.findByTestId("lw-req-band")).textContent).toContain("This is an earlier item list: the last refresh failed 1 h ago");
     fireEvent.click(screen.getByTestId("lw-req-read-again"));
-    await waitFor(() => expect(screen.getByTestId("lw-req-band").textContent).toContain("Not read:"));
+    await waitFor(() => expect(screen.getByTestId("lw-req-band").textContent).toContain("Nothing was read."));
     expect(fake.sent).toEqual([{ reports: ["backlog"] }]);
     cleanup();
     mount(fake, {}, old({ age_seconds: 26 * 3600 }));

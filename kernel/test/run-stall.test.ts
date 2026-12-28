@@ -14,6 +14,8 @@ import { agentSettingsPath } from "../src/agents/index.js";
 import { approvalView, decideApproval, getApproval } from "../src/approvals/store.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { queuedRuns } from "../src/automate/run-queue.js";
+import { LOOMWRIGHT_DUE_WORK, registerLoomwrightCockpit } from "../src/console/loomwright.js";
+import { useHost } from "../src/host/current.js";
 import { wakeCoordinators } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { writeLaneWatchdog } from "../src/loomwright/lane-watchdog.js";
@@ -31,9 +33,11 @@ import {
   watchRunStall,
 } from "../src/loomwright/run-stall.js";
 import { enqueueEvent } from "../src/loop/index.js";
-import { detectSystemWake } from "../src/loop/system-wake.js";
+import { detectSystemWake, wakeUnread } from "../src/loop/system-wake.js";
 import { Store } from "../src/store/index.js";
 import { makeCheckout, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
+import { standInHost } from "./host-stand-in.js";
+import { fakeEventSessions, makePluginDir } from "./session-fakes.js";
 
 const RUN = "automate-2026-12-09-005520";
 const COORD = 583;
@@ -343,5 +347,75 @@ describe("the card's life", () => {
     expect(settleStallCards(store, at(47))).toEqual([{ approval_id: second, outcome: "left" }]);
     watchRunStall(store, run, doc(), deps(at(400)));
     expect(pendingCards()).toEqual([]);
+  });
+});
+
+describe("on Windows, while the PC hasn't said yet how long it slept", () => {
+  // The whole tick, as the kernel runs it: Loomwright's `lane-status` is a script that prints the live read.
+  let awaited: boolean;
+  let slept: number | undefined;
+  let clock: Date;
+  let ends: (() => void)[];
+  beforeEach(() => {
+    awaited = false;
+    slept = 0;
+    clock = T0;
+    const lw = makePluginDir(tmp);
+    writeFileSync(join(lw, "scripts", "automate-lanes.sh"), `cat <<'JSON'\n${JSON.stringify(doc())}\nJSON\n`);
+    coordinator();
+    store.prepare("UPDATE sessions SET loomwright_path = ? WHERE id = ?").run(lw, COORD);
+    const pc = standInHost();
+    const before = useHost({ ...pc, power: { ...pc.power, awaited: () => awaited, asleepSinceBoot: () => (awaited ? undefined : slept) } });
+    const sessions = { ...fakeEventSessions({ firstId: 900 }).sessions, getSession: (id: number) => (id === COORD ? { id, status: "completed" } : undefined) };
+    const unregister = registerLoomwrightCockpit(store, {
+      now: () => clock,
+      sessions: sessions as never,
+      wrightSettings: () => undefined,
+      baseEnv: {},
+      homeDir: () => tmp,
+      loomwright: { installedPluginsPath: join(tmp, "none.json") },
+      readRunState: () => ({ ok: true, runs: [], lock: { held: false, pid: null } }),
+      killSwitchEngaged: () => false,
+      lanes: { laneCommandEnv: () => ({}), stopSession: async () => undefined },
+    });
+    ends = [unregister, () => void useHost(before)];
+  });
+  afterEach(() => ends.forEach((end) => end()));
+
+  const tick = async (to: Date): Promise<void> => {
+    clock = to;
+    await LOOMWRIGHT_DUE_WORK({ store, now: () => clock });
+    // The coordinator pass runs off the tick.
+    await new Promise((done) => setTimeout(done, 300));
+  };
+  const started = (): unknown => store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(RUN_STALL_STARTED_EVENT);
+
+  it("no run is told as stuck for the sleep, neither during the wait nor after it", async () => {
+    // Pin: running the coordinator pass during the wait raises the card for the 7 hours the PC slept.
+    await tick(T0);
+    expect(started()).toBe(1);
+    awaited = true;
+    await tick(at(420));
+    expect(wakeUnread(store)).toBe(true);
+    expect(pendingCards()).toEqual([]);
+    awaited = false;
+    slept = 420 * 60_000;
+    await tick(new Date(at(420).getTime() + 5_000));
+    expect(wakeUnread(store)).toBe(false);
+    expect(pendingCards()).toEqual([]);
+    await tick(at(441));
+    expect(pendingCards()).toHaveLength(1);
+  });
+
+  it("a card the owner has decided is handed on at once", async () => {
+    // Pin: leaving the decided cards to the waiting coordinator pass queues nothing here.
+    await tick(T0);
+    for (const m of [5, 10, 15, 20]) await tick(at(m));
+    const id = pendingCards()[0]?.id as number;
+    awaited = true;
+    decideApproval(store, { id, decision: "once", by: "owner" }, at(420));
+    await tick(at(420));
+    expect(wakeUnread(store)).toBe(true);
+    expect(queuedRuns(store)).toEqual([expect.objectContaining({ kind: "resume" })]);
   });
 });

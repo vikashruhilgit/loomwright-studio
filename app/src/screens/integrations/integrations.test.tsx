@@ -141,7 +141,7 @@ describe("the connected detail", () => {
     await startScreen({ repos: () => refused(502, { error: "github_unreachable", message: "GitHub did not answer" }) });
     fireEvent.click(screen.getByTestId(IDS.refresh));
     const notice = await screen.findByTestId(IDS.notice);
-    expect(notice.textContent).toBe("Couldn't refresh the repos: GitHub did not answer");
+    expect(notice.textContent).toBe("Couldn't read the repos again, so this is the list from before.");
     expect(notice.getAttribute("role")).toBe("alert");
     expect(repoNames()).toHaveLength(2);
   });
@@ -297,7 +297,7 @@ describe("Disconnect", () => {
     fireEvent.click(screen.getByTestId(IDS.disconnect));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
     const notice = await screen.findByTestId(IDS.notice);
-    expect(notice.textContent).toBe("Couldn't disconnect GitHub: the Keychain refused");
+    expect(notice.textContent).toBe("Something failed inside the kernel, so Studio can't tell if that worked. Look at the connection here before you press it again.");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByTestId(IDS.replace)).toBeTruthy();
   });

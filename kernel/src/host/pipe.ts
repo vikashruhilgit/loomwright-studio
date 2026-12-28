@@ -7,7 +7,9 @@ import { hostname } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { WRITE_ARG } from "../auth/keychain.js";
 import type { AwakeHold } from "../health/keep-awake.js";
+import type { BatteryReading } from "../health/power.js";
 import { REAL_DEPS } from "../health/sample.js";
+import type { ComputerReading } from "../health/types.js";
 import { deepLinkFor } from "../notifications/record.js";
 import type { DeliveryOutcome } from "../notifications/notifier.js";
 import type { Host } from "./types.js";
@@ -19,6 +21,8 @@ export const MAX_LINE_BYTES = 1024 * 1024;
 export const KEYS_TIMEOUT_MS = 30_000;
 /** How long an answer to a notification or an awake request is waited for. */
 export const ANSWER_TIMEOUT_MS = 10_000;
+/** An older reading of the power or the figures is no longer the computer's: it reads as "not known". */
+export const READING_FRESH_MS = 60_000;
 /** How soon a refused awake request is made again. */
 const AWAKE_RETRY_MS = 60_000;
 
@@ -37,6 +41,8 @@ export interface HostPipeOptions {
   readonly log: (line: string) => void;
   readonly keysTimeoutMs?: number;
   readonly answerTimeoutMs?: number;
+  /** The kernel's clock (tests). */
+  readonly now?: () => number;
 }
 
 export interface HostPipe {
@@ -86,9 +92,56 @@ function keysOf(v: unknown): Map<string, string> | undefined {
   return new Map(entries as [string, string][]);
 }
 
+/** `v` as T when `ok` says so, null for null, and `undefined` for anything else (a missing field too). */
+function orNull<T>(v: unknown, ok: (v: unknown) => v is T): T | null | undefined {
+  return v === null || ok(v) ? v : undefined;
+}
+const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const isAmount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const isPercent = (v: unknown): v is number => isAmount(v) && v <= 100;
+const isTime = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v) && Number.isFinite(Date.parse(v));
+
+interface PowerMessage {
+  readonly battery: BatteryReading;
+  readonly asleep_ms: number | null;
+  readonly sleep: { readonly slept_at: string; readonly woke_at: string } | null;
+}
+
+function powerOf(m: Record<string, unknown>): PowerMessage | undefined {
+  const lid_closed = orNull(m.lid_closed, isBool);
+  const plugged_in = orNull(m.plugged_in, isBool);
+  const battery_percent = orNull(m.battery_percent, isPercent);
+  const minutes_left = orNull(m.minutes_left, isAmount);
+  const asleep_ms = orNull(m.asleep_ms, isAmount);
+  const slept_at = orNull(m.slept_at, isTime);
+  const woke_at = orNull(m.woke_at, isTime);
+  if (lid_closed === undefined || plugged_in === undefined || battery_percent === undefined || minutes_left === undefined || asleep_ms === undefined || slept_at === undefined || woke_at === undefined || !isBool(m.charging)) return undefined;
+  return {
+    // `capabilities` are the Mac's own bits.
+    battery: { lid_closed, plugged_in, battery_percent, capabilities: null, minutes_left: minutes_left === null || minutes_left < 1 ? null : Math.round(minutes_left), charging: m.charging },
+    asleep_ms,
+    sleep: slept_at === null || woke_at === null ? null : { slept_at, woke_at },
+  };
+}
+
+function computerOf(m: Record<string, unknown>, at: string): ComputerReading | undefined {
+  const cpu_percent = orNull(m.cpu_percent, isPercent);
+  const memory_free_mb = orNull(m.memory_free_mb, isAmount);
+  const memory_low = orNull(m.memory_low, isBool);
+  const { memory_total_mb, disks } = m;
+  if (cpu_percent === undefined || memory_free_mb === undefined || memory_low === undefined || !isAmount(memory_total_mb) || memory_total_mb === 0 || !Array.isArray(disks) || disks.length > 64) return undefined;
+  const read: ComputerReading["disks"][number][] = [];
+  for (const d of disks as unknown[]) {
+    if (!isRecord(d) || typeof d.name !== "string" || !/^[^\p{C}]{1,60}$/u.test(d.name) || !isAmount(d.free_mb) || !isAmount(d.total_mb)) return undefined;
+    read.push({ name: d.name, free_mb: d.free_mb, total_mb: d.total_mb });
+  }
+  return { at, cpu_percent, memory_total_mb, memory_free_mb, memory_low, disks: read };
+}
+
 export function openHostPipe(options: HostPipeOptions): HostPipe {
   const { input, output, log } = options;
   const answerTimeoutMs = options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS;
+  const now = options.now ?? Date.now;
   let open = true;
   let close!: () => void;
   const closed = new Promise<void>((done) => {
@@ -97,6 +150,10 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
       done();
     };
   });
+  // The newest of each, and when it came. A clock that went back makes neither old nor new: only the distance counts.
+  let power: { readonly at: number; readonly value: PowerMessage } | undefined;
+  let figures: { readonly at: number; readonly value: ComputerReading } | undefined;
+  const fresh = <T>(r: { readonly at: number; readonly value: T } | undefined): T | undefined => (r !== undefined && Math.abs(now() - r.at) < READING_FRESH_MS ? r.value : undefined);
   let giveKeys: ((keys: Map<string, string>) => void) | undefined;
 
   const send = (message: Record<string, unknown>): void => {
@@ -149,6 +206,14 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
         const keys = keysOf(m.keys);
         if (keys === undefined) return log("host pipe: dropped keys of the wrong shape");
         return giveKeys(keys);
+      }
+      if (isRecord(m) && (m.type === "power" || m.type === "computer")) {
+        const at = now();
+        const value = m.type === "power" ? powerOf(m) : computerOf(m, new Date(at).toISOString());
+        if (value === undefined) return log(`host pipe: dropped a "${m.type}" message of the wrong shape`);
+        if ("battery" in value) power = { at, value };
+        else figures = { at, value };
+        return;
       }
       if (isRecord(m) && m.type === "done" && typeof m.id === "number" && typeof m.ok === "boolean") {
         const answered = waiting.get(m.id);
@@ -252,10 +317,19 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
         },
       },
       awake: awakeHold,
-      // The host does not send these yet, so each reads as "not known".
-      power: { now: () => undefined, battery: async () => undefined, asleepSinceBoot: () => undefined, lastSleep: () => undefined },
-      // This Linux's own figures, not the whole computer's.
-      machine: REAL_DEPS,
+      power: {
+        now: () => {
+          const p = fresh(power)?.battery;
+          return p === undefined ? undefined : { lid_closed: p.lid_closed, plugged_in: p.plugged_in, battery_percent: p.battery_percent, capabilities: null };
+        },
+        battery: async () => fresh(power)?.battery,
+        asleepSinceBoot: () => fresh(power)?.asleep_ms ?? undefined,
+        lastSleep: () => fresh(power)?.sleep ?? undefined,
+        // A host that never says anything of the power is not waited for.
+        awaited: () => power !== undefined && fresh(power) === undefined,
+      },
+      // This Linux's own figures, and beside them the whole computer's.
+      machine: { ...REAL_DEPS, computer: () => fresh(figures) ?? null },
       // Loomwright's scripts run beside the kernel, so the name is this Linux's.
       computerName: hostname,
     };

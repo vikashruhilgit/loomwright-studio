@@ -9,6 +9,7 @@ import { type KeepAwakeControl, useKeepAwake } from "./useKeepAwake";
 import { usePower } from "./usePower";
 import "./power.css";
 import { WORDS } from "../../platform/words";
+import { FailureText } from "../../components/Failure/Failure";
 
 /** What the owner closed, on every page, until Studio is opened again. Each key is one event, so the next one shows. */
 const closed = new Set<string>();
@@ -40,11 +41,7 @@ function Offer({ control }: { readonly control: KeepAwakeControl }) {
           <strong>Keep this {WORDS.computer} awake while a run is working?</strong>
         </p>
         <p>If you step away, it may go to sleep and the run stops moving. The lid must stay open.</p>
-        {control.problem === null ? null : (
-          <p className="power-strip-problem" role="alert">
-            {control.problem}
-          </p>
-        )}
+        <FailureText failure={control.problem} className="power-strip-problem" />
       </div>
       <div className="power-strip-acts">
         <Button size="row" variant="primary" onClick={() => control.change({ choice: "run" })}>

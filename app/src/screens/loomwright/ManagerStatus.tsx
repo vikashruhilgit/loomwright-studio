@@ -15,6 +15,9 @@ import type { ProjectManagerStatus, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { assignManager, offerManager, readManager, replyProblem, usePolledRead } from "./cockpit-api";
 import { workspaceLink } from "./route";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** One status in words, with at most one link and one owner action. Pure. */
 export interface ManagerLine {
@@ -55,7 +58,7 @@ export interface ManagerStatusProps {
 export function ManagerStatus({ api, workspace, pollMs }: ManagerStatusProps) {
   const { read, reload } = usePolledRead(`manager:${workspace}`, () => readManager(api, workspace), (body) => body.status === undefined || body.status.state !== "assigned", pollMs);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const body = read.lastOk;
   if (body === undefined) {
     const latest = read.latest;
@@ -66,7 +69,7 @@ export function ManagerStatus({ api, workspace, pollMs }: ManagerStatusProps) {
   const candidates = body.status?.state === "none" ? (body.status.candidates ?? []) : [];
   const finish = (reply: Awaited<ReturnType<typeof offerManager>>): void => {
     setBusy(false);
-    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("Manager", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Set the project's Manager", request: "PUT /loomwright/workspaces/:id/manager", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     reload();
   };
   const act = async (): Promise<void> => {
@@ -104,11 +107,7 @@ export function ManagerStatus({ api, workspace, pollMs }: ManagerStatusProps) {
           {c.manages > 0 ? `Use ${c.name} (manages ${c.manages})` : `Use ${c.name}`}
         </Button>
       ))}
-      {problem !== null ? (
-        <span role="alert" data-testid="loomwright-manager-problem">
-          {problem}
-        </span>
-      ) : null}
+      <FailureText failure={problem} testId="loomwright-manager-problem" />
     </div>
   );
 }

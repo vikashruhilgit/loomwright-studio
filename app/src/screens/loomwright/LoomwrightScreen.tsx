@@ -10,9 +10,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoomwrightOverviewResponse, LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
-import { failureDetail } from "../schedules/model";
+import { failureDetail, replyFailed } from "../schedules/model";
 import { catchUpDoneText } from "./model";
-import { POLL_MS, anyRunning, catchUpWorkspace, readOverview, readWorkspace, refreshWorkspace, replyProblem, usePolledRead } from "./cockpit-api";
+import { POLL_MS, anyRunning, catchUpWorkspace, readOverview, readWorkspace, refreshWorkspace, usePolledRead } from "./cockpit-api";
 import { useLoomwrightCommands } from "./commands";
 import { Overview, WorkspaceSummary, workspaceName } from "./Overview";
 import { ProjectTabs } from "./ProjectTabs";
@@ -25,6 +25,8 @@ import { SettingList } from "./parts";
 import { UpdateLoomwright } from "./UpdateLoomwright";
 import { EarlierReading, LastReadsProvider } from "./last-reads";
 import { navigation, useGoneAfterReturn, usePlaceName } from "../../shell/navigation";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
 
 /** `window.location.hash`, kept current. */
 function useHash(): string {
@@ -66,7 +68,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
   const page = usePolledRead<LoomwrightWorkspaceResponse>(workspace === null ? "" : `workspace:${workspace}`, () => readWorkspace(api, workspace ?? 0), anyRunning, pollMs);
   const [refreshing, setRefreshing] = useState<ReadonlySet<number>>(new Set());
   const [catching, setCatching] = useState<ReadonlySet<number>>(new Set());
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState<Told | undefined>(undefined);
   const [noticeTone, setNoticeTone] = useState<"problem" | "note">("problem");
   const root = useRef<HTMLElement>(null);
   const focusNext = useRef<string | undefined>(undefined);
@@ -94,9 +96,10 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
       const replies = await Promise.all(fresh.map(async (id) => ({ id, reply: await refreshWorkspace(api, id) })));
       if (!mounted.current) return;
       setRefreshing((prev) => new Set([...prev].filter((id) => !fresh.includes(id))));
-      const failed = replies.flatMap(({ id, reply }) => (reply.kind === "ok" ? [] : [`workspace ${id}: ${replyProblem("POST /loomwright/workspaces/:id/refresh", reply)}`]));
+      const failed = replies.flatMap(({ reply }) => (reply.kind === "ok" ? [] : [replyFailed(reply, { action: "Read a project again", request: "POST /loomwright/workspaces/:id/refresh", undone: "nothing was read", check: "Look at when it was last read before you press it again." })]));
+      const first = failed[0];
       setNoticeTone("problem");
-      setNotice(failed.length === 0 ? undefined : `Refresh failed for ${failed.join("; ")}.`);
+      setNotice(first === undefined || failed.length === 1 ? first : { text: `For ${failed.length} projects: ${first.text}`, report: first.report });
       overview.reload();
       page.reload();
     },
@@ -112,7 +115,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
       setCatching((prev) => new Set([...prev].filter((n) => n !== id)));
       const failed = reply.kind !== "ok" || reply.body.projects.some((project) => project.refresh_error !== null);
       setNoticeTone(failed ? "problem" : "note");
-      setNotice(reply.kind === "ok" ? catchUpDoneText(reply.body) : `Catch up failed: ${replyProblem("POST /loomwright/workspaces/:id/catch-up", reply)}.`);
+      setNotice(reply.kind === "ok" ? { text: catchUpDoneText(reply.body) } : replyFailed(reply, { action: "Catch up a project", request: "POST /loomwright/workspaces/:id/catch-up", undone: "nothing was read", check: "Look at when it was last read before you press it again." }));
       overview.reload();
       page.reload();
     },
@@ -198,9 +201,11 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
         )}
         {update}
         {notice === undefined ? null : (
-          <p className={noticeTone === "note" ? "loomwright-note" : "loomwright-problem"} role="alert" data-testid="loomwright-notice">
-            {notice}
-          </p>
+          <FailureLine report={notice.report}>
+            <p className={noticeTone === "note" ? "loomwright-note" : "loomwright-problem"} role="alert" data-testid="loomwright-notice">
+              {notice.text}
+            </p>
+          </FailureLine>
         )}
         <ProjectTabs api={api} workspace={route.workspace} tab={route.tab} data={data} state={state} reload={page.reload} action={route.action} args={route.args} pollMs={pollMs} />
       </>

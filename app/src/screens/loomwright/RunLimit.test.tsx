@@ -124,7 +124,7 @@ describe("the overview's run limit", () => {
     await screen.findByTestId("loomwright-run-limit-input");
     fireEvent.change(input(), { target: { value: "4" } });
     fireEvent.click(saveButton());
-    expect((await screen.findByTestId("loomwright-run-limit-problem")).textContent).toBe("Try again");
+    expect((await screen.findByTestId("loomwright-run-limit-problem")).textContent).toBe("Try again. Nothing was changed.");
     await waitFor(() => expect(row().getAttribute("data-state")).toBe("set"));
     expect(now()).toBe("None running now.");
     await act(async () => undefined);

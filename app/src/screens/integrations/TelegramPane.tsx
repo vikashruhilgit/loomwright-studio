@@ -25,6 +25,9 @@ import { CheckGlyph, ChevronGlyph, LockGlyph, ClockGlyph, ServiceTile, WarnGlyph
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { WORDS } from "../../platform/words";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { FailedStep, Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 const BOTFATHER = "https://t.me/BotFather";
 /** While a pairing code is live, the pane asks the kernel again this often, so a pairing from the phone shows. */
@@ -117,7 +120,7 @@ export interface TelegramPaneProps {
 export function TelegramPane({ api, read, offline, refetch, replace }: TelegramPaneProps) {
   const t = read.telegram;
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState<Failure | undefined>(undefined);
   /** The code in hand, and the pairing it is to replace (`paired_at`, null for the first): a newer one means the phone answered. */
   const [pairing, setPairing] = useState<(TelegramPairResponse["pairing"] & { readonly replaces: string | null }) | undefined>(undefined);
   const [filled, setFilled] = useState(false);
@@ -138,7 +141,7 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
     if (pairing !== undefined && t?.paired === true && t.paired_at !== pairing.replaces) setPairing(undefined);
   }, [pairing, t?.paired, t?.paired_at]);
 
-  const write = async <R extends TelegramResponse>(request: ApiRequest, onOk?: (body: R) => void): Promise<void> => {
+  const write = async <R extends TelegramResponse>(step: Pick<FailedStep, "action" | "undone">, request: ApiRequest, onOk?: (body: R) => void): Promise<void> => {
     setBusy(true);
     setNotice(undefined);
     const reply = await call<R>(api, request);
@@ -147,7 +150,7 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
       replace(reply.body.telegram);
       onOk?.(reply.body);
     } else {
-      setNotice(replyText(reply));
+      setNotice(replyFailed(reply, { ...step, request: `${request.method} ${request.path}`, check: "Look at Telegram's setup here before you press it again." }));
     }
     refetch();
   };
@@ -155,27 +158,27 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
   const saveToken = (): void => {
     const token = tokenRef.current?.value.trim() ?? "";
     if (token === "") return;
-    void write({ method: "POST", path: "/gateway/telegram/token", body: { token } }, () => {
+    void write({ action: "Save the Telegram bot's token", undone: "nothing was saved" }, { method: "POST", path: "/gateway/telegram/token", body: { token } }, () => {
       if (tokenRef.current !== null) tokenRef.current.value = "";
       setFilled(false);
     });
   };
-  const pair = (): void => void write<TelegramPairResponse>({ method: "POST", path: "/gateway/telegram/pair", body: {} }, (body) => setPairing({ ...body.pairing, replaces: body.telegram.paired_at }));
-  const unpair = (): void => void write({ method: "POST", path: "/gateway/telegram/unpair", body: {} }, () => setPairing(undefined));
+  const pair = (): void => void write<TelegramPairResponse>({ action: "Pair a phone", undone: "nothing was paired" }, { method: "POST", path: "/gateway/telegram/pair", body: {} }, (body) => setPairing({ ...body.pairing, replaces: body.telegram.paired_at }));
+  const unpair = (): void => void write({ action: "Unpair the phone", undone: "nothing was changed" }, { method: "POST", path: "/gateway/telegram/unpair", body: {} }, () => setPairing(undefined));
   const disconnect = (): void => {
     setConfirming(false);
-    void write({ method: "POST", path: "/gateway/telegram/disconnect", body: {} }, () => {
+    void write({ action: "Disconnect Telegram", undone: "nothing was disconnected" }, { method: "POST", path: "/gateway/telegram/disconnect", body: {} }, () => {
       setPairing(undefined);
       setSettingUp(false);
     });
   };
-  const textMode = (mode: "full" | "brief"): void => void write({ method: "PUT", path: "/gateway/telegram/text-mode", body: { text_mode: mode } });
+  const textMode = (mode: "full" | "brief"): void => void write({ action: "Choose how much Telegram shows", undone: "nothing was changed" }, { method: "PUT", path: "/gateway/telegram/text-mode", body: { text_mode: mode } });
   const setRemote = async (on: boolean): Promise<void> => {
     setBusy(true);
     setNotice(undefined);
     const reply = await call<GatewayResponse>(api, { method: "POST", path: "/gateway/remote", body: { on } });
     setBusy(false);
-    if (reply.kind !== "ok") setNotice(replyText(reply));
+    if (reply.kind !== "ok") setNotice(replyFailed(reply, { action: "Choose if questions go to Telegram", request: "POST /gateway/remote", undone: "nothing was changed", check: "Look at the switch here before you press it again." }));
     refetch();
   };
   const open = (url: string): void => {
@@ -389,9 +392,11 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
   return (
     <div className="integrations-detail" aria-label="Telegram" data-testid={IDS.telegram}>
       {notice === undefined ? null : (
-        <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.telegramNotice}>
-          {notice}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.telegramNotice}>
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
       {body}
       {confirming ? (

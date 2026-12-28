@@ -30,9 +30,10 @@ import {
 } from "./model";
 import { CheckGlyph, ChevronGlyph, ExternalLink, ServiceTile, WarnGlyph } from "./parts";
 import { RepoRules, UnreachedRepos } from "./RepoPolicyCard";
-import { SavedToast } from "./saves";
+import { SaveFailed, SavedToast } from "./saves";
 import "./integrations.css";
 import { WORDS } from "../../platform/words";
+import { FailureLine } from "../../components/Failure/Failure";
 
 export interface RepoList {
   readonly repos: readonly string[];
@@ -168,9 +169,9 @@ export function GithubPane({ api, view, row, repos, roster, rosterError, refresh
       {failure === undefined ? null : (
         <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.levelFailed}>
           <WarnGlyph />
-          <span>
-            <b>That wasn&apos;t saved.</b> {`${failure.agent.display_name}'s level is as it was. ${failure.message}`}
-          </span>
+          <FailureLine report={failure.report}>
+            <SaveFailed failure={failure} choice={`${failure.agent.display_name}'s level`} />
+          </FailureLine>
           <Button size="row" variant="secondary" disabled={offline || broken} onClick={() => levels.change(failure.agent, failure.value, failure.what)} data-testid={IDS.levelRetry}>
             Try again
           </Button>

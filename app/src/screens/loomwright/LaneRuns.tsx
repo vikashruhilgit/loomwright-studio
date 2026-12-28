@@ -32,6 +32,9 @@ import { useResource } from "../../store/react";
 import { lanesLink } from "./route";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
 import { useDraft } from "../../shell/navigation";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 const NO_PICKS: readonly (string | undefined)[] = [];
 
@@ -134,7 +137,7 @@ export function QuestionRow(props: { readonly api: StudioBridge; readonly worksp
 /** A one-part question: each option is a button that answers it. */
 function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [note, setNote] = useDraft(`lane-answer:${parentRunId}:${q.lane}:${q.tool_use_id}:note`, "");
   const [waiving, setWaiving] = useState(false);
   const noteBox = useRef<HTMLSpanElement>(null);
@@ -148,8 +151,7 @@ function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
     setProblem(null);
     const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label, ...(note.trim() === "" ? {} : { note }) });
     setBusy(null);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("POST …/lanes/answer", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Answer a lane's question", request: "POST /loomwright/workspaces/:id/lanes/answer", undone: "nothing was sent", check: "Read the lane before you answer it again." }));
     else setNote("");
     onAnswered();
   };
@@ -182,11 +184,7 @@ function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
           </Button>
         ))}
         {q.options.length === 0 ? <span className="loomwright-quiet">No options can be read; answer it with Loomwright.</span> : null}
-        {problem === null ? null : (
-          <span className="loomwright-problem" role="alert">
-            {problem}
-          </span>
-        )}
+        <FailureText failure={problem} className="loomwright-problem" />
       </span>
     </li>
   );
@@ -200,7 +198,7 @@ function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
 function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly parts: readonly LaneQuestionPart[]; readonly onAnswered: () => void }) {
   const id = useId();
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const key = `lane-answer:${parentRunId}:${q.lane}:${q.tool_use_id}`;
   const [note, setNote] = useDraft(`${key}:note`, "");
   const [picks, setChosen] = useDraft<readonly (string | undefined)[]>(`${key}:picks`, NO_PICKS);
@@ -216,8 +214,7 @@ function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }:
     setProblem(null);
     const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label: labels[0] as string, labels, ...(note.trim() === "" ? {} : { note }) });
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("POST …/lanes/answer", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Answer a lane's question", request: "POST /loomwright/workspaces/:id/lanes/answer", undone: "nothing was sent", check: "Read the lane before you answer it again." }));
     else {
       setNote("");
       setChosen(NO_PICKS);
@@ -270,11 +267,7 @@ function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }:
           <span className="loomwright-quiet">Some parts have no options Studio can read; answer it with Loomwright.</span>
         )}
         {answerable && labels.length < parts.length ? <span className="loomwright-quiet">{`Choose one option for each of the ${parts.length} parts, then Submit.`}</span> : null}
-        {problem === null ? null : (
-          <span className="loomwright-problem" role="alert">
-            {problem}
-          </span>
-        )}
+        <FailureText failure={problem} className="loomwright-problem" />
       </span>
     </li>
   );
@@ -332,7 +325,7 @@ function scopeReadOnlyWords(q: LaneQuestion, scope: ScopeHoldView): string | nul
 /** A lane held before it writes code: Loomwright's question, its re-check and its own options (the Queue tab and the Lanes page). */
 export function ScopeHoldRow({ api, workspace, parentRunId, q, scope, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly scope: ScopeHoldView; readonly onAnswered: (outcome: ScopeOutcome | null) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const answer = async (label: string): Promise<void> => {
     setBusy(label);
     setProblem(null);
@@ -340,7 +333,7 @@ export function ScopeHoldRow({ api, workspace, parentRunId, q, scope, onAnswered
     setBusy(null);
     if (reply.kind === "ok") onAnswered({ lane: q.lane, answer: reply.body });
     else {
-      setProblem(reply.kind === "refused" ? safe(reply.message ?? reply.error) : replyProblem("POST …/lanes/answer", reply));
+      setProblem(replyFailed(reply, { action: "Answer a lane's question", request: "POST /loomwright/workspaces/:id/lanes/answer", undone: "nothing was sent", check: "Read the lane before you answer it again." }));
       onAnswered(null);
     }
   };
@@ -379,11 +372,7 @@ export function ScopeHoldRow({ api, workspace, parentRunId, q, scope, onAnswered
           </Button>
         ))}
         {scope.answerable && scope.in_approvals === true ? <span className="loomwright-quiet">Also in Approvals.</span> : null}
-        {problem === null ? null : (
-          <span className="loomwright-problem" role="alert">
-            {problem}
-          </span>
-        )}
+        <FailureText failure={problem} className="loomwright-problem" />
       </span>
     </li>
   );

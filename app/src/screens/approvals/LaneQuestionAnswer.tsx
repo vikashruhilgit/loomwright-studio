@@ -20,8 +20,10 @@ import { EMPTY_DRAFT, incompleteText, QuestionCard, laneQuestionOf, ownerQuestio
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
 import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
-import { printable } from "./printable";
 import { useQuestionDraft } from "./question-drafts";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** The pending lane question cards of run `run` (and of lane `lane`, when given), oldest first. */
 export function pendingLaneCards(approvals: readonly Approval[] | undefined, run: string, lane?: string): readonly Approval[] {
@@ -42,7 +44,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
   const questions = ownerQuestionsOf(approval);
   const [draft, setDraft] = useQuestionDraft(approval.id);
   const [busy, setBusy] = useState<"answer" | "decline" | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Told | null>(null);
   // A second press while the first is on its way sends nothing (the Approvals screen's own guard).
   const inFlight = useRef(false);
   const help = useCardHelp(api, approval);
@@ -54,7 +56,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
     if (inFlight.current) return;
     const sent = answer?.draft ?? draft;
     if (decision === "answer" && !questionComplete(questions, sent)) {
-      setProblem(incompleteText(questions, sent));
+      setProblem({ text: incompleteText(questions, sent) });
       return;
     }
     inFlight.current = true;
@@ -73,13 +75,9 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
       onAnswered?.();
       return;
     }
-    if (reply.kind === "refused") {
-      setProblem(printable(reply.message ?? `The kernel refused (${reply.error}); nothing was sent.`));
-      // A card decided elsewhere meanwhile leaves on the next read.
-      if (reply.error === "approval_not_pending") liveStoreFor(api).refetch("approvals");
-      return;
-    }
-    setProblem(`${reply.message}; nothing was sent.`);
+    setProblem(replyFailed(reply, { action: decision === "answer" ? "Answer a question card" : "Decline a question card", request: decision === "answer" ? "POST /approvals/:id/approve" : "POST /approvals/:id/deny", undone: "nothing was sent", check: "Look at the card before you answer it again." }));
+    // A card decided elsewhere meanwhile leaves on the next read.
+    if (reply.kind === "refused" && reply.error === "approval_not_pending") liveStoreFor(api).refetch("approvals");
   };
   return (
     <div className="lane-question-answer" data-testid="lane-question-answer" data-approval={approval.id}>
@@ -94,11 +92,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
           Decline
         </Button>
         <a className="loomwright-link" href={approvalCardLink(approval.id)} data-testid="lane-question-answer-card">{`Open card #${approval.id} in Approvals`}</a>
-        {problem === null ? null : (
-          <span className="loomwright-problem" role="alert" data-testid="lane-question-answer-problem">
-            {problem}
-          </span>
-        )}
+        <FailureText failure={problem} className="loomwright-problem" testId="lane-question-answer-problem" />
       </div>
       <HelpHoldLine state={help} disabled={busy !== null} />
     </div>

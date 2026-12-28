@@ -7,12 +7,14 @@ import type { RosterEntry } from "../../api/contract";
 import { ToastStack } from "../../components/Toast/Toast";
 import { clockText } from "../tasks/model";
 import type { GrantOutcome } from "../team/Connectors";
+import type { FailureReport } from "../../components/Failure/failure-model";
 
 export interface SaveFailure<V, M> {
   readonly agent: RosterEntry;
   readonly value: V;
   readonly what: M;
   readonly message: string;
+  readonly report?: FailureReport;
 }
 
 export interface Saved<M> {
@@ -31,6 +33,15 @@ export interface Saves<V, M> {
   readonly change: (agent: RosterEntry, value: V, what: M) => void;
   readonly failure: SaveFailure<V, M> | undefined;
   readonly saved: Saved<M> | undefined;
+}
+
+/** What a failed save says: the choice wasn't saved only when Studio knows that. */
+export function SaveFailed({ failure, choice }: { readonly failure: Pick<SaveFailure<unknown, unknown>, "message" | "report">; readonly choice: string }) {
+  return (
+    <span>
+      <b>{failure.report?.happened === "unknown" ? `${choice} may not be saved.` : `${choice} wasn't saved.`}</b> {`${failure.message.charAt(0).toUpperCase()}${failure.message.slice(1)}`}
+    </span>
+  );
 }
 
 /** The kernel's own sentence, without the error code `outcomeOf` puts before it; a code alone is said in words. */
@@ -87,7 +98,7 @@ export function useSaves<V, M>(held: (agent: RosterEntry) => V | undefined, send
         // Back to what the kernel last took. A later change already on its way carries this one with it and says its own outcome.
         if (newest) {
           want(agent.id, confirmed.current.get(agent.id));
-          setFailure({ agent, value, what, message: plainReason(outcome.text) });
+          setFailure({ agent, value, what, ...(outcome.report === undefined ? { message: plainReason(outcome.text) } : { message: outcome.text, report: outcome.report }) });
         }
       } else {
         confirmed.current.set(agent.id, next);

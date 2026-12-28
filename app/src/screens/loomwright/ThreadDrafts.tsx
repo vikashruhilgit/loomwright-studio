@@ -6,10 +6,12 @@ import type { RequirementThreadDraft, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { replyProblem } from "./cockpit-api";
 import { draftCount, plainTitle } from "./requirement-groups";
 import { closeThreadDrafts } from "./requirements-api";
 import { useKept } from "../../shell/navigation";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 type Closable = RequirementThreadDraft & { readonly became: string };
 
@@ -33,7 +35,7 @@ export function ThreadDrafts({ api, workspace, thread, drafts, closing, running,
   const left = drafts.filter((d) => d.state === "open" && d.became === null).length;
   const [open, setOpen] = useKept(`requirement-drafts:${workspace}:${thread}`, false);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   if (drafts.length === 0) return null;
   const shown = open || can.length > 0 || closing;
   const press = (): void => {
@@ -41,7 +43,7 @@ export function ThreadDrafts({ api, workspace, thread, drafts, closing, running,
     setProblem(null);
     void closeThreadDrafts(api, thread, { drafts: can.map(({ path, became }) => ({ path, became })) }).then((r) => {
       setBusy(false);
-      if (r.kind !== "ok") setProblem(replyProblem("POST /loomwright/requirement-threads/:id/close-drafts", r));
+      if (r.kind !== "ok") setProblem(replyFailed(r, { action: "Close drafts", request: "POST /loomwright/requirement-threads/:id/close-drafts", undone: "nothing was closed", check: "Look at the drafts before you press it again." }));
       onSent();
     });
   };
@@ -101,11 +103,7 @@ export function ThreadDrafts({ api, workspace, thread, drafts, closing, running,
           </Button>
         </div>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="lw-req-close-drafts-problem">
-          {`Not closed: ${problem}.`}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="lw-req-close-drafts-problem" />
     </section>
   );
 }

@@ -222,7 +222,10 @@ describe("changeGithubGrant", () => {
     expect((await changeGithubGrant(fake.bridge, agent, "read")).text).toBe("Mason already has GitHub.");
     expect((await changeGithubGrant(fake.bridge, agent, "write")).text).toBe("Mason already has GitHub write.");
     fake.route("POST /agents/:id/set", () => refused(400, { error: "invalid_input", field: "connectors", message: "connectors must be github or none" }));
-    expect(await changeGithubGrant(fake.bridge, agent, "write")).toEqual({ ok: false, text: "invalid_input: connectors must be github or none" });
+    expect(await changeGithubGrant(fake.bridge, agent, "write")).toMatchObject({ ok: false, text: "connectors must be github or none. Nothing was changed." });
+    // An answer that never came: the kernel may have made the change, so the words never say it didn't.
+    fake.route("POST /agents/:id/set", () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }));
+    expect(await changeGithubGrant(fake.bridge, agent, "write")).toMatchObject({ ok: false, text: "The kernel took too long to answer, so Studio can't tell if that worked. Look at the crew member before you press it again.", report: { happened: "unknown" } });
   });
 });
 
@@ -335,7 +338,7 @@ describe("the crew member's GitHub row", () => {
     await waitFor(() => expect(grantWords(mason)).toBe("Read"));
     fireEvent.click(within(mason).getByRole("button", { name: "Write" }));
     const notice = await within(mason).findByTestId("team-insp-notice");
-    await waitFor(() => expect(notice.textContent).toBe("settings_changed: <b>the file changed</b> while it was being set"));
+    await waitFor(() => expect(notice.textContent).toBe("<b>the file changed</b> while it was being set. Nothing was changed."));
     expect(notice.getAttribute("role")).toBe("alert");
     expect(notice.querySelector("b")).toBeNull();
     // Not even briefly edited, and still unchanged past the refetch throttle.
@@ -486,7 +489,7 @@ describe("the GitHub level commands", () => {
       await kernel.registry.get("team.github-write.pim")?.run();
     });
     const notice = screen.getByTestId("team-notice");
-    expect(notice.textContent).toBe("Pim: settings_changed: the file changed");
+    expect(notice.textContent).toBe("Pim: the file changed. Nothing was changed.");
     expect(notice.getAttribute("role")).toBe("alert");
   });
 

@@ -155,7 +155,7 @@ test("ticks: nothing is ticked at first; a tick for Wright is saved, kept throug
 
   fx.refuseNextGrant();
   await tick(page, "mason", "search").click();
-  await expect(id(page, "integrations-mcp-tick-failed")).toContainText("The settings file could not be written.");
+  await expect(id(page, "integrations-mcp-tick-failed")).toContainText("may not be saved. Something failed inside the kernel, so Studio can't tell if that worked.");
   await expect(id(page, "integrations-mcp-tick-failed"), "no error code").not.toContainText("settings_write_failed");
   await expect(tick(page, "mason", "search")).not.toBeChecked();
   await expect(tick(page, "mason", "post")).toBeChecked();
@@ -233,7 +233,7 @@ test("GitHub: a level is saved for one of them, a rule for one repo, and an ende
 
   fx.refuseNextGrant();
   await level(page, "Ada", "Read").click();
-  await expect(id(page, "integrations-level-failed")).toContainText("That wasn't saved.");
+  await expect(id(page, "integrations-level-failed")).toContainText("Ada's level may not be saved.");
   await expect(level(page, "Ada", "None"), "a refused level goes back").toBeChecked();
 });
 

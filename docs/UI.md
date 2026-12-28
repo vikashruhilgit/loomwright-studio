@@ -27,7 +27,8 @@
 - **Every state designed:** empty, loading, error and "waiting on you" states are designed, never left as defaults.
 - **Honest status:** a task or session never shows green unless the kernel has verified it.
 - **Honest errors** (D240): a failure is one plain sentence (what failed, whether anything was done, what to do next) with the info icon at its end, which opens the actual error on a press.
-  - Word it with `failed()` and draw it with `FailureLine` (`app/src/components/Failure/`), never with words of the screen's own for "no answer".
+  - Word it with `failed()` and draw it with `FailureLine` (`app/src/components/Failure/`), never with words of the screen's own for "no answer". A screen that holds a `Reply` words it with `replyFailed()` (`app/src/screens/schedules/model.ts`); `FailureText` draws a whole paragraph.
+  - Every press that changes something does this. Not yet: a page that couldn't be read (its card still shows the request and code), and connecting a service, whose screens have words of their own.
   - "Nothing was changed" only when the request never left the app or was refused. After a deadline, a lost connection or a 5xx: "Studio can't tell if that worked".
   - Never name a cause Studio doesn't know, and put no code in the sentence. Text from outside goes in the details only. That text and the kernel's own refusal go through `safeWords`.
 - **A polish gate per screen:** each built screen passes a design review in the running app, not just in the mockup.

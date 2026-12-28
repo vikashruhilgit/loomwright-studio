@@ -87,12 +87,29 @@ const call = <M extends Method>(method: M, ...args: string[]): Promise<Answer<M>
   (app as ElectronApplication).evaluate((_electron, [handle, name, rest]) => ((globalThis as unknown as Record<string, Record<string, (...a: string[]) => unknown>>)[handle]?.[name]?.(...rest) ?? null) as never, [BROWSER_TEST_HANDLE, method, args] as const);
 const events = (): Promise<BrowserEvent[]> => (app as ElectronApplication).evaluate(() => (globalThis as unknown as { browserEvents: BrowserEvent[] }).browserEvents);
 const refusals = async (): Promise<(string | undefined)[]> => (await events()).filter((e) => e.kind === "refused").map((e) => e.reason);
-/** Runs code in the page's own world, as the page's scripts would. */
+/**
+ * Runs code in the page's own world, as the page's scripts would. Electron never answers for a page that ends meanwhile,
+ * so that fails here, with Studio's reason for ending it.
+ */
 const inPage = <T>(code: string): Promise<T> =>
-  (app as ElectronApplication).evaluate(({ webContents }, script) => {
+  (app as ElectronApplication).evaluate(async ({ webContents }, script) => {
     const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"));
     if (contents === undefined) throw new Error("no page");
-    return contents.executeJavaScript(script, true) as Promise<never>;
+    let gone = (): void => undefined;
+    const ended = new Promise<never>((_resolve, reject) => {
+      // Studio tells its reason just after the page is gone.
+      gone = () =>
+        void setImmediate(() => {
+          const last = (globalThis as unknown as { browserEvents: BrowserEvent[] }).browserEvents.at(-1);
+          reject(new Error(`the page ended before it answered: ${last?.kind === "ended" ? (last.reason ?? "no reason") : "not by Studio"}`));
+        });
+      contents.once("destroyed", gone);
+    });
+    try {
+      return (await Promise.race([contents.executeJavaScript(script, true), ended])) as never;
+    } finally {
+      if (!contents.isDestroyed()) contents.off("destroyed", gone);
+    }
   }, code);
 const show = (): Promise<boolean> =>
   (app as ElectronApplication).evaluate(({ BrowserWindow }, handle) => {
@@ -166,6 +183,28 @@ test("moves into Studio's window and back without a reload, and survives that wi
   await expect.poll(() => inPage<number>("ticks")).toBeGreaterThan(ticks);
   expect(await inPage("[born, q.value]")).toEqual([born, "half typed"]);
   expect(requests.filter((r) => r === "site.test/")).toHaveLength(1);
+});
+
+test("a script whose page ends is told so, and why", async () => {
+  PAGES["site.test/"] = html("ok");
+  PAGES["site.test/slow"] = (_req, res) => void res.writeHead(200, { "Content-Type": "text/html" }).write(`<title>x</title>${"x".repeat(2_000)}`);
+  PAGES["site.test/much"] = html("x".repeat(3_000_000));
+  await start({ limits: { pageBytes: 2_000_000, settleMs: 300 } });
+  // Stopped while the script runs.
+  await call("open", "http://site.test/");
+  const running = expect(inPage("new Promise(() => 0)")).rejects.toThrow("the page ended before it answered: stopped");
+  await call("stop");
+  await running;
+  // Stopped while the script waits for a page that never finishes loading.
+  await call("open", "http://site.test/");
+  await inPage("setTimeout(() => { location = '/slow' }, 0); 1");
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "moved", address: "http://site.test/slow" });
+  const waiting = expect(inPage("1")).rejects.toThrow("the page ended before it answered: stopped");
+  await call("stop");
+  await waiting;
+  // Ended by Studio itself, for a reason of its own.
+  await call("open", "http://site.test/");
+  await expect(inPage("fetch('/much').then((r) => r.text()).then(() => new Promise(() => 0), () => new Promise(() => 0))")).rejects.toThrow("the page ended before it answered: too-big");
 });
 
 test("costs nothing until it is used and nothing after Stop, and ends when Studio quits", async () => {

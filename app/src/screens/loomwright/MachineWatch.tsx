@@ -12,10 +12,13 @@ import { WRIGHT_ID } from "../../components/Avatar/Avatar";
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { readMachineWatch, replyProblem, send, setMachineWatch, usePolledRead } from "./cockpit-api";
+import { readMachineWatch, send, setMachineWatch, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note, ReadNote, SettingRow } from "./parts";
 import { useDraft } from "../../shell/navigation";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** The tool as the owner reads it: its short name. */
 export const toolName = (tool: string): string => tool.replace(/^mcp__kernel__/, "");
@@ -106,7 +109,7 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
   // The change the owner is confirming: a crew member's id to name, or null to turn off.
   const [confirming, setConfirming] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const help = (v: MachineWatchResponse | undefined) => (
     <>
       <p data-testid="loomwright-watch-help">{WATCH_HELP}</p>
@@ -134,8 +137,7 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
     setBusy(false);
     setConfirming(undefined);
     setPicked(null);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /loomwright/machine-watch", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Choose who watches this computer", request: "PUT /loomwright/machine-watch", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     reload();
   };
   const line = watchLine(view, nameOf);
@@ -212,11 +214,7 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
           </div>
         </div>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-watch-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-watch-problem" />
     </SettingRow>
   );
 }

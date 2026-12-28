@@ -13,13 +13,15 @@ describe("showsWindow", () => {
 });
 
 describe("hidesAppWindow", () => {
-  it("shows the app's window only on Linux CI (xvfb), where a never-mapped window renders about a frame a second", () => {
+  it("shows the app's window only on CI's Linux, where a never-mapped one renders about a frame a second, and CI's Windows", () => {
     expect(hidesAppWindow({ CI: "true" }, "linux")).toBe(false);
     expect(hidesAppWindow({ CI: "1" }, "linux")).toBe(false);
     expect(hidesAppWindow({}, "linux")).toBe(true);
     expect(hidesAppWindow({ CI: "" }, "linux")).toBe(true);
     expect(hidesAppWindow({ CI: "false" }, "linux")).toBe(true);
     expect(hidesAppWindow({ CI: "true" }, "darwin")).toBe(true);
+    expect(hidesAppWindow({ CI: "true" }, "win32")).toBe(false);
+    expect(hidesAppWindow({}, "win32")).toBe(true);
     expect(hidesAppWindow({}, "darwin")).toBe(true);
   });
 });

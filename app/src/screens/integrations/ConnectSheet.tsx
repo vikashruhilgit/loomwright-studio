@@ -47,7 +47,10 @@ import { useModalFocus } from "../../components/Dialog/useModalFocus";
 import "../../components/Input/Input.css";
 import { connectGithub, reconnectApp } from "./actions";
 import { appInstallUrl, appPageUrl } from "./app-setup";
-import { INTEGRATIONS_TEST_IDS as IDS, type Refusal, refusalOf, replyText } from "./model";
+import { INTEGRATIONS_TEST_IDS as IDS, type Refusal, refusalOf } from "./model";
+import { FailureLine, FailureText } from "../../components/Failure/Failure";
+import type { FailureReport } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 import { ExternalLink } from "./parts";
 import "./integrations.css";
 import { WORDS } from "../../platform/words";
@@ -114,7 +117,7 @@ function Refused({ refusal, id }: { readonly refusal: Refusal; readonly id: stri
       ) : refusal.kind === "permissions_unknown" ? (
         <p>GitHub doesn't report what this token can do. Tick the box that says every permission you gave it is Read, then connect again.</p>
       ) : (
-        <p>{refusal.text}</p>
+        <FailureText failure={refusal.failure} />
       )}
     </div>
   );
@@ -138,7 +141,7 @@ function KeyGlyph() {
 }
 
 /** What the reconnect form shows after a try: the kernel's refusal code and its fixed sentence. */
-type ReconnectPhase = { readonly kind: "blank" } | { readonly kind: "sending" } | { readonly kind: "refused"; readonly code: string | undefined; readonly text: string };
+type ReconnectPhase = { readonly kind: "blank" } | { readonly kind: "sending" } | { readonly kind: "refused"; readonly code: string | undefined; readonly text: string; readonly report?: FailureReport };
 
 export function ConnectSheet({ api, mode, choice = false, offline = false, onChooseApp, expired = false, onClose, onConnected, onBusyChange, inFlight: screenInFlight, onSettled, previousApp }: ConnectSheetProps) {
   const ids = useId();
@@ -258,7 +261,7 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
       if (mounted.current) latest.current.onClose();
       return;
     }
-    if (mounted.current) setReconnectPhase({ kind: "refused", code: reply.kind === "refused" ? reply.error : undefined, text: replyText(reply) });
+    if (mounted.current) setReconnectPhase({ kind: "refused", code: reply.kind === "refused" ? reply.error : undefined, ...replyFailed(reply, { action: "Reconnect the GitHub App", request: "POST /connectors/github/app/reconnect", undone: "nothing was connected", check: "Look at the connection before you choose the key again." }) });
   };
 
   const onFieldKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -327,7 +330,9 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
           </form>
           {refused === undefined ? null : (
             <div className="integrations-refusal" role="alert" data-testid={IDS.reconnectError}>
-              <p>{refused.text}</p>
+              <FailureLine report={refused.report}>
+                <p>{refused.text}</p>
+              </FailureLine>
               {refused.code === "app_not_installed" && installUrl !== undefined ? (
                 <ExternalLink api={api} url={installUrl} testId={IDS.reconnectInstall}>
                   Open the App's install page

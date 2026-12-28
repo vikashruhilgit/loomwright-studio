@@ -21,6 +21,8 @@ import { LimitFields, ModelFields, ShapeDialog, ToolsDialog, hueWord } from "./c
 import { EDIT_LABELS, type EditChange, type EditKey, type Elsewhere, MANAGER_NEEDS, changesBetween, changesBody, fieldKey, formOf, limitProblem, rebase, startOf, undo, valueText, whenText, withFittingEffort } from "./edit";
 import { AVATAR_HUES, type CharterForm, isWright, linesOf, toolsOf } from "./model";
 import { TextArea, WorkspacePicker, effortOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
 
 export interface EditCrewMemberProps {
   readonly api: StudioBridge;
@@ -137,7 +139,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   const [ask, setAsk] = useState<Ask | undefined>(undefined);
   /** The settings changed since this form read them: found by a save, or on coming back to a kept draft. */
   const [stale, setStale] = useState<"save" | "return" | undefined>(undefined);
-  const [refusal, setRefusal] = useState<{ readonly message: string; readonly key?: EditKey } | undefined>(undefined);
+  const [refusal, setRefusal] = useState<{ readonly failure: Failure; readonly key?: EditKey } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   /** What was saved while the owner went on typing, so the form stayed open. */
   const [done, setDone] = useState<string | undefined>(undefined);
@@ -252,7 +254,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
       else if (outcome.kind === "changed") setStale("save");
       else {
         const key = fieldKey(outcome.field);
-        setRefusal(key === undefined ? { message: outcome.message } : { message: outcome.message, key });
+        setRefusal(key === undefined ? { failure: outcome.failure } : { failure: outcome.failure, key });
       }
     } finally {
       setBusy(false);
@@ -314,7 +316,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   };
   const others = ask === undefined ? 0 : changes.filter((c) => !c.more).length;
   const refusedField = refusal?.key === undefined ? undefined : EDIT_LABELS[refusal.key];
-  const errors: Partial<Record<EditKey, string>> = refusal?.key === undefined ? {} : { [refusal.key]: refusal.message };
+  const errors: Partial<Record<EditKey, string>> = refusal?.key === undefined ? {} : { [refusal.key]: refusal.failure.text };
 
   return (
     <section className="crew-edit" aria-labelledby={headingId} data-testid="team-edit" onKeyDown={onKeyDown}>
@@ -472,10 +474,12 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
               </div>
             </div>
           ) : refusal !== undefined ? (
-            <p className="crew-err" role="alert" data-testid="team-edit-error">
-              Not saved. {refusedField === undefined ? null : <b>{refusedField}: </b>}
-              {refusal.message}
-            </p>
+            <FailureLine report={refusal.failure.report}>
+              <p className="crew-err" role="alert" data-testid="team-edit-error">
+                {refusedField === undefined ? null : <b>{refusedField}: </b>}
+                {refusal.failure.text}
+              </p>
+            </FailureLine>
           ) : done !== undefined ? (
             <p className="crew-side-note" role="status" data-testid="team-edit-done">
               {done}

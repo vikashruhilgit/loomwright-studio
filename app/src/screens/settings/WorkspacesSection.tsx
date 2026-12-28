@@ -26,9 +26,11 @@ import { Button } from "../../components/Button/Button";
 import { formatHomePath } from "../../shell/home-path";
 import { WorkspaceReadiness } from "../loomwright/WorkspaceReadiness";
 import { useHomeDir } from "../../shell/useHomeDir";
-import { type Reply, failureDetail, replyOf, timelineTime } from "../schedules/model";
+import { type Reply, failureDetail, replyOf, timelineTime, replyFailed } from "../schedules/model";
 import { isRecord, safe } from "./model";
 import { Skeleton, WarnGlyph } from "./parts";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { FailureReport } from "../../components/Failure/failure-model";
 
 /** The ids the unit tests and the e2e spec target (the e2e project can't import a `.tsx`, so it repeats the strings it uses). */
 export const WORKSPACES_TEST_IDS = {
@@ -116,6 +118,7 @@ export function plainSentence(text: string, paths: readonly string[], home: stri
 
 /** A line under the list: a refusal or note (attention), a failure (danger), or plain news (neutral). */
 interface Notice {
+  readonly report?: FailureReport;
   readonly tone: "attention" | "danger" | "neutral";
   readonly text: string;
 }
@@ -143,12 +146,12 @@ async function send<R>(api: StudioBridge, request: ApiRequest): Promise<Reply<R>
   }
 }
 
-/** Why a write failed, in words: the kernel's refusal sentence (attention), or what went wrong (danger). */
-function writeFailure(what: string, request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, paths: readonly string[], home: string | undefined): Notice {
-  if (reply.kind === "unreachable" && reply.timedOut === true) return { tone: "attention", text: `${what}: the kernel took too long to answer. It may still have made the change; check before trying again.` };
-  if (reply.kind === "unreachable") return { tone: "danger", text: `${what}: the kernel could not be reached. Nothing was changed.` };
-  if (reply.kind === "refused" && reply.status === 400 && reply.message !== undefined) return { tone: "attention", text: `${what}. ${plainSentence(reply.message, paths, home)}` };
-  return { tone: "danger", text: `${what}: ${failureDetail(request, reply)}.` };
+/** Why a write failed. The kernel's sentence for a folder it won't save names that folder, the owner's own, so it is shown as it reads from `~`. */
+function writeFailure(action: string, request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, paths: readonly string[], home: string | undefined): Notice {
+  const known = reply.kind === "refused" && reply.status === 400 && reply.message !== undefined ? plainSentence(reply.message, paths, home) : undefined;
+  const failure = replyFailed(reply, { action, request, undone: "nothing was changed", check: "Look at the list before you try again.", refused: () => known });
+  // The strong colour only for a plain "it failed": not for a refusal in the kernel's words, nor for one that may have worked.
+  return { tone: known === undefined && failure.report.happened === "no" ? "danger" : "attention", ...failure };
 }
 
 const ICON = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
@@ -285,7 +288,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
       if (!mounted.current) return;
       const shown = formatHomePath(safe(chosen), home);
       if (reply.kind !== "ok") {
-        setNotice(writeFailure(`Not saved: ${shown}`, "POST /workspaces", reply, [chosen], home));
+        setNotice(writeFailure("Save a workspace", "POST /workspaces", reply, [chosen], home));
         return;
       }
       const row = placeSaved(reply.body);
@@ -307,7 +310,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
     end(key);
     const shown = formatHomePath(row.path, home);
     if (reply.kind !== "ok") {
-      setNotice(writeFailure(`Couldn't remove ${shown}`, `POST /workspaces/${row.id}/remove`, reply, [row.path], home));
+      setNotice(writeFailure("Remove a workspace", "POST /workspaces/:id/remove", reply, [row.path], home));
       return;
     }
     setNotice(undefined);
@@ -326,7 +329,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
     end(key);
     const shown = formatHomePath(row.path, home);
     if (reply.kind !== "ok") {
-      setNotice(writeFailure(`Couldn't put back ${shown}`, "POST /workspaces", reply, [row.path], home));
+      setNotice(writeFailure("Put a workspace back", "POST /workspaces", reply, [row.path], home));
       return;
     }
     setGone((prev) => {
@@ -483,9 +486,11 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
       <p className="settings-text">Folders you saved for a repo. When a crew member needs a copy of a repo, the saved ones whose remote matches are offered. Removing one forgets it here only.</p>
       {body}
       {notice === undefined ? null : (
-        <p className="settings-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid={IDS.notice}>
-          {notice.text}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="settings-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid={IDS.notice}>
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
       {rows !== undefined && api.chooseFolder !== undefined ? (
         <div>

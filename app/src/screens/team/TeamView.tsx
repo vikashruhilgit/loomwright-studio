@@ -63,6 +63,8 @@ import { NewCrewMember } from "./NewCrewMember";
 import "./team.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
 
 // ---- Details -----------------------------------------------------------------------------
 
@@ -328,7 +330,7 @@ export interface TeamViewProps {
   readonly registry?: CommandRegistry;
 }
 
-type Notice = { readonly kind: "ok" | "error"; readonly text: string } | undefined;
+type Notice = (Told & { readonly kind: "ok" | "error" }) | undefined;
 
 export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   // hk-1: archived members are left out by the kernel unless asked for; the toggle reads the other resource.
@@ -422,7 +424,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   };
   const turn = async (agent: RosterEntry, to: "on" | "off") => {
     const outcome = await turnAgent(api, agent.id, to);
-    setNotice(outcome.ok ? { kind: "ok", text: `${agent.display_name}: ${outcome.body.changed ? `turned ${to}` : `already ${to}`}.` } : { kind: "error", text: `${agent.display_name}: ${outcome.message}` });
+    setNotice(outcome.ok ? { kind: "ok", text: `${agent.display_name}: ${outcome.body.changed ? `turned ${to}` : `already ${to}`}.` } : { kind: "error", text: `${agent.display_name}: ${outcome.message}`, ...(outcome.failure === undefined ? {} : { report: outcome.failure.report }) });
   };
 
   // The row changes only from the feed's `agent_*` refetch of the roster, never from this answer.
@@ -561,9 +563,11 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
           </Button>
         </div>
         {notice === undefined ? null : (
-          <p className={notice.kind === "error" ? "team-notice team-notice-error" : "team-notice"} role={notice.kind === "error" ? "alert" : "status"} data-testid="team-notice">
-            {notice.text}
+          <FailureLine report={notice.report}>
+            <p className={notice.kind === "error" ? "team-notice team-notice-error" : "team-notice"} role={notice.kind === "error" ? "alert" : "status"} data-testid="team-notice">
+              {notice.text}
           </p>
+          </FailureLine>
         )}
         {body}
       </div>

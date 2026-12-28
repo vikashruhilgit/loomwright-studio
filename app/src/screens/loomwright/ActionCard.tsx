@@ -22,7 +22,7 @@ import { Dialog } from "../../components/Dialog/Dialog";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { approvalHash } from "../menubar/links";
 import { isRecord, safe } from "../settings/model";
-import { readActionRun, replyProblem, setMode, startAction } from "./cockpit-api";
+import { readActionRun, setMode, startAction } from "./cockpit-api";
 import { workspaceLink } from "./route";
 import {
   type ChangeRow,
@@ -43,13 +43,17 @@ import {
   wordsOf,
 } from "./model";
 import { navigation, useKept } from "../../shell/navigation";
+import { FailureLine, FailureText } from "../../components/Failure/Failure";
+import { type FailedStep, type Failure, safeWords } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** What a start answered, as a card shows it. */
 export type StartOutcome =
   | { readonly kind: "manual"; readonly step: string; readonly inputs: readonly string[]; readonly forced: LoomwrightForcedManual | null }
   | { readonly kind: "run"; readonly mode: "ask" | "auto"; readonly run: LoomwrightActionRun }
-  | { readonly kind: "refused"; readonly text: string }
-  | { readonly kind: "failed"; readonly text: string };
+  | { readonly kind: "refused" | "failed"; readonly failure: Failure };
+
+const START: FailedStep = { action: "Start an action", request: "POST /loomwright/workspaces/:id/actions/:action/start", undone: "nothing was started", check: "Look at its last run before you start it again." };
 
 /** A run that a later read will change. */
 const LIVE_STATUSES: ReadonlySet<string> = new Set(["running", "awaiting_approval"]);
@@ -125,12 +129,12 @@ export function useActionStart(api: StudioBridge, workspace: number, action: str
         }
         if (reply.kind === "refused") {
           const refusedRun = isRecord(reply.body) && isRecord(reply.body.refused) ? reply.body.refused : undefined;
-          const outcomeText = refusedRun !== undefined && typeof refusedRun.outcome === "string" ? ` (${safe(refusedRun.outcome)})` : "";
-          setOutcome({ kind: "refused", text: `Refused: ${safe(reply.message ?? reply.error)}${outcomeText}` });
+          const words = refusedRun !== undefined && typeof refusedRun.outcome === "string" ? `Refused: ${safe(reply.message ?? reply.error)} (${safeWords(refusedRun.outcome)})` : undefined;
+          setOutcome({ kind: "refused", failure: replyFailed(reply, { ...START, refused: () => words }) });
           ended.current();
           return;
         }
-        setOutcome({ kind: "failed", text: `Couldn't start it: ${replyProblem(`POST /loomwright/workspaces/${workspace}/actions/${action}/start`, reply)}.` });
+        setOutcome({ kind: "failed", failure: replyFailed(reply, START) });
       } finally {
         inflight.current = false;
         if (mounted.current) setBusy(false);
@@ -214,9 +218,11 @@ export function RunOutcome({ outcome }: { readonly outcome: StartOutcome | undef
     case "refused":
     case "failed":
       return (
-        <p className="loomwright-outcome loomwright-problem" data-testid="loomwright-outcome" data-kind={outcome.kind} role="status">
-          {outcome.text}
-        </p>
+        <FailureLine report={outcome.failure.report}>
+          <p className="loomwright-outcome loomwright-problem" data-testid="loomwright-outcome" data-kind={outcome.kind} role="status">
+            {outcome.failure.text}
+          </p>
+        </FailureLine>
       );
   }
 }
@@ -248,7 +254,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   const [pending, setPending] = useState<LoomwrightActionMode | null>(null);
   const [modeBusy, setModeBusy] = useState(false);
   const modeInflight = useRef(false);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState<Failure | undefined>(undefined);
   // A module-taking command (setup) starts with a picked module word, then any value words (`base-branch main`): a
   // free-text box let a value stand where the module goes ("main" alone read as the whole dashboard).
   const modules = entry.kind === "command" ? (entry.modules ?? []) : [];
@@ -309,7 +315,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
     modeInflight.current = false;
     setModeBusy(false);
     if (reply.kind !== "ok") {
-      setNotice(`Mode not changed: ${replyProblem("PUT /loomwright/workspaces/:id/modes", reply)}.`);
+      setNotice(replyFailed(reply, { action: "Change how an action starts", request: "PUT /loomwright/workspaces/:id/modes", undone: "nothing was changed", check: "Look at the action before you change it again." }));
       return;
     }
     const answered = reply.body.modes.find((m) => m.action === entry.name);
@@ -466,11 +472,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
           )}
           </p>
         </div>
-        {notice === undefined ? null : (
-          <p className="loomwright-problem" role="alert" data-testid="loomwright-card-notice">
-            {notice}
-          </p>
-        )}
+        <FailureText failure={notice} className="loomwright-problem" testId="loomwright-card-notice" />
       </div>
       {pending === null ? null : (
         <Dialog

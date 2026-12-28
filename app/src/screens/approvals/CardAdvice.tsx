@@ -28,6 +28,7 @@ import { printable } from "./printable";
 import type { OwnerQuestion, QuestionDraft } from "./QuestionCard";
 import { hasWords, isWaiver } from "./waiver";
 import "./approvals.css";
+import { FailureLine } from "../../components/Failure/Failure";
 
 /** The advice `a` shows, when it fits the card's questions now (same texts, same labels in order); else `undefined`. */
 export function shownAdvice(a: Approval, questions: readonly OwnerQuestion[]): CardAdvice | undefined {
@@ -272,9 +273,11 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
         );
   const refused =
     state?.refused === undefined ? null : (
-      <HelpBand tone="attention" title={help === undefined || view !== "checking" ? "A check can't start right now" : "That didn't work"} testId="help-refused">
-        {state.refused}
-      </HelpBand>
+      <FailureLine report={state.refused.report}>
+        <HelpBand tone="attention" title={help === undefined || view !== "checking" ? "A check can't start right now" : "That didn't work"} testId="help-refused">
+          {state.refused.text}
+        </HelpBand>
+      </FailureLine>
     );
   const button = state === undefined ? undefined : <HelpButton state={state} disabled={disabled} shortcut={shortcut} />;
   /** The card's own advice, or its form in place when it has none: what stands while the check adds no answer. */

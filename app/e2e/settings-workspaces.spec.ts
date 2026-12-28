@@ -199,13 +199,13 @@ test("AC6: a protected folder and a folder that is not a git checkout are refuse
   await scriptPicker(app as ElectronApplication, protectedPick);
   await byId(page, IDS.add).click();
   await expect(byId(page, IDS.notice)).toHaveText(
-    `Not saved: ${protectedPick}. ${protectedPick} is inside a macOS-protected folder (~/Documents, ~/Desktop, ~/Downloads, ~/Library/Mobile Documents), so it can't be used: macOS blocks the kernel, which runs in the background, from reading anything there (D31); use a copy of the repo outside those folders.`,
+    `${protectedPick} is inside a macOS-protected folder (~/Documents, ~/Desktop, ~/Downloads, ~/Library/Mobile Documents), so it can't be used: macOS blocks the kernel, which runs in the background, from reading anything there (D31); use a copy of the repo outside those folders.`,
   );
   await expect(byId(page, IDS.row)).toHaveCount(3);
 
   await scriptPicker(app as ElectronApplication, notCheckout);
   await byId(page, IDS.add).click();
-  await expect(byId(page, IDS.notice)).toHaveText(`Not saved: ${notCheckout}. ${notCheckout} can't be saved: it is not a git checkout (no .git).`);
+  await expect(byId(page, IDS.notice)).toHaveText(`${notCheckout} can't be saved: it is not a git checkout (no .git).`);
   await expect(byId(page, IDS.row)).toHaveCount(3);
   expect(fx.savedWorkspaces().map((w) => w.id)).toEqual([1, 2, 3]);
 });

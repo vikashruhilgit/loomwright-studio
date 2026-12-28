@@ -39,7 +39,7 @@ describe("Loomwright runs bill to (lq8, D60)", () => {
     expect(section.textContent).toMatch(/Claude login on this Mac/);
     expect(section.textContent).not.toMatch(/Claude Code/);
     expect(providerName("cli-login")).toBe("Claude login on this Mac");
-    for (const status of [0, 200, 409]) expect(runsChoiceNote(status, { error: "provider_not_ready" }, "cli-login").text).not.toMatch(/Claude Code/);
+    for (const result of [undefined, { ok: true, status: 200, body: {} }, { ok: false, status: 409, body: { error: "provider_not_ready" } }] as const) expect(runsChoiceNote(result, "cli-login").text).not.toMatch(/Claude Code/);
   });
 
   it("sends the owner's choice, null for Studio's own provider, and says what happened", async () => {
@@ -58,11 +58,11 @@ describe("Loomwright runs bill to (lq8, D60)", () => {
     const api = { request: vi.fn(async () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } })) } as unknown as StudioBridge;
     render(<RunsProviderChoice api={api} view={view({ inUse: null, chosen: null })} offline={false} onChanged={changed} />);
     fireEvent.click(screen.getAllByTestId("settings-runs-row")[1]?.querySelector("button") as HTMLButtonElement);
-    await waitFor(() => expect(screen.getByTestId("settings-runs-note").textContent).toMatch(/took too long to answer\. It may still be changing Loomwright runs/));
+    await waitFor(() => expect(screen.getByTestId("settings-runs-note").textContent).toMatch(/took too long to answer, so Studio can't tell if that worked\. The list here is read again/));
     expect(screen.getByTestId("settings-runs-note").textContent).not.toMatch(/nothing was changed/);
     expect(changed).toHaveBeenCalled();
-    // A failed connection still says nothing was changed.
-    expect(runsChoiceNote(0, undefined, "cli-login").text).toBe("The kernel did not answer, so nothing was changed.");
+    // A kernel that was never asked still says nothing was changed.
+    expect(runsChoiceNote({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } }, "cli-login").text).toBe("Couldn't reach the kernel, so nothing was changed.");
   });
 
   it("keeps a provider whose login is not ready off", () => {

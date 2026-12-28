@@ -139,8 +139,8 @@ describe("every sentence takes these words from the list", () => {
     // Sessions and the fence get theirs with Windows' second user.
     "sessions/",
     "fence/",
-    // System health's disk page reads the Mac's folders. It changes with the page itself.
-    "health/disk/",
+    // Its sentences with these words are about the Trash, Xcode and the Mac's own folders: offered on the Mac only.
+    "health/disk/caches.ts",
   ];
   const BY_HAND = /\b(?:Keychain|Finder|macOS|System Settings|Mac)\b/;
   /** The protected folders are the Mac's, so their refusals are never said elsewhere. */

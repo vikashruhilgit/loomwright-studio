@@ -2,7 +2,7 @@
 // D42: the provider choice and the API key field, rendered against a stub bridge.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiRequest, StudioBridge } from "../../api/contract";
+import type { ApiRequest, ApiResult, KernelUnreachableReason, StudioBridge } from "../../api/contract";
 import { SETTINGS_TEST_IDS as IDS, type SettingsView } from "./model";
 import { ProviderChoice, RESTART_CHECK_MS, choiceNote, keyNote } from "./ProviderChoice";
 
@@ -117,20 +117,23 @@ describe("ProviderChoice (D42)", () => {
   });
 });
 
+const answer = (status: number, body: unknown): ApiResult<unknown> => (status < 400 ? { ok: true, status, body } : { ok: false, status, body }) as ApiResult<unknown>;
+const lost = (reason: KernelUnreachableReason): ApiResult<unknown> => ({ ok: false, status: 0, connection: { state: "unreachable", reason } });
+
 describe("the answers in words", () => {
   it("says each refusal of a switch", () => {
-    expect(choiceNote(409, { error: "sessions_running", count: 2 }, "api-key").text).toContain("2 sessions are running");
-    expect(choiceNote(409, { error: "provider_not_ready" }, "api-key").text).toContain("Save an API key first");
-    expect(choiceNote(409, { error: "provider_overridden", source: "env" }, "api-key").text).toContain("STUDIO_AUTH_PROVIDER");
-    expect(choiceNote(202, { restarting: false }, "api-key").text).toContain("next time the kernel starts");
-    expect(choiceNote(0, undefined, "api-key").tone).toBe("danger");
+    expect(choiceNote(answer(409, { error: "sessions_running", count: 2 }), "api-key").text).toContain("2 sessions are running");
+    expect(choiceNote(answer(409, { error: "provider_not_ready" }), "api-key").text).toContain("Save an API key first");
+    expect(choiceNote(answer(409, { error: "provider_overridden", source: "env" }), "api-key").text).toContain("STUDIO_AUTH_PROVIDER");
+    expect(choiceNote(answer(202, { restarting: false }), "api-key").text).toContain("next time the kernel starts");
+    expect(choiceNote(undefined, "api-key").tone).toBe("danger");
   });
 
   it("a switch or a key whose answer timed out never says nothing changed: the kernel may still have made it", () => {
-    expect(choiceNote(0, undefined, "api-key", true).text).toMatch(/^The kernel took too long to answer\. It may still be switching to the /);
-    expect(choiceNote(0, undefined, "api-key").text).toBe("The kernel did not answer, so nothing was changed.");
-    expect(keyNote(0, undefined, true).text).toMatch(/may or may not be stored/);
-    expect(keyNote(0, undefined).text).toContain("the key was not stored");
+    expect(choiceNote(lost("timeout"), "api-key").text).toBe("The kernel took too long to answer, so Studio can't tell if that worked. The list here is read again to show what happened.");
+    expect(choiceNote(lost("daemon_not_running"), "api-key").text).toBe("Couldn't reach the kernel, so nothing was changed.");
+    expect(keyNote(lost("timeout")).text).toBe("The kernel took too long to answer, so Studio can't tell if that worked. Check the API key's status here before entering it again.");
+    expect(keyNote(lost("daemon_not_running")).text).toContain("no key was stored");
   });
 
   it("reads the settings again after a timed-out switch, to show whether it happened", async () => {
@@ -149,12 +152,12 @@ describe("the answers in words", () => {
   });
 
   it("says each answer to a saved key", () => {
-    expect(keyNote(200, {}).tone).toBe("ok");
-    expect(keyNote(400, { error: "invalid_key" }).text).toContain("Nothing was stored");
-    expect(keyNote(500, { error: "keychain_write_failed" }).text).toContain("Keychain refused");
+    expect(keyNote(answer(200, {})).tone).toBe("ok");
+    expect(keyNote(answer(400, { error: "invalid_key" })).text).toContain("Nothing was stored");
+    expect(keyNote(answer(500, { error: "keychain_write_failed" })).text).toContain("Keychain refused");
     // 23u: what happened to the previous key, as the kernel reports it.
-    expect(keyNote(500, { error: "keychain_write_failed", previous_key: "kept" }).text).toContain("previous key is still in place");
-    expect(keyNote(500, { error: "keychain_write_failed", previous_key: "removed" }).text).toContain("there is no API key now");
-    expect(keyNote(500, { error: "keychain_write_failed", previous_key: "none" }).text).toContain("No key was stored");
+    expect(keyNote(answer(500, { error: "keychain_write_failed", previous_key: "kept" })).text).toContain("previous key is still in place");
+    expect(keyNote(answer(500, { error: "keychain_write_failed", previous_key: "removed" })).text).toContain("there is no API key now");
+    expect(keyNote(answer(500, { error: "keychain_write_failed", previous_key: "none" })).text).toContain("No key was stored");
   });
 });

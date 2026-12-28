@@ -14,10 +14,13 @@ import type { MergeModeResponse, MergeModeValue, MergeModeView, PathListView, St
 import { Button } from "../../components/Button/Button";
 import { useKept } from "../../shell/navigation";
 import { safe } from "../settings/model";
-import { type PolledRead, readMergeMode, replyProblem, setMergeMode, usePolledRead } from "./cockpit-api";
+import { type PolledRead, readMergeMode, setMergeMode, usePolledRead } from "./cockpit-api";
 import { AboutToggle, type Choice, ChoiceList, Note, OldRead, Unread } from "./parts";
 import { repoLine } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 const TITLE = "Who merges a PR";
 
@@ -139,7 +142,7 @@ export function MergeSetting({ api, workspace, polled, facts }: { readonly api: 
   const merge: MergeModeView | undefined = read.lastOk?.merge;
   const form = useOwnerDraft<MergeModeValue>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const [open, setOpen] = useKept(`about:settings-merge:${workspace}`, false);
   const headId = useId();
@@ -153,8 +156,7 @@ export function MergeSetting({ api, workspace, polled, facts }: { readonly api: 
     setSaid(null);
     const reply = await setMergeMode(api, workspace, { value });
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /loomwright/workspaces/:id/merge-mode", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save how merging works", request: "PUT /loomwright/workspaces/:id/merge-mode", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else if (reply.body.ok !== true) {
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
@@ -223,11 +225,7 @@ export function MergeSetting({ api, workspace, polled, facts }: { readonly api: 
           {said}
         </p>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-merge-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-settings-merge-problem" />
     </section>
   );
 }

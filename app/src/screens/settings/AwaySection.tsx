@@ -18,13 +18,15 @@ import type { ApiRequest, AwayResponse, StudioBridge } from "../../api/contract"
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { useLiveStore, useResource } from "../../store/react";
-import { type Reply, failureDetail, replyOf, whenLabel } from "../schedules/model";
+import { type Reply, failureDetail, replyOf, whenLabel, replyFailed } from "../schedules/model";
 import { useFeedRefetch } from "../schedules/useSchedule";
 import { AWAY_PAUSE_LINE, pauseOriginOf } from "../menubar/state";
 import { isRecord, safe } from "./model";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { useAwayRead } from "./useSettings";
 import { useDraft } from "../../shell/navigation";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { FailureReport } from "../../components/Failure/failure-model";
 
 /** The ids the unit tests target. */
 export const AWAY_TEST_IDS = {
@@ -115,16 +117,15 @@ async function send(api: StudioBridge, request: ApiRequest): Promise<Reply<AwayR
 }
 
 interface Notice {
+  readonly report?: FailureReport;
   readonly tone: "attention" | "danger";
   readonly text: string;
 }
 
-/** Why a write failed: the kernel's own sentence for a `400` (attention), else what went wrong (danger). Nothing was changed. */
-function writeFailure(what: string, request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): Notice {
-  if (reply.kind === "unreachable" && reply.timedOut === true) return { tone: "attention", text: `${what}: the kernel took too long to answer. It may still have made the change; check before trying again.` };
-  if (reply.kind === "unreachable") return { tone: "danger", text: `${what}: the kernel could not be reached. Nothing was changed.` };
-  if (reply.kind === "refused" && reply.status === 400 && reply.message !== undefined) return { tone: "attention", text: `${what}: ${safe(reply.message)}. Nothing was stored.` };
-  return { tone: "danger", text: `${what}: ${failureDetail(request, reply)}.` };
+/** Why a write failed: a value the kernel refused is worth a second look, everything else is a failure. */
+function writeFailure(action: string, request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): Notice {
+  const failure = replyFailed(reply, { action, request, undone: "nothing was changed", check: "Look at the away setting before you change it again." });
+  return { tone: reply.kind === "refused" && reply.status === 400 ? "attention" : "danger", ...failure };
 }
 
 export interface AwaySectionProps {
@@ -258,16 +259,16 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
       return;
     }
     setErrors({});
-    void write("save", "Not saved", { method: "PUT", path: "/away", body: { after_days: draft.after_days, wait_hours: draft.wait_hours } }, "PUT /away", { ok: IDS.summary, fail: IDS.save }, true);
+    void write("save", "Save the away setting", { method: "PUT", path: "/away", body: { after_days: draft.after_days, wait_hours: draft.wait_hours } }, "PUT /away", { ok: IDS.summary, fail: IDS.save }, true);
   };
 
   const keep = (): void => {
-    void write("keep", "Keep running didn't go through", { method: "POST", path: "/away/keep" }, "POST /away/keep", { ok: IDS.summary, fail: IDS.keep }, false);
+    void write("keep", "Keep work running", { method: "POST", path: "/away/keep" }, "POST /away/keep", { ok: IDS.summary, fail: IDS.keep }, false);
   };
 
   const on = away !== null && away !== undefined;
   const toggle = (): void => {
-    if (on) void write("off", "Couldn't turn the away setting off", { method: "POST", path: "/away/off" }, "POST /away/off", { ok: IDS.toggle, fail: IDS.toggle }, true);
+    if (on) void write("off", "Turn the away setting off", { method: "POST", path: "/away/off" }, "POST /away/off", { ok: IDS.toggle, fail: IDS.toggle }, true);
     else if (drafting) {
       // Cancel (or the switch) closes the draft: the fields go back to empty and focus lands on the switch, which stays.
       setDrafting(false);
@@ -397,9 +398,11 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
       ) : null}
       {body}
       {notice === undefined ? null : (
-        <p className="settings-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid={IDS.notice}>
-          {notice.text}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="settings-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid={IDS.notice}>
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
     </section>
   );

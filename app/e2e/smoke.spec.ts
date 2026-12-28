@@ -12,6 +12,8 @@ import { appEnv, startFixtureKernel, tempDataDir, unreachableDataDir } from "./f
 import { launchApp } from "./electron-harness";
 import type { FixtureKernel } from "./fixture-kernel";
 
+const WINDOWS = process.platform === "win32";
+
 let app: ElectronApplication | undefined;
 let fixture: FixtureKernel | undefined;
 
@@ -48,7 +50,7 @@ test("against the fixture kernel, the window shows the sidebar's twelve entries,
     "Memory⌘9",
     "Budget & audit",
     "Settings⌘,",
-  ]);
+  ].map((entry) => (WINDOWS ? entry.replace("⌘", "Ctrl+") : entry)));
   await expect(sidebar.getByRole("heading", { name: "Crew" })).toBeVisible();
   // The main process called the fixture (with the token, which the fixture checks before routing).
   await expect.poll(() => fixture?.requests.some((r) => r.method === "GET" && r.path === "/status")).toBe(true);
@@ -61,7 +63,9 @@ test("against the fixture kernel, the window shows the sidebar's twelve entries,
     require: typeof (window as unknown as { require?: unknown }).require,
     process: typeof (window as unknown as { process?: unknown }).process,
   }));
-  expect(exposed).toEqual({ api: ["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "voice"], require: "undefined", process: "undefined" });
+  // Windows has no talk yet.
+  const api = ["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "voice"];
+  expect(exposed).toEqual({ api: WINDOWS ? api.filter((part) => !["microphone", "talk", "voice"].includes(part)) : api, require: "undefined", process: "undefined" });
 });
 
 test("with no kernel answering, the window shows the kernel unreachable band", async () => {

@@ -24,6 +24,8 @@ import { LimitFields, ModelFields, ShapeDialog, ToolsDialog, hueWord } from "./c
 import { TextArea, WorkspacePicker, effortOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
 import { AVATAR_HUES, type CharterForm, EMPTY_FORM, charterOf, linesOf, toolsOf } from "./model";
 import { useDraft } from "../../shell/navigation";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure, Told } from "../../components/Failure/failure-model";
 
 export interface NewCrewMemberProps {
   readonly api: StudioBridge;
@@ -47,8 +49,8 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
   };
   const [picker, setPicker] = useState<Picker>("none");
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<{ readonly message: string; readonly field?: string } | undefined>(undefined);
-  const [askError, setAskError] = useState<string | undefined>(undefined);
+  const [refusal, setRefusal] = useState<{ readonly message: string; readonly field?: string; readonly failure?: Failure } | undefined>(undefined);
+  const [askError, setAskError] = useState<Told | undefined>(undefined);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -86,7 +88,7 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
         setDescription("");
         onCreated(form.displayName.trim());
       }
-      else setRefusal(outcome.field === undefined ? { message: outcome.message } : { message: outcome.message, field: outcome.field });
+      else setRefusal(outcome);
     } finally {
       setBusy(false);
     }
@@ -104,7 +106,7 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
   const askWrightToDraft = async () => {
     const words = description.trim();
     if (words === "") {
-      setAskError("Describe what it should do first; Wright drafts the charter from your words.");
+      setAskError({ text: "Describe what it should do first; Wright drafts the charter from your words." });
       return;
     }
     setBusy(true);
@@ -115,7 +117,7 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
         setDescription("");
         window.location.hash = "#/chat";
       }
-      else setAskError(outcome.message);
+      else setAskError(outcome.failure);
     } finally {
       setBusy(false);
     }
@@ -148,9 +150,11 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
         <span className="team-new-or">or fill it in below</span>
       </div>
       {askError === undefined ? null : (
-        <p className="team-insp-error" role="alert" data-testid="team-ask-error">
-          {askError}
-        </p>
+        <FailureLine report={askError.report}>
+          <p className="team-insp-error" role="alert" data-testid="team-ask-error">
+            {askError.text}
+          </p>
+        </FailureLine>
       )}
 
       <form className="team-new-form" aria-label="Charter" onSubmit={(e) => void create(e)}>
@@ -206,11 +210,13 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
         <WorkspacePicker value={form.workspaces} onChange={(workspaces) => patch({ workspaces })} saved={saved} />
 
         {refusal === undefined ? null : (
-          <p className="team-insp-error" role="alert" data-testid="team-create-error">
-            {refusal.field === undefined ? null : <span className="team-new-field">{refusal.field}</span>}
-            {refusal.field === undefined ? null : " · "}
-            {refusal.message}
-          </p>
+          <FailureLine report={refusal.failure?.report}>
+            <p className="team-insp-error" role="alert" data-testid="team-create-error">
+              {refusal.field === undefined ? null : <span className="team-new-field">{refusal.field}</span>}
+              {refusal.field === undefined ? null : " · "}
+              {refusal.message}
+            </p>
+          </FailureLine>
         )}
 
         <div className="team-new-actions">

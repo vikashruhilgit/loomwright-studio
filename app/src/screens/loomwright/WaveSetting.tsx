@@ -9,9 +9,12 @@ import type { StudioBridge, WaveModeResponse, WaveModeView } from "../../api/con
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { type PolledRead, readWaveMode, replyProblem, setWaveMode, usePolledRead } from "./cockpit-api";
+import { type PolledRead, readWaveMode, setWaveMode, usePolledRead } from "./cockpit-api";
 import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 const TITLE = "PRs from lanes";
 /** When a change counts, said beside an edit and after a save. */
@@ -51,7 +54,7 @@ export function WaveSetting({ api, workspace, polled }: { readonly api: StudioBr
   const wave: WaveModeView | undefined = read.lastOk?.wave;
   const form = useOwnerDraft<"on" | "off">(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   if (wave === undefined || wave.state === "reading")
     return <SettingRow title={TITLE} testId="loomwright-settings-wave-row" status={<Unread testId="loomwright-settings-wave-state" polled={polled} reading={ROW_READING} failed={ROW_UNREAD} route={"GET /loomwright/workspaces/:id/wave-mode"} />} about={waveAbout(null)} />;
@@ -79,8 +82,7 @@ export function WaveSetting({ api, workspace, polled }: { readonly api: StudioBr
     setSaid(null);
     const reply = await setWaveMode(api, workspace, { value: shown });
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /loomwright/workspaces/:id/wave-mode", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save how waves run", request: "PUT /loomwright/workspaces/:id/wave-mode", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else if (reply.body.ok !== true) {
       // 202: the action's mode put it on an Approvals card; nothing is saved until the owner approves it there.
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
@@ -128,11 +130,7 @@ export function WaveSetting({ api, workspace, polled }: { readonly api: StudioBr
           {said}
         </p>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-wave-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-settings-wave-problem" />
     </SettingRow>
   );
 }

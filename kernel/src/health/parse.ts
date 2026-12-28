@@ -50,7 +50,7 @@ export function parsePs(text: string): PsRow[] {
   return rows;
 }
 
-/** `lsof -a -d cwd -Fn -p <pids>` (`p<pid>`, `fcwd`, `n<path>` lines) as pid → cwd. */
+/** `lsof -a -d cwd -Fn -p <pids>` (`p<pid>`, `fcwd`, `n<path>` lines) as pid → cwd. For a process it may not read, Linux's prints `/proc/6/cwd (readlink: Permission denied)`: no folder. */
 export function parseLsofCwd(text: string): Map<number, string> {
   const out = new Map<number, string>();
   let pid: number | undefined;
@@ -58,7 +58,7 @@ export function parseLsofCwd(text: string): Map<number, string> {
     if (line.startsWith("p")) {
       const n = Number(line.slice(1));
       pid = Number.isInteger(n) && n > 0 ? n : undefined;
-    } else if (line.startsWith("n") && pid !== undefined && line.length > 1) {
+    } else if (line.startsWith("n") && pid !== undefined && line.length > 1 && !/^n\/proc\/\d+\/cwd \(/.test(line)) {
       out.set(pid, line.slice(1));
     }
   }

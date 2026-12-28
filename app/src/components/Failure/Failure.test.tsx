@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResult, KernelUnreachableReason } from "../../api/contract";
-import { FailureLine, HIDE_ERROR, SHOW_ERROR } from "./Failure";
+import { FailureLine, FailureText, HIDE_ERROR, SHOW_ERROR } from "./Failure";
 import { MAX_WAITING, createFailureLog, failed, installFailureLog } from "./failure-log";
 import { type FailedStep, type FailureReport, failureOf, recordOf, reportText, safeWords } from "./failure-model";
 
@@ -38,7 +38,24 @@ describe("the sentence", () => {
     expect(failureOf(no(409, { error: "run_live" }), { ...STEP, refused: () => "A run is going." }).text).toBe("A run is going.");
     expect(failureOf(no(409, { error: "run_live", message: "a run is going" }), STEP).text).toBe("a run is going. Nothing was retired.");
     expect(failureOf(no(409, { error: "run_live" }), STEP).text).toBe("The kernel refused, so nothing was retired.");
+    // Words that already say it was not done are not told so twice, and a hidden path never opens a sentence.
+    expect(failureOf(no(409, { error: "merged", message: "Not sent: the PR had already merged" }), STEP).text).toBe("Not sent: the PR had already merged.");
+    expect(failureOf(no(409, { error: "link", message: "/Users/someone/x is a link" }), STEP).text).toBe("That path is a link. Nothing was retired.");
     expect(failureOf(undefined, STEP).text).toBe("Studio couldn't ask the kernel, so nothing was retired.");
+  });
+});
+
+describe("FailureText", () => {
+  it("draws nothing without a failure, words alone without an actual error, and both with one", () => {
+    const { container, rerender } = render(<FailureText failure={null} testId="said" />);
+    expect(container.textContent).toBe("");
+    rerender(<FailureText failure={{ text: "Pick a folder first." }} testId="said" />);
+    expect(screen.getByTestId("said").textContent).toBe("Pick a folder first.");
+    expect(screen.queryByRole("button", { name: SHOW_ERROR })).toBeNull();
+    rerender(<FailureText failure={failureOf(lost("timeout"), STEP, AT)} className="note" testId="said" />);
+    expect(screen.getByRole("alert").className).toBe("note");
+    fireEvent.click(screen.getByRole("button", { name: SHOW_ERROR }));
+    expect(document.body.textContent).toContain("timeout");
   });
 });
 

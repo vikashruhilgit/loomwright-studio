@@ -15,8 +15,9 @@ import { DISK_CLEAN_CARD_SOURCE, requestApproval } from "../../approvals/store.j
 import { NO_REF, appendEvent } from "../../loop/internal.js";
 import type { Store } from "../../store/store.js";
 import type { ExecFn } from "../sample.js";
-import { CACHE_DEFS, cacheAction, cacheFolder, downloadsAction, guardTrashTarget, trashName } from "./caches.js";
+import { cacheAction, cacheDefs, cacheFolder, downloadsAction, guardTrashTarget, trashName } from "./caches.js";
 import { DOCKER_COMMANDS, scanDocker } from "./docker.js";
+import { computer } from "../../host/current.js";
 import type { DiskFs } from "./fs.js";
 import { duMb, findTool } from "./fs.js";
 import type { DiskAction } from "./types.js";
@@ -77,7 +78,7 @@ export async function resolveAction(id: string, ctx: CleanContext): Promise<Reso
   const resolved = await resolveFresh(id, ctx);
   if (!resolved.ok) return resolved;
   if (!resolved.action.offered) return { ok: false, error: "not_offered", message: resolved.action.check };
-  const def = CACHE_DEFS.find((d) => `cache.${d.id}` === id);
+  const def = cacheDefs().find((d) => `cache.${d.id}` === id);
   if (def?.users !== undefined) {
     const running = await runningUsers(ctx.exec, def.users);
     if (running === null) return { ok: false, error: "refused", message: "The kernel could not read the process table to check nothing is using it, so it did nothing." };
@@ -95,7 +96,7 @@ async function resolveFresh(id: string, ctx: CleanContext): Promise<Resolved> {
     return { ok: true, action, plan: { kind: "exec", file: ctx.docker, args: DOCKER_COMMANDS[id] ?? [] } };
   }
   if (id.startsWith("cache.")) {
-    const def = CACHE_DEFS.find((d) => `cache.${d.id}` === id);
+    const def = cacheDefs().find((d) => `cache.${d.id}` === id);
     if (def === undefined || def.clean === null) return { ok: false, error: "not_offered", message: "Studio offers no clean for this folder." };
     const folder = cacheFolder(def, ctx.home, ctx.tmpdir);
     if (def.clean.kind === "trash") {
@@ -110,6 +111,7 @@ async function resolveFresh(id: string, ctx: CleanContext): Promise<Resolved> {
     return { ok: true, action, plan: { kind: "exec", file: tool, args: def.clean.args } };
   }
   if (id.startsWith("downloads.trash:")) {
+    if (computer() !== "mac") return { ok: false, error: "not_offered", message: "Studio can't move files in Windows' Downloads folder." };
     const name = id.slice("downloads.trash:".length);
     if (name === "" || name.includes("/") || name === "." || name === "..") return { ok: false, error: "refused", message: "That is not an item in Downloads." };
     const path = join(ctx.downloads, name);

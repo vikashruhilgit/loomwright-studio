@@ -13,23 +13,26 @@ import { Button } from "../../components/Button/Button";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { safe } from "../settings/model";
 import { RunOutcome, useActionStart } from "./ActionCard";
-import { refreshWorkspace, replyProblem } from "./cockpit-api";
+import { refreshWorkspace } from "./cockpit-api";
 import { Fold, NoMatch, Note } from "./parts";
 import { type JanitorRow, type JanitorView, changeText, janitorRowRun, matchesSearch, readJanitor, reportAbsence, reportFailed, reportNamed, searchTerms, timeText, uncheckedVersion } from "./model";
 import type { TabProps } from "./ProjectTabs";
 import { workspaceLink } from "./route";
 import { type CleanupSet, cleanupParts, rowWords, sizeWords } from "./upkeep-model";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 function RefreshCleanup({ api, workspace, running, never, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly running: boolean; readonly never: boolean }) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [problem, setProblem] = useState<Failure | undefined>(undefined);
   const refresh = async (): Promise<void> => {
     if (busy || running) return;
     setBusy(true);
     const reply = await refreshWorkspace(api, workspace, ["janitor"]);
     setBusy(false);
     if (reply.kind !== "ok") {
-      setProblem(`Couldn't read it again: ${replyProblem("POST /loomwright/workspaces/:id/refresh", reply)}.`);
+      setProblem(replyFailed(reply, { action: "Read the cleanup report again", request: "POST /loomwright/workspaces/:id/refresh", undone: "nothing was read", check: "Look at when it was last read before you press it again." }));
       return;
     }
     setProblem(undefined);
@@ -40,11 +43,7 @@ function RefreshCleanup({ api, workspace, running, never, reload }: Pick<TabProp
       <Button size="row" variant="secondary" loading={busy || running} disabled={busy || running} onClick={() => void refresh()} data-testid="loomwright-refresh-cleanup">
         {never ? "Look now" : "Read again"}
       </Button>
-      {problem === undefined ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-refresh-cleanup-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-refresh-cleanup-problem" />
     </div>
   );
 }

@@ -46,6 +46,8 @@ import type { MemoryDraft, Refusal } from "./model";
 import "./memory.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { SkeletonRows } from "../../components/Skeleton";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure, Told } from "../../components/Failure/failure-model";
 
 export const EMPTY_TITLE = "Nothing remembered yet.";
 export const OVERVIEW_TITLE = "Pick a file";
@@ -320,7 +322,7 @@ interface FileViewProps {
   /** A delete is on its way to the kernel. */
   readonly deleting?: boolean;
   /** Why the last delete did not go through, in words; nothing was deleted. */
-  readonly deleteError?: string;
+  readonly deleteError?: Told | undefined;
 }
 
 export function FileView({ path, dataDir, home, entry, file, readError, offline, now, editRef, onEdit, onRetry, onDelete, deleting = false, deleteError }: FileViewProps) {
@@ -344,9 +346,11 @@ export function FileView({ path, dataDir, home, entry, file, readError, offline,
         )}
       </div>
       {deleteError === undefined ? null : (
-        <p className="memory-note" data-tone="danger" role="alert" data-testid={IDS.deleteError}>
-          {deleteError}
-        </p>
+        <FailureLine report={deleteError.report}>
+          <p className="memory-note" data-tone="danger" role="alert" data-testid={IDS.deleteError}>
+            {deleteError.text}
+          </p>
+        </FailureLine>
       )}
       <dl className="memory-kv">
         <dt>Path</dt>
@@ -409,7 +413,7 @@ interface EditorProps {
   readonly saving: boolean;
   readonly offline: boolean;
   /** Why the last save did not go through, in words; the draft is kept. */
-  readonly saveError: string | undefined;
+  readonly saveError: Failure | undefined;
   readonly textareaRef: Ref<HTMLTextAreaElement>;
   readonly onChange: (text: string) => void;
   readonly onCancel: () => void;
@@ -462,10 +466,12 @@ export function MemoryEditor({ draft, dataDir, home, version, saving, offline, s
         )}
         <p className="memory-cap">{dirty ? "Saving checks that nobody wrote to the file since you opened it." : "Nothing changed. Edit the text to see it here."}</p>
         {saveError === undefined ? null : (
+        <FailureLine report={saveError.report}>
           <p className="memory-note" data-tone="danger" role="alert" data-testid={IDS.saveError}>
-            {saveError}
+            {saveError.text}
           </p>
-        )}
+        </FailureLine>
+      )}
         <div className="memory-actions">
           <span className="memory-spacer" />
           <Button variant="secondary" data-testid={IDS.cancel} onClick={onCancel}>

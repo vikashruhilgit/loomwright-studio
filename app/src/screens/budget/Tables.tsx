@@ -35,6 +35,8 @@ import type { UsageCapEntry } from "./cap";
 import { LimitCell, Meter, PaceMeter } from "./parts";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { FailureReport } from "../../components/Failure/failure-model";
 
 const rowTab = (first: boolean): number => (first ? 0 : -1);
 
@@ -352,6 +354,8 @@ const READABLE_PROVIDERS: readonly string[] = ["cli-login", "subscription-token"
 export interface CapReadState {
   readonly busy: boolean;
   readonly note: string | null;
+  /** The read didn't start: the actual error. */
+  readonly report?: FailureReport;
 }
 
 interface CapReadProps {
@@ -385,9 +389,11 @@ function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, reads }: { re
         </span>
       ) : null}
       {readable && mine !== undefined && mine.note !== null ? (
-        <span className="budget-cap" role="status" data-testid={IDS.capReadNote}>
-          {mine.note}
-        </span>
+        <FailureLine report={mine.report}>
+          <span className="budget-cap" role="status" data-testid={IDS.capReadNote}>
+            {mine.note}
+          </span>
+        </FailureLine>
       ) : null}
       {entry.limits.map((w) => {
         const view = capWindowView(w, now);

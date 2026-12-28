@@ -594,7 +594,8 @@ a.loomwright-item-main:focus-visible {
   min-width: 0;
 }
 .loomwright-action-copy > .loomwright-problem,
-.loomwright-action-copy > .loomwright-quiet:not(.loomwright-card-text) {
+.loomwright-action-copy > .loomwright-quiet:not(.loomwright-card-text),
+.loomwright-action-copy > .failure-line {
   margin-top: var(--space-1);
 }
 .loomwright-action-fields {
@@ -1090,7 +1091,10 @@ a.loomwright-item-main:focus-visible {
 }
 .loomwright-start > .loomwright-note,
 .loomwright-start > .loomwright-problem,
-.loomwright-start > .loomwright-quiet {
+.loomwright-start > .loomwright-quiet,
+.loomwright-start > .failure-line,
+.loomwright-start-actions > .failure-line,
+.failure-line:has(> .loomwright-routing-foot-said) {
   flex-basis: 100%;
   margin: 0;
 }

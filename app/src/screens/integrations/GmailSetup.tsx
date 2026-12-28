@@ -20,10 +20,12 @@ import { useKept } from "../../shell/navigation";
 import { openExternalUrl, readMcpSetup, removeMcpSetup } from "./actions";
 import { closesAtText } from "./app-setup";
 import type { McpAttempt, McpController } from "./McpConnect";
-import { INTEGRATIONS_TEST_IDS as IDS, mcpRefusalCopy, replyText } from "./model";
+import { INTEGRATIONS_TEST_IDS as IDS, mcpRefusalCopy } from "./model";
 import { BoxGlyph, CheckGlyph, ChevronGlyph, ConnectFact, ExternalGlyph, LockGlyph, ServiceTile, WarnGlyph } from "./parts";
 import "./integrations.css";
 import { WORDS } from "../../platform/words";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /**
  * Google's page that makes a key for one person's own use ("Personal mode", its Gmail server guide): a desktop client for an
@@ -516,7 +518,7 @@ export function GmailOtherAccount({ setup, controller, blocked, removal, other }
 }
 
 /** Removing a setup, its question included. `failed` gets the words when the kernel did not remove it. */
-export function useGmailRemoval({ api, setup, kept, controller, failed }: { readonly api: StudioBridge; readonly setup: GmailSetup; readonly kept: GmailKept; readonly controller: McpController; readonly failed: (text: string | undefined) => void }): GmailRemoval & { readonly question: ReactNode } {
+export function useGmailRemoval({ api, setup, kept, controller, failed: said }: { readonly api: StudioBridge; readonly setup: GmailSetup; readonly kept: GmailKept; readonly controller: McpController; readonly failed: (failure: Failure | undefined) => void }): GmailRemoval & { readonly question: ReactNode } {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -528,8 +530,8 @@ export function useGmailRemoval({ api, setup, kept, controller, failed }: { read
     running.current = false;
     setBusy(false);
     setAsking(false);
-    if (reply.kind !== "ok") return failed(`Couldn't remove the setup: ${replyText(reply)}`);
-    failed(undefined);
+    if (reply.kind !== "ok") return said(replyFailed(reply, { action: "Remove the Gmail setup", request: "POST /connectors/mcp/:kind/setup/remove", undone: "nothing was removed", check: "Look at the setup here before you press it again." }));
+    said(undefined);
     controller.cancel();
     controller.dismiss();
     kept.gone();

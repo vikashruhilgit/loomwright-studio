@@ -747,19 +747,21 @@ describe("the conflict", () => {
   });
 
   it.each([
-    [400, "not_markdown"],
-    [400, "path_protected"],
-    [404, "not_found"],
-    [413, "body_too_large"],
-    [500, "store_unreadable"],
-  ])("a %i %s refusal keeps the draft and says it was not saved, naming the code", async (status, code) => {
+    [400, "not_markdown", "The kernel refused, so %s"],
+    [400, "path_protected", "Studio never changes this file, so %s"],
+    [404, "not_found", "The kernel refused, so %s"],
+    [413, "body_too_large", "The file is too long, so %s"],
+    [500, "store_unreadable", "Something failed inside the kernel, so Studio can't tell if that worked. Your edit is kept here, so you can save it again."],
+  ])("a %i %s answer keeps the draft and says what became of it; the code is one click away", async (status, code, said) => {
     const kernel = await start();
     kernel.put = () => refused(status, { error: code });
     await openEditor();
     type(MINE);
     fireEvent.click(screen.getByTestId(IDS.save));
     const note = await screen.findByTestId(IDS.saveError);
-    expect(note.textContent).toBe(`Not saved: the kernel refused it (${status} · ${code}). Your edit is kept here.`);
+    expect(note.textContent).toBe(said.replace("%s", "nothing was saved, and your edit is kept here."));
+    fireEvent.click(screen.getByRole("button", { name: "Show the actual error" }));
+    expect(document.body.textContent).toContain(`${code} (status ${status})`);
     expect(note.getAttribute("role")).toBe("alert");
     expect(textarea().value).toBe(MINE);
     expect(screen.queryByTestId(IDS.conflict)).toBeNull();
@@ -774,7 +776,7 @@ describe("the conflict", () => {
     type(MINE);
     fireEvent.click(screen.getByTestId(IDS.save));
     const note = await screen.findByTestId(IDS.saveError);
-    expect(note.textContent).toMatch(/^Not saved: the kernel did not answer \(timeout\)\. Your edit is kept here/);
+    expect(note.textContent).toBe("The kernel took too long to answer, so Studio can't tell if that worked. Your edit is kept here, so you can save it again.");
     expect(textarea().value).toBe(MINE);
   });
 
@@ -784,7 +786,7 @@ describe("the conflict", () => {
     await openEditor();
     type(MINE);
     fireEvent.click(screen.getByTestId(IDS.save));
-    expect((await screen.findByTestId(IDS.saveError)).textContent).toContain("409 · changed_since_read");
+    expect((await screen.findByTestId(IDS.saveError)).textContent).toBe("The kernel refused, so nothing was saved, and your edit is kept here.");
     expect(screen.queryByTestId(IDS.conflict)).toBeNull();
     expect(textarea().value).toBe(MINE);
   });
@@ -1288,13 +1290,13 @@ describe("skills (D52)", () => {
     expect(text(IDS.fileVersion)).toBe(sha(disk).slice(0, 8));
   });
 
-  it("any other refusal deletes nothing and names the code", async () => {
+  it("any other refusal deletes nothing and says so", async () => {
     const kernel = await start(WITH_SKILL);
     kernel.del = () => refused(400, { error: "path_protected" });
     await openFile(SKILL);
     fireEvent.click(screen.getByTestId(IDS.delete));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Delete/ }));
-    await waitFor(() => expect(text(IDS.deleteError)).toBe("Not deleted: the kernel refused it (400 · path_protected). Nothing was deleted."));
+    await waitFor(() => expect(text(IDS.deleteError)).toBe("Studio never changes this file, so nothing was deleted."));
     expect(fileButton(SKILL)).toBeTruthy();
     expect(screen.getByTestId(IDS.fileView)).toBeTruthy();
   });
@@ -1312,7 +1314,7 @@ describe("skills (D52)", () => {
     const treeReads = reads(kernel, "GET /memory").length;
     fireEvent.click(screen.getByTestId(IDS.delete));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Delete/ }));
-    await waitFor(() => expect(text(IDS.deleteError)).toBe("Not confirmed: the kernel did not answer in time, so the file may or may not be deleted. The list is read again."));
+    await waitFor(() => expect(text(IDS.deleteError)).toBe("The kernel took too long to answer, so Studio can't tell if that worked. The list is read again to show what is there."));
     expect(text(IDS.deleteError)).not.toContain("Nothing was deleted");
     await waitFor(() => expect(fileButton(SKILL)).toBeUndefined());
     expect(reads(kernel, "GET /memory").length).toBeGreaterThan(treeReads);
@@ -1332,7 +1334,7 @@ describe("skills (D52)", () => {
     fireEvent.click(screen.getByTestId(IDS.delete));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Delete/ }));
     await waitFor(() =>
-      expect(text(IDS.deleteError)).toBe("Not confirmed: the kernel answered (200 · invalid_response) but not as expected, so the file may or may not be deleted. The list is read again."),
+      expect(text(IDS.deleteError)).toBe("Studio couldn't read the kernel's answer, so Studio can't tell if that worked. The list is read again to show what is there."),
     );
     await waitFor(() => expect(fileButton(SKILL)).toBeUndefined());
   });

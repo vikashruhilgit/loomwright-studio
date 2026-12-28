@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { checkReadiness, refreshWorkspace, replyProblem } from "./cockpit-api";
+import { checkReadiness, refreshWorkspace } from "./cockpit-api";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import type { LoomwrightReadinessCheck } from "../../api/contract";
 import { CheckMark, Fold, NoMatch, Note } from "./parts";
@@ -15,17 +15,20 @@ import { checkStateWords, linkArgs, matchesSearch, readinessChecks, searchTerms,
 import { canFix, setupFailure, setupLine, setupWords } from "./upkeep-model";
 import type { TabProps } from "./ProjectTabs";
 import { actionLink } from "./route";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 function CheckSetup({ api, workspace, running, again, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly running: boolean; readonly again: boolean }) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [problem, setProblem] = useState<Failure | undefined>(undefined);
   const check = async (): Promise<void> => {
     if (busy || running) return;
     setBusy(true);
     const reply = await checkReadiness(api, workspace);
     setBusy(false);
     if (reply.kind !== "ok") {
-      setProblem(`Check failed: ${replyProblem("POST /loomwright/workspaces/:id/readiness", reply)}.`);
+      setProblem(replyFailed(reply, { action: "Check the setup", request: "POST /loomwright/workspaces/:id/readiness", undone: "nothing was checked", check: "Look at when it was last checked before you press it again." }));
       return;
     }
     setProblem(undefined);
@@ -36,11 +39,7 @@ function CheckSetup({ api, workspace, running, again, reload }: Pick<TabProps, "
       <Button size="row" variant="secondary" loading={busy || running} disabled={busy || running} onClick={() => void check()} data-testid="loomwright-check-setup">
         {again ? "Check again" : "Check now"}
       </Button>
-      {problem === undefined ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-check-setup-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-check-setup-problem" />
     </div>
   );
 }
@@ -51,7 +50,7 @@ export const INTEGRATIONS_HASH = "#/integrations";
 /** A `studio` fix: a button that does the step, here or in the Studio place that has it. */
 function StudioFix({ api, workspace, place, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly place: "repo_policy" | "refresh_reports" }) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [problem, setProblem] = useState<Failure | undefined>(undefined);
   if (place === "repo_policy") {
     return (
       <a className="loomwright-link" href={INTEGRATIONS_HASH} data-testid="loomwright-fix-studio" data-place={place}>
@@ -64,7 +63,7 @@ function StudioFix({ api, workspace, place, reload }: Pick<TabProps, "api" | "wo
     setBusy(true);
     const reply = await refreshWorkspace(api, workspace);
     setBusy(false);
-    setProblem(reply.kind === "ok" ? undefined : `Refresh failed: ${replyProblem("POST /loomwright/workspaces/:id/refresh", reply)}.`);
+    setProblem(reply.kind === "ok" ? undefined : replyFailed(reply, { action: "Read the setup again", request: "POST /loomwright/workspaces/:id/refresh", undone: "nothing was read", check: "Look at when it was last read before you press it again." }));
     reload();
   };
   return (
@@ -72,11 +71,7 @@ function StudioFix({ api, workspace, place, reload }: Pick<TabProps, "api" | "wo
       <Button size="row" variant="secondary" loading={busy} onClick={() => void refresh()} data-testid="loomwright-fix-studio" data-place={place}>
         Refresh reports
       </Button>
-      {problem === undefined ? null : (
-        <span className="loomwright-problem" role="alert">
-          {problem}
-        </span>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" />
     </span>
   );
 }

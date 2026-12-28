@@ -275,7 +275,7 @@ describe("a setup that is not finished (D226)", () => {
     started.remove = () => refused(500, { error: "keychain_failed", message: "the item could not be changed" });
     click(IDS.gmailRemove);
     confirmRemove();
-    await waitFor(() => expect(screen.getByTestId(IDS.mcpNotice).textContent).toContain("Couldn't remove the setup"));
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpNotice).textContent).toBe("Something failed inside the kernel, so Studio can't tell if that worked. Look at the setup here before you press it again."));
     expect(screen.getByTestId(IDS.gmailUnfinished)).toBeTruthy();
   });
 

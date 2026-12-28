@@ -218,7 +218,7 @@ describe("Settings", () => {
     const tick = within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
     fireEvent.click(tick);
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
-    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("Try again");
+    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("Try again. Nothing was changed.");
     await screen.findByText("From Loomwright 18.10.2's list of questions.");
     await act(async () => undefined); // let any effect of that read run before looking (the gap the flake lived in)
     expect(tick.checked).toBe(true);
@@ -297,7 +297,7 @@ describe("Settings", () => {
     fireEvent.click(tick);
     // A refused save re-reads: that read (GET 2) is in flight, held, when the owner saves again.
     fireEvent.click(saveButton());
-    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("Try again");
+    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("Try again. Nothing was changed.");
     await waitFor(() => expect(held.length).toBe(1));
     fireEvent.click(saveButton());
     await waitFor(() => expect(acceptPut).not.toBeNull());
@@ -409,7 +409,7 @@ describe("Settings", () => {
     expect(screen.getByTestId("loomwright-settings-kinds-lost").textContent).toBe("1 kind you ticked before can't be checked now, so saving here drops it: AUT-SUMMARY.");
     fireEvent.click(within(screen.getAllByTestId("loomwright-settings-kind")[0] as HTMLElement).getByRole("checkbox"));
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
-    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("LP-CLARIFY is human-only");
+    expect((await screen.findByTestId("loomwright-settings-questions-problem")).textContent).toBe("LP-CLARIFY is human-only. Nothing was changed.");
   });
 
   // 2026-12-13: the run limit is one machine setting; its one control is the Loomwright overview's (RunLimit.test.tsx).

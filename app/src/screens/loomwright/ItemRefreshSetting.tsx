@@ -5,10 +5,13 @@ import { useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
-import { readItemRefresh, replyProblem, setItemRefresh, usePolledRead } from "./cockpit-api";
+import { readItemRefresh, setItemRefresh, usePolledRead } from "./cockpit-api";
 import { OldRead, SettingRow, Unread } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
 import { WORDS } from "../../platform/words";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 type Choice = "on" | "off";
 const TITLE = "Keep item states fresh";
@@ -24,7 +27,7 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
   const { read, reload } = polled;
   const form = useOwnerDraft<Choice>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const on = read.lastOk?.on;
   if (on === undefined)
     return <SettingRow title={TITLE} testId="loomwright-settings-item-refresh-row" status={<Unread testId="loomwright-settings-item-refresh-state" polled={polled} reading="Reading this setting…" failed="Can't read this setting, so Studio may be reading the item list by itself." route="GET /loomwright/workspaces/:id/item-refresh" />} about={ABOUT} />;
@@ -37,7 +40,7 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
     const reply = await setItemRefresh(api, workspace, shown === "on");
     setBusy(false);
     if (reply.kind === "ok") form.saved();
-    else setProblem(replyProblem("PUT /loomwright/workspaces/:id/item-refresh", reply));
+    else setProblem(replyFailed(reply, { action: "Save the item refresh setting", request: "PUT /loomwright/workspaces/:id/item-refresh", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     reload();
   };
   return (
@@ -66,11 +69,7 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
       about={ABOUT}
     >
       <OldRead testId="loomwright-settings-item-refresh-old" polled={polled} />
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert">
-          {`Not saved: ${problem}.`}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" />
     </SettingRow>
   );
 }

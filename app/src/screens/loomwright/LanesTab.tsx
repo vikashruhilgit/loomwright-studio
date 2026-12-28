@@ -78,6 +78,9 @@ import { LaneNotes } from "./LaneNotes";
 import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loader";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 import { WORDS } from "../../platform/words";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { FailedStep, Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
@@ -125,8 +128,27 @@ function LaneMore({ children }: { readonly children: ReactNode }) {
   );
 }
 
+/** What a press on a lane came to; `failure` when it didn't work, for the actual error. */
+export interface LaneSaid {
+  readonly text: string;
+  readonly problem: boolean;
+  readonly failure?: Failure;
+}
+
+const laneFailed = (failure: Failure): LaneSaid => ({ text: failure.text, problem: true, failure });
+
+function LaneSaidLine({ said, testId, as: Tag = "span", quiet = "loomwright-quiet" }: { readonly said: LaneSaid; readonly testId: string; readonly as?: "span" | "p"; readonly quiet?: string }) {
+  return (
+    <FailureLine report={said.failure?.report}>
+      <Tag className={said.problem ? "loomwright-problem" : quiet} role={said.problem ? "alert" : "status"} data-testid={testId}>
+        {said.text}
+      </Tag>
+    </FailureLine>
+  );
+}
+
 /** D123: what Continue said, by the kernel's answer. */
-function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): { readonly text: string; readonly problem: boolean } {
+function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): LaneSaid {
   if (reply.kind === "ok") {
     if (reply.body.outcome === "started") return { text: `${safe(lane)} is running again.`, problem: false };
     if (reply.body.outcome === "waiting") return { text: `${safe(lane)} starts by itself once this ${WORDS.computer} has room for it.`, problem: false };
@@ -134,8 +156,7 @@ function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): { reado
       ? { text: `Continuing ${safe(lane)}: the run's coordinator was woken and picks it up.`, problem: false }
       : { text: `A resume of this run was already on its way; it picks ${safe(lane)} up.`, problem: false };
   }
-  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
-  return { text: replyProblem("POST …/lanes/continue", reply), problem: true };
+  return laneFailed(replyFailed(reply, { action: "Continue a lane", request: "POST /loomwright/workspaces/:id/lanes/continue", undone: "nothing was continued", check: "Read the lane before you press it again." }));
 }
 
 /**
@@ -146,7 +167,7 @@ function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): { reado
  */
 export function ContinueLane({ api, workspace, parentRunId, lane, state, onContinued, quiet = false }: { readonly quiet?: boolean; readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly state: LaneContinueState; readonly onContinued: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const [said, setSaid] = useState<LaneSaid | null>(null);
   const go = async (): Promise<void> => {
     setBusy(true);
     const reply = await continueOneLane(api, workspace, { parent_run_id: parentRunId, lane });
@@ -161,9 +182,7 @@ export function ContinueLane({ api, workspace, parentRunId, lane, state, onConti
         {`Continue ${safe(lane)}`}
       </Button>
       {said !== null ? (
-        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-continue-said">
-          {said.text}
-        </span>
+        <LaneSaidLine said={said} testId="lanes-continue-said" />
       ) : coming && state.why !== null ? (
         <span className="loomwright-quiet" data-testid="lanes-continue-why">
           {quiet ? "Off while the run is busy." : safe(state.why)}
@@ -440,15 +459,18 @@ interface StopSaid {
   readonly detail: string;
   /** The lane is gone from the run: what it says stays true when the lane reads finished. */
   readonly closed: boolean;
+  /** The press itself failed: the actual error. */
+  readonly failure?: Failure;
 }
 
 /** What the kernel's answer to a Stop means for the owner. Pure. */
 export function stopSaid(lane: string, reply: Reply<LaneStopResponse>): StopSaid {
   const l = safe(lane);
   const base = { rest: "", problem: false, again: false, detail: "", closed: false };
-  if (reply.kind === "refused") return { ...base, lead: safe(reply.message ?? reply.error), problem: true };
-  // No answer says nothing about the lane: the page's own reads do.
-  if (reply.kind !== "ok") return { ...base, lead: `Studio did not hear whether ${l} stopped.`, rest: "The state beside its name is read again every few seconds.", detail: replyProblem("POST …/lanes/stop", reply) };
+  if (reply.kind !== "ok") {
+    const failure = replyFailed(reply, { action: "Stop a lane", request: "POST /loomwright/workspaces/:id/lanes/stop", undone: "nothing was stopped", check: `The state beside ${l} is read again every few seconds.` });
+    return { ...base, lead: failure.text, problem: failure.report.happened === "no", failure };
+  }
   const { outcome, detail } = reply.body.outcome;
   if (outcome === "removed") return { ...base, lead: `You stopped ${l}.`, rest: "Its work was already saved, so Loomwright closed the lane.", closed: true };
   if (outcome === "stopped") return { ...base, lead: `You stopped ${l}.`, rest: "Its work is kept." };
@@ -536,10 +558,12 @@ function StopBlock({ lane, stop }: { readonly lane: string; readonly stop: Retur
   if (said === null) return null;
   return (
     <LaneNow {...(said.problem ? { tone: "attention" as const } : {})} data-testid="lanes-stop-said">
-      <p role={said.problem ? "alert" : "status"}>
-        <strong>{said.lead}</strong>
-        {said.rest === "" ? null : ` ${said.rest}`}
-      </p>
+      <FailureLine report={said.failure?.report}>
+        <p role={said.problem ? "alert" : "status"}>
+          <strong>{said.lead}</strong>
+          {said.rest === "" ? null : ` ${said.rest}`}
+        </p>
+      </FailureLine>
       {said.again ? (
         <div className="lanes-acts">
           <Button size="row" variant="secondary" onClick={() => void stop.go()} data-testid="lanes-stop-again">
@@ -1152,10 +1176,9 @@ function StalledNote({ api, workspace, run, lane, onChanged }: LaneStateProps) {
 }
 
 /** D156: what the guard-off relaunch said, by the kernel's answer. */
-function guardOffSaid(lane: string, reply: Reply<LaneGuardOffResponse>): { readonly text: string; readonly problem: boolean } {
+function guardOffSaid(lane: string, reply: Reply<LaneGuardOffResponse>): LaneSaid {
   if (reply.kind === "ok") return { text: `${safe(lane)} was relaunched once with the test-integrity guard off (${safe(reply.body.line)}).`, problem: false };
-  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
-  return { text: replyProblem("POST …/lanes/guard-off-relaunch", reply), problem: true };
+  return laneFailed(replyFailed(reply, { action: "Relaunch a lane with the guard off", request: "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", undone: "nothing was relaunched", check: "Read the lane before you press it again." }));
 }
 
 /**
@@ -1165,7 +1188,7 @@ function guardOffSaid(lane: string, reply: Reply<LaneGuardOffResponse>): { reado
  */
 export function GuardOffRelaunch({ api, workspace, parentRunId, lane, onRelaunched }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly onRelaunched: () => void }) {
   const [phase, setPhase] = useState<"idle" | "asking" | "busy">("idle");
-  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const [said, setSaid] = useState<LaneSaid | null>(null);
   const go = async (): Promise<void> => {
     setPhase("busy");
     const reply = await relaunchGuardOff(api, workspace, { parent_run_id: parentRunId, lane });
@@ -1193,9 +1216,7 @@ export function GuardOffRelaunch({ api, workspace, parentRunId, lane, onRelaunch
         </Button>
       )}
       {said === null ? null : (
-        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-guard-off-said">
-          {said.text}
-        </span>
+        <LaneSaidLine said={said} testId="lanes-guard-off-said" />
       )}
     </div>
   );
@@ -1235,10 +1256,9 @@ export function NetworkNote({ lane, network }: { readonly lane: string; readonly
 }
 
 /** D163: what the Retry said, by the kernel's answer. */
-function networkRetrySaid(lane: string, reply: Reply<LaneNetworkRetryResponse>): { readonly text: string; readonly problem: boolean } {
+function networkRetrySaid(lane: string, reply: Reply<LaneNetworkRetryResponse>): LaneSaid {
   if (reply.kind === "ok") return { text: `${safe(lane)} is retrying: Loomwright retook its PR and is re-running its review drain (${safe(reply.body.line)}).`, problem: false };
-  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
-  return { text: replyProblem("POST …/lanes/network-retry", reply), problem: true };
+  return laneFailed(replyFailed(reply, { action: "Retry a lane", request: "POST /loomwright/workspaces/:id/lanes/network-retry", undone: "nothing was retried", check: "Read the lane before you press it again." }));
 }
 
 /**
@@ -1248,7 +1268,7 @@ function networkRetrySaid(lane: string, reply: Reply<LaneNetworkRetryResponse>):
  */
 export function NetworkRetry({ api, workspace, parentRunId, lane, onRetried }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly onRetried: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const [said, setSaid] = useState<LaneSaid | null>(null);
   const go = async (): Promise<void> => {
     setBusy(true);
     const reply = await retryLaneNetwork(api, workspace, { parent_run_id: parentRunId, lane });
@@ -1262,18 +1282,15 @@ export function NetworkRetry({ api, workspace, parentRunId, lane, onRetried }: {
         Retry now
       </Button>
       {said === null ? null : (
-        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-network-retry-said">
-          {said.text}
-        </span>
+        <LaneSaidLine said={said} testId="lanes-network-retry-said" />
       )}
     </div>
   );
 }
 
 /** D175: what the owner's Change said, by the kernel's answer. */
-export function lanesAtOnceSaid(reply: Reply<LaneParallelResponse>): { readonly text: string; readonly problem: boolean } {
-  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
-  if (reply.kind !== "ok") return { text: replyProblem("POST …/lanes/parallel", reply), problem: true };
+export function lanesAtOnceSaid(reply: Reply<LaneParallelResponse>): LaneSaid {
+  if (reply.kind !== "ok") return laneFailed(replyFailed(reply, { action: "Change how many lanes run at once", request: "POST /loomwright/workspaces/:id/lanes/parallel", undone: "nothing was changed", check: "Look at the number here before you change it again." }));
   const b = reply.body;
   if (b.effect === "unchanged") return { text: `The run already runs ${b.to} lanes at once; nothing changed.`, problem: false };
   if (b.effect === "lowered")
@@ -1299,7 +1316,7 @@ export function LanesAtOnceControl({ api, workspace, parentRunId, view, last, on
   // A new count read from Loomwright (this Change, or one from elsewhere) resets the pick to it.
   useEffect(() => setWant(view.value), [view.value]);
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const [said, setSaid] = useState<LaneSaid | null>(null);
   const id = useId();
   const choices = Array.from({ length: view.max - view.min + 1 }, (_, i) => i + view.min);
   const go = async (): Promise<void> => {
@@ -1335,9 +1352,7 @@ export function LanesAtOnceControl({ api, workspace, parentRunId, view, last, on
         <p className="loomwright-quiet" data-testid="lanes-at-once-why">{safe(view.why ?? "")}</p>
       )}
       {said === null ? null : (
-        <p className={said.problem ? "loomwright-problem" : "loomwright-note"} role={said.problem ? "alert" : "status"} data-testid="lanes-at-once-said">
-          {said.text}
-        </p>
+        <LaneSaidLine said={said} testId="lanes-at-once-said" as="p" quiet="loomwright-note" />
       )}
       {said !== null || last === null ? null : <p className="loomwright-quiet" data-testid="lanes-at-once-last">{lanesAtOnceLastText(last)}</p>}
     </div>
@@ -1353,10 +1368,9 @@ export function recheckText(recheck: LaneRecheck): string {
 }
 
 /** D174: what the Re-check said, by the kernel's answer. */
-function recheckSaid(lane: string, reply: Reply<LaneRecheckResponse>): { readonly text: string; readonly problem: boolean } {
+function recheckSaid(lane: string, reply: Reply<LaneRecheckResponse>): LaneSaid {
   if (reply.kind === "ok") return { text: `${safe(lane)} is being re-checked: Loomwright is reviewing ${shortSha(reply.body.head_sha)} and parks it again for your merge when it is done (${safe(reply.body.line)}).`, problem: false };
-  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
-  return { text: replyProblem("POST …/lanes/recheck", reply), problem: true };
+  return laneFailed(replyFailed(reply, { action: "Review a lane's PR again", request: "POST /loomwright/workspaces/:id/lanes/recheck", undone: "nothing was reviewed", check: "Read the lane before you press it again." }));
 }
 
 /**
@@ -1365,7 +1379,7 @@ function recheckSaid(lane: string, reply: Reply<LaneRecheckResponse>): { readonl
  */
 export function RecheckPr({ api, workspace, parentRunId, lane, recheck, onRechecked }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly recheck: LaneRecheck; readonly onRechecked: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const [said, setSaid] = useState<LaneSaid | null>(null);
   const go = async (): Promise<void> => {
     if (busy) return;
     setBusy(true);
@@ -1381,9 +1395,7 @@ export function RecheckPr({ api, workspace, parentRunId, lane, recheck, onRechec
         Re-check this PR
       </Button>
       {said === null ? null : (
-        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-recheck-said">
-          {said.text}
-        </span>
+        <LaneSaidLine said={said} testId="lanes-recheck-said" />
       )}
     </div>
   );
@@ -1426,7 +1438,9 @@ export const TELL_CONFIRM_TRIES = 5;
 const TELL_CONFIRM_MAX_ASKS = 120;
 
 /** What the box says after a send. `sent`: Loomwright queued it. `checking`: the answer never arrived, so it asks. */
-type TellSaid = { readonly tone: "sent" | "problem" | "checking"; readonly text: string };
+type TellSaid = { readonly tone: "sent" | "problem" | "checking"; readonly text: string; readonly failure?: Failure };
+const TELL: FailedStep = { action: "Send a note to a lane", request: "POST /loomwright/workspaces/:id/lanes/tell", undone: "nothing was sent", check: "Read the lane before you send it again." };
+const tellFailed = (failure: Failure): TellSaid => ({ tone: "problem", text: failure.text, failure });
 
 /** A sent note, by which of Loomwright's two commands took it: `lane-note` leaves it for a working lane, the other resumed a parked one. */
 const sentText = (lane: string, noteId: string, line: string): string =>
@@ -1486,7 +1500,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, finished, wave, sto
     if (next !== "") onWriting();
   };
   /** Asks where the note stands until the kernel says, or until it has not answered `TELL_CONFIRM_TRIES` times. */
-  const confirm = async (cid: string, why: string): Promise<TellSaid> => {
+  const confirm = async (cid: string, failure: Failure): Promise<TellSaid> => {
     const every = Math.min(pollMs, TELL_CONFIRM_MS);
     let unanswered = 0;
     for (let ask = 0; ask < TELL_CONFIRM_MAX_ASKS; ask += 1) {
@@ -1497,14 +1511,14 @@ function TellLane({ api, workspace, parentRunId, lane, tell, finished, wave, sto
         const st = read.body;
         if (st.state === "sent") return { tone: "sent", text: sentText(lane, st.note_id, st.line) };
         if (st.state === "not_sent") return { tone: "problem", text: safe(st.message === "" ? `Not sent to ${lane}: ${st.error.replace(/_/g, " ")}.` : st.message) };
-        if (st.state === "none") return { tone: "problem", text: `Not sent to ${safe(lane)}: the kernel never got the note (${why}). Send it again; the same note is never queued twice.` };
+        if (st.state === "none") return { tone: "problem", text: `Not sent to ${safe(lane)}: the kernel never got the note. Send it again; the same note is never queued twice.`, failure };
         if (mounted.current) setSaid({ tone: "checking", text: `Sending to ${safe(lane)}: ${tell === "ready_working" ? "Loomwright has not answered yet." : "Loomwright is still starting the lane with your note."}` });
         continue;
       }
       unanswered += 1;
       if (unanswered >= TELL_CONFIRM_TRIES) break;
     }
-    return { tone: "problem", text: `Studio can't tell yet whether ${safe(lane)} got the note (${why}). Read the lane before sending again; sending this same note again never queues it twice.` };
+    return { tone: "problem", text: `Studio can't tell yet whether ${safe(lane)} got the note. Read the lane before sending again; sending this same note again never queues it twice.`, failure };
   };
   const send = async (): Promise<void> => {
     setBusy(true);
@@ -1513,12 +1527,12 @@ function TellLane({ api, workspace, parentRunId, lane, tell, finished, wave, sto
     const reply = await tellOneLane(api, workspace, { parent_run_id: parentRunId, lane, note: text, client_note_id: cid });
     let outcome: TellSaid;
     if (reply.kind === "ok") outcome = { tone: "sent", text: sentText(lane, reply.body.note_id, reply.body.line) };
-    else if (reply.kind === "refused") outcome = { tone: "problem", text: safe(reply.message ?? reply.error) };
+    else if (reply.kind === "refused") outcome = tellFailed(replyFailed(reply, TELL));
     else {
       // The answer never arrived: the note may be queued. Ask before saying anything about it.
-      const why = replyProblem("POST …/lanes/tell", reply);
-      if (mounted.current) setSaid({ tone: "checking", text: `${why[0]?.toUpperCase() ?? ""}${why.slice(1)}; checking whether ${safe(lane)} got the note…` });
-      outcome = await confirm(cid, why);
+      const failure = replyFailed(reply, TELL);
+      if (mounted.current) setSaid({ tone: "checking", text: `The kernel didn't answer; checking whether ${safe(lane)} got the note…` });
+      outcome = await confirm(cid, failure);
     }
     // Sent: the note is over, also when the owner has moved on meanwhile.
     if (outcome.tone === "sent") setNote((now) => (now.id === cid ? NO_NOTE : now));
@@ -1611,9 +1625,11 @@ function TellLane({ api, workspace, parentRunId, lane, tell, finished, wave, sto
           )}
         </div>
         {said === null ? null : (
-          <p className={said.tone === "problem" ? "loomwright-problem" : "loomwright-quiet"} role={said.tone === "problem" ? "alert" : "status"} data-testid="lanes-tell-said" data-said={said.tone}>
-            {said.text}
-          </p>
+          <FailureLine report={said.failure?.report}>
+            <p className={said.tone === "problem" ? "loomwright-problem" : "loomwright-quiet"} role={said.tone === "problem" ? "alert" : "status"} data-testid="lanes-tell-said" data-said={said.tone}>
+              {said.text}
+            </p>
+          </FailureLine>
         )}
       </div>
     </details>

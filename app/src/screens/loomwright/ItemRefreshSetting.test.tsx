@@ -39,7 +39,7 @@ describe("the item list setting", () => {
     render(<ItemRefreshSetting api={fake.bridge} workspace={5} pollMs={10_000} />);
     fireEvent.change(await screen.findByTestId(PICK), { target: { value: "on" } });
     fireEvent.click(screen.getByTestId(SAVE));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/^Not saved: /);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/ Nothing was changed\.$/);
     expect(screen.getByTestId("loomwright-settings-item-refresh").getAttribute("data-value")).toBe("off");
   });
 });

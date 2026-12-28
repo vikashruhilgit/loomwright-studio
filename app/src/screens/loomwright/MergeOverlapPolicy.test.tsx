@@ -92,12 +92,12 @@ describe("the merge-overlap setting", () => {
 
   it("shows Loomwright's refusal in its own words and keeps the edit", async () => {
     const fake = kernel(policy());
-    fake.route("PUT /loomwright/workspaces/:id/merge-overlap/policy", () => refused(409, "refused", "merge-overlap-policy: BLOCKED — no owner-invoked command — need the owner"));
+    fake.route("PUT /loomwright/workspaces/:id/merge-overlap/policy", () => refused(409, "refused", "merge-overlap-policy: BLOCKED — no owner-invoked command — need the owner. Nothing was changed."));
     mount(fake);
     await screen.findByTestId("loomwright-settings-overlap");
     fireEvent.change(screen.getByTestId("loomwright-settings-overlap-mode"), { target: { value: "off" } });
     fireEvent.click(screen.getByTestId("loomwright-settings-overlap-save"));
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-overlap-problem").textContent).toBe("merge-overlap-policy: BLOCKED — no owner-invoked command — need the owner"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-overlap-problem").textContent).toBe("merge-overlap-policy: BLOCKED — no owner-invoked command — need the owner. Nothing was changed."));
     expect((screen.getByTestId("loomwright-settings-overlap-mode") as HTMLSelectElement).value).toBe("off");
   });
 

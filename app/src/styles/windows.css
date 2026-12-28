@@ -1,0 +1,71 @@
+/* What only Windows needs. Its rules hang on `data-platform="windows"` (`main.tsx`) or on a contrast theme, which only
+   Windows gives a page (`forced-colors`), so the Mac's screens never match one. */
+
+/* No see-through window there: the sidebar stands on the window's own ground. */
+:root[data-platform="windows"] {
+  --sidebar: var(--ground);
+}
+/* Windows' own minimise, maximise and close buttons sit over the end of the bar; it says how wide they are. */
+:root[data-platform="windows"] .titlebar {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)) + var(--space-3));
+}
+
+/* A contrast theme: Windows replaces every colour with a few of the owner's. What Studio says with a ground alone
+   (chosen, on, a button's shape) is lost, so it is said again here in those colours. */
+@media (forced-colors: active) {
+  :is(a, button, input, select, textarea, summary, [role], [tabindex="0"]):focus-visible {
+    /* Over the fields that show their focus by a border or a shadow, which are lost here. */
+    outline: 3px solid Highlight !important;
+    outline-offset: 2px;
+  }
+
+  :is(.selected, [aria-selected="true"], [aria-pressed="true"], [aria-current]:not([aria-current="false"])) {
+    forced-color-adjust: none;
+    background: Highlight !important;
+    color: HighlightText !important;
+    border-color: HighlightText;
+  }
+  :is(.selected, [aria-selected="true"], [aria-pressed="true"], [aria-current]:not([aria-current="false"])) * {
+    /* Over each screen's own colours for a chosen row, which show again once Windows' stop. */
+    background-color: transparent !important;
+    color: HighlightText !important;
+    border-color: HighlightText !important;
+  }
+  /* Its ring would be the colour it stands on. */
+  :is(.selected, [aria-selected="true"], [aria-pressed="true"], [aria-current]:not([aria-current="false"])):focus-visible {
+    outline-color: CanvasText !important;
+  }
+
+  [role="switch"] {
+    forced-color-adjust: none;
+    outline: 1px solid ButtonText;
+    background: Canvas !important;
+  }
+  [role="switch"]::after {
+    background: ButtonText !important;
+  }
+  [role="switch"][aria-checked="true"] {
+    background: Highlight !important;
+  }
+  [role="switch"][aria-checked="true"]::after {
+    background: HighlightText !important;
+  }
+  [role="switch"]:disabled {
+    outline-color: GrayText;
+  }
+
+  .btn {
+    border: 1px solid ButtonText;
+  }
+  .btn:disabled {
+    border-color: GrayText;
+    color: GrayText;
+  }
+
+  /* A tip has only its ground to stand out from what it covers. */
+  .window.folded .nav-item::after,
+  .dock-btn::after,
+  .dock-health::after {
+    border: 1px solid CanvasText;
+  }
+}
