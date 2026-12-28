@@ -74,6 +74,7 @@ import type { Store } from "../store/store.js";
 import { kernelVersion } from "../version.js";
 import { EVENT_FEED_PATH, FEED_MAX_INBOUND_BYTES, handleEventFeed } from "./feed.js";
 import { engageKillSwitch, killSwitchState, releaseKillSwitch } from "./kill-switch.js";
+import { words } from "../host/words.js";
 
 /** The only address the API ever binds. Not configurable: never `0.0.0.0` or `::`. */
 export const API_HOST = "127.0.0.1";
@@ -1039,7 +1040,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D143: a fresh machine reading starts a login shell and an idle SDK session per ready provider, on the owner's
       // click only; a session reads the cached reading (GET /detect).
       req.resume();
-      send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read what this Mac has but not read it again" });
+      send(res, 403, { error: "session_refused", message: `Check again is the owner's: a session can read what this ${words().computer} has but not read it again` });
       return;
     }
     if (isSignInsRead(req.method, path) && seenClientOf(req.headers) === "session") {

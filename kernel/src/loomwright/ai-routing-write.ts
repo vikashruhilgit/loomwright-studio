@@ -22,6 +22,7 @@
 import { DETECT_CLIS } from "../detect/catalog.js";
 import type { CockpitActionDef } from "./actions.js";
 import type { RoutingStatus } from "./ai-routing.js";
+import { words } from "../host/words.js";
 
 /** The guarded actions, as Loomwright names them. */
 export const SET_SEATS_ACTION = "routing.set-seats";
@@ -106,7 +107,7 @@ export function grantCardLines(action: string, input: Readonly<Record<string, st
     const name = providerWords(provider);
     return [
       `Allow ${name} to receive this project's prompts (${project}).`,
-      `What is sent where: each step you route to ${name} sends its prompt, which holds the plan, diff or review thread that step reads, to ${name} through its command-line tool on this Mac. Steps you leave on Claude send ${name} nothing.`,
+      `What is sent where: each step you route to ${name} sends its prompt, which holds the plan, diff or review thread that step reads, to ${name} through its command-line tool on this ${words().computer}. Steps you leave on Claude send ${name} nothing.`,
       CHECK_LINE,
       REMOVE_LINE,
     ];
@@ -121,7 +122,7 @@ export function grantCardLines(action: string, input: Readonly<Record<string, st
     const step = WRITE_STEP_WORDS[seat];
     return [
       `Allow ${name} to edit code in ${project} for one step: ${step === undefined ? seat : `${step} (${seat})`}.`,
-      `What is sent where: when that step runs on ${name}, it sends the files it reads to ${name} through its command-line tool on this Mac, and ${name}'s edits are applied to this project's checkout.`,
+      `What is sent where: when that step runs on ${name}, it sends the files it reads to ${name} through its command-line tool on this ${words().computer}, and ${name}'s edits are applied to this project's checkout.`,
       CHECK_LINE,
       REMOVE_LINE,
     ];

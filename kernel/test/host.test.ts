@@ -146,6 +146,7 @@ describe("picking the host", () => {
     const first = startHost("darwin");
     expect(startHost("darwin")).toBe(first);
     expect(host()).toBe(first);
+    expect(first.computer).toBe("mac");
   });
 
   it("any other computer is refused, and nothing is picked", () => {

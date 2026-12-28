@@ -16,6 +16,9 @@ export const LOOP_LAG_THRESHOLD_MS = 500;
 /** How often the watch reads (and resets) its histogram. */
 export const LOOP_LAG_WINDOW_MS = 10_000;
 
+/** At most one line this often: the first hold is said at once, later ones as the worst of their period and how many. */
+export const LOOP_LAG_LOG_EVERY_MS = 10 * 60_000;
+
 /** The slowest step the main loop timed in a window: a due-work contributor or an event kind, with its wall time. */
 export interface SlowStep {
   readonly name: string;
@@ -46,6 +49,7 @@ export interface LoopLagWatchOptions {
   readonly timings?: () => LoopTimings;
   readonly thresholdMs?: number;
   readonly windowMs?: number;
+  readonly logEveryMs?: number;
 }
 
 export interface LoopLagWatchDeps {
@@ -80,6 +84,7 @@ export function loopLagLine(maxMs: number, p99Ms: number, thresholdMs: number, w
 export function startLoopLagWatch(options: LoopLagWatchOptions = {}, deps: LoopLagWatchDeps = {}): () => void {
   const thresholdMs = options.thresholdMs ?? LOOP_LAG_THRESHOLD_MS;
   const windowMs = options.windowMs ?? LOOP_LAG_WINDOW_MS;
+  const windowsPerLine = (options.logEveryMs ?? LOOP_LAG_LOG_EVERY_MS) / windowMs;
   const histogram = deps.histogram ?? monitorEventLoopDelay({ resolution: 20 });
   const log = deps.log ?? ((line: string) => console.error(line));
   const cpuMicros = deps.cpuMicros ?? (() => {
@@ -87,18 +92,35 @@ export function startLoopLagWatch(options: LoopLagWatchOptions = {}, deps: LoopL
     return u.user + u.system;
   });
   let cpuAt = cpuMicros();
+  let windowsSinceLine = Number.POSITIVE_INFINITY;
+  let held = 0;
+  let worst: { readonly ms: number; readonly line: string } | undefined;
+  const say = (): void => {
+    if (worst !== undefined) log(held === 1 ? worst.line : `${worst.line}; the worst of ${held} such windows since the last line`);
+    held = 0;
+    worst = undefined;
+  };
   histogram.enable();
   const cancel = (deps.every ?? defaultEvery)(() => {
     // Taken every window, so a step from a quiet window is never blamed for a later stall.
     const timings = options.timings?.();
     const cpuNow = cpuMicros();
-    const line = loopLagLine(msOf(histogram.max), msOf(histogram.percentile(99)), thresholdMs, windowMs, timings, (cpuNow - cpuAt) / 1000);
+    const ms = msOf(histogram.max);
+    const line = loopLagLine(ms, msOf(histogram.percentile(99)), thresholdMs, windowMs, timings, (cpuNow - cpuAt) / 1000);
     cpuAt = cpuNow;
     histogram.reset();
-    if (line !== undefined) log(line);
+    windowsSinceLine++;
+    if (line !== undefined) {
+      held++;
+      if (worst === undefined || ms > worst.ms) worst = { ms, line };
+    }
+    if (worst === undefined || windowsSinceLine < windowsPerLine) return;
+    say();
+    windowsSinceLine = 0;
   }, windowMs);
   return () => {
     cancel();
+    say(); // a hold not said yet
     histogram.disable();
   };
 }

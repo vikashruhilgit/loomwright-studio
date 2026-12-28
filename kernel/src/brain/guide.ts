@@ -34,6 +34,7 @@
 // `./context.ts`.
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
+import { words } from "../host/words.js";
 
 /** The Wright guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. 27 000 since D217 added live work (D169's advise line made it 26 800). */
 export const MAX_WRIGHT_GUIDE_CHARS = 27_000;
@@ -382,9 +383,9 @@ const GUIDE_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const GUIDE_ARG = /^[A-Za-z0-9._:/@=+,%-]{1,64}$/;
 
 /** The subsection's first lines: its heading and what each effect means. */
-const LOOMWRIGHT_GUIDE_HEAD = `### Loomwright
+const loomwrightGuideHead = (): string => `### Loomwright
 
-Each /loomwright:<command>'s effect (read only reads; local-write writes files on this Mac; outward, or unknown, may push or open pull requests), then what to run when you see a signal:`;
+Each /loomwright:<command>'s effect (read only reads; local-write writes files on this ${words().computer}; outward, or unknown, may push or open pull requests), then what to run when you see a signal:`;
 
 /** The rules the subsection always carries, verbatim (AC1, AC5, AC10): modes, the project state, playbook updates. */
 export const LOOMWRIGHT_GUIDE_RULES = `Modes are the owner's: Manual (the default) returns the owner's steps and runs nothing; Ask creates an approval card; Auto starts the run. You never set a mode or a schedule.
@@ -417,7 +418,7 @@ function prefixWithin(lines: readonly string[], room: number): string[] {
 
 /**
  * Wright's `### Loomwright` subsection for `cockpit`, at most `max` characters (default and ceiling
- * `MAX_LOOMWRIGHT_GUIDE_CHARS`) once `max` holds its fixed text: `LOOMWRIGHT_GUIDE_HEAD`, each command and its effect
+ * `MAX_LOOMWRIGHT_GUIDE_CHARS`) once `max` holds its fixed text: `loomwrightGuideHead`, each command and its effect
  * on one line, each signal as "when you see <id>, the action is <action> <args>", then `LOOMWRIGHT_GUIDE_RULES`.
  * Only plain names and args are shown (`GUIDE_NAME`, `GUIDE_ARG`): a command or signal with any other is counted in
  * the last line, never shown. When not every line fits, commands and signals share the room half each (what one does
@@ -436,7 +437,8 @@ export function loomwrightGuideSection(cockpit: GuideLoomwright, max: number = M
   });
   const hidden = { commands: cockpit.commands.length - commands.length, signals: cockpit.signals.length - signals.length };
   // The head and the list are one part, the rules the next: "\n" after the head, "\n\n" before the rules.
-  const room = Math.min(max, MAX_LOOMWRIGHT_GUIDE_CHARS) - LOOMWRIGHT_GUIDE_HEAD.length - LOOMWRIGHT_GUIDE_RULES.length - 2;
+  const head = loomwrightGuideHead();
+  const room = Math.min(max, MAX_LOOMWRIGHT_GUIDE_CHARS) - head.length - LOOMWRIGHT_GUIDE_RULES.length - 2;
   let lines = [...commands, ...signals];
   if (hidden.commands + hidden.signals > 0 || linesLength(lines) > room) {
     const listRoom = room - (guideMoreLine(cockpit.commands.length, cockpit.signals.length).length + 1);
@@ -445,7 +447,7 @@ export function loomwrightGuideSection(cockpit: GuideLoomwright, max: number = M
     const keptSignals = prefixWithin(signals, listRoom - linesLength(keptCommands));
     lines = [...keptCommands, ...keptSignals, guideMoreLine(cockpit.commands.length - keptCommands.length, cockpit.signals.length - keptSignals.length)];
   }
-  return [`${LOOMWRIGHT_GUIDE_HEAD}\n${lines.join("\n")}`, LOOMWRIGHT_GUIDE_RULES].join("\n\n");
+  return [`${head}\n${lines.join("\n")}`, LOOMWRIGHT_GUIDE_RULES].join("\n\n");
 }
 
 /** What `buildContext` adds around the guide's body (`## Studio guide`, a blank line, and the closing newline). */

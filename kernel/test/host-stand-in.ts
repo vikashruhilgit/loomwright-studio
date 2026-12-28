@@ -12,6 +12,7 @@ export function standInHost(): StandInHost {
   const keys = new Map<string, string>();
   const posted: StandInHost["posted"] = [];
   return {
+    computer: "mac",
     keys,
     posted,
     secrets: {

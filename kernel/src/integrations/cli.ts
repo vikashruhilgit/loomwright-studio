@@ -27,6 +27,7 @@
 // or `kernel.ts`.
 import { shown } from "../approvals/cli.js";
 import type { CliApiClient, CliSubcommandOutput, ContributedSubcommand } from "../features/contribution.js";
+import { words } from "../host/words.js";
 
 export const CONNECTORS_SUBCOMMAND = "connectors";
 export const CONNECTORS_HELP = "studio connectors [--json] | studio connectors github status [--json] | disconnect | set (the token on stdin, never an argument)";
@@ -333,7 +334,7 @@ export function connectorsSubcommand(deps: ConnectorsSubcommandDeps = {}): Contr
         return 0;
       }
       if (command.kind === "disconnect") {
-        return change("/connectors/github/disconnect", undefined, client, out, () => "studio: GitHub disconnected: the Keychain items (the token's and the GitHub App's) are deleted and the connector row is kept\n", "GitHub not disconnected");
+        return change("/connectors/github/disconnect", undefined, client, out, () => `studio: GitHub disconnected: the ${words().keyStore} items (the token's and the GitHub App's) are deleted and the connector row is kept\n`, "GitHub not disconnected");
       }
       const secret = await readSecret();
       if (!secret.ok) {

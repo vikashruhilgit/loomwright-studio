@@ -6,6 +6,7 @@ import { rejectionHealth } from "./rejection.js";
 import { isPlausibleApiKey } from "./token-shape.js";
 import { AuthProviderError } from "./types.js";
 import type { AuthHealth, AuthProvider, AuthProviderDeps, BaseEnv, ChildEnv } from "./types.js";
+import { words } from "../host/words.js";
 
 export const API_KEY_PROVIDER_ID = "api-key";
 
@@ -41,14 +42,14 @@ export function createApiKeyProvider(deps: AuthProviderDeps = {}): AuthProvider 
         throw new AuthProviderError(
           "missing",
           id,
-          `auth provider "${id}": Keychain item "${API_KEY_KEYCHAIN_SERVICE}" not found`,
+          `auth provider "${id}": ${words().keyStore} item "${API_KEY_KEYCHAIN_SERVICE}" not found`,
         );
       }
       if (!isPlausibleApiKey(key)) {
         throw new AuthProviderError(
           "invalid_shape",
           id,
-          `auth provider "${id}": Keychain item "${API_KEY_KEYCHAIN_SERVICE}" does not hold a whole key`,
+          `auth provider "${id}": ${words().keyStore} item "${API_KEY_KEYCHAIN_SERVICE}" does not hold a whole key`,
         );
       }
       // Strip first, then set: the key is the child's only credential.

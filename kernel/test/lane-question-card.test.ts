@@ -7,7 +7,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withdrawOwnerQuestions } from "../src/approvals/replace.js";
 import { decideApproval, getApproval } from "../src/approvals/store.js";
 import { LANE_CARD_SOURCE, laneCardsOf, settleLaneCards } from "../src/loomwright/lane-card.js";
@@ -158,6 +158,18 @@ describe("the card's answer reaches the lane, once (S5)", () => {
     // Settled once: later passes send nothing.
     expect(await settleLaneCards(store, cardDeps())).toEqual([]);
     expect(answers).toHaveLength(1);
+  });
+
+  it("D241: a pass that found nothing reads no card again until a row is written, and an approval is sent on the very next pass", async () => {
+    await notifyLaneQuestions(store, notifyDeps());
+    const id = laneCardsOf(store)[0]?.approval_id ?? 0;
+    expect(await settleLaneCards(store, cardDeps())).toEqual([]);
+    const read = vi.spyOn(store, "prepare");
+    expect(await settleLaneCards(store, cardDeps())).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+    read.mockRestore();
+    approve(id, "Re-write finalize marker", "then push once");
+    expect(await settleLaneCards(store, cardDeps())).toEqual([expect.objectContaining({ approval_id: id, kind: "delivered" })]);
   });
 
   it("a card the owner has not decided, or declined, sends nothing", async () => {

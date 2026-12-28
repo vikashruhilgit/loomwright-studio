@@ -97,6 +97,7 @@ import type { QuestionScope } from "./prior-answers.js";
 import { runRulingsLines } from "./run-rulings.js";
 import { overlapFactLines, overlapFacts } from "./overlap-facts.js";
 import { readActiveRunState } from "./retired-runs.js";
+import { isRunFileDone } from "./run-state.js";
 import { resetRunStatesSeen, runStateChanges } from "./run-states-seen.js";
 import { blockedStops, latestBlocks, recordBlock, reofferLine, reofferRef, targetKey } from "./question-blocks.js";
 import type { Block, BlockTarget } from "./question-blocks.js";
@@ -471,6 +472,18 @@ function wakeApprovalCards(store: Store, p: Project, now: Date): number {
   return n;
 }
 
+const STOP_REF = "lw-manager-stop";
+
+/** The `source_ref` `offerOf` gives session `id`'s stop when nothing blocks it now: the original wake's, or its re-offer's. */
+function stopRef(id: number, blocks: ReadonlyMap<string, Block>, endedAt: string): string {
+  const block = blocks.get(targetKey({ stop: id }));
+  return block !== undefined && block.at >= endedAt ? reofferRef(`${STOP_REF}:${id}`, block) : `${STOP_REF}:${id}`;
+}
+
+function isQueued(store: Store, sourceRef: string): boolean {
+  return store.prepare<[string], number>("SELECT 1 FROM event_queue WHERE source_ref = ?").pluck().get(sourceRef) !== undefined;
+}
+
 /** Any crew member's run sessions in this project's checkout (a playbook's runs too, not only the Manager's page runs) that ended a turn with no held call while their run is open; matched to the project by `runContextOf`, as cards are. */
 function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, blocks: ReadonlyMap<string, Block>): number {
   const recent = store
@@ -481,10 +494,17 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
     .all(p.path, resolve(p.path), p.settings.set_at);
   // D100: a stop with a block recorded is read too, whenever it ended, so it is offered again once the block clears.
   const ids = [...new Set([...recent, ...blockedStops(blocks).slice(0, STOP_SCAN_LIMIT)])];
+  const blockNow = kindsBlock(p, [RUN_STOP_QUESTION], catalog);
+  // One read of the run files per pass, and none when no stop gets that far: it is the same answer for every session.
+  let active: { readonly id: string | undefined } | undefined;
   let n = 0;
   for (const id of ids) {
     const status = store.prepare<[number], string>("SELECT status FROM sessions WHERE id = ?").pluck().get(id);
     if (status === undefined || !(CONTINUABLE_STATUSES as readonly string[]).includes(status)) continue;
+    const endedAt = store.prepare<[number], string | null>("SELECT ended_at FROM sessions WHERE id = ?").pluck().get(id) ?? "";
+    // Its wake is already queued and nothing blocks it now, so a pass could only queue the same one again (`enqueueEvent`
+    // keeps one per `source_ref`): said first, since the rest reads every run file in the project, on every tick.
+    if (blockNow === undefined && isQueued(store, stopRef(id, blocks, endedAt))) continue;
     // D93: the owner stopped it for the Loomwright update hold, which resumes its run when it lifts: nothing stalled.
     if (status === "stopped" && endReason(store, id) === HOLD_STOP_REASON) continue;
     // D102: it could not sign in with the run login (`cli-login`): the kernel's run-login card asks the owner to sign in
@@ -496,10 +516,11 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
     if (held > 0 || laterRunSessionOf(store, id, ctx.launch) !== undefined || continuationQueued(store, id)) continue;
     // D78: the run moved on without the owner (its resume or a coordinator wake is queued): nothing stopped.
     if (stopMovedOn(store, id) !== undefined) continue;
-    const runId = activeRunId(store, p.path);
+    // Its own run is done, so it did not stop short of it: one file, before every run file in the project is read.
+    if (typeof ctx.launch.run.run_id === "string" && isRunFileDone(p.path, ctx.launch.run.run_id)) continue;
+    const runId = (active ??= { id: activeRunId(store, p.path) }).id;
     if (runId === undefined) continue;
-    const endedAt = store.prepare<[number], string | null>("SELECT ended_at FROM sessions WHERE id = ?").pluck().get(id) ?? "";
-    const offer = offerOf(store, p, { target: { stop: id }, base: `lw-manager-stop:${id}`, askedAt: endedAt, blockNow: kindsBlock(p, [RUN_STOP_QUESTION], catalog), runKnown: true, wakeBlocked: true }, blocks, now);
+    const offer = offerOf(store, p, { target: { stop: id }, base: `${STOP_REF}:${id}`, askedAt: endedAt, blockNow, runKnown: true, wakeBlocked: true }, blocks, now);
     if (offer === undefined) continue;
     const coming = resumeComing(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId);
     const last = lastSessionMessage(store, id);

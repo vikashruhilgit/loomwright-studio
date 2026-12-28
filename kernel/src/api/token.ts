@@ -3,6 +3,7 @@
 // Every Keychain call goes through src/auth/keychain.ts.
 import { randomBytes as nodeRandomBytes } from "node:crypto";
 import type { KeychainReader, KeychainWriter } from "../auth/keychain.js";
+import { words } from "../host/words.js";
 
 /** The Keychain item (service name) holding the API token. */
 export const API_TOKEN_KEYCHAIN_SERVICE = "loomwright-studio-api";
@@ -31,7 +32,7 @@ export function isApiTokenShape(value: string): boolean {
 function checked(value: string): string {
   if (!isApiTokenShape(value)) {
     throw new ApiTokenError(
-      `Keychain item "${API_TOKEN_KEYCHAIN_SERVICE}" does not hold a kernel API token (64 hex characters); delete the item and restart the kernel to generate a new one`,
+      `${words().keyStore} item "${API_TOKEN_KEYCHAIN_SERVICE}" does not hold a kernel API token (64 hex characters); delete the item and restart the kernel to generate a new one`,
     );
   }
   return value;
@@ -64,5 +65,5 @@ export function ensureApiToken(
   const stored = reader.read(API_TOKEN_KEYCHAIN_SERVICE);
   if (stored !== undefined) return checked(stored);
   if (addError !== undefined) throw addError;
-  throw new ApiTokenError(`Keychain item "${API_TOKEN_KEYCHAIN_SERVICE}" is still absent after adding it`);
+  throw new ApiTokenError(`${words().keyStore} item "${API_TOKEN_KEYCHAIN_SERVICE}" is still absent after adding it`);
 }

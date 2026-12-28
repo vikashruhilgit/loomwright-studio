@@ -12,7 +12,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { readBounded } from "./bounded-read.js";
-import { LOOMWRIGHT_CONTRACT_ERROR_REASONS, LoomwrightContractError, parseLoomwrightContract, readLoomwrightContractText } from "./contract.js";
+import { CONTRACT_FILE, LOOMWRIGHT_CONTRACT_ERROR_REASONS, LoomwrightContractError, parseLoomwrightContract, readLoomwrightContractText } from "./contract.js";
 import type { LoomwrightContract, LoomwrightContractErrorReason } from "./contract.js";
 
 /** Where Claude Code records installed plugins. */
@@ -256,6 +256,26 @@ export function resolveLoomwrightInstallWithText(options: ResolveLoomwrightInsta
     );
   }
   return { installPath: winner.installPath, ...readContract(winner.installPath), source: "installed_plugins", scope: winner.scope };
+}
+
+/** One file's identity and last write, or `missing`. */
+function fileMark(path: string): string {
+  try {
+    const st = statSync(path, { bigint: true });
+    return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch {
+    return "missing";
+  }
+}
+
+/**
+ * A mark of the files that decide which install is active with no `configured` path, and its version (`installPath` is
+ * the install last resolved). While it is the same, `resolveLoomwrightInstall()` would answer that install again, so a
+ * caller on every tick need not read and parse them each time.
+ */
+export function activeInstallMark(installPath: string): string {
+  const file = resolve(defaultInstalledPluginsPath());
+  return [file, fileMark(file), fileMark(userSettingsPathFor(file)), fileMark(join(installPath, CONTRACT_FILE))].join("\0");
 }
 
 /** Every `LoomwrightAdapterStatus` error reason: the adapter's, plus `status_threw` for a status reader that threw. */

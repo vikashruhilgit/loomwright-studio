@@ -195,6 +195,39 @@ describe("D142: the loop-lag guard names the next stall", () => {
     expect(calls).toEqual(["enable", "reset", "reset", "cancel", "disable"]);
   });
 
+  it("D241: says the first hold at once, then at most one line per period: the worst of it, and how many there were", () => {
+    let maxNs = 0;
+    const histogram: LagHistogram = { get max() { return maxNs; }, percentile: () => 25e6, enable: () => undefined, disable: () => undefined, reset: () => undefined };
+    let tick: (() => void) | undefined;
+    const lines: string[] = [];
+    const stop = startLoopLagWatch(
+      { timings: () => ({}), thresholdMs: 500, windowMs: 10_000, logEveryMs: 60_000 },
+      { histogram, log: (l) => lines.push(l), every: (fn) => ((tick = fn), () => undefined) },
+    );
+    const windows = (...ms: readonly number[]): void => {
+      for (const m of ms) {
+        maxNs = m * 1e6;
+        tick?.();
+      }
+    };
+    windows(700);
+    expect(lines).toHaveLength(1);
+    windows(800, 2_500, 900, 100, 100);
+    expect(lines).toHaveLength(1);
+    windows(100);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatch(/held up to 2500 ms .*; the worst of 3 such windows since the last line$/);
+    // Quiet for longer than the period: the next hold is said at once again, on its own.
+    windows(100, 100, 100, 100, 100, 100, 100, 600);
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toMatch(/held up to 600 ms/);
+    expect(lines[2]).not.toContain("the worst of");
+    // One held back when the kernel stops is said then.
+    windows(900);
+    stop();
+    expect(lines).toHaveLength(4);
+  });
+
   it("the main loop times each tick, due-work run and event, and takeTimings names the slowest once", async () => {
     const busy = (ms: number): void => {
       const end = performance.now() + ms;

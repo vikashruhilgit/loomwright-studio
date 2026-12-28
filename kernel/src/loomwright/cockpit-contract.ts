@@ -19,6 +19,7 @@
 // loads, may import it.
 import { isAbsolute, resolve } from "node:path";
 import { isInsideResolved } from "../protected-paths.js";
+import { words } from "../host/words.js";
 
 /** Where a resolved cockpit entry came from. */
 export type CockpitSource = "contract" | "pinned";
@@ -424,7 +425,9 @@ function scriptBasename(value: unknown): string | undefined {
 const APPROVAL_WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
   user_settings: "it writes your user-scope Claude settings",
   memory_branch: "it writes to the project's memory branch",
-  egress: "it sends data off this Mac",
+  get egress() {
+    return `it sends data off this ${words().computer}`;
+  },
   file_borne_commands: "it runs command lines read from a file",
 });
 
@@ -576,8 +579,20 @@ export function parseCockpitSections(raw: Raw, installPath: string, drop: DropNo
   };
 }
 
-/** The default warn sink: one line on stderr (the kernel's `warn` dependency idiom). */
-export const defaultCockpitWarn = (line: string): void => void process.stderr.write(`${line}\n`);
+/** The lines `defaultCockpitWarn` wrote; past the bound it starts over, so a line may come again but never every read. */
+const warned = new Set<string>();
+const MAX_WARNED = 500;
+
+/**
+ * The default warn sink: one line on stderr (the kernel's `warn` dependency idiom), once per line. The contract is read
+ * many times a minute, and one install's four dropped fields once made 472,000 lines, 80 MB, of the kernel's log.
+ */
+export const defaultCockpitWarn = (line: string): void => {
+  if (warned.has(line)) return;
+  if (warned.size >= MAX_WARNED) warned.clear();
+  warned.add(line);
+  process.stderr.write(`${line}\n`);
+};
 
 // ---- The pinned table -------------------------------------------------------------------------------------------
 

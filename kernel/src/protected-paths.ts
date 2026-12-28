@@ -3,11 +3,15 @@
 // access), so the kernel never runs from one (`studio service install`
 // refuses such an install target, H07) and never starts or resumes a session
 // whose `cwd` is in one (`SessionManager`, `protected_cwd`). A fixed safety
-// mechanism, not a playbook policy: there is no setting that widens it.
+// mechanism, not a playbook policy: there is no setting that widens it. The
+// rule is the Mac's own: on Windows the kernel runs in Studio's Linux, where
+// nothing closes these folders, so no folder is protected (D238).
 //
-// A leaf module: it imports nothing from `service/` or `sessions/`.
+// A leaf module: it imports nothing from `service/` or `sessions/`, and only
+// the host in use from `host/` (`current.ts`, itself a leaf).
 import { realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { computer } from "./host/current.js";
 
 /**
  * The protected locations, relative to the home dir (D31, `docs/decisions/D31.md`):
@@ -16,6 +20,11 @@ import { basename, dirname, join, resolve, sep } from "node:path";
  * the session `cwd` check both read it.
  */
 export const PROTECTED_LOCATIONS: readonly string[] = ["Documents", "Desktop", "Downloads", join("Library", "Mobile Documents")];
+
+/** Whether this computer closes those folders to the kernel: only a Mac does. */
+export function protectsFolders(): boolean {
+  return computer() === "mac";
+}
 
 /** The same list as `~/…` for messages. */
 export function protectedLocationsText(): string {
@@ -159,8 +168,9 @@ export function isInsideResolved(path: string, root: string): boolean {
  * after symlink resolution where it exists). Each location is compared both as
  * written and resolved, so a symlinked home or folder can't hide it, and both
  * the path and the location also without a `/System/Volumes/Data` firmlink
- * prefix, so that alias of the same folder can't hide it either.
+ * prefix, so that alias of the same folder can't hide it either. Always false
+ * where the computer protects none (`protectsFolders`).
  */
 export function isProtectedPath(path: string, homeDir: string): boolean {
-  return PROTECTED_LOCATIONS.some((location) => isInsidePath(path, join(resolve(homeDir), location)));
+  return protectsFolders() && PROTECTED_LOCATIONS.some((location) => isInsidePath(path, join(resolve(homeDir), location)));
 }
