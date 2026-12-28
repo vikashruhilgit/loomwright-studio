@@ -7,6 +7,7 @@ import { WORDS } from "../platform/words";
 
 const SCREENS: Readonly<Record<string, string>> = {
   chat: "Chat",
+  browser: "Browser",
   team: "Team",
   approvals: "Approvals",
   sessions: "Sessions",
