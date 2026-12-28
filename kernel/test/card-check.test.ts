@@ -235,10 +235,10 @@ describe("the check's session (D199)", () => {
 
   it("no other session is offered the recording tools, and no charter can name them", async () => {
     expect(kernel.contributions.tools.map((t) => t.name)).not.toContain(CARD_CHECK_RECORD_TOOL);
-    await kernel.sessions.startSession({ agent: "wright", prompt: "hi", model: "m", permissionMode: "default", cwd: tmp, policy: { allowedTools: ["Read"], allowedBashPrefixes: [] } });
+    await kernel.sessions.startSession({ agent: "wright", prompt: "hi", model: "m", permissionMode: "default", cwd: tmp, policy: { allowedTools: ["Read", "mcp__kernel__kernel_task_create"], allowedBashPrefixes: [] } });
     expect(Object.keys(toolsOf(lastCall()))).toContain("kernel_task_create");
     expect(Object.keys(toolsOf(lastCall()))).not.toContain(CARD_CHECK_RECORD_TOOL);
-    expect(lastCall().options.tools).toBeUndefined();
+    expect(lastCall().options.tools).toEqual(["Read"]);
   });
 
   it("the SDK can list both tools", async () => {

@@ -333,7 +333,7 @@ describe("composer workspace memory", () => {
 
     refuse = true;
     await awayAndBack("#/chat/pim");
-    await screen.findByText("boom");
+    await screen.findByText("Its workspaces couldn't be read: something failed inside the kernel.");
     expect(picker().value).toBe("");
 
     refuse = false;

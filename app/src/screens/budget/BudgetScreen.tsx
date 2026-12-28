@@ -47,7 +47,6 @@ import {
   bandText,
   count,
   daySeries,
-  failureDetail,
   filterActive,
   isEmptyUsage,
   latestQuery,
@@ -68,6 +67,8 @@ import type { CapReadState } from "./Tables";
 import "./budget.css";
 import { navigation, useKept, usePlaceName } from "../../shell/navigation";
 import { replyFailed } from "../schedules/model";
+import { ReadFailure, isDown, untold } from "../../components/Failure/ReadFailure";
+import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
 
 type View = "overview" | "audit";
 
@@ -76,6 +77,8 @@ function isEditable(target: HTMLElement): boolean {
 }
 
 const latestBuild = (): Record<string, string> => latestQuery(LATEST_COUNT);
+
+const READ: ReadStep = { action: "Read the usage", request: "GET /budget/usage" };
 
 export interface BudgetScreenProps {
   readonly api: StudioBridge;
@@ -126,7 +129,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
 
   const live = connection.state === "live";
   const connectionDown = reach.offline;
-  const offline = connectionDown || read.latest?.kind === "unreachable" || (view === "overview" && latestView.latest?.kind === "unreachable");
+  const offline = connectionDown || isDown(read.latest) || (view === "overview" && isDown(latestView.latest));
 
   // A live event reads the usage again, and what the current view shows of the log (the overview's three events; the audit view follows itself).
   const refetchLatest = latestView.refetch;
@@ -225,7 +228,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
   const usage = read.lastOk ?? (keepLastData ? lastRead : undefined);
   const shown = usage !== undefined;
   // While the shell's band explains the outage, a failed read's request text is not shown.
-  const failed = !reach.shellBand && read.latest !== undefined && (read.latest.kind === "refused" || read.latest.kind === "failed") ? read.latest : undefined;
+  const failed = reach.shellBand ? undefined : untold(read.latest);
   const empty = usage !== undefined && isEmptyUsage(usage);
 
   const answered = read.lastOk;
@@ -292,10 +295,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
             <WarnGlyph />
             <h2 className="budget-title">Couldn't load usage</h2>
           </div>
-          <p>{failed.kind === "refused" ? `The kernel answered, but the usage request failed (${failed.status}). Nothing on this screen was changed.` : "The kernel did not answer the usage request. Nothing on this screen was changed."}</p>
-          <div className="budget-fail-detail budget-mono" data-testid={IDS.errorDetail}>
-            {failureDetail("GET /budget/usage", failed)}
-          </div>
+          <ReadFailure latest={failed} step={READ}>{(why) => <p data-testid={IDS.errorDetail}>{`${asSentence(why)} Nothing on this screen was changed.`}</p>}</ReadFailure>
           <div>
             <Button
               size="row"
@@ -312,7 +312,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
           </div>
         </div>
       );
-    } else if (read.latest?.kind === "unreachable" || reach.shellBand || (read.latest === undefined && connectionDown)) {
+    } else if (isDown(read.latest) || reach.shellBand || (read.latest === undefined && connectionDown)) {
       content = (
         <div className="budget-empty" data-testid={IDS.unknown}>
           <h2 className="budget-title">Status unknown</h2>
@@ -362,9 +362,13 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
           </div>
         )}
         {failed === undefined ? null : (
-          <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.notice}>
-            {`Couldn't refresh the usage: ${failureDetail("GET /budget/usage", failed)}. What is shown is the last read.`}
-          </p>
+          <ReadFailure latest={failed} step={READ}>
+            {(why) => (
+              <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.notice}>
+                {`Couldn't refresh the usage: ${why}. What is shown is the last read.`}
+              </p>
+            )}
+          </ReadFailure>
         )}
         <div className="budget-content">
           <div className="budget-scroll">
@@ -375,7 +379,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
               {usage.start_reasons === undefined ? null : <ReasonTable windows={usage.start_reasons} />}
               <AgentTable limits={agentLimits(usage)} roster={roster} />
               <PlaybookTable limits={playbookLimits(usage)} playbooks={playbooks} roster={roster} />
-              <Latest rows={auditRows(latestView.shown?.page, playbooks, roster, nowDate).slice(0, LATEST_COUNT)} loading={latestView.shown === undefined} failed={latestView.latest !== undefined && latestView.latest.kind !== "ok"} onRetry={refetchLatest} offline={offline} now={nowDate} onOpen={() => openAudit()} />
+              <Latest rows={auditRows(latestView.shown?.page, playbooks, roster, nowDate).slice(0, LATEST_COUNT)} loading={latestView.shown === undefined} failed={latestView.latest === undefined || latestView.latest.kind === "ok" ? undefined : latestView.latest} onRetry={refetchLatest} offline={offline} now={nowDate} onOpen={() => openAudit()} />
             </div>
           </div>
           <Inspector

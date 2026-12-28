@@ -247,14 +247,14 @@ describe("the states", () => {
     expect(await screen.findByTestId(IDS.empty)).toBeTruthy();
   });
 
-  it("error: a route failure with no data names the request, its status and its code, apart from the kernel band; Try again reads once more", async () => {
+  it("error: a route failure with no data says why, apart from the kernel band; Try again reads once more", async () => {
     const kernel = createKernel();
     kernel.tree = () => refused(500, { error: "store_unreadable" });
     await mount(kernel);
     const card = await screen.findByTestId(IDS.error);
     expect(card.getAttribute("role")).toBe("alert");
     expect(within(card).getByRole("heading", { level: 2 }).textContent).toBe("Couldn't load memory");
-    expect(text(IDS.errorDetail)).toBe("GET /memory · 500 · store_unreadable");
+    expect(text(IDS.errorDetail)).toBe("Something failed inside the kernel. Nothing on this screen was changed.");
     kernel.tree = () => ok(treeOf(kernel.files));
     fireEvent.click(screen.getByTestId(IDS.retry));
     await screen.findByTestId(IDS.tree);
@@ -265,7 +265,7 @@ describe("the states", () => {
     const kernel = createKernel();
     kernel.tree = () => ok({ nope: true });
     await mount(kernel);
-    expect(text(IDS.errorDetail)).toBe("GET /memory · 200 · invalid_response");
+    expect(text(IDS.errorDetail)).toBe("Studio couldn't read the kernel's answer. Nothing on this screen was changed.");
   });
 
   it("with no data and the kernel not answering it says so, never 'nothing remembered yet', and shows no request text", async () => {
@@ -483,13 +483,13 @@ describe("the tree", () => {
     expect(reads(kernel, "GET /memory/file")[0]?.query).toEqual({ path: PATH });
   });
 
-  it("a file that cannot be read says so and names the code; Try again reads it once more", async () => {
+  it("a file that cannot be read says so; Try again reads it once more", async () => {
     const kernel = await start();
     kernel.file = () => refused(404, { error: "not_found" });
     fireEvent.click(fileButton(PATH));
     const note = await screen.findByTestId(IDS.fileError);
     expect(note.textContent).toContain("Couldn't open this file");
-    expect(note.textContent).toContain("GET /memory/file · 404 · not_found");
+    expect(note.textContent).toContain("Couldn't open this file. The kernel refused.");
     expect(enabled(IDS.edit)).toBe(false);
     kernel.file = (req) => ok({ path: req.query?.path, content: LESSONS, content_hash: sha(LESSONS) });
     fireEvent.click(within(note).getByRole("button", { name: "Try again" }));
@@ -1319,7 +1319,7 @@ describe("skills (D52)", () => {
     await waitFor(() => expect(fileButton(SKILL)).toBeUndefined());
     expect(reads(kernel, "GET /memory").length).toBeGreaterThan(treeReads);
     // The open file is read again, so the view says it is gone rather than offering a retry that answers 404.
-    await waitFor(() => expect(text(IDS.fileError)).toContain("404 · not_found"));
+    await waitFor(() => expect(text(IDS.fileError)).toContain("the last read that answered. The kernel refused."));
   });
 
   it("an unrecognised 2xx is not called a no-op either: not confirmed, and the tree is read again", async () => {

@@ -18,7 +18,7 @@ import type { ApiRequest, AwayResponse, StudioBridge } from "../../api/contract"
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { useLiveStore, useResource } from "../../store/react";
-import { type Reply, failureDetail, replyOf, whenLabel, replyFailed } from "../schedules/model";
+import { type Reply, replyOf, whenLabel, replyFailed } from "../schedules/model";
 import { useFeedRefetch } from "../schedules/useSchedule";
 import { AWAY_PAUSE_LINE, pauseOriginOf } from "../menubar/state";
 import { isRecord, safe } from "./model";
@@ -26,7 +26,10 @@ import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { useAwayRead } from "./useSettings";
 import { useDraft } from "../../shell/navigation";
 import { FailureLine } from "../../components/Failure/Failure";
-import type { FailureReport } from "../../components/Failure/failure-model";
+import { ReadFailure, isDown, untold } from "../../components/Failure/ReadFailure";
+import { type FailureReport, type ReadStep, asSentence } from "../../components/Failure/failure-model";
+
+const READ: ReadStep = { action: "Read the away setting", request: "GET /away" };
 
 /** The ids the unit tests target. */
 export const AWAY_TEST_IDS = {
@@ -198,7 +201,7 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
   useFeedRefetch(newest, refetch);
 
   const parsed = latest?.kind === "ok" ? parseAway(latest.body) : undefined;
-  const readFailure = latest === undefined || latest.kind === "unreachable" ? undefined : latest.kind === "ok" ? (parsed === undefined ? "GET /away · the answer is not the away setting" : undefined) : failureDetail("GET /away", latest);
+  const unread = latest?.kind === "ok" ? (parsed === undefined ? latest : undefined) : untold(latest);
 
   // A readable answer (or a write's) becomes the shown state. The fields follow the stored numbers unless the owner is
   // mid-edit (an open draft, or numbers that differ from the shown setting): then only the summary and the pending line
@@ -289,17 +292,14 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
 
   let body: ReactNode;
   if (away === undefined) {
-    if (readFailure !== undefined) {
+    if (unread !== undefined) {
       body = (
         <div className="settings-fail" role="alert" data-testid={IDS.error}>
           <div className="settings-fail-head">
             <WarnGlyph />
             <h3 className="settings-title">Couldn't read the away setting</h3>
           </div>
-          <p>Nothing was changed.</p>
-          <div className="settings-fail-detail settings-mono" data-testid={IDS.errorDetail}>
-            {readFailure}
-          </div>
+          <ReadFailure latest={unread} step={READ}>{(why) => <p data-testid={IDS.errorDetail}>{`${asSentence(why)} Nothing was changed.`}</p>}</ReadFailure>
           <div>
             <Button size="row" variant="secondary" disabled={offline} onClick={refetch} data-testid={IDS.retry}>
               Try again
@@ -307,7 +307,7 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
           </div>
         </div>
       );
-    } else if (offline || latest?.kind === "unreachable") {
+    } else if (offline || isDown(latest)) {
       body = (
         <p className="settings-text" data-testid={IDS.unknown}>
           Unknown until the kernel answers.
@@ -318,10 +318,14 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
     const showFields = on || drafting;
     body = (
       <>
-        {readFailure === undefined ? null : (
-          <p className="settings-notice" data-tone="danger" role="alert">
-            {`Couldn't refresh the away setting: ${readFailure}. What is shown is the last read.`}
-          </p>
+        {unread === undefined ? null : (
+          <ReadFailure latest={unread} step={READ}>
+            {(why) => (
+              <p className="settings-notice" data-tone="danger" role="alert">
+                {`Couldn't refresh the away setting: ${why}. What is shown is the last read.`}
+              </p>
+            )}
+          </ReadFailure>
         )}
         <ul className="settings-box" aria-label="Away">
           <li>

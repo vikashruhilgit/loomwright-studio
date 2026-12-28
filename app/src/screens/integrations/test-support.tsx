@@ -159,6 +159,7 @@ export function createKernel(setup: Setup = {}): Kernel {
   };
   fake.route("GET /status", () => ok(STATUS));
   fake.route("GET /agents", () => ok({ agents: kernel.roster }));
+  fake.route("GET /repos/policy", () => ok({ repos: [] }));
   fake.route("GET /connectors", (req) => kernel.connectors(req));
   fake.route("POST /connectors/github/token", (req) => kernel.token(req));
   fake.route("POST /connectors/github/disconnect", (req) => kernel.disconnect(req));

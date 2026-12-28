@@ -66,7 +66,6 @@ const TEXT: readonly (readonly [string, string, string, string])[] = [
   [".memory-state-note", "ink-secondary", "ground", "the empty state's note"],
   [".memory-fail-title", "danger", "surface", "the route-failure card's heading"],
   [".memory-fail-note", "ink-secondary", "surface", "the route-failure card's note"],
-  [".memory-fail-detail", "ink", "surface-sunken", "the route-failure detail line"],
   [".memory-band", "attention", "attention-soft", "the conflict's attention band"],
 ];
 

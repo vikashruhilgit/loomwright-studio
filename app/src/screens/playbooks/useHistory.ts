@@ -16,6 +16,7 @@
 // remount (the owner went to another screen and back while the kernel was away)
 // starts from the last known answers instead of an empty map. The hold is per
 // bridge object, so one kernel's answers never reach another bridge's screen.
+import { type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiResult, BudgetUsageResponse, PlaybookRun, PlaybookRunsResponse, PlaybookVersion, PlaybookVersionsResponse, StudioBridge } from "../../api/contract";
 import { useKernelReach } from "../../shell/last-known";
@@ -26,6 +27,8 @@ export interface Read<T> {
   readonly data: T | undefined;
   /** The latest answer was a refusal or never reached the kernel (the last `data` is kept). */
   readonly failed: boolean;
+  /** That latest answer, when it failed. */
+  readonly unread?: Unread | undefined;
   /** An answer, ok or not, has arrived for this key. */
   readonly settled: boolean;
 }
@@ -102,6 +105,7 @@ function useKeyedRead<T>(api: StudioBridge, key: string | undefined, load: () =>
           key,
           data: result.ok ? result.body : prev.key === key ? prev.data : startOf<T>(holdOf(api), key).data,
           failed: !result.ok,
+          unread: result.ok ? undefined : unreadOf(result),
           settled: true,
         }));
       });
@@ -132,7 +136,7 @@ function useKeyedRead<T>(api: StudioBridge, key: string | undefined, load: () =>
   useRefetchOnReturn(api, live, refetch);
 
   const current = held.key === key ? held : startOf<T>(holdOf(api), key);
-  return { data: current.data, failed: current.failed, settled: current.settled, refetch };
+  return { data: current.data, failed: current.failed, unread: current.unread, settled: current.settled, refetch };
 }
 
 /** `GET /playbooks/:id/runs`: the newest page (the kernel's default size), for the open playbook. */
@@ -144,7 +148,7 @@ export function useRuns(api: StudioBridge, playbookId: number | undefined, event
     eventId,
     live,
   );
-  return { data: read.data?.runs, failed: read.failed, settled: read.settled, refetch: read.refetch };
+  return { data: read.data?.runs, failed: read.failed, unread: read.unread, settled: read.settled, refetch: read.refetch };
 }
 
 /** `GET /playbooks/:id/versions`: every version, newest first, for the open playbook. */
@@ -156,7 +160,7 @@ export function useVersions(api: StudioBridge, playbookId: number | undefined, e
     eventId,
     live,
   );
-  return { data: read.data?.versions, failed: read.failed, settled: read.settled, refetch: read.refetch };
+  return { data: read.data?.versions, failed: read.failed, unread: read.unread, settled: read.settled, refetch: read.refetch };
 }
 
 /** The counted tokens each playbook has used today, by slug: the kernel's own `limits[]` rows of scope `playbook`. */

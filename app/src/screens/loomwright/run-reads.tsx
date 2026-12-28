@@ -1,8 +1,7 @@
 // D188, D193: what this checkout's runs are doing now, read once for the tabs that show it (Runs and Requirements).
 import type { RunQueueResponse, StudioBridge } from "../../api/contract";
-import type { FailedReply } from "../../components/Failure/ReadFailure";
-import { readFailureOf } from "../../components/Failure/failure-model";
-import { type Reply, replyOf, resultOf } from "../schedules/model";
+import { type FailedReply, alsoOf } from "../../components/Failure/ReadFailure";
+import { type Reply, replyOf } from "../schedules/model";
 import { readPausedRuns } from "../tasks/ParkedRunCard";
 import { readLanes, readRunQueue, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
@@ -22,7 +21,7 @@ type RunReadsFailed = readonly [FailedRunRead, ...FailedRunRead[]];
 export function RunReadsProblem({ problem, testId }: { readonly problem: RunReadsFailed | null; readonly testId: string }) {
   if (problem === null) return null;
   const [first, ...rest] = problem;
-  const more = rest.map(({ route, reply }) => ["Also", `${READS[route]}: ${readFailureOf(resultOf(reply), { action: READS[route], request: route }).report.code}`] as const);
+  const more = rest.map(({ route, reply }) => alsoOf(reply, { action: READS[route], request: route }));
   return (
     <Unreadable latest={first.reply} route={first.route} more={more}>
       {(why) => <Note testId={testId}>{`Studio can't read ${problem.map((p) => p.what).join(" or ")} right now (${why}), so a run's card may be missing what it waits for.`}</Note>}

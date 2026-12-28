@@ -8,6 +8,8 @@
 // Every string from the kernel (a path, a file name, a refusal's code, a file's text) is
 // untrusted: a React text child, never markup. A file's text goes into a `<pre>` or a
 // `<textarea>`, which are text.
+import { ReadFailure, ReadSentence, type Unread, isDown } from "../../components/Failure/ReadFailure";
+import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
 import { useMemo } from "react";
 import type { ReactNode, Ref } from "react";
 import type { MemoryConflictError, MemoryFileEntry, MemoryFileResponse, MemoryTreeResponse, RosterEntry } from "../../api/contract";
@@ -38,11 +40,10 @@ import {
   memoryRoot,
   modifiedText,
   nameInFolder,
-  refusalLine,
   sizeText,
   versionOf,
 } from "./model";
-import type { MemoryDraft, Refusal } from "./model";
+import type { MemoryDraft } from "./model";
 import "./memory.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { SkeletonRows } from "../../components/Skeleton";
@@ -112,6 +113,8 @@ export function MemoryLoading({ announcement, offline }: { readonly announcement
   );
 }
 
+export const READ_MEMORY: ReadStep = { action: "Read the memory", request: "GET /memory" };
+
 export function MemoryFailure({
   error,
   announcement,
@@ -119,27 +122,22 @@ export function MemoryFailure({
   band,
   onRetry,
 }: {
-  readonly error: Refusal | undefined;
+  readonly error: Unread;
   readonly announcement: string;
   readonly offline: boolean;
   readonly band: boolean;
   readonly onRetry: () => void;
 }) {
-  const noAnswer = error === undefined || error.status === 0;
   return (
     <MemoryFrame state="error" announcement={announcement} offline={offline} band={band}>
       <div className="memory-fail" role="alert" data-testid={IDS.error}>
         <h2 className="memory-fail-title">Couldn't load memory</h2>
-        <p className="memory-fail-note">
-          {noAnswer
-            ? "The kernel isn't answering, so memory can't be read until it is back. This screen reads again on its own."
-            : "The kernel answered, but the memory request failed. Nothing on this screen was changed."}
-        </p>
-        {/* A request nobody answered has no request line to show (the band says the kernel is away); a refusal names its request and status. */}
-        {noAnswer ? null : (
-          <p className="memory-fail-detail" data-testid={IDS.errorDetail}>
-            {refusalLine("GET /memory", error)}
-          </p>
+        {isDown(error) ? (
+          <p className="memory-fail-note">The kernel isn't answering, so memory can't be read until it is back. This screen reads again on its own.</p>
+        ) : (
+          <ReadFailure latest={error} step={READ_MEMORY}>
+            {(why) => <p className="memory-fail-note" data-testid={IDS.errorDetail}>{`${asSentence(why)} Nothing on this screen was changed.`}</p>}
+          </ReadFailure>
         )}
         <div>
           <Button size="row" data-testid={IDS.retry} onClick={onRetry}>
@@ -311,7 +309,7 @@ interface FileViewProps {
   /** The file as last read; `undefined` until the first read answers. */
   readonly file: MemoryFileResponse | undefined;
   /** The last read of this file did not go through. */
-  readonly readError: Refusal | undefined;
+  readonly readError: Unread | undefined;
   readonly offline: boolean;
   readonly now: number;
   readonly editRef: Ref<HTMLButtonElement>;
@@ -372,13 +370,16 @@ export function FileView({ path, dataDir, home, entry, file, readError, offline,
         </dd>
       </dl>
       {readError === undefined ? null : (
-        <p className="memory-note" data-tone="danger" role="alert" data-testid={IDS.fileError}>
-          {file === undefined ? "Couldn't open this file" : "Couldn't read this file again; the text below is from the last read that answered"} (
-          {readError.status === 0 ? "the kernel isn't answering" : refusalLine("GET /memory/file", readError)}).{" "}
-          <button type="button" className="memory-link" onClick={onRetry}>
-            Try again
-          </button>
-        </p>
+        <ReadSentence latest={readError} step={{ action: "Read a memory file", request: "GET /memory/file" }} of={path} down="The kernel isn't answering.">
+          {(why) => (
+            <p className="memory-note" data-tone="danger" role="alert" data-testid={IDS.fileError}>
+              {`${file === undefined ? "Couldn't open this file." : "Couldn't read this file again; the text below is from the last read that answered."} ${why} `}
+              <button type="button" className="memory-link" onClick={onRetry}>
+                Try again
+              </button>
+            </p>
+          )}
+        </ReadSentence>
       )}
       {file === undefined ? (
         readError === undefined ? (

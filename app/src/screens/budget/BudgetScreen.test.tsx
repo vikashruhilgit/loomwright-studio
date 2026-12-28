@@ -389,14 +389,13 @@ describe("the states", () => {
     expect(screen.getAllByTestId(IDS.playbookRow)[0]?.textContent).toContain("review-prs");
   });
 
-  it("a route failure with no data: a card naming the usage request and its status, distinct from the band; Try again reads once more", async () => {
+  it("a route failure with no data: a card saying why, distinct from the band; Try again reads once more", async () => {
     let failing = true;
     const kernel = await start({ usageRoute: () => (failing ? refused(500, { error: "store_unreadable" }) : ok(populatedUsage())) });
     const card = await screen.findByTestId(IDS.error);
     expect(card.getAttribute("role")).toBe("alert");
     expect(within(card).getByRole("heading", { level: 2 }).textContent).toBe("Couldn't load usage");
-    expect(card.textContent).toContain("usage request failed (500)");
-    expect(screen.getByTestId(IDS.errorDetail).textContent).toBe("GET /budget/usage · 500 · store_unreadable");
+    expect(screen.getByTestId(IDS.errorDetail).textContent).toBe("Something failed inside the kernel. Nothing on this screen was changed.");
     expect(screen.queryByTestId(IDS.dayTable)).toBeNull();
     failing = false;
     fireEvent.click(screen.getByTestId(IDS.retry));
@@ -410,7 +409,7 @@ describe("the states", () => {
     kernel.usageRoute = () => refused(500, { error: "store_unreadable" });
     emit(kernel, "session_status");
     const notice = await screen.findByTestId(IDS.notice);
-    expect(notice.textContent).toContain("Couldn't refresh the usage: GET /budget/usage · 500 · store_unreadable");
+    expect(notice.textContent).toContain("Couldn't refresh the usage: something failed inside the kernel.");
     expect(screen.getAllByTestId(IDS.dayRow)).toHaveLength(7);
     expect(screen.queryByTestId(IDS.error)).toBeNull();
   });
@@ -651,7 +650,7 @@ describe("latest in the audit log", () => {
     kernel.fake.route("GET /audit", () => ({ ok: false, status: 500, body: { error: "store_unreadable" } }));
     render(view(kernel));
     const latest = await screen.findByTestId(IDS.latest);
-    await waitFor(() => expect(latest.textContent).toContain("The latest events can't be read right now."));
+    await waitFor(() => expect(latest.textContent).toContain("The latest events can't be read: "));
     expect(latest.querySelector("[data-loading]")).toBeNull();
   });
 
@@ -860,22 +859,21 @@ describe("the audit log", () => {
     await waitFor(() => expect(screen.getByTestId(IDS.footer).textContent).toBe("Showing rows 9–16 · page 2 · newest first"));
   });
 
-  it("a failed read says which request, keeps the rows already shown", async () => {
+  it("a failed read says why, keeps the rows already shown", async () => {
     const kernel = await start();
     await openLog();
     kernel.auditRoute = () => refused(500, { error: "store_unreadable" });
     emit(kernel, "session_status");
     const notice = await screen.findByTestId(IDS.auditError);
-    expect(notice.textContent).toContain("Couldn't refresh the audit log: GET /audit · 500 · store_unreadable");
+    expect(notice.textContent).toContain("Couldn't refresh the audit log: something failed inside the kernel.");
     expect(screen.getAllByTestId(IDS.auditRow)).toHaveLength(8);
   });
 
-  it("an audit failure with nothing shown names the audit request", async () => {
+  it("an audit failure with nothing shown says why", async () => {
     await start({ auditRoute: () => refused(500, { error: "store_unreadable" }) });
     fireEvent.click(await screen.findByTestId(IDS.auditButton));
     const card = await screen.findByTestId(IDS.auditError);
-    expect(card.textContent).toContain("audit request failed (500)");
-    expect(card.textContent).toContain("GET /audit · 500 · store_unreadable");
+    expect(card.textContent).toContain("Something failed inside the kernel. Nothing on this screen was changed.");
   });
 });
 

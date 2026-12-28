@@ -55,7 +55,8 @@ import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { admittedScriptForm, LANE_SAMPLER, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
-import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
+import { MCP_PROXY_SESSION_PREFIX, TOOL_SEARCH, builtInTools, listsOnlyAllowed, loadsOnDemand } from "./tool-list.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, TOOL_DEFERRAL_ON, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
@@ -68,7 +69,7 @@ import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contex
 import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
 import { talkVerdict } from "./talk-hold.js";
 import { ALWAYS_HELD_TOOLS, EMAIL_DRAFT_TOOL, EMAIL_READ_TOOLS, EMAIL_SEND_TOOL, GITHUB_WRITE_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
-import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
+import type { NeverCategory, ToolCallClass, ToolDecision, ToolDecisionReason } from "./policy.js";
 import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
@@ -212,12 +213,6 @@ function checkedVerdict(value: unknown): HeldToolVerdict | undefined {
  * it back: a session that started as a dry run stays one on every resume.
  */
 const DRY_RUN_EVENT = "session_dry_run";
-/**
- * The session name prefix of an MCP connector's proxy tools (`mcp__kernel__`
- * plus the kernel's `kernel_mcp_`): the only names `mcpProxyToolsFor` may add
- * to a session's `allowedTools` (`#grantedProxyTools`).
- */
-const MCP_PROXY_SESSION_PREFIX = "mcp__kernel__kernel_mcp_";
 /** D128: the `session_status` reason of an `interrupted` session the owner dismissed (`abandonSession`). */
 export const DISMISSED_REASON = "dismissed_by_owner";
 /** The bundled CLI's executable name; the reaper kills only groups led by it (or leaderless). */
@@ -1003,7 +998,7 @@ const defaultSchedule = (fn: () => void, ms: number): CancelTimer => {
  *
  * - isolation: `settingSources: []`, `strictMcpConfig: true` (no MCP server but
  *   the kernel's own, D189), one local Loomwright plugin, the auth
- *   provider's env with the SDK's tool deferral off (`TOOL_DEFERRAL_OFF`),
+ *   provider's env with the SDK's tool deferral off (`TOOL_DEFERRAL_OFF`; on, for many connection tools, D248),
  *   explicit `model` and `permissionMode` (never
  *   `bypassPermissions`), streaming input, `includeHookEvents: true`;
  * - a kernel `PreToolUse` hook that decides every tool call from the
@@ -2130,7 +2125,7 @@ export class SessionManager {
    */
   #launch(live: LiveSession, config: LaunchConfig): Attempt {
     // Fresh servers for every launch attempt (a server instance cannot reconnect).
-    const mcpServers = this.#mcpServers?.({ sessionId: live.id, agent: config.agent, task: config.task, connectors: live.policy.connectors ?? [], ...(live.policy.onlyAllowedTools === true ? { only: live.policy.allowedTools } : {}) });
+    const mcpServers = this.#mcpServers?.({ sessionId: live.id, agent: config.agent, task: config.task, connectors: live.policy.connectors ?? [], ...(listsOnlyAllowed(live.policy) ? { only: live.policy.allowedTools } : {}) });
     let markExited!: () => void;
     const exited = new Promise<void>((resolve) => {
       markExited = resolve;
@@ -2143,7 +2138,7 @@ export class SessionManager {
     const streamEnded = new Promise<void>((resolve) => {
       markStreamEnded = resolve;
     });
-    const launchEnv: ChildEnv = { ...config.env, ...TOOL_DEFERRAL_OFF };
+    const launchEnv: ChildEnv = { ...config.env, ...(loadsOnDemand(live.policy) ? TOOL_DEFERRAL_ON : TOOL_DEFERRAL_OFF) };
     // An inherited override would win over the owner's saved level, or over the model's default when that level isn't
     // sent (probe 25). With nothing saved it stays as it was.
     if (config.effort !== undefined) delete launchEnv[EFFORT_ENV];
@@ -2188,6 +2183,7 @@ export class SessionManager {
     };
     live.attempt = attempt;
 
+    const builtIn = builtInTools(live.policy);
     const options: Options = {
       model: config.model,
       ...(config.effort === undefined || config.effort === null ? {} : { effort: config.effort }),
@@ -2201,9 +2197,9 @@ export class SessionManager {
       // D96: the CLI lists Glob and Grep only when the launch names them (probed on 2.1.284, `read-scope.ts`): pass the
       // policy's own, so a session granted them has them. The gate below still decides every call.
       ...(searchToolOptIn(live.policy.allowedTools).length === 0 ? {} : { allowedTools: searchToolOptIn(live.policy.allowedTools) }),
-      // D199: a session that may use only the tools its policy names lists no other built-in tool (p24). Every other session
-      // passes nothing here and lists the CLI's own set.
-      ...(live.policy.onlyAllowedTools === true ? { tools: live.policy.allowedTools.filter((t) => !t.startsWith("mcp__")) } : {}),
+      // D199, D248: a session lists only the built-in tools its policy could allow (p24). A Loomwright run passes nothing
+      // here and lists the CLI's own set.
+      ...(builtIn === undefined ? {} : { tools: builtIn }),
       plugins: [{ type: "local", path: config.loomwrightPath }],
       // Start and resume share this line, so they cannot diverge; the kernel's value wins.
       env: launchEnv,
@@ -3770,7 +3766,9 @@ export class SessionManager {
           if (toolUseId !== undefined) live.gatedToolUses.add(toolUseId);
           // A Monitor's `command` is a shell command too (25c): recorded, checked and railed as a Bash call.
           command = shellCommandOf(input.tool_name, input.tool_input);
-          let d = decideToolUse(samplerPinnedPolicy(live.policy, command, () => this.getSession(live.id)?.cwd), input.tool_name, input.tool_input);
+          // D248: loading a tool's description runs nothing and grants nothing, and it can find only what this session lists.
+          const searches = input.tool_name === TOOL_SEARCH && loadsOnDemand(live.policy);
+          let d: ToolDecision = searches ? { decision: "allow", reason: "tool_search" } : decideToolUse(samplerPinnedPolicy(live.policy, command, () => this.getSession(live.id)?.cwd), input.tool_name, input.tool_input);
           // D96: a Manager wake reads only its runs' paths and its projects' repos.
           if (d.decision === "allow" && live.policy.readScope !== undefined) {
             const scoped = readScopeVerdict(live.policy.readScope, input.tool_name, input.tool_input, input.cwd);
@@ -3870,7 +3868,7 @@ export class SessionManager {
           // A dry run narrows the policy and the rail: it is read only after both answered.
           // A forced-draft dry run (`forceDraft`) sends an outward call to the draft branch below instead of a would-do entry.
           const dry =
-            live.dryRun === undefined || (live.dryRun.forceDraft && rail.kind === "outward")
+            searches || live.dryRun === undefined || (live.dryRun.forceDraft && rail.kind === "outward")
               ? undefined
               : classifyDryRunCall(input.tool_name, input.tool_input, d, rail);
           // Draft mode records an outward call instead of holding it; the GitHub CLI deny follows it. A rail deny wins over both.
@@ -3878,7 +3876,7 @@ export class SessionManager {
           const githubCli = rail.kind === "deny" ? undefined : githubCliDecision(live.policy, railCall.name, railCall.input);
           // D232: in a talk a change waits for the owner's yes. Asked only of a call every narrower rule lets through.
           const narrowed = d.decision === "deny" || rail.kind === "deny" || boundary?.kind === "boundary" || dry?.kind === "would_do" || draft?.kind === "draft" || githubCli !== undefined;
-          const talk = live.policy.talk === undefined || narrowed ? undefined : talkVerdict(this.#store, live.id, live.policy.talk, input.tool_name, input.tool_input, rail, this.#now());
+          const talk = live.policy.talk === undefined || searches || narrowed ? undefined : talkVerdict(this.#store, live.id, live.policy.talk, input.tool_name, input.tool_input, rail, this.#now());
           if (boundary?.kind === "boundary") {
             // Denied and recorded below like a rail deny: no approval written, no grant looked up, no would-do entry.
             decision = "deny";

@@ -442,14 +442,14 @@ describe("the states", () => {
     expect(screen.getByTestId(IDS.add).textContent).toBe("Add folder…");
   });
 
-  it("error: a card naming the request, nothing changed, and Try again reads once more", async () => {
+  it("error: a card saying why, nothing changed, and Try again reads once more", async () => {
     const kernel = createKernel([ws(1, `${HOME}/code/a`, "o/r")]);
     kernel.read = () => refused(500, { error: "store_unreadable" });
     mount(kernel);
     const card = await screen.findByTestId(IDS.error);
     expect(card.getAttribute("role")).toBe("alert");
     expect(within(card).getByRole("heading").textContent).toBe("Couldn't read your saved workspaces");
-    expect(screen.getByTestId(IDS.errorDetail).textContent).toBe("GET /workspaces · 500 · store_unreadable");
+    expect(screen.getByTestId(IDS.errorDetail).textContent).toBe("Something failed inside the kernel. Nothing was changed.");
     expect(screen.queryByTestId(IDS.add)).toBeNull();
     kernel.read = () => ok({ workspaces: kernel.list });
     fireEvent.click(screen.getByTestId(IDS.retry));
@@ -461,7 +461,7 @@ describe("the states", () => {
     const kernel = createKernel();
     kernel.read = () => ok({ rows: [] });
     mount(kernel);
-    expect((await screen.findByTestId(IDS.errorDetail)).textContent).toBe("GET /workspaces · the answer is not a list of saved workspaces");
+    expect((await screen.findByTestId(IDS.errorDetail)).textContent).toBe("Studio couldn't read the kernel's answer. Nothing was changed.");
   });
 
   it("with the list held, a later failed read keeps the rows and says what is shown is the last read", async () => {
@@ -470,7 +470,7 @@ describe("the states", () => {
     kernel.read = () => refused(503, { error: "busy" });
     kernel.save = () => ok({ workspace: ws(1, `${HOME}/code/a`, "o/r"), note: null });
     fireEvent.click(screen.getByTestId(IDS.add));
-    await screen.findByText(/^Couldn't refresh your saved workspaces: GET \/workspaces · 503 · busy\. What is shown is the last read\.$/);
+    await screen.findByText(/^Couldn't refresh your saved workspaces: something failed inside the kernel\. What is shown is the last read\.$/);
     expect(rows().map((r) => r.dataset.id)).toEqual(["1"]);
   });
 

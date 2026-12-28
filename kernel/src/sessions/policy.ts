@@ -11,6 +11,8 @@ import type { HeldLoomwrightStep, ToolPolicy } from "./types.js";
 
 export type ToolDecisionReason =
   | "tool_allowed"
+  /** D248: the SDK's search for tool descriptions, in a session where it is on (`./tool-list.ts`). Decided in the session gate. */
+  | "tool_search"
   | "tool_not_allowed"
   /** D96: a Manager wake's Read, Glob, Grep or GitHub read outside its `readScope` (`read-scope.ts`). */
   | "read_scope"

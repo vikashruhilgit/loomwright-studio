@@ -26,7 +26,6 @@ import {
   auditQuery,
   auditRows,
   countBadge,
-  failureDetail,
   filterActive,
   countOf,
   filterKey,
@@ -37,10 +36,15 @@ import {
   whenText,
 } from "./model";
 import type { AuditFilter } from "./model";
+import { ReadFailure, isDown, untold } from "../../components/Failure/ReadFailure";
+import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
 import { Skeleton, WarnGlyph } from "./parts";
 import { useAudit } from "./useAudit";
 import { useFeedRefetch } from "./useUsage";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
+
+/** What the audit log's reads are, for a failure's details. */
+export const READ_AUDIT: ReadStep = { action: "Read the audit log", request: "GET /audit" };
 
 export interface AuditLogProps {
   readonly api: StudioBridge;
@@ -72,7 +76,7 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
   const view = useAudit(api, { enabled: true, key, build: (before, nowMs) => auditQuery(filter, AUDIT_PAGE_SIZE, before, nowMs) });
   const { shown, latest } = view;
   // The kernel cannot be asked: the store says so, or this log's own read found it gone.
-  const down = offline || latest?.kind === "unreachable";
+  const down = offline || isDown(latest);
   const rows = auditRows(shown?.page, playbooks, roster, now);
   const badge = countBadge(shown?.page);
   // With the route's count, the last page is known: Older ends there even when that page was full.
@@ -127,7 +131,7 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
     target?.focus({ preventScroll: true });
   }, [pageShown, moving, newerOff, olderOff]);
 
-  const failed = latest !== undefined && (latest.kind === "refused" || latest.kind === "failed") ? latest : undefined;
+  const failed = untold(latest);
   const set = (patch: Partial<AuditFilter>): void => onFilter({ ...filter, ...patch });
   const clear = onClear;
 
@@ -139,7 +143,7 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
   let body: ReactNode;
   if (shown === undefined) {
     if (latest === undefined) body = <Skeleton testId={IDS.auditLoading} what="the audit log" />;
-    else if (latest.kind === "unreachable") {
+    else if (isDown(latest)) {
       body = (
         <p className="budget-cap budget-pad" data-testid={IDS.auditError}>
           The audit log is unavailable while the kernel is unreachable.
@@ -152,8 +156,7 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
             <WarnGlyph />
             <h2 className="budget-title">Couldn't load the audit log</h2>
           </div>
-          <p>{failed.kind === "refused" ? `The kernel answered, but the audit request failed (${failed.status}). Nothing on this screen was changed.` : "The kernel did not answer the audit request. Nothing on this screen was changed."}</p>
-          <div className="budget-fail-detail budget-mono">{failureDetail("GET /audit", failed)}</div>
+          <ReadFailure latest={failed} step={READ_AUDIT}>{(why) => <p>{`${asSentence(why)} Nothing on this screen was changed.`}</p>}</ReadFailure>
           <div>
             <Button size="row" variant="secondary" disabled={down} onClick={refetch} data-testid={IDS.auditRetry}>
               Try again
@@ -291,9 +294,13 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
           </Button>
         </div>
         {failed !== undefined && shown !== undefined && !offline ? (
-          <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.auditError}>
-            {`Couldn't refresh the audit log: ${failureDetail("GET /audit", failed)}. The rows below are the last read.`}
-          </p>
+          <ReadFailure latest={failed} step={READ_AUDIT}>
+            {(why) => (
+              <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.auditError}>
+                {`Couldn't refresh the audit log: ${why}. The rows below are the last read.`}
+              </p>
+            )}
+          </ReadFailure>
         ) : null}
       </div>
       <div className="budget-tblw" ref={tableRef}>

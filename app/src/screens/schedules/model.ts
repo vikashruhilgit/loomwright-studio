@@ -134,12 +134,6 @@ export function nextRead<R>(prev: Read<R>, reply: Reply<R>): Read<R> {
   return { latest: reply, lastOk: reply.kind === "ok" ? reply.body : prev.lastOk };
 }
 
-/** The route-failure card's words for a non-ok reply that is not "unreachable": `GET /schedule · 500 · the code`. */
-export function failureDetail(request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" } | { readonly kind: "unreachable" }>): string {
-  if (reply.kind === "refused") return `${request} · ${reply.status} · ${safe(reply.message ?? reply.error)}`;
-  return `${request} · ${safe(reply.message)}`;
-}
-
 // ---- Why a fire did not happen ------------------------------------------------------------------------
 
 export type Tone = "ok" | "attention" | "danger" | "neutral";

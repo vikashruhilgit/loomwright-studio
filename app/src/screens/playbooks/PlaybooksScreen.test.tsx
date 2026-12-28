@@ -276,11 +276,11 @@ describe("the designed states", () => {
     expect(posts(fake, "POST /ask")).toHaveLength(0);
   });
 
-  it("error: the kernel's refusal in the card, and Try again reads it again", async () => {
+  it("error: why, in the card, and Try again reads it again", async () => {
     const mounted = mount({ ...standard(), playbooksAnswer: () => ({ ok: false, status: 500, body: { error: "store_locked", message: "the store is locked" } }) });
     await waitFor(() => expect(screen.getByTestId(IDS.screen).dataset.state).toBe("error"));
     const card = screen.getByTestId(IDS.error);
-    expect(card.textContent).toContain("GET /playbooks · 500 · store_locked · the store is locked");
+    expect(card.textContent).toContain("Something failed inside the kernel. Nothing on this screen was changed.");
     delete mounted.kernel.playbooksAnswer;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.getByTestId(IDS.screen).dataset.state).toBe("waiting"));

@@ -4,10 +4,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiRequest, ApiResult, FenceResponse, StudioBridge } from "../../api/contract";
 import { Dialog } from "../../components/Dialog/Dialog";
-import { type Reply, failureDetail, replyOf } from "../schedules/model";
+import { type Reply, replyOf } from "../schedules/model";
 import { isRecord } from "./model";
 import { Skeleton, Switch } from "./parts";
 import { FailureLine } from "../../components/Failure/Failure";
+import { ReadFailure, type Unread } from "../../components/Failure/ReadFailure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
 
@@ -21,7 +22,7 @@ const HELP = {
 
 export function FenceSection({ api, offline }: { readonly api: StudioBridge; readonly offline: boolean }) {
   const [state, setState] = useState<FenceResponse["sessions"] | undefined>(undefined);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [problem, setProblem] = useState<Unread | undefined>(undefined);
   /** A switch that didn't go through, or that nobody can tell about. */
   const [unchanged, setUnchanged] = useState<Failure | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -45,7 +46,7 @@ export function FenceSection({ api, offline }: { readonly api: StudioBridge; rea
         if (next !== undefined) setProblem(undefined);
         return;
       }
-      setProblem(next !== undefined ? undefined : reply.kind === "ok" ? `${label} · invalid_response` : reply.kind === "unreachable" ? "the kernel isn't answering" : failureDetail(label, reply));
+      setProblem(next !== undefined ? undefined : reply);
     },
     [api],
   );
@@ -85,9 +86,13 @@ export function FenceSection({ api, offline }: { readonly api: StudioBridge; rea
         <Skeleton testId={IDS.loading} what="the protection of your saved keys" rows={1} />
       ) : null}
       {problem === undefined ? null : (
-        <p className="settings-cap" data-tone="danger" data-testid={IDS.error}>
-          {`Couldn't read it: ${problem}`}
-        </p>
+        <ReadFailure latest={problem} step={{ action: "Read the protection of saved keys", request: "GET /fence" }}>
+          {(why) => (
+            <p className="settings-cap" data-tone="danger" data-testid={IDS.error}>
+              {`Couldn't read it: ${why}.`}
+            </p>
+          )}
+        </ReadFailure>
       )}
       {unchanged === undefined ? null : (
         <FailureLine report={unchanged.report}>

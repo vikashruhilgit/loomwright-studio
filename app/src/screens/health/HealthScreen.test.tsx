@@ -235,7 +235,7 @@ describe("System health", () => {
     fireEvent.click(screen.getByTestId(IDS.refresh));
     await settle();
     expect(fake.requestsTo("GET /health")).toHaveLength(3);
-    expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel answered 500: ps broke The numbers below are the last ones read.");
+    expect(screen.getByTestId(IDS.problem).textContent).toBe("Something failed inside the kernel. The numbers below are the last ones read.");
     expect(screen.getByTestId(IDS.load).textContent).toContain("44.1tasks for 12 cores");
   });
 

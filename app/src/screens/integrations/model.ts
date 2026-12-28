@@ -9,6 +9,7 @@
 // here builds markup, and the components render each value as a React text
 // child. The pasted token is not in this file at all: it never leaves
 // `ConnectSheet.tsx`'s submit handler and the one call in `actions.ts`.
+import { type Unread, isDown } from "../../components/Failure/ReadFailure";
 import type {
   ApiError,
   ApiResult,
@@ -267,12 +268,6 @@ export function replyOf<R>(result: ApiResult<R> | undefined): Reply<R> {
   return { kind: "refused", status: result.status, error, message, body };
 }
 
-/** A non-ok reply in words: the kernel's `message` if it sent one, else its error code. */
-export function replyText(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): string {
-  if (reply.kind === "refused") return reply.message ?? reply.error;
-  return reply.message;
-}
-
 // ---- Status to designed state -----------------------------------------------------------------
 
 /**
@@ -329,24 +324,23 @@ export interface IntegrationsView {
   readonly row: Connector | undefined;
   /** The last token the kernel saw was refused (`rejected` row). */
   readonly refused: boolean;
-  /** Why the latest read failed, for `unreachable` and `error`. */
-  readonly message: string | undefined;
+  /** The latest read, for `unreachable` and `error`. */
+  readonly problem: Unread | undefined;
 }
 
 /**
- * The view of `read`. A status 0 answer is `unreachable` (the last good row
- * stays, read-only; with none, "status unknown"), never `none`; a refused one
- * is `error`; neither drops the last good answer.
+ * The view of `read`. A kernel that is down is `unreachable` (the last good row
+ * stays, read-only; with none, "status unknown"), never `none`; a refused one,
+ * or one that took too long, is `error`; neither drops the last good answer.
  */
 export function viewOf(read: ConnectorsRead): IntegrationsView {
   const row = githubRow(read.lastOk);
   const state: DesignedState = row === undefined ? "none" : isRevokedApp(row) ? "revoked" : STATE_OF_STATUS[row.status];
   const shown = { state, row: state === "none" ? undefined : row, refused: row?.status === "rejected" };
   const { latest } = read;
-  if (latest === undefined) return { phase: "loading", ...shown, message: undefined };
-  if (latest.kind === "ok") return { phase: "ready", ...shown, message: undefined };
-  if (latest.kind === "unreachable") return { phase: "unreachable", ...shown, message: latest.message };
-  return { phase: "error", ...shown, message: replyText(latest) };
+  if (latest === undefined) return { phase: "loading", ...shown, problem: undefined };
+  if (latest.kind === "ok") return { phase: "ready", ...shown, problem: undefined };
+  return { phase: isDown(latest) ? "unreachable" : "error", ...shown, problem: latest };
 }
 
 /** Whether a connection is in use (connected, expiring, expired or a revoked App): Disconnect exists. */
@@ -954,5 +948,5 @@ export interface PolicyRead {
   /** D176: each saved workspace's repo the GitHub App does not reach (the kernel's `unreached`); absent until read. */
   readonly unreached?: readonly UnreachedRepo[];
   /** The latest read failed: the list stays, with this beside it. */
-  readonly error: string | undefined;
+  readonly error: Unread | undefined;
 }

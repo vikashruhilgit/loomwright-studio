@@ -8,11 +8,12 @@
 //
 // It also states that session tokens stay down-scoped (D39: whatever the App holds, a session's token is cut
 // down to Pull requests, Contents, Issues and Checks). The kernel's address is untrusted text.
+import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { openExternalUrl, readUpgrade } from "./actions";
-import { APP_PERMISSIONS_TEXT, INTEGRATIONS_TEST_IDS as IDS, replyText } from "./model";
+import { APP_PERMISSIONS_TEXT, INTEGRATIONS_TEST_IDS as IDS } from "./model";
 import { ExternalGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
 
@@ -27,7 +28,7 @@ export interface AppUpgradeProps {
 type AddressRead =
   | { readonly phase: "loading" }
   | { readonly phase: "ready"; readonly url: string | null }
-  | { readonly phase: "error"; readonly text: string };
+  | { readonly phase: "error"; readonly latest: Unread };
 
 export function AppUpgrade({ api, offline, onCheck }: AppUpgradeProps) {
   const id = useId();
@@ -42,7 +43,7 @@ export function AppUpgrade({ api, offline, onCheck }: AppUpgradeProps) {
     void readUpgrade(api).then((reply) => {
       if (generation.current !== mine) return;
       if (reply.kind !== "ok") {
-        setAddress({ phase: "error", text: replyText(reply) });
+        setAddress({ phase: "error", latest: reply });
         return;
       }
       const url: unknown = reply.body.url;
@@ -104,9 +105,13 @@ export function AppUpgrade({ api, offline, onCheck }: AppUpgradeProps) {
         )}
       </p>
       {address.phase === "error" ? (
-        <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.upgradeError}>
-          {`Couldn't read where to accept the new permissions: ${address.text}`}
-        </p>
+        <ReadSentence latest={address.latest} step={{ action: "Read where to accept the new permissions", request: "GET /connectors/github/app/upgrade" }} down="The kernel isn't answering.">
+          {(why) => (
+            <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.upgradeError}>
+              {`Couldn't read where to accept the new permissions. ${why}`}
+            </p>
+          )}
+        </ReadSentence>
       ) : null}
       {address.phase === "ready" && address.url === null ? (
         <p className="integrations-cap" data-testid={IDS.upgradeError}>

@@ -266,7 +266,7 @@ export function parseSettings(body: unknown): SettingsView | undefined {
 export function viewReply(reply: Reply<SettingsResponse>): Reply<SettingsView> {
   if (reply.kind !== "ok") return reply;
   const view = parseSettings(reply.body);
-  return view === undefined ? { kind: "failed", message: "the settings answer was not understood" } : { kind: "ok", status: reply.status, body: view };
+  return view === undefined ? { kind: "refused", status: reply.status, error: "invalid_response", message: undefined, body: { error: "invalid_response" } } : { kind: "ok", status: reply.status, body: view };
 }
 
 // ---- The account ------------------------------------------------------------------------------------

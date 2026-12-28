@@ -445,7 +445,7 @@ describe("AC6 through the kernel: the agent's own settings file decides what its
     const base = JSON.parse(defaultWrightSettingsJson()) as Record<string, unknown>;
     writeFileSync(agentSettingsPath(dataDir, "wright"), `${JSON.stringify({ ...base, model: "claude-haiku-4-5", ...(connectors === undefined ? {} : { connectors }) }, null, 2)}\n`);
     const before = kfakes.calls.length;
-    await k.sessions.startSession({ agent: "wright", prompt: "Hi.", model: "claude-haiku-4-5", permissionMode: "default", cwd: tmp, policy: { allowedTools: ["Read"], allowedBashPrefixes: [], ownerGrants: true }, closeInputOnResult: false });
+    await k.sessions.startSession({ agent: "wright", prompt: "Hi.", model: "claude-haiku-4-5", permissionMode: "default", cwd: tmp, policy: { allowedTools: ["Read", ...[...READ_NAMES, ...WRITE_NAMES].map((n) => `mcp__kernel__${n}`)], allowedBashPrefixes: [], ownerGrants: true }, closeInputOnResult: false });
     const call = kfakes.calls[before] as FakeCall;
     const server = (call.options.mcpServers as Record<string, { instance: unknown }> | undefined)?.kernel;
     return Object.keys((server?.instance as { _registeredTools: Record<string, unknown> })._registeredTools).filter((n) => n.startsWith("kernel_github_"));

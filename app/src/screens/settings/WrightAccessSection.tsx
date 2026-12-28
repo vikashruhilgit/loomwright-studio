@@ -5,9 +5,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiRequest, ApiResult, StudioBridge, WrightAccessBody, WrightAccessResponse, WrightAccessState } from "../../api/contract";
 import { FailureLine } from "../../components/Failure/Failure";
+import { ReadFailure, type Unread } from "../../components/Failure/ReadFailure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
-import { type Reply, failureDetail, replyOf } from "../schedules/model";
+import { type Reply, replyOf } from "../schedules/model";
 import { isRecord } from "./model";
 import { Skeleton, Switch } from "./parts";
 
@@ -58,7 +59,7 @@ export function accessNote(state: WrightAccessState): string | undefined {
 
 export function WrightAccessSection({ api, offline }: { readonly api: StudioBridge; readonly offline: boolean }) {
   const [state, setState] = useState<States | undefined>(undefined);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [problem, setProblem] = useState<Unread | undefined>(undefined);
   /** A switch that didn't go through, or that nobody can tell about. */
   const [unchanged, setUnchanged] = useState<Failure | undefined>(undefined);
   const [busy, setBusy] = useState<Access | undefined>(undefined);
@@ -80,7 +81,7 @@ export function WrightAccessSection({ api, offline }: { readonly api: StudioBrid
         if (next !== undefined) setProblem(undefined);
         return;
       }
-      setProblem(next !== undefined ? undefined : reply.kind === "ok" ? `${label} · invalid_response` : reply.kind === "unreachable" ? "the kernel isn't answering" : failureDetail(label, reply));
+      setProblem(next !== undefined ? undefined : reply);
     },
     [api],
   );
@@ -137,9 +138,13 @@ export function WrightAccessSection({ api, offline }: { readonly api: StudioBrid
         <Skeleton testId={IDS.loading} what="what Wright may do" rows={ROWS.length} />
       ) : null}
       {problem === undefined ? null : (
-        <p className="settings-cap" data-tone="danger" role={state === undefined ? undefined : "alert"} data-testid={IDS.error}>
-          Couldn&apos;t read it: {problem}
-        </p>
+        <ReadFailure latest={problem} step={{ action: "Read what Wright may do", request: "GET /wright/access" }}>
+          {(why) => (
+            <p className="settings-cap" data-tone="danger" role={state === undefined ? undefined : "alert"} data-testid={IDS.error}>
+              {`Couldn't read it: ${why}.`}
+            </p>
+          )}
+        </ReadFailure>
       )}
       {unchanged === undefined ? null : (
         <FailureLine report={unchanged.report}>
