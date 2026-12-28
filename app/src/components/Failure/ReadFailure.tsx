@@ -2,12 +2,33 @@
 // icon that opens the actual error. A page reads again and again, so the same failure is told and kept once: what the owner
 // opened stays open, and its time is when it first failed.
 import { type ReactNode, createContext, useContext, useEffect, useRef } from "react";
+import type { ApiResult } from "../../api/contract";
 import { type Reply, resultOf } from "../../screens/schedules/model";
+import type { ResourceError } from "../../store/store";
 import { FailureLine } from "./Failure";
 import { keepFailure } from "./failure-log";
 import { type FailureReport, type ReadFailure as Why, type ReadStep, readFailureOf } from "./failure-model";
 
 export type FailedReply = Exclude<Reply<unknown>, { readonly kind: "ok" }>;
+/** An answer with nothing to show: a failed one, the store's word for one, or a yes the screen can't use. */
+export type Unread = Reply<unknown> | ResourceError;
+
+function resultOfUnread(unread: Unread): ApiResult<unknown> | undefined {
+  if (unread.kind === "ok") return { ok: true, status: unread.status, body: unread.body };
+  if (unread.kind === "bridge_failed") return undefined;
+  if (unread.kind === "not_connected") return { ok: false, status: 0, connection: unread.connection };
+  if (unread.kind === "refused") return { ok: false, status: unread.status, body: unread.body };
+  return resultOf(unread);
+}
+
+/** The kernel couldn't be reached, which the window says for every screen at once. One that was only too slow was reached. */
+export function isDown(latest: Unread | undefined): boolean {
+  if (latest?.kind === "not_connected") return latest.connection.state !== "unreachable" || latest.connection.reason !== "timeout";
+  return latest?.kind === "unreachable" && latest.timedOut !== true;
+}
+
+/** The failed read a screen tells itself: any but a kernel that is down. */
+export const untold = (latest: Reply<unknown> | undefined): FailedReply | undefined => (latest === undefined || latest.kind === "ok" || isDown(latest) ? undefined : latest);
 
 /** The same failure of the same read within this long is still the one already told, also after a change of page. */
 export const SAME_FAILURE_MS = 60_000;
@@ -36,8 +57,8 @@ const recent = (key: string): Why | undefined => {
  * `children` draws the line from the reason (a clause without a full stop); the icon stands at its end. `of` names what was
  * read (a run, a card) where the route is read for several. It is never shown or recorded.
  */
-export function ReadFailure({ latest, step, of = "", more, children }: { readonly latest: FailedReply; readonly step: ReadStep; readonly of?: string | number; readonly more?: FailureReport["more"]; readonly children: (why: string) => ReactNode }) {
-  const now = readFailureOf(resultOf(latest), step);
+export function ReadFailure({ latest, step, of = "", more, children }: { readonly latest: Unread; readonly step: ReadStep; readonly of?: string | number; readonly more?: FailureReport["more"]; readonly children: (why: string) => ReactNode }) {
+  const now = readFailureOf(resultOfUnread(latest), step);
   const key = keyOf(now, [useContext(ReadOf), of].join("\n"));
   const held = useRef<{ readonly key: string; readonly failure: Why } | undefined>(undefined);
   if (held.current?.key !== key) held.current = { key, failure: recent(key) ?? now };

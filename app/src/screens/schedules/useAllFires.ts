@@ -10,10 +10,17 @@
 // while the kernel is stopped starts from them.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StudioBridge, TriggerFiresResponse } from "../../api/contract";
+import { type FailedReply, isDown, untold } from "../../components/Failure/ReadFailure";
 import { readFires } from "./actions";
 import { nextPageTargets } from "./all-fires";
 import { readLast, recordLast } from "./last-read";
-import { type History, type Reply, appendOlderPage, failureDetail, mergeFirstPage } from "./model";
+import { type History, type Reply, appendOlderPage, mergeFirstPage } from "./model";
+
+/** One trigger's read that failed. */
+export interface FiresFailed {
+  readonly id: number;
+  readonly reply: FailedReply;
+}
 
 interface State {
   readonly histories: ReadonlyMap<number, History>;
@@ -21,19 +28,19 @@ interface State {
   readonly latest: ReadonlyMap<number, Reply<TriggerFiresResponse>>;
   readonly olderBusy: boolean;
   /** Why the last "Load older" did not land. */
-  readonly olderError: string | undefined;
+  readonly olderError: FiresFailed | undefined;
 }
 
 export interface AllFiresView {
   readonly histories: ReadonlyMap<number, History>;
   /** Some trigger's first page has been answered, or the screen started from what an earlier mount read. */
   readonly answered: boolean;
-  /** The newest answer of some trigger was status 0. */
+  /** The newest answer of some trigger: the kernel is down. */
   readonly unreachable: boolean;
-  /** The first newest answer that was a refusal or a failed call, in words (`GET /triggers/3/fires · 500 · code`). */
-  readonly failure: string | undefined;
+  /** The first newest answer that failed for any other reason. */
+  readonly failure: FiresFailed | undefined;
   readonly olderBusy: boolean;
-  readonly olderError: string | undefined;
+  readonly olderError: FiresFailed | undefined;
   /** Read every trigger's first page again (what is shown stays until the answers land). */
   readonly refetch: () => void;
   /** Read the next older page of the triggers at the merge horizon. */
@@ -117,10 +124,10 @@ export function useAllFires(api: StudioBridge, ids: readonly number[] | undefine
       olderInFlight.current = false;
       setState((prev) => {
         const histories = new Map(prev.histories);
-        let error: string | undefined;
+        let error: FiresFailed | undefined;
         for (const { id, cursor, reply } of pages) {
           if (reply.kind !== "ok") {
-            error ??= reply.kind === "refused" ? reply.error : reply.message;
+            error ??= { id, reply };
             continue;
           }
           // A refetch moved the cursor meanwhile: this page no longer follows that trigger's history.
@@ -134,10 +141,11 @@ export function useAllFires(api: StudioBridge, ids: readonly number[] | undefine
 
   return useMemo(() => {
     let unreachable = false;
-    let failure: string | undefined;
-    for (const [id, reply] of state.latest) {
-      if (reply.kind === "unreachable") unreachable = true;
-      else if (reply.kind === "refused" || reply.kind === "failed") failure ??= failureDetail(`GET /triggers/${id}/fires`, reply);
+    let failure: FiresFailed | undefined;
+    for (const [id, latest] of state.latest) {
+      if (isDown(latest)) unreachable = true;
+      const reply = untold(latest);
+      if (reply !== undefined) failure ??= { id, reply };
     }
     // No triggers at all is an answer too: there is nothing to wait for.
     const answered = idsKey === "" || state.latest.size > 0 || state.histories.size > 0;

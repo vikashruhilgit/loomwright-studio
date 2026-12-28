@@ -20,8 +20,10 @@ import { formatMb } from "./model";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { FailureText } from "../../components/Failure/Failure";
 import { platform } from "../../platform/platform";
-import type { Failure } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
+import { ReadFailure, type Unread } from "../../components/Failure/ReadFailure";
+import { type Failure, type ReadStep, asSentence } from "../../components/Failure/failure-model";
+import { replyOf } from "../schedules/model";
 
 async function ask<T>(api: StudioBridge, req: Parameters<StudioBridge["request"]>[0]): Promise<ApiResult<T> | undefined> {
   try {
@@ -31,25 +33,18 @@ async function ask<T>(api: StudioBridge, req: Parameters<StudioBridge["request"]
   }
 }
 
-function messageOf(result: ApiResult<unknown> | undefined, fallback: string): string {
-  if (result === undefined) return "The window could not ask the kernel.";
-  if (result.ok) return fallback;
-  if (result.status === 0) return "The kernel can't be reached.";
-  if (result.status === 404) return "This kernel has no disk page. Update Studio's kernel to see it.";
-  const body = "body" in result ? (result.body as { message?: unknown } | undefined) : undefined;
-  return typeof body?.message === "string" ? body.message : `The kernel answered ${result.status}.`;
-}
+const READ: ReadStep = { action: "Read the disk", request: "GET /health/disk", refused: (_code, status) => (status === 404 ? "This kernel has no disk page. Update Studio's kernel to see it." : undefined) };
 
 interface DiskRead {
   readonly data: DiskResponse | undefined;
-  readonly problem: string | undefined;
+  readonly problem: Unread | undefined;
   readonly refetch: () => void;
 }
 
 /** Reads `GET /health/disk` once, and again every `pollMs` while something is being measured or a clean runs. */
 export function useDiskRead(api: StudioBridge, pollMs: number = DISK_POLL_MS): DiskRead {
   const [data, setData] = useState<DiskResponse | undefined>(undefined);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [problem, setProblem] = useState<Unread | undefined>(undefined);
   const alive = useRef(true);
   const inFlight = useRef(false);
   const refetch = useCallback(() => {
@@ -62,7 +57,7 @@ export function useDiskRead(api: StudioBridge, pollMs: number = DISK_POLL_MS): D
       if (result?.ok === true && Array.isArray(result.body?.sections)) {
         setData(result.body);
         setProblem(undefined);
-      } else setProblem(messageOf(result, "The kernel gave no disk reading."));
+      } else setProblem(replyOf(result));
     })();
   }, [api]);
   useEffect(() => {
@@ -388,9 +383,13 @@ export function DiskScreen({ api, pollMs, now = Date.now }: DiskScreenProps) {
         <span aria-current="page">Disk</span>
       </nav>
       {problem === undefined ? null : (
-        <p className="health-problem" role="alert" data-testid={IDS.problem}>
-          {data === undefined ? problem : `${problem} The sections below are the last ones read.`}
-        </p>
+        <ReadFailure latest={problem} step={READ}>
+          {(why) => (
+            <p className="health-problem" role="alert" data-testid={IDS.problem}>
+              {`${asSentence(why)}${data === undefined ? "" : " The sections below are the last ones read."}`}
+            </p>
+          )}
+        </ReadFailure>
       )}
       <FailureText failure={measureProblem} className="health-problem" />
       <div className="health-body">

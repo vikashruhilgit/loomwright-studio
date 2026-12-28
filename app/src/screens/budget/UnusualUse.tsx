@@ -17,6 +17,7 @@ import { USAGE_FIELDS, USAGE_RULE_ORDER, checksFromDraft, compactNumbersIn, comp
 import { send } from "./useUsage";
 import { useDraft } from "../../shell/navigation";
 import { FailureLine, FailureText } from "../../components/Failure/Failure";
+import { type FailedReply, ReadFailure, untold } from "../../components/Failure/ReadFailure";
 import type { Failure, Told } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
 
@@ -45,10 +46,10 @@ const ABOUT = (
 export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; readonly refreshKey: unknown }) {
   const [data, setData] = useState<UsageAlertsResponse | undefined>(undefined);
   /** The last read's refusal: the next good read clears it. */
-  const [readNotice, setReadNotice] = useState<string | null>(null);
+  const [readNotice, setReadNotice] = useState<FailedReply | null>(null);
   /** The last action's refusal: it outlives the reload after it, until an action succeeds. */
   const [actNotice, setActNotice] = useState<Told | null>(null);
-  const notice: Told | null = actNotice ?? (readNotice === null ? null : { text: readNotice });
+  const notice = actNotice ?? readNotice;
   const [busy, setBusy] = useState(false);
   /** A kernel older than D161 has no alerts route: the section is left out, never shown as a failure. */
   const [absent, setAbsent] = useState(false);
@@ -64,9 +65,8 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
         setReadNotice(null);
         setAbsent(false);
       } else if (reply.kind === "refused" && reply.status === 404) setAbsent(true);
-      // A kernel that is unreachable, or a bridge call that failed, is the shell's band (the screen draws none of its
-      // own); the last read stays, with no notice. Only a kernel that answered and refused is said here.
-      else if (reply.kind === "refused") setReadNotice(`Couldn't read the unusual-use alerts (${reply.error}). What is shown is the last read.`);
+      // A kernel that is down is the shell's band (the screen draws none of its own); the last read stays, with no notice.
+      else setReadNotice(untold(reply) ?? null);
     });
   }, [api]);
 
@@ -121,12 +121,21 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
           )}
         </div>
       )}
-      {notice === null ? null : (
-        <FailureLine report={notice.report}>
+      {actNotice === null ? null : (
+        <FailureLine report={actNotice.report}>
           <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.unusualNotice}>
-            {notice.text}
+            {actNotice.text}
           </p>
         </FailureLine>
+      )}
+      {actNotice !== null || readNotice === null ? null : (
+        <ReadFailure latest={readNotice} step={{ action: "Read the unusual use alerts", request: "GET /budget/alerts" }}>
+          {(why) => (
+            <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.unusualNotice}>
+              {`Couldn't read the unusual-use alerts: ${why}.${data === undefined ? "" : " What is shown is the last read."}`}
+            </p>
+          )}
+        </ReadFailure>
       )}
       {alerts.length === 0 ? null : (
         <ul className="budget-alerts" aria-label="Open alerts">

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // System health on Windows (D238): the PC's figures and Studio's Linux's stand apart, each under its own name; what
 // Windows didn't say is said to be unknown; a failed read has its actual error behind the icon (D240). And the Mac's page
-// is untouched by any of it.
+// has none of the Windows parts.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HealthComputer, HealthFreshness, HealthReading } from "../../api/contract";
@@ -116,11 +116,11 @@ describe("System health on Windows", () => {
     await open("windows", () => (up ? READING : { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }));
     up = false;
     await settle(1000);
-    expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel took too long to answer, so nothing new was read. The numbers below are the last ones read.");
+    expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel took too long to answer. The numbers below are the last ones read.");
     fireEvent.click(screen.getByTestId("failure-info"));
     const details = screen.getByTestId("failure-details").textContent;
     expect(details).toContain("StepRead System health");
-    expect(details).toContain("ResultNothing new was read");
+    expect(details).toContain("ResultNothing was read");
     expect(details).toContain("Errortimeout");
     await settle(3000);
     expect(screen.getByTestId("failure-details").textContent).toBe(details);
@@ -129,7 +129,8 @@ describe("System health on Windows", () => {
     await settle(1000);
     up = false;
     await settle(2000);
-    expect(kept).toEqual(["Read System health: timeout", "Read System health: timeout"]);
+    // It failed the same way within the minute: one failure in the record.
+    expect(kept).toEqual(["Read System health: timeout"]);
     up = true;
     await settle(1000);
     expect(screen.queryByTestId(IDS.problem)).toBeNull();
@@ -148,7 +149,7 @@ describe("System health on Windows", () => {
 
   it("the list that can't be read says it the same way", async () => {
     await open("windows", () => READING, FRESH, () => ({ ok: false, status: 500, body: { error: "groups_failed" } }));
-    expect(screen.getByTestId(IDS.processesProblem).textContent).toBe("The kernel gave no usable answer, so nothing new was read. Studio will try again in a few seconds.");
+    expect(screen.getByTestId(IDS.processesProblem).textContent).toBe("The process list couldn't be read: something failed inside the kernel. Studio will try again in a few seconds.");
     fireEvent.click(screen.getByTestId("failure-info"));
     expect(screen.getByTestId("failure-details").textContent).toContain("groups_failed (status 500)");
     await settle(40_000);
@@ -169,12 +170,10 @@ describe("the Mac's page", () => {
     expect(screen.getByRole("heading", { name: "What is using this Mac" })).toBeTruthy();
   });
 
-  it("keeps its own words for a failed read, without the icon", async () => {
+  it("says a failed read the same way", async () => {
     await open("mac", () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }));
-    expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel can't be reached.");
-    expect(screen.queryByTestId("failure-info")).toBeNull();
-    expect(kept).toEqual([]);
-    expect(screen.getByTestId(IDS.problem).parentElement?.className).toBe("health");
+    expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel took too long to answer.");
+    expect(screen.getByTestId("failure-info")).toBeTruthy();
   });
 });
 

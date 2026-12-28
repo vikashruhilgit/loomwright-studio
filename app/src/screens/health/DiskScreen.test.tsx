@@ -205,7 +205,7 @@ describe("the disk detail page (D133)", () => {
     const fake = fakeBridge();
     let reading = { ...DISK_READING, measuring: ["caches" as const] };
     let fail = false;
-    fake.route("GET /health/disk", () => (fail ? { ok: false as const, status: 0, body: { error: "unreachable" } } : ok(reading)));
+    fake.route("GET /health/disk", () => (fail ? { ok: false as const, status: 0 as const, connection: { state: "unreachable" as const, reason: "daemon_not_running" as const } } : ok(reading)));
     render(<DiskScreen api={fake.bridge} now={() => NOW} pollMs={1000} />);
     await settle();
     expect(within(section("caches")).getByTestId(IDS.stamp).textContent).toContain("Measuring again…");
@@ -217,7 +217,7 @@ describe("the disk detail page (D133)", () => {
     fail = true;
     fireEvent.click(within(section("caches")).getByTestId(IDS.measure));
     await settle();
-    expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel can't be reached. The sections below are the last ones read.");
+    expect(screen.getByTestId(IDS.problem).textContent).toBe("Studio couldn't reach the kernel. The sections below are the last ones read.");
     expect(screen.getAllByTestId(IDS.section)).toHaveLength(5);
   });
 

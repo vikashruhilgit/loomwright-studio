@@ -16,12 +16,12 @@ import { Groups } from "./Groups";
 import { HoldControls, Optimise, RecentKills } from "./HealthActions";
 import { Gauge } from "./Gauge";
 import { PcMachine } from "./PcMachine";
-import { type ReadStep, readFailure, useShownFailure } from "./read-failure";
 import { cpuGauge, memoryGauge, oldAge } from "./gauge-model";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { FailureLine } from "../../components/Failure/Failure";
-import type { Failure } from "../../components/Failure/failure-model";
+import { ReadFailure, type Unread } from "../../components/Failure/ReadFailure";
+import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
+import { replyOf } from "../schedules/model";
 import { Icon } from "../../components/icons";
 import { platform } from "../../platform/platform";
 import { formatHomePath } from "../../shell/home-path";
@@ -49,8 +49,6 @@ import { useKept } from "../../shell/navigation";
 import { PowerCard } from "../power/PowerCard";
 import { PowerStrip } from "../power/PowerStrip";
 
-type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported" } | { readonly kind: "failed"; readonly text: string } | { readonly kind: "told"; readonly failure: Failure };
-
 const UNSUPPORTED = "This kernel has no System health reading. Update Studio's kernel to see it.";
 const READ: ReadStep = { action: "Read System health", request: "GET /health", refused: (_code, status) => (status === 404 ? UNSUPPORTED : undefined) };
 
@@ -59,20 +57,10 @@ interface Read {
   readonly freshness: HealthFreshness | undefined;
   readonly kills: readonly HealthKillRecord[];
   readonly holds: readonly HealthHoldRun[];
-  readonly problem: Problem | undefined;
+  readonly problem: Unread | undefined;
   readonly busy: boolean;
   /** When the shown reading arrived (`Date.now()`, which counts time asleep), so its age still grows while the kernel can't be reached. */
   readonly readAt: number;
-}
-
-function problemOf(result: ApiResult<HealthResponse> | undefined): Problem | undefined {
-  // On Windows in the shared failure words (D240). The Mac's page still has its own.
-  if (platform() === "windows") return { kind: "told", failure: readFailure(result, READ) };
-  if (result === undefined) return { kind: "failed", text: "The window could not ask the kernel." };
-  if (result.ok) return undefined;
-  if (result.status === 0) return { kind: "unreachable" };
-  if (result.status === 404) return { kind: "unsupported" };
-  return { kind: "failed", text: `The kernel answered ${result.status}${"body" in result && typeof result.body?.message === "string" ? `: ${result.body.message}` : "."}` };
 }
 
 /**
@@ -109,7 +97,7 @@ export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS):
         freshness: body === undefined ? r.freshness : body.freshness,
         kills: body === undefined ? r.kills : Array.isArray(body.kills) ? body.kills : [],
         holds: body === undefined ? r.holds : Array.isArray(body.holds) ? body.holds : [],
-        problem: ok === undefined ? problemOf(result) : undefined,
+        problem: ok === undefined ? replyOf(result) : undefined,
         busy: false,
         readAt: ok === undefined ? r.readAt : Date.now(),
       }));
@@ -134,22 +122,15 @@ export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS):
   return { ...read, refetch };
 }
 
-function ProblemLine({ problem, held }: { readonly problem: Problem; readonly held: boolean }) {
-  const told = useShownFailure(problem.kind === "told" ? problem.failure : undefined);
-  const text =
-    problem.kind === "told"
-      ? problem.failure.text
-      : problem.kind === "unreachable"
-      ? "The kernel can't be reached."
-      : problem.kind === "unsupported"
-        ? UNSUPPORTED
-        : problem.text;
+function ProblemLine({ problem, held }: { readonly problem: Unread; readonly held: boolean }) {
   return (
-    <FailureLine report={told?.report}>
-      <p className="health-problem" role="alert" data-testid={IDS.problem}>
-        {held ? `${text} The numbers below are the last ones read.` : text}
-      </p>
-    </FailureLine>
+    <ReadFailure latest={problem} step={READ}>
+      {(why) => (
+        <p className="health-problem" role="alert" data-testid={IDS.problem}>
+          {`${asSentence(why)}${held ? " The numbers below are the last ones read." : ""}`}
+        </p>
+      )}
+    </ReadFailure>
   );
 }
 
