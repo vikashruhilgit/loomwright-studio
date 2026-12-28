@@ -9,7 +9,7 @@ import { brainMessageHandler } from "../src/brain/handler.js";
 import { ensureBrainMessage } from "../src/brain/messages.js";
 import { brainRoutes } from "../src/brain/routes.js";
 import { PROPOSED_ALLOWED_TOOLS, defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/settings.js";
-import { NOT_FOR_WRIGHT, SPOKEN_LINES, messageSpokenOf, talkPolicy } from "../src/brain/spoken.js";
+import { NOT_FOR_WRIGHT, SPOKEN_LINES, messageSpokenOf, spokenLines, talkPolicy } from "../src/brain/spoken.js";
 import { threadsPart } from "../src/console/threads.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { EventLoop } from "../src/loop/loop.js";
@@ -187,4 +187,11 @@ describe("what counts as spoken", () => {
     const items = (page?.body as { items: { type: string; text?: string; spoken?: true }[] }).items.filter((i) => i.type === "message");
     expect(items.map((i) => [i.text, i.spoken])).toEqual([["what is running", true], ["hello", undefined], ["x", undefined]]);
   });
+});
+
+it("with approving by voice on, Wright files the card and leaves the reading to Studio", () => {
+  expect(spokenLines(false)).toBe(SPOKEN_LINES);
+  const on = spokenLines(true);
+  expect(on).not.toContain("file it and say it waits there");
+  for (const part of ["Don't read it out", "never answer a card", "a phrase that you never learn".replace("a phrase", "an approval phrase"), "say that you can't"]) expect(on).toContain(part);
 });

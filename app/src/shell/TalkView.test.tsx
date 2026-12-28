@@ -29,7 +29,7 @@ async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState =
   const api: StudioBridge = {
     ...fake.bridge,
     microphone: { get: async () => "ask", ask: async () => (seen.push("macOS"), asked), openSettings: async () => (seen.push("system"), false) },
-    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), hold: async () => void seen.push("hold"), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), onEvent: (l) => ((hear = l), () => undefined) },
+    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), hold: async () => void seen.push("hold"), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards: async (which) => (seen.push(JSON.stringify(which)), true), stopCard: async () => void seen.push("stop card"), onEvent: (l) => ((hear = l), () => undefined) },
   };
   render(<App api={api} registry={createCommandRegistry()} />);
   const settle = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
@@ -271,5 +271,55 @@ describe("before and instead of a talk", () => {
   it("a window that can't reach the microphone shows no control", () => {
     render(<App api={fakeBridge().bridge} registry={createCommandRegistry()} />);
     expect(screen.queryByTestId("talk-control")).toBeNull();
+  });
+});
+
+describe("a card in a talk (D243)", () => {
+  const over = (how: Extract<TalkEvent, { t: "card"; s: "over" }>["how"], text?: string): TalkEvent => ({ t: "card", s: "over", id: 7, how, ...(text === undefined ? {} : { text }) });
+  it("says each step, and Esc or Cancel keeps it back", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "card", s: "reading", id: 7, now: "An email to ana.", rest: "It says:" });
+    expect(strip()?.textContent).toContain("Studio is reading the card");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await t.hear({ t: "card", s: "listening", id: 7, ask: "To send it, say your approval phrase.", until: Date.now() + 10_000 });
+    expect(strip()?.textContent).toContain("Waiting for your phrase");
+    await t.hear({ t: "card", s: "again", id: 7, why: "yes" });
+    expect(strip()?.textContent).toContain("“Yes” isn't enough");
+    await t.hear({ t: "card", s: "stopping", id: 7, until: Date.now() + 5_000 });
+    expect(strip()?.textContent).toContain("Say anything to keep it back");
+    await t.press("Cancel");
+    expect(t.seen.filter((s) => s === "stop card")).toHaveLength(2);
+    await t.hear({ t: "card", s: "sending", id: 7 });
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await t.hear(over("sent"));
+    expect(strip()?.textContent).toContain("You approved it by voice.");
+  });
+
+  it("while macOS asks about the Keychain it says why the talk doesn't start, and End talk works", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "keychain" });
+    expect(strip()?.textContent).toMatch(/is asking.*Microphone off.*Keychain/);
+    expect(screen.getByTestId("talk-mic").textContent).toBe("Waiting for your answer: microphone off");
+    await t.press("End talk");
+    expect([strip(), t.seen.at(-1)]).toEqual([null, "close"]);
+    await t.press("Start talk");
+    await t.hear({ t: "keychain" });
+    await t.hear({ t: "ready" });
+    expect(screen.getByTestId("talk-mic").textContent).toBe("Talking: microphone on");
+  });
+
+  it("says how it ended, and that the phrase alone was dropped", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear(over("press", "This is your first email to this address, so it needs your press."));
+    expect(strip()?.textContent).toContain("It needs your pressThis is your first email");
+    await t.hear(over("quiet"));
+    expect(strip()?.textContent).toContain("Nobody answered");
+    await t.hear({ t: "kept-back" });
+    expect(strip()?.textContent).toContain("Not sent to Wright");
   });
 });

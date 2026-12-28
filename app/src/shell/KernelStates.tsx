@@ -6,7 +6,9 @@
 // never asks for the token.
 import { useState } from "react";
 import { getBridge } from "../api/bridge";
-import type { KernelLogReveal, StudioBridge } from "../api/contract";
+import type { KernelErrorAnswer, KernelLogReveal, StudioBridge } from "../api/contract";
+import { ReadFailure } from "../components/Failure/ReadFailure";
+import { type ReadStep, asSentence } from "../components/Failure/failure-model";
 import { WarnGlyph } from "../components/Glyph";
 // The shared Band's action style (`.toast-band-action`), imported here so the band does not rely on another screen's import.
 import "../components/Toast/Toast.css";
@@ -23,8 +25,15 @@ export const SETUP_STEPS: readonly { readonly what: string; readonly command: st
   { what: "Install and start the kernel service", command: "studio service install" },
 ];
 
-/** The band's one fixed copy: no request text, no connection state, no port (a kernel string is never rendered here). */
+/** The band's copy for a kernel that doesn't answer: no request text, no connection state, no port. */
 export const KERNEL_BAND_COPY = "Couldn't reach the kernel. It may be restarting; this window reconnects on its own.";
+
+/** The check whose answer the band tells when the kernel did answer, with an error (D240). */
+const STATUS_CHECK: ReadStep = {
+  action: "Check the kernel",
+  request: "GET /status",
+  refused: (_code, status) => (status === 401 ? "the kernel answered, but didn't recognise this window" : "the kernel answered, but refused this window's question"),
+};
 
 /** The band's action (the mockup's `BAND` button). It reveals the kernel service's log in Finder. */
 export const KERNEL_LOG_LABEL = "Kernel log";
@@ -38,12 +47,15 @@ function noteFor(answer: KernelLogReveal): string | null {
 /**
  * The one red band for a kernel that does not answer (`reconnecting` or `unreachable`). The shell draws it once
  * above the screen; a screen draws it itself only when its own read answered status 0 before the store noticed
- * (`!useKernelReach(api).shellBand`), so exactly one is ever on screen. It carries no prop that holds text.
+ * (`!useKernelReach(api).shellBand`), so exactly one is ever on screen.
+ *
+ * With `answer` the kernel did answer, with an error: the band says that in Studio's words, and the info icon opens the
+ * actual error (`ReadFailure`, which also records it once).
  *
  * Its one action asks the main process to reveal the kernel's log; the answer's note lives in this component and
  * goes with it. The bridge is read at press time because the shell and the screens render the band without an `api`.
  */
-export function KernelBand({ testId = "kernel-unreachable-band" }: { readonly testId?: string }) {
+export function KernelBand({ testId = "kernel-unreachable-band", answer }: { readonly testId?: string; readonly answer?: KernelErrorAnswer | undefined }) {
   const [note, setNote] = useState<string | null>(null);
   const reveal = async (): Promise<void> => {
     let answer: KernelLogReveal = "failed";
@@ -55,9 +67,15 @@ export function KernelBand({ testId = "kernel-unreachable-band" }: { readonly te
     setNote(noteFor(answer));
   };
   return (
-    <div className="band band-danger" role="alert" data-testid={testId}>
+    <div className={answer === undefined ? "band band-danger" : "band band-danger band-answered"} role="alert" data-testid={testId}>
       <WarnGlyph className="band-glyph" />
-      <span>{KERNEL_BAND_COPY}</span>
+      {answer === undefined ? (
+        <span>{KERNEL_BAND_COPY}</span>
+      ) : (
+        <ReadFailure latest={{ kind: "refused", ...answer }} step={STATUS_CHECK}>
+          {(why) => <span>{`${asSentence(why)} This window tries again on its own.`}</span>}
+        </ReadFailure>
+      )}
       <button type="button" className="toast-band-action" onClick={() => void reveal()}>
         {KERNEL_LOG_LABEL}
       </button>

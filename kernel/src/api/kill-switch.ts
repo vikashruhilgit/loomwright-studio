@@ -2,6 +2,7 @@
 // `events` log, never held in memory, so no restart (launchd KeepAlive,
 // item 09) can silently release it.
 import type { Store } from "../store/store.js";
+import { tellHalt } from "./halt.js";
 
 export const KILL_SWITCH_ENGAGED = "kill_switch_engaged";
 export const KILL_SWITCH_RELEASED = "kill_switch_released";
@@ -49,6 +50,7 @@ function append(store: Store, kind: string, at: string, payload: Record<string, 
 /** Append `kill_switch_engaged`. Engaging an engaged switch appends again: every call is audited. */
 export function engageKillSwitch(store: Store, at: string, payload: Record<string, unknown> = {}): void {
   append(store, KILL_SWITCH_ENGAGED, at, payload);
+  tellHalt(store, "kill_switch");
 }
 
 /** Append `kill_switch_released`. The caller checks it was engaged (a no-op release appends nothing). */

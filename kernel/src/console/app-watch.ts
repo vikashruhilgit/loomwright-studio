@@ -30,6 +30,7 @@
 //
 // Mechanism only (invariant 1): it reports a fact and does nothing to the app (invariant 2: the owner quits it).
 // The `studio` CLI loads this part through the feature registry, so it imports only CLI-safe leaves.
+import { browserIsOn } from "../browser/link.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, DueWorkFn } from "../features/contribution.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { DueWorkContext } from "../loop/types.js";
@@ -72,7 +73,7 @@ export function pidAlive(pid: number): boolean {
 const isPid = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 1;
 
 /** A fresh watch: its route, its due work, and its state (in memory: a kernel restart re-arms on the next beat). */
-export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: readonly ContributedRoute[]; readonly pass: DueWorkFn; readonly lastPid: () => number | undefined } {
+export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: readonly ContributedRoute[]; readonly pass: DueWorkFn; readonly lastPid: () => number | undefined; readonly isOpen: () => boolean } {
   const monotonic = deps.monotonic ?? (() => performance.now());
   const isAlive = deps.isAlive ?? pidAlive;
   const hangAfterMs = deps.hangAfterMs ?? APP_HANG_AFTER_MS;
@@ -104,7 +105,8 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
     hungSince = undefined;
     lastPid = body.pid;
     beat = body.closing === true ? undefined : { pid: body.pid, at: t, window: hangAfterMs };
-    return { status: 200, body: { ok: true } };
+    // D230: while a browser task is on, the app is told to come and ask for its next step.
+    return { status: 200, body: { ok: true, ...(body.closing !== true && browserIsOn(req.store) ? { browser: true } : {}) } };
   };
 
   const pass = (ctx: DueWorkContext): void => {
@@ -157,13 +159,16 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
     });
   };
 
-  return { routes: Object.freeze([{ method: "POST", path: APP_HEARTBEAT_PATH, handler: heartbeat }]), pass, lastPid: () => lastPid };
+  return { routes: Object.freeze([{ method: "POST", path: APP_HEARTBEAT_PATH, handler: heartbeat }]), pass, lastPid: () => lastPid, isOpen: () => beat !== undefined && monotonic() - beat.at <= hangAfterMs };
 }
 
 const SHIPPED = createAppWatch();
 
 /** The pid of the Studio app that beat last in this kernel's life. */
 export const lastAppPid = SHIPPED.lastPid;
+
+/** D230: whether the app beat within the last `APP_HANG_AFTER_MS`, so its browser can be asked. */
+export const appIsOpen = SHIPPED.isOpen;
 
 /** The shipped part: one watch for the kernel's lifetime. */
 export const appWatchPart: ConsolePart = Object.freeze({

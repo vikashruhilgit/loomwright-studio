@@ -116,7 +116,7 @@ afterEach(() => {
 
 describe("the gateway feature", () => {
   it("is a shipped contribution with the owner's routes and one due work, and no tool (no session gets a gateway tool)", () => {
-    expect(SHIPPED_CONTRIBUTIONS.at(-2)).toBe(gatewayContribution); // automate stays last
+    expect(SHIPPED_CONTRIBUTIONS.at(-3)).toBe(gatewayContribution); // then the browser, and automate stays last
     expect(gatewayContribution.tools ?? []).toEqual([]);
     expect(gatewayContribution.routes?.map((r) => `${r.method} ${r.path}`)).toEqual([
       "GET /gateway",

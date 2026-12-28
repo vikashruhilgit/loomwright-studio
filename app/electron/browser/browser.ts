@@ -1,5 +1,5 @@
-// Studio's browser (D230): one page, in the app's own process tree, with a profile apart from Studio's. No AI, no kernel
-// link and no channel to the renderer: later steps call `StudioBrowser` from the main process.
+// Studio's browser (D230): one page, in the app's own process tree, with a profile apart from Studio's. No AI and no channel
+// to the renderer. The main process calls `StudioBrowser`, for the kernel through `kernel-link.ts`.
 //
 // - The page always lives in a window: a hidden one, or Studio's while it is shown. It is moved, never recreated.
 // - Nothing exists until the first `open`, and `stop` takes all of it away again: page, hidden window, proxy, timer.
@@ -12,7 +12,7 @@ import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup, Vet } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
-import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, scrollScript } from "./page-reader";
+import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrollScript, searchScript } from "./page-reader";
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
 
@@ -42,6 +42,8 @@ export interface StudioBrowser {
   scroll(step: ScrollStep): Promise<BrowserResult<ScrollPlace>>;
   /** Opens a link of the last `read`, by its address: the page's own click code never runs. */
   follow(linkId: string): Promise<BrowserResult<PageInfo>>;
+  /** Asks the page's own search box for `words`, by the address its form leads to: nothing is typed, and the page's code never runs. */
+  search(words: string): Promise<BrowserResult<PageInfo>>;
   /** Moves the live page into `window`, at `bounds`. Call again to move or resize it. It goes back by itself when the window closes. */
   show(window: BaseWindow, bounds: Rectangle): BrowserResult<undefined>;
   hide(): BrowserResult<undefined>;
@@ -87,6 +89,8 @@ interface Page {
   /** What this page has brought in. While a `move` is on, what arrives is the move's. */
   bytes: number;
   move: Move | undefined;
+  /** Its connections were cut to let the next page in. If it was still loading, Chromium reports that as a failed load. */
+  cutOff: boolean;
   /** The requests this page has made that are not finished, by Chromium's numbers. */
   readonly asked: Set<number>;
   /** Goes up whenever the page changes, so an answer about the page before can be told apart. */
@@ -199,6 +203,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     from.move = { id, address, bytes: 0, answered: false };
     if (!opening && from.bytes > limits.pageBytes) return end("too-big");
     from.told.clear();
+    from.cutOff = true;
     // More than once when needed: a request that has no connection yet is not cut, and opens one a moment later.
     for (let tries = 0; tries < CUT_TRIES && page === from; tries += 1) {
       await ses.closeAllConnections();
@@ -380,7 +385,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     view.setBounds({ x: 0, y: 0, ...START_SIZE });
     const contents = view.webContents;
     lockContents(contents, proxy);
-    const made: Page = { view, contents, home, proxy, timer: undefined, shownIn: undefined, ready: false, status: 0, bytes: 0, move: undefined, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
+    const made: Page = { view, contents, home, proxy, timer: undefined, shownIn: undefined, ready: false, status: 0, bytes: 0, move: undefined, cutOff: false, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
     const live = (): boolean => page === made;
     const changed = (): void => {
       made.version += 1;
@@ -392,6 +397,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       const own = made.move !== undefined && made.move.address === withoutFragment(address);
       made.bytes = own ? (made.move?.bytes ?? 0) : 0;
       if (own) made.move = undefined;
+      made.cutOff = made.move !== undefined;
       made.status = Math.max(0, status);
       if (live() && !opening) emit("moved", { address });
     });
@@ -399,9 +405,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       if (isMainFrame) changed();
     });
     // The page moved itself to somewhere that failed or was refused: what is on screen now is an error page.
-    contents.on("did-fail-load", (_event, code, _text, _address, isMainFrame) => {
-      if (live() && isMainFrame && !opening && code !== ABORTED) end(made.refusal?.reason ?? "could-not-load");
-    });
+    onLoadFailed(made, () => live() && !opening && end(made.refusal?.reason ?? "could-not-load"));
     contents.on("render-process-gone", () => live() && end("crashed"));
     contents.on("destroyed", () => live() && end("crashed"));
     // Cheap (Electron already holds the numbers), and only while a page is open.
@@ -418,6 +422,26 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     }, MEMORY_CHECK_MS);
     page = made;
     return made;
+  }
+
+  /**
+   * Calls `failed` when the page the browser is on, or on its way to, could not be loaded. Chromium tells of a page that never
+   * came with both events, and of one that broke off halfway with `did-fail-load` alone. The second also comes for a page that
+   * Studio cut off to open the next one, which says nothing about the next one. Answers a function that stops listening.
+   */
+  function onLoadFailed(target: Page, failed: (code: number) => void): () => void {
+    const never = (_event: unknown, code: number, _text: string, _address: string, isMainFrame: boolean): void => {
+      if (isMainFrame && code !== ABORTED) failed(code);
+    };
+    const halfway = (_event: unknown, code: number, _text: string, _address: string, isMainFrame: boolean): void => {
+      if (isMainFrame && code !== ABORTED && !target.cutOff) failed(code);
+    };
+    target.contents.on("did-fail-provisional-load", never);
+    target.contents.on("did-fail-load", halfway);
+    return () => {
+      target.contents.off("did-fail-provisional-load", never);
+      target.contents.off("did-fail-load", halfway);
+    };
   }
 
   /** Settles when the page's text is there and it has finished loading, or has had `settleMs` more to do so and is stopped there. */
@@ -444,17 +468,20 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
         }, limits.settleMs);
       };
       const onFinish = (): void => void (arrived && finish());
-      const onFail = (_event: unknown, code: number, _text: string, _address: string, isMainFrame: boolean): void => {
-        if (!isMainFrame || code === ABORTED) return;
+      // A download or a refused address ends the load without a page. Without a refusal the page moved itself on while it
+      // loaded, so its next page is the one to wait for. A download fails the load a moment before it says that it is one.
+      const onRefused = (): void => void setTimeout(() => target.refusal !== undefined && finish(true), DOWNLOAD_WORD_MS);
+      const offFailed = onLoadFailed(target, (code) => {
         if (code <= -200 && code > -300) target.refusal ??= failure("bad-certificate");
         finish(true);
-      };
+      });
       const finish = (failed = false): void => {
         clearTimeout(settling);
         contents.off("did-navigate", onNavigate);
         contents.off("dom-ready", onText);
         contents.off("did-finish-load", onFinish);
-        contents.off("did-fail-load", onFail);
+        offFailed();
+        contents.off("did-fail-provisional-load", onRefused);
         contents.off("destroyed", onGone);
         if (failed) reject(new Error("failed"));
         else resolve();
@@ -463,18 +490,14 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       contents.on("did-navigate", onNavigate);
       contents.on("dom-ready", onText);
       contents.on("did-finish-load", onFinish);
-      contents.on("did-fail-load", onFail);
+      contents.on("did-fail-provisional-load", onRefused);
       contents.on("destroyed", onGone);
       contents.loadURL(address).then(
         // Electron settles this for whichever page finishes first, which can be the one before. A step within the same
         // page (`#part`) reports no move, so there its word is all there is.
         () => void ((arrived || samePage) && finish()),
-        (err: unknown) => {
-          // Aborted with nothing refused: the page moved itself on while it loaded, so its next page is the one to wait for.
-          if ((err as { code?: unknown } | null)?.code === "ERR_ABORTED" && target.refusal === undefined) return;
-          // A download fails the load a moment before it says that it is one.
-          setTimeout(finish, DOWNLOAD_WORD_MS, true);
-        },
+        // It fails for the page before as well, when that one was cut off. A failure of ours comes through `onLoadFailed`.
+        onRefused,
       );
     });
   }
@@ -568,6 +591,11 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       if (page === undefined) return failure("no-page");
       const address = page.links.get(linkId);
       return address === undefined ? failure("link-gone") : open(address);
+    },
+    async search(words) {
+      const result = await ask(searchScript(words), (raw) => cleanSearch(raw, page?.contents.getURL() ?? ""));
+      if (!result.ok) return result;
+      return result.value.answer === "" ? failure("no-search-box") : open(result.value.answer);
     },
     show(window, bounds) {
       const target = page;

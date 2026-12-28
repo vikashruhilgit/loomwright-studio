@@ -28,7 +28,8 @@ func count() {
   let e = mouth.lastEvenness, wait = Int(e.longestWait * 1000), bursts = talk?.listener.bursts ?? 0, restarts = talk?.microphone.restarts ?? 0, ignored = talk?.listener.ignored ?? 0
   numbers.notice("answer over: lowered \(e.lowered), paused \(e.paused), restarted \(e.restarted), cut \(e.cut); sound asked for \(e.cycles) times, late \(e.late), skipped \(e.skipped), longest wait \(wait) ms; so far in the talk: bursts of its own voice \(bursts), sounds that were nobody speaking \(ignored), device changes \(restarts)")
 }
-endWhenInputCloses(mouth)
+let watch = Watch()
+endWhenInputCloses(mouth, watch)
 
 let args = CommandLine.arguments
 guard args.count == 3, ["listen", "check"].contains(args[1]) else { fail("start") }
@@ -37,7 +38,7 @@ Task {
   guard let language = await Transcriber.language(), let words = try? await Transcriber(language) else { fail("files") }
   if args[1] == "check" { tell(.ready); exit(0) }
   guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { fail("permission") }
-  let listener = Listener(words: words, check: check, mouth: mouth, say: tell)
+  let listener = Listener(words: words, check: check, mouth: mouth, watch: watch, say: tell)
   guard let microphone = await Microphone.open(listener, mouth, lost: { fail("sound") }) else { fail("sound") }
   talk = (listener, microphone)
   numbers.notice("talk: setup \(Setup.allCases.firstIndex(of: microphone.setup) ?? -1) of 0 to 2")

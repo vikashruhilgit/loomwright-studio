@@ -5,12 +5,16 @@
 // token never enters the renderer, which is the surface that renders
 // untrusted text (invariant 3).
 import "./start-options"; // First: it ends a packaged start that was given a debug option.
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, session, shell, systemPreferences } from "electron";
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
-import type { ApiRequest, FeedRelayFrame, KernelLogReveal } from "../src/api/contract";
+import type { ApiRequest, FeedRelayFrame, KernelLogReveal, PhraseTry, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
+import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
+import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
+import { createBrowserLink } from "./browser/kernel-link";
 import { setUpBrowser, setUpSignedIn } from "./browser";
 import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
@@ -33,6 +37,10 @@ import type { TalkLimitsStore } from "./talk-limits";
 import type { Talk } from "./talk";
 import { createTray, trayShown } from "./tray";
 import { createVoice, fakeSpeaker, macSpeaker } from "./voice";
+import { createVoiceApproval } from "./voice-approval";
+import type { VoiceApproval } from "./voice-approval";
+import { createVoiceApprovalSetup } from "./voice-approval-setup";
+import type { VoiceApprovalSetup } from "./voice-approval-setup";
 import type { Voice } from "./voice";
 import { MAC_FRAME, followTheme, windowsFrame } from "./window-frame";
 
@@ -66,7 +74,7 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, dataDir: string, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, dataDir: string, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -179,6 +187,7 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.talkStart, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     voice.stop();
+    phrase.cancel();
     return talk.start();
   });
   ipcMain.handle(CHANNELS.talkStop, async (event) => {
@@ -200,6 +209,41 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.talkSpeak, async (event, part: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
     talk.speak(part);
+  });
+  // Approving a card by voice (D243). The window says which cards the owner asked for; what is heard and compared stays here.
+  ipcMain.handle(CHANNELS.talkCards, async (event, which: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    const checked = parseCards(which);
+    return checked !== null && talk.on() && approval.cards(checked);
+  });
+  ipcMain.handle(CHANNELS.talkStopCard, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    approval.cancel();
+  });
+  ipcMain.handle(CHANNELS.approvalGet, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return phrase.get();
+  });
+  ipcMain.handle(CHANNELS.approvalSet, async (event, on: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return phrase.set(on);
+  });
+  ipcMain.handle(CHANNELS.phraseWeakness, async (event, text: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return phrase.weakness(text);
+  });
+  ipcMain.handle(CHANNELS.phraseListen, async (event, text: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    voice.stop();
+    return phrase.listen(text);
+  });
+  ipcMain.handle(CHANNELS.phraseCancel, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    phrase.cancel();
+  });
+  ipcMain.handle(CHANNELS.phraseSave, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return phrase.save();
   });
   ipcMain.handle(CHANNELS.revealDataDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -240,6 +284,21 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     return result.canceled || chosen === undefined || !isAbsolute(chosen) ? null : chosen;
   });
 }
+
+/** Which cards the window asked for, or `null` for anything else. */
+function parseCards(which: unknown): TalkCards | null {
+  if (typeof which !== "object" || which === null) return null;
+  const { message, card, all } = which as Record<string, unknown>;
+  const id = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+  return id(message) ? { message } : id(card) ? { card } : all === true ? { all } : null;
+}
+
+/** The key is in the Mac's Keychain, under the app's own name. Its calls wait elsewhere: macOS may ask the owner first. */
+const keychainVault: Vault = {
+  available: () => safeStorage.isAsyncEncryptionAvailable(),
+  encrypt: (text) => safeStorage.encryptStringAsync(text),
+  decrypt: async (secret) => (await safeStorage.decryptStringAsync(secret)).result,
+};
 
 /** The renderer may never navigate away, open a window, or be granted a permission. */
 function lockDown(window: BrowserWindow): void {
@@ -291,24 +350,52 @@ async function main(): Promise<void> {
           openExternal: (url) => shell.openExternal(url),
         }),
   );
-  // Studio's own browser (D230). Nothing starts until a page is opened, and nothing in the app opens one yet.
+  // Studio's own browser (D230). Nothing starts until the kernel has a browser task and asks for a page.
   const browser = setUpBrowser(process.env, app.isPackaged);
+  const browserLink = createBrowserLink({ kernel, browser });
   let window: BrowserWindow | undefined;
   const talkLimits = createTalkLimits(voiceDir);
-  const talk = createTalk({
-    ears: usesFakeOs(process.env, app.isPackaged)
-      ? fakeEars(voiceDir)
-      : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) }),
+  const ears = usesFakeOs(process.env, app.isPackaged)
+    ? fakeEars(voiceDir)
+    : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) });
+  const send = (channel: string, value: TalkEvent | PhraseTry): void => {
+    if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
+  };
+  const phrases = createPhraseStore(voiceDir, usesFakeOs(process.env, app.isPackaged) ? fakeVaultThatAsks(() => existsSync(join(voiceDir(), "keychain-asks"))) : keychainVault);
+  const approval = createVoiceApproval({
+    kernel: (method, path, body) => kernel.voiceApproval(method, path, body),
+    phrase: () => phrases.read(),
+    say: (lines) => talk.say(lines),
+    hush: (n) => talk.hush(n),
+    ring: () => talk.ring(),
+    watch: (t, n) => talk.watch(t, n),
+    tell: (event) => send(CHANNELS.talkEvent, event),
+  });
+  const talk: Talk = createTalk({
+    ears,
+    gate: approval,
     microphone: () => microphone.get(),
     voice: () => voice.chosen(),
     longest: async () => {
       const { longest } = await talkLimits.get();
       return longest === null ? null : longest * 60_000;
     },
-    tell: (event) => {
-      if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(CHANNELS.talkEvent, event);
-    },
+    tell: (event) => send(CHANNELS.talkEvent, event),
   });
+  const phrase = createVoiceApprovalSetup({
+    store: phrases,
+    ears,
+    microphone: () => microphone.get(),
+    talking: () => talk.on(),
+    kernel: (method, body) => kernel.voiceApproval(method, "/voice-approval", body),
+    use: (spellings) => approval.use(spellings),
+    tell: (heard) => send(CHANNELS.phraseTry, heard),
+  });
+  /** Closes the microphone, whoever has it. */
+  const quiet = (why: TalkEnd): void => {
+    talk.stop(why);
+    phrase.cancel();
+  };
   const shows = showsWindow(process.env, app.isPackaged);
 
   const createWindow = (): BrowserWindow => {
@@ -327,13 +414,13 @@ async function main(): Promise<void> {
     created.on("closed", () => {
       if (window === created) window = undefined;
       voice.stop();
-      talk.stop("stopped");
+      quiet("stopped");
     });
     // A page that reloads or crashes has lost its End talk button, so the talk ends with it.
     created.webContents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame && !details.isSameDocument) talk.stop("stopped");
+      if (details.isMainFrame && !details.isSameDocument) quiet("stopped");
     });
-    created.webContents.on("render-process-gone", () => talk.stop("stopped"));
+    created.webContents.on("render-process-gone", () => quiet("stopped"));
     void created.loadFile(join(app.getAppPath(), "dist", "index.html"));
     window = created;
     return created;
@@ -347,7 +434,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, dataDir, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, approval, phrase, dataDir, () => window?.webContents);
   const links = registerDeepLinks({
     navigate: (route) => {
       showWindow();
@@ -371,21 +458,21 @@ async function main(): Promise<void> {
   // The theme goes on before any window exists, so the first paint is already in the owner's theme.
   await prefs.load();
   void microphone.start();
-  powerMonitor.on("suspend", () => talk.stop("asleep"));
-  powerMonitor.on("lock-screen", () => talk.stop("locked"));
+  powerMonitor.on("suspend", () => quiet("asleep"));
+  powerMonitor.on("lock-screen", () => quiet("locked"));
   // A screen that turns off without locking. Electron has no event of its own for it.
-  if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => talk.stop("dark"));
+  if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
   // The sites the owner is signed in to lock with the screen (D247). Nothing in the app opens one yet.
   const signedIn = setUpSignedIn(process.env, app.isPackaged, browser);
   for (const away of ["suspend", "lock-screen", "user-did-resign-active"] as const) powerMonitor.on(away as "suspend", () => void signedIn.lock());
   createTray({ kernel, showWindow, windows: WINDOWS });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
-  const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });
+  const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`), browserAsked: browserLink.wake });
   app.on("before-quit", () => {
-    browser.stop();
+    browserLink.stop();
     void signedIn.lock();
     voice.stop();
-    talk.stop("stopped");
+    quiet("stopped");
     void heartbeat.closing();
   });
   // A second start on Windows may have opened it while the preferences were read.

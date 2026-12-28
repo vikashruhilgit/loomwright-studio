@@ -390,6 +390,16 @@ input[type="range"],
   background: var(--danger-soft);
   color: var(--danger);
 }
+/* The kernel answered with an error: the sign and the button stay on the sentence's row, also with its details open. */
+.band-answered {
+  align-items: flex-start;
+}
+.band-answered > .band-glyph {
+  margin-top: 2px;
+}
+.band-answered > div {
+  flex: 1;
+}
 .nav-notice {
   background: var(--accent-soft);
   color: var(--ink);

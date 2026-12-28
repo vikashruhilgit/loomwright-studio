@@ -417,13 +417,14 @@ describe("startSession: query options (AC1)", () => {
 
     expect(options.settingSources).toEqual([]);
     expect(options.strictMcpConfig).toBe(true);
+    expect(options.disallowedTools).toEqual(["PowerShell"]);
     expect(options.plugins).toEqual([{ type: "local", path: pluginDir }]);
     expect(options.env).toEqual({
       PATH: "/usr/bin",
       ANTHROPIC_API_KEY: SECRET,
       LOOMWRIGHT_HOST_MODE: "1",
       LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(handle.id),
-      ENABLE_TOOL_SEARCH: "false",
+      ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
     });
     expect(options.model).toBe("claude-haiku-4-5");
     expect(options.permissionMode).toBe("default");
@@ -437,7 +438,7 @@ describe("startSession: query options (AC1)", () => {
     expect(options.hooks?.PreToolUse?.[0]?.matcher).toBeUndefined();
     expect(options.hooks?.PreToolUse?.[0]?.hooks).toHaveLength(1);
     expect(Object.keys(options.hooks ?? {})).toEqual(["PreToolUse"]);
-    for (const forbidden of ["allowedTools", "canUseTool", "allowDangerouslySkipPermissions", "disallowedTools"]) {
+    for (const forbidden of ["allowedTools", "canUseTool", "allowDangerouslySkipPermissions"]) {
       expect(options).not.toHaveProperty(forbidden);
     }
 
@@ -2005,7 +2006,7 @@ describe("resumeSession (AC6)", () => {
         ANTHROPIC_API_KEY: SECRET,
         LOOMWRIGHT_HOST_MODE: "1",
         LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(id),
-        ENABLE_TOOL_SEARCH: "false",
+        ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
       });
       expect(call.options.hooks?.PreToolUse).toHaveLength(1);
     }
@@ -2781,7 +2782,7 @@ describe("Loomwright install, contract and host mode (D32)", () => {
       ANTHROPIC_API_KEY: SECRET,
       LOOMWRIGHT_HOST_MODE: "1",
       LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(handle.id),
-      ENABLE_TOOL_SEARCH: "false",
+      ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
     });
     expect(atSpawn).toEqual([{ dir: stateDirOf(handle.id), exists: true, mode: 0o700 }]);
   });
@@ -2797,7 +2798,7 @@ describe("Loomwright install, contract and host mode (D32)", () => {
       ANTHROPIC_API_KEY: SECRET,
       TEST_HOST_FLAG: "1",
       TEST_HOST_STATE: stateDirOf(handle.id),
-      ENABLE_TOOL_SEARCH: "false",
+      ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
     });
     expect(calls[0]?.options.env).not.toHaveProperty("LOOMWRIGHT_HOST_MODE");
     expect(calls[0]?.options.env).not.toHaveProperty("LOOMWRIGHT_HOST_STATE_DIR");
@@ -2835,7 +2836,7 @@ describe("Loomwright install, contract and host mode (D32)", () => {
         ANTHROPIC_API_KEY: SECRET,
         TEST_HOST_FLAG: "1",
         TEST_HOST_STATE: stateDirOf(id),
-        ENABLE_TOOL_SEARCH: "false",
+        ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0",
       });
     }
     expect(existedAtSpawn).toEqual([true, true]);
@@ -2970,9 +2971,9 @@ describe("Loomwright install, contract and host mode (D32)", () => {
     const resumed = await manager.resumeSession(id, resumeParams);
     expect(await resumed.done).toBe("completed");
     expect(calls.map((c) => c.options.env)).toEqual([
-      { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET, LOOMWRIGHT_HOST_MODE: "1", LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(handle.id), ENABLE_TOOL_SEARCH: "false" },
+      { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET, LOOMWRIGHT_HOST_MODE: "1", LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(handle.id), ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0" },
       // 28i: the resumed row is on the started session's SDK conversation (both `SID`), so it uses that conversation's dir.
-      { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET, LOOMWRIGHT_HOST_MODE: "1", LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(handle.id), ENABLE_TOOL_SEARCH: "false" },
+      { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET, LOOMWRIGHT_HOST_MODE: "1", LOOMWRIGHT_HOST_STATE_DIR: stateDirOf(handle.id), ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0" },
     ]);
     expect(seen).toEqual([{ PATH: "/usr/bin" }, { PATH: "/usr/bin" }]);
     expect(refusals(store)).toEqual([]);
@@ -3026,7 +3027,7 @@ describe("mcpServers factory (item 07)", () => {
     expect(f.seen).toEqual([{ sessionId: handle.id, agent: "wright", task, connectors: [], only: startParams().policy.allowedTools }]);
     expect(calls[0]?.options.mcpServers).toBe(f.made[0]);
     // Nothing else changes: the gate stays the only tool control.
-    for (const forbidden of ["allowedTools", "canUseTool", "disallowedTools"]) expect(calls[0]?.options).not.toHaveProperty(forbidden);
+    for (const forbidden of ["allowedTools", "canUseTool"]) expect(calls[0]?.options).not.toHaveProperty(forbidden);
   });
 
   it("a resume that retries gets a fresh factory call (a distinct mcpServers object) on each attempt", async () => {
