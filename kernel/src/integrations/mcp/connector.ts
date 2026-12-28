@@ -473,11 +473,14 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     return "lost";
   }
 
-  /** Put back the client the stored sign-in was made with, after a connect that brought another one ended as another account. */
-  function restoreOwnerClient(target: McpTarget): void {
+  /** Put back the client the stored sign-in was made with, for the account it is for, after a connect that changed nothing else. */
+  function restoreOwnerClient(store: Store, target: McpTarget): void {
     try {
       const kept = readMcpCredential(keychain(), target);
-      if (kept?.client_secret !== undefined) keepOwnerClient(target, { client_id: kept.client_id, client_secret: kept.client_secret });
+      if (kept?.client_secret === undefined) return;
+      // The account typed beside the client goes back too, as the connection's own: a client kept without one stays without.
+      const own = readOwnerClient(keychain(), target)?.account_address === undefined ? undefined : mcpRow(store, target)?.account_address;
+      keepOwnerClient(target, { client_id: kept.client_id, client_secret: kept.client_secret, ...(typeof own === "string" ? { account_address: own } : {}) });
     } catch {
       // The sign-in renews with its own copy of the client; only a later connect would need this one typed again.
     }
@@ -499,7 +502,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       if (account === undefined) return { ok: false, reason: "account_unknown" };
       const known = mcpRow(store, target)?.account_address ?? null;
       if (known !== null && !sameAccount(known, account)) {
-        if (def.ownerClient !== undefined) restoreOwnerClient(target);
+        if (def.ownerClient !== undefined) restoreOwnerClient(store, target);
         return { ok: false, reason: "account_changed" };
       }
       if (known === null && expected !== undefined && !sameMailbox(expected, account)) {
@@ -551,7 +554,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     const at = now().toISOString();
     if (outcome === "restored") {
       // The earlier sign-in is back, with the client it was made with: the connection is as it was.
-      if (def.ownerClient !== undefined) restoreOwnerClient(target);
+      if (def.ownerClient !== undefined) restoreOwnerClient(store, target);
       return { ok: false, reason: "credential_failed" };
     }
     if (outcome === "lost") {

@@ -13,7 +13,7 @@ import type { ContributedToolContext } from "../src/features/index.js";
 import { EMAIL_SEND_SETTLED } from "../src/approvals/store.js";
 import { EmailSender } from "../src/integrations/email/send.js";
 import { emailTools } from "../src/integrations/email/tools.js";
-import { MCP_SERVERS, createMcpConnector } from "../src/integrations/mcp/connector.js";
+import { MCP_SERVERS, createMcpConnector, listMcpConnections } from "../src/integrations/mcp/connector.js";
 import type { McpConnector } from "../src/integrations/mcp/connector.js";
 import { mcpRoutes } from "../src/integrations/mcp/routes.js";
 import type { McpAccount, McpTarget } from "../src/integrations/mcp/rows.js";
@@ -317,6 +317,29 @@ describe("with two mailboxes connected", () => {
     yes(again);
     expect(await pass(again)).toMatchObject({ outcome: "sent" });
     expect(sent()).toEqual([1, 1]);
+  });
+
+  it.each<[string, (f: FakeMcp) => void, string]>([
+    ["can't be stored", () => void (kc.failNext = 1), "credential_failed"],
+    ["is for another account", (f) => void (f.idClaims = { email: "other@example.test", email_verified: true }), "account_changed"],
+    ["is for the other connected account", (f) => void (f.idClaims = { email: FIRST, email_verified: true }), "account_changed"],
+    ["leaves the permission out", (f) => void (f.scope = "openid https://www.googleapis.com/auth/gmail.messages.readonly https://www.googleapis.com/auth/gmail.drafts"), "permission_missing"],
+  ])("a new sign-in of one account that %s leaves both accounts, their sign-ins and cards as they were (D251)", async (_what, breakIt, reason) => {
+    const cards = [await ask(FIRST), await ask(SECOND)];
+    row(LATER.slot, "granted_tools = (SELECT json_group_array(json_remove(value, '$.permission')) FROM json_each(granted_tools))");
+    const state = () => [new Map(kc.items), env.store.prepare("SELECT * FROM mcp_connections ORDER BY slot").all(), listMcpConnections(env.store).map((c) => c.can_ask)];
+    const before = state();
+    expect(before[2]).toMatchObject([[], [{ id: "send", again: ["email_send"] }]]);
+    const f = servers[SECOND] as FakeMcp;
+    const opened = await connector.connect(env.store, LATER, env.now, undefined, ["send"]);
+    if (!opened.ok) throw new Error(opened.error);
+    breakIt(f);
+    await f.browse(opened.authorize_url);
+    expect(await opened.done).toMatchObject({ ok: false, reason });
+    expect(state()).toEqual(before);
+    for (const id of cards) expect(await pass(id)).toBeUndefined();
+    expect(pendingIds()).toEqual(cards);
+    expect(sent()).toEqual([0, 0]);
   });
 
   it("a sending permission that changed while the draft is read again stops the send", async () => {
