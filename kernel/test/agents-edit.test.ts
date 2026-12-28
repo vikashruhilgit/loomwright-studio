@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentFilePaths, agentSettingsPath, agentsContribution, createAgent } from "../src/agents/index.js";
+import { changesSchema } from "../src/agents/charter-tools.js";
 import { gainsOf, isAgentSettingsWrite, mergeDuties } from "../src/agents/edit.js";
 import { clearConnectorGrants } from "../src/agents/settings-write.js";
 import { startApiServer } from "../src/api/index.js";
@@ -309,7 +310,7 @@ describe("what stays fixed", () => {
     const f = await form("wright");
     expect(existsSync(settingsFile("wright"))).toBe(false);
     expect(f).toMatchObject({ id: "wright", role: null, manages: [] });
-    expect(Object.keys(f.values).sort()).toEqual(["effort", "limits", "model"]);
+    expect(Object.keys(f.values).sort()).toEqual(["browser", "effort", "limits", "model"]);
     expect(await save({ version: f.version, changes: { effort: "low" } }, "wright")).toMatchObject({ status: 409, body: { error: "model_unset" } });
     const set = await save({ version: f.version, changes: { model: "claude-opus-5-6", effort: "low", limits: { delegation_depth: 3 } } }, "wright");
     expect(set, JSON.stringify(set.body)).toMatchObject({ status: 200, body: { fields: ["model", "effort", "limits.delegation_depth"] } });
@@ -330,6 +331,58 @@ describe("what stays fixed", () => {
     expect((await save({ version: f.version, changes: { tool_policy: { allowedTools: ["Read", "Skill"], allowedBashPrefixes: [] } } })).body.error).toBe("manager_needs");
     // What it already has is not this change's doing: another field still saves.
     expect((await save({ version: f.version, changes: { effort: "low" } })).status).toBe(200);
+  });
+});
+
+describe("Studio's browser (D230)", () => {
+  const limits = { pages: 25, tokens: 150_000, pause_seconds: 5, minutes: 30 };
+  const PUBLIC = { access: "public", model: "same", limits };
+  const uses = "Use up to 25 pages and 150,000 tokens for each task";
+
+  it.each(["mason", "wright"])("is off until the owner turns it on, twice asked, for %s", async (id) => {
+    const f = await form(id);
+    expect(f.values.browser).toBeNull();
+    const changes = { ...(id === "wright" ? { model: "claude-opus-5-6" } : {}), browser: PUBLIC };
+    const asked = await save({ version: f.version, changes }, id);
+    expect(asked).toMatchObject({ status: 409, body: { error: "confirm_required", gains: [{ field: "browser", text: "Read any public page that allows it" }, { field: "browser", text: uses }] } });
+    expect(existsSync(settingsFile(id)) ? settings(id).browser : undefined).toBeUndefined();
+    // A yes to these limits is no yes to others.
+    expect((await save({ version: f.version, changes: { ...changes, browser: { ...PUBLIC, limits: { ...limits, pages: 900 } } }, confirm: asked.body.confirm }, id)).body.error).toBe("confirm_required");
+    expect(await save({ version: f.version, changes, confirm: asked.body.confirm }, id)).toMatchObject({ status: 200 });
+    expect(settings(id).browser).toEqual(PUBLIC);
+    expect(updates().at(-1)).toMatchObject({ id, by: "owner", confirmed: ["Read any public page that allows it", uses] });
+    const off = await form(id);
+    expect(await save({ version: off.version, changes: { browser: { ...PUBLIC, access: "off" } } }, id)).toMatchObject({ status: 200, body: { fields: ["browser"] } });
+  });
+
+  it("asks again for a wider reach, and not for less, a model or a limit", () => {
+    const on = (access: string, sites?: string[]) => ({ browser: { ...PUBLIC, access, ...(sites === undefined ? {} : { sites }) } });
+    const texts = (a: Body, b: Body): string[] => gainsOf(a, b).filter((g) => g.field === "browser").map((g) => g.text);
+    expect(texts(on("off", ["a.test"]), on("sites", ["a.test"]))[0]).toBe("Read pages on a.test");
+    expect(texts(on("sites", ["a.test"]), on("sites", ["a.test", "b.test"]))[0]).toBe("Read pages on b.test");
+    expect(texts(on("sites", ["a.test"]), on("public"))[0]).toBe("Read any public page that allows it");
+    for (const [a, b] of [[on("public"), on("sites", ["a.test"])], [on("sites", ["a.test", "b.test"]), on("sites", ["a.test"])], [on("public"), on("off")], [on("public"), { browser: { ...PUBLIC, model: "ask", limits: { ...limits, pages: 900 } } }]] as const) expect(texts(a, b)).toEqual([]);
+  });
+
+  it("is refused half filled in, with the field named", async () => {
+    const { version } = await form();
+    const refused = async (browser: unknown): Promise<unknown> => {
+      const r = await save({ version, changes: { browser } });
+      return [r.status, r.body.field];
+    };
+    expect(await refused({ access: "public", model: "same" })).toEqual([400, "browser.limits"]);
+    expect(await refused({ access: "public", limits })).toEqual([400, "browser.model"]);
+    expect(await refused({ ...PUBLIC, access: "sites", sites: [] })).toEqual([400, "browser.sites"]);
+    for (const pages of [0, 1.5, 1_001]) expect(await refused({ ...PUBLIC, limits: { ...limits, pages } })).toEqual([400, "browser.limits.pages"]);
+    for (const site of ["nodejs", "https://nodejs.org", "NodeJS.org", "a.test/x", "127.0.0.1", "-a.test", "a..test", "*.test"]) expect(await refused({ ...PUBLIC, access: "sites", sites: [site] })).toEqual([400, "browser.sites.0"]);
+    expect(settings().browser).toBeUndefined();
+  });
+
+  it("can't be set by a session, by the settings verb, or by a change a session proposes", async () => {
+    const { version } = await form();
+    expect((await save({ version, changes: { browser: PUBLIC } }, "mason", { [SESSION_MARKER_HEADER]: "1" })).status).toBe(403);
+    expect((await api("POST", "/agents/mason/set", { field: "browser", value: "public" })).status).toBe(400);
+    expect(changesSchema.safeParse({ browser: PUBLIC }).success).toBe(false);
   });
 });
 

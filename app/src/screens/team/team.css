@@ -498,6 +498,8 @@
   min-height: 0;
 }
 .crew-edit-main {
+  /* Holds a field's hidden label, which would otherwise make the page around the form scroll too. */
+  position: relative;
   overflow: auto;
   min-width: 0;
   min-height: 0;
@@ -630,6 +632,70 @@
 .crew-warn {
   background: var(--attention-soft);
   color: var(--ink);
+}
+.crew-box {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+.crew-opt {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  padding: var(--space-3);
+  cursor: pointer;
+}
+.crew-opt input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+.crew-opt input:focus-visible {
+  outline-offset: 1px;
+}
+.crew-opt b {
+  font-weight: 600;
+}
+.crew-opt span {
+  grid-column: 2;
+  color: var(--ink-secondary);
+}
+.crew-opt:has(:checked),
+.crew-opt-more {
+  background: var(--accent-soft);
+}
+.crew-opt + .crew-opt,
+.crew-opt-more + .crew-opt,
+.crew-site + .crew-site {
+  border-top: 1px solid var(--hairline);
+}
+.crew-opt-more {
+  padding: 0 var(--space-3) var(--space-3) calc(20px + var(--space-2) + var(--space-3));
+}
+.crew-site {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+.crew-site b {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.crew-site-add {
+  align-items: flex-start;
+}
+.crew-site-add .field-group {
+  flex: 1;
+  min-width: 0;
+}
+.crew-suggested {
+  color: var(--attention);
+  font-weight: 600;
 }
 .crew-warn-file {
   margin: var(--space-1) 0 var(--space-2);

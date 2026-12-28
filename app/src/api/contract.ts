@@ -1421,6 +1421,16 @@ export interface AgentEditValues {
   readonly tool_policy?: { readonly allowedTools: readonly string[]; readonly allowedBashPrefixes: readonly string[] };
   readonly never?: readonly string[];
   readonly workspaces?: readonly string[];
+  /** D230: null until the owner first saves it, which is Off. */
+  readonly browser: BrowserSettings | null;
+}
+
+/** D230: Studio's browser for one agent (`kernel/src/browser/settings.ts`, mirrored). On needs a model and every limit. */
+export interface BrowserSettings {
+  readonly access: "off" | "public" | "sites";
+  readonly sites?: readonly string[];
+  readonly model?: "same" | "ask" | { readonly use: string };
+  readonly limits?: { readonly pages: number; readonly tokens: number; readonly pause_seconds: number; readonly minutes: number };
 }
 
 /** D198: `GET /agents/:id/edit`. */
@@ -1450,7 +1460,7 @@ export interface AgentEditSaved {
 
 /** D198: what a save would let the member do that it can't today, in the kernel's words (`409 confirm_required`). */
 export interface AgentAccessGain {
-  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces";
+  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces" | "browser";
   readonly text: string;
 }
 
@@ -6435,7 +6445,8 @@ export type BrowserAction =
  */
 export interface BrowserAskResponse {
   readonly on: boolean;
-  readonly ask?: { readonly id: number; readonly action: BrowserAction };
+  /** `sites`: the only ones the browser may open for this task (the owner's "Only these sites"); null for any public page. */
+  readonly ask?: { readonly id: number; readonly action: BrowserAction; readonly sites: readonly string[] | null };
 }
 
 /** D230: `POST /browser/asks/:id`, what came of it: the browser's own result. The kernel treats all of it as untrusted. */

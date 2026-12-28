@@ -10,6 +10,7 @@ export const REASONS = Object.freeze({
   "private-address": "That address is on this Mac or on a private network, so Studio's browser doesn't open it.",
   "not-found": "That site's name could not be found.",
   "site-not-allowed": "Studio has no permission to open this site.",
+  "site-not-listed": "This site isn't on the list of sites it may open, so Studio hasn't opened it.",
   busy: "Studio's browser is still opening another page.",
   "no-page": "No page is open.",
   "no-search-box": "The page has no search box that Studio can use.",
