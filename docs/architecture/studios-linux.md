@@ -1,0 +1,55 @@
+# Studio's own Linux
+
+On a Windows PC the kernel, the sessions and the projects live in a small Linux of Studio's own, which WSL2 runs ([D238](../decisions/D238.md)). `windows/linux/` builds it: one file for each kind of chip. Nothing is published yet, and no installer uses it yet.
+
+## What is inside
+
+- **Ubuntu 24.04**, with bash, curl, git, jq, perl, python3, ssh and a few small tools.
+- **Node, gh and the built kernel**, in `/usr/local` and `/opt/studio/kernel`. All of it belongs to root, so neither the kernel nor a session can change it.
+- **Two users.** `studio` runs the kernel and holds its data. `studio-work` is for the sessions; nothing uses it yet. Neither can open the other's home or become root.
+- **`/opt/studio/parts.txt`**: every part with its version, licence and source.
+
+**The Claude tool is not inside**, because its terms for passing it on are not checked. `--own-use` adds it, and the kernel's personal build ([D29](../decisions/D29.md)). Don't share such a file.
+
+## Closed to Windows
+
+| What | Closed by |
+|---|---|
+| Starting Windows programs | `[interop]` in `/etc/wsl.conf` |
+| Windows drives as folders | `[automount]` |
+| Windows' driver folder | `[gpu]` |
+| Windows' screen, clipboard and sound | `[general] guiApplications` |
+| WSL's file server for the drives, which runs whatever the settings say | the filter in `/opt/studio/closed` ([D245](../decisions/D245.md)) |
+
+**The filter** refuses the sockets that lead from this Linux to Windows, and `io_uring`, which can open one too. 32-bit programs are refused every call. A process passes the filter on to all it starts and can't take it off.
+
+**So the kernel is started one way only**, by Windows and as root:
+
+```
+wsl.exe -d <Studio's Linux> -u root --cd / --exec /opt/studio/start
+```
+
+A process started by another `wsl.exe` command has no filter. Never start a session that way: a session could take over an unfiltered process of its own user.
+
+## Building it
+
+```
+sudo node windows/linux/build.mjs --out <folder>
+```
+
+It needs Linux, and builds for the chip it runs on, from the committed kernel. It writes the file, its checksum, the list of parts and the list of every file.
+
+- **Every download is pinned** by version and sha256, in `parts.json` and `packages-<chip>.txt`. A file that differs stops the build.
+- **The same parts give the same file**, byte for byte.
+- **To take newer parts:** change `parts.json`, run `pin-packages.mjs` as root on an Ubuntu 24.04 machine of each kind of chip, and commit the lists. The Ubuntu packages are those of one day, so security fixes come only this way.
+
+## The check
+
+The `Studio's Linux` workflow runs when these files or the kernel's packages change:
+
+1. It builds each file twice and compares them.
+2. It checks the tools, the two users and the kernel's answer: both chips on Linux, and Intel also in WSL2.
+3. On Windows it tries every way out in `ways-out.py`, as both users. The same tries run in a copy with WSL's usual settings, where they have to work, so a try that is broken can't pass as a closed door.
+4. It changes the PC's time zone and expects Linux to follow.
+
+The ARM file is not tried on Windows. The files are kept with the run for a week.

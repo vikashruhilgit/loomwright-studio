@@ -1,0 +1,67 @@
+#!/usr/bin/python3 -I
+"""closed <user> <command...>: runs a command as <user> with no way to talk to Windows directly. Started by root.
+
+WSL keeps a file server for the Windows drives, also with every drive setting off. Any Linux user can reach it over a
+"vsock", the socket between a virtual machine and its host. This takes that kind of socket away from the command and
+from everything it ever starts: the kernel's filter (seccomp) is inherited and can't be taken off.
+
+The rest of the network is as it was. The command gets a small environment of its own, none of WSL's.
+"""
+import ctypes
+import os
+import platform
+import pwd
+import struct
+import sys
+
+AF_VSOCK = 40
+EPERM = 1
+ALLOW, REFUSE = 0x7FFF0000, 0x00050000 | EPERM
+# The chip's number, then its calls: socket, socketpair. io_uring_setup is 425 on both: it can open sockets too.
+CHIPS = {"x86_64": (0xC000003E, 41, 53), "aarch64": (0xC00000B7, 198, 199)}
+IO_URING_SETUP = 425
+# Calls of 32-bit programs on a 64-bit chip have other numbers. They are refused as a whole.
+X32_CALLS = 0x40000000
+
+LOAD, EQUAL, AT_LEAST, RETURN = 0x20, 0x15, 0x35, 0x06
+
+
+def close_vsock():
+    arch, socket, socketpair = CHIPS[platform.machine()]
+    # Each line: what, value, and how many lines to skip when true and when false.
+    program = [
+        (LOAD, 4, 0, 0),  # the chip
+        (EQUAL, arch, 0, 7),
+        (LOAD, 0, 0, 0),  # the call's number
+        (AT_LEAST, X32_CALLS, 5, 0),
+        (EQUAL, IO_URING_SETUP, 4, 0),
+        (EQUAL, socket, 1, 0),
+        (EQUAL, socketpair, 0, 3),
+        (LOAD, 16, 0, 0),  # its first argument: the kind of socket
+        (EQUAL, AF_VSOCK, 0, 1),
+        (RETURN, REFUSE, 0, 0),
+        (RETURN, ALLOW, 0, 0),
+    ]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", what, yes, no, value) for what, value, yes, no in program))
+    filter_ = ctypes.create_string_buffer(struct.pack("HP", len(program), ctypes.addressof(code)))
+    PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 22, 2
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, filter_, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "Linux took no filter")
+
+
+def main():
+    if len(sys.argv) < 3 or os.getuid() != 0:
+        sys.exit("usage, as root: closed <user> <command...>")
+    user = pwd.getpwnam(sys.argv[1])
+    close_vsock()
+    os.initgroups(user.pw_name, user.pw_gid)
+    os.setresgid(user.pw_gid, user.pw_gid, user.pw_gid)
+    os.setresuid(user.pw_uid, user.pw_uid, user.pw_uid)
+    os.chdir(user.pw_dir)
+    path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name, "SHELL": user.pw_shell, "LANG": "C.UTF-8", "PATH": path}
+    os.execvpe(sys.argv[2], sys.argv[2:], env)
+
+
+main()

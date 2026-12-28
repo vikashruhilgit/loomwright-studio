@@ -1,0 +1,103 @@
+name: Studio's Linux
+
+# The small Linux that carries the kernel on a Windows PC (D238): built for both chips, built twice to see that the
+# result is the same, and tried on Windows. Not a required check. Nothing is published: the files are kept for a week
+# with the run. They have no Claude tool inside, because anyone can download them there.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - windows/linux/**
+      - kernel/package.json
+      - kernel/package-lock.json
+      - kernel/scripts/build.mjs
+      - kernel/src/host/**
+      - .github/workflows/linux-package.yml
+  # For the owner, on any branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request ends the older run.
+concurrency:
+  group: linux-package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.chip }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { chip: amd64, machine: ubuntu-24.04 }
+          - { chip: arm64, machine: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build it
+        run: sudo "$(which node)" windows/linux/build.mjs --out one
+
+      - name: Build it again and compare
+        run: |
+          sudo "$(which node)" windows/linux/build.mjs --out two
+          diff one/studio-linux-${{ matrix.chip }}.files.txt two/studio-linux-${{ matrix.chip }}.files.txt
+          cmp one/studio-linux-${{ matrix.chip }}.parts.txt two/studio-linux-${{ matrix.chip }}.parts.txt
+          cmp one/studio-linux-${{ matrix.chip }}.tar.gz two/studio-linux-${{ matrix.chip }}.tar.gz
+
+      - name: Check it
+        run: sudo CI=1 "$(which node)" windows/linux/check.mjs one/studio-linux-${{ matrix.chip }}.tar.gz
+
+      - name: Check that the Claude tool is not inside
+        run: |
+          ! grep -E 'claude-agent-sdk-|usr/local/bin/claude' one/studio-linux-${{ matrix.chip }}.files.txt
+
+      # Only looked at here, never kept: see build.mjs.
+      - name: The build for own use has it
+        if: matrix.chip == 'amd64'
+        shell: bash # so that a failed check isn't hidden by `tee`
+        run: |
+          sudo "$(which node)" windows/linux/build.mjs --out "$RUNNER_TEMP/own" --own-use
+          sudo CI=1 "$(which node)" windows/linux/check.mjs "$RUNNER_TEMP/own/studio-linux-amd64.tar.gz" | tee own.log
+          grep 'claude --version' own.log
+
+      - name: Keep the files
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-linux-${{ matrix.chip }}
+          path: one/
+          retention-days: 7
+          compression-level: 0
+
+  windows:
+    name: in WSL2 on Windows
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Get the Intel file
+        uses: actions/download-artifact@v4
+        with:
+          name: studio-linux-amd64
+
+      - name: Its checksum
+        shell: bash
+        run: sha256sum -c studio-linux-amd64.tar.gz.sha256
+
+      - name: Bring it in and try it
+        timeout-minutes: 16
+        run: node windows/linux/check.mjs studio-linux-amd64.tar.gz
