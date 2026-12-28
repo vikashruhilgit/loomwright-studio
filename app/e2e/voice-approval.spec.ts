@@ -161,7 +161,7 @@ test("a phrase is picked in Settings, a card is read out, and the phrase sends i
   hears({ t: "turn", text: "Go through my cards." });
   await expect(strip(page)).toContainText("Studio is reading the card");
   await expect(page).toHaveURL(/#\/approvals\/412$/);
-  await expect.poll(() => said().map((s) => s.text)).toEqual(["An email to maya at example dot org.", "The subject is: Saturday.", "It says:", "Hi Maya, Saturday at ten works.", "We bring the cake.", "To send it, say your approval phrase."]);
+  await expect.poll(() => said().map((s) => s.text)).toEqual(["An email to maya at example dot org.", "The subject is: Saturday.", "It says:", "Hi Maya, Saturday at ten works.", "We bring the cake.", "After the tone, any word within five seconds calls it off.", "To send it, say your approval phrase."]);
   await shots(page, info.outputDir, "reading");
   done();
   await expect(strip(page)).toContainText("Waiting for your phrase");

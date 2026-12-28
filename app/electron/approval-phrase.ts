@@ -53,7 +53,7 @@ function apart(a: string, b: string, most: number): number {
   return Math.min(row[b.length] ?? 0, most + 1);
 }
 /** One word, or that word misheard. */
-export const near = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) >= 4 && apart(a, b, 2) <= (Math.max(a.length, b.length) >= 7 ? 2 : 1));
+const near = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) >= 4 && apart(a, b, 2) <= (Math.max(a.length, b.length) >= 7 ? 2 : 1));
 
 /** Exactly the phrase, in one of its spellings, and nothing else. */
 export function isPhrase(text: string, spellings: readonly string[]): boolean {
@@ -91,8 +91,13 @@ export function hasPhrase(text: string, spellings: readonly string[]): boolean {
 
 /** Whether `text` is nothing but words of the phrase: a piece of it, when a pause cut it in two. */
 export function isPiece(text: string, spellings: readonly string[]): boolean {
-  const words = phraseWords(text);
-  return unusual(words).length > 0 && spellings.some((s) => words.every((w) => phraseWords(s).some((o) => near(w, o))));
+  const words = phraseWords(text), letters = words.join("");
+  if (unusual(words).length === 0) return false;
+  return spellings.some((s) => {
+    const phrase = phraseWords(s);
+    // Two of its words can be written as one.
+    return words.every((w) => phrase.some((o) => near(w, o))) || phrase.some((o, i) => letters.length > o.length && phrase.slice(i).join("").startsWith(letters));
+  });
 }
 
 /** `text` as the window may show it while it is still being heard: from the first word that is the phrase's on, only dots. */

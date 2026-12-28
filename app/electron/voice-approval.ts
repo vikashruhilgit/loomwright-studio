@@ -11,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import type { ApiResult, TalkCard, TalkCards, TalkEvent } from "../src/api/contract";
 import { isEnd, isHold, isStop } from "../src/shell/said";
-import { hasPhrase, isPhrase, isPiece, maskPhrase, near, phraseWords } from "./approval-phrase";
+import { hasPhrase, isPhrase, isPiece, maskPhrase, phraseWords } from "./approval-phrase";
 import type { PhraseRead } from "./approval-phrase";
 
 /** Between Studio's own last word and listening. */
@@ -32,8 +32,6 @@ export const AFTER_MS = 1_500;
 const SPEAKING_MS = 4_000;
 /** The helper is asked whether it heard everything this long before that is over. */
 const ASK_MS = 500;
-/** Studio's own line, coming back, is heard while it is said. A turn that begins this long after it is somebody else's, whatever the Mac wrote. */
-const ECHO_MS = 500;
 /** The phrase alone, unchanged for this long, counts though the Mac still waits for more words. */
 export const STILL_MS = 1_000;
 /** Turns this close together may be one phrase, said with a pause in it. */
@@ -48,13 +46,12 @@ const POLITE_MS = 8_000;
 
 /** Begins like a no. None of these words can be in a phrase. */
 const NO = /^(?:no|nope|wait|stop|dont|do not|cancel|not now|leave it|never mind|nevermind)\b/;
-/** Anywhere in what is said while an approved card can still be stopped, these stop it at once. */
-const OBJECTS = /\b(?:no|nope|nah|stop|dont|do not|not|wait|cancel|abort|wrong|never)\b/;
 const YES = /^(?:(?:ok|okay|and|yes|yeah|yep|yup|sure|go ahead|do it|send it|send|please|right|correct) ?)+$/;
 const says = (text: string, what: RegExp): boolean => what.test(phraseWords(text).join(" "));
 
-/** Said once the phrase matched, and after a try that wasn't it. */
-const GOT_IT = "Got it. Five seconds.";
+/** Said before the first card's question. In the 5 seconds themselves Studio only sounds a tone: speaking, it would hear less. */
+const TONE = "After the tone, any word within five seconds calls it off.";
+/** After a try that wasn't the phrase. */
 const AGAIN = { yes: "Yes isn't enough. Say your approval phrase. One more try.", wrong: "That wasn't your phrase. One more try." } as const;
 
 /** `text` in sentences, with every word in its place. */
@@ -71,6 +68,8 @@ export interface VoiceApprovalParts {
   /** Says `lines` in Wright's voice, and answers the number the voice tells about it by; `undefined` without a talk. */
   readonly say: (lines: readonly string[]) => number | undefined;
   readonly hush: (n: number) => void;
+  /** The tone that says the phrase was heard, answered like `say`. */
+  readonly ring: () => number | undefined;
   /** Asks the helper to notice, and then to tell, whether it hears everything. */
   readonly watch: (t: "watch" | "watched", n: number) => void;
   readonly tell: (event: TalkEvent) => void;
@@ -120,6 +119,8 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     id: number | undefined;
     /** The owner's yes is with the kernel, or may be: from here on Studio never says that nothing was done. */
     approved: boolean;
+    /** The kernel said so. */
+    sure: boolean;
     /** It only waits to hear how an email went, so the owner's words go where they always do. */
     waits: boolean;
     /** The talk ended under it. */
@@ -157,11 +158,12 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
   };
 
   /** What happens next, in order; `null` when nothing did for `ms`. */
-  const queue = (): { take: (what: Heard) => void; next: (ms: number) => Promise<Heard | null>; clear: () => void } => {
+  const queue = (): { take: (what: Heard) => void; next: (ms: number) => Promise<Heard | null>; idle: () => boolean; clear: () => void } => {
     const waiting: Heard[] = [];
     let wake: ((what: Heard | null) => void) | undefined;
     return {
       take: (what) => (wake === undefined ? void waiting.push(what) : wake(what)),
+      idle: () => waiting.length === 0,
       clear: () => void waiting.splice(0, waiting.length, ...waiting.filter((w) => w.t === "cancel" || w.t === "end")),
       next: (ms) => {
         const first = waiting.shift();
@@ -222,66 +224,57 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     }
   };
 
-  /** What was said after the phrase, less Studio's own line coming back and the phrase itself. */
-  const objection = (text: string, echo: boolean): string => {
-    const own = echo ? phraseWords(`${GOT_IT} 5`) : [];
-    const left = phraseWords(text).filter((w) => !own.some((o) => near(o, w)));
-    const same = spellings.some((s) => {
-      const phrase = phraseWords(s).filter((w) => !own.some((o) => near(o, w))).join("");
-      let rest = left.join("");
-      while (phrase !== "" && rest.startsWith(phrase)) rest = rest.slice(phrase.length);
-      return phrase.startsWith(rest);
-    });
-    return same ? "" : left.join(" ");
-  };
-
   /**
-   * The time to stop it. Any word counts, also one that is still being said: a noise then costs an approval, never an email
-   * the owner didn't want. What was begun in time is written down a moment later, so that moment is waited for. Hearing nothing
-   * isn't enough: the helper must say that it heard everything, or the card stays.
+   * The time to stop it. Studio is silent in it but for the tone, so every word is somebody's, and any word stops it, also one
+   * that is still being said: a noise then costs an approval, never an email the owner didn't want. Hearing nothing isn't
+   * enough: the helper must say that it heard everything, or the card stays.
    */
-  const stoppable = async (q: Queue, until: number, line: number | undefined): Promise<void> => {
-    let [open, echo] = [speaking, true];
-    let over: number | undefined;
+  const stoppable = async (q: Queue, until: number, tone: number | undefined): Promise<void> => {
+    // The phrase counted before the Mac was done with it, so it comes once more, as it is.
+    let own = speaking;
+    // In the quiet before it the Mac can make up a word, which then stands before the phrase. A no comes after it.
+    const same = (text: string): boolean => {
+      const [first = "", ...rest] = phraseWords(text);
+      return isPhrase(text, spellings) || (!NO.test(first) && isPhrase(rest.join(" "), spellings));
+    };
     const watch = (watches += 1);
     parts.watch("watch", watch);
-    let [asked, sure] = [false, false];
-    for (let doubt = false; ; ) {
+    let [asked, sure, rung, paused] = [false, false, false, false];
+    for (;;) {
       const now = Date.now();
       if (!asked && now >= until + AFTER_MS - ASK_MS) {
         asked = true;
         parts.watch("watched", watch);
       }
-      if (now >= until + SPEAKING_MS) throw new Over(doubt ? "kept" : "deaf");
-      if (now >= until + AFTER_MS && !speaking && sure) {
-        if (doubt) throw new Over("kept");
-        return;
-      }
+      if (now >= until + AFTER_MS && sure && rung && !paused && !speaking && q.idle()) return;
+      if (now >= until + SPEAKING_MS) throw new Over(paused ? "kept" : rung ? "deaf" : "voice");
       const what = await q.next(Math.min(until + SPEAKING_MS - now, 100));
       mind(what);
       if (what?.t === "watched" && what.n === watch) {
         if (!what.ok) throw new Over("deaf");
         sure = true;
       }
-      if (what?.t === "voice" && what.n === line && what.s === "failed") throw new Over("voice");
-      if (what?.t === "voice" && what.n === line && what.s !== "on") over = Date.now();
-      if (what?.t === "quiet") open = doubt = false;
-      if (what?.t !== "live" && what?.t !== "turn") continue;
-      if (what.text === "") continue;
-      if (!open) echo = over === undefined || Date.now() - over < ECHO_MS;
-      open = what.t === "live";
-      const said = objection(what.text, echo);
-      doubt = said !== "";
-      if (OBJECTS.test(said) || (doubt && what.t === "turn")) throw new Over("kept");
+      if (what?.t === "voice" && what.n === tone && what.s !== "on") {
+        if (what.s !== "done") throw new Over("voice");
+        rung = true;
+      }
+      if (what?.t === "early") throw new Over("kept");
+      // "Hold on" and "end the talk" do what they say, once they are said to their end.
+      if (what?.t === "live" && (isHold(what.text) || isEnd(what.text))) paused = true;
+      else if (what?.t === "live" || what?.t === "turn") {
+        if (phraseWords(what.text).length > 0 && !(own && same(what.text))) throw new Over("kept");
+      }
+      if (what?.t === "turn" || what?.t === "quiet") own = false;
     }
   };
 
   /** One card, from its first word to the owner's answer. Answers whether the kernel said that it is approved; `false`: it may be. */
-  const one = async (q: Queue, id: number, mine: Run, lead: string | undefined): Promise<boolean> => {
+  const one = async (q: Queue, id: number, mine: Run, lead: string | undefined, first: boolean): Promise<boolean> => {
     const card = await ask<{ read: readonly string[]; ask: string; pass: string }>(mine, `/voice-approval/${id}/read`, { talk });
     mine.pass = card.pass;
-    if (hasPhrase([...card.read, card.ask].join(" "), spellings)) throw new Over("press", "Studio can't take a spoken answer for this one, so it needs your press.");
-    const lines = [...(lead === undefined ? [] : [lead]), ...card.read.flatMap(linesOf), card.ask];
+    const tone = first ? [TONE] : [];
+    if (hasPhrase([...card.read, ...tone, card.ask].join(" "), spellings)) throw new Over("press", "Studio can't take a spoken answer for this one, so it needs your press.");
+    const lines = [...(lead === undefined ? [] : [lead]), ...card.read.flatMap(linesOf), ...tone, card.ask];
     const own = new Set(phraseWords([...lines, ...Object.values(AGAIN)].join(" ")));
     await read(q, mine, lines, (at) => parts.tell({ t: "card", s: "reading", id, now: lines[at] ?? "", rest: lines.slice(at + 1).join(" ") }));
     for (let again: "yes" | "wrong" | undefined; ; ) {
@@ -290,13 +283,10 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       if (next.next === "stopping") {
         const until = Date.now() + next.stop_ms;
         parts.tell({ t: "card", s: "stopping", id, until });
-        const n = parts.say([GOT_IT]);
-        try {
-          await stoppable(q, until, n);
-        } catch (err) {
-          if (n !== undefined) parts.hush(n);
-          throw err;
-        }
+        await stoppable(q, until, parts.ring());
+        // What came in the same moment.
+        if (mine.ended) throw new Over("ended");
+        if (!q.idle() || speaking) throw new Over("kept");
         mine.approved = true;
         const done = await parts.kernel("POST", `/voice-approval/${id}/finish`, { pass: card.pass }).catch(() => undefined);
         // Only the kernel's own no means that nothing was done. Without an answer, it may have been.
@@ -304,7 +294,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
           mine.approved = false;
           throw refused(done);
         }
-        return done?.ok === true;
+        return (mine.sure = done?.ok === true);
       }
       if (heard === "none") throw new Over("quiet");
       if (next.next === "waiting") throw new Over("wrong");
@@ -365,7 +355,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       for (const until = Date.now() + SENT_MS; Date.now() < until; ) {
         const got = await parts.kernel("GET", `/voice-approval/${id}/result`).catch(() => undefined);
         if (got?.ok === true) {
-          sure = true;
+          sure = mine.sure = true;
           const { email, outcome, next } = got.body as { email: boolean; outcome: string | null; next: number | null };
           if (!email) return ends("approved", "Approved.");
           if (outcome === "service_asks" && next !== null) return mine.ended ? null : next;
@@ -405,13 +395,15 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
   /** Goes through `ids`, and every card that carries on from one of them. */
   const through = async (q: Queue, ids: readonly number[], mine: Run): Promise<void> => {
     let lead: string | undefined;
+    let told = true;
     for (const [at, first] of ids.entries()) {
       for (let id: number | null = first; id !== null; ) {
         if (mine.ended) return;
-        mine.approved = false;
+        mine.approved = mine.sure = false;
         mine.id = id;
         try {
-          const sure = await one(q, id, mine, lead);
+          const sure = await one(q, id, mine, lead, told);
+          told = false;
           id = await sent(q, id, mine, sure);
           lead = undefined;
           mine.pass = undefined;
@@ -496,7 +488,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       if (spellings.length === 0) return false;
       const q = queue();
       const before = turns;
-      const mine: Run = { take: q.take, pass: undefined, id: undefined, approved: false, waits: false, ended: false };
+      const mine: Run = { take: q.take, pass: undefined, id: undefined, approved: false, sure: false, waits: false, ended: false };
       const talking = begins;
       const query = "message" in ask ? `?message=${ask.message}` : "";
       const list = await parts.kernel("GET", `/voice-approval/cards${query}`).catch(() => null);
@@ -538,7 +530,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       if (mine !== undefined) {
         // Told now: later, it would end a card of the next talk.
         mine.ended = true;
-        if (mine.id !== undefined) over(mine.id, mine.approved ? "approved" : "ended");
+        if (mine.id !== undefined) over(mine.id, mine.sure ? "approved" : mine.approved ? "unclear" : "ended");
         mine.take({ t: "end" });
       }
       running = undefined;

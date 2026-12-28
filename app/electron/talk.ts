@@ -115,8 +115,9 @@ export function fakeEars(dir: () => string): Ears {
         },
         tell(line) {
           const { t, n } = JSON.parse(line) as { t: string; n: number };
+          if (t === "ring") setTimeout(() => on.line(JSON.stringify({ t: "voice", s: "done", n })), 0);
           if (t === "watched" && !deaf) setTimeout(() => on.line(JSON.stringify({ t, n, ok: true })), 0);
-          if (t !== "watch" && t !== "watched") appendFileSync(join(dir(), TALK_SPOKEN_FILENAME), `${line}\n`);
+          if (t !== "watch" && t !== "watched" && t !== "ring") appendFileSync(join(dir(), TALK_SPOKEN_FILENAME), `${line}\n`);
         },
       };
     },
@@ -178,6 +179,8 @@ export interface Talk {
   speak(part: unknown): void;
   /** Studio's own lines, in the same voice; `own` tells how they are getting on, by the number answered here. `undefined` when no talk is on. */
   say(lines: readonly string[]): number | undefined;
+  /** The tone that says the phrase was heard, answered like `say`. */
+  ring(): number | undefined;
   /** Ends them. */
   hush(n: number): void;
   /** `watch`: from now on, the helper notices whether it hears everything. `watched`: it answers that, by `gate.watched`. */
@@ -208,7 +211,7 @@ const HOLDS: ReadonlySet<string> = new Set(["locked", "asleep", "dark"] satisfie
 
 export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; /** The longest talk, `null` for no limit. */ readonly longest: () => Promise<number | null>; readonly tell: (event: TalkEvent) => void; readonly gate?: TalkGate }): Talk {
   const gate = parts.gate ?? OPEN;
-  let now: { readonly close: () => void; readonly speak: (part: TalkSpeak) => void; readonly watch: (t: "watch" | "watched", n: number) => void } | undefined;
+  let now: { readonly close: () => void; readonly speak: (part: TalkSpeak | { readonly t: "ring"; readonly n: number }) => void; readonly watch: (t: "watch" | "watched", n: number) => void } | undefined;
   // The voice takes one row of rising numbers. The window's are moved up by one for each of Studio's own between them.
   let top = 0;
   let shift = 0;
@@ -257,6 +260,14 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       whose.set(n, null);
       lines.forEach((text, i) => now?.speak({ t: "say", n, i, text }));
       now.speak({ t: "end", n });
+      return n;
+    },
+    ring() {
+      if (now === undefined) return undefined;
+      const n = (top += 1);
+      shift += 1;
+      whose.set(n, null);
+      now.speak({ t: "ring", n });
       return n;
     },
     hush: (n) => now?.speak({ t: "hush", n }),
@@ -323,8 +334,8 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
           ears?.close();
         },
         watch: (t: "watch" | "watched", n: number) => ears?.tell(JSON.stringify({ t, n })),
-        speak(part: TalkSpeak) {
-          if (part.t === "hush") return ears?.tell(JSON.stringify(part));
+        speak(part: TalkSpeak | { readonly t: "ring"; readonly n: number }) {
+          if (part.t === "hush" || part.t === "ring") return ears?.tell(JSON.stringify(part));
           spoken = spoken.then(async () => {
             if (part.n !== answer) await readVoice((answer = part.n));
             if (!ended) ears?.tell(JSON.stringify(part));

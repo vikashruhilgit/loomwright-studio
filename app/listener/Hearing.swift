@@ -57,6 +57,9 @@ struct Hearing {
   /// much, its own long bursts score 0.47 and more, and a "stop" among bursts 0.22 at most.
   var isOwn: Bool { likeOwn.map { $0(Array(recent.suffix(Int(0.3 * Double(Self.rate))))) > 0.35 } ?? false }
 
+  /// How loud a sound has to be now to count, in dB.
+  var needed: Float { max(floor + 12, -52) }
+
   mutating func newTurn() { recent.removeAll(keepingCapacity: true); loudFor = 0; clearFor = 0; mostOver = -90 }
   /// A fan or a machine: this turn's sound has hardly changed. Somebody's voice rises and falls.
   var steady: Bool { loudest - softest < 4 }
@@ -77,7 +80,7 @@ struct Hearing {
       fed += 0.02
       let db = 10 * log10(max(part.reduce(0) { $0 + $1 * $1 } / Float(step), 1e-9))
       floor = db < floor ? db : min(floor + 0.02, -35)  // follows the room: down at once, up 1 dB a second
-      var least = max(floor + 12, -52), clearly = least
+      var least = needed, clearly = least
       if let voice {
         least = max(least, voice + leak + Self.overEcho)
         clearly = max(least, voice + Self.burstLeak + Self.overEcho)

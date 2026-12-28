@@ -32,6 +32,7 @@ func obey(_ line: Data, _ mouth: Mouth, _ watch: Watch? = nil) {
   case "say": if let i = o["i"] as? Int, let text = o["text"] as? String { mouth.say(n: n, i: i, text) }
   case "end": mouth.end(n: n)
   case "hush": mouth.hush(n: n)
+  case "ring": mouth.ring(n: n)
   case "watch": watch?.begin(n)
   case "watched": watch?.ask(n)
   default: break
@@ -58,31 +59,38 @@ func endWhenInputCloses(_ mouth: Mouth? = nil, _ watch: Watch? = nil) {
 /// Whether everything said in a stretch of time was heard. Studio sends an approved email only after a yes from here (D243), so
 /// silence because nobody spoke is told from silence because nothing was heard.
 final class Watch: @unchecked Sendable {
-  /// Sound comes many times a second. After a longer gap, something may have been missed.
-  static let gap = 0.5
-  /// Exact zeros for this long are a dead or muted microphone. A quiet room is never that quiet.
-  static let dead = 2.0
-  /// Sound from this long after the question holds everything said before it.
-  static let onItsWay = 0.3
+  /// The shortest word lasts longer than this, so no more sound than this may be missing. Exact zeros are missing sound: they
+  /// come from a dead or muted microphone.
+  static let missing = 0.15
+  /// Sound from this long after the question holds everything said before it, and sound that isn't here by `late` is lost.
+  static let onItsWay = 0.3, late = 1.0
+  /// A "no" can be this much softer than the phrase was, in dB. It must still stand out from the room.
+  static let softer: Float = 10
   private let lock = NSLock()
-  private var n: Int?, asked: (n: Int, at: Double)?, missed = false, came = 0.0, real = 0.0
+  private var n: Int?, began = 0.0, heard = 0.0, asked: (n: Int, at: Double)?, missed = false
 
-  func begin(_ n: Int, at time: Double = now()) { lock.withLock { (self.n, asked, missed, came, real) = (n, nil, false, time, time) } }
+  func begin(_ n: Int, at time: Double = now()) { lock.withLock { (self.n, began, heard, asked, missed) = (n, time, 0, nil, false) } }
   func ask(_ n: Int, at time: Double = now()) { lock.withLock { asked = (n, time) } }
-  /// Sound arrived; `any` is that it wasn't all zeros.
-  func sound(_ any: Bool, at time: Double = now()) { lock.withLock { look(time); came = time; if any { real = time } } }
-  /// Somebody may have said something, and there are no words for it.
+  /// This many seconds of sound arrived.
+  func sound(_ seconds: Double) { lock.withLock { heard += seconds } }
+  /// Somebody may have said something that Studio wasn't told, or could have without being heard.
   func unsure() { lock.withLock { missed = true } }
-  private func look(_ time: Double) { if time - came > Self.gap || time - real > Self.dead { missed = true } }
-  /// The answer, once there is one. `settled`: nobody is in the middle of anything, and what was said has been passed on.
-  func answer(settled: Bool, at time: Double = now()) -> Said? {
+  /// Whether it is time to answer: the sound until the question is here, or won't come.
+  func due(at time: Double = now()) -> Bool {
+    lock.withLock {
+      guard let q = asked else { return false }
+      if n != q.n || missed { return true }
+      let whole = time - began - heard <= Self.missing
+      if !whole, time > q.at + Self.late { missed = true }
+      return missed || (whole && time >= q.at + Self.onItsWay)
+    }
+  }
+  /// The answer. One question has one.
+  func answer() -> Said? {
     lock.withLock {
       guard let q = asked else { return nil }
-      look(time)
-      let ok = n == q.n && !missed
-      guard !ok || (settled && came >= q.at + Self.onItsWay) else { return nil }
-      (n, asked) = (nil, nil)
-      return .watched(q.n, ok: ok)
+      defer { (n, asked) = (nil, nil) }
+      return .watched(q.n, ok: n == q.n && !missed)
     }
   }
 }
@@ -113,7 +121,7 @@ final class Listener: @unchecked Sendable {
       guard out.frameLength > 0 else { return }
       arrivedAt = now()
       let voice = mouth.loudness, sound = Self.floats(out)
-      watch.sound(sound.contains { $0 != 0 })
+      if sound.contains(where: { $0 != 0 }) { watch.sound(Double(sound.count) / Double(Hearing.rate)) }
       hearing.hear(sound, voice: voice)
       sense.hear(out)
       words.hear(out)
@@ -145,6 +153,7 @@ final class Listener: @unchecked Sendable {
   /// Runs until cancelled, or until sound or the speech reader stops.
   func run() async {
     var loud: [Float] = []  // how loud each turn was
+    var lastLoudest: Float = -90  // and the last one, beside whatever sound
     var live = "", level = 0, tick = 0, asked = -1.0, sounding = false
     /// The turn began over Wright's voice, so its words may be Wright's own; what it has turned out to be so far.
     var over = false, begun = false, speech = false, meant = CutIn.Meaning.nothing
@@ -167,7 +176,18 @@ final class Listener: @unchecked Sendable {
       let others = gone || seen.from > h.began
       if words.failed { return say(.failed("reader")) }
       if now() - arrived > 3 { return say(.failed("sound")) }
-      if let answer = watch.answer(settled: !h.hasTurn || (!somebody && !speech && h.fed - h.began >= SpeechSense.toKnow)) { say(answer) }
+      // Every word counts for `watch`, also one too soft to be a turn, or beside a fan.
+      if !somebody, !speech, wordCount(words.text) > 0 { watch.unsure() }
+      if h.needed > (somebody ? h.loudest : lastLoudest) - Watch.softer { watch.unsure() }
+      if !h.hasTurn || (!somebody && !speech && h.fed - h.began >= SpeechSense.toKnow), watch.due() {
+        await words.settle(lastSound: h.fed)
+        // Somebody began meanwhile, and that goes first.
+        if held({ hearing.hasTurn }) == h.hasTurn {
+          if wordCount(words.text) > 0 { watch.unsure() }
+          if let answer = watch.answer() { say(answer) }
+        }
+        continue
+      }
       tick += 1
       if tick % 4 == 0, h.level != level { level = h.level; say(.level(level)) }
       // Wright doesn't begin while the owner is in the middle of something.
@@ -236,7 +256,9 @@ final class Listener: @unchecked Sendable {
         if faint || others { say(.about(faint: faint, noise: others)) }
         if !others, !over { loud.append(h.loudest) }
       }
-      if turn == .noise { watch.unsure() }
+      // Words that are left out of the turn may be somebody's, too.
+      if turn == .noise || wordCount(whole) < wordCount(words.text) { watch.unsure() }
+      if turn != .noise { lastLoudest = h.loudest }
       say(turn)
       newTurn()
     }

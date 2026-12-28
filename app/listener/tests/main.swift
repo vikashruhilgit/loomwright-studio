@@ -109,13 +109,19 @@ do {  // One sound again and again is nobody's sentence. Short answers and what 
   test("what goes with a turn, as a line", Said.about(faint: false, noise: true).line == #"{"faint":false,"noise":true,"t":"about"}"#, Said.about(faint: false, noise: true).line)
   test("babble is no turn, and no words over the voice", Listener.turn("Yum yum yum.", stopped: false) == .noise && Listener.turn("Yes.", stopped: false) == .turn("Yes.") && CutIn.meaning("yum yum yum", own: "Two lanes are running.") == .nothing)
 }
-do {  // Whether everything in a stretch was heard: 0.02 s of sound at a time, on made-up time.
-  func watch(_ until: Double, _ quiet: (Double) -> Bool? = { _ in true }) -> Watch { let w = Watch(); w.begin(1, at: 0); for k in 1...Int(until * 50) { if let real = quiet(Double(k) / 50) { w.sound(real, at: Double(k) / 50) } }; return w }
-  func ask(_ w: Watch, _ n: Int = 1, settled: Bool = true, sound: Bool = true) -> Said? { w.ask(n, at: 5); if sound { for k in 251...280 { w.sound(true, at: Double(k) / 50) } }; return w.answer(settled: settled, at: 5.6) }
-  test("a quiet room was heard", ask(watch(5)) == .watched(1, ok: true) && Said.watched(1, ok: true).line == #"{"n":1,"ok":true,"t":"watched"}"#)
-  test("there is no answer while somebody speaks, or before the sound from then is here", ask(watch(5), settled: false) == nil && { let w = watch(5); w.ask(1, at: 5); return w.answer(settled: true, at: 5.1) == nil }())
-  test("a gap, a dead microphone, sound that stops and words nobody understood are a no", ask(watch(5) { $0 > 2 && $0 < 2.6 ? nil : true }) == .watched(1, ok: false) && ask(watch(5) { $0 < 1 }) == .watched(1, ok: false) && ask(watch(5), sound: false) == .watched(1, ok: false) && { let w = watch(5); w.unsure(); return ask(w) == .watched(1, ok: false) }())
-  test("a stretch it never began is a no, and one question has one answer", ask(watch(5), 2) == .watched(2, ok: false) && { let w = watch(5); _ = ask(w); return w.answer(settled: true, at: 5.6) == nil }())
+do {  // Whether everything in a stretch was heard: it began at 0, and the question comes at 5 s.
+  func watch(_ seconds: Double) -> Watch { let w = Watch(); w.begin(1, at: 0); w.sound(seconds); w.ask(1, at: 5); return w }
+  test("a quiet room was heard", { let w = watch(5.3); return w.due(at: 5.3) && w.answer() == .watched(1, ok: true) }() && Said.watched(1, ok: true).line == #"{"n":1,"ok":true,"t":"watched"}"#)
+  test("there is no answer before the sound from then is here", !watch(5.1).due(at: 5.1) && !watch(5).due(at: 5.3))
+  test("a fifth of a second that is missing is a no", { let w = watch(5.5); return !w.due(at: 5.7) && w.due(at: 6.1) && w.answer() == .watched(1, ok: false) }())
+  test("a word nobody was told is a no", { let w = watch(5.3); w.unsure(); return w.due(at: 5) && w.answer() == .watched(1, ok: false) }())
+  test("a stretch it never began is a no, and one question has one answer", { let w = watch(5.3); w.ask(2, at: 5); return w.due(at: 5) && w.answer() == .watched(2, ok: false) && w.answer() == nil }())
+}
+do {  // The tone: it is played though somebody speaks, and isn't taken for the voice.
+  let got = OSAllocatedUnfairLock(initialState: [Voiced]()), m = Mouth { v in got.withLock { $0.append(v) } }
+  m.hold(true); m.ring(n: 3)
+  let x = draw(m, 0.5); usleep(50_000)
+  test("the tone is short and soft, comes at once, and is no voice", peak(x) > 0.05 && peak(x) < 0.1 && peak(x[Int(0.2 * Mouth.rate)...]) == 0 && m.loudness == nil && got.withLock { $0 } == [.on(n: 3, i: 0), .done(n: 3)], "\(got.withLock { $0 })")
 }
 do {  // When somebody spoke, from the classifier's looks: 0.1 s apart, at the last 0.5 s and the last second.
   var l = SpeechSense.Looks()

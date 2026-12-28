@@ -22,7 +22,7 @@ final class Mouth: @unchecked Sendable {
   /// The sound reaches the room, and comes back from it, this much later at most.
   static let tail = 0.5
 
-  private struct Line { let n: Int, i: Int, text: String; var sound: [Float] = [], made = false, told = false }
+  private struct Line { let n: Int, i: Int, text: String; var sound: [Float] = [], made = false, told = false, tone = false }
   private enum Want { case play, low, paused, cut }
   private let lock = NSLock(), making = DispatchQueue(label: "voice"), telling = DispatchQueue(label: "voice.tell"), listener: (Voiced) -> Void
   private var name = "", speed = 200.0
@@ -60,6 +60,23 @@ final class Mouth: @unchecked Sendable {
       return true
     }
     if ok { making.async { [self] in make(n, i, text) } }
+  }
+  /// A short tone of two notes, as answer `n`: Studio heard the owner's phrase (D243). It comes at once, also while somebody is
+  /// speaking, and it isn't counted as the voice, so nothing said beside it is taken for an echo.
+  func ring(n: Int) {
+    lock.withLock {
+      guard n > refused else { return }
+      if lines.last?.n != n { drop(); even = Evenness(); askedAt = 0; nextSample = -1 }
+      lines.append(Line(n: n, i: 0, text: "", sound: Self.tone, made: true, tone: true))
+      ends = max(ends, n)
+    }
+  }
+  private static let tone: [Float] = [660.0, 880.0].flatMap { hz in
+    let count = Int(0.09 * rate)
+    return (0..<count).map { k in
+      let edge = min(1, Float(min(k, count - 1 - k)) / Float(0.01 * rate))
+      return Float(sin(2 * Double.pi * hz * Double(k) / rate)) * 0.08 * edge
+    }
   }
   /// Nothing more is coming for answer `n`.
   func end(n: Int) { lock.withLock { ends = max(ends, n) } }
@@ -139,20 +156,21 @@ final class Mouth: @unchecked Sendable {
       let fade: Double = switch want { case .play: 0.3; case .low: 0.12; case .paused: 0.1; case .cut: Self.cutFade }
       let change = Float(1 / (fade * Self.rate))
       for k in 0..<count {
-        var x: Float = 0
+        var x: Float = 0, tone = false
         if gain != target { gain = target > gain ? min(target, gain + change) : max(target, gain - change) }
         if gain == 0, want == .cut { drop() }
         if gain == 0, want == .paused { if at > 0 { even.restarted += 1 }; at = 0 }
         while line < lines.count, lines[line].made, at >= lines[line].sound.count { line += 1; at = 0 }
-        if line < lines.count, at < lines[line].sound.count, gain > 0, !(held && line == 0 && at == 0) {
+        if line < lines.count, at < lines[line].sound.count, gain > 0, lines[line].tone || !(held && line == 0 && at == 0) {
           if !lines[line].told { lines[line].told = true; news.append(.on(n: lines[line].n, i: lines[line].i)) }
           x = lines[line].sound[at] * gain
+          tone = lines[line].tone
           at += 1
           any = true
         }
         out[k] = x
         played[playedAt] = x; playedAt = (playedAt + 1) % played.count
-        measure(x)
+        measure(tone ? 0 : x)
       }
       if let last = lines.last, line == lines.count, last.n <= ends, last.n > told, last.n > refused { told = last.n; over = even; news.append(.done(n: last.n)) }
     }
