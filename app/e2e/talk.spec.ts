@@ -21,6 +21,7 @@ import { chatThreadsFixture } from "./fixtures/chat-threads";
 const EVIDENCE = fileURLToPath(new URL("../../docs/design/evidence/wright-hears-you/", import.meta.url));
 const ACCESS = fileURLToPath(new URL("../../docs/design/evidence/talk-same-access/", import.meta.url));
 const HOLD = fileURLToPath(new URL("../../docs/design/evidence/talk-hold/", import.meta.url));
+const OWN = fileURLToPath(new URL("../../docs/design/evidence/talk-own-answers/", import.meta.url));
 const ALOUD = fileURLToPath(new URL("../../docs/design/evidence/wright-answers-aloud/", import.meta.url));
 
 let app: ElectronApplication | undefined;
@@ -43,6 +44,7 @@ test.beforeEach(async () => {
     routes: {
       ...routes,
       "GET /approvals": () => ({ status: 200, body: { approvals: [card(130, "L31", "Save the plan for lane L31 and go on?"), card(131, "L33", "Allow one more file in lane L33?")] } }),
+      "GET /voice-approval/names": () => ({ status: 200, body: { count: 2, names: ["Card 130, a question from a run", "Card 131, a change outside a run's own files"] } }),
       "POST /ask": async (req) => {
         const answer = await call("POST /ask", req);
         const body = req.body as AskBody;
@@ -336,6 +338,28 @@ test("the choices in Settings are kept, and a quiet talk goes on hold after the 
   await shots(page, info.outputDir, "on-hold-soon", HOLD);
   await expect(strip(page)).toContainText("Wright kept its place.", { timeout: 15_000 });
   await expect.poll(mic).toEqual(["open", "close"]);
+});
+
+test("Studio answers from its own records and leaves out what asks nothing, without a message to Wright", async ({}, info) => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "What is waiting for me?" });
+  await expect(strip(page)).toContainText("2 cards wait for you in Approvals. Card 130, a question from a run.");
+  await expect(strip(page)).toContainText("Studio answered from its own records");
+  await expect.poll(said).toEqual(["2 cards wait for you in Approvals.", "Card 130, a question from a run.", "Card 131, a change outside a run's own files."]);
+  await shots(page, info.outputDir, "waiting", OWN);
+  hears({ t: "turn", text: "Um, so" });
+  await expect(strip(page)).toContainText("“Um, so” asked nothing, so Studio left it out.");
+  await shots(page, info.outputDir, "left-out", OWN);
+  hears({ t: "turn", text: "And then the" });
+  await expect(strip(page)).toContainText("Take your time");
+  await expect(strip(page)).toContainText("“And then the” asked nothing", { timeout: 10_000 });
+  expect(asks).toEqual([]);
+  hears({ t: "turn", text: "Open the second one" });
+  await expect.poll(() => asks.length).toBe(1);
+  expect(asks[0]).toMatchObject({ text: "Open the second one", around: { told: "waiting" } });
 });
 
 test("each way there is no talk has its own line, and typing is one press away", async ({}, info) => {

@@ -187,7 +187,7 @@ describe("GET /threads/:agent", () => {
     expect(eventsOf(body).map((e) => [e.kind, e.summary, e.ref])).toEqual([
       ["session_status", `Session ${session} started`, { session_id: session }],
       ["playbook_created", "Playbook daily-digest created (version 1)", { playbook_id: playbook }],
-      ["approval_requested", `Approval ${approval} requested: open_pr`, { approval_id: approval }],
+      ["approval_requested", `Card ${approval} requested: open_pr`, { approval_id: approval }],
     ]);
     for (const e of eventsOf(body)) expect(e.summary).not.toMatch(/[\n\r]/);
     expect(body.next_before).toBeNull();
@@ -385,8 +385,8 @@ describe("GET /threads/:agent", () => {
       ["playbook_updated", "Playbook triage updated (version 2)", { playbook_id: playbook }],
       ["playbook_enabled", "Playbook triage enabled (version 2)", { playbook_id: playbook }],
       ["playbook_disabled", "Playbook triage disabled", { playbook_id: playbook }],
-      ["approval_requested", `Approval ${approval} requested: push\\x1b`, { approval_id: approval }],
-      ["approval_decided", `Approval ${approval} denied: push\\x1b`, { approval_id: approval }],
+      ["approval_requested", `Card ${approval} requested: push\\x1b`, { approval_id: approval }],
+      ["approval_decided", `Card ${approval} denied: push\\x1b`, { approval_id: approval }],
       ["agent_created", "Agent mason created", { agent_id: "mason" }],
       ["agent_renamed", "Agent mason renamed from Mason to Stone\\u202e", { agent_id: "mason" }],
       ["agent_settings_set", "Agent mason setting model set", { agent_id: "mason" }],
@@ -459,11 +459,11 @@ describe("GET /threads/:agent", () => {
     addEvent(store, "agent_status_changed", 7, { id: "mason" });
     const body = await page(store, "/threads/mason");
     expect(eventsOf(body).map((e) => e.summary)).toEqual([
-      `Approval ${approval} requested: open_pr`,
-      `Approval ${approval} approved once: open_pr`,
-      `Approval ${approval} approved always: open_pr`,
-      `Approval ${approval} decided maybe\\x1b`,
-      `Approval ${approval} decided`,
+      `Card ${approval} requested: open_pr`,
+      `Card ${approval} approved once: open_pr`,
+      `Card ${approval} approved always: open_pr`,
+      `Card ${approval} decided maybe\\x1b`,
+      `Card ${approval} decided`,
       "Agent mason settings set",
       "Agent mason status changed",
     ]);

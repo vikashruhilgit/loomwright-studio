@@ -111,7 +111,7 @@ function settings() {
     chmod 700 /home/studio /home/studio-work
   `);
   cpSync(join(here, "files"), root, { recursive: true });
-  for (const name of ["closed", "start"]) chmodSync(inRoot(`opt/studio/${name}`), 0o755);
+  for (const name of ["closed", "start", "unsaved"]) chmodSync(inRoot(`opt/studio/${name}`), 0o755);
   chmodSync(inRoot("etc/wsl.conf"), 0o644);
   run("chown", ["-R", "0:0", inRoot("opt/studio"), inRoot("etc/wsl.conf"), inRoot("usr/local")]);
   run("chmod", ["-R", "u=rwX,go=rX", inRoot("opt/studio")]);

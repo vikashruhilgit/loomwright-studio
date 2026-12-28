@@ -420,5 +420,7 @@ describe("D136: a settled page start's outcome", () => {
       "It did not start: The run's coordinator stopped before it created the run. The notification says what to do next.",
     );
     expect(runOutcomeWords("queued: run queue 15636, lw-manager's run")).toBe("queued: run queue 15636, lw-manager's run");
+    // D266: a command that ended without words, or was cut short.
+    for (const words of ["the session ended without saying what it did", "the answer was cut off at the model's length limit", "the model declined to go on, so the answer stopped early"]) expect(runOutcomeWords(words)).toBe(words);
   });
 });

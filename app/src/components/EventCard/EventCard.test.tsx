@@ -151,7 +151,7 @@ describe("inline approval", () => {
     render(<EventCard {...approvalProps()} />);
     const card = screen.getByRole("group", { name: "Approval: Post review on loomwright #412" });
     expect(card.className).toBe("eventcard-approval");
-    expect(within(card).getByText("Waiting on you · Post review on loomwright #412")).toBeTruthy();
+    expect(within(card).getByText("Post review on loomwright #412")).toBeTruthy();
     expect(within(card).getByText("A review that requests changes: 1 blocking, 2 nits.")).toBeTruthy();
     expect(within(card).getByText("Playbook approval level: ask before posting each review.")).toBeTruthy();
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Allow onceA", "Always⇧A", "DenyD", "Full payload"]);
@@ -164,6 +164,18 @@ describe("inline approval", () => {
     render(<EventCard {...props} approval={{ ...props.approval, title: undefined }} />);
     expect(screen.getByRole("group", { name: "Approval: A review that requests changes: 1 blocking, 2 nits." })).toBeTruthy();
     expect(screen.getByText("Waiting on you")).toBeTruthy();
+  });
+
+  it("shows the card's number in Approvals, in the header and in its name; an id that is no number shows none", () => {
+    const props = approvalProps();
+    const { container, rerender } = render(<EventCard {...props} approval={{ ...props.approval, id: "394" }} />);
+    const header = () => container.querySelector(".eventcard-approval-header")?.textContent;
+    expect(header()).toBe("Card 394 · Post review on loomwright #412Waiting on you");
+    expect(screen.getByRole("group", { name: "Card 394 · Approval: Post review on loomwright #412" })).toBeTruthy();
+    rerender(<EventCard {...props} approval={{ ...props.approval, id: "394", title: undefined }} />);
+    expect(header()).toBe("Card 394Waiting on you");
+    rerender(<EventCard {...props} approval={{ ...props.approval, id: "draft" }} />);
+    expect(header()).toBe("Post review on loomwright #412Waiting on you");
   });
 
   it("calls each handler with the approval id from its button", () => {
@@ -238,8 +250,8 @@ describe("untrusted text is inert (AC2)", () => {
     const props = approvalProps();
     const { container } = render(<EventCard {...props} approval={{ ...props.approval, title: XSS, summary: XSS, reason: XSS }} />);
     expect(container.querySelector("img")).toBeNull();
-    expect(screen.getByText(`Waiting on you · ${XSS}`)).toBeTruthy();
-    expect(screen.getAllByText(XSS)).toHaveLength(2);
+    expect(screen.getByText("Waiting on you")).toBeTruthy();
+    expect(screen.getAllByText(XSS)).toHaveLength(3);
     expect(container.querySelector("a")).toBeNull();
   });
 });

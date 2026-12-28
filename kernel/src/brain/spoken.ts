@@ -45,19 +45,34 @@ export const SPOKEN_LINES =
   "What answers your own question, or asks about their work, mail, calendar or Studio, is for you. If only part of it is, answer that part. " +
   "If you can't tell and it sounds like a request, ask only \"Was that for me?\", at most once in a talk; after that, decide yourself.";
 
+/** In place of all of that when an earlier message of this talk has it (`./talk-context.ts`). */
+export const SPOKEN_AGAIN =
+  "The owner said this out loud too, and everything under \"Spoken\" earlier in this talk still holds. First judge whether the words are for you; " +
+  `if not, answer exactly ${NOT_FOR_WRIGHT}. Answer in one to three short plain sentences. A change runs only after their yes, and you never answer a card.`;
+
 /** What the Mac noticed about how the words were said: yes or no, and a number. Never text, so nothing said near the Mac gets in by it. */
 export interface TalkAround {
   readonly asked?: true;
   readonly after_s?: number;
   readonly faint?: true;
   readonly noise?: true;
+  /** What Studio itself answered them since your last answer (`app/src/shell/own-answers.ts`). */
+  readonly told?: TalkTold;
 }
+/** A name, never text. */
+export type TalkTold = "waiting" | "running" | "card" | "nothing";
+const TOLD: Readonly<Record<TalkTold, string>> = {
+  waiting: "what waits for them in Approvals",
+  running: "what is running",
+  card: "that the card stays in Approvals",
+  nothing: "that nothing was asked of them",
+};
 
 /** `value` when it is a `TalkAround` with something in it. A field this doesn't know is refused. */
 export function parseAround(value: unknown): TalkAround | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const fields = Object.entries(value);
-  const known = ([key, v]: [string, unknown]): boolean => (key === "after_s" ? typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 3600 : ["asked", "faint", "noise"].includes(key) && v === true);
+  const known = ([key, v]: [string, unknown]): boolean => (key === "after_s" ? typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 3600 : key === "told" ? typeof v === "string" && Object.hasOwn(TOLD, v) : ["asked", "faint", "noise"].includes(key) && v === true);
   return fields.length > 0 && fields.every(known) ? (value as TalkAround) : undefined;
 }
 
@@ -66,6 +81,7 @@ export function aroundLines(around: TalkAround): string {
   const facts = [
     around.asked === true ? "Your last answer ended with a question, so this may be the reply." : "",
     around.after_s === undefined ? "" : `The last words between you were ${around.after_s} seconds ago.`,
+    around.told === undefined ? "" : `Since your last answer, Studio itself told them ${TOLD[around.told]}, so these words may follow on from that.`,
     around.faint === true ? "It was much softer than what was said before: somebody far from the Mac, or the owner speaking quietly." : "",
     around.noise === true ? "There were other sounds, so words may be missing or wrong." : "",
   ];

@@ -9,7 +9,7 @@ import { API_TOKEN_KEYCHAIN_SERVICE, resolveDataDir } from "../kernel-place";
 import { APP_USER_MODEL_ID, postNotice } from "../notices";
 import { openDoor } from "./door";
 import type { KeeperAnswer } from "./door";
-import { openSavedKeys } from "./keys";
+import { lockSaved, openSavedKeys } from "./keys";
 import type { SavedKeys } from "./keys";
 import { openLog } from "./log";
 import { createComputerReader, createPowerReader, saysNothing } from "./readings";
@@ -102,6 +102,11 @@ export async function runKeeper(): Promise<void> {
     log("the saved keys can't be read, so the kernel is not started. Opening Studio tries once more");
     return app.exit(1);
   }
+
+  await lockSaved(dir, keys.lost, () => {
+    log("Windows hasn't stored Studio's own key yet, so nothing could be saved. The kernel starts as soon as it is there");
+    new Notification({ title: "Studio is waiting for Windows", body: "Windows hasn't stored Studio's own key yet, so nothing can be saved. Studio starts by itself once it is there. If this stays, check that the disk isn't full and restart the PC." }).show();
+  });
 
   const powerReader = createPowerReader();
   const battery = createBattery();

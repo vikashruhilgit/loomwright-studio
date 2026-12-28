@@ -72,7 +72,7 @@ export type RouteOrigin =
   | "lq2"
   | "lq3"
   | "lq8"
-  | "d61"
+  | "d61" | "d262"
   | "d72"
   | "d62"
   | "d66"
@@ -301,6 +301,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/away/off", origin: "d51" },
   { method: "POST", path: "/away/keep", origin: "d51" },
   { method: "GET", path: "/loomwright/overview", origin: "lc-1" },
+  { method: "GET", path: "/voice-approval/names", origin: "d262" },
   { method: "GET", path: "/loomwright/workspaces/:id", origin: "lc-1" },
   { method: "POST", path: "/loomwright/workspaces/:id/refresh", origin: "lc-1" },
   { method: "GET", path: "/loomwright/workspaces/:id/modes", origin: "lc-1" },
@@ -395,6 +396,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/app/failures", origin: "d240" },
   { method: "GET", path: "/browser/asks", origin: "d230" },
   { method: "POST", path: "/browser/asks/:id", origin: "d230" },
+  { method: "GET", path: "/browser/tasks", origin: "d230" },
+  { method: "GET", path: "/browser/tasks/:id", origin: "d230" },
+  { method: "POST", path: "/browser/tasks/:id/stop", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
   { method: "PUT", path: "/power/keep-awake", origin: "d222" },
@@ -610,7 +614,7 @@ export interface BrainMessage {
   readonly id: number;
   readonly queue_id: number;
   readonly agent: string;
-  /** `ask`, `trigger:<id>`, `approval:<id>`, `agent:<id>` or `message`. */
+  /** `ask`, `trigger:<id>`, `approval:<id>`, `agent:<id>`, `browser:<id>` or `message`. */
   readonly source: string;
   readonly text: string;
   readonly status: BrainMessageStatus;
@@ -667,7 +671,10 @@ export interface AskAround {
   readonly faint?: true;
   /** There were other sounds. */
   readonly noise?: true;
+  /** D262: what Studio itself answered them since Wright's last answer. */
+  readonly told?: TalkTold;
 }
+export type TalkTold = "waiting" | "running" | "card" | "nothing";
 
 /**
  * D216: what the owner had open when they wrote to Wright (`MessagePlace` in `kernel/src/brain/place.ts`): the screen
@@ -2956,6 +2963,8 @@ export interface ContractRouteMap {
   "GET /automate/lane-limit": Route<NoQuery, undefined, LaneLimitResponse>;
   "PUT /automate/lane-limit": Route<NoQuery, LaneLimitBody, LaneLimitResponse>;
   "POST /automate/run-queue/:queue_id/remove": Route<NoQuery, Record<string, never>, RunQueueWriteResponse>;
+  /** D262: how many cards wait, and the oldest three by number and what they are for. */
+  "GET /voice-approval/names": Route<NoQuery, undefined, { readonly count: number; readonly names: readonly string[] }>;
   "GET /away": Route<NoQuery, undefined, AwayResponse>;
   "PUT /away": Route<NoQuery, AwaySetting, AwayResponse>;
   "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
@@ -3027,6 +3036,9 @@ export interface ContractRouteMap {
   "POST /app/failures": Route<NoQuery, AppFailureBody, AppHeartbeatResponse>;
   "GET /browser/asks": Route<NoQuery, undefined, BrowserAskResponse>;
   "POST /browser/asks/:id": Route<NoQuery, BrowserAnswerBody, { readonly ok: boolean }>;
+  "GET /browser/tasks": Route<NoQuery, undefined, BrowserTasksResponse>;
+  "GET /browser/tasks/:id": Route<NoQuery, undefined, BrowserTaskResponse>;
+  "POST /browser/tasks/:id/stop": Route<NoQuery, undefined, { readonly stopped: boolean }>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
   "GET /approvals/:id/standing-answer": Route<NoQuery, undefined, CardStandingResponse>;
@@ -5421,6 +5433,84 @@ export interface StudioBridge {
   talk?: TalkBridge;
   /** Approving a card by voice (D243): the switch and the phrase. Optional, as `prefs`. */
   voiceApproval?: VoiceApprovalBridge;
+  /** The first start on a Windows PC (D238). Only there. */
+  setup?: SetupBridge;
+}
+
+/** What Studio needs of a Windows PC. Chosen, not measured. */
+export const PC_NEEDS = Object.freeze({ build: 22_000, memory_gb: 8, free_gb: 10 });
+
+/** What the main process read of the PC. `null` and `unknown` are "Windows didn't say", never a no. */
+export interface WindowsPc {
+  /** Windows' own build number: 22000 and up is Windows 11. */
+  readonly build: number;
+  /** Whether this copy of Studio is made for the PC's processor. */
+  readonly chip_fits: boolean;
+  readonly memory_gb: number | null;
+  /** The drive that would hold Studio's Linux ("C:"), and its free space. */
+  readonly drive: string;
+  readonly free_gb: number | null;
+  readonly virtualization: "on" | "off" | "unknown";
+  /** Linux on Windows (WSL). `off` also while Windows waits for a restart. */
+  readonly linux: "on" | "off" | "old" | "not_allowed";
+}
+
+/** Why this PC can't run Studio yet. `unknown`: Windows didn't answer. */
+export type SetupBlock = "windows_old" | "chip" | "memory" | "space" | "virtualization" | "not_allowed" | "unknown";
+
+/** Why a step stopped. */
+export type SetupStop =
+  | "space"
+  /** Windows couldn't start Linux at all. */
+  | "virtualization"
+  /** This copy of Studio has no Linux in it. */
+  | "no_file"
+  /** Another, unfinished Linux has Studio's name. */
+  | "name_taken"
+  /** A Linux's disk is in Studio's folder and Windows doesn't know it. */
+  | "unknown_disk"
+  /** Windows holds on to a half-copied Linux. */
+  | "busy"
+  | "no_answer"
+  | "windows"
+  | "kernel";
+
+export interface SetupFailure {
+  readonly at: "turn_on" | "linux" | "kernel";
+  readonly why: SetupStop;
+  /** When, as ISO time. */
+  readonly when: string;
+  /** Windows' own code or Studio's word for it. */
+  readonly code: string;
+  /** What Windows said, without the owner's folder. */
+  readonly said?: string;
+}
+
+/** Where the first start is. Nothing on the PC has changed before `turning_on` or `linux`. */
+export type SetupState =
+  /** Nothing to set up: Studio opens as always. */
+  | { readonly step: "none" }
+  | { readonly step: "checking" }
+  /** Waits for the owner's one yes. `refused`: Windows' question was answered with no. */
+  | { readonly step: "ready"; readonly pc: WindowsPc; readonly refused: boolean }
+  | { readonly step: "blocked"; readonly pc: WindowsPc | null; readonly why: SetupBlock }
+  /** `asking`: Windows' question for an administrator is still open. */
+  | { readonly step: "turning_on"; readonly asking: boolean; readonly update: boolean }
+  /** `refused`: Windows didn't restart when asked. */
+  | { readonly step: "restart"; readonly refused: boolean }
+  | { readonly step: "linux"; readonly percent: number }
+  | { readonly step: "kernel" }
+  | { readonly step: "failed"; readonly failure: SetupFailure };
+
+/** What the owner can press. The main process does only what fits the step it is at. */
+export const SETUP_ACTIONS = ["go", "check", "restart", "later", "help"] as const;
+export type SetupAction = (typeof SETUP_ACTIONS)[number];
+
+export interface SetupBridge {
+  get(): Promise<SetupState>;
+  /** `go`: the yes, or try again. `check`: read the PC again. `help`: open Windows' own page for the reason shown. */
+  press(action: SetupAction): Promise<void>;
+  onState(listener: (state: SetupState) => void): () => void;
 }
 
 /**
@@ -6483,6 +6573,51 @@ export interface BrowserAskResponse {
 /** D230: `POST /browser/asks/:id`, what came of it: the browser's own result. The kernel treats all of it as untrusted. */
 export interface BrowserAnswerBody {
   readonly result: unknown;
+}
+
+/** D230: one task in Studio's browser (`kernel/src/browser/task-routes.ts`, mirrored). */
+export interface BrowserTask {
+  readonly id: number;
+  readonly agent: string;
+  /** All the reading session was told. */
+  readonly task: string;
+  readonly model: string;
+  /** Who chose that model; null on a task from before. */
+  readonly model_by: "owner" | "session" | "setting" | "member" | null;
+  /** The only sites it could open; null for any public page. */
+  readonly sites: readonly string[] | null;
+  readonly limits: { readonly pages: number; readonly tokens: number; readonly pause_seconds: number; readonly minutes: number | null };
+  readonly status: "running" | "done" | "failed" | "stopped" | "lost";
+  /** Why it ended: `reported`, `owner`, `token_limit` and so on; null while it runs. */
+  readonly outcome: string | null;
+  readonly pages: number;
+  readonly tokens: number;
+  readonly started_at: string;
+  readonly ended_at: string | null;
+  /** The chat message it was asked for in, where its report goes. */
+  readonly asked_message: number | null;
+}
+
+/** One step of a task. The address is without its query. */
+export interface BrowserStep {
+  readonly at: string;
+  readonly did: "opened" | "read" | "scrolled" | "refused";
+  readonly site: string | null;
+  readonly address: string | null;
+  /** Why it was refused, as a code. */
+  readonly refused: string | null;
+}
+
+/** D230: `GET /browser/tasks`: the running task's id, and the newest 50, newest first. The owner's only, as the two below. */
+export interface BrowserTasksResponse {
+  readonly running: number | null;
+  readonly tasks: readonly BrowserTask[];
+}
+
+/** D230: `GET /browser/tasks/:id`. The report and the addresses come from web pages: shown as plain text only. */
+export interface BrowserTaskResponse {
+  readonly task: BrowserTask & { readonly report: string | null };
+  readonly steps: readonly BrowserStep[];
 }
 
 /**

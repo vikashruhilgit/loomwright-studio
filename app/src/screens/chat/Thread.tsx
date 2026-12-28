@@ -19,6 +19,7 @@ import type { Approval, DraftOutput, RosterEntry, StudioBridge, ThreadItem, Thre
 import { Avatar } from "../../components/Avatar/Avatar";
 import { Button } from "../../components/Button/Button";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
+import { cardName, cardTitle } from "../../components/EventCard/CardHeader";
 import { EventCard } from "../../components/EventCard/EventCard";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { isEditableTarget, listMove } from "../../commands/keyboard";
@@ -171,12 +172,29 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
   // A kernel approval decision is queued with `source` `approval:<id>` (kernel/src/approvals/store.ts): the
   // kernel's words, never the owner's. Decided by `source` alone, never by the text.
   const decision = item.from_agent === null && item.source.startsWith("approval:") ? item.source.slice("approval:".length) : null;
+  // What came of a browser task (D230, `tellMember` in kernel/src/browser/looking.ts): the kernel's line, then the report,
+  // whose words may be a web page's. Plain text, closed until the owner opens it, and never the owner's bubble either.
+  const browsed = item.from_agent === null && item.source.startsWith("browser:");
+  const [line = "", ...report] = browsed ? item.text.split("\n\n") : [];
   return (
     <div className="chat-message" data-message={item.id} data-status={item.status} data-highlight={lit}>
-      {decision !== null ? (
-        <section className="chat-kernel" aria-label={`Kernel decision, approval ${decision}`} data-source={item.source}>
+      {browsed ? (
+        <section className="chat-kernel" aria-label="Browser task" data-source={item.source}>
           <p className="chat-kernel-label">
-            Kernel · approval {decision} · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
+            Kernel · Browser task · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
+          </p>
+          <p className="chat-kernel-text">{report.length === 0 ? line : line.replace(/ Its report:$/, "")}</p>
+          {report.length === 0 ? null : (
+            <details className="chat-kernel-report">
+              <summary>What {name} was told</summary>
+              <p className="chat-kernel-text">{report.join("\n\n")}</p>
+            </details>
+          )}
+        </section>
+      ) : decision !== null ? (
+        <section className="chat-kernel" aria-label={cardTitle(decision, "Kernel decision")} data-source={item.source}>
+          <p className="chat-kernel-label">
+            Kernel · {cardName(decision)} · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
           </p>
           <p className="chat-kernel-text">{item.text}</p>
         </section>
