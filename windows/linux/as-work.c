@@ -48,12 +48,14 @@ int main(int argc, char **argv) {
   char **command = argv + 1 + key;
   if (argc < 2 + key) refuse("no command");
 
+  // Linux didn't make this root, for example after `no_new_privs`: it would stay the kernel's own user.
+  if (geteuid() != 0) refuse("could not become the sessions' user");
+
   char folder[PATH_MAX];
   if (getcwd(folder, sizeof folder) == NULL || folder[0] != '/') refuse("the current folder has no path");
   enter_view();
 
   gid_t group = WORK_ID;
-  // Each fails when Linux didn't make this root, for example after `no_new_privs`.
   if (setgroups(1, &group) != 0 || setresgid(WORK_ID, WORK_ID, WORK_ID) != 0 || setresuid(WORK_ID, WORK_ID, WORK_ID) != 0) refuse("could not become the sessions' user");
   if (!is_work() || setuid(0) == 0 || seteuid(0) == 0 || setgid(0) == 0 || !is_work()) refuse("is not only the sessions' user");
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) refuse("could not give up new rights");
