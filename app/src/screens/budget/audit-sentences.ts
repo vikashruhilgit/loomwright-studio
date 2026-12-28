@@ -401,7 +401,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   // D243: approving by voice. What was heard is never recorded.
   voice_approval_set: (p) => `Approving cards by voice was turned ${fields(p).on === true ? "on" : "off"}.`,
-  voice_approval_wrong: (p) => `Something other than the approval phrase was said to ${numbered("card", reader(p)("id"))}, so it was not approved.`,
+  voice_approval_wrong: (p) => `Something other than the approval phrase was said to card #${reader(p)("id") ?? "?"}, so it was not approved.`,
   // D240: a failed step the owner was shown in the app, kept so it can be found later. Codes and the app's own words only.
   app_failure: (p) => {
     const g = reader(p);
