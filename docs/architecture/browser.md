@@ -1,8 +1,8 @@
 # Studio's browser
 
-D230, steps 2 to 4: the browser itself, the site rules it asks before it opens anything, and the [looking session](#the-looking-session) that reads pages with it. It has no channel to the window and nothing for the owner to press. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
+D230, steps 2 to 5: the browser itself, the site rules it asks before it opens anything, the [looking session](#the-looking-session) that reads pages with it, and [who may use it](#who-may-use-it). It has no channel to the window, and the owner sees only its settings. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
 
-**Nothing starts it yet.** Who may use the browser is the owner's tick, which is step 5. Until then no screen, crew member or route can start a browser task.
+**Nothing starts it yet.** The owner can turn it on for an agent, but no screen, crew member or route can start a browser task until step 6.
 
 ## What it is
 
@@ -18,6 +18,7 @@ The main process calls `StudioBrowser` (`browser.ts`):
 | `follow(linkId)` | Opens a link of the last `read` by its address. The page's own click code doesn't run |
 | `search(words)` | Uses the page's own search box, by its address: see below |
 | `show(window, bounds)`, `hide()` | Moves the live page into a window and back |
+| `onlySites(sites)` | From now on opens only these sites, `www.` or not; `null` is any site |
 | `stop()` | Ends the page at once |
 | `clearProfile()` | Ends the page and removes everything sites have stored |
 | `onEvent(listener)`, `state()` | What happened, and whether a page is open and shown |
@@ -35,6 +36,7 @@ Pressing anything other than a link is not offered. A refusal is `{ ok: false, r
 | Anything but http and https | By address, before a page exists, and again for every request a page makes (WebSockets included) |
 | This Mac, its own network, and private or reserved addresses, Studio's kernel included | By what a name resolves to, at the moment of connecting; see below |
 | A site the [site rules](#site-rules) don't allow | Before opening, on each redirect, and when a page moves itself. Not asked for what a page loads or embeds; `read` leaves embedded pages out |
+| A site not on the owner's own list, when there is one | At the same moments, before its name is looked up (`site-not-listed`). What a listed page loads or embeds from elsewhere still loads |
 | Every permission and device | The profile's handlers |
 | Downloads, new windows, print and other dialogs, outside apps, background workers, PDFs, sound and video files | The profile's and the page's handlers, and a sandbox policy added to every page |
 | Client certificates, and a site's name-and-password question | Answered with none |
@@ -84,21 +86,21 @@ One short session that reads public pages for one task and reports (`kernel/src/
 2. The app then asks `GET /browser/asks`, which the kernel holds for up to 8 seconds, does what it says, and answers with `POST /browser/asks/:id`.
 3. `on: false` ends the browser. So do three failed requests in a row, and quitting Studio.
 
-A session and the CLI are refused on both routes. The kernel never tells the app that an address was checked: the browser asks its site rules itself.
+A session and the CLI are refused on both routes. The kernel never tells the app that an address was checked: the browser asks its site rules itself. Each ask carries the task's `sites`: a list, or `null` for any public page. With neither, the app opens nothing.
 
-**Limits.** The caller must give the pages, the tokens, the pause between two pages of one site, and the model. The kernel has no default for any of them: they are the owner's (D24).
+**Limits.** The pages, the tokens, the pause between two pages of one site, the minutes and the model come from the agent's [saved settings](#who-may-use-it). The kernel has no default for any of them: they are the owner's (D24).
 
 | Limit | What happens at it |
 |---|---|
 | Pages | Each open, follow and search counts, also one that was refused. After the last, only reading and the report are left |
 | Tokens | Counted as they are used: input, output and cache writes. The look tools are refused; after two more answers without a report the session is stopped |
-| 30 minutes | A bound of the kernel's. The task ends |
+| Minutes | The task ends |
 
 One task at a time. None starts while Studio is paused or killed, while the app is closed, or while the machine is over the hold rule the owner set (D70).
 
 **Ending.** The browser goes first and the session second, for a Stop, Pause all, the kill switch and a limit, also in the middle of a page. A task cut off by a kernel stop is closed as `lost` and never resumed.
 
-**The record** is `browser_tasks` and `browser_steps`: the task sentence, the model, the limits, the pages and tokens used, how it ended, the report, and for each step its time, what was done, the site and the address without its query, with the reason when it was refused. It never holds page text, typed words, screenshots or passwords. The session log says which tools ran and keeps no text, not even of a command that was refused, and Claude writes no file of the session.
+**The record** is `browser_tasks` and `browser_steps`: the task sentence, the model and who chose it, the limits, the sites it was held to, the pages and tokens used, how it ended, the report, and for each step its time, what was done, the site and the address without its query, with the reason when it was refused. It never holds page text, typed words, screenshots or passwords. The session log says which tools ran and keeps no text, not even of a command that was refused, and Claude writes no file of the session.
 
 **What a page says is data.** Each result is cleaned of control and hiding characters, cut to 48,000 bytes and wrapped as untrusted. So is the report: `browserReport` is the only way to hand it on, because a page may have shaped it.
 
@@ -108,6 +110,15 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 - The path of an address is recorded, and a site can put what was searched for there.
 - An answer's output tokens are reported in full only with the next one, so the count can be low by the last answer.
 - The API token is shared by everything on this Mac that may read it, as for the heartbeat: a program that holds it could answer an ask. The answer is untrusted anyway.
+
+## Who may use it
+
+[D255](../decisions/D255.md). The settings are `browser` in the agent's settings file, checked by `kernel/src/browser/settings.ts`: `access` (`off`, `public` or `sites`), `sites`, `model` (`same`, `ask` or one model) and `limits`. No `browser` means Off. Anything but Off needs a model and all four limits.
+
+- **Only the owner's Edit form writes it** (`POST /agents/:id/edit`), for Wright too. A session is refused there, and the settings verb and a change a session proposes have no such field. Turning it on or adding a site needs the second yes. Fewer sites, another model and other limits don't.
+- **`startBrowserTask`** (`start.ts`) is the one way to a looking session. It reads the settings at that moment, checks that the session is the agent's own, and lets `chooseModel` decide.
+- **`chooseModel`** (`model-choice.ts`) is D255's table. Its answer can be `ask_model`: the owner is to be asked first, and nothing starts. Who chose is kept in the task's record: the owner, the session, the setting or the member.
+- **What the owner typed** is the message the session is answering, read from the kernel's own table. It counts only with the mark `typed`, which the kernel sets when a message arrives from the app and wasn't spoken (`typedMark` in `kernel/src/brain/routes.ts`). A message from a session or the command line, one the kernel wrote itself and an older one have no mark, so they don't count. The mark rests on what the caller says it is; [D255](../decisions/D255.md) has that limit.
 
 ## What is kept, and what never is
 
@@ -127,3 +138,11 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 ## Tests
 
 `e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. No test reads a real site.
+
+## The Browser screen
+
+`app/src/screens/browser/`. `index.tsx` is only the frame. What it shows comes in two parts, each in a file of its own: `TaskPart.tsx` (the page of a running task, its record and Stop) and `SignedInPart.tsx` (the signed-in sites). A part says with `shows(api)` whether this run of the app has anything for it, read once when the window loads. The sidebar entry, second after Chat, exists only if one says yes. Today neither does, so the owner sees no Browser entry. Its address, `#/browser`, says there is nothing yet.
+
+## Signed-in sites
+
+They have a second browser, with a store in memory and a lock: see [the wallet](wallet.md#the-signed-in-sites).

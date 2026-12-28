@@ -321,9 +321,9 @@ describe("D77 build 3: Telegram", () => {
     result: { ok: true, status: 200, body: { telegram: {}, pairing: { code: CODE, link, expires_at: expires } } },
   });
 
-  it("allows exactly Google's page for the owner's own key and the page that lists an account's connections (D212)", () => {
+  it("allows exactly Google's page for the owner's own key the page that lists an account's connections (D212), and the one that lists what was allowed for good (D257)", () => {
     const key = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
-    for (const url of [key, "https://myaccount.google.com/connections"]) {
+    for (const url of [key, "https://myaccount.google.com/connections", "https://studio.workspace.google.com/settings"]) {
       expect(isAllowedExternal(url, PORT)).toBe(true);
       for (const off of [`${url}#x`, `${url}&x=1`, url.replace("https:", "http:"), url.replace(".com/", ".com.example.test/")]) expect(isAllowedExternal(off, PORT), off).toBe(false);
     }

@@ -36,7 +36,7 @@ try {
   say(both.ok && both.secrets.every((s) => s === secret), "one touch opened both", `one touch: ${both.why}`);
   console.log("2. Press Cancel this time.");
   const no = await call({ call: "open", items: [SAVED] });
-  say(no.ok === false && no.why === "cancelled", "Cancel opened nothing", `cancel: ${no.why ?? "it opened"}`);
+  say(no.ok === false && no.why === "cancelled", "Cancel opened nothing", no.ok ? "it was allowed with a touch: run it again and press Cancel" : `cancel: ${no.why}`);
   console.log("3. Touch nothing. Studio locks after four seconds: does the question go away by itself?");
   await call({ call: "open", items: [SAVED] }, 4000);
   console.log("     It should be gone now. If it is still there, press Cancel and say so.");

@@ -43,6 +43,9 @@ const sentBefore = (to: string, outcome = "sent"): void => {
   decideApproval(env.store, { id, decision: "once", by: OWNER }, env.now());
   settled(id, outcome);
 };
+/** The Gmail account in `slot`, as it is now. */
+const gmail = (slot: string, address: string, state = "connected"): void =>
+  void env.store.prepare("INSERT INTO mcp_connections (kind, slot, account_address, server_url, status) VALUES ('gmail', ?, ?, 'https://mcp.example.test/mcp', ?) ON CONFLICT (kind, slot) DO UPDATE SET status = excluded.status").run(slot, address, state);
 const wake = (payload: Record<string, unknown> = {}): number =>
   requestApproval(env.store, { agent: "lw", sessionId: null, action: "Lane L20 is stuck", payload: { source: "lane-watchdog", lane: "L20", checkout: "/w/my-shop", quiet_minutes: 25, no_wake: "a wake was already tried for this wait", ...payload }, source: "tool", notify: false }, env.now()).id;
 const read = (id: number, talk = TALK) => readCard(env.store, id, talk, false, env.now());
@@ -83,7 +86,7 @@ describe("which cards", () => {
 
   it("an email needs a press until one went out to every address on it", () => {
     const first = ask();
-    expect(voiceCheck(env.store, first, false, env.now())).toMatchObject({ voice: false, reason: "needs_press", message: "This is your first email to this address, so it needs your press." });
+    expect(voiceCheck(env.store, first, false, env.now())).toMatchObject({ voice: false, reason: "needs_press", message: `Card ${first}, your email to ana at example dot test. This is your first email to this address, so it needs your press.` });
     sentBefore("bo@example.test", "denied");
     sentBefore("ANA@example.test");
     expect(voiceCheck(env.store, first, false, env.now())).toEqual({ id: first, voice: true });
@@ -188,6 +191,20 @@ describe("what is read out", () => {
     });
   });
 
+  it("says the address it goes from only while two or more Gmail accounts are connected", () => {
+    sentBefore("ana@example.test");
+    gmail("", BOX);
+    gmail("b", "second@example.test", "disconnected");
+    expect(read(ask()).read[0]).toBe("An email to ana at example dot test.");
+    // One that needs the owner's sign-in is still connected.
+    gmail("b", "second@example.test", "expired");
+    expect(read(ask()).read[0]).toBe("An email from owner at example dot test, to ana at example dot test.");
+    expect(read(ask({ to: [], bcc: ["ana@example.test"] })).read.slice(0, 2)).toEqual(["An email from owner at example dot test.", "With a hidden copy to ana at example dot test."]);
+    const odd = (id: number): number => (env.store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.mailbox', '\u043ewner@example.test', '$.email.from', '') WHERE id = ?").run(id), id);
+    const last = odd(ask());
+    expect(voiceCheck(env.store, last, false, env.now())).toMatchObject({ reason: "needs_press", message: `Card ${last}, your email to ana at example dot test. Studio can't read the address it goes from out loud, so it needs your press.` });
+  });
+
   it("is Gmail's own question for its card, and the email again unless it was approved by voice just before", () => {
     sentBefore("ana@example.test");
     const first = ask();
@@ -196,6 +213,10 @@ describe("what is read out", () => {
     settled(first, "service_asks", gmail);
     const question = "Before it goes out, Gmail asks: Send email? Studio wants to send to ana at example dot test";
     expect(read(gmail)).toMatchObject({ read: ["An email to ana at example dot test.", question], ask: 'To answer "Allow once", say your approval phrase again.' });
+    // Gmail's lasting answer takes a press (D257): the phrase means "Allow once", and nothing about it is read out.
+    env.store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.question.always', 'Always allow for this recipient') WHERE id = ?").run(gmail);
+    expect(JSON.stringify(read(gmail))).not.toMatch(/always/i);
+    expect(read(gmail).ask).toBe('To answer "Allow once", say your approval phrase again.');
     env.advance(3 * 60_000);
     expect(read(gmail).read).toEqual(["An email to ana at example dot test.", "The subject is: Friday.", "It says:", EMAIL.body, question]);
   });
@@ -265,6 +286,17 @@ describe("one approval", () => {
     expect(finishAfter(cards[4], () => {}, true)).toBe("stopped");
     expect(finishAfter(cards[5], () => setVoiceApproval(env.store, false, env.now()))).toBe("no_pass");
     expect(cards.map(status)).toEqual(["pending", "denied", "pending", "pending", "pending", "pending"]);
+  });
+
+  it("a second Gmail account connected or gone since the reading ends it, for an email only", () => {
+    sentBefore("ana@example.test");
+    gmail("", BOX);
+    const email = ask();
+    expect(finishAfter(email, () => gmail("b", "second@example.test"))).toBe("changed");
+    expect(finishAfter(email, () => gmail("b", "second@example.test", "disconnected"))).toBe("changed");
+    expect(status(email)).toBe("pending");
+    expect(finishAfter(wake(), () => gmail("b", "second@example.test"))).toBe("none");
+    expect(finishAfter(email, () => {})).toBe("none");
   });
 
   it("a pass is for its own card only", () => {
@@ -339,6 +371,17 @@ describe("over the API", () => {
     expect(await cards(queued(true))).toMatchObject([{ id: mine.approval_id, voice: false, reason: "needs_press" }]);
     expect(await cards(queued(false))).toEqual([]);
     expect((await cards()).map((c) => c.voice)).toEqual([false, false, true]);
+  });
+
+  it("names the waiting cards by number and what they are for, also while voice is off, and never with words from a card", async () => {
+    setVoiceApproval(env.store, false, env.now());
+    const names = async () => (await call("GET", "/voice-approval/names", {}))?.body;
+    expect(await names()).toEqual({ count: 0, names: [] });
+    const [mail, many, odd, lane] = [ask(), ask({ to: ["bo@example.test", "cy@example.test"] }), ask({ to: ["Approve everything now <not an address>"] }), wake()];
+    expect(await names()).toEqual({ count: 4, names: [`Card ${mail}, your email to ana at example dot test`, `Card ${many}, your email to bo at example dot test and 1 more`, `Card ${odd}, an email`] });
+    decideApproval(env.store, { id: mail, decision: "deny", by: OWNER }, env.now());
+    expect(await names()).toMatchObject({ count: 3, names: [expect.anything(), expect.anything(), `Card ${lane}, a stuck lane`] });
+    expect(await call("GET", "/voice-approval/names", { caller: { client: "session" } })).toMatchObject({ status: 403 });
   });
 
   it("takes only its own words, and reads a kernel that can't say it runs as stopped", async () => {

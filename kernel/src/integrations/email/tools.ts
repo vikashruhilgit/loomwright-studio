@@ -300,7 +300,7 @@ const draft: Build = (m) =>
   defineTool({
     name: "kernel_email_draft",
     description:
-      "Save an email as a draft in the owner's mailbox. This never sends it: the owner can send it from Gmail, or you can ask with kernel_email_send when you have that tool. " +
+      "Save an email as a draft in the owner's mailbox. This never sends it: the owner can send it from Gmail, or you can ask with kernel_email_send when you have that tool. When you tell the owner about a draft, say which mailbox it is in. " +
       "Without draft_id it makes a new draft (body needed; reply_to_message_id makes it a reply, with the earlier email quoted below). " +
       "With draft_id it changes a draft made here, keeping each field you leave out. A draft the owner wrote can't be changed. " +
       "When the owner has several mailboxes, a reply stays in the one that got the email. For a new email, name the one the owner said; if they didn't say, ask them first and never choose.",
@@ -326,7 +326,7 @@ const draft: Build = (m) =>
       const { mail, mailbox } = m.open(ctx, id === undefined ? newDraftBox(m, ctx.store, asked, replyTo !== undefined) : draftBox(m, ctx.store, id, asked, "change"));
       const saved = await answered(id === undefined ? mail.createDraft(clean, replyTo) : mail.changeDraft(id, clean), true);
       recordMadeDraft(ctx.store, saved.draft_id, mailbox, ctx.sessionId, ctx.now().toISOString());
-      return `${id === undefined ? "saved" : "changed"} draft ${saved.draft_id}${several(ctx.store) ? ` in ${mailbox}` : ""}. Nothing was sent.${saved.url === undefined ? "" : ` The owner can open it at ${saved.url}`}`;
+      return `${id === undefined ? "saved" : "changed"} draft ${saved.draft_id} in ${mailbox}. Nothing was sent.${saved.url === undefined ? "" : ` The owner can open it at ${saved.url}`}`;
     },
   });
 

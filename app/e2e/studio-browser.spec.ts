@@ -86,6 +86,7 @@ type Method = "open" | "read" | "scroll" | "follow" | "search" | "hide" | "stop"
 type Answer<M extends Method> = Awaited<ReturnType<StudioBrowser[M]>>;
 const call = <M extends Method>(method: M, ...args: string[]): Promise<Answer<M>> =>
   (app as ElectronApplication).evaluate((_electron, [handle, name, rest]) => ((globalThis as unknown as Record<string, Record<string, (...a: string[]) => unknown>>)[handle]?.[name]?.(...rest) ?? null) as never, [BROWSER_TEST_HANDLE, method, args] as const);
+const onlySites = (sites: string[] | null): Promise<void> => (app as ElectronApplication).evaluate((_electron, [handle, list]) => (globalThis as unknown as Record<string, { onlySites(s: string[] | null): void }>)[handle]?.onlySites(list), [BROWSER_TEST_HANDLE, sites] as const);
 const events = (): Promise<BrowserEvent[]> => (app as ElectronApplication).evaluate(() => (globalThis as unknown as { browserEvents: BrowserEvent[] }).browserEvents);
 const refusals = async (): Promise<(string | undefined)[]> => (await events()).filter((e) => e.kind === "refused").map((e) => e.reason);
 /**
@@ -303,6 +304,22 @@ test("asks the site check before every site, redirect and move", async () => {
   await call("open", "http://site.test/");
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "site-not-allowed" });
   expect(requests.filter((r) => r.startsWith("forbidden"))).toEqual([]);
+});
+
+test("opens only the owner's sites, also by a redirect or when a page moves itself", async () => {
+  await start();
+  await onlySites(["site.test"]);
+  const refused = { ok: false, reason: "site-not-listed" };
+  expect(await call("open", "http://other.test/")).toMatchObject(refused);
+  expect(await call("open", "http://sub.site.test/")).toMatchObject(refused);
+  PAGES["site.test/"] = redirect("http://other.test/");
+  expect(await call("open", "http://site.test/")).toMatchObject(refused);
+  PAGES["site.test/"] = html("<script>setTimeout(() => { location = 'http://other.test/' }, 200)</script>");
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "site-not-listed" });
+  expect(requests.filter((r) => /^(?:other|sub)/.test(r))).toEqual([]);
+  await onlySites(null);
+  expect(await call("open", "http://other.test/")).toMatchObject({ ok: true });
 });
 
 test("reads a site's rules file before its pages, and goes by the name it reads them for", async () => {
@@ -726,7 +743,7 @@ test("does what the kernel asks while a browser task is on, and ends at once whe
         const next = waiting ? undefined : todo.shift();
         if (next === undefined) await new Promise((done) => setTimeout(done, 50));
         else waiting = true;
-        return { status: 200, body: { on, ...(next === undefined ? {} : { ask: { id: (id += 1), action: next } }) } };
+        return { status: 200, body: { on, ...(next === undefined ? {} : { ask: { id: (id += 1), action: next, sites: null } }) } };
       },
       "POST /browser/asks/:id": ({ body }) => {
         answers.push((body as { result: (typeof answers)[number] }).result);

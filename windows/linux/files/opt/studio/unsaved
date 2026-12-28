@@ -1,0 +1,130 @@
+#!/usr/bin/python3 -I
+"""Lists the git projects in this user's home, and in each the work that is nowhere else, as JSON.
+
+Windows asks this before it deletes Studio's Linux, so that the owner is told by name (docs/architecture/windows-installer.md).
+It is started through `closed`, as the user whose home it is. When git can't say, the project is listed as not known.
+"""
+import json
+import os
+import pwd
+import re
+import subprocess
+
+HOME = pwd.getpwuid(os.getuid()).pw_dir
+# No program that a project's own settings name for these.
+GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+ENV = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": HOME, "LC_ALL": "C.UTF-8", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+
+
+def git(folder, *args, fine=(0,), trim=True):
+    # A damaged project is not known. Without the ceiling git would answer for the project around it.
+    env = {**ENV, "GIT_CEILING_DIRECTORIES": os.path.dirname(folder)}
+    if not os.path.lexists(os.path.join(folder, ".git")):
+        # A git folder by itself. A submodule's still names the folder it was checked out in, which may be gone.
+        env.update(GIT_DIR=folder, GIT_WORK_TREE=folder)
+    done = subprocess.run([*GIT, "-C", folder, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    if done.returncode not in fine:
+        raise ValueError
+    said = os.fsdecode(done.stdout) if done.returncode == 0 else ""
+    return said.strip() if trim else said
+
+
+def fail(err):
+    raise err
+
+
+def is_git_folder(names, files):
+    return "HEAD" in files and {"objects", "refs"} <= set(names)
+
+
+def found():
+    """Every folder with a project, and whether it has its own git folder, only a pointer to one, or no files."""
+    for folder, names, files in os.walk(HOME, onerror=fail):
+        if ".git" in names or ".git" in files:
+            yield folder, "own" if ".git" in names else "pointer"
+        elif is_git_folder(names, files):
+            names.clear()
+            yield folder, "bare"
+        names[:] = [name for name in names if name not in (".git", "node_modules")]
+
+
+def put_away(folder, used):
+    """The git folders of submodules that no folder here points to any more. Their commits are still in them."""
+    top = os.path.join(folder, "modules")
+    if not os.path.lexists(top):
+        return
+    for inner, names, files in os.walk(top, onerror=fail):
+        if is_git_folder(names, files):
+            names[:] = [name for name in names if name == "modules"]
+            if os.path.realpath(inner) not in used:
+                yield inner
+
+
+def elsewhere(folder):
+    """The remotes that are not on this computer."""
+    lines = git(folder, "config", "--get-regexp", r"^remote\..*\.url$", fine=(0, 1)).splitlines()
+    for line in lines:
+        key, _, url = line.partition(" ")
+        scheme = re.match(r"([a-z+]+)://", url, re.I)
+        far = scheme.group(1).lower() != "file" if scheme else re.match(r"[^/]+:", url)
+        if far:
+            yield key[len("remote.") : -len(".url")]
+
+
+def count(folder, *what):
+    return int(git(folder, "rev-list", "--count", *what) or 0)
+
+
+def hidden(folder):
+    """Whether files are here that git was told not to look at: "status" says nothing about them."""
+    marked = [line[2:] for line in git(folder, "ls-files", "-v", "-z", trim=False).split("\0") if line and (line[0] == "S" or line[0].islower())]
+    return any(os.path.lexists(os.path.join(folder, name)) for name in marked)
+
+
+def git_folder(folder, which):
+    return os.path.realpath(git(folder, "rev-parse", "--path-format=absolute", which))
+
+
+def look(folder, kind, counted):
+    changed = unwatched = False
+    if kind != "bare":
+        # Settings can point git at the files of another folder.
+        if os.path.realpath(git(folder, "rev-parse", "--show-toplevel")) != os.path.realpath(folder):
+            raise ValueError
+        changed = git(folder, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") != ""
+        unwatched = hidden(folder)
+    head = ["HEAD"] if git(folder, "rev-parse", "-q", "--verify", "HEAD", fine=(0, 1)) else []
+    # A second working copy shares its branches with the first one. Where that one is listed too, they are counted there.
+    shared = kind == "pointer" and git_folder(folder, "--git-common-dir") in counted
+    mine = head if shared else [*head, "--branches"]
+    known = [f"--remotes={name}" for name in elsewhere(folder)]
+    less = ["--not", *known] if known else []
+    commits = count(folder, *mine, *less) if mine else 0
+    # A tag can come from a remote without any branch having its commits, so this one is only a maybe.
+    tags = not shared and count(folder, "--tags", "--not", *mine, *known) > 0
+    put_aside = not shared and git(folder, "rev-parse", "-q", "--verify", "refs/stash", fine=(0, 1)) != ""
+    return {"changed": changed, "commits": commits, "stash": put_aside, "tags": tags, "hidden": unwatched}
+
+
+every = list(found())
+own = [os.path.realpath(path if kind == "bare" else os.path.join(path, ".git")) for path, kind in every if kind != "pointer"]
+projects = len(own)
+used = set()
+for path, kind in every:
+    if kind == "pointer":
+        try:
+            used.add(git_folder(path, "--git-common-dir"))
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            pass  # Named as not known below.
+every += [(path, "bare") for folder in own for path in put_away(folder, used)]
+unsaved = []
+for path, kind in every:
+    where = os.path.relpath(path, HOME)
+    try:
+        seen = look(path, kind, set(own))
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        unsaved.append({"path": where, "unknown": True})
+        continue
+    if any(seen.values()):
+        unsaved.append({"path": where, **seen})
+print(json.dumps({"projects": projects, "unsaved": unsaved}))

@@ -10,7 +10,7 @@
 // - Nothing happens by itself: whatever ends a talk, or goes wrong, leaves the card waiting.
 import { randomUUID } from "node:crypto";
 import type { ApiResult, TalkCard, TalkCards, TalkEvent } from "../src/api/contract";
-import { isEnd, isHold, isStop } from "../src/shell/said";
+import { isEnd, isHold, isNo, isStop } from "../src/shell/said";
 import { TONE, hasPhrase, isPhrase, isPiece, maskPhrase, phraseWords } from "./approval-phrase";
 import type { PhraseRead } from "./approval-phrase";
 
@@ -92,6 +92,8 @@ export interface VoiceApproval {
   watched(answer: { readonly n: number; readonly ok: boolean }): void;
   /** Reads the cards the owner asked for: one card, those of one message, or all that wait. Answers when it is over; `false` when this is off. */
   cards(ask: TalkCards): Promise<boolean>;
+  /** A sentence of the window's, as it may be said: a card's name with the phrase in it is only its number (D262). */
+  aloud(text: string): string;
   /** The owner's Cancel or Esc. */
   cancel(): void;
   /** The microphone closed. */
@@ -190,7 +192,12 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     if (what?.t === "turn" && isEnd(what.text)) throw new Over("end-talk");
   };
 
-  /** Says `lines` to the end. Only "stop", "hold on" and the owner's hands end it; anything else said over it, and it goes on. */
+  /** A plain no while a card is read ends its turn, as it does after the question (D262). */
+  const refuses = (what: Heard | null): void => {
+    if (what?.t === "turn" && isNo(what.text)) throw new Over("no");
+  };
+
+  /** Says `lines` to the end. Only a no, "stop", "hold on" and the owner's hands end it; anything else said over it, and it goes on. */
   const read = async (q: Queue, mine: Run, lines: readonly string[], show?: (at: number) => void): Promise<void> => {
     let from = 0;
     for (let cuts = 0; ; cuts += 1) {
@@ -203,6 +210,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
         const what = await q.next(VOICE_MS);
         try {
           mind(what);
+          refuses(what);
         } catch (err) {
           parts.hush(n);
           throw err;
@@ -219,6 +227,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       for (const until = Date.now() + CUT_MS; ; ) {
         const what = await q.next(until - Date.now());
         mind(what);
+        refuses(what);
         if (what === null || what.t === "turn" || what.t === "quiet" || what.t === "early") break;
       }
     }
@@ -269,12 +278,12 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
   };
 
   /** One card, from its first word to the owner's answer. Answers whether the kernel said that it is approved; `false`: it may be. */
-  const one = async (q: Queue, id: number, mine: Run, lead: string | undefined, first: boolean): Promise<boolean> => {
+  const one = async (q: Queue, id: number, mine: Run, lead: readonly string[] | undefined, first: boolean): Promise<boolean> => {
     const card = await ask<{ read: readonly string[]; ask: string; pass: string }>(mine, `/voice-approval/${id}/read`, { talk });
     mine.pass = card.pass;
     const tone = first ? [TONE] : [];
-    if (hasPhrase([...card.read, card.ask].join(" "), spellings)) throw new Over("press", "Studio can't take a spoken answer for this one, so it needs your press.");
-    const lines = [...(lead === undefined ? [] : [lead]), ...card.read.flatMap(linesOf), ...tone, card.ask];
+    if (hasPhrase([...card.read, card.ask].join(" "), spellings)) throw new Over("press", `Card ${id}. Studio can't take a spoken answer for this one, so it needs your press.`);
+    const lines = [...(lead ?? []), ...card.read.flatMap(linesOf), ...tone, card.ask];
     const own = new Set(phraseWords([...lines, ...Object.values(AGAIN)].join(" ")));
     await read(q, mine, lines, (at) => parts.tell({ t: "card", s: "reading", id, now: lines[at] ?? "", rest: lines.slice(at + 1).join(" ") }));
     for (let again: "yes" | "wrong" | undefined; ; ) {
@@ -351,6 +360,9 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     if (mine.ended) return null;
     parts.tell({ t: "card", s: "sending", id });
     mine.waits = true;
+    // The email is already approved, so a no can't call it back. It is for what may come next: Gmail's own question.
+    let no = false;
+    const waits = (): string => (no ? "You had approved it already, so I can't stop it. Look at the card." : "Approved, but it isn't sent yet. Look at the card.");
     try {
       for (const until = Date.now() + SENT_MS; Date.now() < until; ) {
         const got = await parts.kernel("GET", `/voice-approval/${id}/result`).catch(() => undefined);
@@ -358,8 +370,13 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
           sure = mine.sure = true;
           const { email, outcome, next } = got.body as { email: boolean; outcome: string | null; next: number | null };
           if (!email) return ends("approved", "Approved.");
-          if (outcome === "service_asks" && next !== null) return mine.ended ? null : next;
-          if (outcome !== null) return outcome === "sent" ? ends("sent", "Sent.") : ends("unsent", "It wasn't confirmed. The card says why.");
+          if (outcome === "service_asks" && next !== null) {
+            if (mine.ended || !no) return mine.ended ? null : next;
+            over(next, "no");
+            parts.say([LEFT.no ?? ""]);
+            return null;
+          }
+          if (outcome !== null) return outcome === "sent" ? ends("sent", no ? "It was approved already, and it's sent." : "Sent.") : ends("unsent", "It wasn't confirmed. The card says why.");
         } else if (got?.status === 404 && !sure) {
           // The yes never reached the kernel, and the pass is given back below.
           mine.approved = false;
@@ -368,10 +385,11 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
         for (const look = Date.now() + SENT_LOOK_MS; Date.now() < look; ) {
           const what = await q.next(look - Date.now());
           // The owner goes on to something else, or ends the talk. The card has the rest.
-          if (what?.t === "end" || what?.t === "turn") return ends(sure ? "approved" : "unclear");
+          if (what?.t === "turn" && isNo(what.text)) no = true;
+          else if (what?.t === "end" || what?.t === "turn") return ends(sure ? "approved" : "unclear");
         }
       }
-      return sure ? ends("approved", "Approved, but it isn't sent yet. Look at the card.") : ends("unclear", "I can't tell if it was approved. Look at the card.");
+      return sure ? ends("approved", waits()) : ends("unclear", "I can't tell if it was approved. Look at the card.");
     } finally {
       mine.waits = false;
     }
@@ -389,12 +407,15 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     failed: "Something went wrong, so nothing was done. The card stays in Approvals.",
   };
 
+  /** The kernel's sentence names the card, an address too. One with the phrase in it isn't said. */
+  const named = (id: number, text: string): string => (hasPhrase(text, spellings) ? `Card ${id}. It needs your press.` : text);
+
   /** After these the next card is read: the owner has settled this one, or can't by voice. */
   const NEXT: ReadonlySet<string> = new Set(["no", "press", "pressed", "changed"] satisfies Over["how"][]);
 
   /** Goes through `ids`, and every card that carries on from one of them. */
   const through = async (q: Queue, ids: readonly number[], mine: Run): Promise<void> => {
-    let lead: string | undefined;
+    let lead: readonly string[] | undefined;
     let told = true;
     for (const [at, first] of ids.entries()) {
       for (let id: number | null = first; id !== null; ) {
@@ -413,10 +434,11 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
           mine.pass = undefined;
           if (pass !== undefined) void parts.kernel("POST", `/voice-approval/${id}/stop`, { pass }).catch(() => undefined);
           if (mine.ended) return;
-          over(id, why.how, why.text);
-          const aloud = why.how === "press" ? why.text : LEFT[why.how];
-          if (!NEXT.has(why.how) || at === ids.length - 1) return void (aloud === undefined || parts.say([aloud]));
-          lead = aloud;
+          const text = why.text === undefined ? undefined : named(id as number, why.text);
+          over(id, why.how, text);
+          const aloud = why.how === "press" ? text : LEFT[why.how];
+          if (!NEXT.has(why.how) || at === ids.length - 1) return void (aloud === undefined || parts.say(why.how === "press" ? linesOf(aloud) : [aloud]));
+          lead = aloud === undefined ? undefined : why.how === "press" ? linesOf(aloud) : [aloud];
           id = null;
         }
       }
@@ -462,6 +484,8 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
           if (running === undefined || running.waits) {
             if (text === undefined) return event;
             running?.take({ t: "turn", text });
+            // Studio answers it itself.
+            if (running !== undefined && isNo(text)) return null;
             const now = Date.now();
             recent = [...recent.filter((r) => now - r.at < TOGETHER_MS), { at: now, text }];
             if (hasPhrase(text, spellings) || isPiece(text, spellings) || hasPhrase(recent.map((r) => r.text).join(" "), spellings)) {
@@ -505,8 +529,9 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       if (can.length === 0) {
         // A card of the owner's own request: why voice can't answer it.
         if (asked && press !== undefined && press.reason === "needs_press") {
-          over(press.id, "press", press.message);
-          if (press.message !== undefined) parts.say([press.message]);
+          const text = press.message === undefined ? undefined : named(press.id, press.message);
+          over(press.id, "press", text);
+          if (text !== undefined) parts.say(linesOf(text));
         } else if (!asked) {
           over(null, "none");
           parts.say(["No card can be approved by voice now."]);
@@ -523,6 +548,10 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
         }
       }
       return true;
+    },
+    aloud(text) {
+      const id = /^Card (\d+), /.exec(text)?.[1];
+      return id !== undefined && hasPhrase(text, spellings) ? `Card ${id}.` : text;
     },
     cancel: () => running?.take({ t: "cancel" }),
     end() {

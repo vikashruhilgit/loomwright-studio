@@ -4,7 +4,8 @@
 // through the preload's `window.api`, and every API call is made here, so the
 // token never enters the renderer, which is the surface that renders
 // untrusted text (invariant 3).
-import "./start-options"; // First: it ends a packaged start that was given a debug option.
+import "./closed-output"; // First: whatever comes after it may log.
+import "./start-options"; // Before anything else of Studio's: it ends a packaged start that was given a debug option.
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -15,7 +16,7 @@ import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
 import { createBrowserLink } from "./browser/kernel-link";
-import { setUpBrowser } from "./browser";
+import { setUpBrowser, setUpSignedIn } from "./browser";
 import { CHANNELS, PLAYS_WINDOWS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
@@ -45,6 +46,7 @@ import { createVoiceApprovalSetup } from "./voice-approval-setup";
 import type { VoiceApprovalSetup } from "./voice-approval-setup";
 import type { Voice } from "./voice";
 import { MAC_FRAME, followTheme, windowsFrame } from "./window-frame";
+import { isUninstallStart, runUninstall } from "./uninstall";
 
 const WINDOWS = process.platform === "win32";
 
@@ -477,11 +479,15 @@ async function main(): Promise<void> {
   powerMonitor.on("lock-screen", () => quiet("locked"));
   // A screen that turns off without locking. Electron has no event of its own for it.
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
+  // The sites the owner is signed in to lock with the screen (D247). Nothing in the app opens one yet.
+  const signedIn = setUpSignedIn(process.env, app.isPackaged, browser);
+  for (const away of ["suspend", "lock-screen", "user-did-resign-active"] as const) powerMonitor.on(away as "suspend", () => void signedIn.lock());
   createTray({ kernel, showWindow, windows: WINDOWS });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`), browserAsked: browserLink.wake });
   app.on("before-quit", () => {
     browserLink.stop();
+    void signedIn.lock();
     voice.stop();
     quiet("stopped");
     void heartbeat.closing();
@@ -497,7 +503,14 @@ async function main(): Promise<void> {
   });
 }
 
-(WINDOWS && isKeeperStart(process.argv) ? runKeeper() : main()).catch((err: unknown) => {
+/** On Windows the app is also its own keeper, and the question its uninstaller asks. */
+function begin(): Promise<void> {
+  if (WINDOWS && isKeeperStart(process.argv)) return runKeeper();
+  if (WINDOWS && isUninstallStart(process.argv)) return runUninstall();
+  return main();
+}
+
+begin().catch((err: unknown) => {
   console.error(`loomwright-studio: could not start (${err instanceof Error ? err.name : "error"})`);
   app.quit();
 });

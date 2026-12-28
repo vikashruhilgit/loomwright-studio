@@ -11,12 +11,16 @@ export const BROWSER_TEST_ENV = "STUDIO_APP_BROWSER_TEST";
 /** Where an unpackaged test run finds the browser, on the main process's `globalThis`. */
 export const BROWSER_TEST_HANDLE = "studioBrowserForTests";
 
+export const SIGNED_IN_TEST_HANDLE = "signedInForTests";
+
 export interface BrowserTestSetup {
   /** A name under `.test` (never a real site): a number is the test server's own port on this Mac, strings are what the name "resolves" to, one lookup after another (the last stays), judged like any other. */
   readonly hosts: Readonly<Record<string, number | readonly string[]>>;
   /** The names under `.test` the stand-in site check allows. Absent keeps the real check. */
   readonly allow?: readonly string[];
   readonly limits?: Partial<BrowserLimits>;
+  /** For the signed-in sites: a program that stands in for the wallet's helper, and how long until they lock. */
+  readonly wallet?: { readonly program: string; readonly idleMs?: number };
 }
 
 export interface BrowserSeam {
@@ -24,6 +28,7 @@ export interface BrowserSeam {
   readonly testPort: (host: string) => number | undefined;
   readonly siteCheck: SiteCheck | undefined;
   readonly limits: BrowserLimits;
+  readonly wallet: BrowserTestSetup["wallet"];
 }
 
 export function browserTestSeam(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): BrowserSeam | undefined {
@@ -48,5 +53,6 @@ export function browserTestSeam(env: Readonly<Record<string, string | undefined>
     },
     siteCheck: allow === undefined ? undefined : async (address) => (allow.includes(new URL(address).hostname) ? { allowed: true } : { allowed: false, message: "Not on the test's list." }),
     limits: { ...LIMITS, ...setup.limits },
+    wallet: setup.wallet,
   };
 }

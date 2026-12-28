@@ -123,6 +123,11 @@ describe("the machine watch's lines claim a wake only when the event records one
 describe("an email's send lines (D220)", () => {
   it("claims a sent email only for outcome sent or the owner's word", () => {
     expect(auditSentence("email_send_started", { approval_id: 12 }, refs())).toBe("On your yes to card #12, the kernel asked Gmail to send the email.");
+    expect(auditSentence("email_send_started", { approval_id: 12, gmail_always: true }, refs())).toBe("On your yes to card #12, the kernel asked Gmail to send the email. It carried your lasting yes for its recipients.");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "sent", gmail_always: "taken" }, refs())).toBe("Email, card #12: the email was sent. Gmail also took your lasting yes: it needn't ask about its recipients for 90 days. Studio still asks before every email.");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "unknown", gmail_always: "unsure" }, refs())).toContain("Studio can't tell whether Gmail saved your lasting yes");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "changed", gmail_always: "not_given" }, refs())).toContain("Gmail didn't get your lasting yes");
+    expect(auditSentence("approval_decided", { id: 12, decision: "once", by: "owner", client: "app", gmail_always: true }, refs())).toContain("with a lasting yes for Gmail to its recipients");
     expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "sent" }, refs())).toBe("Email, card #12: the email was sent.");
     for (const outcome of ["service_asks", "unknown", "changed", "not_reached", "asked_again", "refused", "denied", "withdrawn", "replaced", "later", undefined]) {
       const line = auditSentence("email_send_settled", { approval_id: 12, outcome }, refs());

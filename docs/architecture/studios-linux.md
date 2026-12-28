@@ -1,12 +1,13 @@
 # Studio's own Linux
 
-On a Windows PC the kernel, the sessions and the projects live in a small Linux of Studio's own, which WSL2 runs ([D238](../decisions/D238.md)). `windows/linux/` builds it: one file for each kind of chip. Nothing is published. The installer is to carry the file ([D256](../decisions/D256.md)) and doesn't yet; [the first start](windows-setup.md) brings it into WSL.
+On a Windows PC the kernel, the sessions and the projects live in a small Linux of Studio's own, which WSL2 runs ([D238](../decisions/D238.md)). `windows/linux/` builds it: one file for each kind of chip. Nothing is published. [The installer](windows-installer.md) carries both files ([D256](../decisions/D256.md)), and [the first start](windows-setup.md) brings the one for the PC into WSL.
 
 ## What is inside
 
 - **Ubuntu 24.04**, with bash, curl, git, jq, perl, python3, ssh and a few small tools.
 - **Node, gh and the built kernel**, in `/usr/local` and `/opt/studio/kernel`. All of it belongs to root, so neither the kernel nor a session can change it.
 - **Two users.** `studio` runs the kernel and holds its data. `studio-work` is for the sessions; nothing uses it yet. Neither can open the other's home or become root.
+- **`/opt/studio/unsaved`** lists the projects in a user's home and the work in them that is nowhere else. [The uninstaller](windows-installer.md) asks it.
 - **`/opt/studio/parts.txt`**: every part with its version, licence and source.
 
 **The Claude tool is not inside**, because its terms for passing it on are not checked. `--own-use` adds it, and the kernel's personal build ([D29](../decisions/D29.md)). Don't share such a file.
