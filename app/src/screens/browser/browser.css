@@ -9,6 +9,23 @@
   padding: var(--space-5);
   overflow: auto;
 }
+/* The page of a running task has all of it, to the edges. */
+.browser:has(> .browser-live) {
+  padding: 0;
+  overflow: hidden;
+}
+.browser:has(> .browser-live) > :not(.browser-live) {
+  display: none;
+}
+.browser-live {
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--space-5);
+  background: var(--surface);
+}
+.quit-actions {
+  justify-content: flex-start;
+}
 .browser-empty {
   margin: 0;
   color: var(--ink-secondary);
@@ -71,6 +88,28 @@
   font: inherit;
   font-weight: 600;
   -webkit-app-region: no-drag;
+}
+.browser-row-act {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: var(--row-height);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  -webkit-app-region: no-drag;
+}
+.browser-row-act:is(:hover, [aria-pressed="true"]) {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.browser-row-glyph {
+  width: 14px;
+  height: 14px;
 }
 .browser-row :focus-visible {
   outline-color: currentColor;

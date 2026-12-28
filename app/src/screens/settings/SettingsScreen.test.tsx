@@ -871,3 +871,23 @@ describe("the ⌘K commands", () => {
     for (const c of kernel.registry.list()) expect(c.enabled?.(), c.id).toBe(false);
   });
 });
+
+describe("where a browser task starts", () => {
+  it("offers the background first, and saves the other choice", async () => {
+    const kernel = createKernel();
+    kernel.fake.bridge.browser = { can: async () => true, place: async () => false, onShown: () => () => undefined };
+    render(<SettingsScreen api={kernel.fake.bridge} registry={kernel.registry} />);
+    const background = await screen.findByRole("radio", { name: "In the background", hidden: true });
+    expect((background as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "In Studio's window", hidden: true }));
+    await waitFor(() => expect((screen.getByRole("radio", { name: "In Studio's window", hidden: true }) as HTMLInputElement).checked).toBe(true));
+    expect(kernel.fake.prefsSets).toEqual([{ browserTasks: "window" }]);
+  });
+  it("isn't there where the page can't be shown", async () => {
+    const kernel = createKernel();
+    kernel.fake.bridge.browser = { can: async () => false, place: async () => false, onShown: () => () => undefined };
+    render(<SettingsScreen api={kernel.fake.bridge} registry={kernel.registry} />);
+    await screen.findByTestId(IDS.auth);
+    expect(screen.queryByTestId(IDS.browser)).toBeNull();
+  });
+});

@@ -10,6 +10,8 @@ const KEYBOARD_WAIT_MS = 50;
 const KEYBOARD_TRIES = 10;
 
 export interface BrowserOnScreen {
+  /** Whether the page may be shown on this system at all. */
+  readonly can: boolean;
   /** `place` is the window's own word, in its own pixels: a rectangle, or null for the background. Answers whether the page is shown. */
   readonly put: (place: unknown) => boolean;
   /** The window that asked is gone or starts afresh, so nobody wants the page shown. */
@@ -29,7 +31,7 @@ export function placeIn(place: unknown, zoom: number, size: { readonly width: nu
   return cut.width > 0 && cut.height > 0 ? cut : undefined;
 }
 
-export function createBrowserOnScreen({ browser, window, tell }: { readonly browser: Pick<StudioBrowser, "show" | "hide" | "state" | "onEvent">; readonly window: () => BrowserWindow | undefined; readonly tell: (shown: boolean) => void }): BrowserOnScreen {
+export function createBrowserOnScreen({ can, browser, window, tell }: { readonly can: boolean; readonly browser: Pick<StudioBrowser, "show" | "hide" | "state" | "onEvent">; readonly window: () => BrowserWindow | undefined; readonly tell: (shown: boolean) => void }): BrowserOnScreen {
   let wanted: unknown = null;
   const watched = new WeakSet<BrowserWindow>();
 
@@ -49,7 +51,7 @@ export function createBrowserOnScreen({ browser, window, tell }: { readonly brow
   const apply = (): boolean => {
     const target = window();
     const place = target === undefined || target.isDestroyed() ? undefined : placeIn(wanted, target.webContents.getZoomFactor(), target.getContentBounds());
-    if (target === undefined || place === undefined) {
+    if (!can || target === undefined || place === undefined) {
       browser.hide();
       return false;
     }
@@ -65,6 +67,7 @@ export function createBrowserOnScreen({ browser, window, tell }: { readonly brow
     if (kind === "shown" || kind === "hidden" || kind === "ended") tell(kind === "shown");
   });
   return {
+    can,
     put: (place) => {
       wanted = place;
       return apply();

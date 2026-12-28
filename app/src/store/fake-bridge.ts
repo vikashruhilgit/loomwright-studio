@@ -66,8 +66,8 @@ export function fakeBridge(initial: KernelConnectionState = { state: "connected"
     set: async (patch: AppPreferencesPatch) => {
       fake.prefsSets.push(patch);
       // The real main process refuses a patch whole when any key or value is unknown; the stand-in does the same.
-      const known = typeof patch === "object" && patch !== null && Object.keys(patch).every((k) => k === "launchAtLogin" || k === "notifications" || k === "theme");
-      const { launchAtLogin, notifications, theme } = known ? patch : ({} as AppPreferencesPatch);
+      const known = typeof patch === "object" && patch !== null && Object.keys(patch).every((k) => k === "launchAtLogin" || k === "notifications" || k === "theme" || k === "browserTasks");
+      const { launchAtLogin, notifications, theme, browserTasks } = known ? patch : ({} as AppPreferencesPatch);
       const valid =
         known && (launchAtLogin === undefined || typeof launchAtLogin === "boolean") && (notifications === undefined || typeof notifications === "boolean") && (theme === undefined || THEME_PREFERENCES.includes(theme));
       if (valid) {
@@ -75,6 +75,7 @@ export function fakeBridge(initial: KernelConnectionState = { state: "connected"
           launchAtLogin: launchAtLogin === undefined ? fake.prefsState.launchAtLogin : { enabled: launchAtLogin, status: launchAtLogin ? "enabled" : "not-registered" },
           notifications: notifications ?? fake.prefsState.notifications,
           theme: theme ?? fake.prefsState.theme,
+          ...((browserTasks ?? fake.prefsState.browserTasks) === undefined ? {} : { browserTasks: browserTasks ?? fake.prefsState.browserTasks }),
         };
       }
       return { ...fake.prefsState, launchAtLogin: { ...fake.prefsState.launchAtLogin } };

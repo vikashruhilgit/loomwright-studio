@@ -19,6 +19,8 @@ const SEND = Object.freeze({ links: 200, address: 1_000 });
 export interface BrowserLink {
   /** A browser task is on. Does nothing when the link is already at work. */
   readonly wake: () => void;
+  /** Whether a browser task is on, as far as the kernel has said. */
+  readonly busy: () => boolean;
   /** Ends the browser and the link. */
   readonly stop: () => void;
 }
@@ -81,6 +83,7 @@ export function createBrowserLink({ kernel, browser, retryMs = RETRY_MS }: { rea
   };
 
   return {
+    busy: () => working && !stopped,
     wake: () => {
       if (working || stopped) return;
       working = true;

@@ -849,3 +849,36 @@
 .settings-phrase-tries [data-same="false"] {
   color: var(--attention);
 }
+
+/* Where a browser task starts: two choices in one box. */
+.settings-browser {
+  min-width: 0;
+}
+.settings-browser legend {
+  float: left;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  font-weight: 600;
+}
+.settings-browser label {
+  display: grid;
+  clear: both;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  padding: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+.settings-browser input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+.settings-browser span {
+  grid-column: 2;
+  color: var(--ink-secondary);
+}
+.settings-browser label:has(:checked) {
+  background: var(--accent-soft);
+}

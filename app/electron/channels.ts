@@ -69,6 +69,12 @@ export const CHANNELS = Object.freeze({
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
   navigate: "studio:navigate",
+  /** Renderer -> main: whether this Studio may show that page at all. Carries no argument. */
+  browserCan: "studio:browser:can",
+  /** Renderer -> main: the owner's answer to the question on quit; anything unknown is Cancel. */
+  quitAnswer: "studio:quit:answer",
+  /** Main -> renderer: a browser task works, so ask before quitting. Carries nothing. */
+  quitAsked: "studio:quit:asked",
   /** Main -> renderer: whether that page is in the window now. Never its address or its content. */
   browserShown: "studio:browser:shown",
   /** Main -> renderer: one `TalkEvent`: words and states, never sound. */
@@ -114,4 +120,6 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.homeDir,
   CHANNELS.chooseFolder,
   CHANNELS.browserPlace,
+  CHANNELS.browserCan,
+  CHANNELS.quitAnswer,
 ];

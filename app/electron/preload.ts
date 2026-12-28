@@ -110,8 +110,13 @@ const api: StudioBridge = {
     revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
   },
   browser: {
+    can: () => ipcRenderer.invoke(CHANNELS.browserCan) as Promise<boolean>,
     place: (place: BrowserPlace | null) => ipcRenderer.invoke(CHANNELS.browserPlace, place) as Promise<boolean>,
     onShown: (listener: (shown: boolean) => void) => listen(CHANNELS.browserShown, listener),
+  },
+  quit: {
+    onAsked: (listener: () => void) => listen(CHANNELS.quitAsked, () => listener()),
+    answer: (how: "close" | "quit" | "cancel") => ipcRenderer.invoke(CHANNELS.quitAnswer, how) as Promise<void>,
   },
   ...(WINDOWS ? {} : talking),
 };

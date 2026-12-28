@@ -29,7 +29,11 @@ If the page changes while it is being read, `read` answers `page-changed` instea
 
 **In Studio's window** (`on-screen.ts`). The window names a place, and the main process puts the page there, cut to the window. It keeps it there when a task's page ends and its next one opens. The page goes to the background when the window says so, closes, reloads or crashes.
 
-**The owner watches and doesn't touch** (`hands-off.ts`). Chromium is told to ignore all input for the page: mouse, wheel and keys, in its frames too, on every page the task goes to. The task's own scrolling and links don't go that way, so they work. If that can't be set, or ends, the page is not shown. A click on the page still takes the keyboard from Studio, so Studio takes it back a moment later.
+**The owner watches and doesn't touch** (`hands-off.ts`). Chromium is told to ignore all input for the page: mouse, wheel and keys, in its frames too, on every page the task goes to. The task's own scrolling and links don't go that way, so they work. If that can't be set, or ends, the page is not shown. A click on the page still takes the keyboard from Studio, so Studio takes it back a moment later. This is shown to hold, with a real mouse and keyboard, by `e2e/browser-input.spec.ts` on GitHub's machines. Until it passes on a system, the page is never shown there (`PROVEN_ON`): no Show it, and no choice in Settings. A Mac isn't on that list yet, nor is Windows.
+
+**Showing it** (`src/screens/browser/`). A task starts in the background, or in Studio's window if Settings says so (`browserTasks`): then the window goes to the page by itself, only from Chat and only when the owner isn't typing. The row has Show it, or What it did and Move to background. `LivePage.tsx` draws an empty box and tells the main process where it is. Nothing Studio draws can lie over the page, so while a dialog, the command palette, a menu or a message would, the page is taken away and comes back after.
+
+**Quitting** ends the task (D263), so while one is on, Studio asks first (`quit-question.ts`, `QuitCard.tsx`). A second quit goes through, and so does the computer shutting down.
 
 Pressing anything other than a link is not offered. A refusal is `{ ok: false, reason, message }`; the reasons and their sentences are in `types.ts`.
 

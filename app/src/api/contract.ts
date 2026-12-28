@@ -5408,6 +5408,14 @@ export interface StudioBridge {
   voiceApproval?: VoiceApprovalBridge;
   /** The page of a browser task (D230): where it sits in the window. Optional, as `prefs`. */
   browser?: BrowserPageBridge;
+  /** The question before Studio quits while a browser task works (D263). Optional, as `prefs`. */
+  quit?: QuitBridge;
+}
+
+/** `window.api.quit`: the main process asks, the window draws the question and answers. */
+export interface QuitBridge {
+  onAsked(listener: () => void): () => void;
+  answer(how: "close" | "quit" | "cancel"): Promise<void>;
 }
 
 /** A part of the window, in the page's own pixels, as `getBoundingClientRect` gives it. */
@@ -5420,6 +5428,8 @@ export interface BrowserPlace {
 
 /** `window.api.browser`. The window names a place and learns whether the page is there; never its address or its content. */
 export interface BrowserPageBridge {
+  /** Whether this Studio may show the page at all: not on a system where keeping the owner's input off it is unproven. */
+  can(): Promise<boolean>;
   /** Puts the page there and keeps it there, also when the task's next page opens; null puts it in the background. Answers whether it is shown now. */
   place(place: BrowserPlace | null): Promise<boolean>;
   onShown(listener: (shown: boolean) => void): () => void;
@@ -5434,6 +5444,8 @@ export type KernelLogReveal = "revealed" | "missing" | "failed";
 /** The theme the owner picked; `system` follows macOS. The main process applies it to `nativeTheme.themeSource`. */
 export type ThemePreference = "system" | "light" | "dark";
 
+export type BrowserTaskPlace = "background" | "window";
+
 /** The app's own preferences, as the main process reports them. */
 export interface AppPreferences {
   /**
@@ -5445,6 +5457,8 @@ export interface AppPreferences {
   /** The app's own notifications preference (kept in the app's `prefs.json`; the kernel's notifier does not read it). */
   readonly notifications: boolean;
   readonly theme: ThemePreference;
+  /** Where a browser task starts (D230). Absent reads as `background`. */
+  readonly browserTasks?: BrowserTaskPlace;
   /**
    * Only in `set`'s answer, when the change could not be written to disk: it holds until the app quits (D240). The
    * system's own code for why (`ENOSPC`), or `unknown`; never a path.
@@ -5457,6 +5471,7 @@ export interface AppPreferencesPatch {
   readonly launchAtLogin?: boolean;
   readonly notifications?: boolean;
   readonly theme?: ThemePreference;
+  readonly browserTasks?: BrowserTaskPlace;
 }
 
 /** `window.api.prefs`: three calls over three owner-only IPC channels. The renderer sends no path and names no channel. */

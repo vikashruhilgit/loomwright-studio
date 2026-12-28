@@ -57,6 +57,7 @@ export const SETTINGS_TEST_IDS = {
   loomwright: "settings-loomwright",
   slackApp: "settings-slack-app",
   app: "settings-app",
+  browser: "settings-browser",
   prefsUnavailable: "settings-prefs-unavailable",
   prefsError: "settings-prefs-error",
   login: "settings-login",

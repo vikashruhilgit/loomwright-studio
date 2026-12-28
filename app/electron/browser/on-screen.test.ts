@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handsOff } from "./hands-off";
+import { PROVEN_ON, handsOff } from "./hands-off";
 import { createBrowserOnScreen, placeIn } from "./on-screen";
 import type { BrowserEvent, BrowserResult } from "./types";
 
@@ -18,7 +18,7 @@ describe("a place in the window", () => {
   });
 });
 
-function setUp() {
+function setUp(can = true) {
   let open = false;
   let shown = false;
   const listeners: ((event: BrowserEvent) => void)[] = [];
@@ -47,7 +47,7 @@ function setUp() {
   const contents = Object.assign(new EventEmitter(), { getZoomFactor: () => 1, isFocused: () => focus.studio, focus: vi.fn(() => void (focus.studio = true)) });
   const window = { webContents: contents, getContentBounds: () => ({ x: 9, y: 9, ...WINDOW }), isDestroyed: () => false, isFocused: () => focus.window };
   const told: boolean[] = [];
-  const onScreen = createBrowserOnScreen({ browser, window: () => window as never, tell: (is) => void told.push(is) });
+  const onScreen = createBrowserOnScreen({ can, browser, window: () => window as never, tell: (is) => void told.push(is) });
   return {
     browser,
     contents,
@@ -93,6 +93,16 @@ describe("the page in Studio's window", () => {
     browser.show.mockClear();
     opens();
     expect(browser.show).not.toHaveBeenCalled();
+  });
+  it("is never shown on a system where that is unproven", () => {
+    const { browser, onScreen, opens } = setUp(false);
+    expect(onScreen.can).toBe(false);
+    opens();
+    expect(onScreen.put(PLACE)).toBe(false);
+    opens();
+    expect(browser.show).not.toHaveBeenCalled();
+    // Taking a system off this list, or putting one on, goes with its window test (e2e/browser-input.spec.ts).
+    expect(PROVEN_ON).toEqual(["linux"]);
   });
   it("goes to the background when the place makes no sense", () => {
     const { browser, onScreen, opens } = setUp();

@@ -6,6 +6,7 @@ import { createWalletHelper, walletProgram } from "../wallet/helper";
 import type { StudioBrowser, StudioBrowserOptions } from "./browser";
 import { PARTITION, createStudioBrowser } from "./browser";
 import { createVet, systemLookup } from "./addresses";
+import { PROVEN_ON } from "./hands-off";
 import { createRobotsReader } from "./robots-read";
 import { createSignedInSites } from "./signed-in";
 import type { SignedInSites } from "./signed-in";
@@ -21,6 +22,9 @@ function optionsFor(seam: BrowserSeam | undefined): StudioBrowserOptions {
   const siteCheck = createSiteRules(createRobotsReader(createVet(seam?.lookup ?? systemLookup, seam?.testPort)));
   return seam === undefined ? { siteCheck } : { lookup: seam.lookup, testPort: seam.testPort, limits: seam.limits, siteCheck: seam.siteCheck ?? siteCheck };
 }
+
+/** Whether the page of a task may be in Studio's window here. */
+export const mayShowPage = (env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, platform: string): boolean => PROVEN_ON.includes(platform) || browserTestSeam(env, isPackaged)?.showAnywhere === true;
 
 export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): StudioBrowser {
   const seam = browserTestSeam(env, isPackaged);
