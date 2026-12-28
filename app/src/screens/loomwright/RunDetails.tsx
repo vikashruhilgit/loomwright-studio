@@ -11,7 +11,7 @@ import { safe } from "../settings/model";
 import { AnswerItem } from "./ProjectSettings";
 import type { TabProps } from "./ProjectTabs";
 import { RunMetrics } from "./RunMetrics";
-import { readManagerAnswers, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
+import { readManagerAnswers, readRunDetail, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note, ReadNote } from "./parts";
 import { lanesLink } from "./route";

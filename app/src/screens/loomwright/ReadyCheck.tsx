@@ -9,12 +9,13 @@ import type { ReadyCheckResponse, ReadyCheckRow, StudioBridge } from "../../api/
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { timeText } from "../../components/format";
-import { pullReady, readReadyCheck, recheckReady, replyProblem, usePolledRead } from "./cockpit-api";
+import { pullReady, readReadyCheck, recheckReady, usePolledRead } from "./cockpit-api";
 import { CheckMark } from "./parts";
 import { workspaceLink } from "./route";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
+import { Unreadable } from "./reads";
 
 const TONE: Readonly<Record<ReadyCheckRow["state"], BadgeTone>> = Object.freeze({ ok: "ok", warn: "attention", unknown: "neutral" });
 const STATE_WORDS: Readonly<Record<ReadyCheckRow["state"], string>> = Object.freeze({ ok: "OK", warn: "Check", unknown: "Unknown" });
@@ -44,9 +45,13 @@ export function ReadyCheck({ api, workspace, pollMs }: ReadyCheckProps) {
     const latest = read.latest;
     if (latest === undefined || latest.kind === "ok") return null;
     return (
-      <p className="loomwright-ready loomwright-quiet" data-testid="loomwright-ready">
-        Ready check: {replyProblem("GET /loomwright/workspaces/:id/ready-check", latest)}
-      </p>
+      <Unreadable latest={latest} route="GET /loomwright/workspaces/:id/ready-check">
+        {(why) => (
+          <p className="loomwright-ready loomwright-quiet" data-testid="loomwright-ready">
+            {`The ready check can't be read: ${why}.`}
+          </p>
+        )}
+      </Unreadable>
     );
   }
   const recheck = async (): Promise<void> => {

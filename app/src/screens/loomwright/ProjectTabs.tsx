@@ -22,6 +22,8 @@ import { workspaceLink } from "./route";
 import type { LoomwrightTab } from "./route";
 import { LargeLoader } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
+import type { FailedReply } from "../../components/Failure/ReadFailure";
+import { Unreadable } from "./reads";
 
 /** What every tab and the Actions area are given. */
 export interface TabProps {
@@ -70,7 +72,7 @@ export interface ProjectTabsProps extends Omit<TabProps, "data" | "query"> {
   /** The workspace read so far; undefined until one lands. */
   readonly data: LoomwrightWorkspaceResponse | undefined;
   /** Why there is no read, in words; null while the first one is on its way (the whole panel then shows the large loader). */
-  readonly state: string | null;
+  readonly state: string | FailedReply | null;
 }
 
 /** The strip's marks: live runs, and what Settings says about Setup. */
@@ -115,7 +117,7 @@ export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
         />
       </div>
       <section className="loomwright-panel" aria-label={current.label} data-testid={`loomwright-panel-${current.id}`}>
-        {data === undefined ? state === null ? <LargeLoader text="Reading this workspace…" testId="loomwright-panel-state" onRetry={props.reload} /> : <Note testId="loomwright-panel-state">{state}</Note> : <current.Component {...props} data={data} query={query} />}
+        {data === undefined ? state === null ? <LargeLoader text="Reading this workspace…" testId="loomwright-panel-state" onRetry={props.reload} /> : typeof state === "string" ? <Note testId="loomwright-panel-state">{state}</Note> : <Unreadable latest={state} route="GET /loomwright/workspaces/:id">{(why) => <Note testId="loomwright-panel-state">{`This project can't be read: ${why}.`}</Note>}</Unreadable> : <current.Component {...props} data={data} query={query} />}
       </section>
     </>
   );

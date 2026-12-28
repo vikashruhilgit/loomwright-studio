@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoomwrightOverviewResponse, LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
-import { failureDetail, replyFailed } from "../schedules/model";
+import { replyFailed } from "../schedules/model";
 import { catchUpDoneText } from "./model";
 import { POLL_MS, anyRunning, catchUpWorkspace, readOverview, readWorkspace, refreshWorkspace, usePolledRead } from "./cockpit-api";
 import { useLoomwrightCommands } from "./commands";
@@ -179,13 +179,11 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
     const state =
       latest === undefined
         ? null
-        : latest.kind === "unreachable"
-          ? "Unknown until the kernel answers."
-          : latest.kind === "ok"
-            ? ""
-            : latest.kind === "refused" && latest.status === 404
-              ? "No saved workspace has this id. It may have been removed in Settings → Workspaces."
-              : `Couldn't read this workspace: ${failureDetail(`GET /loomwright/workspaces/${route.workspace}`, latest)}.`;
+        : latest.kind === "ok"
+          ? ""
+          : latest.kind === "refused" && latest.status === 404
+            ? "No saved workspace has this id. It may have been removed in Settings → Workspaces."
+            : latest;
     content = (
       <>
         <nav className="loomwright-crumbs" aria-label="Loomwright">

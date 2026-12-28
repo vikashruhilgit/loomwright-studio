@@ -4,7 +4,7 @@
 // sets a target (invariant 1): the words are the kernel's, shown as data.
 import type { LoomwrightRunMetric, LoomwrightRunMetricKey } from "../../api/contract";
 import { safe } from "../settings/model";
-import { readRunMetrics, replyProblem, usePolledRead } from "./cockpit-api";
+import { readRunMetrics, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import type { TabProps } from "./ProjectTabs";
 import { ReadNote } from "./parts";

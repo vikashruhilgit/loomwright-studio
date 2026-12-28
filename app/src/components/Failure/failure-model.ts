@@ -116,6 +116,27 @@ export function failureOf(result: ApiResult<unknown> | undefined, step: FailedSt
   };
 }
 
+/** Why a read has nothing to show: the words after "The run queue can't be read:", and the actual error. */
+export interface ReadFailure {
+  /** A clause: small letter unless the kernel's own words start with a capital, and no full stop. */
+  readonly why: string;
+  readonly report: FailureReport;
+}
+
+/** What was being read: Studio's own words for it ("Read the run queue") and the route's declared pattern. */
+export type ReadStep = Pick<FailedStep, "action" | "request">;
+
+/** A failed read as the owner is told it. A read changes nothing, so nothing was done whatever became of the call. */
+export function readFailureOf(result: ApiResult<unknown> | undefined, step: ReadStep, at: Date = new Date()): ReadFailure {
+  const { report } = failureOf(result, { ...step, undone: "nothing was read", check: "" }, at);
+  let why: string;
+  if (result === undefined) why = "Studio couldn't ask the kernel";
+  else if (mayHaveHappened(result)) why = unsureWhy(result).replace(/^The/, "the").replace(/^Something/, "something");
+  else if ("connection" in result) why = "Studio couldn't reach the kernel";
+  else why = report.said === undefined ? "the kernel refused" : report.said.replace(/^\[path\]/, "that path").replace(/[.\s]+$/, "");
+  return { why, report: { ...report, happened: "no", result: "Nothing was read" } };
+}
+
 /** What became of it, in the details' words. */
 export const happenedWords = (happened: FailureReport["happened"]): string => (happened === "no" ? "Nothing was done" : "Studio can't tell if it was done");
 

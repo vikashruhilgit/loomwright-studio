@@ -15,9 +15,11 @@ import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { readLanesOverlap, replyProblem, usePolledRead } from "./cockpit-api";
+import { readLanesOverlap, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
 import { LoadingLine } from "../../components/Loader/Loader";
+import type { FailedReply } from "../../components/Failure/ReadFailure";
+import { Unreadable } from "./reads";
 
 /** The kernel refreshes its read this often; the page asks no more often than that while nothing is being read. */
 export const OVERLAP_IDLE_POLL_MS = 5 * 60_000;
@@ -189,7 +191,7 @@ export function LaneFiles({ overlap }: { readonly overlap: LaneOverlap | undefin
 }
 
 /** The run-level line above the lanes: whether the check exists, the open PRs' read, and Refresh. */
-export function OverlapSummary({ view, reading, onRefresh, problem }: { readonly view: LanesOverlapView | null; readonly reading: boolean; readonly onRefresh: () => void; readonly problem: string | null }) {
+export function OverlapSummary({ view, reading, onRefresh, failed }: { readonly view: LanesOverlapView | null; readonly reading: boolean; readonly onRefresh: () => void; readonly failed: FailedReply | null }) {
   const refresh = (
     <Button size="row" variant="secondary" loading={reading} disabled={reading} onClick={onRefresh} data-testid="lanes-overlap-refresh">
       {reading ? "Checking…" : "Check merges again"}
@@ -198,7 +200,7 @@ export function OverlapSummary({ view, reading, onRefresh, problem }: { readonly
   if (view === null) {
     return (
       <div className="loomwright-bar" data-testid="lanes-overlap" data-state="reading">
-        {problem === null ? <LoadingLine text="Checking open PRs against these lanes' files with Loomwright…" testId="lanes-overlap-note" className="loomwright-note" /> : <Note testId="lanes-overlap-note">{problem}</Note>}
+        {failed === null ? <LoadingLine text="Checking open PRs against these lanes' files with Loomwright…" testId="lanes-overlap-note" className="loomwright-note" /> : <Unreadable latest={failed} route="GET /loomwright/workspaces/:id/merge-overlap">{(why) => <Note testId="lanes-overlap-note">{`The merge check can't be read now: ${why}.`}</Note>}</Unreadable>}
       </div>
     );
   }
@@ -221,7 +223,7 @@ export function OverlapSummary({ view, reading, onRefresh, problem }: { readonly
     <div className="loomwright-bar" data-testid="lanes-overlap" data-state={prs.state}>
       <span className="loomwright-quiet" data-testid="lanes-overlap-summary">{`Merges into the base: ${words}`}</span>
       {refresh}
-      {problem === null ? null : <span className="loomwright-quiet">{problem}</span>}
+      {failed === null ? null : <Unreadable latest={failed} route="GET /loomwright/workspaces/:id/merge-overlap">{(why) => <span className="loomwright-quiet">{`The merge check can't be read now: ${why}.`}</span>}</Unreadable>}
     </div>
   );
 }
@@ -244,7 +246,7 @@ export function useLanesOverlap(api: StudioBridge, workspace: number, runId: str
   return {
     view: polled.read.lastOk?.overlap ?? null,
     reading: polled.read.lastOk?.reading === true || polled.reading,
-    problem: latest !== undefined && latest.kind !== "ok" ? `The merge check can't be read now: ${replyProblem("GET …/merge-overlap", latest)}.` : null,
+    failed: latest !== undefined && latest.kind !== "ok" ? latest : null,
     refresh: () => {
       fresh.current = true;
       polled.reload();

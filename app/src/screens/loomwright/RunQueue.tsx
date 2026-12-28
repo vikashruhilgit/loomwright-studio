@@ -26,7 +26,7 @@ import { safe } from "../settings/model";
 import { ParkedRunCard, parkedRunKey, readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "../tasks/ParkedRunCard";
 import { avatarAgent } from "../tasks/TasksViews";
 import { type Reply, replyFailed } from "../schedules/model";
-import { moveQueuedRun, readLanes, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, replyProblem, send, setPaused, usePolledRead } from "./cockpit-api";
+import { moveQueuedRun, readLanes, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, send, setPaused, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { LaneRuns } from "./LaneRuns";
 import { waitingWords } from "./PageStart";
@@ -39,6 +39,7 @@ import { RUN_LIMIT_LINK, runLimitLine } from "./RunLimit";
 import { ClippedValue, CopyButton } from "../../components/CopyValue/CopyValue";
 import { FailureText } from "../../components/Failure/Failure";
 import type { FailedStep, Failure } from "../../components/Failure/failure-model";
+import { Unreadable } from "./reads";
 
 /** One read of everything the queue view shows: the queue, the parked runs, whether work is paused, the roster and the Manager's suggestions. */
 interface QueueRead {
@@ -214,7 +215,7 @@ export function RunQueueTab(props: TabProps) {
           <ReadNote testId="loomwright-queue-state" latest={read.latest} reading="Reading the run queue…" failed="The run queue can't be read" route="GET /automate/run-queue" shape="rows" count={3} onRetry={reload} />
         ) : (
           <>
-            {read.latest !== undefined && read.latest.kind !== "ok" ? <Note testId="loomwright-queue-stale">{`The last read failed (${replyProblem("GET /automate/run-queue", read.latest)}); this is the earlier good one.`}</Note> : null}
+            {read.latest !== undefined && read.latest.kind !== "ok" ? <Unreadable latest={read.latest} route="GET /automate/run-queue">{(why) => <Note testId="loomwright-queue-stale">{`The last read failed (${why}); this is the earlier good one.`}</Note>}</Unreadable> : null}
             <p className="loomwright-quiet" data-testid="loomwright-queue-limit">
               {limit === undefined ? "" : `${runLimitLine(limit)} `}
               <a href={RUN_LIMIT_LINK} className="loomwright-link" data-testid="loomwright-queue-limit-link">

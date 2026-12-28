@@ -15,16 +15,14 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Approval, CardStandingResponse, ProjectQuestionSettingsResponse, StandingAnswerResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
-import { readQuestionSettings, replyProblem, saveQuestionSettings, send } from "../loomwright/cockpit-api";
-import type { Reply } from "../schedules/model";
+import { readQuestionSettings, saveQuestionSettings, send } from "../loomwright/cockpit-api";
+import { Unreadable } from "../loomwright/reads";
 import { printable } from "./printable";
 import type { OwnerQuestion, QuestionDraft } from "./QuestionCard";
 import { FailureText } from "../../components/Failure/Failure";
+import type { FailedReply } from "../../components/Failure/ReadFailure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
-
-const problemOf = (reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, request: string): string =>
-  reply.kind === "refused" ? printable(reply.message ?? reply.error) : printable(replyProblem(request, reply));
 
 export interface StandingAnswerPanelProps {
   readonly api: StudioBridge;
@@ -37,11 +35,11 @@ export interface StandingAnswerPanelProps {
 export function StandingAnswerPanel({ api, approval: a, questions, draft }: StandingAnswerPanelProps) {
   const [card, setCard] = useState<CardStandingResponse | undefined>(undefined);
   const [settings, setSettings] = useState<ProjectQuestionSettingsResponse | undefined>(undefined);
-  const [readProblem, setReadProblem] = useState<string | null>(null);
+  const [readProblem, setReadProblem] = useState<FailedReply | null>(null);
   const reload = useCallback(async (): Promise<void> => {
     const reply = await send<CardStandingResponse>(api, { method: "GET", path: "/approvals/:id/standing-answer", params: { id: a.id } });
     if (reply.kind !== "ok") {
-      setReadProblem(problemOf(reply, "GET /approvals/:id/standing-answer"));
+      setReadProblem(reply);
       return;
     }
     setReadProblem(null);
@@ -54,7 +52,7 @@ export function StandingAnswerPanel({ api, approval: a, questions, draft }: Stan
   useEffect(() => {
     void reload();
   }, [reload]);
-  if (readProblem !== null) return <p className="approvals-well-note" data-testid="standing-read-problem">{`Standing answers can't be read: ${readProblem}`}</p>;
+  if (readProblem !== null) return <Unreadable latest={readProblem} route="GET /approvals/:id/standing-answer">{(why) => <p className="approvals-well-note" data-testid="standing-read-problem">{`Standing answers can't be read: ${why}.`}</p>}</Unreadable>;
   // A card of no saved project (a chat question, a playbook outside Loomwright) has no project to answer for.
   if (card === undefined || card.workspace_id === null) return null;
   return (

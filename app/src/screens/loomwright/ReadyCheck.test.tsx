@@ -145,6 +145,6 @@ describe("ReadyCheck", () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/ready-check", () => ({ ok: false as const, status: 409, body: { error: "workspace_unavailable", message: "/x reads missing" } }));
     render(<ReadyCheck api={fake.bridge} workspace={3} pollMs={10_000} />);
-    expect((await screen.findByTestId("loomwright-ready")).textContent).toMatch(/^Ready check: /);
+    expect((await screen.findByTestId("loomwright-ready")).textContent).toMatch(/^The ready check can't be read: \/x reads missing\.$/);
   });
 });

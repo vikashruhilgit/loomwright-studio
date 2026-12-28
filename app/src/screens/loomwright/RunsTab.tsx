@@ -26,11 +26,11 @@ import { PlanRow } from "./PlanRows";
 import type { TabProps } from "./ProjectTabs";
 import { RunCard } from "./RunCard";
 import { StudioActions, lastActionRuns } from "./StudioActions";
-import { readAutomateRuns, replyProblem, usePolledRead } from "./cockpit-api";
+import { readAutomateRuns, usePolledRead } from "./cockpit-api";
 import { agoText, boardAgeWords, boardRuns, boardStates, laneOfRunId, matchesSearch, planView, readBacklog, reportNamed, runningView, searchTerms } from "./model";
 import { About, Chevron, NoMatch, Note, ReadNote } from "./parts";
 import { planRunState } from "./planRun";
-import { useRunReads } from "./run-reads";
+import { RunReadsProblem, useRunReads } from "./run-reads";
 import type { ItemContext } from "./RequirementItems";
 import { type SharedItem, byFolder, folderWords, itemCount, itemMatches, itemTitle, placed as placedItems, sharedItems } from "./requirement-groups";
 import { NO_FILES } from "./requirement-items";
@@ -43,6 +43,7 @@ import "./runs.css";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { navigation, useKept } from "../../shell/navigation";
 import { PowerStrip } from "../power/PowerStrip";
+import { asSentence, Unreadable } from "./reads";
 
 const RUNS_ROUTE = "GET /loomwright/workspaces/:id/automate-runs";
 /** What Start does in this mode, in a few words; the whole sentence is behind the line that shows it. */
@@ -123,7 +124,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const held = useRef<{ readonly workspace: number; readonly page: LoomwrightAutomateRunsResponse } | undefined>(undefined);
   if (headRead.read.lastOk !== undefined) held.current = { workspace, page: headRead.read.lastOk };
   const earlier = held.current?.workspace === workspace ? held.current.page : undefined;
-  const failed = latest !== undefined && latest.kind !== "ok" ? replyProblem(RUNS_ROUTE, latest) : null;
+  const failed = latest !== undefined && latest.kind !== "ok" ? latest : null;
   const head = headRead.read.lastOk ?? (failed === null ? earlier : undefined);
   const settling = head !== undefined && (headRead.read.lastOk === undefined || query.trim() !== searched);
 
@@ -173,7 +174,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const blockedItems = placedItems(items, "blocked");
   const queuedItems = placedItems(items, "queued");
   const itemCtx: ItemContext = { api, workspace, repo: data.repo, lanes };
-  const filesProblem = files === undefined && filesRead.read.latest !== undefined && filesRead.read.latest.kind !== "ok" ? replyProblem("GET /loomwright/workspaces/:id/requirements", filesRead.read.latest) : null;
+  const filesProblem = files === undefined && filesRead.read.latest !== undefined && filesRead.read.latest.kind !== "ok" ? filesRead.read.latest : null;
   // A `plan=` link narrows the plans to the one it names until the owner types a search.
   const planTerms = searching ? terms : searchTerms(args.plan ?? "");
   const narrowed = planTerms.length > 0;
@@ -259,16 +260,20 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
       ) : null}
       {failed === null ? null : (
         <div className="lw-runs-failed" role="alert" data-testid={head === undefined ? "loomwright-automate-runs-state" : "loomwright-automate-runs-stale"}>
-          <p>
-            <span className="loomwright-problem">{head === undefined ? "This project's runs can't be read right now." : "The last read failed, so this is the earlier good one."}</span>{" "}
-            <span className="loomwright-quiet">{failed}</span>
-          </p>
+          <Unreadable latest={failed} route={RUNS_ROUTE}>
+            {(why) => (
+              <p>
+                <span className="loomwright-problem">{head === undefined ? "This project's runs can't be read right now." : "The last read failed, so this is the earlier good one."}</span>{" "}
+                <span className="loomwright-quiet">{asSentence(why)}</span>
+              </p>
+            )}
+          </Unreadable>
           <Button size="row" variant="secondary" loading={headRead.reading} onClick={headRead.reload} data-testid="loomwright-runs-retry">
             Try again
           </Button>
         </div>
       )}
-      {runReads.problem === null ? null : <Note testId="loomwright-runs-reads-problem">{runReads.problem}</Note>}
+      <RunReadsProblem problem={runReads.problem} testId="loomwright-runs-reads-problem" />
       {metaFailed && meta !== null ? <Note testId="loomwright-automate-meta">{meta}</Note> : null}
 
       {!liveSection ? null : (
@@ -327,7 +332,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
             Ready to start {itemsKnown ? <span className="lw-runs-count">{readyItems.length}</span> : null}
           </h3>
           {filesProblem !== null ? (
-            <p className="loomwright-problem">{`The requirement files can't be read: ${filesProblem}.`}</p>
+            <Unreadable latest={filesProblem} route="GET /loomwright/workspaces/:id/requirements">{(why) => <p className="loomwright-problem">{`The requirement files can't be read: ${why}.`}</p>}</Unreadable>
           ) : !itemsKnown ? (
             <ReadNote
               testId="loomwright-runs-items-state"

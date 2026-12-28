@@ -1,6 +1,6 @@
 // Failures that used to be silent, or said something untrue (D240), in the real window: a kill switch that went on without
 // stopping everything, an app setting and a voice that could not be written to disk, words Wright's kernel refused in a
-// talk, and a connect whose answer never came. `STUDIO_EVIDENCE=1` also writes the pictures to
+// talk, a connect whose answer never came, and Loomwright pages that could not be read. `STUDIO_EVIDENCE=1` also writes the pictures to
 // `docs/evidence/honest-errors/`.
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
@@ -12,6 +12,7 @@ import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
 import { chatThreadsFixture } from "./fixtures/chat-threads";
 import { menubarKernel, menubarRoutes } from "./fixtures/menubar";
+import { liveScene, runsRoutes } from "./fixtures/runs";
 import { settingsFixture } from "./fixtures/settings";
 
 const EVIDENCE = fileURLToPath(new URL("../../docs/evidence/honest-errors/", import.meta.url));
@@ -182,4 +183,56 @@ test("a connect whose answer never comes says the kernel took too long, not that
   await expect(outcome).toContainText("Something failed inside the kernel, so Studio can't tell if that worked. GitHub's page never opened, so nothing was connected.");
   await expect(outcome).not.toContainText("GitHub didn't finish");
   await shots(page, "github-setup-not-started", testInfo.outputDir);
+});
+
+test("Loomwright pages that can't be read say why in plain words, with the actual error a press away and kept once", async ({}, testInfo) => {
+  const at = "GET /loomwright/workspaces/:id";
+  const broken = { status: 500, body: { error: "read_failed", message: "The report timed out." } };
+  const refused = { status: 409, body: { error: "run_state_unreadable", message: "Loomwright's run files can't be read." } };
+  const kept: { action: string }[] = [];
+  const scene = runsRoutes(liveScene());
+  const unread = ["merge-mode", "wave-mode", "risk-paths", "append-files", "cleanup-mode", "lane-default", "merge-overlap/policy", "item-refresh"].map((path) => [`${at}/${path}`, broken] as const);
+  kernel = await startFixtureKernel({
+    routes: {
+      ...scene,
+      ...Object.fromEntries(unread),
+      [`${at}/automate-runs`]: refused,
+      "GET /automate/run-queue": broken,
+      "GET /automate/lane-limit": broken,
+      "GET /automate/lane-watchdog": broken,
+      "GET /loomwright/machine-watch": broken,
+      "POST /app/failures": (req: { body: { action: string } }) => (kept.push(req.body), { status: 200, body: { ok: true } }),
+    },
+  } as unknown as Parameters<typeof startFixtureKernel>[0]);
+  app = await launchApp(kernel.env);
+  const page = await app.firstWindow();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  const go = (hash: string): Promise<void> => page.evaluate((h) => void (window.location.hash = h), hash);
+
+  await go("#/loomwright/1/runs");
+  const runs = page.getByTestId("loomwright-automate-runs-state");
+  await expect(runs).toContainText("This project's runs can't be read right now. Loomwright's run files can't be read.");
+  await runs.getByRole("button", { name: "Show the actual error" }).click();
+  await expect(runs.getByTestId("failure-details")).toContainText("run_state_unreadable (status 409)");
+  await expect(runs.getByTestId("failure-details")).toContainText("Nothing was read");
+  // Read again: what was opened stays open, and it is the same failure.
+  await page.getByTestId("loomwright-runs-retry").click();
+  await page.waitForTimeout(500);
+  await expect(runs.getByTestId("failure-details")).toBeVisible();
+  await shots(page, "runs-not-read", testInfo.outputDir);
+  expect(kept.filter((k) => k.action === "Read the project's runs")).toHaveLength(1);
+
+  await go("#/loomwright/1/run-settings");
+  const merge = page.getByTestId("loomwright-settings-merge-state");
+  await expect(merge).toContainText("so don't assume they wait for you. Something failed inside the kernel.");
+  await expect(page.getByTestId("screen-loomwright")).not.toContainText(/GET |status 500|read_failed/);
+  await page.locator(".failure-line", { has: merge }).getByRole("button", { name: "Show the actual error" }).click();
+  await expect(page.getByTestId("failure-details")).toContainText("The report timed out.");
+  await shots(page, "project-settings-not-read", testInfo.outputDir);
+
+  await go("#/loomwright");
+  await expect(page.getByTestId("loomwright-lane-limit-state")).toHaveText("The lane limit can't be read: something failed inside the kernel.");
+  await page.getByTestId("loomwright-lane-limit-state").scrollIntoViewIfNeeded();
+  await shots(page, "machine-settings-not-read", testInfo.outputDir);
 });

@@ -62,7 +62,7 @@ import { durationText } from "../sessions/model";
 import { PowerStrip } from "../power/PowerStrip";
 import { SlowedLine, asleepText } from "./slowed";
 import { RunReply, SessionReport, canReply, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
-import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
+import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { HeldAnswerLine, PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
@@ -81,6 +81,7 @@ import { WORDS } from "../../platform/words";
 import { FailureLine } from "../../components/Failure/Failure";
 import type { FailedStep, Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
+import { asSentence, Unreadable } from "./reads";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
@@ -368,10 +369,9 @@ export function clockText(ms: number): string {
  * Why the newest read of the lanes failed while an older good one shows, in words. A read that ran past its deadline
  * says so ("took too long"), never "could not be reached": the kernel was answering, only slowly (2026-12-10).
  */
-export function staleLanesText(failed: Exclude<Reply<unknown>, { readonly kind: "ok" }>, readAt: string): string {
+export function staleLanesText(failed: Exclude<Reply<unknown>, { readonly kind: "ok" }>, readAt: string, why: string): string {
   if (failed.kind === "unreachable" && failed.timedOut === true) return `The lanes took too long to read; showing the read from ${readAt}. Reading again.`;
-  if (failed.kind === "unreachable") return `The lanes can't be read again: ${failed.message}. Showing the read from ${readAt}.`;
-  return `The lanes can't be read again: ${replyProblem("GET …/lanes/:run_id", failed)}. Showing the read from ${readAt}.`;
+  return `The lanes can't be read again: ${why}. Showing the read from ${readAt}.`;
 }
 
 /** Refresh (reads again now; busy while a read is in flight) and the time of the newest good read. */
@@ -1755,6 +1755,8 @@ export function detailsSummary(run: Pick<LanePageView, "pool">, coordinatorInFol
 /** Where the page keeps whether a lane's earlier tries show, beside the lanes' own folds. */
 const triesKey = (lane: string): string => `tries:${lane}`;
 
+const RUN_LANES_ROUTE = "GET /loomwright/workspaces/:id/lanes/:run_id";
+
 /** One run's Lanes page. */
 function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly focusLane: string | null; readonly focusWorking: boolean; readonly pollMs: number }) {
   const { read, reload, reading, lastOkAt } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
@@ -1801,9 +1803,12 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
             <SkeletonLines shape="cards" />
           </Loading>
         )}
-        {failed === undefined ? null : <Note testId="lanes-state">
-          {failed.kind === "refused" ? safe(failed.message ?? failed.error) : `The lanes can't be read: ${replyProblem("GET …/lanes/:run_id", failed)}.`}
-        </Note>}
+        {failed === undefined ? null : (
+          <Unreadable latest={failed} route={RUN_LANES_ROUTE}>
+            {/* A run the kernel doesn't know: its own sentence says it all. */}
+            {(why) => <Note testId="lanes-state">{failed.kind === "refused" && failed.status === 404 && failed.message !== undefined ? asSentence(why) : `The lanes can't be read: ${why}.`}</Note>}
+          </Unreadable>
+        )}
         {failed === undefined ? null : <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Read the lanes again" testId="lanes-read" />}
       </>
     );
@@ -1880,7 +1885,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
         )}
         <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Read the lanes again" testId="lanes-read" />
       </header>
-      {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
+      {failed === undefined || staleAt === null ? null : <Unreadable latest={failed} route={RUN_LANES_ROUTE}>{(why) => <Note testId="lanes-stale">{staleLanesText(failed, staleAt, why)}</Note>}</Unreadable>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
       <NeedsYou lanes={needs} onShow={show} />
       {/* Between lanes the card's Lanes link still opens here: say it, rather than leave "0 running" to be read as a fault. */}
@@ -1898,7 +1903,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
             {/* D175: the run's lanes at once, and the owner's Change through Loomwright's automate-lane-parallel. */}
             {run.lanes_at_once == null ? null : <LanesAtOnceControl api={api} workspace={workspace} parentRunId={run.parent_run_id} view={run.lanes_at_once} last={run.lanes_at_once_last ?? null} onChanged={reload} />}
             {coordinatorOnTop ? null : <CoordinatorReply api={api} coordinator={coordinator} />}
-            <OverlapSummary view={overlap.view} reading={overlap.reading} onRefresh={overlap.refresh} problem={overlap.problem} />
+            <OverlapSummary view={overlap.view} reading={overlap.reading} onRefresh={overlap.refresh} failed={overlap.failed} />
           </div>
         </details>
       ) : null}
@@ -1972,7 +1977,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
         <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, runId)}>
           {safe(runId)}
         </a>
-        {read.latest === undefined || read.latest.kind === "ok" ? <LoadingLine text="Reading its lanes…" className="loomwright-quiet" onRetry={reload} /> : <span className="loomwright-quiet">{` Its lanes can't be read: ${replyProblem("GET …/lanes/:run_id", read.latest)}.`}</span>}
+        {read.latest === undefined || read.latest.kind === "ok" ? <LoadingLine text="Reading its lanes…" className="loomwright-quiet" onRetry={reload} /> : <Unreadable latest={read.latest} route={RUN_LANES_ROUTE}>{(why) => <span className="loomwright-quiet">{` Its lanes can't be read: ${why}.`}</span>}</Unreadable>}
       </li>
     );
   }
@@ -2060,7 +2065,7 @@ function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; re
   const listed = leftLane === undefined || runs?.some((r) => !r.settled && r.lanes.some((l) => l.lane === leftLane)) === true;
   useGoneAfterReturn(listed ? "here" : runs === undefined ? "reading" : "gone", () => navigation.fallBack(workspaceLink(workspace, "lanes"), `Lane ${leftLane ?? ""} is no longer in a run that is working now. Finished runs are under History.`));
   if (runs === undefined) {
-    return <ReadNote testId="lanes-state" latest={read.latest} reading="Reading the parallel runs…" failed="The parallel runs can't be read" route="GET …/lanes" shape="rows" onRetry={reload} />;
+    return <ReadNote testId="lanes-state" latest={read.latest} reading="Reading the parallel runs…" failed="The parallel runs can't be read" route="GET /loomwright/workspaces/:id/lanes" shape="rows" onRetry={reload} />;
   }
   if (runs.length === 0) return <Note testId="lanes-no-runs">No parallel run started from Studio in this project yet. A run started with --parallel shows its lanes here.</Note>;
   const running = runs.filter((r) => !r.settled);
