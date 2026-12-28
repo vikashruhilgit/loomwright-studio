@@ -32,6 +32,7 @@ import {
   questionPayload,
 } from "./owner-question.js";
 import type { OwnerQuestion } from "./owner-question.js";
+import { CUT_SHORT_REASON, cutShortOf, isSilent } from "./ending.js";
 import { KeychainError } from "../auth/keychain.js";
 import { clearCredentialRejected, recordCredentialRejected } from "../auth/metadata.js";
 import { recordDraftOutput } from "../integrations/drafts.js";
@@ -2705,7 +2706,9 @@ export class SessionManager {
       // A cumulative total for the SDK session: the last one replaces the one before.
       if (live.dryRun !== undefined) live.dryRun.lastModelUsage = (message as { modelUsage?: unknown }).modelUsage;
       if (message.subtype === "success" && isSuccessResult(message)) {
-        attempt.lastSuccessText = message.result;
+        // A cut-short answer is never the session's text (D266), and a later result with no words never erases earlier
+        // ones: the CLI gives an empty result for background work it answers together with the next.
+        if (cutShortOf(message.stop_reason) === undefined && (attempt.lastSuccessText === undefined || !isSilent(message.result))) attempt.lastSuccessText = message.result;
         this.#credentialAccepted(live, attempt);
       }
       if (attempt.inputHeld && attempt.backgroundTasks.length === 0) this.#releaseHeldInput(live, attempt, "background_done");
@@ -2871,6 +2874,7 @@ export class SessionManager {
         // A held input ran more turns after the first result (the background work's notification): the last one is the verdict.
         const result = attempt.closeInputOnResult && !attempt.everHeld ? attempt.firstResult : attempt.lastResult;
         if (result === undefined) verdict = { to: "failed", payload: { reason: "ended_without_result" } };
+        else if (isSuccessResult(result) && cutShortOf(result.stop_reason) !== undefined) verdict = { to: "failed", payload: { reason: CUT_SHORT_REASON, stop_reason: result.stop_reason } };
         else if (isSuccessResult(result)) verdict = { to: "completed", payload: { reason: "result_success" } };
         else verdict = { to: "failed", payload: { reason: "result_error", error: resultErrorText(result).slice(0, MAX_RECORDED_TEXT) } };
       } else {

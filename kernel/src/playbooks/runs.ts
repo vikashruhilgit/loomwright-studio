@@ -95,6 +95,7 @@ import { isPositiveId, messageOf } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import type { EventContext, EventSessions } from "../loop/types.js";
 import { recordNotification } from "../notifications/record.js";
+import { cutShortWords, isSilent } from "../sessions/ending.js";
 import type { SessionHandle, SessionStatus } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { wallClock } from "../triggers/cron.js";
@@ -282,22 +283,49 @@ function stopRequested(store: Store, sessionId: number): boolean {
   return store.prepare<[number], number>("SELECT 1 FROM events WHERE kind = 'stop_requested' AND session_id = ? LIMIT 1").pluck().get(sessionId) !== undefined;
 }
 
+/** The deny reasons that left something for the owner: a held call's card, or a draft. A second run would leave it twice. */
+const LEFT_WITH_OWNER = "'approval_required', 'draft_mode'";
+
+/** Whether the session did anything: a tool call it was allowed, or one that left a card or a draft. */
+function didSomething(store: Store, sessionId: number): boolean {
+  return (
+    store
+      .prepare<[number], number>(
+        `SELECT 1 FROM events WHERE kind = 'tool_decision' AND session_id = ? AND json_valid(payload_json)
+           AND (json_extract(payload_json, '$.decision') = 'allow' OR json_extract(payload_json, '$.reason') IN (${LEFT_WITH_OWNER})) LIMIT 1`,
+      )
+      .pluck()
+      .get(sessionId) !== undefined
+  );
+}
+
 /**
  * End run `runId` when its session ends: `done` for `completed`, or `stopped`
  * after the session's own `kernel_request_stop`; `failed` (`session_<status>`)
- * otherwise. A session that called `kernel_run_defer` and ended either of the
+ * otherwise, or `session_cut_short`. A `completed` session that ended without
+ * words (D266) is `failed` (`session_silent`) when it did nothing, so its item
+ * is tried again; when it did something it stays `done`, with a `note`, so
+ * finished work is never done twice. A session that called `kernel_run_defer` and ended either of the
  * first two ways ends the run `deferred` instead (`{reason, deferrals}`: the
  * item's deferred runs under this playbook, this one included), which the
  * dedupe check never counts. Only a row still `running` moves. Never awaited
  * and never throws: the store may be closed by then (the row then stays `running`).
  */
 function attachEnding(store: Store, runId: number, handle: SessionHandle, now: () => Date): void {
-  void handle.done
-    .then((status: SessionStatus) => {
+  void Promise.all([handle.done, handle.result])
+    .then(([status, text]) => {
       const done = status === "completed" || (status === "stopped" && stopRequested(store, handle.id));
       const deferral = done ? deferralOf(store, handle.id) : undefined;
       let ending: PlaybookRunStatus = done ? "done" : "failed";
-      let result: Record<string, unknown> | null = done ? null : { error: `session_${status}` };
+      const cut = done ? undefined : cutShortWords(store, handle.id);
+      let result: Record<string, unknown> | null = done ? null : { error: cut === undefined ? `session_${status}` : `session_cut_short: ${cut}` };
+      if (status === "completed" && deferral === undefined && isSilent(text)) {
+        if (didSomething(store, handle.id)) result = { note: "the session used its tools and reported nothing" };
+        else {
+          ending = "failed";
+          result = { error: "session_silent: the session ended without saying anything, and it did nothing" };
+        }
+      }
       if (deferral !== undefined) {
         const itemRef = store.prepare<[number], { playbook: number; item_ref: string | null }>("SELECT playbook, item_ref FROM playbook_runs WHERE id = ?").get(runId);
         const earlier = itemRef?.item_ref == null ? 0 : deferralCount(store, itemRef.playbook, itemRef.item_ref);

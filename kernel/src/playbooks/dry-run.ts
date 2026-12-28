@@ -80,6 +80,7 @@ import { defineTool } from "../features/contribution.js";
 import type { ContributedTool, ContributedToolContext } from "../features/contribution.js";
 import { appendEvent } from "../loop/internal.js";
 import { getWorkStep, runStepAsync } from "../loop/steps.js";
+import { cutShortWords, isSilent } from "../sessions/ending.js";
 import type { AllowedPermissionMode, SessionHandle, ToolPolicy, WouldDoEntry } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { nextCronFire } from "../triggers/index.js";
@@ -176,6 +177,8 @@ export interface DryRunSummaryInput {
   readonly tokens: number;
   /** Only for a poll playbook's dry run: its lines are appended to the text. */
   readonly poll?: PollDryRun;
+  /** Why it did not complete, in plain words, when that is known (D266). */
+  readonly why?: string;
   /** The calls a real run would be refused (plain words, kernel-made): named after the would-do calls. Omitted or empty: nothing is added. */
   readonly refused?: readonly string[];
 }
@@ -218,7 +221,7 @@ export function formatDryRunSummary(run: DryRunSummaryInput): string {
   const doing =
     run.would_do.length === 0 ? "it would do nothing that acts" : `it would do ${run.would_do.length} call${run.would_do.length === 1 ? "" : "s"}: ${shown.join("; ")}${more > 0 ? `; and ${more} more` : ""}`;
   return (
-    `Dry run ${run.run_id} of version ${run.version} ${run.status === "done" ? "completed" : "did not complete"}, ${run.tokens} tokens; ${doing}.${refusedText(run.refused)} ` +
+    `Dry run ${run.run_id} of version ${run.version} ${run.status === "done" ? "completed" : "did not complete"}${run.why === undefined ? "" : ` (${run.why})`}, ${run.tokens} tokens; ${doing}.${refusedText(run.refused)} ` +
     `Next fires (UTC): ${run.next_fires.length === 0 ? "none" : run.next_fires.join(", ")}. ` +
     `Dedupe key for the next fire (preview): ${run.dedupe_error === undefined ? (run.dedupe_key ?? "none") : `refused (${run.dedupe_error})`}.` +
     (run.poll === undefined ? "" : ` ${formatPollSummary(run.poll)}`)
@@ -513,10 +516,15 @@ async function finishRun(ctx: ContributedToolContext, row: PlaybookRow, trigger:
   const usage = report?.usage ?? {};
   const tokens = dryRunTokens(usage);
   const { fires, dedupeKey, refusal } = firesAndKey(ctx, row, trigger);
-  const runStatus: Exclude<DryRunStatus, "running"> = status === "completed" ? "done" : "failed";
-  const finished = poll === undefined ? undefined : { ...poll, drafts: readDryRunDrafts(store, handle.id) };
+  const drafts = readDryRunDrafts(store, handle.id);
+  // D266: one that ended without words and recorded no call and no draft showed nothing, so it never counts toward the enable.
+  const silent = status === "completed" && isSilent(report?.finalText ?? null) && wouldDo.length === 0 && drafts.length === 0;
+  const runStatus: Exclude<DryRunStatus, "running"> = status === "completed" && !silent ? "done" : "failed";
+  const why = silent ? "it ended without saying anything and recorded nothing it would do" : cutShortWords(store, handle.id);
+  const whyOf = why === undefined ? {} : { why };
+  const finished = poll === undefined ? undefined : { ...poll, drafts };
   const refused = refusedOf(fit);
-  const resultJson = JSON.stringify({ would_do: wouldDo, next_fires: fires, dedupe_key: dedupeKey, ...refusal, final_text: report?.finalText ?? null, usage, ...(finished === undefined ? {} : { poll: finished }), ...(refused.length === 0 ? {} : { refused }), ...(fit === undefined ? {} : { fit }) });
+  const resultJson = JSON.stringify({ would_do: wouldDo, next_fires: fires, dedupe_key: dedupeKey, ...refusal, final_text: report?.finalText ?? null, usage, ...whyOf, ...(finished === undefined ? {} : { poll: finished }), ...(refused.length === 0 ? {} : { refused }), ...(fit === undefined ? {} : { fit }) });
   const at = ctx.now().toISOString();
   store.transaction(() => {
     // By this run's own outcome, whatever a concurrent stale-row cleanup wrote meanwhile.
@@ -531,7 +539,7 @@ async function finishRun(ctx: ContributedToolContext, row: PlaybookRow, trigger:
       at,
     );
   });
-  const summary = formatDryRunSummary({ run_id: runId, version: row.version, status: runStatus, would_do: wouldDo, next_fires: fires, dedupe_key: dedupeKey, ...refusal, tokens, ...(finished === undefined ? {} : { poll: finished }), ...(refused.length === 0 ? {} : { refused }) });
+  const summary = formatDryRunSummary({ run_id: runId, version: row.version, status: runStatus, ...whyOf, would_do: wouldDo, next_fires: fires, dedupe_key: dedupeKey, ...refusal, tokens, ...(finished === undefined ? {} : { poll: finished }), ...(refused.length === 0 ? {} : { refused }) });
   return { run_id: runId, playbook: row.id, version: row.version, status: runStatus, would_do: wouldDo, next_fires: fires, dedupe_key: dedupeKey, ...refusal, tokens, summary, ...(finished === undefined ? {} : { poll: finished }), ...(refused.length === 0 ? {} : { refused }) };
 }
 
