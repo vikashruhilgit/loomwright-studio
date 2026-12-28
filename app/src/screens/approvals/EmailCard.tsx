@@ -146,6 +146,12 @@ const NOTES: Readonly<Record<NonNullable<EmailApproval["note"]>, { readonly titl
   asked_again: { title: "You said it wasn't sent.", text: "This is the draft as it is now." },
 };
 
+/** What to do at Google before a yes can send (D251), by the kernel's `email_needs`. */
+const NEEDS: Readonly<Record<string, string>> = {
+  permission_changed: "Open Integrations, choose Gmail and press Continue to Google. Then come back: this email waits for you here.",
+  permission_needed: "Open Integrations, choose Gmail and tick Send email. Then come back: this email waits for you here.",
+};
+
 function Band({ tone, title, report, children }: { readonly tone: "attention" | "danger" | "ok"; readonly title: string; readonly report?: FailureReport | undefined; readonly children?: ReactNode }) {
   return (
     <div className="approvals-email-band" data-tone={tone} data-testid="email-band">
@@ -168,7 +174,7 @@ export function OpenInGmail({ api, url, children }: { readonly api: StudioBridge
 }
 
 export interface EmailCardProps {
-  readonly approval: Pick<Approval, "status" | "email_send" | "requested_at">;
+  readonly approval: Pick<Approval, "status" | "email_send" | "email_needs" | "requested_at">;
   readonly email: EmailApproval;
 }
 
@@ -176,6 +182,9 @@ export interface EmailCardProps {
 export function EmailCard({ approval, email }: EmailCardProps) {
   const pending = approval.status === "pending";
   const ended = approval.email_send;
+  const needs = pending && approval.email_needs !== undefined && Object.hasOwn(NEEDS, approval.email_needs) ? NEEDS[approval.email_needs] : undefined;
+  // Said by the band above it as long as it holds, and over once Google allowed it.
+  const wasPermission = text(email.reason?.case).startsWith("permission_");
   const people = (list: readonly string[]) => (list.length === 0 ? "Nobody" : list.map((p, i) => <span key={`${i}:${p}`}>{printable(p)}</span>));
   return (
     <div className="approvals-email" data-testid="email-card" data-stage={email.stage} data-outcome={ended?.outcome}>
@@ -187,6 +196,10 @@ export function EmailCard({ approval, email }: EmailCardProps) {
         <Band tone="danger" title={email.unknownWhy} report={emailReport(email.reason, "unknown", approval.requested_at, email.gmailSaid)}>
           Look in your Gmail Sent folder. Studio won&apos;t send it again unless you say so.
         </Band>
+      ) : needs !== undefined ? (
+        <Band tone="attention" title="Sending needs one more sign-in at Google first." report={email.note === "not_reached" ? emailReport(email.reason, "no", approval.requested_at) : undefined}>
+          {needs}
+        </Band>
       ) : email.stage === "service" ? (
         <Band tone="attention" title="Nothing was sent yet.">
           You said yes in Studio, and Gmail wants your answer as well. It asks this itself for each email to other people. Studio passes your answer on, for this one email.
@@ -195,7 +208,7 @@ export function EmailCard({ approval, email }: EmailCardProps) {
         <>
           {email.note === undefined ? null : (
             <Band tone="attention" title={NOTES[email.note].title} report={emailReport(email.reason, "no", approval.requested_at)}>
-              {email.note === "not_reached" && email.why !== undefined ? `${printable(email.why)} If this happens again, look at Gmail in Integrations.` : NOTES[email.note].text}
+              {email.note === "not_reached" && email.why !== undefined ? `${printable(email.why)}${wasPermission ? " It is allowed now." : " If this happens again, look at Gmail in Integrations."}` : NOTES[email.note].text}
             </Band>
           )}
           <p className="approvals-email-lead">If you allow it, Studio sends exactly this from your Gmail, once.</p>

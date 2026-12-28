@@ -248,7 +248,7 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 | `email_send` | `mcp__kernel__kernel_email_send` | `get_draft`, then `send_message` by the kernel | Outward (`email_send`, category `mcp_write`); files its own card. See [Sending](#sending-an-email-d220) |
 
 - **At connect**, `planProxyTools` hands Gmail's list to `planEmailActions`. The row stores the kernel's actions, each only when the server lists every tool it needs. `granted_tools`, the ticks (`EMAIL_CAPABILITIES`) and the grant (`"gmail": ["email_search", "email_read"]`) all use those names.
-- **Permissions asked:** `openid email`, `gmail.messages.readonly` and `gmail.drafts`. Google refuses a send under them. `gmail.send` is added only when the owner first ticks "Send email" ([below](#sending-an-email-d220)).
+- **Permissions asked:** `openid email`, `gmail.messages.readonly` and `gmail.drafts`. Google refuses a send under them. `gmail.compose` is added only when the owner first ticks "Send email" ([below](#sending-an-email-d220)).
 - **`unheld`.** `classifyToolCall` marks a draft `outward` with `unheld: true`. `never`, draft mode and the dry run answer first, as for any outward call; only the hold is skipped. Any other `kernel_email_` name is a held `mcp_write`.
 - **What an agent reads** is JSON built from fields the kernel knows, inside one `<untrusted-data source="email:…">` wrapper, at most 48,000 bytes so the CLI doesn't move it to a file. Control, bidi and zero-width characters are dropped. The newest emails of a long conversation are kept first, and the ids of those left out are named.
 - **Drafts.** Plain text and plain addresses only. `email_drafts` (migration 53) holds the ids Studio made, per mailbox; a change to any other is `email_draft_not_studios`. Google's `update_draft` drops attachments and `get_draft` doesn't list them, but it answers the `RAW` form only for a draft without any, so a draft is changed only once that read works (`email_not_plain` otherwise).
@@ -260,6 +260,8 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 ### Sending an email (D220)
 
 **The permission.** A definition's `optional` lists what the owner may ask for later (Gmail: `send`). A row names those not yet given as `can_ask: [{id, label}]`, and `POST /connectors/mcp/:kind/connect` takes `{"permissions": ["send"]}` (`permission_unknown` for any other). That is a whole new sign-in with every permission; a later reconnect keeps it. If the owner leaves it unticked at Google, the connection stays as it was.
+
+**A permission that changed (D251).** Sending asks for `gmail.compose`; until D251 it was `gmail.send`, which Google's page for sending a draft doesn't accept. The row stores the permission a tool was kept under (`McpStoredTool.permission`). One kept under another, or none, has *lapsed*: `storedToolsOf` leaves it out, so no session has the tool, and `can_ask` names it with `again: ["email_send"]`. The page then shows the kept ticks and one button for the sign-in. A yes to a waiting card sends nothing and files the card again (`permission_changed`; `permission_needed` when sending was never allowed). What is missing is never saved in a card: `approvalView` reads it from the connection each time and gives it as `email_needs`, so a card stops asking once the sign-in is made. A new sign-in the Keychain does not keep puts the earlier one back and leaves the row alone. Any new sign-in of that row asks for the new permission.
 
 **The steps** (`send.ts`, run as due work):
 

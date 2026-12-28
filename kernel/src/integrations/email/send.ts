@@ -37,7 +37,8 @@ import { enqueueEvent } from "../../loop/queue.js";
 import { sinceWrite } from "../../store/since-write.js";
 import type { Store } from "../../store/store.js";
 import type { McpHttpOptions } from "../mcp/client.js";
-import { mcpRow } from "../mcp/rows.js";
+import { mcpRow, sendPermissionNeed } from "../mcp/rows.js";
+import type { SendPermissionNeed } from "../mcp/rows.js";
 import { signInOf } from "../mcp/tools.js";
 import type { IntegrationsPart } from "../types.js";
 import { EmailServiceError, gmailService } from "./gmail.js";
@@ -72,6 +73,10 @@ function notReachedWords({ case: why, http_status: status }: EmailSendReason): s
       return "Gmail took too long to answer.";
     case "sign_in":
       return status === 403 ? "Google refused access. Studio doesn't know why." : "Google didn't accept Studio's sign-in.";
+    // Saved in the card, so only what stays true: what to do about it is read afresh with each card (`email_needs`).
+    case "permission_needed":
+    case "permission_changed":
+      return "Google hadn't allowed Studio to send from this mailbox yet.";
     case "sign_in_expired":
       return "Studio's sign-in at Google had run out.";
     case "keychain":
@@ -241,7 +246,7 @@ export interface EmailSenderDeps {
   readonly warn?: (line: string) => void;
 }
 
-type Opened = { readonly ok: true; readonly mail: EmailService } | { readonly ok: false; readonly gone: boolean; readonly reason?: EmailSendReason };
+type Opened = { readonly ok: true; readonly mail: EmailService; readonly needs: SendPermissionNeed | undefined } | { readonly ok: false; readonly gone: boolean; readonly reason?: EmailSendReason };
 
 /**
  * Moves each email card one step on. The service is never awaited on the
@@ -334,7 +339,7 @@ export class EmailSender {
     if (row === undefined || row.status === "disconnected" || row.account_address?.toLowerCase() !== card.mailbox) return { ok: false, gone: true };
     try {
       const { url, accessToken } = signInOf(store, "gmail", () => (this.#reader ??= host().secrets), now);
-      return { ok: true, mail: gmailService(url, accessToken, this.#deps.http) };
+      return { ok: true, mail: gmailService(url, accessToken, this.#deps.http), needs: sendPermissionNeed(row.granted_tools) };
     } catch (err) {
       return { ok: false, gone: false, reason: signInReason(err) };
     }
@@ -344,6 +349,8 @@ export class EmailSender {
     const refused = (text: string, reason?: EmailSendReason, said?: string): void => settle(store, row, "refused", text, now(), { reason, said });
     const opened = this.#open(store, card, now());
     if (!opened.ok) return opened.gone ? refused("Nothing was sent: that mailbox is not connected any more.") : this.#again(store, row, card, card.email, "not_reached", now(), opened.reason);
+    // The sign-in doesn't have the permission a send needs (D251): nothing is tried until the owner has signed in once more.
+    if (card.stage !== "unknown" && opened.needs !== undefined) return this.#again(store, row, card, card.email, "not_reached", now(), { case: opened.needs, step: "sign_in" });
 
     let current: EmailDraft;
     try {

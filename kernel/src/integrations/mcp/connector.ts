@@ -75,7 +75,7 @@ import { createMcpOAuth, refreshMcpTokens, McpRefreshError } from "./oauth.js";
 import type { McpConnectRefusal, McpGrant, McpOAuth, McpWindowOutcome } from "./oauth.js";
 import { mcpRoutes } from "./routes.js";
 import { GMAIL_MCP_URL, GMAIL_OPTIONAL_PERMISSIONS, GMAIL_PERMISSIONS, GMAIL_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_REVOKE_URL } from "./gmail.js";
-import { isUsableMcpStatus, mcpAccount, mcpRow, mcpRows, storedToolsOf } from "./rows.js";
+import { isUsableMcpStatus, lapsedToolsOf, mcpAccount, mcpRow, mcpRows, storedToolsOf } from "./rows.js";
 import type { McpKind, McpRow, McpTarget } from "./rows.js";
 import { planProxyTools } from "./tools.js";
 import type { McpDropCounts } from "./tools.js";
@@ -247,6 +247,13 @@ export interface McpConnectorDeps extends McpHttpOptions {
 
 // ---- Views -------------------------------------------------------------------
 
+/** A permission the service can be asked for. `again`: an earlier sign-in had it another way, so the ticks for these tools are kept and wait for a new one (D251). */
+export interface McpAskable {
+  readonly id: string;
+  readonly label: string;
+  readonly again?: readonly string[];
+}
+
 /** An `mcp_connections` row as `GET /connectors` shows it: `McpConnection` in `app/src/api/contract.ts`. Never a token, and `granted_tools` are the server's tool names only (the proxy names and read-only flags stay kernel-side). */
 export interface McpConnectionView {
   readonly kind: McpKind;
@@ -258,7 +265,7 @@ export interface McpConnectionView {
   /** The listed tools no capability names (named, never granted by a capability tick); `null` with `capabilities`. */
   readonly other_tools: readonly string[] | null;
   /** What the service has not been asked to allow yet, by the permission's id and in the owner's words (Gmail: sending). */
-  readonly can_ask: readonly { readonly id: string; readonly label: string }[];
+  readonly can_ask: readonly McpAskable[];
   readonly token_expiry: string | null;
   /** The account the sign-in is for, when the service names one (Gmail: the mailbox); `null` for the others and once disconnected. */
   readonly account_address: string | null;
@@ -276,9 +283,10 @@ function listedToolNames(text: string | null): string[] | null {
 }
 
 /** The optional permissions `row`'s sign-in does not have, each in the words of the tick it is for. */
-function unasked(row: McpRow, listed: readonly string[]): { id: string; label: string }[] {
+function unasked(row: McpRow, listed: readonly string[]): McpAskable[] {
+  const lapsed = lapsedToolsOf(row.granted_tools);
   const ticks: readonly { readonly label: string; readonly tools: readonly string[] }[] = MCP_TRACKER_CAPABILITIES[row.kind] ?? [];
-  return (MCP_SERVERS[row.kind]?.optional ?? []).filter((p) => !listed.includes(p.tool)).map((p) => ({ id: p.id, label: ticks.find((c) => c.tools.includes(p.tool))?.label ?? p.id }));
+  return (MCP_SERVERS[row.kind]?.optional ?? []).filter((p) => !listed.includes(p.tool)).map((p) => ({ id: p.id, label: ticks.find((c) => c.tools.includes(p.tool))?.label ?? p.id, ...(lapsed.includes(p.tool) ? { again: [p.tool] } : {}) }));
 }
 
 /** `row` as the contract's `McpConnection`. */
@@ -532,10 +540,21 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       return { ok: false, reason: "credential_failed" };
     }
 
-    // 2. The Keychain, then the row. A new connect replaces any earlier sign-in.
-    const outcome = swapKeychain(mcpKeychainService(target), encoded);
+    // 2. The Keychain, then the row. A new connect replaces any earlier sign-in, or leaves it as it was.
+    let before: string | undefined;
+    try {
+      before = keychain().read(mcpKeychainService(target));
+    } catch {
+      // There is none, or it can't be read: then there is nothing to put back.
+    }
+    const outcome = swapKeychain(mcpKeychainService(target), encoded, before);
     const at = now().toISOString();
-    if (outcome !== "stored") {
+    if (outcome === "restored") {
+      // The earlier sign-in is back, with the client it was made with: the connection is as it was.
+      if (def.ownerClient !== undefined) restoreOwnerClient(target);
+      return { ok: false, reason: "credential_failed" };
+    }
+    if (outcome === "lost") {
       // The old item is gone and the new one is not in place: never `connected`.
       const existing = mcpRow(store, target);
       if (existing !== undefined) writeRow(store, target, existing.server_url, "disconnected", null, null, existing.account_address, at);
@@ -593,7 +612,8 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       if (slot !== "" && def.several !== true) return failure("one_account_only");
       const offered = def.optional ?? [];
       if (permissions.some((id) => !offered.some((p) => p.id === id))) return failure("permission_unknown");
-      const has = new Set(storedToolsOf(mcpRow(store, target)?.granted_tools ?? null).map((t) => t.name));
+      const kept = mcpRow(store, target)?.granted_tools ?? null;
+      const has = new Set([...storedToolsOf(kept).map((t) => t.name), ...lapsedToolsOf(kept)]);
       const optional = offered.filter((p) => permissions.includes(p.id) || has.has(p.tool));
       const scope = [...(def.scope === undefined ? [] : [def.scope]), ...optional.map((p) => p.scope)].join(" ");
       let client: { readonly client_id: string; readonly client_secret?: string } | undefined;

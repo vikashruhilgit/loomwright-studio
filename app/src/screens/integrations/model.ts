@@ -134,6 +134,8 @@ export const INTEGRATIONS_TEST_IDS = {
   gmailOtherMailbox: "integrations-gmail-other-mailbox",
   gmailOpenAccess: "integrations-gmail-open-access",
   gmailAskSend: "integrations-gmail-ask-send",
+  gmailSignInAgain: "integrations-gmail-sign-in-again",
+  gmailGoogleWarning: "integrations-gmail-google-warning",
   mcpAccount: "integrations-mcp-account",
   // D77 build 3: the messaging gateway's Telegram row and pane.
   rowTelegram: "integrations-row-telegram",

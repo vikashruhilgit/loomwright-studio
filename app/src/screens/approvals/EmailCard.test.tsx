@@ -40,6 +40,22 @@ function mount(first: Approval, after?: Approval) {
 }
 
 describe("on the Approvals screen", () => {
+  it.each([
+    ["permission_changed", "press Continue to Google"],
+    ["permission_needed", "tick Send email"],
+  ] as const)("a card that can't be sent yet (%s) says what to do first, and stops saying it once Google allowed it", async (needs, words) => {
+    const payload = { note: "not_reached", why: "Google hadn't allowed Studio to send from this mailbox yet.", reason: { case: needs, step: "sign_in" } };
+    mount(emailApproval(420, {}, { email_needs: needs }));
+    expect((await screen.findByTestId("email-band")).textContent).toContain(words);
+    expect(screen.getByTestId("email-card").textContent).not.toContain("If you allow it, Studio sends");
+    cleanup();
+    mount(emailApproval(421, payload));
+    const band = (await screen.findByTestId("email-band")).textContent;
+    expect(band).toContain("It is allowed now.");
+    expect(band).not.toMatch(/Continue to Google|tick Send email|Integrations/);
+    expect(screen.getByTestId("email-card").textContent).toContain("If you allow it, Studio sends exactly this");
+  });
+
   it("shows everyone it goes to and the whole text, says there is no Always, and hides the raw payload under Details", async () => {
     const { posts, opened } = mount(emailApproval());
     const card = await screen.findByTestId("email-card");

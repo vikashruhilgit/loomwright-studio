@@ -27,7 +27,7 @@
     | The draft afterwards | Expected to go once sent, as with Gmail's own call (not seen yet) | Stays in Drafts. The guide lists no tool that deletes one, so the owner could send it a second time |
     | Power at Google | Google calls it "Manage drafts and send emails" and puts it in its strictest group; `gmail.send` is one group lower. The tool's page also says it can look up an email by its id. Studio can already read, draft and send, so little is new in practice | As today |
 
-    **Recommended: a**, and only once Gmail's own words confirm the cause. It keeps "what is sent is what was approved" (D220). The choice is the owner's, because it changes what they grant. Not built.
+    **Recommended: a**, and only once Gmail's own words confirm the cause. It keeps "what is sent is what was approved" (D220). The choice is the owner's, because it changes what they grant. [D251](../../../decisions/D251.md) records it.
 
 ## Checked
 

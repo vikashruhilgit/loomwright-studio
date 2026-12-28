@@ -236,7 +236,7 @@ test("Send email: the first tick asks at Google, and is set once Google allows i
   await expect(id(page, "integrations-gmail-ask-send")).toBeVisible();
   await shoot(page, "send-ask", testInfo);
   await page.getByRole("button", { name: "Continue to Google" }).click();
-  await expect(id(page, "integrations-mcp-wait")).toContainText("This time it also asks to send email");
+  await expect(id(page, "integrations-mcp-wait")).toContainText("This time Google also asks to manage drafts and send emails");
   expect(fx.mcpConnectBodies.at(-1)).toEqual({ permissions: ["send"] });
   await shoot(page, "send-waiting", testInfo);
   fx.refuseMcpEvent("gmail", "permission_missing", { missing: ["send"], status: "connected" });
@@ -249,4 +249,23 @@ test("Send email: the first tick asks at Google, and is set once Google allows i
   await expect(page.getByLabel("Mason: Send email")).not.toBeChecked();
   expect(fx.grantSets.map((g) => g.id)).toEqual(["wright"]);
   await shoot(page, "send-allowed", testInfo);
+});
+
+test("a sign-in from before sending needed another permission: one more sign-in, the ticks kept (D251)", async ({}, testInfo) => {
+  const { fx, page } = await launch({ mcp: { gmail: "connected" }, gmailSignInAgain: true, roster: crew([]).map((a) => (a.id === "wright" ? { ...a, connector_grants: { gmail: [...MCP_TOOLS.gmail, "email_send"] } } : a)) });
+  await id(page, "integrations-row-gmail").click();
+  const band = id(page, "integrations-gmail-sign-in-again");
+  await expect(band).toContainText("Sending needs one more sign-in.");
+  await expect(page.getByLabel("Wright: Send email")).toBeChecked();
+  await shoot(page, "send-sign-in-again", testInfo);
+  await band.getByText("If Google shows a warning").click();
+  await expect(band).toContainText("Manually add scopes");
+  await shoot(page, "send-google-warning", testInfo);
+  await band.getByRole("button", { name: "Continue to Google" }).click();
+  await expect(id(page, "integrations-mcp-wait")).toBeVisible();
+  expect(fx.mcpConnectBodies.at(-1)).toEqual({ permissions: ["send"] });
+  fx.changeMcp("gmail", "connected");
+  await expect(band).toHaveCount(0);
+  await expect(page.getByLabel("Wright: Send email")).toBeChecked();
+  expect(fx.grantSets).toEqual([]);
 });

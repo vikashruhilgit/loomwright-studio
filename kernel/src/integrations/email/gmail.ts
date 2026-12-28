@@ -93,11 +93,11 @@ export interface EmailSendQuestion {
  * two answers Studio offers), `sign_in`, `not_called`. Unknown: `dropped` and `timeout` (no answer), `unreadable`,
  * `server_error` (a JSON-RPC error that doesn't say the call never ran), `no_message_id` (a success without the id Google
  * documents), and a failure without a clear reason after which the draft is `draft_there`, `draft_gone` or `draft_unread`.
- * Before the sending (`step`): `keychain`, `sign_in_expired` and `not_connected` (no usable sign-in), `draft_refused` (Gmail
+ * Before the sending (`step`): `keychain`, `sign_in_expired` and `not_connected` (no usable sign-in), `permission_needed` and `permission_changed` (it can't send, or not any more: D251), `draft_refused` (Gmail
  * wouldn't give the draft) and `internal` (Studio's own failure).
  */
 export interface EmailSendReason extends McpAnswerFacts {
-  readonly case: "turned_down" | "said_no" | "question_unknown" | "sign_in" | "not_called" | "dropped" | "timeout" | "unreadable" | "server_error" | "no_message_id" | "draft_there" | "draft_gone" | "draft_unread" | "keychain" | "sign_in_expired" | "not_connected" | "draft_refused" | "internal";
+  readonly case: "turned_down" | "said_no" | "question_unknown" | "sign_in" | "not_called" | "dropped" | "timeout" | "unreadable" | "server_error" | "no_message_id" | "draft_there" | "draft_gone" | "draft_unread" | "keychain" | "sign_in_expired" | "permission_needed" | "permission_changed" | "not_connected" | "draft_refused" | "internal";
   /** Which step failed; the sending when absent. */
   readonly step?: "sign_in" | "draft";
 }

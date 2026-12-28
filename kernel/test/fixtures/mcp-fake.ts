@@ -34,6 +34,8 @@ export interface FakeKeychain {
   readonly calls: string[];
   /** While true an add exits 0 and stores nothing (a `security -i` that failed quietly). */
   failWrites: boolean;
+  /** How many of the next writes don't stick. */
+  failNext: number;
 }
 
 /** The longest `security -i` line the fake keeps; a longer one is cut here and exits non-zero (probed on macOS 2026-11-03). */
@@ -43,7 +45,7 @@ export const SECURITY_LINE_LIMIT = 4096;
 export function fakeKeychain(): FakeKeychain {
   const items = new Map<string, string>();
   const calls: string[] = [];
-  const state = { failWrites: false };
+  const state: { failWrites: boolean; failNext: number } = { failWrites: false, failNext: 0 };
   const notFound = (): never => {
     throw Object.assign(new Error("not found"), { status: 44 });
   };
@@ -56,7 +58,9 @@ export function fakeKeychain(): FakeKeychain {
       if (m === null) throw Object.assign(new Error("bad add"), { status: 1 });
       calls.push(`add ${m[2]}`);
       // An existing item is never overwritten (no -U), and `security -i` exits 0 about it.
-      if (!state.failWrites && !items.has(m[2] as string)) items.set(m[2] as string, m[3] as string);
+      const fails = state.failWrites || state.failNext > 0;
+      if (state.failNext > 0) state.failNext -= 1;
+      if (!fails && !items.has(m[2] as string)) items.set(m[2] as string, m[3] as string);
       if (line.length > SECURITY_LINE_LIMIT - 1) throw Object.assign(new Error("line too long"), { status: 1 });
       return "";
     }
@@ -83,6 +87,12 @@ export function fakeKeychain(): FakeKeychain {
     },
     set failWrites(value: boolean) {
       state.failWrites = value;
+    },
+    get failNext() {
+      return state.failNext;
+    },
+    set failNext(value: number) {
+      state.failNext = value;
     },
   };
 }

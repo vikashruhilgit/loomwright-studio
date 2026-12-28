@@ -34,7 +34,7 @@ Google keeps the key in a small private project in your account. You don't need 
 
 About five minutes. Do it only once steps 1 to 10 worked.
 
-12. In **Integrations**, **Gmail**, tick **Send email** for Wright. Press **Continue to Google**, choose the same Gmail and leave every permission ticked. Back in Studio the box is ticked.
+12. In **Integrations**, **Gmail**, tick **Send email** for Wright. Press **Continue to Google**, choose the same Gmail and leave every permission ticked. Back in Studio the box is ticked. If it was ticked before, Studio says **Sending needs one more sign-in** instead: press **Continue to Google** there.
 13. Start a **new** chat. Ask Wright to draft a short email **to your own address** and send it.
 14. A card shows who it goes to, the subject and the whole text. Nothing has been sent yet. Press **Send**.
 15. The card should turn to **Email sent**. In Gmail's **Sent** folder it is there once.
