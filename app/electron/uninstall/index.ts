@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, rmdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { app, dialog } from "electron";
+import { BrowserWindow, app, dialog } from "electron";
 import { DEFAULT_DATA_DIR_NAME } from "../kernel-place";
 import { STUDIO_LINUX, WSL_ENV, hasLinux, wslExe } from "../keeper/windows";
 import { LINUX_USERS, deleteDetail, readWork, together, unsavedArgs } from "./work";
@@ -125,13 +125,15 @@ export async function runUninstall(): Promise<void> {
   app.disableHardwareAcceleration();
   app.on("window-all-closed", () => undefined);
   await app.whenReady();
+  // The boxes belong to this window, which nobody sees. Without one, Windows puts the second box behind other programs.
+  const front = new BrowserWindow({ width: 1, height: 1, center: true, frame: false, opacity: 0, alwaysOnTop: true, skipTaskbar: true, title: "Loomwright Studio" });
   const status = await uninstall({
     hasLinux,
     work: askLinux,
     deleteLinux,
     deleteFiles: () => deleteFiles(profile),
     ask: async ({ message, detail, buttons, enter, escape, warning }) => {
-      const { response } = await dialog.showMessageBox({ type: warning === true ? "warning" : "question", title: "Loomwright Studio", message, detail, buttons: [...buttons], defaultId: enter, cancelId: escape, noLink: true });
+      const { response } = await dialog.showMessageBox(front, { type: warning === true ? "warning" : "question", title: "Loomwright Studio", message, detail, buttons: [...buttons], defaultId: enter, cancelId: escape, noLink: true });
       return response;
     },
   });
