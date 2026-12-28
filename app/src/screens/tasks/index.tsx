@@ -5,7 +5,8 @@
 import type { StudioBridge } from "../../api/contract";
 import { getBridge } from "../../api/bridge";
 import type { ScreenDefinition } from "../types";
-import { useSubtitleLine } from "./subtitle";
+import { Button } from "../../components/Button/Button";
+import { useSubtitle } from "./subtitle";
 import { TasksScreen } from "./TasksScreen";
 import { TasksNoKernel } from "./TasksViews";
 
@@ -22,11 +23,23 @@ function TasksRoute() {
 
 /**
  * The count line the title bar shows beside the title ("8 cards · 3 working"; " · last known" while the kernel
- * is away). The screen writes it (`./subtitle.ts`); this only draws it.
+ * is away), or how many cards a search or a pick leaves ("4 of 23 cards") with Clear beside it. The screen writes it
+ * (`./subtitle.ts`); this only draws it.
  */
 function TasksSubtitle() {
-  const line = useSubtitleLine();
-  return <span data-testid="tasks-subtitle">{line}</span>;
+  const { line, clear } = useSubtitle();
+  return (
+    <>
+      <span className="tasks-subtitle" data-testid="tasks-subtitle">
+        {line}
+      </span>
+      {clear === undefined ? null : (
+        <Button size="row" variant="ghost" onClick={clear} aria-label="Clear the search and what is picked" data-testid="tasks-clear">
+          Clear
+        </Button>
+      )}
+    </>
+  );
 }
 
 export const screen: ScreenDefinition = {

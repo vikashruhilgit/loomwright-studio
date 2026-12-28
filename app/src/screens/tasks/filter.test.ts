@@ -1,7 +1,7 @@
 // The Tasks board's search and quick filters (D126): `./filter.ts`.
 import { describe, expect, it } from "vitest";
 import type { PausedRunView, RosterEntry, TaskBoardItem, TaskBoardKind, TaskTicketPr, UnclosedRunView } from "../../api/contract";
-import { NO_FILTER, boardTally, cardInState, filterBoard, hasOther, isFiltering, kindCounts, pausedRunInState, stateCounts } from "./filter";
+import { NO_FILTER, boardTally, cardInState, cardsIn, filterBoard, isFiltering, kindCounts, pausedRunInState, picksOf, stateCounts } from "./filter";
 import type { FilterSource, TaskFilter } from "./filter";
 import { buildBoard, cardOrder } from "./model";
 
@@ -160,13 +160,11 @@ describe("the state chips", () => {
     expect(filterBoard(src, f({ query: "working run" })).pausedRuns.map((r) => r.run_id)).toEqual(["going"]);
   });
 
-  it("the four columns stay, emptied; Other goes when nothing in it matches", () => {
+  it("every column stays, emptied, Other included: a search or a pick never closes one", () => {
     const out = filterBoard(source(), f({ state: "wait" }));
-    expect(out.board.columns.map((c) => [c.column.id, c.cards.length])).toEqual([["wait", 1], ["work", 0], ["park", 0], ["done", 0]]);
+    expect(out.board.columns.map((c) => [c.column.id, c.cards.length])).toEqual([["wait", 1], ["work", 0], ["park", 0], ["done", 0], ["other", 0]]);
     expect(out.board.waiting).toBe(1);
     expect(out.board.working).toBe(0);
-    expect(hasOther(source().board)).toBe(true);
-    expect(hasOther(out.board)).toBe(false);
   });
 });
 
@@ -224,5 +222,32 @@ describe("together", () => {
     expect(kindCounts(src, working)).toEqual({ all: 3, task: 1, pr: 0, playbook_run: 1, session: 1, loomwright_run: 0 });
     expect(stateCounts(src, working).wait).toBe(1);
     expect(stateCounts(src, f({ query: "retry" }))).toEqual({ all: 2, wait: 0, work: 1, park: 1, done: 0, failed: 0, other: 0 });
+  });
+});
+
+describe("the field's short list", () => {
+  const offered = (src: FilterSource, query = "", trust: "known" | "partial" = "known"): [string, number][] => picksOf(src, query, trust).map((p) => [p.id, p.count]);
+
+  it("offers only what the board holds, and Needs you only for a run that asks", () => {
+    expect(offered(source())).toEqual([["task", 3], ["pr", 1], ["playbook_run", 2], ["session", 2], ["loomwright_run", 2], ["failed", 1]]);
+    const asking = paused({ run_id: "asking", lanes: [{ lane: "L2", state: "awaiting_input" }] });
+    expect(offered(source(ITEMS, [asking]))).toContainEqual(["wait", 2]);
+  });
+
+  it("counts under the search, and leaves out what it finds none of", () => {
+    expect(offered(source(), "retry")).toEqual([["task", 1], ["pr", 1]]);
+  });
+
+  it("keeps Loomwright runs while they are not known, and no other empty kind (D196)", () => {
+    const none = { ...source(ITEMS, []), unclosedRuns: [] };
+    expect(offered(none).map(([id]) => id)).not.toContain("loomwright_run");
+    expect(offered(none, "", "partial")).toContainEqual(["loomwright_run", 0]);
+  });
+
+  it("a pressed heading narrows nothing by itself: the other columns keep their counts", () => {
+    const only = filterBoard(source(), f({ only: "done" }));
+    expect(only.shown).toBe(ITEMS.length + 2);
+    expect(cardsIn(only, "park").count).toBe(3);
+    expect(isFiltering(f({ only: "done" }))).toBe(true);
   });
 });
