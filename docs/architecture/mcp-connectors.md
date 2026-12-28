@@ -257,6 +257,8 @@ Parts 2 and 3 of five: the kernel has room for several, with ticks and email too
 | New draft, or a reply | The one named. Needed whenever several are connected, even if only one is ticked: there is no default |
 | Change a draft, ask to send it | The one the draft is in (`email_drafts`). Naming another is `email_wrong_mailbox` |
 
+**A card is for one connection.** It keeps `account` (kind and slot) beside `mailbox` (the address), and `emailCardAccount` in `mcp/rows.ts` wants both to match: before the draft is read, and again right before `send_message`, with nothing awaited in between. If they don't, nothing is sent, the card says why, and no other Gmail stands in. Disconnect withdraws only that account's waiting cards. A card from before this names no account: it is the first account's, and works only while no other Gmail is connected and the address is the card's. What the owner sees and approves is unchanged.
+
 **The limit.** Studio can't tell that Wright named the wrong mailbox when it should have asked.
 
 Tests: `kernel/test/integrations-mcp-accounts.test.ts` and `integrations-email-mailboxes.test.ts`, with a definition of their own that allows several.

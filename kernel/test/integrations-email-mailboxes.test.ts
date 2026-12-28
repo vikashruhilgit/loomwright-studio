@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dropMailboxGrant, mergeConnectorsGrant, parseConnectorsGrant, parseMcpGrantValue } from "../src/agents/settings.js";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { rosterRoutes } from "../src/agents/roster.js";
-import { listApprovals } from "../src/approvals/store.js";
+import { decideApproval, listApprovals } from "../src/approvals/store.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
 import type { ContributedToolContext } from "../src/features/index.js";
+import { EMAIL_SEND_SETTLED } from "../src/approvals/store.js";
+import { EmailSender } from "../src/integrations/email/send.js";
 import { emailTools } from "../src/integrations/email/tools.js";
 import { MCP_SERVERS, createMcpConnector } from "../src/integrations/mcp/connector.js";
 import type { McpConnector } from "../src/integrations/mcp/connector.js";
@@ -87,6 +89,10 @@ describe("with two mailboxes connected", () => {
   let broken: Set<string>;
   /** What each mailbox's search finds. */
   let threads: Record<string, string[]>;
+  /** Runs while a draft is being read: what happens elsewhere in the meantime. */
+  let whileReading: (() => void) | undefined;
+  /** How the next sends are answered; then each is confirmed. */
+  let sendAnswers: object[];
 
   async function add(target: McpTarget, address: string): Promise<void> {
     const text = (value: unknown) => ({ content: [], structuredContent: value });
@@ -101,11 +107,14 @@ describe("with two mailboxes connected", () => {
         if (name === "search_threads") return text({ threads: (threads[address] ?? []).map((t) => ({ id: t, messages: [message] })) });
         if (name === "get_thread") return text({ id, messages: [message] });
         if (name === "get_message") return text(message);
+        if (name === "get_draft") whileReading?.();
         if (name === "get_draft") return text({ id: "d1", sender: address, toRecipients: ["ana@example.test"], subject: "Hi", plaintextBody: "x", htmlBody: "" });
         return text({ id: "d1" });
       },
+      rawCall: (name) => (name === "send_message" ? (sendAnswers.shift() as never) ?? { body: { result: { resultType: "complete", content: [], structuredContent: { id: "m9", threadId: "t9" } } } } : undefined),
     });
     f.idClaims = { email: address, email_verified: true };
+    await servers[address]?.close();
     servers[address] = f;
     // Only a definition of the tests' own allows a second account: no shipped service does yet.
     connector = createMcpConnector({ keychain: kc.reader, writer: kc.writer, deleter: kc.deleter, serverFor: () => ({ ...MCP_SERVERS.gmail, several: true, url: f.mcpUrl, revokeUrl: `${f.origin}/revoke` }), allowLoopbackHttp: true });
@@ -120,6 +129,8 @@ describe("with two mailboxes connected", () => {
     kc = fakeKeychain();
     servers = {};
     broken = new Set();
+    whileReading = undefined;
+    sendAnswers = [];
     threads = { [FIRST]: ["a1", "a2", "a3"], [SECOND]: ["b1"] };
     session = Number(env.store.prepare("INSERT INTO sessions (agent, status) VALUES ('wright', 'running')").run().lastInsertRowid);
     await add("gmail", FIRST);
@@ -211,6 +222,203 @@ describe("with two mailboxes connected", () => {
     const read = tools.find((t) => t.serverTool === "email_read");
     await expect(read?.handler({ thread_id: "b1", mailbox: SECOND } as never, { store: env.store, sessionId: session, now: env.now } as unknown as ContributedToolContext)).rejects.toThrow(/^connector_missing/);
     nothingCalled();
+  });
+
+  // ---- A card is for one account ----
+
+  /** A draft in `mailbox` and its waiting card. */
+  async function ask(mailbox: string): Promise<number> {
+    await call("email_draft", { body: "x", mailbox });
+    const held = /^held as approval (\d+)/.exec(await call("email_send", { draft_id: "d1", mailbox }));
+    return Number(held?.[1]);
+  }
+  /** One pass of the sender, and what became of card `id`. */
+  async function pass(id: number, reads = kc.reader): Promise<Record<string, unknown> | undefined> {
+    const sender = new EmailSender({ keychain: reads, http: { allowLoopbackHttp: true }, warn: () => undefined });
+    sender.pass(env.store, env.now);
+    await sender.idle();
+    const json = env.store.prepare<[string, number], string>("SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ?").pluck().get(EMAIL_SEND_SETTLED, id);
+    return json === undefined ? undefined : (JSON.parse(json) as Record<string, unknown>);
+  }
+  const yes = (id: number) => void decideApproval(env.store, { id, decision: "once", by: "owner" }, env.now());
+  const sent = () => [FIRST, SECOND].map((a) => called(a).filter((n) => n === "send_message").length);
+  const row = (slot: string, set: string) => void env.store.prepare(`UPDATE mcp_connections SET ${set} WHERE slot = ?`).run(slot);
+  const payload = (id: number) => listApprovals(env.store).find((a) => a.id === id)?.payload as Record<string, unknown> | undefined;
+  const makeOld = (id: number) => void env.store.prepare("UPDATE approvals SET payload_json = json_remove(payload_json, '$.account') WHERE id = ?").run(id);
+  const pendingIds = () => listApprovals(env.store).map((a) => a.id);
+
+  it("a card names its connection and address, and goes out with that account's sign-in only", async () => {
+    // The same draft id in both mailboxes: neither card takes the other's place.
+    const [a, b] = [await ask(FIRST), await ask(SECOND)];
+    expect(pendingIds()).toEqual([a, b]);
+    expect([payload(a), payload(b)]).toMatchObject([{ mailbox: FIRST, account: { kind: "gmail", slot: "" } }, { mailbox: SECOND, account: LATER }]);
+    yes(b);
+    const read: string[] = [];
+    const watched = { ...kc.reader, read: (...args: Parameters<typeof kc.reader.read>) => (read.push(String(args[0])), kc.reader.read(...args)) };
+    expect(await pass(b, watched)).toMatchObject({ outcome: "sent" });
+    expect(sent()).toEqual([0, 1]);
+    expect(read.length).toBeGreaterThan(0);
+    expect(read.every((service) => service.includes(LATER.slot))).toBe(true);
+    expect(pendingIds()).toEqual([a]);
+  });
+
+  it("disconnecting one account withdraws only its cards; the other's stay, and go from it", async () => {
+    const [a, b] = [await ask(FIRST), await ask(SECOND)];
+    await connector.disconnect(env.store, "gmail", env.now);
+    expect(await pass(a)).toMatchObject({ outcome: "withdrawn", text: "Nothing was sent: that Gmail account was disconnected." });
+    expect(pendingIds()).toEqual([b]);
+    yes(b);
+    expect(await pass(b)).toMatchObject({ outcome: "sent" });
+    expect(sent()).toEqual([0, 1]);
+  });
+
+  it("a slot that now holds another address never sends an old card, even when the address moved to another slot", async () => {
+    const [waiting, answered] = [await ask(FIRST), await ask(SECOND)];
+    yes(answered);
+    row(LATER.slot, "account_address = 'other@example.test'");
+    expect(await pass(answered)).toMatchObject({ outcome: "refused", text: "Nothing was sent: that mailbox is not connected any more." });
+    // The first account's address, now at the later slot: still not the connection the card was made for.
+    row("", "status = 'disconnected', account_address = NULL");
+    row(LATER.slot, `account_address = '${FIRST}'`);
+    expect(await pass(waiting)).toMatchObject({ outcome: "withdrawn", text: expect.stringContaining("connected again after this card was made") });
+    expect(sent()).toEqual([0, 0]);
+  });
+
+  it.each([
+    ["expired", () => row(LATER.slot, "status = 'expired'")],
+    ["has no sign-in left", () => void [...kc.items.keys()].filter((k) => k.includes(LATER.slot)).forEach((k) => kc.items.delete(k))],
+  ])("an account that %s sends nothing, says why, and no other stands in", async (_what, breakIt) => {
+    const id = await ask(SECOND);
+    yes(id);
+    breakIt();
+    const ended = await pass(id);
+    expect(ended).toMatchObject({ outcome: "not_reached", text: expect.stringMatching(/^Nothing was sent\. .+ A new card asks you again\.$/) });
+    expect(payload(ended?.["next"] as number)).toMatchObject({ mailbox: SECOND, account: LATER, note: "not_reached" });
+    expect(sent()).toEqual([0, 0]);
+  });
+
+  it("an earlier sending permission holds up only its own mailbox (D251)", async () => {
+    const [a, b] = [await ask(FIRST), await ask(SECOND)];
+    row(LATER.slot, "granted_tools = (SELECT json_group_array(json_remove(value, '$.permission')) FROM json_each(granted_tools))");
+    const needs = () => Object.fromEntries(listApprovals(env.store).map((c) => [c.id, c.email_needs]));
+    expect(needs()).toEqual({ [a]: undefined, [b]: "permission_changed" });
+    await expect(call("email_send", { draft_id: "d1", mailbox: SECOND })).rejects.toThrow();
+    expect(await call("email_search", { query: "x", mailbox: SECOND })).toContain("b1");
+    yes(b);
+    const ended = await pass(b);
+    expect(ended).toMatchObject({ outcome: "not_reached", reason: { case: "permission_changed", step: "sign_in" } });
+    const again = ended?.["next"] as number;
+    yes(a);
+    expect(await pass(a)).toMatchObject({ outcome: "sent" });
+    expect(sent()).toEqual([1, 0]);
+    // The second mailbox signs in once more: its card is the same one, asks for nothing now, and goes out from there.
+    await add(LATER, SECOND);
+    expect(needs()).toEqual({ [again]: undefined });
+    yes(again);
+    expect(await pass(again)).toMatchObject({ outcome: "sent" });
+    expect(sent()).toEqual([1, 1]);
+  });
+
+  it("a sending permission that changed while the draft is read again stops the send", async () => {
+    const id = await ask(SECOND);
+    yes(id);
+    whileReading = () => row(LATER.slot, "granted_tools = '[]'");
+    expect(await pass(id)).toMatchObject({ outcome: "not_reached", reason: { case: "permission_needed" } });
+    expect(sent()).toEqual([0, 0]);
+  });
+
+  it("a card with an account that isn't one is never sent", async () => {
+    for (const account of [{ kind: "gmail", slot: "nonsense" }, { kind: "slack", slot: "" }, null]) {
+      const id = await ask(SECOND);
+      env.store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.account', json(?)) WHERE id = ?").run(JSON.stringify(account), id);
+      yes(id);
+      expect(await pass(id), JSON.stringify(account)).toMatchObject({ outcome: "refused" });
+    }
+    expect(sent()).toEqual([0, 0]);
+  });
+
+  it.each([
+    ["disconnected", "status = 'disconnected', account_address = NULL", "refused"],
+    ["signed out", "status = 'expired'", "not_reached"],
+    ["signed in as another account", "account_address = 'other@example.test'", "refused"],
+  ])("an account %s while the draft is read again stops the send", async (_what, set, outcome) => {
+    const id = await ask(SECOND);
+    yes(id);
+    whileReading = () => row(LATER.slot, set);
+    expect(await pass(id)).toMatchObject({ outcome });
+    expect(sent()).toEqual([0, 0]);
+    // Nothing was asked of Gmail, so nothing is in doubt.
+    expect(env.store.prepare("SELECT COUNT(*) FROM events WHERE kind = 'email_send_started'").pluck().get()).toBe(0);
+  });
+
+  it("an older card, which names no account, is sent only while one Gmail is connected and it is the card's", async () => {
+    const two = await ask(FIRST);
+    makeOld(two);
+    expect(await pass(two)).toMatchObject({ outcome: "withdrawn", unclear: true, text: expect.stringContaining("doesn't say which connected Gmail") });
+    expect(JSON.stringify(env.store.prepare("SELECT payload_json FROM event_queue").pluck().all())).toContain("Ask again with kernel_email_send");
+    const wrong = await ask(SECOND);
+    makeOld(wrong);
+    yes(wrong);
+    row(LATER.slot, "status = 'disconnected', account_address = NULL");
+    expect(await pass(wrong)).toMatchObject({ outcome: "refused" });
+    expect(sent()).toEqual([0, 0]);
+    const right = await ask(FIRST);
+    makeOld(right);
+    expect(await pass(right)).toBeUndefined();
+    yes(right);
+    expect(await pass(right)).toMatchObject({ outcome: "sent" });
+    expect(sent()).toEqual([1, 0]);
+  });
+
+  it("an older card is only ever the first account's: with its address at a later slot it is withdrawn, so it can't be sent beside a new card", async () => {
+    const id = await ask(FIRST);
+    makeOld(id);
+    row("", "status = 'disconnected', account_address = NULL");
+    row(LATER.slot, `account_address = '${FIRST}'`);
+    expect(await pass(id)).toMatchObject({ outcome: "withdrawn" });
+    expect(pendingIds()).toEqual([]);
+  });
+
+  it("a card with no address never matches a connection with none", async () => {
+    const id = await ask(FIRST);
+    env.store.prepare("UPDATE approvals SET payload_json = json_remove(payload_json, '$.mailbox') WHERE id = ?").run(id);
+    yes(id);
+    row("", "account_address = NULL");
+    expect(await pass(id)).toMatchObject({ outcome: "refused" });
+    expect(sent()).toEqual([0, 0]);
+  });
+
+  it("every later card for the same email keeps the account: changed, Gmail's question, unknown, asked again", async () => {
+    const id = await ask(SECOND);
+    env.store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.email.subject', 'Older') WHERE id = ?").run(id);
+    const next = async (card: number, decision: "once" | "deny", outcome: string): Promise<number> => {
+      decideApproval(env.store, { id: card, decision, by: "owner" }, env.now());
+      const ended = await pass(card);
+      expect(ended).toMatchObject({ outcome });
+      expect(payload(ended?.["next"] as number), outcome).toMatchObject({ mailbox: SECOND, account: LATER });
+      return ended?.["next"] as number;
+    };
+    const changed = await next(id, "once", "changed");
+    sendAnswers = [
+      { stream: { resultType: "input_required", requestState: "s", inputRequests: { c: { method: "elicitation/create", params: { mode: "form", message: "Send?", requestedSchema: { type: "object", properties: { c: { type: "string", title: "Send?", enum: ["ALLOW_ONCE", "DENY_ONCE"], enumNames: ["Allow once", "Deny"] } } } } } } } },
+      { drop: true },
+    ];
+    const question = await next(changed, "once", "service_asks");
+    const unknown = await next(question, "once", "unknown");
+    const again = await next(unknown, "deny", "asked_again");
+    yes(again);
+    expect(await pass(again)).toMatchObject({ outcome: "sent" });
+    expect(called(FIRST)).toEqual([]);
+  });
+
+  it("a second Gmail connected while an older card's draft is read stops that card too", async () => {
+    row(LATER.slot, "status = 'disconnected'");
+    const id = await ask(FIRST);
+    makeOld(id);
+    yes(id);
+    whileReading = () => row(LATER.slot, "status = 'connected'");
+    expect(await pass(id)).toMatchObject({ outcome: "refused" });
+    expect(sent()).toEqual([0, 0]);
   });
 
   const settings = () => (JSON.parse(readFileSync(agentSettingsPath(env.store.dataDir, "wright"), "utf8")) as { connectors?: unknown }).connectors;

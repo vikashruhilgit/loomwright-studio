@@ -334,7 +334,8 @@ const send: Build = (m) =>
     },
     requiresConnector: EMAIL_KIND,
     async handler(args, ctx) {
-      const { mail, mailbox } = m.open(ctx, draftBox(m, ctx.store, args.draft_id, args.mailbox, "send"));
+      const box = draftBox(m, ctx.store, args.draft_id, args.mailbox, "send");
+      const { mail, mailbox } = m.open(ctx, box);
       let email;
       try {
         email = await mail.readDraft(args.draft_id);
@@ -343,7 +344,7 @@ const send: Build = (m) =>
         return await answered(Promise.reject(err as Error));
       }
       const agent = ctx.store.prepare<[number], string | null>("SELECT agent FROM sessions WHERE id = ?").pluck().get(ctx.sessionId) ?? null;
-      const asked = askToSend(ctx.store, { agent, session: ctx.sessionId, mailbox, draftId: args.draft_id, email }, ctx.now());
+      const asked = askToSend(ctx.store, { agent, session: ctx.sessionId, mailbox, account: { kind: EMAIL_KIND, slot: box.slot }, draftId: args.draft_id, email }, ctx.now());
       if (!asked.ok) throw refusal("email_not_sendable", `that draft can't be sent: ${asked.why}`);
       return `${asked.already ? "already with the owner" : "held"} as approval ${asked.approval_id}. Nothing was sent. The owner reads the whole email and decides in Studio; what became of it arrives as a new message. End your turn now, and do not repeat the call.`;
     },
