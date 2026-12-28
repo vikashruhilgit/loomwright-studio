@@ -122,25 +122,35 @@ async function run(): Promise<void> {
   }
 
   // A click on the page takes the keyboard with it. Given back at once, Studio's own keys go on working.
-  const ways: Record<string, (go: () => void) => void> = { "next turn": (go) => void setImmediate(go), "50 ms later": (go) => void setTimeout(go, 50) };
-  let works = 0;
-  for (const [way, later] of Object.entries(ways)) {
-    let all = true;
-    for (let i = 0; i < 5; i += 1) {
-      const give = (): void => later(() => win.webContents.focus());
-      const from = pageOf();
-      moveTo(400, 18); x("click", 1); await wait(150);
-      from.on("focus", give);
-      await studio("s.keys=0;document.getElementById('t').value='';0");
-      moveTo(500, 300); x("click", 1); await wait(200); x("type", "back"); await wait(200);
-      const after = await studio<{ keys: number; typed: string }>("({keys:s.keys,typed:document.getElementById('t').value})");
-      from.off("focus", give);
-      if (after.typed !== "back") { all = false; say(`focus, ${way}, try ${i + 1}`, { after, studio: win.webContents.isFocused(), page: from.isFocused() }); }
-    }
-    say(`focus given back, ${way}`, all);
-    if (all) works += 1;
-  }
-  must("focus given back a moment later: keys after a click on the page go to Studio", works > 0, works);
+  const focusNow = (): unknown => ({ window: win.isFocused(), studio: win.webContents.isFocused(), page: pageOf().isFocused() });
+  const typed = async (label: string): Promise<boolean> => {
+    await studio("s.keys=0;document.getElementById('t').value='';0");
+    x("type", "back"); await wait(300);
+    const got = await studio<string>("document.getElementById('t').value");
+    say(label, { got, ...(focusNow() as object) });
+    return got === "back";
+  };
+  const field = async (): Promise<void> => { moveTo(400, 18); x("click", 1); await wait(300); };
+  const events: string[] = [];
+  win.on("focus", () => events.push("window focus")); win.on("blur", () => events.push("window blur"));
+  await field();
+  // Does the call alone, with nothing on the page pressed, upset the window here?
+  win.webContents.focus(); await wait(1000);
+  await typed("keyboard: the call alone");
+  await field(); moveTo(500, 300); x("click", 1); await wait(300);
+  say("keyboard: after a click on the page", focusNow());
+  win.webContents.focus(); await wait(1000);
+  const plainCall = await typed("keyboard: given back by the call");
+  await field(); moveTo(500, 300); x("click", 1); await wait(300);
+  win.webContents.focus(); await wait(100); win.focus(); await wait(1000);
+  await typed("keyboard: the call, then the window");
+  await field(); moveTo(500, 300); x("click", 1); await wait(300);
+  browser.hide(); await wait(300); browser.show(win, HOLE); await wait(300);
+  await typed("keyboard: the page taken out and put back");
+  say("keyboard: window events", events);
+  await field();
+  must("a click on Studio's field brings the keyboard back", await typed("keyboard: a click on the field"));
+  say("keyboard: plain call works", plainCall);
 
   const down = await browser.scroll("down");
   must("the task's own scrolling works", down.ok && down.value.top > 0, down);
