@@ -347,6 +347,8 @@ export interface ApprovalView {
    * report signal. Absent when no run row names the card.
    */
   readonly started_by?: CockpitStarter;
+  /** D243: the owner approved it with their phrase, not a press. Present only then. */
+  readonly by_voice?: true;
   /** D220: on a decided email card, what became of it. Absent while Studio is sending. */
   readonly email_send?: EmailSendView;
 }
@@ -639,7 +641,7 @@ function answeredOf(store: Store, decided: { readonly answered_by?: unknown; rea
 function approvalApply(
   store: Store,
   id: number,
-): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "other" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of" | "answered_by"> {
+): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "other" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of" | "answered_by" | "by_voice"> {
   const json = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1")
     .pluck()
@@ -660,6 +662,7 @@ function approvalApply(
           lane_twin_of?: unknown;
           answered_by?: unknown;
           by?: unknown;
+          via?: unknown;
         } | null)
       : null;
   const replaced = typeof decided?.replaced_by === "number" ? { replaced_by: decided.replaced_by } : {};
@@ -673,6 +676,7 @@ function approvalApply(
     ...(laneAnsweredElsewhereOf(decided?.answered_elsewhere) === undefined ? {} : { answered_elsewhere: laneAnsweredElsewhereOf(decided?.answered_elsewhere) as LaneAnsweredElsewhere }),
     ...(laneTwinOfOf(decided?.lane_twin_of) === undefined ? {} : { lane_twin_of: laneTwinOfOf(decided?.lane_twin_of) as LaneTwinOf }),
     ...(answeredOf(store, decided) === undefined ? {} : { answered_by: answeredOf(store, decided) as AnsweredBy }),
+    ...(decided?.via === "voice" ? { by_voice: true as const } : {}),
   };
   if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded, ...answered };
   if (typeof decided?.apply_refused === "string") {
@@ -785,8 +789,11 @@ export interface DecisionInput {
    * answer tool passes the Manager and its mode. Absent: none is recorded (the owner's route records `by: owner`).
    */
   readonly answeredBy?: AnsweredBy;
-  /** D169: the owner took the card's recommendation in one click (`../automate/card-advice.ts`, checked by the route), recorded on `approval_decided` as `via`. */
-  readonly via?: "recommended";
+  /**
+   * Recorded on `approval_decided`. D169 `recommended`: the owner took the card's recommendation in one click
+   * (`../automate/card-advice.ts`, checked by the route). D243 `voice`: they said their approval phrase (`./voice.ts`, which checks the card first).
+   */
+  readonly via?: "recommended" | "voice";
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
