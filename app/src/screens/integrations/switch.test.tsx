@@ -371,6 +371,8 @@ describe("a setup that fails over a token", () => {
     const kernel = await startScreen({ appSetup: () => UNREACHABLE });
     fireEvent.click(screen.getByTestId(IDS.switchToApp));
     await waitFor(() => expect(phase()).toBe("failed"));
+    expect(screen.getByTestId(IDS.appOutcome).textContent).toContain("Couldn't reach the kernel, so nothing changed.");
+    expect(says()).not.toContain("GitHub didn't finish");
     expect(says()).toContain("GitHub is still connected through your token.");
     expect(cancelCalls(kernel)).toHaveLength(0);
     expect(disconnectCalls(kernel)).toHaveLength(0);

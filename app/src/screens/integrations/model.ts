@@ -653,14 +653,14 @@ export const UNFINISHED_SETUP: RowMeta = Object.freeze({ dot: "waiting", text: "
  * Why a connect ended without a connection. The kernel's codes are a closed set (`MCP_ERROR_STATUS` in
  * `kernel/src/integrations/mcp/routes.ts`) that the app neither imports nor copies: two codes have their own sentence,
  * any other is the generic sentence plus the code. `not_opened` and `unanswered` are the app's own: the system browser
- * would not open the address, or the kernel could not be asked.
+ * would not open the address, or no answer came from the kernel (`failure` says whether it may have been asked).
  */
 export type McpRefusal =
   | { readonly kind: "denied" }
   | { readonly kind: "window_expired" }
   | { readonly kind: "code"; readonly code: string }
   | { readonly kind: "not_opened" }
-  | { readonly kind: "unanswered" };
+  | { readonly kind: "unanswered"; readonly failure: Failure };
 
 export interface McpRefusalView {
   readonly refusal: McpRefusal;
@@ -686,9 +686,11 @@ export function mcpRefusalOfCode(code: string, message?: string): McpRefusalView
 }
 
 /** The refusal behind a non-ok answer of the connect route: any non-2xx is one refused state. */
-export function mcpRefusalOfReply(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): McpRefusalView {
+export function mcpRefusalOfReply(kind: McpConnectionKind, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, typedKey = false): McpRefusalView {
   if (reply.kind === "refused") return mcpRefusalOfCode(reply.error, reply.message);
-  return { refusal: { kind: "unanswered" }, message: undefined };
+  // Without the service's page the owner allowed nothing, so nothing can be connected; a key typed with it may be kept.
+  const check = `${MCP_VENDORS[kind].vendor}'s page never opened, so nothing is connected yet${typedKey ? ", but the key you typed may be saved" : ""}.`;
+  return { refusal: { kind: "unanswered", failure: replyFailed(reply, { action: "Connect a service", request: "POST /connectors/mcp/:kind/connect", undone: "nothing was connected", check }) }, message: undefined };
 }
 
 /** The refusal a `connector_status` event of `kind` carries (`payload.refused`), else `undefined`. */
@@ -751,7 +753,7 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal, mis
     case "not_opened":
       return { title: `${name} didn't connect`, text: `Studio couldn't open ${vendor}'s page in your browser, so the sign-in never started. ${kept}` };
     case "unanswered":
-      return { title: `${name} didn't connect`, text: `Studio couldn't reach the kernel to connect ${name}. ${kept}` };
+      return { title: `${name} didn't connect`, text: refusal.failure.text };
   }
 }
 

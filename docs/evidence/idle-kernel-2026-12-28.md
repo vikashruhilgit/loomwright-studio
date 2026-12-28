@@ -40,9 +40,13 @@ Reserving only the file's own size took the copy from about 73 to about 34 ms wi
 
 **New work is noticed as fast.** Six rows written by another program waited 41 to 924 ms before the change and 164 to 837 ms after. The loop still looks every second.
 
+## The installed kernel, after both changes
+
+At `192c06b7`, read with `ps` 60 s apart, the app open, no run, two minutes after start: 5.02 s of processor time a minute before, 1.28 s after. That is about 84 and 21 ms a second.
+
 ## Not shown
 
-- The copy showed 69 ms a second where the installed kernel shows 80 to 92. The gap was not traced. A longer-running kernel holds more memory, so each full collection costs more, but that is a guess.
+- Before the second change the copy showed 69 ms a second and the installed kernel 80 to 92. The gap was not traced. A longer-running kernel holds more memory, so each full collection costs more, but that is a guess.
 - The Mac was doing other work, so single passes vary.
-- The installed kernel has not run the second change yet, so its own saving is still to be measured.
+- The installed kernel was measured soon after its start, not after days of running.
 - An update of Loomwright that is waiting for a safe point reads every past run's files each second while it waits. The copy showed it only because the sandbox stops the update. Not changed here.

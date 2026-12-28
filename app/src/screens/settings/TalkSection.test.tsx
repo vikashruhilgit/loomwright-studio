@@ -51,7 +51,7 @@ describe("Settings, Talk", () => {
     await waitFor(() => expect(picker().value).toBe(AMAN));
   });
 
-  it("moves with the slider at once, and goes back with a word when a change isn't saved", async () => {
+  it("moves with the slider at once, and says that it can't tell when a change gets no answer", async () => {
     const { api, voice } = bridge();
     await show(api);
     fireEvent.change(slider(), { target: { value: "225" } });
@@ -59,8 +59,36 @@ describe("Settings, Talk", () => {
     await waitFor(() => expect(voice.set).toHaveBeenCalledWith({ wordsPerMinute: 225 }));
     voice.set.mockRejectedValueOnce(new Error("ipc"));
     fireEvent.change(slider(), { target: { value: "300" } });
-    expect((await screen.findByRole("alert")).textContent).toBe("That change wasn't saved. Try again.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Studio can't tell if that change was saved. Open this page again to see.");
     expect(slider().value).toBe("225");
+    fireEvent.click(screen.getByTestId("failure-info"));
+    expect(screen.getByTestId("failure-details").textContent).toMatch(/Studio can't tell if it was done.*no_answer/);
+  });
+
+  it("shows the voice that is kept, not the one that couldn't be saved, with the actual error", async () => {
+    const { api, voice } = bridge();
+    await show(api);
+    voice.set.mockResolvedValueOnce({ ...START, unsaved: "ENOSPC" });
+    fireEvent.change(picker(), { target: { value: AMAN } });
+    expect((await screen.findByRole("alert")).textContent).toBe("That change wasn't saved. Try again.");
+    expect(picker().value).toBe("Rishi");
+    fireEvent.click(screen.getByTestId("failure-info"));
+    expect(screen.getByTestId("failure-details").textContent).toMatch(/Nothing was done.*not_saved.*ENOSPC/);
+    fireEvent.change(picker(), { target: { value: AMAN } });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(picker().value).toBe(AMAN);
+  });
+
+  it("says that the list couldn't be read, not that there is no English voice", async () => {
+    render(<TalkSection api={bridge({ voices: [], voice: null, wordsPerMinute: 200, gone: null, unread: "ENOENT" }).api} active />);
+    const said = (await screen.findByRole("alert")).textContent;
+    expect(said).toMatch(/couldn't read the list of voices/);
+    expect(said).not.toMatch(/English voice/);
+    cleanup();
+    const lost = bridge();
+    lost.voice.get.mockRejectedValueOnce(new Error("ipc"));
+    render(<TalkSection api={lost.api} active />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/couldn't read the list of voices/);
   });
 
   it("plays, stops, and says when a sample didn't play", async () => {
