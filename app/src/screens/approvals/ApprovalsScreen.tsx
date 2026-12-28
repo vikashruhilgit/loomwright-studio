@@ -97,7 +97,7 @@ import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, incompleteText, QuestionCard, ans
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
 import { AccessRequestCard, accessRequestOf } from "./AccessRequestCard";
-import { EmailCard, GMAIL_SENT_URL, OpenInGmail, emailApprovalOf, emailRowTitle, emailTitle } from "./EmailCard";
+import { EmailCard, OpenInGmail, emailApprovalOf, emailHeading, emailRowTitle, emailTitle, gmailPageIn } from "./EmailCard";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
 import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, cockpitCardOf, cockpitStarterText, heldChoiceLabels, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
@@ -234,6 +234,12 @@ function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): st
 function rowTitle(a: Approval): string {
   const email = emailApprovalOf(a);
   return email === undefined ? (accessRequestOf(a)?.title ?? printable(a.action)) : emailRowTitle(email);
+}
+
+/** The mailbox an email goes from, in the list row (D226). */
+function rowFrom(a: Approval): string {
+  const mailbox = emailApprovalOf(a)?.mailbox ?? "";
+  return mailbox === "" ? "" : `From ${printable(mailbox)}`;
 }
 
 /** The list row's who and where: a cockpit card the owner or a signal started names that, else the agent and where it asked. */
@@ -720,7 +726,8 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         status: a.status === "pending" ? "waiting" : "idle",
         statusLabel: decisionWord(a),
         subject: rowTitle(a),
-        meta: `${rowWho(a)}${a.status === "pending" ? `${a.help === undefined ? "" : HELP_META[a.help]}${a.owner_hold === undefined ? "" : " · held for you"}` : ` · ${decisionWord(a)}`}`,
+        // While it waits the address comes first; once decided, what became of it does.
+        meta: `${a.status === "pending" && rowFrom(a) !== "" ? `${rowFrom(a)} · ` : ""}${rowWho(a)}${a.status === "pending" ? `${a.help === undefined ? "" : HELP_META[a.help]}${a.owner_hold === undefined ? "" : " · held for you"}` : ` · ${decisionWord(a)}${rowFrom(a) === "" ? "" : ` · ${rowFrom(a)}`}`}`,
         aside: clock(a.requested_at),
       })),
     [rows],
@@ -1097,7 +1104,7 @@ function ApprovalDetail({
     <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} ref={sectionRef} tabIndex={-1}>
       <header className="approvals-head">
         <h2 className="approvals-title" id={titleId} data-testid="approval-action">
-          {email === undefined ? (access?.title ?? printable(a.action)) : emailTitle(a, email)}
+          {email === undefined ? (access?.title ?? printable(a.action)) : emailHeading(a, email)}
         </h2>
         <div className="approvals-meta">
           {/* D171: a cockpit card the owner or a signal started names that starter alone, never an agent or "no session". */}
@@ -1154,6 +1161,13 @@ function ApprovalDetail({
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
       {access === undefined ? null : <AccessRequestCard request={access} />}
       {email === undefined ? null : <EmailCard api={api} approval={a} email={email} />}
+      {email !== undefined && a.email_send?.outcome === "sent" ? (
+        <div className="approvals-actions">
+          <OpenInGmail api={api} url={gmailPageIn(email.mailbox)}>
+            Open Sent in Gmail
+          </OpenInGmail>
+        </div>
+      ) : null}
       {questions === undefined ? null : (
         // D169: the card's advice first (summary, Use recommended, the other options), the form under Details.
         <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} draft={questionDraft} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled} help={help} shortcut>
@@ -1250,11 +1264,11 @@ function ApprovalDetail({
               {questions !== undefined ? "Decline" : held !== undefined ? held.deny : "Deny"}
             </Button>
             {email === undefined ? null : email.stage === "unknown" ? (
-              <OpenInGmail api={api} url={GMAIL_SENT_URL}>
+              <OpenInGmail api={api} url={gmailPageIn(email.mailbox)}>
                 Open Sent in Gmail
               </OpenInGmail>
             ) : email.url === undefined ? null : (
-              <OpenInGmail api={api} url={email.url}>
+              <OpenInGmail api={api} url={gmailPageIn(email.mailbox, email.url)}>
                 Open the draft in Gmail
               </OpenInGmail>
             )}

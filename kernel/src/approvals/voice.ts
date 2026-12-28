@@ -19,6 +19,7 @@ import type { CardKind } from "../gateway/cards.js";
 import type { EmailDraft } from "../integrations/email/gmail.js";
 import type { EmailCard } from "../integrations/email/send.js";
 import { LANE_OWNER_STOPPED_STATE, ownerStoppedLanes } from "../loomwright/lane-owner-stop.js";
+import { mcpRows } from "../integrations/mcp/rows.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
@@ -180,6 +181,9 @@ function knownAddresses(store: Store, mailbox: string): ReadonlySet<string> {
   return new Set(cards.filter((c) => c.mailbox === mailbox).flatMap((c) => [...c.email.to, ...c.email.cc, ...c.email.bcc].flatMap((a) => addressOf(a) ?? [])));
 }
 
+/** Whether the address an email goes from is said: only when two or more Gmail accounts are connected, so that one can be mixed up (D226). */
+const saysFrom = (store: Store): boolean => mcpRows(store).filter((r) => r.kind === "gmail" && r.status !== "disconnected").length > 1;
+
 /** Whether the owner heard this very email a moment ago, on the card that Gmail's question `id` follows, and approved it by voice. */
 function justHeard(store: Store, id: number, now: Date): boolean {
   const before = store.prepare<[string, number], number>("SELECT json_extract(payload_json, '$.approval_id') FROM events WHERE kind = ? AND json_extract(payload_json, '$.next') = ? LIMIT 1").pluck().get(EMAIL_SEND_SETTLED, id);
@@ -204,13 +208,16 @@ function emailWords(store: Store, id: number, card: EmailCard, now: Date): Reada
   const addresses = groups.flatMap((g) => g.all);
   if (addresses.includes(undefined) || (email.from !== "" && addressOf(email.from) !== card.mailbox)) return press("Studio can't read every address on it out loud, so it needs your press.");
   if (addresses.length > MAX_ADDRESSES) return press("It goes to a lot of people, so it needs your press.");
+  const from = saysFrom(store) ? addressOf(card.mailbox) : "";
+  if (from === undefined) return press("Studio can't read the address it goes from out loud, so it needs your press.");
   const known = knownAddresses(store, card.mailbox);
   if (!addresses.every((a) => a !== undefined && known.has(a))) return press(`This is your first email to ${addresses.length === 1 ? "this address" : "one of these addresses"}, so it needs your press.`);
   if (words(email.subject) + words(email.body) > MAX_WORDS || email.subject.length + email.body.length > MAX_CHARS) return press("It's too long to read out, so it needs your press.");
   if (/^\s*>/m.test(email.body)) return press("It has the earlier email below it, so it needs your press.");
   if (!hearable(email.subject) || !hearable(email.body) || !sameText(email)) return press("Not all of it can be read out loud, so it needs your press.");
-  const heads = { to: "An email to", cc: "With a copy to", bcc: "With a hidden copy to" };
+  const heads = { to: from === "" ? "An email to" : `An email from ${aloud(from)}, to`, cc: "With a copy to", bcc: "With a hidden copy to" };
   const read = groups.flatMap(({ k, all }) => (all.length === 0 ? [] : [`${heads[k]} ${all.map((a) => aloud(a as string)).join(", and ")}.`]));
+  if (from !== "" && email.to.length === 0) read.unshift(`An email from ${aloud(from)}.`);
   if (card.note !== undefined) read.unshift(NOTES[card.note]);
   if (card.stage === "send" || !justHeard(store, id, now)) {
     read.push(squeezed(email.subject) === "" ? "It has no subject." : `The subject is: ${squeezed(email.subject)}.`);
@@ -270,7 +277,8 @@ function readable(store: Store, row: ApprovalRow, now: Date): Readable {
   return kind === "email_send" ? emailWords(store, row.id, view.payload as EmailCard, now) : wakeWords(kind, view.payload as Record<string, unknown>);
 }
 
-const fingerprintOf = (row: ApprovalRow): string => createHash("sha256").update(JSON.stringify([row.id, row.action, row.requesting_agent, row.payload_json])).digest("hex");
+/** What was read: the card, and whether the address it goes from was said, which another account connected or gone changes. */
+const fingerprintOf = (store: Store, row: ApprovalRow): string => createHash("sha256").update(JSON.stringify([row.id, row.action, row.requesting_agent, row.payload_json, cardKindOf(approvalView(store, row), undefined) === "email_send" && saysFrom(store)])).digest("hex");
 
 const wrongTries = (store: Store, field: "id" | "talk", value: number | string): number =>
   store.prepare<[string, number | string], number>(`SELECT count(*) FROM events WHERE kind = ? AND json_extract(payload_json, '$.${field}') = ?`).pluck().get(WRONG, value) ?? 0;
@@ -314,7 +322,7 @@ export function readCard(store: Store, id: number, talk: string, killed: boolean
   const { row, words: say } = open(store, id, killed, now);
   checkTries(store, id, talk);
   const token = randomUUID();
-  passes.set(store, { token, card: id, fingerprint: fingerprintOf(row), talk, step: "reading", since: now.getTime() });
+  passes.set(store, { token, card: id, fingerprint: fingerprintOf(store, row), talk, step: "reading", since: now.getTime() });
   return { ...say, pass: token };
 }
 
@@ -329,7 +337,7 @@ function held(store: Store, id: number, token: string, step: Pass["step"], withi
   // A clock that went back tells nothing about the time that passed.
   if (passed < 0 || passed > within) throw new VoiceError("too_late", "that took too long");
   const { row } = open(store, id, killed, now);
-  if (fingerprintOf(row) !== pass.fingerprint) throw new VoiceError("changed", "the card isn't what was read out any more");
+  if (fingerprintOf(store, row) !== pass.fingerprint) throw new VoiceError("changed", "the card isn't what was read out any more");
   return pass;
 }
 
