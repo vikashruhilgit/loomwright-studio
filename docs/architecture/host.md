@@ -32,7 +32,7 @@ The host at the end of the pipe is on Windows, so `computer` is `windows` there,
 
 ## The host at the other end of a pipe
 
-`daemon.js --host-pipe` (`host/pipe.ts`). The program that started the kernel is its host, over the kernel's own stdin and stdout. It is for Windows ([D238](../decisions/D238.md)), where the kernel runs in Studio's Linux. The Windows program itself is not built yet. It has to start the kernel through `/opt/studio/start` ([Studio's Linux](studios-linux.md)).
+`daemon.js --host-pipe` (`host/pipe.ts`). The program that started the kernel is its host, over the kernel's own stdin and stdout. It is for Windows ([D238](../decisions/D238.md)), where the kernel runs in Studio's Linux. The Windows program is [the keeper](keeper.md). It starts the kernel through `/opt/studio/start` ([Studio's Linux](studios-linux.md)).
 
 One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
 
@@ -55,7 +55,7 @@ One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
 - **Keys are in the kernel's memory only.** They are never in a file, an argument, an environment or a log. A session still gets the one key it runs on, as on the Mac.
 - **A key change counts at once and is answered later.** The caller does not wait for `done`. If the host says no, the kernel goes back to the key the host holds and logs the key's name. So the owner can be told "saved" just before the host fails to save.
 - **When the pipe closes, the kernel stops** as on SIGTERM: running sessions end `interrupted` and can resume. This holds during the start too.
-- **The exit status** means what it means to launchd: 0, starting again can't help or a stop was asked for; 1, it may help. An auth switch in Settings exits 1.
+- **The exit status** means what it means to launchd: 0, starting again can't help or a stop was asked for; 1, it may help. An auth switch in Settings exits 1, and so does a store that another kernel still holds: that one may be stopping because its own host ended.
 - A line that is too long, unknown or of the wrong shape is dropped. The log says which, never what was in it.
 - Anything the kernel prints goes to stderr, so stdout carries only these lines.
 
@@ -63,7 +63,7 @@ One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
 
 - **When.** `power` right after `keys`, then every 15 seconds, and at once when something in it changes or the computer wakes. `computer` every 10 seconds. Neither has an answer.
 - **Every field is there, and null when not known.** Never a guess, and never zero for "not known". Only `charging`, `memory_total_mb` and `disks` can't be null; `disks` can be empty. Percents go from 0 to 100, times are ISO in UTC (`…Z`), `minutes_left` is null while plugged in.
-- **`asleep_ms`** is how long the computer has slept in all since it started, worked out as the message is sent. `slept_at` and `woke_at` are its last sleep.
+- **`asleep_ms`** is how long the computer has slept in all since it started, worked out as the message is sent. The kernel only compares two values, so [the keeper](keeper.md) may count from its own start. `slept_at` and `woke_at` are its last sleep.
 - **`memory_low`** is the system's own word that memory is short, not a level the host chose.
 - **A reading older than 60 seconds is "not known"** (`READING_FRESH_MS`). So right after a sleep the kernel does not use what was sent before it. It waits up to 20 seconds for the new `power` before it records the gap as a sleep or a pause, and judges no run as stuck meanwhile. Only that judging waits: the run-step check and the pass that looks for stuck lanes and runs. All else goes on, such as the cards and answers the owner has decided. A host that never sent `power` is not waited for.
 - **System health** shows the kernel's own Linux as before, and the whole computer beside it in `computer`: null when not known. On the Mac that field is absent, because there the kernel reads the whole computer. In Linux each disk also has `used_mb`, by `df`'s own count and left out when `df` doesn't say. Total less free would be wrong, because Linux keeps a part of a disk back.

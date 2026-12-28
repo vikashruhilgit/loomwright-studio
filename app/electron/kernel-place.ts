@@ -12,6 +12,8 @@
 //   3. read the bearer token from the Keychain item `loomwright-studio-api` through `/usr/bin/security` (an argument
 //      array, never a shell).
 //
+// On Windows the place is the keeper (`keeper/`), which started the kernel and holds its token.
+//
 // A token goes to the connection and nowhere else: never logged, never in an error, never in `where()`'s answer.
 //
 // Seams, for the fixture kernel only, read from the MAIN process's environment (Playwright's `electron.launch({ env })`
@@ -22,6 +24,8 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { KernelConnectionState } from "../src/api/contract";
+import { askKeeper } from "./keeper/door";
+import type { KeeperAnswer } from "./keeper/door";
 
 /** The Keychain item (service name) the kernel keeps its API token in. */
 export const API_TOKEN_KEYCHAIN_SERVICE = "loomwright-studio-api";
@@ -139,4 +143,23 @@ export function macKernelPlace(deps: MacKernelPlaceDeps): KernelPlace {
     },
     token: deps.readToken,
   };
+}
+
+/** The kernel in Studio's Linux on a Windows PC, as the keeper whose folder is `keeperDir` tells it. */
+export function windowsKernelPlace(keeperDir: string, ask: (dir: string) => Promise<KeeperAnswer | undefined> = askKeeper): KernelPlace {
+  let token: string | undefined;
+  return {
+    async where() {
+      const now = await ask(keeperDir);
+      token = now?.state === "running" ? now.token : undefined;
+      return now?.state === "running" ? { state: "found", port: now.port } : { state: "unreachable", reason: "daemon_not_running" };
+    },
+    // From the answer that gave the port, so the two always belong together.
+    token: async () => token,
+  };
+}
+
+/** The kernel of a test (`STUDIO_APP_FIXTURE_TOKEN`, unpackaged runs only) is found through its data folder on any computer. */
+export function usesFixtureKernel(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): boolean {
+  return !isPackaged && (env[FIXTURE_TOKEN_ENV] ?? "") !== "";
 }

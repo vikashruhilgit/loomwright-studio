@@ -105,6 +105,8 @@ describe("startFailureExit", () => {
   });
 
   it("under launchd: a permanent failure exits 0 (not restarted) with one line naming the cause", () => {
+    // The old kernel may still be stopping because its own host ended.
+    expect(startFailureExit(locked, "host").status).toBe(1);
     expect(startFailureExit(locked, "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: failed to start (not restarting: another kernel holds the store lock): Studio data dir /data is locked: held by pid 4242 (as last recorded; may be stale)`,

@@ -609,3 +609,4 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] The terms for putting the Claude CLI inside Studio's Linux when someone other than the owner installs it. The build leaves it out unless it is run with `--own-use`.
 - [ ] Whether Studio's Linux is as closed on Windows 11 as on GitHub's Windows Server ([D245](decisions/D245.md)). `windows/linux/ways-out.py` can be run there.
 - [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.
+- [ ] On a real PC, [the keeper](architecture/keeper.md): that Windows starts it after a real sign-in and how soon, whether Windows tells it of every sleep, the battery's figures, and that it keeps the PC awake.

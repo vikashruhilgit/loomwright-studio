@@ -1,0 +1,376 @@
+// The keeper's parts, on any computer: a stand-in kernel at the end of real streams, and made-up keys. The whole of it
+// runs on GitHub's Windows machine with the real kernel (`scripts/windows-proof/keeper.mjs`).
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", () => ({ app: {}, nativeTheme: {}, shell: {} }));
+
+import { windowsKernelPlace } from "../kernel-place";
+import { DOOR_FILENAME, askKeeper, openDoor } from "./door";
+import type { KeeperAnswer } from "./door";
+import { KEYS_FILENAME, openSavedKeys } from "./keys";
+import type { Cipher } from "./keys";
+import { openLog } from "./log";
+import { createComputerReader, createPowerReader } from "./readings";
+import { READY_WITHIN_MS, START_EVERY_MS, createKernelRun } from "./run";
+import type { KernelProcess, RunDeps } from "./run";
+import { kernelAnswers, listsLinux } from "./windows";
+
+let dir: string;
+let logged: string[];
+const log = (line: string): void => void logged.push(line);
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "keeper-"));
+  logged = [];
+});
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** Turns the value around, so a value in the clear would be seen. */
+const cipher: Cipher = {
+  encrypt: (v) => Buffer.from([...v].reverse().join("")),
+  decrypt: (b) => {
+    if (b.toString() === "broken") throw new Error("no");
+    return [...b.toString()].reverse().join("");
+  },
+};
+const file = (): string => join(dir, KEYS_FILENAME);
+
+describe("the saved keys", () => {
+  it("are kept encrypted, and are there after a new start", async () => {
+    const keys = await openSavedKeys(dir, cipher, log);
+    expect(await Promise.all([keys.set("one", "made-up-1"), keys.set("two", "made-up-2"), keys.set("one", undefined)])).toEqual([true, true, true]);
+    expect(readFileSync(file(), "utf8")).not.toContain("made-up");
+    expect((await openSavedKeys(dir, cipher, log)).all()).toEqual({ two: "made-up-2" });
+  });
+
+  it("a key that can't be decrypted is named, stays in the file, and can be entered again", async () => {
+    const broken = Buffer.from("broken").toString("base64");
+    writeFileSync(file(), JSON.stringify({ keys: { bad: broken } }));
+    const keys = await openSavedKeys(dir, cipher, log);
+    expect(keys.all()).toEqual({});
+    expect(logged.join()).toContain('"bad"');
+    await keys.set("good", "made-up");
+    expect(readFileSync(file(), "utf8")).toContain(broken);
+    await keys.set("bad", "made-up-new");
+    expect((await openSavedKeys(dir, cipher, log)).all()).toEqual({ bad: "made-up-new", good: "made-up" });
+  });
+
+  it("a damaged file is kept beside the new one", async () => {
+    writeFileSync(file(), "{ half");
+    const keys = await openSavedKeys(dir, cipher, log);
+    expect(keys.all()).toEqual({});
+    expect(readFileSync(join(dir, "keys.damaged.json"), "utf8")).toBe("{ half");
+  });
+
+  it("a file that can't be read is an error, never an empty list", async () => {
+    await import("node:fs").then((fs) => fs.mkdirSync(file()));
+    await expect(openSavedKeys(dir, cipher, log)).rejects.toThrow("can't be read");
+  });
+
+  it("says no when a key can't be saved, and goes on without it", async () => {
+    const keys = await openSavedKeys(dir, { ...cipher, encrypt: () => { throw new Error("made-up"); } }, log);
+    expect(await keys.set("one", "made-up")).toBe(false);
+    expect(keys.get("one")).toBeUndefined();
+    expect(logged.join()).not.toContain("made-up");
+  });
+});
+
+class FakeKernel implements KernelProcess {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  killed = false;
+  readonly heard: Record<string, unknown>[] = [];
+  readonly #on = new Map<string, (status: number | null) => void>();
+  constructor() {
+    this.stdin.on("data", (data: Buffer) => {
+      for (const line of data.toString().split("\n").filter(Boolean)) this.heard.push(JSON.parse(line) as Record<string, unknown>);
+    });
+  }
+  once(event: string, listener: (status: number | null) => void): this {
+    this.#on.set(event, listener);
+    return this;
+  }
+  kill(): void {
+    this.killed = true;
+  }
+  say(...messages: unknown[]): void {
+    for (const m of messages) this.stdout.write(`${typeof m === "string" ? m : JSON.stringify(m)}\n`);
+  }
+  end(status: number | null): void {
+    this.#on.get("close")?.(status);
+  }
+  of(type: string): Record<string, unknown>[] {
+    return this.heard.filter((m) => m.type === type);
+  }
+}
+
+describe("the kernel's life", () => {
+  const HELLO = { type: "hello", version: 1 };
+  const READY = { type: "ready", port: 4321, pid: 7 };
+  let kernels: FakeKernel[];
+  let awake: boolean[];
+  let saved: Map<string, string>;
+
+  const run = (over: Partial<RunDeps> = {}) => {
+    kernels = [];
+    awake = [];
+    saved = new Map([["made-up-service", "made-up-value"]]);
+    vi.useFakeTimers();
+    return createKernelRun({
+      start: () => {
+        const kernel = new FakeKernel();
+        kernels.push(kernel);
+        return kernel;
+      },
+      keys: {
+        all: () => Object.fromEntries(saved),
+        get: (service) => saved.get(service),
+        set: async (service, value) => {
+          if (service === "refused") return false;
+          if (value === undefined) saved.delete(service);
+          else saved.set(service, value);
+          return true;
+        },
+      },
+      answers: async () => true,
+      notice: async ({ title }) => title === "shown",
+      awake: (on) => {
+        awake.push(on);
+        return true;
+      },
+      power: async () => ({ plugged_in: true }),
+      computer: async () => ({ memory_total_mb: 1 }),
+      output: () => undefined,
+      log,
+      ...over,
+    });
+  };
+  const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(1);
+  const newest = (): FakeKernel => kernels.at(-1) as FakeKernel;
+  const started = async (kernelRun: ReturnType<typeof run>): Promise<void> => {
+    kernelRun.begin();
+    newest().say(HELLO, READY);
+    await settle();
+  };
+
+  it("gives the keys when asked, then the readings, and runs once Windows reaches it", async () => {
+    const kernelRun = run();
+    kernelRun.begin();
+    await settle();
+    expect(newest().heard).toEqual([]);
+    expect(kernelRun.state()).toEqual({ state: "starting" });
+    newest().say(HELLO, READY);
+    await settle();
+    expect(newest().heard).toEqual([{ type: "keys", keys: { "made-up-service": "made-up-value" } }, { type: "power", plugged_in: true }, { type: "computer", memory_total_mb: 1 }]);
+    expect(kernelRun.state()).toEqual({ state: "running", port: 4321 });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(newest().of("power")).toHaveLength(3);
+    expect(newest().of("computer")).toHaveLength(4);
+    kernelRun.powerChanged();
+    await settle();
+    expect(newest().of("power")).toHaveLength(4);
+  });
+
+  it("does what the kernel asks and answers each by its id", async () => {
+    await started(run());
+    newest().say(
+      { type: "key-add", id: 1, service: "new", account: "a", value: "made-up" },
+      { type: "key-delete", id: 2, service: "made-up-service" },
+      { type: "key-add", id: 3, service: "refused", account: "a", value: "made-up" },
+      { type: "notice", id: 4, title: "shown", body: "b", link: "l" },
+      { type: "notice", id: 5, title: "not shown", body: "b", link: "l" },
+      { type: "awake", id: 6, on: true },
+      { type: "something-new", id: 7 },
+    );
+    await settle();
+    expect(newest().of("done").map(({ id, ok }) => [id, ok]).sort()).toEqual([[1, true], [2, true], [3, false], [4, true], [5, false], [6, true], [7, false]]);
+    expect(Object.fromEntries(saved)).toEqual({ new: "made-up" });
+    expect(awake).toEqual([true]);
+  });
+
+  it("starts a kernel that was ended again within a minute, with the keys, and lets the PC sleep meanwhile", async () => {
+    const kernelRun = run();
+    await started(kernelRun);
+    await vi.advanceTimersByTimeAsync(10_000);
+    newest().end(137);
+    expect(awake).toEqual([false]);
+    expect(kernelRun.state()).toEqual({ state: "starting" });
+    await vi.advanceTimersByTimeAsync(START_EVERY_MS - 12_000);
+    expect(kernels).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(kernels).toHaveLength(2);
+    newest().say(HELLO, READY);
+    await settle();
+    expect(newest().of("keys")).toHaveLength(1);
+    expect(kernelRun.state().state).toBe("running");
+    // One that ran for longer is back at once.
+    await vi.advanceTimersByTimeAsync(START_EVERY_MS);
+    newest().end(1);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(kernels).toHaveLength(3);
+    expect(kernels[0]?.of("computer").length).toBeLessThan(4);
+  });
+
+  it("leaves a kernel ended that says a new start can't help, until Studio is opened", async () => {
+    const kernelRun = run();
+    await started(kernelRun);
+    newest().end(0);
+    await vi.advanceTimersByTimeAsync(10 * START_EVERY_MS);
+    expect(kernels).toHaveLength(1);
+    expect(kernelRun.state()).toEqual({ state: "stopped" });
+    kernelRun.begin();
+    kernelRun.begin();
+    expect(kernels).toHaveLength(2);
+  });
+
+  it.each([
+    ["was not ready in time", async () => void (await vi.advanceTimersByTimeAsync(READY_WITHIN_MS)), {}],
+    ["Windows can't reach the kernel", async () => newest().say(HELLO, READY), { answers: async () => false }],
+    ["don't fit together", async () => newest().say({ type: "hello", version: 2 }), {}],
+    ["too long", async () => void newest().stdout.write("x".repeat(1024 * 1024 + 1)), {}],
+  ])("gives up on a kernel that %s, and starts another", async (why, happen, over) => {
+    const kernelRun = run(over);
+    kernelRun.begin();
+    await happen();
+    await settle();
+    expect(kernels[0]?.killed).toBe(true);
+    expect(logged.join()).toContain(why);
+    expect(kernelRun.state()).toEqual({ state: "starting" });
+    await vi.advanceTimersByTimeAsync(START_EVERY_MS);
+    expect(kernels).toHaveLength(2);
+    // What the old one still says changes nothing.
+    kernels[0]?.end(0);
+    kernels[0]?.say(READY);
+    await settle();
+    expect(kernelRun.state()).toEqual({ state: "starting" });
+  });
+
+  it("a program that can't be started is tried again too", async () => {
+    let tries = 0;
+    run({ start: () => { tries += 1; throw new Error("made-up"); } }).begin();
+    await vi.advanceTimersByTimeAsync(START_EVERY_MS + 1);
+    expect(tries).toBe(2);
+  });
+
+  it("logs no line of the kernel's and no key", async () => {
+    await started(run());
+    newest().say("made-up not json", { type: "made-up" }, { type: "key-add", id: 1, service: 5, value: "made-up" });
+    await settle();
+    expect(logged).toHaveLength(4);
+    expect(logged.join()).not.toContain("made-up");
+  });
+});
+
+describe("the app's way to the keeper", () => {
+  const connectionStateOf = async (from: string): Promise<unknown> => {
+    const place = windowsKernelPlace(from);
+    return { where: await place.where(), token: await place.token() };
+  };
+
+  it("gives the port and the token, and neither is in the file", async () => {
+    let answer: KeeperAnswer = { state: "running", port: 4321, token: "a".repeat(64) };
+    const door = await openDoor(dir, () => answer);
+    expect(await askKeeper(dir)).toEqual(answer);
+    const text = readFileSync(join(dir, DOOR_FILENAME), "utf8");
+    expect(text).not.toContain("4321");
+    expect(text).not.toContain(answer.state === "running" ? answer.token : "");
+    expect(await connectionStateOf(dir)).toEqual({ where: { state: "found", port: 4321 }, token: "a".repeat(64) });
+    answer = { state: "starting" };
+    expect(await connectionStateOf(dir)).toEqual({ where: { state: "unreachable", reason: "daemon_not_running" }, token: undefined });
+    await new Promise((done) => door.close(done));
+    expect(await askKeeper(dir)).toBeUndefined();
+  });
+
+  it("doesn't take another program's pipe for the keeper's", async () => {
+    const door = await openDoor(dir, () => ({ state: "running", port: 4321, token: "a".repeat(64) }));
+    const path = join(dir, DOOR_FILENAME);
+    const told = JSON.parse(readFileSync(path, "utf8")) as { name: string };
+    writeFileSync(path, JSON.stringify({ ...told, code: "b".repeat(64) }));
+    expect(await askKeeper(dir)).toBeUndefined();
+    door.close();
+  });
+
+  it("no keeper, and a file that is not one, is no answer", async () => {
+    expect(await askKeeper(dir)).toBeUndefined();
+    writeFileSync(join(dir, DOOR_FILENAME), "null");
+    expect(await askKeeper(dir)).toBeUndefined();
+  });
+});
+
+describe("the readings", () => {
+  it("counts sleep, also before Windows says that it woke", () => {
+    let now = Date.parse("2026-12-28T10:00:00Z");
+    const power = createPowerReader(() => now);
+    expect(power.read(false, undefined)).toEqual({ lid_closed: null, plugged_in: true, battery_percent: null, charging: false, minutes_left: null, asleep_ms: 0, slept_at: null, woke_at: null });
+    power.woke();
+    power.slept();
+    now += 3_600_000;
+    expect(power.read(true, undefined)).toMatchObject({ asleep_ms: 3_600_000, woke_at: null });
+    power.woke();
+    power.woke();
+    now += 5_000;
+    expect(power.read(true, undefined)).toMatchObject({ asleep_ms: 3_600_000, slept_at: "2026-12-28T10:00:00.000Z", woke_at: "2026-12-28T11:00:00.000Z" });
+  });
+
+  it("gives the battery's own word, and nothing for a PC that may have none", () => {
+    const power = createPowerReader();
+    expect(power.read(true, { level: 0.42, charging: false, dischargingTime: 5400 })).toMatchObject({ battery_percent: 42, charging: false, minutes_left: 90 });
+    expect(power.read(true, { level: 0.42, charging: false, dischargingTime: Number.POSITIVE_INFINITY })).toMatchObject({ minutes_left: null });
+    expect(power.read(false, { level: 1, charging: true, dischargingTime: null })).toMatchObject({ battery_percent: null, charging: false });
+  });
+
+  it("gives the whole computer's figures, and no disk when there is no answer", async () => {
+    const figures = await createComputerReader(join(dir, "missing"))();
+    expect(figures).toMatchObject({ memory_low: null, disks: [] });
+    expect(figures.memory_total_mb).toBeGreaterThan(figures.memory_free_mb as number);
+  });
+});
+
+describe("the log", () => {
+  it("goes on where it was, and starts anew past its limit with the old one kept", () => {
+    const path = join(dir, "logs", "kernel.err.log");
+    openLog(path, 10)("one\n");
+    const write = openLog(path, 10);
+    write("two and more\n");
+    write("three\n");
+    expect(readFileSync(path, "utf8")).toBe("three\n");
+    expect(readFileSync(`${path}.1`, "utf8")).toBe("one\ntwo and more\n");
+    expect(readdirSync(join(dir, "logs"))).toHaveLength(2);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("Windows", () => {
+  it("finds Studio's Linux by its whole name", () => {
+    const listed = (name: string): string => `\r\nHKEY_CURRENT_USER\\Software\\...\\{1}\r\n    DistributionName    REG_SZ    Ubuntu\r\n\r\nHKEY_CURRENT_USER\\Software\\...\\{2}\r\n    DistributionName    REG_SZ    ${name}\r\n\r\nEnd of search: 2 match(es) found.\r\n`;
+    expect(listsLinux(listed("LoomwrightStudio"))).toBe(true);
+    expect(listsLinux(listed("LoomwrightStudio-old"))).toBe(false);
+    expect(listsLinux("")).toBe(false);
+  });
+
+  it("knows the kernel by its refusal, and sends it no token", async () => {
+    let refusal = '{"error":"unauthorized"}';
+    const headers: unknown[] = [];
+    const server = createServer((req, res) => {
+      headers.push(req.headers.authorization);
+      res.writeHead(401, { "WWW-Authenticate": "Bearer" }).end(refusal);
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as AddressInfo;
+    expect(await kernelAnswers(port, 1_000, 10)).toBe(true);
+    refusal = "another program";
+    expect(await kernelAnswers(port, 50, 10)).toBe(false);
+    expect(headers.every((h) => h === undefined)).toBe(true);
+    await new Promise((done) => server.close(done));
+    expect(await kernelAnswers(port, 50, 10)).toBe(false);
+  });
+});
