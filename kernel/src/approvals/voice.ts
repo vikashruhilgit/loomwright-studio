@@ -18,6 +18,7 @@ import { cardKindOf } from "../gateway/cards.js";
 import type { CardKind } from "../gateway/cards.js";
 import type { EmailDraft } from "../integrations/email/gmail.js";
 import type { EmailCard } from "../integrations/email/send.js";
+import { LANE_OWNER_STOPPED_STATE, ownerStoppedLanes } from "../loomwright/lane-owner-stop.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
@@ -139,8 +140,9 @@ const SIGNS: Readonly<Record<string, string>> = { "@": " at ", ".": " dot ", "-"
 const aloud = (address: string): string => address.replace(/[@.\-_+%]/g, (c) => SIGNS[c] ?? c);
 
 /**
- * What the Mac's voice speaks, each sign measured with `say` (2026-12-28). It drops the rest without a word: other scripts,
+ * What the Mac's voice speaks, measured with `say` (docs/evidence/p27-spoken-signs.md). It drops the rest without a word: other scripts,
  * pictures, hidden characters, most Latin letters past U+017E, the twelve before it that are left out here, and `*`, `#` and `_`.
+ * A `/` it speaks only between numbers.
  */
 const SPOKEN = /^[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u0113\u0116-\u012b\u012e-\u0131\u0134-\u013e\u0141-\u0148\u014a-\u014d\u0150-\u017e0-9 \n\r\t\u00a0\u202f.,;:!?'"()&/%+=@€$£₹‘’“”•–—…[\]-]*$/u;
 /** A link or an address, with or without its "https://": nobody can judge one by ear. */
@@ -148,7 +150,7 @@ const LINK = /:\/\/|www\.|[\p{L}\p{N}-]\.\p{L}{2,}|\d\.\d+\.\d+\.\d/iu;
 
 /** Whether all of `text` can be heard. `[[` begins a command to the voice itself. */
 function hearable(text: string): boolean {
-  return SPOKEN.test(text) && !LINK.test(text) && !/\[\[|\]\]/.test(text) && !/\S{41}/u.test(text);
+  return SPOKEN.test(text) && !/(?<!\d)\/|\/(?!\d)/.test(text) && !LINK.test(text) && !/\[\[|\]\]/.test(text) && !/\S{41}/u.test(text);
 }
 
 const words = (text: string): number => text.split(/\s+/).filter((w) => w !== "").length;
@@ -232,6 +234,9 @@ const sameText = (email: EmailDraft): boolean => email.html === "" || plainHtml(
  */
 const WAKE_REASONS: ReadonlySet<unknown> = new Set(["the watchdog is set to ask, not wake", "a wake was already tried for this wait", "coordinator_failed", "coordinator_abandoned"]);
 
+/** Whether a stalled run's lanes, each kept as "name state", all read plainly and none was stopped by the owner. */
+const noLaneStopped = (lanes: unknown): boolean => Array.isArray(lanes) && lanes.every((l) => typeof l === "string" && /^\S+ \S+$/.test(l) && l.split(" ")[1] !== LANE_OWNER_STOPPED_STATE);
+
 /** A stuck lane's or run's card. What a session wrote on it isn't read out, only that it is there: the yes does the same whatever it says. */
 function wakeWords(kind: CardKind, p: Readonly<Record<string, unknown>>): Readable {
   const name = (v: unknown): string => (typeof v === "string" ? v.replace(/[-_]+/g, " ").trim() : "");
@@ -241,6 +246,9 @@ function wakeWords(kind: CardKind, p: Readonly<Record<string, unknown>>): Readab
   const lane = name(p["lane"]);
   if (kind === "lane_watchdog" && lane === "") return press("Studio can't tell which lane this is, so it needs your press.");
   if (kind === "lane_watchdog" && !WAKE_REASONS.has(p["no_wake"])) return press("The card says why nothing wakes this run. Read that first: it needs your press.");
+  // The card may be older than the stop, and a step-loop card never says it, so the holds themselves are read too.
+  if (kind !== "lane_watchdog" && typeof p["checkout"] === "string" && typeof p["parent_run_id"] === "string" && ownerStoppedLanes(p["checkout"], p["parent_run_id"]).length > 0) return press("You stopped one of this run's lanes, and a yes doesn't start it again. It needs your press.");
+  if (kind === "run_stall" && !noLaneStopped(p["lanes"])) return press("The card says which lanes you stopped, or Studio can't tell. Read that first: it needs your press.");
   const read =
     kind === "lane_watchdog"
       ? [`Lane ${lane}${where} has been stuck${minutes}, and nothing is coming to wake its run.`]
