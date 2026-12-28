@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import type { BaseEnv } from "../auth/types.js";
+import { signalWork } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
 import { noReview, parseSetupReview } from "./setup-review-parse.js";
 import type { SetupReview, SetupReviewProblem, SetupReviewRead } from "./setup-review-parse.js";
@@ -61,7 +62,7 @@ export const runReview: ReviewRunner = (script, args, options) =>
     const child = spawn("/bin/bash", [script, ...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"], detached: true });
     const kill = (signal: NodeJS.Signals): void => {
       try {
-        if (child.pid !== undefined) process.kill(-child.pid, signal);
+        if (child.pid !== undefined) signalWork(-child.pid, signal);
       } catch {
         // The group is already gone.
       }

@@ -1,5 +1,5 @@
-// The ONLY module under src/sessions/ that imports node:child_process. Every
-// process-group operation the kernel performs lives here.
+// Every process-group operation the kernel performs lives here. Under src/sessions/ only this module and
+// `work-user.ts`, which signals as the sessions' user, import node:child_process.
 //
 // Targets macOS. Until its parent reaps it, a SIGKILLed leader is a zombie
 // that still holds the pgid: on macOS `kill(-pgid, 0 | SIGKILL)` on a group
@@ -23,6 +23,7 @@ import { basename } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import { CREDENTIAL_FD } from "./credential-pipe.js";
+import { signalWork } from "./work-user.js";
 import type { GroupLeader, ProcessEntry, ProcessTable, SpawnHooks, StderrSink } from "./types.js";
 
 /** The stderr tail kept for failure records (the last 64 KiB). */
@@ -162,7 +163,7 @@ export function spawnDetachedToFd(command: string, args: readonly string[], cwd:
 export function killProcessGroup(pgid: number, signal: NodeJS.Signals): boolean {
   assertValidPgid(pgid);
   try {
-    process.kill(-pgid, signal);
+    signalWork(-pgid, signal);
     return true;
   } catch (err) {
     if (errnoCode(err) === "ESRCH") return false;

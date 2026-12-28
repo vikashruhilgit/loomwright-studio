@@ -35,6 +35,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { signalWork } from "../sessions/work-user.js";
 
 /** Loomwright's lane script under an install. */
 export function laneScriptOf(installPath: string): string {
@@ -921,7 +922,7 @@ export interface StopLaneDeps {
 export const realStopDeps: StopLaneDeps = {
   run: runScript,
   ps: psRead,
-  signal: (pid, signal) => process.kill(pid, signal),
+  signal: (pid, signal) => signalWork(pid, signal),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 

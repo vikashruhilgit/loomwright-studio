@@ -2,6 +2,7 @@ adduser 3.137ubuntu1 542aff2395eb912a56833e11a78076342779689d8fede7adcf08d1d6b0d
 apt 2.8.4ubuntu0.1 ad2ea7f107f250ba88b0bfdba31812a341e3247589647aa2b03b9dc4e8abf8ed pool/main/a/apt/apt_2.8.4ubuntu0.1_amd64.deb
 bsdextrautils 2.39.3-9ubuntu6.7 20cb0872c46d8d77ec3fca74fe1abfe92d9faf265b6484dd737d18021fc34eb2 pool/main/u/util-linux/bsdextrautils_2.39.3-9ubuntu6.7_amd64.deb
 bsdutils 1:2.39.3-9ubuntu6.7 eed5a443b29f2e55bba5ac9a7f8e2f0f54d32133a09d74cb27ea8de0a443c493 pool/main/u/util-linux/bsdutils_2.39.3-9ubuntu6.7_amd64.deb
+bubblewrap 0.9.0-1ubuntu0.3 2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094 pool/main/b/bubblewrap/bubblewrap_0.9.0-1ubuntu0.3_amd64.deb
 ca-certificates 20261130ubuntu0.24.04.1 6feae1120bdccd6ed2c8895b965f83868e6d9bbe02ea95a37c1546ac86608364 pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.24.04.1_all.deb
 curl 8.5.0-2ubuntu10.17 b981dd27b940902363c8d29a508971b0158e910c80600fed8b4067bad7c52faa pool/main/c/curl/curl_8.5.0-2ubuntu10.17_amd64.deb
 dpkg 1.22.6ubuntu6.7 50bac6c36952bc5cef45d6c1feb6d103569d823560e2668dab3d7594eb684c7b pool/main/d/dpkg/dpkg_1.22.6ubuntu6.7_amd64.deb

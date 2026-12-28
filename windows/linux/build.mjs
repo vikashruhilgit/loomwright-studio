@@ -117,6 +117,11 @@ function settings() {
   run("chmod", ["-R", "u=rwX,go=rX", inRoot("opt/studio")]);
   // Programs that run as root whoever starts them (su, mount, passwd). Nobody here needs one: Windows can be root.
   run("find", [root, "-xdev", "-type", "f", "-perm", "/6000", "-exec", "chmod", "ug-s", "{}", "+"]);
+  // The one exception: the kernel's only way to the sessions' user.
+  const starter = inRoot("opt/studio/as-work");
+  run("gcc", ["-static", "-Os", "-Wall", "-Wextra", "-Werror", "-s", "-Wl,--build-id=none", "-o", starter, join(here, "as-work.c")]);
+  run("chown", ["0:1000", starter]);
+  chmodSync(starter, 0o4750);
 }
 
 function clean() {

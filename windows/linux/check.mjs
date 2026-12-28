@@ -46,6 +46,30 @@ async function tools() {
   }
 }
 
+const STARTER = "/opt/studio/as-work";
+
+/** The kernel's way to the sessions' user, and that it is no way to anywhere else. */
+async function starter() {
+  const kernel = (script) => closed("studio", ["bash", "-c", `{ ${script}; } 2>&1 || true`]);
+  // The first also says that `closed` leaves the kernel able to use it: with `no_new_privs` there it could not.
+  expect("it becomes the sessions' user", await kernel(`${STARTER} id`), "uid=1001(studio-work) gid=1001(studio-work) groups=1001(studio-work)");
+  expect("with no rights, none to get, and the filter", (await kernel(`${STARTER} grep -E '^(CapPrm|CapEff|CapInh|CapAmb|NoNewPrivs|Seccomp):' /proc/self/status`)).replace(/\s+/g, " "), "CapInh: 0000000000000000 CapPrm: 0000000000000000 CapEff: 0000000000000000 CapAmb: 0000000000000000 NoNewPrivs: 1 Seccomp: 2");
+  expect("it goes no further when Linux doesn't make it that user", await kernel(`setpriv --no-new-privs ${STARTER} id`), "as-work: could not become the sessions' user");
+  expect("the sessions' user can't start it", await closed("studio-work", ["bash", "-c", `${STARTER} id >/dev/null 2>&1 && echo yes || echo no`]), "no");
+  expect("it closes the kernel's open files", await kernel(`exec 5</etc/passwd 9</etc/passwd; ${STARTER} bash -c 'for n in 3 5 9; do [ -e /proc/self/fd/$n ] && echo $n; done; echo none'`), "none");
+  expect("a session's key passes when the kernel says so", await kernel(`${STARTER} --key bash -c 'cat <&3' 3< <(echo made-up)`), "made-up");
+  expect("its own paths and names", await kernel(`HOME=/x USER=x LD_X=1 ${STARTER} bash -c 'echo $HOME $USER $PATH $LD_X'`), "/home/studio-work studio-work /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+  const stop = `import { spawn } from "node:child_process";
+    import { signalWork } from "/opt/studio/kernel/dist/sessions/work-user.js";
+    const child = spawn("${STARTER}", ["sleep", "60"], { detached: true, stdio: "ignore" });
+    await new Promise((r) => setTimeout(r, 1000));
+    let alone = "allowed";
+    try { process.kill(-child.pid, "SIGTERM"); } catch (err) { alone = err.code; }
+    child.once("exit", (_, signal) => console.log(alone, signal));
+    signalWork(-child.pid, "SIGKILL");`;
+  expect("the kernel stops what it started there, and only that way", await closed("studio", ["node", "--input-type=module", "-e", stop]), "EPERM SIGKILL");
+}
+
 async function users() {
   expect("the kernel's user", (await closed("studio", ["id"])), "uid=1000(studio) gid=1000(studio) groups=1000(studio)");
   expect("the sessions' user", (await closed("studio-work", ["id"])), "uid=1001(studio-work) gid=1001(studio-work) groups=1001(studio-work)");
@@ -57,7 +81,7 @@ async function users() {
     ["nobody can change the settings", "studio", "touch /etc/wsl.conf"],
   ];
   for (const [what, user, command] of tries) expect(what, await closed(user, ["bash", "-c", `${command} 2>/dev/null && echo yes || echo no`]), "no");
-  expect("no program runs as root for others", await root(["find", "/", "-xdev", "-type", "f", "-perm", "/6000"]), "");
+  expect("one program starts as root, and only for the kernel", await root(["find", "/", "-xdev", "-type", "f", "-perm", "/6000", "-printf", "%p %m %u:%g"]), `${STARTER} 4750 root:studio`);
   expect("only root has a way to root", await root(["bash", "-c", "getent group sudo adm root | cut -d: -f4 | tr -d '\\n'"]), "");
 }
 
@@ -139,6 +163,7 @@ async function check() {
   }
   await step("each tool prints its version", 90, tools);
   await step("the two users", 90, users);
+  await step("the starter", 90, starter);
   await kernel();
   if (!WINDOWS) return filter();
   await closedToWindows();
