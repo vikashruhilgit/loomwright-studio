@@ -5,7 +5,7 @@
 // Nothing is stood in for but the owner's sign-in: the program that Windows' own list names is started instead.
 // No real key and no model.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,7 +24,9 @@ const DATA = join(homedir(), ".loomwright-studio");
 const LOG = join(DATA, "logs", "kernel.err.log");
 const RUN_LIST = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
-const powershell = (script) => execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8", timeout: 60_000 }).trim();
+// Without the newer PowerShell's own module list, which the one that is part of Windows can't use.
+const { PSModulePath: _newer, ...env } = process.env;
+const powershell = (script) => execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8", timeout: 60_000, env }).trim();
 /** Studio's main processes (not Electron's helpers): the app, and the keeper. */
 function studios() {
   const found = JSON.parse(powershell(`ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Filter "Name='Loomwright Studio.exe'" | Select-Object ProcessId, CommandLine)`) || "[]");
@@ -56,6 +58,42 @@ function keeper() {
       }
     });
   });
+}
+
+/**
+ * What a second, ordinary user of this PC gets from the keeper. The user is made for this, with a password that only
+ * the one PowerShell knows. They are told the pipe's name, because any user can list the names of pipes.
+ */
+function secondUser() {
+  const door = join(PROFILE, "keeper", "door.json");
+  const { name } = JSON.parse(readFileSync(door, "utf8"));
+  const pipe = name.split("\\").pop();
+  const out = "C:\\Users\\Public\\second-user.json";
+  const theirs = `
+    $r = [ordered]@{ user = [Environment]::UserName }
+    function Try-It($what, [scriptblock]$do) { try { $r[$what] = [string](& $do) } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $r[$what] = $e.GetType().Name } }
+    Try-It 'file' { $null = [IO.File]::ReadAllText('${door}'); 'read' }
+    Try-It 'ask' { $p = New-Object IO.Pipes.NamedPipeClientStream('.', '${pipe}', 'InOut'); $p.Connect(5000); 'connected' }
+    Try-It 'listen' {
+      $p = New-Object IO.Pipes.NamedPipeClientStream('.', '${pipe}', 'In', 'Asynchronous'); $p.Connect(5000)
+      $b = New-Object byte[] 4096; $t = $p.ReadAsync($b, 0, 4096)
+      if ($t.Wait(8000)) { "heard $($t.Result)" } else { 'heard 0' }
+    }
+    Try-It 'pose' { $null = New-Object IO.Pipes.NamedPipeServerStream('${pipe}', 'InOut', 10); 'posed' }
+    [IO.File]::WriteAllText('${out}', ($r | ConvertTo-Json -Compress))
+    [Environment]::Exit(0)`;
+  // From a file: Windows takes no more than 1,024 characters when it starts a program as another user.
+  const script = "C:\\Users\\Public\\second-user.ps1";
+  writeFileSync(script, theirs);
+  powershell(`
+    $ErrorActionPreference = 'Stop'
+    $word = ConvertTo-SecureString ([guid]::NewGuid().ToString() + 'aA1!') -AsPlainText -Force
+    $null = New-LocalUser second -Password $word
+    Add-LocalGroupMember -SID S-1-5-32-545 -Member second
+    $who = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\\second", $word)
+    $p = Start-Process powershell.exe -Credential $who -WorkingDirectory C:\\ -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '${script}'
+    if (-not $p.WaitForExit(45000)) { $p.Kill() }`);
+  return JSON.parse(readFileSync(out, "utf8"));
 }
 
 /** Waits until `look` gives something. */
@@ -118,6 +156,15 @@ async function check() {
   expect("a second keeper ends", await step("a second keeper", 30, () => new Promise((done) => second.once("exit", done))), 0);
   expect("one is left", studios().keeper.length, 1);
   expect("with the same kernel", await kernelPid(), first.pid);
+
+  const theirs = secondUser();
+  console.log(`  a second user of the PC: ${JSON.stringify(theirs)}`);
+  expect("it is another user", theirs.user, "second");
+  expect("they can't read the keeper's file", theirs.file, "UnauthorizedAccessException");
+  expect("they can't ask the keeper", theirs.ask, "UnauthorizedAccessException");
+  expect("they hear nothing", theirs.listen === "heard 0" || theirs.listen === "UnauthorizedAccessException", true);
+  expect("they can't open the keeper's pipe as their own", theirs.pose, "UnauthorizedAccessException");
+  expect("the app is still answered", (await keeper())?.state, "running");
 
   await inLinux(["kill", "-9", first.pid]);
   const back = await step("a killed kernel is back", 90, () => running(first.pid));

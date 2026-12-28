@@ -33,7 +33,7 @@ The keeper runs `/opt/studio/start` as root through `wsl.exe`. That closes Linux
 
 `windowsKernelPlace` asks the keeper over a named pipe, and gets the port and the token together. Neither is ever in a file. `door.json` in the keeper's folder has only the pipe's name and a code, both new with each start:
 
-- **Another user of the PC** can't read that file. Windows lets them read from such a pipe but not write to it, and the keeper says nothing until it is asked. This is from Windows' documentation, not tried with a second user.
+- **Another user of the PC** can't read that file. Windows lets them listen on such a pipe but not write to it, and the keeper says nothing until it is asked. Tried with a second, ordinary user: the file, asking, and opening the pipe as their own were all refused, and listening gave nothing.
 - **The answer carries the code,** so the app never takes another program's pipe for the keeper's.
 
 ## What it tells the kernel
@@ -55,7 +55,7 @@ The kernel's own lines and the keeper's (`keeper:`) go to `.loomwright-studio\lo
 ## Tests
 
 - `keeper.test.ts` tries each part on any computer, with a stand-in kernel.
-- `app/scripts/windows-proof/keeper.mjs` runs on GitHub's Windows machine in the `Studio's Linux` workflow, with the packaged app and the real kernel in the real Linux. It ends the kernel, the app and the keeper the hard way, shuts Linux down, and looks for the token in every place it must not be.
+- `app/scripts/windows-proof/keeper.mjs` runs on GitHub's Windows machine in the `Studio's Linux` workflow, with the packaged app and the real kernel in the real Linux. It ends the kernel, the app and the keeper the hard way, shuts Linux down, tries the keeper as a second user of the PC, and looks for the token in every place it must not be.
 
 **Seen on 2026-12-28** ([run](https://github.com/vikashruhilgit/loomwright-studio/actions/runs/52234305196), Windows Server 2025): the kernel answered 4 seconds after Studio was opened. Killed right after its start, it was back in 57 seconds. It was still the same one a minute after Studio was gone. It stopped with a killed keeper, came back in 2 seconds through the command in Windows' startup list, and in 61 seconds after WSL was shut down, always with the same token.
 
