@@ -46,6 +46,10 @@ const electron = vi.hoisted(() => {
     focus(): void { this.did.push("focus"); this.emit("focus"); }
     reload(): void { this.did.push("reload"); }
     stop(): void { this.did.push("stop"); }
+    readonly rules: string[] = [];
+    readonly owners: unknown[] = [];
+    _setOwnerWindow(window: unknown): void { this.owners.push(window); }
+    async insertCSS(css: string, { cssOrigin }: { cssOrigin: string }): Promise<string> { this.rules.push(`${cssOrigin} ${css}`); return ""; }
     setAudioMuted(muted: boolean): void { this.did.push(muted ? "mute" : "unmute"); }
     close(): void { this.destroyed = true; }
   }
@@ -160,6 +164,13 @@ describe("tabs", () => {
     expect(view.options.webPreferences).toMatchObject({ contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, webviewTag: false, plugins: false, devTools: false, disableDialogs: true });
     expect(String(view.options.webPreferences.disableBlinkFeatures).split(",")).toEqual(expect.arrayContaining(["Prerender2", "FileSystemAccess", "FileSystemAccessLocal"]));
     expect(view.options.webPreferences).not.toHaveProperty("preload");
+    // It belongs to Studio's window before it is ever shown.
+    expect(view.webContents.owners).toEqual([window]);
+    // Each document it opens is no place to drag Studio's window by.
+    const before = view.webContents.rules.length;
+    for (const event of ["did-navigate", "dom-ready"]) view.webContents.emit(event, {}, "https://tidewater.example/");
+    expect(view.webContents.rules).toHaveLength(before + 2);
+    expect(view.webContents.rules[0]).toMatch(/^user \*\{-webkit-app-region:no-drag!important\}/);
   });
 
   it("closing picks the next one, then the one before, then Wright's", async () => {

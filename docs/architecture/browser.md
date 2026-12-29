@@ -10,6 +10,8 @@ One page at a time, in a `WebContentsView` with its own saved profile. The page 
 
 Studio's own window (`electron/studio-window.ts`) is a `BaseWindow` that holds everything Studio draws in one see-through view. A page put in the window goes below that view, so what Studio draws can lie over it. A `BrowserWindow` can't do that: its own drawing stays below any view that is added, also after being moved (tried on GitHub's machines, 29 December 2026).
 
+**The mouse on Studio stays Studio's** (`window-mouse.ts`). A page is no place to drag the window by. Wright's page goes on belonging to its hidden window while Studio's shows it, and Electron takes no such places from it. The owner's own tabs and the signed-in pages are there to be used and need the window, for the keyboard and the file dialogs, so there a rule in every document they open forbids it, which is not a lock. A tab's page belongs to Studio's window from the start, before it is shown: what a page marks while it belongs to no window would stay on Linux, even once the rule is there. The rule doesn't go into a page's frames: Chromium tells a window only of the places in a page's own document, and the test checks that for frames of the same site and of another, also when they are added later. The keys for another screen and for closing the tab work in any page. `e2e/window-mouse.spec.ts` shows it with a real mouse. For Wright's page only the Mac and Windows prove it: on Linux that test passes without it too.
+
 The main process calls `StudioBrowser` (`browser.ts`):
 
 | Call | What it does |
