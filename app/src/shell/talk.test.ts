@@ -1,10 +1,11 @@
+import { ANY_TIME, isClosing } from "./own-answers";
 // @vitest-environment jsdom
 // What a talk does with words: what is sent, what "stop" does, and what ends it. The microphone and the kernel are stand-ins.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TALK_LIMITS } from "../api/contract";
-import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkCards, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
+import { TALK_LIMITS, TALK_PHRASES } from "../api/contract";
+import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkCards, TalkEvent, TalkLimits, TalkPhrases, TalkSpeak, TalkStart, TalkTone } from "../api/contract";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
 import { CHECKING, STILL_CHECKING, isFiller, isHalf, isNicety, plainlyAsks } from "./meant";
@@ -29,6 +30,7 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   const cards: TalkCards[] = [];
   const takesCards = { now: false };
   const shown: number[] = [];
+  const tone: { now: TalkTone } = { now: "off" };
   /** What Wright has written so far, as the live store holds it. */
   const written = new Map<number, { text: string; whole: boolean }>();
   const readers = new Set<() => void>();
@@ -42,6 +44,8 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
       hold: async () => void (mic.holds += 1),
       limits: async () => ({ ...TALK_LIMITS, ...limits }),
       setLimits: async () => TALK_LIMITS,
+      tone: async () => tone.now,
+      setTone: async (next) => (tone.now = next),
       speak: async (part) => void spoken.push(part),
       cards: async (which) => (cards.push(which), takesCards.now),
       stopCard: async () => undefined,
@@ -72,7 +76,9 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
   return {
     talk,
+    bridge,
     records,
+    tone,
     writes: () => fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path}`),
     mic,
     refusals,
@@ -451,8 +457,38 @@ describe("starting and ending", () => {
 });
 
 describe("hold", () => {
-  it.each(["Hold on.", "hold on", "Hold on, hold on.", "Okay, hold on please.", "Wait, hold on.", "One moment."])("%j holds", (text) => expect([isHold(text), isEnd(text)]).toEqual([true, false]));
-  it.each(["Hold on to that idea.", "Hold the merge", "What is on hold?", "One moment ago it ran", "Hold on. What is running?", "When does the talk end?", "End the talk at five.", "wait", "please", ""])("%j is neither", (text) => expect([isHold(text), isEnd(text)]).toEqual([false, false]));
+  it.each(["Hold on.", "hold on", "Hold on, hold on.", "Okay, hold on please.", "Wait, hold on.", "One moment."])("%j holds", (text) => expect([isHold(text, TALK_PHRASES), isEnd(text, TALK_PHRASES)]).toEqual([true, false]));
+  it.each(["Hold on to that idea.", "Hold the merge", "What is on hold?", "One moment ago it ran", "Hold on. What is running?", "When does the talk end?", "End the talk at five.", "wait", "please", ""])("%j is neither", (text) => expect([isHold(text, TALK_PHRASES), isEnd(text, TALK_PHRASES)]).toEqual([false, false]));
+
+  it("the owner's own phrases do it, are never sent, and a change counts when the talk carries on (D277)", async () => {
+    const t = setup();
+    const own = { now: { hold: [{ text: "goodnight studio", heard: ["good night studio"] }], end: [{ text: "hang up now", heard: [] }] } as TalkPhrases };
+    t.bridge.talkPhrases = { get: async () => own.now } as NonNullable<StudioBridge["talkPhrases"]>;
+    await t.talk.start();
+    await t.hear({ t: "ready" });
+    expect(t.talk.holdPhrase).toBe("goodnight studio");
+    // A comma the Mac puts inside a phrase changes nothing.
+    await t.say("Good night, studio.");
+    expect([t.talk.snapshot().phase, t.mic.holds, t.asks()]).toEqual(["hold", 1, []]);
+    own.now = { ...own.now, hold: TALK_PHRASES.hold };
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    await t.say("Hold on.");
+    expect([t.talk.snapshot().phase, t.mic.holds]).toEqual(["hold", 2]);
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    await t.say("Okay, hang up now.");
+    expect([t.talk.snapshot().phase, t.mic.stops, t.asks()]).toEqual(["off", 1, []]);
+  });
+
+  it("without a hold phrase the owner took away, those words are like any other", async () => {
+    const t = setup();
+    t.bridge.talkPhrases = { get: async () => ({ ...TALK_PHRASES, hold: [{ text: "hang on", heard: [] }] }) } as unknown as NonNullable<StudioBridge["talkPhrases"]>;
+    await t.talk.start();
+    await t.hear({ t: "ready" });
+    await t.say("One moment.");
+    expect(t.talk.snapshot().phase).toBe("on");
+  });
 
   it('"hold on" closes the microphone, and nothing is heard, said or sent until the owner carries on', async () => {
     const t = await talking();
@@ -959,6 +995,100 @@ describe("what the words alone say", () => {
     await t.reply(1, { status: "replied", reply_text: "Two. Shall I list them?" });
     await t.say("Okay.");
     expect(t.asks().at(-1)?.text).toBe("Okay.");
+  });
+});
+
+describe("humour (D278)", () => {
+  it.each(["Thanks, that's all.", "Okay, thank you, that's all for now.", "That's all, thanks Wright.", "Thank you very much, that's it.", "No, thanks, that is all."])("closes a talk: %s", (line) => expect(isClosing(line)).toBe(true));
+  it.each(["That's all.", "Thanks.", "Is that all? Thanks.", "Thanks, that's all wrong.", "Thanks, that's all I need from Ana.", "No thanks."])("doesn't: %s", (line) => expect(isClosing(line)).toBe(false));
+
+  const answered = async (tone: TalkTone) => {
+    const t = await talking();
+    t.tone.now = tone;
+    await t.say("What is Ana's branch called?");
+    await t.write(1, "It is called harbour.", true);
+    await t.reply(1, { status: "replied", reply_text: "It is called harbour." });
+    const n = t.spoken.find((s) => s.t === "say")?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 0 });
+    return { ...t, n };
+  };
+  const last = (t: { readonly spoken: readonly TalkSpeak[] }) => t.spoken.flatMap((s) => (s.t === "say" ? [s.text] : [])).slice(1).join(" ");
+
+  it.each(["off", "light", "playful"] as const)("each message carries the choice, and Studio answers the last word itself: %s", async (tone) => {
+    const t = await answered(tone);
+    await t.hear({ t: "voice", s: "done", n: t.n });
+    expect(t.asks()[0]?.humour).toBe(tone === "off" ? undefined : tone);
+    await t.say("Thanks, that's all.");
+    expect(last(t)).toBe(ANY_TIME[tone]);
+    expect(t.asks()).toHaveLength(1);
+    expect(t.talk.snapshot().phase).toBe("on");
+  });
+
+  it("a change counts from the next thing the owner says", async () => {
+    const t = await answered("light");
+    t.tone.now = "playful";
+    await t.say("And the one before it?");
+    expect(t.asks().map((a) => a.humour)).toEqual(["light", "playful"]);
+  });
+
+  it("the last word gets nothing when nobody was answered just now, or the answer was cut off, and never costs a session", async () => {
+    const cut = await answered("light");
+    await cut.hear({ t: "voice", s: "cut", n: cut.n });
+    await cut.say("Thanks, that's all.");
+    const late = await answered("light");
+    await late.hear({ t: "voice", s: "done", n: late.n });
+    await late.settle(61_000);
+    await late.say("Thanks, that's all.");
+    const first = await talking();
+    await first.say("Thanks, that's all.");
+    expect([last(cut), last(late), last(first)]).toEqual(["", "", ""]);
+    expect([cut.asks().length, late.asks().length, first.asks().length]).toEqual([1, 1, 0]);
+  });
+
+  it("goes to Wright after a question, since it may be the answer", async () => {
+    const t = await talking();
+    await t.say("Remind me tomorrow.");
+    await t.write(1, "I would add a reminder. Shall I go ahead?", true);
+    await t.reply(1, { status: "replied", reply_text: "I would add a reminder. Shall I go ahead?" });
+    await t.say("Thanks, that's all.");
+    expect(t.asks()).toHaveLength(2);
+  });
+
+  it("words of a talk that ends before they were sent are kept once", async () => {
+    const t = await talking();
+    (t.bridge.talk as { tone: () => Promise<TalkTone> }).tone = async () => (t.talk.stop(), "light");
+    await t.say("What is running in the harbour project?");
+    await t.settle();
+    expect([t.asks(), t.kept]).toEqual([[], ["What is running in the harbour project?"]]);
+  });
+
+  it("a question counts as one when a remark came after it", async () => {
+    const t = await talking();
+    const says = "Shall I open the harbour project? It misses you.";
+    await t.say("Where is Ana's branch?");
+    await t.write(1, says, true);
+    await t.reply(1, { status: "replied", reply_text: says });
+    await t.say("Okay, great.");
+    expect(t.asks().at(-1)).toMatchObject({ text: "Okay, great.", around: { asked: true } });
+  });
+
+  it("cards of the answer come before the last word", async () => {
+    const t = await answered("light");
+    await t.hear({ t: "live", text: "Thanks" });
+    await t.hear({ t: "voice", s: "done", n: t.n });
+    await t.say("Thanks, that's all.");
+    expect([t.cards, last(t)]).toEqual([[{ message: 1 }], ""]);
+  });
+
+  it("words stopped before they were sent stay unsent", async () => {
+    const t = await talking();
+    let go: (tone: TalkTone) => void = () => undefined;
+    (t.bridge.talk as { tone: () => Promise<TalkTone> }).tone = () => new Promise((done) => (go = done));
+    await t.say("What is running in the harbour project?");
+    await t.say("Stop.");
+    go("light");
+    await t.settle();
+    expect(t.asks()).toEqual([]);
   });
 });
 

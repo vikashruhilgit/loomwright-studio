@@ -55,14 +55,15 @@ describe("the preload bridge", () => {
 
   it("holds only the bridge's methods: nothing that is ipcRenderer, a Node API or a secret", () => {
     const api = bridge();
-    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "voice", "voiceApproval"]);
+    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "talkPhrases", "voice", "voiceApproval"]);
     expect(Object.keys(api.voice as object).sort()).toEqual(["get", "more", "play", "set", "stop"]);
     expect(Object.keys(api.microphone as object).sort()).toEqual(["ask", "get", "openSettings"]);
-    expect(Object.keys(api.talk as object).sort()).toEqual(["cards", "hold", "limits", "onEvent", "setLimits", "speak", "start", "stop", "stopCard"]);
+    expect(Object.keys(api.talk as object).sort()).toEqual(["cards", "hold", "limits", "onEvent", "setLimits", "setTone", "speak", "start", "stop", "stopCard", "tone"]);
+    expect(Object.keys(api.talkPhrases as object).sort()).toEqual(["cancel", "check", "get", "listen", "onTry", "remove", "reset", "save"]);
     expect(Object.keys(api.feed as object).sort()).toEqual(["onFrame", "subscribe", "unsubscribe"]);
     expect(Object.keys(api.prefs as object).sort()).toEqual(["get", "revealDataDir", "set"]);
-    for (const value of [...Object.values(api), ...Object.values(api.feed as object), ...Object.values(api.prefs as object), ...Object.values(api.voice as object), ...Object.values(api.microphone as object), ...Object.values(api.talk as object), ...Object.values(api.voiceApproval as object)]) {
-      if (value !== api.feed && value !== api.prefs && value !== api.voice && value !== api.microphone && value !== api.talk && value !== api.voiceApproval && value !== api.platform) expect(typeof value).toBe("function");
+    for (const value of [...Object.values(api), ...Object.values(api.feed as object), ...Object.values(api.prefs as object), ...Object.values(api.voice as object), ...Object.values(api.microphone as object), ...Object.values(api.talk as object), ...Object.values(api.voiceApproval as object), ...Object.values(api.talkPhrases as object)]) {
+      if (value !== api.feed && value !== api.prefs && value !== api.voice && value !== api.microphone && value !== api.talk && value !== api.voiceApproval && value !== api.talkPhrases && value !== api.platform) expect(typeof value).toBe("function");
     }
     expect(JSON.stringify(Object.keys(api))).not.toMatch(/token|ipc|require|process/i);
   });
@@ -78,7 +79,7 @@ describe("the preload bridge", () => {
         const api = electron.exposed.pop()?.value as Record<string, unknown>;
         expect(api.platform).toBe(name);
         // Windows has no talk yet, so its window is given nothing to start one with.
-        expect(["voice", "microphone", "talk", "voiceApproval"].filter((part) => part in api)).toEqual(name === "windows" ? [] : ["voice", "microphone", "talk", "voiceApproval"]);
+        expect(["voice", "microphone", "talk", "voiceApproval", "talkPhrases"].filter((part) => part in api)).toEqual(name === "windows" ? [] : ["voice", "microphone", "talk", "voiceApproval", "talkPhrases"]);
         // The first start is Windows' alone, and gives the page three calls.
         expect(Object.keys((api.setup as object | undefined) ?? {})).toEqual(name === "windows" ? ["get", "press", "onState"] : []);
       }
@@ -99,7 +100,7 @@ describe("the preload bridge", () => {
       prefs: { get(): Promise<unknown>; set(patch: unknown): Promise<unknown>; revealDataDir(...args: unknown[]): Promise<unknown> };
       voice: { get(): Promise<unknown>; set(patch: unknown): Promise<unknown>; play(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown>; more(...args: unknown[]): Promise<unknown> };
       microphone: { get(...args: unknown[]): Promise<unknown>; ask(...args: unknown[]): Promise<unknown>; openSettings(...args: unknown[]): Promise<unknown> };
-      talk: { hold(...args: unknown[]): Promise<unknown>; limits(...args: unknown[]): Promise<unknown>; setLimits(...args: unknown[]): Promise<unknown>; speak(...args: unknown[]): Promise<unknown>; start(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown> };
+      talk: { tone(...args: unknown[]): Promise<unknown>; setTone(...args: unknown[]): Promise<unknown>; hold(...args: unknown[]): Promise<unknown>; limits(...args: unknown[]): Promise<unknown>; setLimits(...args: unknown[]): Promise<unknown>; speak(...args: unknown[]): Promise<unknown>; start(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown> };
     };
     const request = { method: "GET", path: "/status" };
     await api.connection();
@@ -127,6 +128,8 @@ describe("the preload bridge", () => {
     await api.talk.hold("x");
     await api.talk.limits("x");
     await api.talk.setLimits({ quiet: null }, "x");
+    await api.talk.tone("x");
+    await api.talk.setTone("off", "x");
     expect(electron.invoked).toEqual([
       { channel: "studio:connection", args: [] },
       { channel: "studio:request", args: [request] },
@@ -159,6 +162,8 @@ describe("the preload bridge", () => {
       { channel: "studio:talk:hold", args: [] },
       { channel: "studio:talk:limits:get", args: [] },
       { channel: "studio:talk:limits:set", args: [{ quiet: null }] },
+      { channel: "studio:talk:tone:get", args: [] },
+      { channel: "studio:talk:tone:set", args: ["off"] },
     ]);
   });
 

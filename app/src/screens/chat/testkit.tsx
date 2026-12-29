@@ -207,6 +207,7 @@ const POSTS = [
   "/playbooks/:id/set",
   "/playbooks/:id/off",
   "/playbooks/:id/run",
+  "/sessions/:id/stop",
   "/triggers/:id/on",
   "/triggers/:id/off",
 ];

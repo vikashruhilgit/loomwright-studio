@@ -1,7 +1,7 @@
 // The brain's routes on the loopback API (reached only with the bearer
 // token): what `studio ask` and `studio messages` call.
 //
-//   POST /ask            body {text, agent?, workspace?, continues?, references?, place?, spoken?, heard?, around?} (text 1-8000 characters, not blank)
+//   POST /ask            body {text, agent?, workspace?, continues?, references?, place?, spoken?, heard?, around?, humour?} (text 1-8000 characters, not blank)
 //                        202 {message_id, queue_id}
 //   GET  /messages/:id   200 the `brain_messages` row (status, session_id, reply_text, detail, …)
 //   GET  /messages       200 {messages: [...]}, newest last: the 50 newest rows
@@ -29,9 +29,9 @@
 // only its own items). `spoken: true` says the owner said it out loud (`./spoken.ts`), so the
 // kernel holds each change its session tries until the owner's spoken yes: `400 invalid_body` for any other value, or
 // when the message is not for Wright. `heard: true` says the owner heard the whole answer it `continues`, so a yes can
-// count: `400` without `spoken` and `continues`. `around` is what the Mac noticed about how it was said (`parseAround`). A kernel-started session sends neither (`403 session_refused`). `agent` absent is Wright,
+// count: `400` without `spoken` and `continues`. `around` is what the Mac noticed about how it was said (`parseAround`). `humour` is how much of it the owner chose for a talk (`parseHumour`), only with `spoken`. A kernel-started session sends neither (`403 session_refused`). `agent` absent is Wright,
 // answered exactly as before crew members existed. Otherwise it queues the
-// message for the agent (payload `{text, agent}`, plus `workspace`, `place`, `spoken`, `heard` and `around` when
+// message for the agent (payload `{text, agent}`, plus `workspace`, `place`, `spoken`, `heard`, `around` and `humour` when
 // given, and `typed` when the owner typed it in the app: `typedMark`) and writes its row (`queued`, source `ask`, `from_agent` null, depth
 // 0) in ONE transaction, the queue row first (the row's `queue_id` references
 // it), with its thread data (`./threads.ts`) when it carries `continues` or
@@ -47,7 +47,7 @@ import { ensureBrainMessage, getBrainMessage, listBrainMessages } from "./messag
 import { parsePlace } from "./place.js";
 import type { MessagePlace } from "./place.js";
 import { readWrightSettings } from "./settings.js";
-import { parseAround } from "./spoken.js";
+import { parseAround, parseHumour } from "./spoken.js";
 import { continuesCheck, parseReferences, recordMessageThread, referenceProblem, referencesHistory } from "./threads.js";
 import type { ThreadReference } from "./threads.js";
 
@@ -122,7 +122,7 @@ export function continuationWorkspaces(dataDir: string, agent: string): { readon
 async function ask(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const body = req.body;
   if (typeof body !== "object" || body === null || Array.isArray(body)) return { status: 400, body: { error: "invalid_body", message: "the body must be a JSON object {text}" } };
-  const { text, agent: rawAgent, workspace, continues, references: rawReferences, place: rawPlace, spoken, heard, around: rawAround } = body as { text?: unknown; heard?: unknown; around?: unknown; place?: unknown; spoken?: unknown; agent?: unknown; workspace?: unknown; continues?: unknown; references?: unknown };
+  const { text, agent: rawAgent, workspace, continues, references: rawReferences, place: rawPlace, spoken, heard, around: rawAround, humour: rawHumour } = body as { humour?: unknown; text?: unknown; heard?: unknown; around?: unknown; place?: unknown; spoken?: unknown; agent?: unknown; workspace?: unknown; continues?: unknown; references?: unknown };
   const problem = askTextProblem(text);
   if (problem !== undefined) return { status: 400, body: { error: "invalid_body", message: problem } };
   if (workspace !== undefined && typeof workspace !== "string") return { status: 400, body: { error: "invalid_body", message: "workspace must be a string" } };
@@ -150,6 +150,8 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
   if (heard !== undefined && (heard !== true || spoken !== true || continues === undefined)) return { status: 400, body: { error: "invalid_body", message: "heard must be true, on a spoken message that continues another" } };
   const around = rawAround === undefined ? undefined : parseAround(rawAround);
   if (rawAround !== undefined && (around === undefined || spoken !== true)) return { status: 400, body: { error: "invalid_body", message: "around must be {asked?: true, after_s?: 0-3600, faint?: true, noise?: true}, on a spoken message" } };
+  const humour = parseHumour(rawHumour);
+  if (rawHumour !== undefined && (humour === undefined || spoken !== true)) return { status: 400, body: { error: "invalid_body", message: "humour must be \"light\" or \"playful\", on a spoken message" } };
   if (isKillSwitchEngaged(req.store)) return { status: 409, body: { error: "kill_switch_engaged" } };
 
   // The agent: Wright when absent; else Wright or a registered crew member that is `active`.
@@ -186,7 +188,7 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
 
   const at = req.now();
   const { messageId, queueId } = req.store.transaction(() => {
-    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }), ...(spoken === true ? { spoken } : {}), ...(heard === true ? { heard } : {}), ...(around === undefined ? {} : { around }), ...typedMark(req.caller, spoken === true) };
+    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }), ...(spoken === true ? { spoken } : {}), ...(heard === true ? { heard } : {}), ...(around === undefined ? {} : { around }), ...(humour === undefined ? {} : { humour }), ...typedMark(req.caller, spoken === true) };
     const queued = enqueueEvent(req.store, { kind: "message", payload }, at);
     const row = ensureBrainMessage(
       req.store,
