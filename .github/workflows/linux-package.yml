@@ -331,9 +331,11 @@ jobs:
         shell: bash
         run: tail -c 4000 ~/.loomwright-studio/logs/kernel.err.log || true
 
-      # Also for a job that GitHub's own limit or a person ended while the machine still worked.
+      # `always()`, because GitHub cancels a job at its time limit and says only of that one that it still runs then. It
+      # has a few minutes for it. When the whole machine stands still this step never runs, and the test's output, what
+      # ran and the logs are lost: only the name of the step the job was in is left.
       - name: Keep what ran and the logs
-        if: failure() || cancelled()
+        if: always() && job.status != 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: first-start-stopped
