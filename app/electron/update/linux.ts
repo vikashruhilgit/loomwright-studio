@@ -38,11 +38,11 @@ export async function cameWith(resources: string): Promise<CameWith | undefined>
   }
 }
 
-/** Waits until no kernel is left: one that was given up may still be closing its database. */
+/** Waits until no kernel is left: one that was given up may still be closing its database, or be starting, as root, in `views`. */
 const NO_KERNEL = `
 for i in $(seq 40); do
-  pgrep -u studio -f 'kernel/dist/daemon.js --host-pipe' >/dev/null || break
-  [ "$i" -lt 40 ] || pkill -KILL -u studio -f 'kernel/dist/daemon.js --host-pipe' || true
+  pgrep -u root,studio -f 'kernel/dist/daemon.js --host-pipe' >/dev/null || break
+  [ "$i" -lt 40 ] || pkill -KILL -u root,studio -f 'kernel/dist/daemon.js --host-pipe' || true
   sleep 0.5
 done`;
 

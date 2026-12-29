@@ -12,6 +12,9 @@ if [ "${1-}" != --inside ]; then
 fi
 processors=$2
 shift 2
+# Before anything is changed: an update replaces only /opt/studio, so a Linux from before the box doesn't have it. The
+# kernel would start there and no session could. This way it doesn't start, and the update goes back.
+[ -x /usr/bin/bwrap ] || { echo "views: this Linux has no bubblewrap" >&2; exit 1; }
 H=/home/studio W=/home/studio-work D=/home/studio/.loomwright-studio
 # The parts of the kernel's folder that sessions work with. `kernel/src/sessions/work-user.ts` says what each is for.
 SHARED="loomwright-state session-github run-steps lane-notes memory session-tmp"

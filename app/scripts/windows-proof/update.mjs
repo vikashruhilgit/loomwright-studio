@@ -33,12 +33,17 @@ function comesWith(file, build, sum = sha256(file)) {
 
 const asRoot = (script) => inLinux(["/bin/bash", "-s"], { input: `set -e\n${script}\n` });
 const asStudio = (script) => inLinux(["/opt/studio/closed", "studio", "bash", "-c", script]);
+// Projects are the sessions' own (D259).
+const asWork = (script) => inLinux(["/opt/studio/closed", "studio-work", "bash", "-c", script]);
+/** The kernel's only way to start a session: root's, for the kernel alone, and it still becomes the sessions' user. */
+const starter = async () => [await inLinux(["stat", "-c", "%u:%g %a", "/opt/studio/as-work"]), await inLinux(["/opt/studio/views", "bash", "-c", "cd /home/studio-work && /opt/studio/as-work id -un"])].join();
+const STARTER = "0:1000 4750,studio-work";
 const buildIn = () => inLinux(["cat", "/opt/studio/build"]);
 const rename = (build) => asRoot(`echo ${build} > /opt/studio/build`);
 const sql = (text) => asStudio(`node -e 'const db = require("/opt/studio/kernel/node_modules/better-sqlite3")(process.env.HOME + "/.loomwright-studio/studio.db"); const q = db.prepare(process.argv[1]); console.log(q.reader ? JSON.stringify(q.get()) : q.run().changes)' "${text}"`);
 const newest = async () => JSON.parse(await sql("SELECT max(version) AS v FROM schema_migrations")).v;
 /** Every file of the owner's projects, changed ones and git's own too. */
-const projects = () => asStudio("cd ~/projects && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum");
+const projects = () => asWork("cd ~/projects && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum");
 const left = () => inLinux(["bash", "-c", "ls -d /opt/studio-update /opt/studio.old /home/studio/.loomwright-studio/before-update 2>/dev/null || true"]);
 
 const updating = async (state) => {
@@ -78,7 +83,7 @@ async function check() {
   comesWith(linuxFile, build);
   await bringIn(LINUX, linuxFile, mkdtempSync(join(tmpdir(), "studio-update-")));
   expect("the build in Linux is the one that came with it", await buildIn(), build);
-  await asStudio(`set -e; mkdir -p ~/projects/shop; cd ~/projects/shop; git init -q -b main; echo a > a; git add a
+  await asWork(`set -e; mkdir -p ~/projects/shop; cd ~/projects/shop; git init -q -b main; echo a > a; git add a
     git -c user.name=t -c user.email=t@example.invalid commit -qm a; echo changed > a`);
   const before = await projects();
 
@@ -112,6 +117,7 @@ async function check() {
   await sql("UPDATE sessions SET status = 'completed' WHERE agent = 'made-up'");
   const fresh = await step("then the new kernel runs", 150, () => until(async () => (await updating("none")) && running(busy.pid)));
   expect("it is the one that came with Studio", await buildIn(), build);
+  expect("and it can start sessions", await starter(), STARTER);
   expect("with the same saved keys", [fresh.token === first.token, await hasKey(fresh)].join(), "true,true");
   expect("the projects are as they were", await projects(), before);
   await step("nothing is left of the old one", 30, () => until(async () => (await left()) === ""));
@@ -127,6 +133,7 @@ async function check() {
   const back = await step("the old kernel answers again", 120, () => running(good.pid));
   expect("the broken one did run", readFileSync(LOG, "utf8").includes("the broken kernel changed the database"), true);
   expect("the old kernel is back, with its database", [await buildIn(), await newest()].join(), [build, version].join());
+  expect("and it can start sessions", await starter(), STARTER);
   expect("with the same saved keys", [back.token === first.token, await hasKey(back)].join(), "true,true");
   expect("the projects are as they were", await projects(), before);
 

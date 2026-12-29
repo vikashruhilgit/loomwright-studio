@@ -13,7 +13,7 @@ Nothing is looked for on the internet and nothing is fetched. That waits for the
 
 ## What is changed
 
-Only `/opt/studio`: the kernel and Studio's own few helpers. The rest of Linux, its tools and the projects are never touched. A new kernel that needs a newer tool, such as Node, doesn't start and is taken back.
+Only `/opt/studio`: the kernel and Studio's own few helpers. The rest of Linux, its tools and the projects are never touched. A new kernel that needs a newer tool, such as Node, doesn't start and is taken back. So does one in a Linux without bubblewrap, which came with [D259](../decisions/D259.md): sessions couldn't start there, so `views` refuses. Nothing brings bubblewrap into such a Linux yet.
 
 Each build has a name, the checksum of all that is in that folder, in `/opt/studio/build`. The installer carries the name and the Linux file's checksum in `resources\studio-linux.json`. Two different names mean that there is an update. The keeper reads the one in Linux only once the kernel has come up, so that it never starts Linux twice at the same moment. It doesn't say which is newer, and the installer may have been an older one. So the screen speaks of an install to finish, never of a newer version. The app and its kernel should be the pair that was built together.
 
