@@ -165,6 +165,8 @@ export interface ContextInput {
   readonly answer?: string;
   /** The kernel's lines for a message the owner said out loud (`SPOKEN_LINES`, `./spoken.ts`): right before the message, kept whole. Absent: no section. */
   readonly spoken?: string;
+  /** How to write a choice, for a message the owner typed to Wright in the app (`CHOICES_LINES`, `./choices.ts`): right before the message, kept whole. Absent: no section. */
+  readonly choices?: string;
 }
 
 /** The line a resumed thread's prompt starts with, in place of the memory, guide and Loomwright sections. */
@@ -315,11 +317,12 @@ export function buildContext(input: ContextInput): string {
   const place: Section[] = input.place === undefined ? [] : [{ heading: "What the owner has open", body: input.place, name: "what the owner has open" }];
   const history: Section[] = (input.history ?? []).map((h) => ({ heading: h.heading, body: h.body, name: h.heading }));
   const spoken: Section[] = input.spoken === undefined ? [] : [{ heading: "Spoken", body: input.spoken, name: "the spoken lines" }];
+  const choices: Section[] = input.choices === undefined ? [] : [{ heading: "Choices", body: input.choices, name: "the lines on choices" }];
   const message = messageSection(input.source, input.text, input.answer);
 
   // Kept whole like the guide, and in a resumed thread too (read fresh for every message).
   const studio = input.studio ?? "";
-  const tail = [time, ...place, ...history, ...spoken, message].map(render).join("\n");
+  const tail = [time, ...place, ...history, ...spoken, ...choices, message].map(render).join("\n");
   // The guide's and the Studio section's lengths (and their separators) come out of the budget before any memory section is placed.
   const budget = MAX_CONTEXT_CHARS - tail.length - NOTE_RESERVE - (guide === "" ? 0 : guide.length + 1) - (studio === "" ? 0 : studio.length + 1);
   const head: string[] = [];
