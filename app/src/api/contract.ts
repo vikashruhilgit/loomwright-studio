@@ -5711,6 +5711,11 @@ export type TalkCard = { readonly t: "card" } & (
     }
 );
 
+/** How much humour Wright has in a talk. */
+export const TALK_TONES = ["off", "light", "playful"] as const;
+export type TalkTone = (typeof TALK_TONES)[number];
+export const TALK_TONE: TalkTone = "light";
+
 /** D243: which cards to read: those that the owner's spoken message asked for, one of them, or all that wait. */
 export type TalkCards = { readonly message: number } | { readonly card: number } | { readonly all: true };
 
@@ -5826,6 +5831,9 @@ export type TalkLimits = { readonly [K in keyof typeof TALK_LIMIT_CHOICES]: (typ
 export const TALK_LIMITS: TalkLimits = Object.freeze({ quiet: 60, held: 30, longest: 30 });
 
 export interface TalkBridge {
+  tone(): Promise<TalkTone>;
+  /** Rejects when it can't be saved, and then nothing changed. */
+  setTone(tone: TalkTone): Promise<TalkTone>;
   /** Opens the microphone, for a new talk or one on hold. Only the owner's press calls it. */
   start(): Promise<TalkStart>;
   /** Closes the microphone and ends Wright's voice, as `stop`, but the talk goes on at the next `start`. */
