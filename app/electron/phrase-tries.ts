@@ -17,8 +17,8 @@ export interface Tried {
   readonly text: string;
   /** What the Mac wrote is what was asked for: said so in the window. */
   same(words: string): boolean;
-  /** Good enough to count as a try before the Mac is done with the turn. */
-  near(words: string): boolean;
+  /** Good enough to count before the Mac is done with the turn. Only for a phrase that counts that early in a talk as well. */
+  readonly near?: (words: string) => boolean;
   /** What all tries came to. */
   after(said: readonly string[]): PhraseHeard;
 }
@@ -101,11 +101,11 @@ export function createPhraseTries(parts: {
           line(line) {
             const event = over ? null : parseLine(line);
             if (event === null) return;
-            if (event.t === "live" && what !== null) {
+            if (event.t === "live" && what?.near !== undefined) {
               // The Mac often waits for more words after a phrase like this, so it counts once it hasn't changed for a moment.
               clearTimeout(still);
               const times = timesOf(event.text, what.text);
-              if (times.every((t) => what.near(t))) still = setTimeout(() => take(times, what), STILL_MS);
+              if (times.every(what.near)) still = setTimeout(() => take(times, what), STILL_MS);
             }
             if (event.t === "ready" || event.t === "live") return wait();
             if (event.t === "ended") return end(event.why);

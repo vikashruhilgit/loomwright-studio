@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { TALK_PHRASES } from "../../api/contract";
 import type { PhraseTry, StudioBridge, TalkPhraseKind, TalkPhraseProblem, TalkPhraseTried, TalkPhrases } from "../../api/contract";
 import { fakeBridge } from "../../store/fake-bridge";
+import { talkOf } from "../../shell/TalkView";
 import { TalkPhrasesSection } from "./TalkPhrasesSection";
 
 afterEach(cleanup);
@@ -117,6 +118,31 @@ it("one is picked by saying it, corrected, and forgotten when the owner leaves",
   t.view.rerender(<TalkPhrasesSection api={t.api} active={false} />);
   expect(t.bridge.cancel).toHaveBeenCalled();
   expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("while the other section tries a phrase nothing here opens the microphone, and its line stays true", async () => {
+  const t = await show();
+  press("Change the phrases for Hold");
+  type("hang on");
+  act(() => talkOf(t.api).trying(true));
+  expect((screen.getByRole("button", { name: "Say it instead" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Test it: say it 3 times" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(page()).toContain("The microphone is in use.");
+  // A second try that is refused ends at once. The first one still listens.
+  act(() => (talkOf(t.api).trying(true), talkOf(t.api).trying(false)));
+  expect(talkOf(t.api).snapshot().trying).toBe(true);
+  act(() => talkOf(t.api).trying(false));
+  expect(talkOf(t.api).snapshot().trying).toBe(false);
+});
+
+it("the focus goes to the field, and to the result once the button that had it is gone", async () => {
+  const t = await show();
+  press("Change the phrases for Hold");
+  expect(document.activeElement).toBe(field());
+  await tried(t, "hang on", WORKS, "hang on", "hang on", "hang on");
+  expect(document.activeElement?.textContent).toContain("Works well.");
+  press("Pick another");
+  expect(document.activeElement).toBe(field());
 });
 
 it("removes any but the last, and goes back to the first ones", async () => {

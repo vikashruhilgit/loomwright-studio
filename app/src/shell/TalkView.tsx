@@ -57,6 +57,10 @@ function useTalk<T>(talk: Talk, read: (state: TalkState) => T): T {
 export function useTalking(api: StudioBridge): boolean {
   return useTalk(talkOf(api), (s) => s.phase === "starting" || s.phase === "on");
 }
+/** Whether a phrase is being tried in Settings, with the microphone on. */
+export function useTrying(api: StudioBridge): boolean {
+  return useTalk(talkOf(api), (s) => s.trying);
+}
 
 function VoiceIcon() {
   return (

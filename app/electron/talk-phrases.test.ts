@@ -19,7 +19,7 @@ const file = (): string => join(dir, TALK_PHRASES_FILENAME);
 
 function setup() {
   let ear: Parameters<Ears["open"]>[0] | undefined;
-  const world = { approval: "none" as PhraseRead, compared: 0, open: 0, talking: false };
+  const world = { approval: "none" as PhraseRead, reads: 0, open: 0, talking: false };
   const told: PhraseTry[] = [];
   const tries = createPhraseTries({
     ears: { problem: () => null, open: (on) => ((ear = on), (world.open += 1), { close: () => void (world.open -= 1), tell: () => undefined }) },
@@ -27,7 +27,8 @@ function setup() {
     talking: () => world.talking,
     tell: (t) => void told.push(t),
   });
-  const made = createTalkPhrases({ dir: () => dir, tries, approval: async () => ((world.compared += 1), world.approval) });
+  const made = createTalkPhrases({ dir: () => dir, tries, approval: async () => ((world.reads += 1), world.approval) });
+  const line = (o: unknown): void => ear?.line(JSON.stringify(o));
   /** Says each of `said` once the microphone is open. */
   const listen = async (kind: TalkPhraseKind, text: string | null, ...said: string[]): Promise<TalkPhraseTried> => {
     const ended = made.listen(kind, text);
@@ -35,7 +36,7 @@ function setup() {
     for (const words of said) ear?.line(JSON.stringify({ t: "turn", text: words }));
     return ended;
   };
-  return { made, world, told, listen, texts: async (kind: TalkPhraseKind) => (await made.get())[kind].map((p) => p.text) };
+  return { made, world, told, listen, line, texts: async (kind: TalkPhraseKind) => (await made.get())[kind].map((p) => p.text) };
 }
 
 describe("trying one", () => {
@@ -69,6 +70,30 @@ describe("trying one", () => {
     expect(await setup().listen("hold", "ferry land", "Fairy land", "Ferry land", "Fairy land")).toMatchObject({ how: "works", heard: 3, ways: ["fairy land"] });
   });
 
+  it("something else said three times is no try, and tells nothing about the approval phrase", async () => {
+    const t = setup();
+    t.world.approval = ["purple kettle dancing"];
+    for (const text of ["kettle", "purple", "garden"]) expect(await t.listen("hold", text, "Banana split", "Banana split", "Banana split")).toEqual({ how: "differs", heard: 0, ways: [], often: false, problem: null });
+    expect(t.world.reads).toBe(0);
+  });
+
+  it("an accent the Mac puts in makes no difference, in the tries or in a talk", async () => {
+    const t = setup();
+    expect(await t.listen("hold", "cafe time", "Café time.", "Café time.", "Café time.")).toMatchObject({ how: "works", heard: 3 });
+    expect(isHold("Café time.", await t.made.save())).toBe(true);
+  });
+
+  it("only a finished turn counts, as in a talk", async () => {
+    const t = setup();
+    const ended = t.listen("end", "close the talk");
+    await new Promise((r) => setTimeout(r, 30));
+    t.line({ t: "live", text: "Close the talk" });
+    await new Promise((r) => setTimeout(r, 1_100));
+    expect(t.told).toEqual([]);
+    for (let i = 0; i < 3; i += 1) t.line({ t: "turn", text: "Open every window." });
+    expect(await ended).toMatchObject({ how: "differs", heard: 0 });
+  });
+
   it("a word that has a job never becomes a way to say it", async () => {
     expect(await setup().listen("end", "stock", "Stop.", "Stop.", "Stop.")).toMatchObject({ how: "differs", heard: 0, ways: [] });
   });
@@ -98,7 +123,7 @@ describe("trying one", () => {
 describe("what can't be one", () => {
   it.each([
     ["", "empty"], ["…", "empty"], ["one two three four five six seven", "long"], ["x".repeat(61), "long"],
-    ["Yes", "taken"], ["yes please", "taken"], ["No.", "taken"], ["no thanks", "taken"], ["Stop", "taken"], ["please stop talking", "taken"], ["cancel", "taken"], ["okay", "taken"], ["wait", "taken"], ["read the card again", "taken"], ["say no", "taken"], ["after the tone", "taken"],
+    ["Yes", "taken"], ["yes please", "taken"], ["No.", "taken"], ["no thanks", "taken"], ["Stop", "taken"], ["please stop talking", "taken"], ["cancel", "taken"], ["okay", "taken"], ["wait", "taken"], ["go ahead", "taken"], ["do it", "taken"], ["sure", "taken"], ["that's right", "taken"], ["Never mind", "taken"], ["nevermind", "taken"], ["don't do it", "taken"], ["no way", "taken"], ["leave it", "taken"], ["read the card again", "taken"], ["say no", "taken"], ["after the tone", "taken"],
     ["Hold on!", "mine"], ["end the talk", "mine"], ["and the talk", "mine"], ["end the talks", "mine"],
   ] as const)("%j: %s", async (text, problem) => {
     const t = setup();
@@ -128,7 +153,7 @@ describe("the approval phrase", () => {
     const t = setup();
     t.world.approval = ["purple kettle dancing"];
     // Before it was said three times, nothing tells whether it is close.
-    expect([await t.made.check("hold", text), t.world.compared]).toEqual([null, 0]);
+    expect(await t.made.check("hold", text)).toBeNull();
     expect(await t.listen("hold", text, text, text, text)).toEqual({ how: "differs", heard: 0, ways: [], often: false, problem: "taken" });
     await expect(t.made.save()).rejects.toThrow("nothing_tried");
   });
@@ -137,7 +162,7 @@ describe("the approval phrase", () => {
     const t = setup();
     t.world.approval = ["purple kettle dancing"];
     expect(await t.listen("hold", "purple kettle", "What", "is", "this")).toMatchObject({ how: "differs", problem: null });
-    expect(t.world.compared).toBe(0);
+    expect(t.world.reads).toBe(0);
   });
 
   it("that can't be read lets nothing be kept, and one picked since the tries counts", async () => {
@@ -152,7 +177,7 @@ describe("the approval phrase", () => {
   });
 
   it("can't be one that holds or ends a talk either", () => {
-    expect([clashes(["hang on"], ["purple kettle dancing"]), clashes(["one moment"], ["one moment purple kettle"]), clashes(["hang on"], ["hang on purple kettle"])]).toEqual([false, true, true]);
+    expect([clashes(["hang on"], ["purple kettle dancing"]), clashes(["one moment"], ["one moment purple kettle"]), clashes(["hang on"], ["hang on purple kettle"]), clashes(["good day"], ["good day purple kettle"])]).toEqual([false, true, true, true]);
   });
 });
 
@@ -172,6 +197,14 @@ describe("keeping them", () => {
     await t.listen("end", "one moment", "one moment", "one moment", "one moment");
     await t.made.save();
     await expect(t.made.reset("hold")).rejects.toThrow("mine");
+    expect(await t.texts("hold")).toEqual(["hold on"]);
+  });
+
+  it("doesn't go back to one that is now part of the approval phrase", async () => {
+    const t = setup();
+    await t.made.remove("hold", "one moment");
+    t.world.approval = ["one moment purple kettle"];
+    await expect(t.made.reset("hold")).rejects.toThrow("taken");
     expect(await t.texts("hold")).toEqual(["hold on"]);
   });
 

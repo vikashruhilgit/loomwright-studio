@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PhraseHeard, PhraseTry, PhraseWeakness, StudioBridge, VoiceApprovalState } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
-import { useTalking } from "../../shell/TalkView";
+import { useTalking, useTrying } from "../../shell/TalkView";
 import { dateText } from "../../components/format";
 import { WORDS } from "../../platform/words";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
@@ -24,7 +24,8 @@ type Panel = { readonly step: "pick"; readonly hearing: boolean } | { readonly s
 
 export function VoiceApprovalSection({ api, active }: { readonly api: StudioBridge; readonly active: boolean }) {
   const bridge = api.voiceApproval;
-  const talking = useTalking(api);
+  const inTalk = useTalking(api);
+  const trying = useTrying(api);
   const [state, setState] = useState<VoiceApprovalState | undefined>(undefined);
   const [panel, setPanel] = useState<Panel | undefined>(undefined);
   const [text, setText] = useState("");
@@ -32,6 +33,8 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
   const [weak, setWeak] = useState<PhraseWeakness | undefined>(undefined);
   const [note, setNote] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  /** A talk or the other section has the microphone. */
+  const talking = inTalk || (trying && !(panel?.step === "pick" ? panel.hearing : panel !== undefined && panel.ended === undefined));
   // Only the newest answer counts, and none after the owner left.
   const asked = useRef(0);
 

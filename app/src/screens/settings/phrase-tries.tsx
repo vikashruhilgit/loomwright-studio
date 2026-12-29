@@ -12,7 +12,7 @@ export const MIC_NOTE = "The microphone is on only while you say it. No sound is
 export const ENDED: Partial<Record<PhraseHeard, string>> = {
   differs: `Your ${WORDS.computer} heard something else at least once. Try again, or pick other words.`,
   quiet: "Nobody spoke, so the microphone is off again. Try again when you're ready.",
-  talking: "End the talk first: the microphone is in use.",
+  talking: "The microphone is in use. End the talk, or the other try on this page, first.",
   ask: "Studio may not use the microphone yet. Allow it below, under Microphone.",
   refused: `${WORDS.system} doesn't let Studio use the microphone. See below, under Microphone.`,
 };

@@ -176,6 +176,8 @@ export class Talk {
   #quiet: ReturnType<typeof setTimeout> | undefined;
   /** Read as a talk starts, and kept until it ends. */
   #limits: TalkLimits = TALK_LIMITS;
+  /** Tries in Settings that haven't ended. An older one can end after a newer one began. */
+  #tries = 0;
   /** The owner's words for hold and end (D277). Read each time the microphone opens, as the main process does. */
   #phrases: TalkPhrases = TALK_PHRASES;
   /** The talk's clock on hold, and when that began. */
@@ -687,7 +689,8 @@ export class Talk {
 
   /** Settings opened the microphone to try a phrase, or closed it. */
   trying(on: boolean): void {
-    this.#change({ trying: on });
+    this.#tries += on ? 1 : -1;
+    this.#change({ trying: this.#tries > 0 });
   }
 
   /** How far the card is that the main process reads to the owner (D243). */

@@ -8,29 +8,33 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TALK_PHRASES, TALK_PHRASES_MOST } from "../src/api/contract";
 import type { PhraseHeard, TalkPhrase, TalkPhraseKind, TalkPhraseProblem, TalkPhraseTried, TalkPhrases } from "../src/api/contract";
-import { isAllCards, isBare, isCardAgain, isNo, isStop, isYes, wordsOf } from "../src/shell/said";
+import { isAllCards, isBare, isCardAgain, isNo, isStop, isYes, plainWords } from "../src/shell/said";
 import { HEARD, TONE, hasPhrase, isClose, isEveryday, isPiece, phraseWords } from "./approval-phrase";
 import type { PhraseRead } from "./approval-phrase";
 import type { PhraseTries } from "./phrase-tries";
+import { KEYCHAIN_MS } from "./voice-approval";
 import { writeAtomically } from "./write-atomically";
 
 export const TALK_PHRASES_FILENAME = "talk-phrases.json";
 const KINDS: readonly TalkPhraseKind[] = ["hold", "end"];
 const MAX_WORDS = 6;
 const MAX_CHARS = 60;
-/** Each has a job already, so a phrase needs a word that isn't one of them. */
-const JOBS: ReadonlySet<string> = new Set("yes yeah yep yup no nope nah not dont stop cancel ok okay please wait wright approve approved send it".split(" "));
+/**
+ * What a yes, a no and a stop are made of, for a card (`voice-approval.ts`) and for a change that was read out (`isPlainYes` in
+ * `kernel/src/sessions/talk-hold.ts`). A phrase needs a word that isn't one of them.
+ */
+const JOBS: ReadonlySet<string> = new Set("yes yeah yep yup no nope nah not dont do it that thats this right correct sure go ahead ok okay and please thanks thank you way now never mind nevermind leave stop cancel wait wright approve approved send".split(" "));
 /** Said all the time as well, beside what `isEveryday` knows. */
-const OFTEN: ReadonlySet<string> = new Set("thats alright never mind fine bye".split(" "));
+const OFTEN: ReadonlySet<string> = new Set("thats alright fine bye".split(" "));
 
 const isKind = (kind: unknown): kind is TalkPhraseKind => KINDS.some((k) => k === kind);
 /** As phrases are kept and compared. */
-const plain = (text: string): string => wordsOf(text).join(" ");
+const plain = (text: string): string => plainWords(text).join(" ");
 const waysOf = (phrase: TalkPhrase): string[] => [phrase.text, ...phrase.heard];
 
 /** Why `text` can't be a phrase whatever the others are, or `null`. */
 function wrongWith(text: string): TalkPhraseProblem | null {
-  const words = wordsOf(text);
+  const words = plainWords(text);
   if (words.length === 0) return "empty";
   if (words.length > MAX_WORDS || text.length > MAX_CHARS) return "long";
   const job = words.every((w) => JOBS.has(w)) || [isStop, isNo, isYes, isBare, isAllCards, isCardAgain].some((is) => is(text));
@@ -39,12 +43,12 @@ function wrongWith(text: string): TalkPhraseProblem | null {
 
 /** Whether people say `text` all the time, so it can come by accident. */
 export function saidOften(text: string): boolean {
-  const words = wordsOf(text);
+  const words = plainWords(text);
   return words.length < 2 || words.every((w) => OFTEN.has(w) || isEveryday(w));
 }
 
-/** Whether one of the owner's talk phrases and an approval phrase could be taken for each other. */
-export const clashes = (talk: readonly string[], approval: readonly string[]): boolean => talk.some((t) => hasPhrase(t, approval) || isPiece(t, approval));
+/** Whether one of the owner's talk phrases has an approval phrase in it, or is a part of one. */
+export const clashes = (talk: readonly string[], approval: readonly string[]): boolean => talk.some((t) => hasPhrase(t, approval) || isPiece(t, approval) || approval.some((a) => ` ${plain(a)} `.includes(` ${plain(t)} `)));
 export const allWays = (phrases: TalkPhrases): string[] => KINDS.flatMap((kind) => phrases[kind].flatMap(waysOf));
 
 /** What a file holds, less anything that couldn't have been saved. A kind with nothing left has what Studio begins with. */
@@ -106,16 +110,25 @@ export function createTalkPhrases(parts: { readonly dir: () => string; readonly 
     if (allWays(now).some((way) => way === plain(text) || isClose(way, text))) return "mine";
     return now[kind].length >= TALK_PHRASES_MOST ? "full" : null;
   };
+  /** macOS may ask the owner about the Keychain, once in a run of Studio. */
+  const readApproval = async (): Promise<PhraseRead> => {
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<PhraseRead>((done) => (limit = setTimeout(() => done("unreadable"), KEYCHAIN_MS)));
+    return Promise.race([parts.approval().catch(() => "unreadable" as const), late]).finally(() => clearTimeout(limit));
+  };
   /** One that can't be read can't be compared, so nothing is kept until it can, or a new one is picked. */
   const nearApproval = async (ways: readonly string[]): Promise<TalkPhraseProblem | null> => {
-    const approval = await parts.approval();
+    const approval = await readApproval();
     return approval === "none" ? null : approval === "unreadable" ? "unread" : clashes(ways, approval) ? "taken" : null;
   };
 
   return {
     get,
     async check(kind, text) {
-      return isKind(kind) && typeof text === "string" ? problem(text, await get(), kind) : "empty";
+      const found = isKind(kind) && typeof text === "string" ? problem(text, await get(), kind) : "empty";
+      // Read before the microphone opens, so macOS doesn't ask after the tries. What it says about `text` is told only then.
+      if (found === null) await readApproval();
+      return found;
     },
     async listen(kind, text) {
       const none = { heard: 0, ways: [], often: false, problem: null } as const;
@@ -132,22 +145,21 @@ export function createTalkPhrases(parts: { readonly dir: () => string; readonly 
       const how: PhraseHeard = await parts.tries.listen({
         text: phrase,
         same: (words) => words === phraseWords(phrase).join(" "),
-        near: (words) => isClose(words, phrase),
         after: (said) => ((all = [...said]), "heard"),
       });
       if (mine !== asked) return { how: "stopped", ...none };
       if (how !== "heard") return { how, ...none };
-      // Written down wrong the same way each time, that way counts too: "end the talk" often comes as "and the talk". So does
-      // one that is nearly the phrase, when it came twice.
+      // What is nearly the phrase counts too when it came twice: "end the talk" often comes as "and the talk". Anything else
+      // that was said is no try of it, so it can't be used to ask what the approval phrase is like.
       const typed = phraseWords(phrase).join(" ");
       const others = [...new Set(all)].filter((way) => {
         const times = all.filter((w) => w === way).length;
-        return way !== typed && (times === all.length || (times > 1 && isClose(way, phrase))) && problem(way, now, kind) === null;
+        return way !== typed && times > 1 && isClose(way, phrase) && problem(way, now, kind) === null;
       });
       const heard = all.filter((w) => w === typed || others.includes(w)).length;
       const ways = [phrase, ...others];
       if (heard === 0) return { how: "differs", ...none };
-      const near = await nearApproval(ways).catch(() => "unread" as const);
+      const near = await nearApproval(ways);
       if (mine !== asked) return { how: "stopped", ...none };
       if (near !== null) return { how: "differs", ...none, problem: near };
       tried = { kind, phrase: { text: phrase, heard: others } };
@@ -179,12 +191,13 @@ export function createTalkPhrases(parts: { readonly dir: () => string; readonly 
         return { ...now, [kind]: left };
       }),
     reset: (kind) =>
-      change((now) => {
+      change(async (now) => {
         if (!isKind(kind)) throw new Error("invalid");
         const other = kind === "hold" ? "end" : "hold";
         // The first ones could be too close to a phrase the owner has for the other.
         const first = TALK_PHRASES[kind];
         if (first.flatMap(waysOf).some((way) => now[other].flatMap(waysOf).some((o) => o === way || isClose(o, way)))) throw new Error("mine");
+        if ((await nearApproval(first.flatMap(waysOf))) !== null) throw new Error("taken");
         return { ...now, [kind]: first };
       }),
   };

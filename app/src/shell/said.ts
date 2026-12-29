@@ -41,10 +41,13 @@ function isOnly(phrases: ReadonlySet<string>, text: string): boolean {
   return parts.length > 0 && parts.every((part) => phrases.has(part));
 }
 
+/** The words of a phrase, without accents: the Mac writes "café" for "cafe". Trying, keeping and matching all use this. */
+export const plainWords = (text: string): string[] => wordsOf(text.normalize("NFKD").replace(/\p{M}/gu, ""));
+
 /** Whether `text` is one of the owner's `phrases` (D277) and nothing more, also said twice. A comma the Mac puts inside one doesn't matter. */
 function isOneOf(phrases: readonly TalkPhrase[], text: string): boolean {
   const ways = phrases.flatMap((p) => [p.text, ...p.heard]).map((way) => way.split(" "));
-  const words = wordsOf(text);
+  const words = plainWords(text);
   /** `said`: whether the words up to `at` have a phrase in them. */
   const rest = (at: number, said: boolean): boolean =>
     at === words.length ? said : ways.some((way) => way.every((w, k) => words[at + k] === w) && rest(at + way.length, true)) || (BESIDE.has(words[at] ?? "") && rest(at + 1, said));

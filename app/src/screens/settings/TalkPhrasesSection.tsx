@@ -7,7 +7,7 @@ import type { PhraseTry, StudioBridge, TalkPhraseKind, TalkPhraseProblem, TalkPh
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { WORDS } from "../../platform/words";
-import { useTalking } from "../../shell/TalkView";
+import { useTalking, useTrying } from "../../shell/TalkView";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { ENDED, MIC_NOTE, NOT_HEARD, SAY_IT, TryList, whileTrying } from "./phrase-tries";
 
@@ -26,12 +26,13 @@ const PROBLEMS: Readonly<Record<TalkPhraseProblem, string>> = {
 const quoted = (words: readonly string[]): string => words.map((w) => `“${w}”`).join(" and ");
 const same = (a: TalkPhrases[TalkPhraseKind], b: TalkPhrases[TalkPhraseKind]): boolean => a.map((p) => p.text).join("\n") === b.map((p) => p.text).join("\n");
 
-/** `hearing`: one is being picked by saying it. `trying`: three tries. */
-type Step = "pick" | "hearing" | "trying" | "tried";
+/** `hearing`: one is being picked by saying it. `checking`: before the microphone opens. `trying`: three tries. */
+type Step = "pick" | "hearing" | "checking" | "trying" | "tried";
 
 export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge; readonly active: boolean }) {
   const bridge = api.talkPhrases;
-  const talking = useTalking(api);
+  const inTalk = useTalking(api);
+  const trying = useTrying(api);
   const [phrases, setPhrases] = useState<TalkPhrases | undefined>(undefined);
   const [open, setOpen] = useState<TalkPhraseKind | undefined>(undefined);
   const [step, setStep] = useState<Step>("pick");
@@ -41,6 +42,14 @@ export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge
   const [problem, setProblem] = useState<TalkPhraseProblem | undefined>(undefined);
   const [note, setNote] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  /** A talk or the other section has the microphone. */
+  const talking = inTalk || (trying && step !== "hearing" && step !== "trying");
+  const edit = useRef<HTMLLIElement>(null);
+  // What had the focus can be gone after each step.
+  useEffect(() => {
+    if (open === undefined || step === "hearing" || step === "checking") return;
+    (edit.current?.querySelector<HTMLElement>(step === "pick" ? "input" : "[role=status]") ?? edit.current)?.focus();
+  }, [open, step, phrases]);
   // Only the newest answer counts, and none after the owner left.
   const asked = useRef(0);
 
@@ -88,9 +97,13 @@ export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge
   const test = async (kind: TalkPhraseKind): Promise<void> => {
     again();
     const mine = asked.current;
+    setStep("checking");
     const found = await bridge.check(kind, text).catch(() => "empty" as const);
     if (mine !== asked.current) return;
-    if (found !== null) return setProblem(found);
+    if (found !== null) {
+      setStep("pick");
+      return setProblem(found);
+    }
     setStep("trying");
     const ended = await whileTrying(api, () => bridge.listen(kind, text));
     if (mine !== asked.current) return;
@@ -153,7 +166,7 @@ export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge
             if (open !== kind) return [row];
             return [
               row,
-              <li key={`${kind}-edit`} className="settings-phrase" data-testid={IDS.talkPhraseEdit}>
+              <li key={`${kind}-edit`} className="settings-phrase" data-testid={IDS.talkPhraseEdit} ref={edit} tabIndex={-1}>
                 <ul className="settings-phrase-mine" aria-label={`Phrases for ${title}`}>
                   {mine.map((p) => (
                     <li key={p.text}>
@@ -170,7 +183,7 @@ export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge
                 </ul>
                 {mine.length >= TALK_PHRASES_MOST ? (
                   <p className="settings-cap">{PROBLEMS.full}</p>
-                ) : step === "pick" || step === "hearing" ? (
+                ) : step === "pick" || step === "hearing" || step === "checking" ? (
                   <>
                     <TextField
                       label={label}
@@ -178,7 +191,7 @@ export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge
                       maxLength={60}
                       autoComplete="off"
                       spellCheck={false}
-                      disabled={step === "hearing"}
+                      disabled={step !== "pick"}
                       hint={offers.length === 0 ? "Two or three words work best." : `Two or three words work best. In a test, ${quoted(offers)} ${offers.length === 1 ? "was" : "were"} heard every time.`}
                       {...(problem === undefined ? {} : { error: PROBLEMS[problem] })}
                       onChange={(e) => {
@@ -190,18 +203,19 @@ export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge
                       }}
                     />
                     <div className="settings-phrase-acts">
-                      <Button size="row" variant="primary" disabled={text.trim() === "" || step === "hearing" || talking || busy} onClick={() => void test(kind)}>
+                      <Button size="row" variant="primary" disabled={text.trim() === "" || step !== "pick" || talking || busy} onClick={() => void test(kind)}>
                         Test it: say it 3 times
                       </Button>
-                      <Button size="row" variant="secondary" disabled={step === "hearing" || talking || busy} onClick={() => void speak(kind)}>
+                      <Button size="row" variant="secondary" disabled={step !== "pick" || talking || busy} onClick={() => void speak(kind)}>
                         {step === "hearing" ? "Listening. Say it now" : "Say it instead"}
                       </Button>
                     </div>
+                    {step === "checking" ? <p className="settings-cap">Wait a moment. If {WORDS.system} asks about the {WORDS.keyStore}, answer that first.</p> : null}
                     {talking ? <p className="settings-cap">{ENDED.talking}</p> : null}
                   </>
                 ) : (
                   <>
-                    <p role="status">{verdict ?? SAY_IT}</p>
+                    <p role="status" tabIndex={-1}>{verdict ?? SAY_IT}</p>
                     <TryList tries={tries.map((t) => ({ ...t, same: t.same || (result?.ways.includes(t.words) ?? false) }))} going={step === "trying"} />
                     {works && result.often ? (
                       <p className="settings-notice" data-tone="attention">
@@ -227,7 +241,7 @@ export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge
                 )}
                 {same(mine, TALK_PHRASES[kind]) ? null : (
                   <div className="settings-phrase-acts">
-                    <Button size="row" variant="ghost" disabled={busy} onClick={() => void change(bridge.reset(kind), "Nothing changed. One of the first phrases may be too close to one you have for the other.")}>
+                    <Button size="row" variant="ghost" disabled={busy} onClick={() => void change(bridge.reset(kind), "Nothing changed. One of the first phrases may be too close to words you use for something else.")}>
                       Go back to {quoted(TALK_PHRASES[kind].map((p) => p.text))}
                     </Button>
                   </div>
