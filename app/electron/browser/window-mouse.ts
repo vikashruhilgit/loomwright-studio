@@ -20,10 +20,16 @@ export function keepMouse(contents: WebContents, framed: BaseWindow, used: boole
  *
  * Not for a page the owner uses: its keyboard and its file dialogs would belong to the hidden window too.
  */
-function staysWith(contents: WebContents, framed: BaseWindow): boolean {
+const staysWith = (contents: WebContents, framed: BaseWindow): boolean => giveTo(contents, framed);
+
+/**
+ * The page belongs to this window from now on, whether it is in it or not. A page in no window yet belongs to none, and what it marks
+ * then is kept: a window with a frame (Studio's on Linux) later ignores the correction too. So a page is given to its window at once.
+ */
+export function giveTo(contents: WebContents, window: BaseWindow): boolean {
   const { _setOwnerWindow: give } = contents as unknown as { _setOwnerWindow?: (window: BaseWindow) => void };
   if (typeof give !== "function") return false;
-  give.call(contents, framed);
+  give.call(contents, window);
   return true;
 }
 

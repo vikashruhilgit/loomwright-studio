@@ -101,6 +101,21 @@ test("beside a page the owner opened", async () => {
   await studioKeepsTheMouse(studio, () => there(studio));
 });
 
+// The page is drawn before Studio's rule reaches it, as happens now and then on a busy machine.
+test("beside a page the owner opened, when the rule comes late", async () => {
+  await app.evaluate(({ app: electron }) => {
+    electron.on("web-contents-created", (_event, contents) => {
+      const insert = contents.insertCSS.bind(contents);
+      contents.insertCSS = async (...what) => {
+        await new Promise((done) => setTimeout(done, 700));
+        return insert(...what);
+      };
+    });
+  });
+  const studio = await ownerOpens("http://one.test/");
+  await studioKeepsTheMouse(studio, () => there(studio));
+});
+
 /** The frames in the owner's page: whether each still calls itself a title bar, and whether it runs in a process of its own. */
 const framesOf = (address: string) => app.evaluate(async ({ webContents }, url) => {
   const main = webContents.getAllWebContents().find((one) => one.getURL() === url)?.mainFrame;
