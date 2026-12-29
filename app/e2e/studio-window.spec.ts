@@ -142,7 +142,7 @@ test("the title bar moves the window, and its buttons can still be pressed", asy
   const before = await bounds();
   await input.drag(await at(100, 10), await at(160, 50));
   await expect.poll(async () => (await bounds()).x).toBeGreaterThan(before.x + 20);
-  expect((await bounds()).y).toBeGreaterThan(before.y + 10);
+  await expect.poll(async () => (await bounds()).y).toBeGreaterThan(before.y + 10);
 });
 
 test("closing the window ends what it held, and the next one works like the first", async () => {

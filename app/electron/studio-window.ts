@@ -23,8 +23,9 @@ export function createStudioWindow({ webPreferences, ...frame }: BrowserWindowCo
   window.on("resize", fit);
   // The keyboard is Studio's whenever the window has it.
   window.on("focus", () => webContents.focus());
-  // What the window held would otherwise go on without it.
+  // Neither stays without the other: no contents that nobody sees, and no empty window.
   window.once("closed", () => webContents.close());
+  webContents.once("destroyed", () => (window.isDestroyed() ? undefined : window.close()));
   webContents.once("did-finish-load", () => (window.isDestroyed() ? undefined : drawn()));
   return Object.assign(window, { webContents });
 }

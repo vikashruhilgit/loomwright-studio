@@ -16,6 +16,7 @@ vi.mock("electron", async () => {
     }
     getContentBounds = () => this.size;
     isDestroyed = () => this.gone;
+    close = vi.fn();
   }
   class WebContentsView {
     readonly webContents = contents();
@@ -58,8 +59,16 @@ describe("Studio's window", () => {
     (window as unknown as { gone: boolean }).gone = true;
     window.emit("closed");
     expect(window.webContents.close).toHaveBeenCalledOnce();
+    window.webContents.emit("destroyed");
+    expect(window.close).not.toHaveBeenCalled();
     // Closed while it was still loading.
     (window.webContents as unknown as EventEmitter).emit("did-finish-load");
     expect(drawn).not.toHaveBeenCalled();
+  });
+
+  it("closes when its contents end by themselves, so no empty window stays", () => {
+    const window = createStudioWindow(OPTIONS, vi.fn());
+    window.webContents.emit("destroyed");
+    expect(window.close).toHaveBeenCalledOnce();
   });
 });
