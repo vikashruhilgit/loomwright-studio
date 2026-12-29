@@ -554,6 +554,8 @@ describe("an owner decision on a conversation's card", () => {
     relayRequirementDecision(store, "approval:73", T0);
     const thread = threadTurns(store, 1)[0]!.thread_id;
     await drainRequirementRelays(held, thread);
+    // Nothing in this process knows of it yet, as after a restart: the due work finds it in the store.
+    await drainWaitingRelays(held);
     await drainWaitingRelays(held);
     const before = fake.started.length;
     waits = undefined;

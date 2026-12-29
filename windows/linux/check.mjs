@@ -270,9 +270,9 @@ async function check() {
   }
   await step("each tool prints its version", 90, tools);
   await step("the two users", 90, users);
-  await step("unsaved work", 60, unsavedWork);
   await step("the starter", 90, starter);
   await step("the two views of the files", 90, views);
+  await step("unsaved work", 60, unsavedWork); // After the views, which give some folders in the kernel's home to the sessions.
   await step("the box around a session", 180, box);
   await step("a conversation in the box", 180, talk);
   await kernel();

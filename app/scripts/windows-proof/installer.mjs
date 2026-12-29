@@ -162,7 +162,8 @@ function ordinaryUser() {
     "$($p.ExitCode) $(Test-Path 'C:\\Users\\ordinary\\AppData\\Local\\Programs\\loomwright-studio-app\\Loomwright Studio.exe')"`, 200_000);
 }
 
-const asStudio = (script) => inLinux(["/opt/studio/closed", "studio", "bash", "-c", script]);
+// Projects are the sessions' own (D259).
+const inProjects = (script) => inLinux(["/opt/studio/closed", "studio-work", "bash", "-c", script]);
 const PROJECTS = `
   set -e; mkdir -p ~/projects; cd ~/projects
   for p in shop-site notes; do
@@ -171,7 +172,7 @@ const PROJECTS = `
     git -C $p remote add origin https://example.invalid/$p.git; git -C $p update-ref refs/remotes/origin/main HEAD
   done
   echo changed > shop-site/a`;
-const projectIsThere = () => asStudio("cat ~/projects/shop-site/a");
+const projectIsThere = () => inProjects("cat ~/projects/shop-site/a");
 
 async function check() {
   expect("an ordinary user can install it", await step("an ordinary user installs it", 210, async () => ordinaryUser()), "0 True");
@@ -191,7 +192,7 @@ async function check() {
   await bringIn(LINUX, linuxFile, DISK);
   start(`"${EXE}"`);
   const first = await step("the kernel runs", 120, () => running());
-  await asStudio(PROJECTS);
+  await inProjects(PROJECTS);
   writeFileSync(SETTINGS, "made up");
 
   // The update starts straight after Studio says that a key is saved.

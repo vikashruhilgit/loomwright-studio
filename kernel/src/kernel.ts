@@ -66,6 +66,7 @@ import { platformFence } from "./fence/index.js";
 import { RunNotes } from "./fence/run-notes.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
+import { workStarter } from "./sessions/work-user.js";
 import { Store, resolveDataDir } from "./store/store.js";
 import { cardDeliveryNote, deliverCardAnswer, recoverCardDeliveries, relaySentNote, sendRelayedCardAnswer } from "./loomwright/lane-card.js";
 import { coordinatesOpenLaneRun, heldScopesOf, installOfSession } from "./loomwright/lane-view.js";
@@ -672,7 +673,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       now,
       loomwright: loomwrightSettings,
       sessions: manager,
-      runWaits: (checkout) => manager.runWaits(checkout, true),
+      ...(workStarter() === undefined ? {} : { runWaits: (checkout: string) => manager.runWaits(checkout, true) }),
       baseEnv: env,
       // lq8 (D60): a page start's `--parallel` needs the api-key provider; the lane watch and the owner's lane answer
       // use the manager's lane command env and stop.

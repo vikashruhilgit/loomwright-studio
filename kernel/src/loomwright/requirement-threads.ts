@@ -418,7 +418,15 @@ function turnTextOf(text: string): string {
 const waitingThreads = new WeakMap<Store, Set<number>>();
 
 export async function drainWaitingRelays(deps: RequirementThreadDeps): Promise<void> {
-  const ids = [...(waitingThreads.get(deps.actions.store) ?? [])];
+  const store = deps.actions.store;
+  if (deps.actions.runWaits === undefined) return;
+  let waiting = waitingThreads.get(store);
+  if (waiting === undefined) {
+    // The kernel has just started: what waited when the last one ended is only in the store.
+    waiting = new Set(store.prepare<[], number>("SELECT DISTINCT thread_id FROM requirement_relays WHERE turn_id IS NULL AND decision = 'approved'").pluck().all());
+    waitingThreads.set(store, waiting);
+  }
+  const ids = [...waiting];
   for (const id of ids) await drainRequirementRelays(deps, id);
 }
 
@@ -443,7 +451,7 @@ export async function drainRequirementRelays(deps: RequirementThreadDeps, thread
   if (session === undefined || !hasEnded(session.status) || session.status === "interrupted" || session.status === "orphaned") return undefined;
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
   if (!shape.ok) {
-    if (shape.error === "project_busy") waitingThreads.set(store, (waitingThreads.get(store) ?? new Set()).add(threadId));
+    if (shape.error === "project_busy") waitingThreads.get(store)?.add(threadId);
     return undefined;
   }
   const now = deps.actions.now().toISOString();
