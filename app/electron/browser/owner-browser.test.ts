@@ -98,10 +98,11 @@ beforeEach(() => {
   electron.made.length = 0;
   electron.hooks.partitions.length = 0;
   proxy.closed = 0;
-  window = studio();
+  // Its own, so that a timer of the test before can't reach it.
+  const own = (window = studio());
   told = [];
   names = {};
-  browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
+  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
   browser.attend(window as unknown as StudioWindow);
 });
 
@@ -238,13 +239,26 @@ describe("tabs", () => {
     next.destroyed = true;
     next.emit("destroyed");
     expect(clicked("mouseDown")).toBe(true);
-    // One out of sight that closes itself holds nothing up.
-    const third = await opened("https://ferry.example/");
+    // Unless the owner just clicked in it: a second click may be on its way.
+    const last = await opened("https://ferry.example/");
+    last.emit("input-event", {}, { type: "mouseDown" });
+    last.destroyed = true;
+    last.emit("destroyed");
+    expect(clicked("mouseDown")).toBe(false);
+  });
+
+  it("a page out of sight that closes itself holds no click back", async () => {
+    await opened();
+    const second = await opened("https://weather.example/");
+    browser.put(PLACE, "none");
     browser.act({ do: "pick", tab: 1 });
-    third.destroyed = true;
-    third.emit("destroyed");
-    expect(clicked("mouseDown")).toBe(true);
+    second.destroyed = true;
+    second.emit("destroyed");
+    let stopped = false;
+    window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type: "mouseDown" });
+    expect(stopped).toBe(false);
     expect(window.views[0]).toBe("studio");
+    expect(window.views).toHaveLength(2);
   });
 
   it("a page's notices are limited to one until the owner does something with it", async () => {

@@ -37,6 +37,8 @@ const STUDIOS_KEYS = /^[1-9jkltwr,]$/;
 const NOT_TYPING = /^(?:[1-9jkltwr,hmq]|meta|control|shift|alt)$/;
 /** How long clicks are held back after a page closed itself, and how long until that can happen again. */
 const [HOLD_MS, HOLD_AGAIN_MS] = [500, 3_000];
+/** The owner may be in the middle of a double click for this long after a press. */
+const CLICKED_MS = 700;
 /** The window hears of a change at most this often: a page can change its title and address without end. */
 const TELL_EVERY_MS = 100;
 const LONGEST_ADDRESS = 2_048;
@@ -83,6 +85,8 @@ interface Page {
   noted: boolean;
   /** When the owner last clicked or typed in it. */
   pressed: number;
+  /** When a mouse button last went down in it. */
+  clicked: number;
 }
 
 interface Tab {
@@ -346,7 +350,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       },
     });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, clicked: -Infinity };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -361,6 +365,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       return { action: "deny" };
     });
     contents.on("input-event", (_event, input) => {
+      if (input.type === "mouseDown") page.clicked = performance.now();
       if (input.type === "mouseUp") pressedIn(page);
     });
     contents.on("before-input-event", (event, input) => onKey(event, input, tab));
@@ -436,10 +441,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     // A page may close itself. Then its tab closes, as in any browser.
     contents.on("destroyed", () => {
       if (!live()) return;
-      // Not for a page out of sight, nor again for the next one in a row: they could keep the owner from clicking.
+      // Not for a page out of sight, nor again for the next one in a row unless the owner just clicked in it: they could keep the owner
+      // from clicking.
       if (shown?.view === view && !shown.covered) {
         next = undefined;
-        if (performance.now() > noClicksUntil + HOLD_AGAIN_MS) {
+        if (performance.now() - page.clicked < CLICKED_MS || performance.now() > noClicksUntil + HOLD_AGAIN_MS) {
           noClicksUntil = performance.now() + HOLD_MS;
           setTimeout(settle, HOLD_MS + 10);
         }

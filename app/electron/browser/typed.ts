@@ -11,7 +11,7 @@ function namesPlace(text: string): boolean {
   try {
     const host = bareHost(new URL(`https://${text}`).hostname);
     // `42`, `16:9` and `4.5/10` are numbers, though a browser reads each as an address. Only the short forms of this computer's own are taken for one.
-    if (/^\d+(?:\.\d+){0,2}\.?(?:[:/?#]|$)/.test(text)) return host.startsWith("127.") && /[.:]|^\d{9}/.test(text);
+    if (/^\d+(?:\.\d+){0,2}\.?(?:[:/?#\\]|$)/.test(text)) return host.startsWith("127.") && /[.:/?#]/.test(text);
     return host === "localhost" || isIP(host) !== 0 || /\.(?:xn--[a-z0-9-]+|[a-z]{2,})$/.test(host);
   } catch {
     return false;
@@ -26,6 +26,11 @@ export function addressFor(typed: string): string | undefined {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^(?:about|blob|data|file|javascript|view-source):/i.test(text)) return text;
   // A name and password before a site, and a name in the owner's own network with its port: neither goes to a search engine.
   if (/^[^\s/:@]+:(?:\S.*)?@\S+$/.test(text) || /^(?=[^:]*[a-z])[a-z0-9-]+:\d{1,5}(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
+  // A name and password among other words, and a file of the owner's.
+  const secret = /(?:^|\s)([^\s/:@]+:\S*@\S+)/.exec(text)?.[1];
+  if (secret !== undefined) return secret.includes("://") ? secret : `https://${secret}`;
+  if (/^(?:~?\/|[a-z]:\\)/i.test(text)) return `file:${text}`;
+  if (/^::1(?:[/?#]|$)/.test(text)) return "https://[::1]";
   if (isIP(text) === 6) return `https://[${text}]`;
   return namesPlace(text) ? `https://${text}` : searchFor(text);
 }
