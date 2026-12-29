@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PROVEN_ON, handsOff } from "./hands-off";
 import { createBrowserOnScreen, placeIn } from "./on-screen";
 import type { BrowserEvent, BrowserResult } from "./types";
@@ -43,15 +43,11 @@ function setUp(can = true) {
     state: () => ({ open, shown }),
     onEvent: (listener: (event: BrowserEvent) => void) => (listeners.push(listener), () => undefined),
   };
-  const focus = { window: true, studio: true };
-  const contents = Object.assign(new EventEmitter(), { getZoomFactor: () => 1, isFocused: () => focus.studio, focus: vi.fn(() => void (focus.studio = true)) });
-  const window = { webContents: contents, getContentBounds: () => ({ x: 9, y: 9, ...WINDOW }), isDestroyed: () => false, isFocused: () => focus.window };
+  const window = { webContents: { getZoomFactor: () => 1 }, getContentBounds: () => ({ x: 9, y: 9, ...WINDOW }), isDestroyed: () => false };
   const told: boolean[] = [];
   const onScreen = createBrowserOnScreen({ can, browser, window: () => window as never, tell: (is) => void told.push(is) });
   return {
     browser,
-    contents,
-    focus,
     onScreen,
     told,
     opens: () => ((open = true), emit("opened")),
@@ -110,45 +106,6 @@ describe("the page in Studio's window", () => {
     onScreen.put(PLACE);
     expect(onScreen.put({ x: "0" })).toBe(false);
     expect(browser.state().shown).toBe(false);
-  });
-});
-
-describe("the keyboard, after a click on the page", () => {
-  beforeEach(() => void vi.useFakeTimers());
-  afterEach(() => void vi.useRealTimers());
-  const clickOnPage = (s: ReturnType<typeof setUp>): void => {
-    s.focus.studio = false;
-    s.contents.emit("blur");
-  };
-
-  it("goes back to Studio, also when the first try comes too early", () => {
-    const s = setUp();
-    s.opens();
-    s.onScreen.put(PLACE);
-    s.contents.focus.mockImplementationOnce(() => undefined);
-    clickOnPage(s);
-    expect(s.contents.focus).not.toHaveBeenCalled();
-    vi.runAllTimers();
-    expect(s.contents.focus).toHaveBeenCalledTimes(2);
-  });
-  it("is left alone when another app has it, when the page isn't shown, and after a few tries", () => {
-    const s = setUp();
-    s.opens();
-    s.onScreen.put(PLACE);
-    s.focus.window = false;
-    clickOnPage(s);
-    vi.runAllTimers();
-    expect(s.contents.focus).not.toHaveBeenCalled();
-    s.focus.window = true;
-    s.contents.focus.mockImplementation(() => undefined);
-    clickOnPage(s);
-    vi.runAllTimers();
-    expect(s.contents.focus).toHaveBeenCalledTimes(10);
-    s.onScreen.put(null);
-    s.contents.focus.mockClear();
-    clickOnPage(s);
-    vi.runAllTimers();
-    expect(s.contents.focus).not.toHaveBeenCalled();
   });
 });
 

@@ -147,16 +147,16 @@ async function boxes(page: Page, id: string): Promise<(({ x: number; y: number; 
 const switchNamed = (page: Page, name: string): Locator => page.getByRole("switch", { name });
 
 /**
- * The window's own size, from the main process (`BrowserWindow.getSize()`, the outer size `main.ts` sets): on Linux the frame
+ * The window's own size, from the main process (`BaseWindow.getSize()`, the outer size `main.ts` sets): on Linux the frame
  * and menu bar take about 27px of it, so the renderer's `innerHeight` is shorter than the window; on macOS they coincide.
  */
 async function windowSize(): Promise<number[]> {
-  return (await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getSize())) ?? [];
+  return (await app?.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getSize())) ?? [];
 }
 
 /** Resize the already-launched window (the same path as `settings.spec.ts`), wait until the window is that size and the page is that wide (the layout breakpoints read the width only). */
 async function resizeWindow(page: Page, width: number, height: number): Promise<void> {
-  await app?.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setSize(size.width, size.height), { width, height });
+  await app?.evaluate(({ BaseWindow }, size) => BaseWindow.getAllWindows()[0]?.setSize(size.width, size.height), { width, height });
   await expect.poll(windowSize, { message: `the window is ${width}x${height}` }).toEqual([width, height]);
   await expect.poll(() => page.evaluate(() => window.innerWidth), { message: `the page is ${width}px wide` }).toBe(width);
   await settle(page);

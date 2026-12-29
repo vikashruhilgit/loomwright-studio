@@ -74,8 +74,8 @@ async function shoot(page: Page, state: string, testInfo: TestInfo): Promise<voi
   mkdirSync(dir, { recursive: true });
   await page.mouse.move(0, 0);
   for (const [name, px] of Object.entries(WIDTHS)) {
-    await app?.evaluate(({ BrowserWindow }, w) => {
-      for (const win of BrowserWindow.getAllWindows()) win.setContentSize(w, 860);
+    await app?.evaluate(({ BaseWindow }, w) => {
+      for (const win of BaseWindow.getAllWindows()) win.setContentSize(w, 860);
     }, px);
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(px);
     const wide = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".integrations, .integrations-list, .integrations-detail")].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className));

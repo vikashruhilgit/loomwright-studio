@@ -23,6 +23,24 @@
   padding: var(--space-5);
   background: var(--surface);
 }
+/* The page lies below the window and shows through its box. Everywhere else the ground stays: `.main` and `.content` lose theirs,
+   and the box throws it around itself, under whatever stands beside it. A part of `.main` without a ground gets one (`:where`, so
+   its own always wins). */
+.main:has(.browser-live[data-there]),
+.browser-live[data-there] {
+  background: transparent;
+}
+.main:has(.browser-live[data-there]) > .content {
+  isolation: isolate;
+}
+.browser:has(> .browser-live[data-there]) {
+  position: relative;
+  z-index: -1;
+  box-shadow: 0 0 0 100vmax var(--ground);
+}
+:where(.main:has(.browser-live[data-there]) > :not(.content)) {
+  background: var(--ground);
+}
 .quit-actions {
   justify-content: flex-start;
 }

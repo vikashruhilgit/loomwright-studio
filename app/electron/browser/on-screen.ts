@@ -2,12 +2,11 @@
 // file puts the page there and keeps it there: also when a task's page ends and its next one opens.
 //
 // - The window can only name a place. It never gets the page, its address or its content from here.
-// - The page takes no input (`hands-off.ts`), but a click on it still takes the keyboard from Studio, so it is given back.
-import type { BrowserWindow, Rectangle } from "electron";
+// - Studio lies above the page (`../studio-window.ts`), so the owner's clicks and keys are Studio's. The page takes no input either
+//   (`hands-off.ts`): one lock doesn't lean on the other.
+import type { Rectangle } from "electron";
+import type { StudioWindow } from "../studio-window";
 import type { StudioBrowser } from "./browser";
-
-const KEYBOARD_WAIT_MS = 50;
-const KEYBOARD_TRIES = 10;
 
 export interface BrowserOnScreen {
   /** Whether the page may be shown on this system at all. */
@@ -31,22 +30,8 @@ export function placeIn(place: unknown, zoom: number, size: { readonly width: nu
   return cut.width > 0 && cut.height > 0 ? cut : undefined;
 }
 
-export function createBrowserOnScreen({ can, browser, window, tell }: { readonly can: boolean; readonly browser: Pick<StudioBrowser, "show" | "hide" | "state" | "onEvent">; readonly window: () => BrowserWindow | undefined; readonly tell: (shown: boolean) => void }): BrowserOnScreen {
+export function createBrowserOnScreen({ can, browser, window, tell }: { readonly can: boolean; readonly browser: Pick<StudioBrowser, "show" | "hide" | "state" | "onEvent">; readonly window: () => StudioWindow | undefined; readonly tell: (shown: boolean) => void }): BrowserOnScreen {
   let wanted: unknown = null;
-  const watched = new WeakSet<BrowserWindow>();
-
-  /** Giving it back during the click itself does nothing, so this looks again until Studio has it. */
-  const giveBackKeyboard = (from: BrowserWindow): void => {
-    let tries = 0;
-    const look = (): void => {
-      // Another app in front, or Studio already has it: nothing to give back.
-      if (from.isDestroyed() || !browser.state().shown || !from.isFocused() || from.webContents.isFocused() || tries === KEYBOARD_TRIES) return;
-      tries += 1;
-      from.webContents.focus();
-      setTimeout(look, KEYBOARD_WAIT_MS);
-    };
-    setTimeout(look, KEYBOARD_WAIT_MS);
-  };
 
   const apply = (): boolean => {
     const target = window();
@@ -54,10 +39,6 @@ export function createBrowserOnScreen({ can, browser, window, tell }: { readonly
     if (!can || target === undefined || place === undefined) {
       browser.hide();
       return false;
-    }
-    if (!watched.has(target)) {
-      watched.add(target);
-      target.webContents.on("blur", () => giveBackKeyboard(target));
     }
     return browser.show(target, place).ok;
   };
