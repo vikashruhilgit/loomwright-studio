@@ -1,6 +1,7 @@
 // A message the owner said out loud (D216, D232): what `POST /ask` takes, what the session that answers it is given, and
 // that nothing but the owner's own message counts as spoken. The hold on changes: `talk-access.test.ts`.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { CHAT_TOOL_FULL_NAMES } from "../src/brain/chats.js";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -74,7 +75,8 @@ describe("what a talk is given", () => {
     expect(typed?.policy.talk).toBeUndefined();
     expect(spoken?.prompt).toContain(`## Spoken\n\n${SPOKEN_LINES}`);
     expect(typed?.policy.onlyAllowedTools).toBeUndefined();
-    expect(typed?.policy.allowedTools).toEqual(PROPOSED_ALLOWED_TOOLS);
+    // D273: and those that write in others' chats, which no talk has.
+    expect(typed?.policy.allowedTools).toEqual([...PROPOSED_ALLOWED_TOOLS, ...CHAT_TOOL_FULL_NAMES]);
     expect(typed?.policy.allowedBashPrefixes).toEqual(["git status"]);
     expect(typed?.prompt).not.toContain("## Spoken");
   });

@@ -115,6 +115,7 @@ import {
 import type { AgentAuditKind, Charter } from "./charter-files.js";
 import { charterReadiness, openFlagsSentence, readinessFloorLines, readinessNeverConflict, wrightDutyRefusal } from "./charter-readiness.js";
 import type { ReadinessResult, TrackerConnectionState, TrackerEnv } from "./charter-readiness.js";
+import { MAX_AGENT_CHAIN } from "./other-chats.js";
 import { getAgent, listAgents } from "./registry.js";
 import type { AgentRow } from "./registry.js";
 import { agentSettingsPath, mergeConnectorsGrant, parseConnectorsGrant, readAgentSettings } from "./settings.js";
@@ -231,11 +232,11 @@ function enforcedLine(never: readonly string[], allowedTools: readonly string[],
   return `enforced: never: ${listText(never)}; tools: ${listText(allowedTools)}; bash prefixes: ${listText(prefixes, true)}${grant}`;
 }
 
-/** Each limit as `<key> <n> (proposed)` or `<key> not set (no limit)`. */
+/** Each limit as `<key> <n> (proposed)` or `<key> not set (no limit)`; the depth not set is Studio's own stop (D268). */
 function limitsLine(limits: Charter["limits"]): string {
   const parts = CHARTER_LIMIT_KEYS.map((key) => {
     const value = limits?.[key];
-    return value === undefined ? `${key} not set (no limit)` : `${key} ${value} (proposed)`;
+    return value === undefined ? `${key} not set (${key === "delegation_depth" ? `Studio stops at ${MAX_AGENT_CHAIN}` : "no limit"})` : `${key} ${value} (proposed)`;
   });
   return `limits: ${parts.join("; ")}`;
 }
@@ -506,7 +507,7 @@ const createTool = defineTool({
     "Before the owner sees it, the kernel checks that every duty's jobs are granted and every granted job has what it needs (a workspace that is a git checkout with a GitHub remote for a code job, a connector grant, the Claude tools and shell commands its work needs); anything open is shown to the owner and told to you after the held reason, with the fix to propose: say it to the owner. " +
     "When the owner asks for a crew member, draft it straight into the held approval with this call and refine it with an update (kernel_agent_update, once the member exists); never leave a proposal only in chat text. " +
     "Every value the owner did not state is your proposal: say so to the owner. Put each \"never …\" the owner said into both the prose boundaries and the enforced tool_policy.never (only never is enforced; boundaries are guidance). " +
-    "Propose limits and limits.delegation_depth, and never let the owner think they are already set: an unset limit is no limit. " +
+    `Propose limits and limits.delegation_depth (requests in a row between agents with no word from the owner), and never let the owner think they are already set: an unset limit is no limit, except that Studio itself stops such a row at ${MAX_AGENT_CHAIN} requests. ` +
     "connectors is your proposal of the GitHub grant, never a default: say so to the owner; it takes effect only if the owner approves this call, and no later update changes it. " +
     "ClickUp and Jira access is never in a charter and never yours to propose: when a ticket duty's tracker is one of them, the kernel flags that the member can't read its tickets yet, and the owner ticks the access on the held card, granted when they approve; tell the owner so. " +
     "The kernel always holds this call for the owner, showing the role.md and settings file it would write and what it enforces; end your turn. " +
@@ -638,10 +639,10 @@ function sha256Of(bytes: Buffer): string {
  * the row's. The result is checked as a charter (the row's `charter_json`
  * prose and the new values) by `validateCharter`, so every value passes the
  * charter's own rules. Refuses `invalid_input`, naming the field.
- * `owner` is the owner's Edit (`./edit.ts`): the prose to check in place of the row's, and the browser (D230), which is
- * no part of a charter. Wright's tool has none, so no session's change can hold either.
+ * `owner` is the owner's Edit (`./edit.ts`): the prose to check in place of the row's, and the browser (D230)
+ * and the other chats (D273), which are no part of a charter. Wright's tool has none, so no session's change can hold either.
  */
-export function mergeUpdate(store: Store, row: AgentRow, file: string, bytes: Buffer, changes: Changes, owner?: { readonly persona: unknown; readonly duties: unknown; readonly boundaries: unknown; readonly browser?: unknown }): Omit<Merged, "sha256"> | Refused {
+export function mergeUpdate(store: Store, row: AgentRow, file: string, bytes: Buffer, changes: Changes, owner?: { readonly persona: unknown; readonly duties: unknown; readonly boundaries: unknown; readonly browser?: unknown; readonly other_chats?: unknown }): Omit<Merged, "sha256"> | Refused {
   let current: unknown;
   try {
     current = JSON.parse(bytes.toString("utf8"));
@@ -694,9 +695,11 @@ export function mergeUpdate(store: Store, row: AgentRow, file: string, bytes: Bu
     }
     if (touched) next.limits = limits;
   }
-  if (owner?.browser !== undefined && !same(current.browser, owner.browser)) {
-    next.browser = owner.browser;
-    found.push({ field: "browser", old: current.browser, new: owner.browser });
+  for (const key of ["browser", "other_chats"] as const) {
+    const value = owner?.[key];
+    if (value === undefined || same(current[key], value)) continue;
+    next[key] = value;
+    found.push({ field: key, old: current[key], new: value });
   }
   const fileChanged = found.length > 0;
   const displayName = changes.display_name ?? row.display_name;

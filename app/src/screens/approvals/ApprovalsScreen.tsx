@@ -77,6 +77,7 @@ import { cardName, cardTitle } from "../../components/EventCard/CardHeader";
 import { FailureLine } from "../../components/Failure/Failure";
 import type { FailureReport } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
+import { alreadyAnswered } from "../../components/Failure/failure-model";
 import { List } from "../../components/List/List";
 import type { ListDataItem } from "../../components/List/List";
 import { liveStoreFor, useResource } from "../../store/react";
@@ -88,6 +89,7 @@ import { CharterDisplay } from "./CharterDisplay";
 import { EnableAlreadyLive, EnableModeChoice, EnableModeUnknown, heldEnableMode } from "./EnableModeChoice";
 import type { EnableMode, HeldEnableMode, PlaybooksRead } from "./EnableModeChoice";
 import { nextOwnerGrant, trackerLine } from "./charterBlocks";
+import { actionTitle, loomwrightStepWords } from "./loomwright-step";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
 import { OwnerHold } from "./OwnerHold";
@@ -234,7 +236,7 @@ function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): st
 /** The list row's title: an email card's subject is the owner's to see here, never in the card's `action`. */
 function rowTitle(a: Approval): string {
   const email = emailApprovalOf(a);
-  return cardTitle(a.id, email === undefined ? (accessRequestOf(a)?.title ?? printable(a.action)) : emailRowTitle(email));
+  return cardTitle(a.id, email === undefined ? (accessRequestOf(a)?.title ?? actionTitle(a)) : emailRowTitle(email));
 }
 
 /** The mailbox an email goes from, in the list row (D226). */
@@ -553,8 +555,9 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         return;
       }
       setNotice(approval.id, {
-        tone: "danger",
-        ...failed(result, { action: decision === "deny" ? "Deny a card" : "Allow a card", request: `${req.method} ${req.path}`, undone: "this answer changed nothing", check: "Look at the card again before you answer it a second time." }),
+        // A card that already had its answer is no failure: the words say what became of it.
+        tone: result !== undefined && !result.ok && "body" in result && result.body.error === "approval_not_pending" ? "attention" : "danger",
+        ...failed(result, { action: decision === "deny" ? "Deny a card" : "Allow a card", request: `${req.method} ${req.path}`, undone: "this answer changed nothing", check: "Look at the card again before you answer it a second time.", refused: (code, _status, body) => alreadyAnswered(code, body, questions !== undefined) }),
       });
       if (result !== undefined && !result.ok && "body" in result && result.body.error === "approval_not_pending") store.refetch("approvals");
     },
@@ -1021,13 +1024,13 @@ function ApprovalDetail({
 }: ApprovalDetailProps) {
   const titleId = useId();
   const [trackerOpen, setTrackerOpen] = useState<McpConnectionKind | null>(null);
-  const reasonId = useId();
   const willLine = kernelWillLine(a);
   const link = approvalLink(a, playbooks);
   const merge = mergeApprovalOf(a);
   const memory = memoryProposalOf(a);
   const skill = skillProposalOf(a);
   const access = accessRequestOf(a);
+  const step = loomwrightStepWords(a);
   // D220: an email to send, drawn whole; its payload is the same words again.
   const email = emailApprovalOf(a);
   // 28o: a run's question to the owner, answered once with a pick per question.
@@ -1036,11 +1039,10 @@ function ApprovalDetail({
   // A merge or a memory proposal is asked every time: no Always button (wa-f adds the memory proposal, D52 the skill, 28o a question).
   // D107: a kernel-held card (the run-login card, the watchdog's, ...) has the kernel's own two answers and no Always.
   const held = heldChoiceLabels(a);
-  const noAlways = held !== undefined || isMergeApproval(a) || isMemoryProposal(a) || isSkillProposal(a) || isOwnerQuestion(a);
+  // A card no playbook asked for can have no standing allowance either; ⇧A says so (`decide`).
+  const noAlways = held !== undefined || isMergeApproval(a) || isMemoryProposal(a) || isSkillProposal(a) || isOwnerQuestion(a) || alwaysRefusalFor(a) !== undefined;
   // A held charter's display in plain words first; `undefined` (any other display, or one with no plain block) keeps the `<pre>`.
   const charter = a.display !== undefined && isCharterApproval(a) ? charterDisplayParts(a.display) : undefined;
-  // A merge approval has no Always button, so no reason for one being off.
-  const alwaysRefused = noAlways ? undefined : alwaysRefusalFor(a);
   const pending = a.status === "pending";
   const starter = cockpitStarterText(a);
   const cwd = cwdOf(a, sessions);
@@ -1105,7 +1107,7 @@ function ApprovalDetail({
     <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} ref={sectionRef} tabIndex={-1}>
       <header className="approvals-head">
         <h2 className="approvals-title" id={titleId} data-testid="approval-action">
-          {email === undefined ? (access?.title ?? printable(a.action)) : emailHeading(a, email)}
+          {email === undefined ? (access?.title ?? actionTitle(a)) : emailHeading(a, email)}
         </h2>
         <div className="approvals-meta">
           {/* D171: a cockpit card the owner or a signal started names that starter alone, never an agent or "no session". */}
@@ -1149,6 +1151,14 @@ function ApprovalDetail({
         <p className="approvals-will" data-testid="approval-kernel-will">
           {willLine}
         </p>
+      )}
+
+      {step === undefined ? null : (
+        <ul className="approvals-step" data-testid="approval-step">
+          {step.lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
       )}
 
       {summary === undefined ? null : (
@@ -1249,8 +1259,7 @@ function ApprovalDetail({
                 kbd="⇧A"
                 aria-keyshortcuts="Shift+A"
                 loading={busyOn("always")}
-                disabled={alwaysRefused !== undefined || off("always")}
-                aria-describedby={alwaysRefused === undefined ? undefined : reasonId}
+                disabled={off("always")}
                 onClick={() => onDecide("always")}
               >
                 Always for this playbook
@@ -1277,11 +1286,6 @@ function ApprovalDetail({
           {/* D90: a question can be kept for the owner, out of auto mode's and the Manager's reach. D206: once help was
               asked for, one line says who may answer and when, and carries that choice. */}
           {questions === undefined ? null : help.help !== undefined ? <HelpHoldLine state={help} disabled={disabled} /> : <OwnerHold api={api} approval={a} disabled={disabled} onChanged={() => liveStoreFor(api).refetch("approvals")} />}
-          {alwaysRefused === undefined ? null : (
-            <p className="approvals-reason" id={reasonId} data-testid="always-reason">
-              {alwaysRefused}
-            </p>
-          )}
           {notice === undefined ? null : (
             <FailureLine report={notice.report}>
               <p className="approvals-notice" data-tone={notice.tone} role="status" data-testid="approval-notice">

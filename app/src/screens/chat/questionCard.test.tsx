@@ -127,8 +127,8 @@ describe("a question in Chat is answered with its own options (item 12)", () => 
     expect(k.posted("POST /approvals/:id/deny")).toEqual([expect.objectContaining({ params: { id: 117 } })]);
   });
 
-  it("any other approval keeps Allow once / Always / Deny", async () => {
-    await renderCard(approval(7));
+  it("a playbook's approval keeps Allow once / Always / Deny", async () => {
+    await renderCard(approval(7, { playbook: { id: 3, slug: "pr-review", version: 1 } }));
     const card = (await screen.findByRole("group", { name: /^Card \d+ · Approval:/ })) as HTMLElement;
     expect(within(card).getByRole("button", { name: /^Allow once/ })).toBeTruthy();
     expect(within(card).getByRole("button", { name: /^Always/ })).toBeTruthy();

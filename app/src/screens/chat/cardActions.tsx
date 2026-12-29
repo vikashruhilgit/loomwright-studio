@@ -2,11 +2,11 @@
 // pending action's name, the refusal line, and what an approval decision
 // invalidates. `cards.tsx` (approval, playbook, trigger cards), `CharterCard.tsx`
 // and `CharterAsk.tsx` all import these, so the cards cannot drift apart.
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { FailureLine } from "../../components/Failure/Failure";
-import type { Failure } from "../../components/Failure/failure-model";
+import { type Failure, alreadyAnswered } from "../../components/Failure/failure-model";
 import type { ResourceName } from "../../store/resources";
-import { inFlightGuard } from "./model";
+import { type WriteOutcome, focusLost, inFlightGuard } from "./model";
 
 /** What a card says under its buttons: "" for nothing, the card's own words, or a failed write with its actual error. */
 export type CardRefusal = string | Failure;
@@ -20,6 +20,26 @@ export function Refusal({ refusal }: { readonly refusal: CardRefusal }) {
         {text}
       </p>
     </FailureLine>
+  );
+}
+
+/** What to say in place of a card's buttons when it was answered before this press; `undefined` for any other outcome. */
+export function settledBy(outcome: WriteOutcome<unknown>, question = false): string | undefined {
+  if (outcome.ok) return undefined;
+  const body = typeof outcome.body === "object" && outcome.body !== null ? (outcome.body as Readonly<Record<string, unknown>>) : {};
+  return alreadyAnswered(outcome.code, body, question);
+}
+
+/** A card's own end ("Already approved."), where its buttons were. It takes the focus the pressed button lost. */
+export function SettledLine({ text }: { readonly text: string }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (focusLost()) line.current?.focus();
+  }, []);
+  return (
+    <p className="eventcard-settled" role="status" tabIndex={-1} ref={line} data-testid="card-settled">
+      {text}
+    </p>
   );
 }
 

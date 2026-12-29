@@ -545,6 +545,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
           key={selected.id}
           api={api}
           agent={selected}
+          crew={roster}
           atBrowser={isBrowserHash(window.location.hash) && memberIdFromHash(window.location.hash) === selected.id}
           onCancel={() => setEditing(false)}
           onSaved={(text) => {
@@ -581,6 +582,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
           key={selected.id}
           api={api}
           agent={selected}
+          crew={roster}
           avatar={avatarFor(selected, taskOf(selected))}
           detail={isWright(selected) ? undefined : details.get(selected.id)}
           connectors={connectors}

@@ -45,7 +45,7 @@ import { addAgentWorkspace, archiveAgent, fetchAgentEdit, turnAgent } from "./ac
 import { effortNote, useDetectedModels } from "./pickers";
 import { Connectors, type GithubLevel, type McpGrantRow, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
 import {
-  NO_LIMIT,
+  STUDIOS_STOP,
   type ConnectorsState,
   acceptedSettings,
   agentSessionsText,
@@ -62,6 +62,7 @@ import {
   tokensLimitWords,
   UNKNOWN,
 } from "./model";
+import { writesInWords, writtenToWords } from "./other-chats";
 import { lastPart } from "../../platform/paths";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { FailureLine } from "../../components/Failure/Failure";
@@ -84,6 +85,8 @@ export interface AvatarLook {
 export interface InspectorProps {
   readonly api: StudioBridge;
   readonly agent: RosterEntry;
+  /** The whole crew, Wright too. */
+  readonly crew: readonly RosterEntry[];
   /** The header avatar's state, the same as the agent's card. */
   readonly avatar: AvatarLook;
   /** A crew member's detail; always undefined for Wright (never fetched). */
@@ -327,7 +330,7 @@ function Enforced({ detail }: { readonly detail: AgentDetailResponse }) {
   );
 }
 
-export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onClose, saved, onArchived }: InspectorProps) {
+export function Inspector({ api, agent, crew, avatar, detail, connectors, onEdit, onClose, saved, onArchived }: InspectorProps) {
   const lead = isWright(agent);
   const archived = typeof agent.archived_at === "string";
   const headingId = useId();
@@ -346,7 +349,7 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
     let live = true;
     void fetchAgentEdit(api, agent.id).then((outcome) => {
       const depth = outcome.ok ? outcome.body.values.limits.delegation_depth : undefined;
-      if (live) setWrightDepth(depth === undefined ? "not reported" : depth === null ? NO_LIMIT : String(depth));
+      if (live) setWrightDepth(depth === undefined ? "not reported" : depth === null ? STUDIOS_STOP : `${depth} (yours)`);
     });
     return () => {
       live = false;
@@ -446,6 +449,10 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
   // Wright has no detail route, so its per-tool MCP grant is unknown (undefined), never "not granted".
   const mcpSettings = lead ? undefined : content;
   const value = (field: AgentSetField, absent: string): string => settingText(content, field, absent);
+  const depth = value("limits.delegation_depth", STUDIOS_STOP);
+  const own = depth === STUDIOS_STOP || depth === UNKNOWN ? depth : `${depth} (yours)`;
+  const writes = writesInWords(agent, (id) => crew.find((a) => a.id === id)?.display_name ?? id);
+  const writtenTo = writtenToWords(agent, crew);
   const model = isRecord(content) ? value("model", "not set") : rosterModel(agent);
   // D197: a member's effort from its settings, Wright's from the roster (undefined: an older kernel sent none). The
   // note says when the saved level is not used, and why; there is none while the level itself is not known.
@@ -531,8 +538,20 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
           <dd className="team-tabular">{tokensLine(agent)}</dd>
           <dt>Sessions</dt>
           <dd className="team-tabular">{agentSessionsText(agent)}</dd>
-          <dt>Delegation</dt>
-          <dd>{lead ? (settingsRead(agent) ? wrightDepth : UNKNOWN) : value("limits.delegation_depth", NO_LIMIT)}</dd>
+          <dt>Requests in a row</dt>
+          <dd>{lead ? (settingsRead(agent) ? wrightDepth : UNKNOWN) : own}</dd>
+          {writes === undefined ? null : (
+            <>
+              <dt>Writes in chats of</dt>
+              <dd>{writes}</dd>
+            </>
+          )}
+          {writtenTo === undefined ? null : (
+            <>
+              <dt>Can be written to by</dt>
+              <dd>{writtenTo}</dd>
+            </>
+          )}
           <dt>Permission</dt>
           <dd>{lead ? <span data-testid="team-wright-readonly">read-only · edit <code className="team-code">wright.json</code></span> : value("permission_mode", "not set")}</dd>
           {lead ? (
