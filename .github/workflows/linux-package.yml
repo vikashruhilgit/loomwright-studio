@@ -12,6 +12,10 @@ on:
       - kernel/package-lock.json
       - kernel/scripts/build.mjs
       - kernel/src/host/**
+      # These hold new sessions back while the kernel is changed.
+      - kernel/src/daemon.ts
+      - kernel/src/kernel.ts
+      - kernel/src/sessions/types.ts
       - app/electron/keeper/**
       - app/electron/setup/**
       - app/e2e/windows-first-start.spec.ts
