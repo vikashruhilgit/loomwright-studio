@@ -30,7 +30,7 @@ import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, builtQuestion
 import { NO_FILES } from "./requirement-items";
 import { readRequirements, startRequirementThread } from "./requirements-api";
 import { useReadSoon, useWaitingCards } from "./waiting-cards";
-import { automateRunLink, workspaceLink } from "./route";
+import { automateRunLink, threadLink, workspaceLink } from "./route";
 import { RunReadsProblem, useRunReads } from "./run-reads";
 import { type Run, itemsDone, runName } from "./runs-model";
 import "../tasks/tasks.css";
@@ -71,11 +71,6 @@ export function planWords(file: RequirementFile, states: ReadonlyMap<string, str
   const running = inRun > 0 ? `${inRun} in a running run` : null;
   if (pending === 0) return running === null ? `Plan · nothing left to do (${n} ${items})` : `Plan · ${inRun} of ${n} ${items} in a running run`;
   return `Plan · ${pending} of ${n} ${items} still to do${running === null ? "" : ` · ${running}`}`;
-}
-
-/** The deep link to a conversation. */
-export function threadLink(workspace: number, thread: number): string {
-  return `${workspaceLink(workspace, "requirements")}?thread=${thread}`;
 }
 
 /** The New requirement / Discuss form: the owner's words, the brainstorm switch, Start. */

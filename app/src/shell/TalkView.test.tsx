@@ -223,6 +223,16 @@ describe("before and instead of a talk", () => {
     expect(strip()).not.toBeNull();
   });
 
+  it("in a requirement chat the first press explains that talk, and Wright's too", async () => {
+    const t = await show(["ask", "started"]);
+    await act(async () => talkOf(t.api).start({ workspace: 5, thread: 3 }));
+    const panel = screen.getByRole("dialog", { name: "Talk to the product owner" });
+    expect(panel.textContent).toContain("No card here can be approved by voice.");
+    expect(panel.textContent).toContain("Wright reads a change back first");
+    await t.press("Continue");
+    expect(talkOf(t.api).snapshot()).toMatchObject({ phase: "starting", chat: { workspace: 5, thread: 3 } });
+  });
+
   it("Not now asks nothing", async () => {
     const t = await show(["ask"]);
     await t.press("Start talk");

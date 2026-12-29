@@ -80,7 +80,7 @@ export async function fromRecords(api: StudioBridge, what: "waiting" | "running"
 }
 
 /** Whether one of the cards `is` still waits for the owner. */
-export async function cardWaits(api: StudioBridge, is: (card: { readonly id: number; readonly payload: unknown }) => boolean): Promise<boolean | undefined> {
-  const got = await api.request<{ readonly approvals: readonly { readonly id: number; readonly status: string; readonly payload: unknown }[] }>({ method: "GET", path: "/approvals" }).catch(() => undefined);
+export async function cardWaits(api: StudioBridge, is: (card: { readonly id: number; readonly payload: unknown; readonly requesting_session: number | null }) => boolean): Promise<boolean | undefined> {
+  const got = await api.request<{ readonly approvals: readonly { readonly id: number; readonly status: string; readonly payload: unknown; readonly requesting_session: number | null }[] }>({ method: "GET", path: "/approvals" }).catch(() => undefined);
   return got?.ok === true ? got.body.approvals.some((a) => a.status === "pending" && is(a)) : undefined;
 }

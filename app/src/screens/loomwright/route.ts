@@ -113,6 +113,11 @@ export function workspaceLink(workspace: number, tab: LoomwrightTab = DEFAULT_LO
   return `#/loomwright/${encodeURIComponent(String(workspace))}/${tab}`;
 }
 
+/** One requirement conversation: `#/loomwright/<id>/requirements?thread=<id>`. */
+export function threadLink(workspace: number, thread: number): string {
+  return `${workspaceLink(workspace, "requirements")}?thread=${thread}`;
+}
+
 /** D193: the Requirements tab's To do list, at `folder`'s items: `#/loomwright/<id>/requirements?folder=<name>`. */
 export function requirementsFolderLink(workspace: number, folder: string): string {
   return `${workspaceLink(workspace, "requirements")}?${folder === "" ? "show=todo" : `folder=${encodeURIComponent(folder)}`}`;
