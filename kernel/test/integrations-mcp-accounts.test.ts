@@ -1,15 +1,16 @@
 // Several accounts of one service (D226, part 2): each connection has a slot, a row and Keychain items of its own, and a
-// connect, a renewal or a Disconnect of one leaves the others alone. No shipped service allows a second account yet, so
-// the two-account tests use a definition of their own. Fake server and fake Keychain only.
+// connect, a renewal or a Disconnect of one leaves the others alone. Which one a request means, and what an old link still
+// says (part 5). Fake server and fake Keychain only.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MCP_SERVERS, createMcpConnector, mcpExpiredSource } from "../src/integrations/mcp/connector.js";
+import { MCP_SERVERS, createMcpConnector, listFormerMcpAccounts, listMcpConnections, mcpExpiredSource } from "../src/integrations/mcp/connector.js";
 import type { McpConnector, McpServerDefinition } from "../src/integrations/mcp/connector.js";
 import { mcpClientKeychainService, mcpKeychainService, readMcpCredential } from "../src/integrations/mcp/credential.js";
+import { mcpRoutes } from "../src/integrations/mcp/routes.js";
 import { mcpAccount, mcpRow, mcpRows } from "../src/integrations/mcp/rows.js";
-import type { McpAccount, McpTarget } from "../src/integrations/mcp/rows.js";
+import type { McpAccount, McpRow, McpTarget } from "../src/integrations/mcp/rows.js";
 import { Store, migrations } from "../src/store/index.js";
 import { fakeKeychain, startFakeMcp } from "./fixtures/mcp-fake.js";
 import type { FakeKeychain, FakeMcp } from "./fixtures/mcp-fake.js";
@@ -69,8 +70,8 @@ const items = (target: McpTarget): (string | undefined)[] => [kc.items.get(mcpKe
 
 describe("the names of a connection", () => {
   it("the first account keeps the names it always had, and a later one's end with its slot, never an address", () => {
-    expect([mcpKeychainService("gmail"), mcpClientKeychainService("gmail"), mcpExpiredSource("gmail")]).toEqual(["loomwright-studio-mcp-gmail", "loomwright-studio-mcp-gmail-client", "kernel:mcp_connector_expired_gmail"]);
-    expect([mcpKeychainService(LATER), mcpClientKeychainService(LATER), mcpExpiredSource(LATER)]).toEqual(["loomwright-studio-mcp-gmail-3f9a1c07", "loomwright-studio-mcp-gmail-3f9a1c07-client", "kernel:mcp_connector_expired_gmail_3f9a1c07"]);
+    expect([mcpKeychainService("gmail"), mcpClientKeychainService("gmail")]).toEqual(["loomwright-studio-mcp-gmail", "loomwright-studio-mcp-gmail-client"]);
+    expect([mcpKeychainService(LATER), mcpClientKeychainService(LATER)]).toEqual(["loomwright-studio-mcp-gmail-3f9a1c07", "loomwright-studio-mcp-gmail-3f9a1c07-client"]);
   });
 
   it("refuses a slot that is not one: it is part of a Keychain name", () => {
@@ -78,12 +79,12 @@ describe("the names of a connection", () => {
   });
 });
 
-describe("a second account is still refused", () => {
-  it("no shipped service allows one", () => {
-    expect(Object.values(MCP_SERVERS).filter((def) => def.several !== undefined)).toEqual([]);
+describe("which services take a second account", () => {
+  it("only Gmail does", () => {
+    expect(Object.entries(MCP_SERVERS).filter(([, def]) => def.several === true).map(([kind]) => kind)).toEqual(["gmail"]);
   });
 
-  it("before anything is opened or kept", async () => {
+  it("any other refuses it before anything is opened or kept", async () => {
     expect(await connectorWith({}).connect(env.store, LATER, env.now, CLIENT, [], SECOND)).toMatchObject({ ok: false, error: "one_account_only" });
     expect([f.paths, kc.items.size, mcpRows(env.store)]).toEqual([[], 0, []]);
   });
@@ -123,7 +124,8 @@ describe("two accounts of one service", () => {
     await connector.refreshDue(env.store, env.now());
     expect(readMcpCredential(kc.reader, LATER)?.access_token).not.toBe(old);
     expect(mcpRows(env.store).map((r) => r.status)).toEqual(["expired", "connected"]);
-    expect(env.store.prepare("SELECT source FROM notifications").pluck().all()).toEqual([mcpExpiredSource("gmail")]);
+    expect(env.store.prepare("SELECT source FROM notifications").pluck().all()).toEqual([mcpExpiredSource(mcpRow(env.store, "gmail") as McpRow)]);
+    expect(env.store.prepare("SELECT source, title, body FROM notifications").get()).toEqual({ source: "kernel:mcp_connector_expired_gmail:1", title: `gmail needs you: ${FIRST}`, body: "Studio could not renew this sign-in. Email in this account can't be read until you reconnect it." });
   });
 
   it("a renewal that must wait holds back only its own account", async () => {
@@ -146,8 +148,11 @@ describe("two accounts of one service", () => {
 
   it("Cancel closes only the window it is for", async () => {
     await open(LATER, SECOND);
-    expect(connector.cancel("gmail")).toEqual({ cancelled: false });
+    expect(connector.cancel({ kind: "gmail", slot: "" })).toEqual({ cancelled: false });
     expect(connector.cancel(LATER)).toEqual({ cancelled: true });
+    // A request names only the service: there is one window.
+    await open(LATER, SECOND);
+    expect(connector.cancel("gmail")).toEqual({ cancelled: true });
   });
 
   it("an account that is already connected is refused: when it is typed, and when Google names it", async () => {
@@ -175,10 +180,10 @@ describe("a later account's setup that is not finished", () => {
     await open(LATER, SECOND);
     connector.cancel(LATER);
     expect(mcpRow(env.store, LATER)).toMatchObject({ status: "disconnected", account_address: null });
-    expect(connector.setup(env.store, LATER)).toEqual({ ok: true, setup: { account_address: SECOND, signed_in_as: null } });
+    expect(connector.setup(env.store, LATER)).toEqual({ ok: true, setup: { connection: 2, account_address: SECOND, signed_in_as: null } });
     expect(connector.setup(env.store, "gmail")).toEqual({ ok: true, setup: null });
     expect(await connector.removeSetup(env.store, LATER, env.now)).toEqual({ ok: true });
-    expect(items(LATER)).toEqual([undefined, undefined]);
+    expect([mcpRow(env.store, LATER), ...items(LATER)]).toEqual([undefined, undefined, undefined]);
     expect({ row: mcpRow(env.store, "gmail"), items: items("gmail") }).toEqual(first);
   });
 
@@ -197,6 +202,61 @@ describe("a later account's setup that is not finished", () => {
   });
 });
 
+describe("which account a request means", () => {
+  const target = (asked: { connection?: number; another?: boolean } = {}) => connector.target(env.store, "gmail", asked);
+  const FRESH = { kind: "gmail", slot: expect.stringMatching(/^[0-9a-f]{8}$/) as unknown as string };
+
+  it("none named is the only one there is; with two it is refused, never guessed", async () => {
+    expect([target(), target({ another: true })]).toEqual([{ kind: "gmail", slot: "" }, { kind: "gmail", slot: "" }]);
+    await connect("gmail", FIRST);
+    expect([target(), target({ another: true })]).toEqual([{ kind: "gmail", slot: "" }, FRESH]);
+    await connect(LATER, SECOND);
+    expect(target()).toMatchObject({ ok: false, error: "account_needed" });
+    expect([target({ connection: 1 }), target({ connection: 2 })]).toEqual([{ kind: "gmail", slot: "" }, LATER]);
+    expect(target({ connection: 9 })).toMatchObject({ ok: false, error: "no_connector" });
+    await connector.disconnect(env.store, "gmail", env.now);
+    expect(target()).toEqual(LATER);
+  });
+
+  it("one more goes on with the setup already begun, so there is one at a time", async () => {
+    await connect("gmail", FIRST);
+    await open(LATER, SECOND);
+    connector.cancel(LATER);
+    expect(target({ another: true })).toEqual(LATER);
+    expect(target()).toEqual({ kind: "gmail", slot: "" });
+    // The connected one goes: what is left to finish is the only one there is.
+    await connector.disconnect(env.store, "gmail", env.now);
+    expect([target(), target({ another: true })]).toEqual([LATER, LATER]);
+  });
+});
+
+describe("an account that is gone", () => {
+  const listed = () => [listMcpConnections(env.store).map((c) => [c.id, c.status, c.account_address]), listFormerMcpAccounts(env.store).map((c) => [c.id, c.account_address])];
+
+  it("keeps its number and name, and another account never takes that number over", async () => {
+    await connect("gmail", FIRST);
+    await connector.disconnect(env.store, "gmail", env.now);
+    expect(listed()).toEqual([[[1, "disconnected", null]], [[1, FIRST]]]);
+    await connect("gmail", SECOND);
+    expect(listed()).toEqual([[[2, "connected", SECOND]], [[1, FIRST]]]);
+    expect(mcpRow(env.store, "gmail")).toMatchObject({ id: 2, account_address: SECOND, former_address: null });
+  });
+
+  it("connected again as itself, it is the same row", async () => {
+    await connect("gmail", FIRST);
+    await connector.disconnect(env.store, "gmail", env.now);
+    await connect("gmail", FIRST.toUpperCase());
+    expect(mcpRows(env.store).map((r) => [r.id, r.former_address])).toEqual([[1, null]]);
+  });
+
+  it("is no connection beside those that are left", async () => {
+    await connect("gmail", FIRST);
+    await connect(LATER, SECOND);
+    await connector.disconnect(env.store, "gmail", env.now);
+    expect(listed()).toEqual([[[2, "connected", SECOND]], [[1, FIRST]]]);
+  });
+});
+
 describe("migration 56: mcp_connection_slot", () => {
   let dir: string;
   beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "mcp-slot-"))));
@@ -210,8 +270,8 @@ describe("migration 56: mcp_connection_slot", () => {
     const store = new Store({ dataDir: dir });
     try {
       expect(mcpRows(store)).toEqual([
-        { id: 3, kind: "gmail", slot: "", server_url: "https://mail.example.test", status: "connected", granted_tools: "[]", token_expiry: "2026-12-28T11:00:00.000Z", account_address: FIRST },
-        { id: 7, kind: "jira", slot: "", server_url: null, status: "expired", granted_tools: null, token_expiry: null, account_address: null },
+        { id: 3, kind: "gmail", slot: "", server_url: "https://mail.example.test", status: "connected", granted_tools: "[]", token_expiry: "2026-12-28T11:00:00.000Z", account_address: FIRST, former_address: null },
+        { id: 7, kind: "jira", slot: "", server_url: null, status: "expired", granted_tools: null, token_expiry: null, account_address: null, former_address: null },
       ]);
     } finally {
       store.close();
@@ -237,5 +297,30 @@ describe("migration 56: mcp_connection_slot", () => {
     } finally {
       store.close();
     }
+  });
+});
+
+describe("the routes, with several accounts", () => {
+  const call = (method: string, end: string, body?: unknown) => {
+    const route = mcpRoutes(connector).find((r) => r.method === method && r.path === `/connectors/mcp/:kind${end}`);
+    return route?.handler({ store: env.store, now: env.now, params: { kind: "gmail" }, query: {}, body } as never);
+  };
+
+  it("adds one more, shows and removes its setup, and reconnects the one that is named", async () => {
+    await connect("gmail", FIRST);
+    expect(await call("GET", "/setup")).toEqual({ status: 200, body: { setup: null } });
+    expect(await call("POST", "/setup/remove")).toMatchObject({ status: 409, body: { error: "setup_in_use" } });
+    expect(await call("POST", "/connect", { ...CLIENT, another: true, account_address: FIRST })).toMatchObject({ status: 409, body: { error: "account_already_connected" } });
+    expect(await call("POST", "/connect", { ...CLIENT, another: true, account_address: SECOND })).toMatchObject({ status: 200 });
+    expect(await call("POST", "/connect/cancel")).toEqual({ status: 200, body: { cancelled: true } });
+    expect(await call("GET", "/setup")).toEqual({ status: 200, body: { setup: { connection: 2, account_address: SECOND, signed_in_as: null } } });
+    expect(await call("POST", "/setup/remove")).toEqual({ status: 200, body: { setup: null } });
+    expect(mcpRows(env.store).map((r) => r.account_address)).toEqual([FIRST]);
+
+    await connect(LATER, SECOND);
+    expect(await call("POST", "/connect")).toMatchObject({ status: 409, body: { error: "account_needed" } });
+    const again = await call("POST", "/connect", { connection: 2 });
+    expect(new URL((again?.body as { authorize_url: string }).authorize_url).searchParams.get("login_hint")).toBe(SECOND);
+    for (const body of [{ another: false }, { another: true, connection: 2 }, { connection: 1.5 }]) expect(await call("POST", "/connect", body), JSON.stringify(body)).toMatchObject({ status: 400 });
   });
 });

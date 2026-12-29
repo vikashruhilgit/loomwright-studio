@@ -53,6 +53,8 @@ export function linkIn(argv: readonly string[]): string | undefined {
 export interface DeepLinks {
   /** Takes a link that arrived another way (Windows gives it as an argument). Nothing happens for `undefined`. */
   readonly open: (url: string | undefined) => void;
+  /** Shows the window and sends it `route`, once it has loaded. */
+  readonly deliver: (route: string) => void;
   /** `main.ts`'s own window exists: delivers the link that waited, and every later one at once. */
   readonly start: () => void;
 }
@@ -99,5 +101,5 @@ export function registerDeepLinks(deps: DeepLinkDeps): DeepLinks {
     held = undefined;
     if (route !== undefined) deliver(route);
   };
-  return { open, start };
+  return { open, deliver, start };
 }

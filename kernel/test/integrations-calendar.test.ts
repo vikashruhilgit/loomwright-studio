@@ -1,9 +1,6 @@
 // The owner's calendar through the kernel's own tools (D265): the connection and its key, times across zones, clock changes
 // and all-day events, a failed read that never looks like an empty calendar, hostile events, the gate, sessions and the
 // session log. Over the fake MCP server: never the real network, the Keychain or a calendar.
-//
-// The kind has no screen yet, so the shipped kernel offers it nowhere (`integrations-calendar-hidden.test.ts`). This file
-// turns it on, as the change that adds the screen will.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,11 +16,11 @@ import { eventTimeOf, isIn, shownTime, spanOf } from "../src/integrations/calend
 import { CALENDAR_RESULT_MAX_BYTES, calendarTools } from "../src/integrations/calendar/tools.js";
 import { MCP_SERVERS, createMcpConnector, listMcpConnections } from "../src/integrations/mcp/connector.js";
 import type { McpConnector } from "../src/integrations/mcp/connector.js";
-import { mcpClientKeychainService } from "../src/integrations/mcp/credential.js";
+import { encodeOwnerClient, mcpClientKeychainService } from "../src/integrations/mcp/credential.js";
 import { CALENDAR_ACTIONS } from "../src/integrations/mcp/google-calendar.js";
 import { mcpRoutes } from "../src/integrations/mcp/routes.js";
 import { mcpRow, storedToolsOf } from "../src/integrations/mcp/rows.js";
-import type { McpKind } from "../src/integrations/mcp/rows.js";
+import type { McpKind, McpTarget } from "../src/integrations/mcp/rows.js";
 import { mcpProxyTools } from "../src/integrations/mcp/tools.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel } from "../src/kernel.js";
@@ -39,11 +36,6 @@ import type { LoopEnv } from "./loop-helpers.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
 import { fakeSessions, makePluginDir, stubProvider } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
-
-vi.mock("../src/integrations/types.js", async (original) => {
-  const types = await original<typeof import("../src/integrations/types.js")>();
-  return { ...types, CONNECTOR_KINDS: Object.freeze([...types.CONNECTOR_KINDS, ...types.KINDS_WITHOUT_A_SCREEN]) };
-});
 
 const KIND = "google_calendar";
 const CLIENT = { client_id: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com", client_secret: "OWNER-secret_abc123" };
@@ -107,7 +99,7 @@ async function rig(): Promise<Rig> {
   return { f, kc, connector, answers };
 }
 
-async function connect(r: Rig, kind: McpKind = KIND, client: Parameters<McpConnector["connect"]>[3] = CLIENT, address?: string, store: Store = env.store): Promise<string> {
+async function connect(r: Rig, kind: McpTarget = KIND, client: Parameters<McpConnector["connect"]>[3] = CLIENT, address?: string, store: Store = env.store): Promise<string> {
   const opened = await r.connector.connect(store, kind, env.now, client, [], address);
   if (!opened.ok) throw new Error(`connect refused: ${opened.error}`);
   await r.f.browse(opened.authorize_url);
@@ -208,6 +200,24 @@ describe("the connection", () => {
     env.store.prepare("UPDATE mcp_connections SET account_address = 'other@example.test' WHERE kind = 'gmail'").run();
     await connect(r);
     expect(await r.connector.disconnect(env.store, KIND, env.now)).toMatchObject({ ok: true, service_told: true });
+  });
+
+  it("with two Gmail accounts it takes the key of the one with its address, and only that one's Disconnect keeps Google untold (D226)", async () => {
+    const r = await rig();
+    const second = { kind: "gmail", slot: "0a1b2c3d" } as const;
+    await connect(r, "gmail", CLIENT, ADDRESS);
+    r.f.idClaims = { email: "second@example.test", email_verified: true };
+    await connect(r, second, CLIENT, "second@example.test");
+    // The first account's key is another one now, so only the second's can sign in.
+    r.kc.items.set(mcpClientKeychainService("gmail"), encodeOwnerClient({ client_id: CLIENT.client_id, client_secret: "NOT-this-one-0000", account_address: ADDRESS }));
+    await connect(r, KIND, { from: "gmail" }, "second@example.test");
+    expect(mcpRow(env.store, KIND)?.account_address).toBe("second@example.test");
+
+    const gone = await r.connector.disconnect(env.store, second, env.now);
+    expect(gone).toMatchObject({ ok: true, still_used_by: KIND });
+    expect(r.f.revocations).toEqual([]);
+    expect(await r.connector.disconnect(env.store, "gmail", env.now)).toMatchObject({ ok: true, service_told: true });
+    expect(mcpRow(env.store, KIND)?.status).toBe("connected");
   });
 
   it("a sign-in Google ended is one notification that names Google Calendar", async () => {

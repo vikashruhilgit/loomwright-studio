@@ -5,7 +5,8 @@
 // Every string here can come from the kernel or a model, so it is rendered as a React text
 // child only. The body is plain text with paragraph and line breaks plus a hand-built safe
 // subset (`inline code` and **bold**) made of React elements. No element's `href` is ever
-// built from message text, so a `javascript:` link, raw or as markdown, stays text.
+// built from message text, so a `javascript:` link, raw or as markdown, stays text. An address the screen knows
+// (`links`) is a link to where the screen says, never to anything the message says.
 import type { KeyboardEvent, ReactNode } from "react";
 import { formatEstimate } from "../formatEstimate";
 import "./ChatBubble.css";
@@ -49,6 +50,8 @@ interface ChatBubbleBaseProps {
    * Wright and specialists; the user's turn carries no avatar, as in preview.html.
    */
   readonly avatar?: ReactNode;
+  /** Where an address in the text links to, by the address in lower case: only one listed here is a link. */
+  readonly links?: ReadonlyMap<string, string>;
   /** While true the meta line reads "streaming" and a static caret marks the live end. */
   readonly streaming?: boolean;
 }
@@ -68,27 +71,52 @@ export type ChatBubbleProps = ChatBubbleBaseProps & (WithoutDraft | WithDraft);
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)/g;
 
-function renderInline(text: string, key: string): ReactNode[] {
+const ADDRESS = /[^\s@<>()[\]{}"'`*,;:]+@[^\s@<>()[\]{}"'`*,;:]+/g;
+
+/** `text` with each address `links` lists as a link; as it is when there is none. */
+function linked(text: string, key: string, links: ReadonlyMap<string, string> | undefined): ReactNode {
+  if (links === undefined || links.size === 0 || !text.includes("@")) return text;
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(ADDRESS)) {
+    // A full stop after it ends the sentence, not the address.
+    const address = match[0].replace(/[.!?]+$/, "");
+    const href = links.get(address.toLowerCase());
+    if (href === undefined) continue;
+    if (match.index > last) out.push(text.slice(last, match.index));
+    out.push(
+      <a key={`${key}-a${match.index}`} className="chat-bubble__link" href={href}>
+        {address}
+      </a>,
+    );
+    last = match.index + address.length;
+  }
+  if (last === 0 && out.length === 0) return text;
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function renderInline(text: string, key: string, links: ReadonlyMap<string, string> | undefined): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let n = 0;
   for (const match of text.matchAll(INLINE)) {
     const at = match.index;
-    if (at > last) out.push(text.slice(last, at));
+    if (at > last) out.push(linked(text.slice(last, at), `${key}-t${n}`, links));
     const token = match[0];
     if (match[1] !== undefined) {
-      out.push(<code key={`${key}-c${n}`}>{token.slice(1, -1)}</code>);
+      out.push(<code key={`${key}-c${n}`}>{linked(token.slice(1, -1), `${key}-c${n}`, links)}</code>);
     } else {
-      out.push(<strong key={`${key}-b${n}`}>{token.slice(2, -2)}</strong>);
+      out.push(<strong key={`${key}-b${n}`}>{linked(token.slice(2, -2), `${key}-b${n}`, links)}</strong>);
     }
     last = at + token.length;
     n += 1;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(linked(text.slice(last), `${key}-t${n}`, links));
   return out;
 }
 
-function renderBody(body: string, streaming: boolean): ReactNode {
+function renderBody(body: string, streaming: boolean, links?: ReadonlyMap<string, string>): ReactNode {
   const paragraphs = body
     .replace(/\r\n?/g, "\n")
     .split(/\n[ \t]*\n+/)
@@ -103,7 +131,7 @@ function renderBody(body: string, streaming: boolean): ReactNode {
         {lines.map((line, li) => (
           <span key={li}>
             {li > 0 ? <br /> : null}
-            {renderInline(line, `${pi}-${li}`)}
+            {renderInline(line, `${pi}-${li}`, links)}
           </span>
         ))}
         {streaming && isLast ? <span className="chat-bubble__caret" data-testid="chat-bubble-caret" aria-hidden="true" /> : null}
@@ -202,7 +230,7 @@ function DraftCard({ draft, onEnable, onEditInEnglish, onEditFields }: Omit<With
 }
 
 export function ChatBubble(props: ChatBubbleProps) {
-  const { speaker, from, time, body, avatar, streaming = false } = props;
+  const { speaker, from, time, body, avatar, links, streaming = false } = props;
   const side = from === "user" ? "right" : "left";
   return (
     <article
@@ -220,7 +248,7 @@ export function ChatBubble(props: ChatBubbleProps) {
           <span className="chat-bubble__time">{streaming ? "streaming" : time}</span>
         </div>
         <div className="chat-bubble__bubble" data-testid="chat-bubble-bubble">
-          {renderBody(body, streaming)}
+          {renderBody(body, streaming, links)}
           {props.draft !== undefined ? (
             <DraftCard draft={props.draft} onEnable={props.onEnable} onEditInEnglish={props.onEditInEnglish} onEditFields={props.onEditFields} />
           ) : null}

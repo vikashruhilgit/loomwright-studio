@@ -18,6 +18,8 @@
 //   sources, so an agent cannot forge it.
 // - `kernel:power` (D222): the run it is about, on its Lanes or Runs page, when the source names one
 //   (`kernel:power:lanes:<workspace>:<run id>`); else System health.
+// - `kernel:mcp_connector_expired_gmail:<n>` (D226) -> that account in Integrations.
+// - `kernel:mcp_connector_expired_google_calendar:<n>` (D265) -> Google Calendar in Integrations.
 // - any other `kernel:<reason>` -> the app opens where it is, no toast.
 // - a 404, a failed read, or any other shape -> one toast, nothing else.
 //
@@ -25,6 +27,7 @@
 import type { ApiResult } from "../../api/contract";
 import { automateRunLink, lanesLink } from "../loomwright/route";
 import { threadHash } from "../chat/model";
+import { CALENDAR_HASH, gmailAccountHash } from "../integrations/gmail-link";
 
 /** The kernel's source for an approval's notification (`recordNotification` in `kernel/src/approvals/store.ts`). */
 export const APPROVAL_SOURCE = "kernel:approval";
@@ -40,6 +43,12 @@ export const AWAY_HASH = "#/settings";
 
 /** The kernel's source for a power alert (`POWER_SOURCE` in `kernel/src/health/power-watch.ts`), and the run it names. */
 const POWER_ALERT = /^kernel:power(?::(lanes|runs):([1-9][0-9]{0,15}):([A-Za-z0-9][A-Za-z0-9._-]{0,119}))?$/;
+
+/** The kernel's source for a Gmail sign-in that ended (`mcpExpiredSource` in `kernel/src/integrations/mcp/connector.ts`), with its row's number. */
+const GMAIL_ENDED = /^kernel:mcp_connector_expired_gmail:([1-9][0-9]{0,15})$/;
+
+/** The same for Google Calendar's sign-in. */
+const CALENDAR_ENDED = /^kernel:mcp_connector_expired_google_calendar:[1-9][0-9]{0,15}$/;
 
 const TRIGGER_SOURCE = /^trigger:[1-9][0-9]{0,15}$/;
 const AGENT_PREFIX = "agent:";
@@ -91,6 +100,9 @@ export function linkTarget(result: ApiResult<unknown> | undefined): LinkTarget {
   }
   if (TRIGGER_SOURCE.test(source)) return { kind: "open", hash: "#/chat" };
   if (source === AWAY_SOURCE) return { kind: "open", hash: AWAY_HASH };
+  const ended = GMAIL_ENDED.exec(source)?.[1];
+  if (ended !== undefined) return { kind: "open", hash: gmailAccountHash(Number(ended)) };
+  if (CALENDAR_ENDED.test(source)) return { kind: "open", hash: CALENDAR_HASH };
   const power = POWER_ALERT.exec(source);
   if (power !== null) {
     const [, page, workspace, run] = power;

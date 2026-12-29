@@ -43,7 +43,7 @@ import { formatTokens } from "../../components/Card/Card";
 import { UsageBadge } from "../../components/UsageBadge";
 import { addAgentWorkspace, archiveAgent, fetchAgentEdit, turnAgent } from "./actions";
 import { effortNote, useDetectedModels } from "./pickers";
-import { Connectors, type GithubLevel, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
+import { Connectors, type GithubLevel, type McpGrantRow, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
 import {
   NO_LIMIT,
   type ConnectorsState,
@@ -399,11 +399,11 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
   };
 
   // A per-tool MCP grant: the same route as GitHub's, one kind's tool list at a time.
-  const onMcpGrant = async (kind: McpConnectionKind, tools: readonly string[]) => {
+  const onMcpGrant = async (kind: McpConnectionKind, tools: readonly string[], mailbox?: string) => {
     setBusy(true);
     setNotice(undefined);
     try {
-      const outcome = await changeMcpGrant(api, agent, kind, tools);
+      const outcome = await changeMcpGrant(api, agent, kind, tools, undefined, mailbox);
       setNotice({ kind: outcome.ok ? "ok" : "error", ...outcome });
     } finally {
       setBusy(false);
@@ -411,11 +411,11 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
   };
 
   // One capability tick or untick: the kind's whole next tool set, posted through the same route as a tool's checkbox.
-  const onCapabilityGrant = async (kind: McpConnectionKind, capability: McpCapability, on: boolean) => {
+  const onCapabilityGrant = async (row: McpGrantRow, capability: McpCapability, on: boolean) => {
     setBusy(true);
     setNotice(undefined);
     try {
-      const outcome = await changeCapabilityGrant(api, agent, kind, capability, mcpToolsHeld(mcpSettings, kind), on);
+      const outcome = await changeCapabilityGrant(api, agent, row.kind, capability, row.held, on, row.mailbox);
       setNotice({ kind: outcome.ok ? "ok" : "error", ...outcome });
     } finally {
       setBusy(false);
@@ -556,8 +556,8 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
           busy={busy}
           onChange={(level) => void onGrant(level)}
           mcp={mcpGrantRows(connectors, mcpSettings)}
-          onMcpChange={(kind, tools) => void onMcpGrant(kind, tools)}
-          onCapabilityChange={(kind, capability, on) => void onCapabilityGrant(kind, capability, on)}
+          onMcpChange={(kind, tools, mailbox) => void onMcpGrant(kind, tools, mailbox)}
+          onCapabilityChange={(row, capability, on) => void onCapabilityGrant(row, capability, on)}
         />
       </Section>
 

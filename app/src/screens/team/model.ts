@@ -18,6 +18,7 @@ import type {
   Approval,
   BrainMessage,
   ConnectorsResponse,
+  McpConnection,
   McpConnectionKind,
   RosterEntry,
   SessionSummary,
@@ -272,7 +273,7 @@ export function acceptedSettings(detail: AgentDetailResponse): unknown {
 }
 
 /** The MCP kinds' names in the Team row and the Integrations list and headings: the one copy both screens read. */
-export const MCP_KIND_LABELS: Readonly<Record<McpConnectionKind, string>> = { jira: "Jira", clickup: "ClickUp", slack: "Slack", gmail: "Gmail" };
+export const MCP_KIND_LABELS: Readonly<Record<McpConnectionKind, string>> = { jira: "Jira", clickup: "ClickUp", slack: "Slack", gmail: "Gmail", google_calendar: "Google Calendar" };
 
 /**
  * The tools an agent holds for one MCP kind, from its settings file's `connectors`
@@ -283,12 +284,19 @@ export const MCP_KIND_LABELS: Readonly<Record<McpConnectionKind, string>> = { ji
  * the kernel does not write. Pure; `content` is untrusted file text. The one reader
  * both the Team inspector and the Integrations tools table use.
  */
-export function mcpToolsHeld(content: unknown, kind: McpConnectionKind): readonly string[] | undefined {
+export function mcpToolsHeld(content: unknown, kind: McpConnectionKind, account?: Pick<McpConnection, "account_address" | "first">): readonly string[] | undefined {
   if (!isRecord(content)) return undefined;
   const grant = content.connectors;
   if (grant === undefined || grant === null || Array.isArray(grant)) return [];
   if (!isRecord(grant)) return undefined;
-  const tools = grant[kind];
+  let tools = grant[kind];
+  if (kind === "gmail" && typeof account?.account_address === "string") {
+    // D226: ticks for each mailbox, by its address; a plain list is the first account's.
+    if (isRecord(tools)) {
+      const address = account.account_address.toLowerCase();
+      tools = Object.hasOwn(tools, address) ? tools[address] : undefined;
+    } else if (account.first === false) return [];
+  }
   if (tools === undefined) return [];
   if (!Array.isArray(tools)) return undefined;
   return tools.filter((tool): tool is string => typeof tool === "string");
@@ -513,9 +521,16 @@ export function memberHash(id: string): string {
   return `#/team/${encodeURIComponent(id)}`;
 }
 
+/** The `#/team` route that opens a member's Edit form at its browser part. It changes nothing. */
+export function memberBrowserHash(id: string): string {
+  return `${memberHash(id)}/browser`;
+}
+
+export const isBrowserHash = (hash: string): boolean => /^#\/team\/[^/?#]+\/browser$/.test(hash);
+
 /** The member a `#/team/<id>` route names, or `undefined` (`#/team`, a malformed escape, anything else). */
 export function memberIdFromHash(hash: string): string | undefined {
-  const match = /^#\/team\/([^/?#]+)$/.exec(hash);
+  const match = /^#\/team\/([^/?#]+)(?:\/browser)?$/.exec(hash);
   if (match?.[1] === undefined) return undefined;
   try {
     return decodeURIComponent(match[1]);

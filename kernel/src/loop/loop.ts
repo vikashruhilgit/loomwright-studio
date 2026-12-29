@@ -330,10 +330,13 @@ export class EventLoop {
     const at = now.toISOString();
     // lq1 (D55): a run waiting in the run queue is asked again every few seconds; only its first park is recorded
     // (and counted as an attempt), so a queued run is one `event_parked` row however long it waits.
+    // D268: so is a message waiting for its chat.
     // D223: a Manager wake held through a night of short wakes is one row too.
     const repeat =
       row.last_error !== null &&
-      ((err.reason === "run_queued" && row.last_error.startsWith("run_queued:")) || (err.reason === "mac_short_wake" && row.last_error.includes(": mac_short_wake")));
+      ((err.reason === "run_queued" && row.last_error.startsWith("run_queued:")) ||
+        (err.reason === "chat_busy" && row.last_error.startsWith("chat_busy:")) ||
+        (err.reason === "mac_short_wake" && row.last_error.includes(": mac_short_wake")));
     this.#store.transaction(() => {
       this.#store
         .prepare("UPDATE event_queue SET not_before = ?, attempts = attempts + ?, last_error = ? WHERE id = ? AND status = 'pending'")

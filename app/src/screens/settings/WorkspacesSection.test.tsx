@@ -507,6 +507,38 @@ describe("the states", () => {
   });
 });
 
+describe("on a Windows PC (D267)", () => {
+  const w = window as { api?: unknown };
+  afterEach(() => void delete w.api);
+
+  it("a project is copied from GitHub instead of a folder picked, and the table is read again when a copy is done", async () => {
+    const kernel = createKernel();
+    w.api = { platform: "windows" };
+    let state: "copying" | "done" = "copying";
+    kernel.fake.route("GET /workspaces/copies", () => ok({ connected: true, projects: [state === "done" ? { repo: "someone/recipe-box", state } : { repo: "someone/recipe-box", state, percent: 42, mb: 40 }] }));
+    mount(kernel);
+    expect(await screen.findByRole("progressbar", { name: "Copying recipe-box" })).toBeTruthy();
+    expect(screen.queryByTestId(IDS.add)).toBeNull();
+    expect(screen.getByText("No projects here yet. Copy one below.")).toBeTruthy();
+    kernel.list = [{ id: 1, path: `${HOME}/projects/someone/recipe-box`, repo: "someone/recipe-box", added_at: "2026-12-28T09:00:00.000Z", last_used_at: "2026-12-28T09:00:00.000Z", state: "ready" }];
+    state = "done";
+    await waitFor(() => expect(rows()).toHaveLength(1), { timeout: 3000 });
+    expect(screen.getByText("In Studio")).toBeTruthy();
+  });
+
+  it("without GitHub it says where to connect it, and the Mac asks for no copies", async () => {
+    const mac = createKernel();
+    await mountListed(mac);
+    expect(mac.fake.requestsTo("GET /workspaces/copies")).toEqual([]);
+    cleanup();
+    const kernel = createKernel();
+    w.api = { platform: "windows" };
+    kernel.fake.route("GET /workspaces/copies", () => ok({ connected: false, projects: [] }));
+    mount(kernel);
+    expect(await screen.findByText(/^Connect GitHub in Integrations/)).toBeTruthy();
+  });
+});
+
 describe("Loomwright readiness (lc-3 AC9)", () => {
   it("a row with a cockpit readiness result shows 'N of M ready' as a link to that workspace's Setup checks section", async () => {
     const kernel = createKernel([ws(1, `${HOME}/code/a`, "o/r"), ws(2, `${HOME}/code/b`, "o/r")]);

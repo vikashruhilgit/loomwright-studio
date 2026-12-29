@@ -122,7 +122,8 @@ function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly 
   const starting = useStarting(bridge, connection.state === "connecting");
   useLayoutEffect(() => navigation.install(), []);
   useNavigationInputs(bridge, registry);
-  const Screen = current.Component;
+  const { Component: Screen, Row } = current;
+  const talk = bridge.talk === undefined ? undefined : <TalkControl api={bridge} registry={registry} />;
   const toggleFold = (): void => {
     const next = !folded;
     window.localStorage.setItem(SIDEBAR_FOLDED, next ? "1" : "0");
@@ -133,8 +134,8 @@ function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly 
     <ScreensContext.Provider value={SCREENS}>
       <div className={folded ? "window folded" : "window"}>
         <Sidebar screens={SCREENS} currentId={current.id} onGo={go} />
-        <main className="main">
-          <Titlebar screen={current} talk={bridge.talk === undefined ? undefined : <TalkControl api={bridge} registry={registry} />} />
+        <main className={Row === undefined ? "main" : "main with-row"}>
+          {Row === undefined ? <Titlebar screen={current} talk={talk} /> : <Row talk={talk} />}
           <NavStatus />
           <div className="content" data-starting={starting.on ? "" : undefined}>
             {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}

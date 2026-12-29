@@ -508,7 +508,7 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] Search, reading a conversation, reading one email and saving a draft answer in the shapes Google's pages show (`kernel/src/integrations/email/gmail.ts` reads them).
 - [ ] Changing a draft works, and is refused after a file is attached to it in Gmail. That rests on `get_draft` refusing the `RAW` form of such a draft.
 - [ ] The largest read (48,000 bytes) reaches the agent whole, not as a file.
-- [ ] With two mailboxes, Wright asks which one a new email goes from when the owner didn't say, and keeps a reply where the email came in. Studio refuses a call that names none, but can't see a wrong pick. To check in real chats before the last part of D226 lands.
+- [ ] With two mailboxes, Wright asks which one a new email goes from when the owner didn't say, and keeps a reply where the email came in. Studio refuses a call that names none, but can't see a wrong pick. To check in real chats right after the last part of D226 is installed, before relying on a second account (the owner, 2026-12-28): a second one can't be connected before that.
 - [ ] "Open the draft in Gmail" and "Open Sent in Gmail" open the account named on the card, in a browser signed in to two. Google doesn't document `authuser` for Gmail's pages.
 
 **Sending (D220)**, settled by the second check in the same steps:
@@ -524,7 +524,7 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 
 ### D265: Google's side of the calendar (NEEDS VERIFICATION on the owner's own calendar)
 
-Read from Google's pages on 2026-12-28 and tested only against the fake server. The owner's first sign-in and read settle these, once the screen exists:
+Read from Google's pages on 2026-12-28 and tested only against the fake server. The owner's first sign-in and read, in the installed Studio, settle these:
 
 - [ ] The key made for Gmail already has Calendar switched on. Google's setup link is the same for both. If not, Google answers 403 and the owner switches on the Google Calendar API and the Calendar MCP API.
 - [ ] Gmail's sign-in still works after the calendar's, with the same key.
@@ -660,6 +660,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.
 - [ ] On a real PC, [the keeper](architecture/keeper.md): that Windows starts it after a real sign-in and how soon, whether Windows tells it of every sleep, the battery's figures, and that it keeps the PC awake.
 - [ ] On a real PC, [the first start](architecture/windows-setup.md), because GitHub's machine has no administrator's question, can't be restarted, and always has virtualization on: that question and a no to it, also from an ordinary user who types an administrator's password; the restart, and Studio opening by itself after it; a PC with virtualization off; Windows 11 itself, and one with an ARM processor.
+- [ ] On a real PC, [the first start's last page](architecture/windows-setup.md#the-last-page): a real Claude key, a real GitHub connection through the browser, and a copy of a private project from GitHub, also of a large one and with the internet cut in the middle. No test may hold a secret, so none of the three was tried.
 - [x] A second, ordinary user of the PC can neither read the keeper's `door.json` nor get anything from [its pipe](architecture/keeper.md). Tried 2026-12-28 on GitHub's Windows Server 2025, and tried again by each run of `keeper.mjs`. An administrator of the PC can read everything there, as on any PC.
 - [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
@@ -670,3 +671,10 @@ Built and tested on a fake CLI only ([evidence](evidence/failed-turn-audit.md));
 
 - [ ] **The CLI ends a cut-short answer as `success` with `stop_reason` `max_tokens` or `refusal`.** The Agent SDK's docs imply it. If it ends such an answer as an error, the session was `failed` already and nothing changes. Look for a session whose last `session_status` event has reason `result_cut_short`, and check that its own output does break off. The probe is one small paid call with a low output limit, if the owner wants it sooner.
 - [ ] **No session that did its work is failed by this.** For any run, command or turn that failed as silent or cut short, read the session's output. One that did what was asked means the rule is wrong for that reader.
+
+### D268: an answer from another agent, in the chat that asked (NEEDS VERIFICATION on a real session)
+
+Built and tested with a stand-in for Claude only; no paid call was made.
+
+- [ ] **A real Wright uses the answer.** Ask Wright something it passes to a crew member. The answer should show in the same chat, and Wright's next words should connect it to the question.
+- [ ] **A real answer that arrives while Wright still writes** waits and is then read in the same conversation: its message shows "continued", not "Continuing from the saved conversation".

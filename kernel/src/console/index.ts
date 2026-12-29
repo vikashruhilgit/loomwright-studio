@@ -53,6 +53,7 @@ import { fencePart } from "./fence.js";
 import { voiceApprovalPart } from "./voice-approval.js";
 import { pausePart } from "./pause.js";
 import { powerPart } from "./power.js";
+import { projectCopiesPart } from "./project-copies.js";
 import { requirementsPart } from "./requirements.js";
 import { setupReviewPart } from "./setup-review.js";
 import { threadsPart } from "./threads.js";
@@ -64,7 +65,7 @@ import { workspacesPart } from "./workspaces.js";
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart, setupReviewPart, fencePart, appFailuresPart, voiceApprovalPart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart, setupReviewPart, fencePart, appFailuresPart, voiceApprovalPart, projectCopiesPart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {

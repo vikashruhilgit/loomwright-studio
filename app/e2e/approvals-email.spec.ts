@@ -95,7 +95,8 @@ async function shoot(page: Page, state: string, testInfo: TestInfo): Promise<voi
 const button = (page: Page, name: string) => page.getByTestId("approval-detail").getByRole("button", { name, exact: false });
 
 test("send, changed, Gmail's own question, unknown, and how each ends", async ({}, testInfo) => {
-  const { kernel, page, show } = await launch(emailApproval());
+  const { kernel, page, show } = await launch(emailApproval(412, {}, { email_account: 5 }));
+  await expect(page.getByTestId("email-account")).toHaveAttribute("href", "#/integrations/gmail/5");
   await expect(page.getByTestId("approval-action")).toHaveText("Send this email?");
   await expect(page.getByTestId("email-text")).toHaveText(EMAIL.body);
   await expect(page.getByRole("button", { name: "Always for this playbook" })).toHaveCount(0);
