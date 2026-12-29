@@ -4,11 +4,13 @@
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { BrowserWindow, Notification, app, powerMonitor, powerSaveBlocker, safeStorage } from "electron";
+import type { KernelUpdate } from "../../src/api/contract";
 import { parseDeepLink } from "../../src/screens/menubar/state";
 import { API_TOKEN_KEYCHAIN_SERVICE, resolveDataDir } from "../kernel-place";
 import { APP_USER_MODEL_ID, postNotice } from "../notices";
 import { openDoor } from "./door";
 import type { KeeperAnswer } from "./door";
+import { setUpUpdate } from "../update";
 import { lockSaved, openSavedKeys } from "./keys";
 import type { SavedKeys } from "./keys";
 import { openLog } from "./log";
@@ -144,12 +146,16 @@ export async function runKeeper(): Promise<void> {
   powerMonitor.on("on-battery", changed);
   powerMonitor.on("on-ac", changed);
 
-  await openDoor(dir, (): KeeperAnswer => {
+  const update = await setUpUpdate({ dir, resources: process.resourcesPath, run, token: () => keys.get(API_TOKEN_KEYCHAIN_SERVICE), log });
+  await openDoor(dir, (word): KeeperAnswer | KernelUpdate => {
+    if (word === "update start") void update.start();
+    if (word === "update stop") update.stop();
+    if (word !== "kernel") return update.state();
     const now = run.state();
     if (now.state !== "running") return now;
     const token = keys.get(API_TOKEN_KEYCHAIN_SERVICE);
     return token === undefined ? { state: "starting" } : { ...now, token };
   });
-  app.on("second-instance", () => run.begin());
-  run.begin();
+  app.on("second-instance", () => void update.begin());
+  await update.begin();
 }

@@ -24,13 +24,16 @@
 //    (a session-written `core.worktree` can't redirect it) and the same hardening. A working-tree update can run git
 //    filters, so it refuses when the checkout's own (session-writable) config defines any `filter.*` key: then only the
 //    owner's global filters (Git LFS, for one) can run, as they would for the owner's own pull.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { summarizeRuns } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
+import { execWork, spawnWork, workStarter } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
 import { updateCheck } from "./plugin-update.js";
 import type { UpdateBlocker } from "./plugin-update.js";
@@ -54,6 +57,8 @@ export function isReadyPull(method: string | undefined, path: string): boolean {
 }
 
 export interface PullDeps {
+  /** Tests: the sessions have their own user, so the commits go through a pipe. Default: whether they do. */
+  readonly separateUser?: boolean;
   readonly store: Store;
   readonly now: () => Date;
   readonly killSwitchEngaged: () => boolean;
@@ -129,9 +134,12 @@ interface GitOut {
   readonly reason: string;
 }
 
-function run(args: readonly string[], cwd: string, timeoutMs = LOCAL_TIMEOUT_MS): Promise<GitOut> {
+/** git in the checkout, as the sessions' user where there is one. */
+const runInCheckout = (args: readonly string[], cwd: string): Promise<GitOut> => run(args, cwd, LOCAL_TIMEOUT_MS, execWork);
+
+function run(args: readonly string[], cwd: string, timeoutMs = LOCAL_TIMEOUT_MS, exec: typeof execWork = execFile as typeof execWork): Promise<GitOut> {
   return new Promise((resolve) => {
-    execFile("git", [...args], { cwd, env: gitEnv(dirname(cwd)), timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
+    exec("git", [...args], { cwd, env: gitEnv(dirname(cwd)), timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
       if (err === null) {
         resolve({ ok: true, code: 0, stdout, reason: "" });
         return;
@@ -140,6 +148,47 @@ function run(args: readonly string[], cwd: string, timeoutMs = LOCAL_TIMEOUT_MS)
       const first = `${stderr ?? ""}`.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? err.message;
       resolve({ ok: false, code: typeof e.code === "number" ? e.code : null, stdout: `${stdout ?? ""}`, reason: clip(e.killed === true ? `timed out after ${Math.round(timeoutMs / 1000)} s` : first) });
     });
+  });
+}
+
+/**
+ * Step 2 where the sessions have their own user (D238): that user can't open the kernel's repository, so the kernel's
+ * git writes the commits `want` has and `have` lacks to a pipe, and the checkout's git reads them there.
+ */
+export function carryCommits(packArgs: readonly string[], packCwd: string, indexArgs: readonly string[], indexCwd: string, want: string, have: string): Promise<GitOut> {
+  return new Promise((resolve) => {
+    const pack = spawn("git", [...packArgs], { cwd: packCwd, env: gitEnv(dirname(packCwd)), stdio: ["pipe", "pipe", "pipe"] });
+    const index = spawnWork<ChildProcessByStdio<Writable, null, Readable>>("git", indexArgs, { cwd: indexCwd, env: gitEnv(dirname(indexCwd)), stdio: ["pipe", "ignore", "pipe"] });
+    const said = ["", ""];
+    const codes: (number | null | undefined)[] = [undefined, undefined];
+    let why: string | undefined;
+    const stop = (reason: string): void => {
+      why ??= reason;
+      pack.kill("SIGKILL");
+      index.kill("SIGKILL");
+    };
+    const timer = setTimeout(() => stop(`timed out after ${Math.round(LOCAL_TIMEOUT_MS / 1000)} s`), LOCAL_TIMEOUT_MS);
+    [pack, index].forEach((child, i) => {
+      child.stderr.on("data", (d: Buffer) => {
+        if ((said[i] as string).length < 4096) said[i] += d.toString("utf8");
+      });
+      child.on("error", (err) => stop(err.message));
+      child.on("close", (code) => {
+        if (codes[i] !== undefined) return;
+        codes[i] = code;
+        const line = (said[i] as string).split("\n").map((l) => l.trim()).find((l) => l !== "");
+        // The other side would wait for this one: end it too. What failed first is the reason.
+        if (code !== 0) stop(line ?? "git ended without a reason");
+        if (codes.includes(undefined)) return;
+        clearTimeout(timer);
+        resolve({ ok: why === undefined, code: why === undefined ? 0 : null, stdout: "", reason: clip(why ?? "") });
+      });
+    });
+    // A side that ended first: its own exit says why, not the broken pipe.
+    pack.stdin.on("error", () => undefined);
+    index.stdin.on("error", () => undefined);
+    pack.stdout.pipe(index.stdin);
+    pack.stdin.end(`${want}\n^${have}\n`);
   });
 }
 
@@ -280,28 +329,28 @@ async function pull(ws: ReadyWorkspace, base: string, deps: PullDeps): Promise<P
 
   // 3. The new commits into the checkout, from the kernel's repository only.
   const inCheckout = (...args: string[]) => ["--git-dir", gitDir, "--work-tree", ws.path, ...hardening(["file"]), "-c", "credential.helper=", ...args];
-  const brought = await run(inCheckout("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--end-of-options", mirror, tracking), ws.path);
+  const brought = (deps.separateUser ?? workStarter() !== undefined) ? await carryCommits(inMirror("pack-objects", "--revs", "--stdout", "-q"), root, inCheckout("index-pack", "--stdin"), ws.path, remote, local) : await runInCheckout(inCheckout("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--end-of-options", mirror, tracking), ws.path);
   if (!brought.ok) return { ok: false, error: "git_refused", message: `git couldn't bring GitHub's commits into this checkout: ${brought.reason}` };
 
   // 4. Move the branch.
   const head = checkoutHeadBranch(ws.path);
   if (head !== base) {
-    const list = await run(inCheckout("worktree", "list", "--porcelain"), ws.path);
+    const list = await runInCheckout(inCheckout("worktree", "list", "--porcelain"), ws.path);
     if (!list.ok) return { ok: false, error: "git_refused", message: `git can't list this checkout's worktrees: ${list.reason}` };
     if (list.stdout.split("\n").some((l) => l.trim() === `branch refs/heads/${base}`)) {
       return { ok: false, error: "checked_out_elsewhere", message: `${base} is checked out in another worktree of this checkout, so Studio doesn't move it under that worktree's files.` };
     }
-    const moved = await run(inCheckout("update-ref", "-m", "studio: fast-forward to GitHub's", `refs/heads/${base}`, remote, local), ws.path);
+    const moved = await runInCheckout(inCheckout("update-ref", "-m", "studio: fast-forward to GitHub's", `refs/heads/${base}`, remote, local), ws.path);
     if (!moved.ok) return { ok: false, error: "git_refused", message: `git refused to move ${base}: ${moved.reason}` };
     return { ok: true, branch: base, from: local, to: remote, moved: "ref", message: `Local ${base} now matches GitHub's. The checkout is on ${head ?? "a detached HEAD"}, so no file changed.` };
   }
-  const filters = await run(["--git-dir", gitDir, "config", "--local", "--name-only", "--get-regexp", "^filter\\."], ws.path);
+  const filters = await runInCheckout(["--git-dir", gitDir, "config", "--local", "--name-only", "--get-regexp", "^filter\\."], ws.path);
   if (filters.ok && filters.stdout.trim() !== "") {
     const names = [...new Set(filters.stdout.trim().split("\n").map((l) => l.trim()))].slice(0, 3);
     return { ok: false, error: "local_filter", message: `This checkout's own git config sets ${names.join(", ")}, a filter git would run while updating files, and a run session can write that config, so Studio doesn't pull here. A run pulls it itself when it picks an item.` };
   }
   if (!filters.ok && filters.code !== 1) return { ok: false, error: "git_refused", message: `git can't read this checkout's config: ${filters.reason}` };
-  const merged = await run(inCheckout("merge", "-q", "--ff-only", "--no-stat", "--end-of-options", remote), ws.path);
+  const merged = await runInCheckout(inCheckout("merge", "-q", "--ff-only", "--no-stat", "--end-of-options", remote), ws.path);
   if (!merged.ok) return { ok: false, error: "git_refused", message: `git refused the fast-forward, and nothing was changed: ${merged.reason}` };
   return { ok: true, branch: base, from: local, to: remote, moved: "files", message: `Pulled: local ${base} now matches GitHub's.` };
 }

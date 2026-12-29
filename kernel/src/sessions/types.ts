@@ -1,4 +1,5 @@
 import type { RunNotes } from "../fence/run-notes.js";
+import type { RunningFor } from "./project-hold.js";
 import type { Fence } from "../fence/types.js";
 import type { CardRelay } from "../loomwright/lane-card.js";
 import type { HeldScope } from "../automate/lane-twin.js";
@@ -566,7 +567,9 @@ export type SessionErrorCode =
    */
   | "stopped_while_starting"
   /** The key fence (D235) can't be put around a session that can run commands: it does not start, and never runs without it. */
-  | "fence_unavailable";
+  | "fence_unavailable"
+  /** D259: a lane can't start beside a boxed session. */
+  | typeof PROJECT_BUSY;
 
 /** A session request the kernel refused. `code` is stable; the message is for humans. */
 export class SessionError extends Error {
@@ -638,7 +641,8 @@ export interface AdmissionRequest {
  * rather than read as unlimited), the session's playbook reached its own
  * daily token limit (`token_limit_per_day`), or the owner paused new work
  * (`paused`, the kernel's check before the budget's; `retryAt` is `null`), or
- * the kernel is restarting to apply the owner's auth switch (`restarting`, D42), or the owner's Discard attempt is
+ * the kernel is about to stop (`restarting`): it restarts to apply the owner's auth switch (D42), or its host asks it to
+ * rest because on Windows another kernel is about to take its place (D276), or the owner's Discard attempt is
  * clearing the run's checkout (`discard_running`, 23s: thrown by the `automate-run` launch itself, never by the
  * budget, so the deferred launch runs once the Discard ends; `../automate/launch.ts`).
  */
@@ -661,7 +665,11 @@ export type AdmissionRefusalReason =
   /** D268: the message's chat has a session at work, and a chat an answer came back to has one at a time (`brain/answers.ts`). */
   | "chat_busy"
   /** lq1 (D55): the run launch waits in the kernel's run queue (its checkout busy, or not its turn); `automate/run-queue.ts`. */
-  | "run_queued";
+  | "run_queued"
+  /** D259: on a PC, other work has the project (`project-hold.ts`). */
+  | typeof PROJECT_BUSY;
+
+export const PROJECT_BUSY = "project_busy";
 
 /**
  * The admission verdict. A refusal carries when to try again (ISO-8601), or
@@ -845,6 +853,8 @@ export interface SessionManagerDeps {
    * real one, so no composition can forget it; with an injected `spawn` nothing real starts, and there is none.
    */
   readonly fence?: Fence;
+  /** D259: the programs that still run for a session, asked only where the fence is `alone`. Defaults to Linux's own answer. */
+  readonly runningPrograms?: () => readonly RunningFor[];
   /**
    * D88: the pids that still carry a session's `GH_CONFIG_DIR` (`<dir>/gh`),
    * so an ended session's GitHub token stays while a detached helper uses it.

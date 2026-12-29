@@ -9,13 +9,13 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { windowsKernelPlace } from "../kernel-place";
-import { DOOR_FILENAME, askKeeper, openDoor } from "./door";
+import { DOOR_FILENAME, askKeeper, askUpdate, openDoor } from "./door";
 import type { KeeperAnswer } from "./door";
 import { KEYS_FILENAME, lockSaved, openSavedKeys } from "./keys";
 import type { Cipher } from "./keys";
 import { openLog } from "./log";
 import { createComputerReader, createPowerReader } from "./readings";
-import { READY_WITHIN_MS, START_EVERY_MS, createKernelRun } from "./run";
+import { END_WITHIN_MS, READY_WITHIN_MS, REST_ANSWER_MS, START_EVERY_MS, createKernelRun } from "./run";
 import type { KernelProcess, RunDeps } from "./run";
 import { kernelAnswers, linuxIn } from "./windows";
 
@@ -295,11 +295,69 @@ describe("the kernel's life", () => {
     expect(tries).toBe(2);
   });
 
+  it("asks the kernel to hold new sessions back and how many run, and an older one doesn't answer", async () => {
+    const kernelRun = run();
+    expect(await kernelRun.rest(true)).toBeUndefined();
+    await started(kernelRun);
+    const asked = kernelRun.rest(true);
+    await settle();
+    expect(newest().of("rest")).toEqual([{ type: "rest", on: true }]);
+    newest().say({ type: "resting", running: 2 });
+    expect(await asked).toBe(2);
+    const old = kernelRun.rest(true);
+    await vi.advanceTimersByTimeAsync(REST_ANSWER_MS);
+    expect(await old).toBeUndefined();
+    await kernelRun.rest(false);
+    await settle();
+    expect(newest().of("rest").at(-1)).toEqual({ type: "rest", on: false });
+  });
+
+  it("ends the kernel when asked by closing its pipe, and starts no other", async () => {
+    const kernelRun = run();
+    await started(kernelRun);
+    const stopped = kernelRun.stop();
+    await settle();
+    expect([newest().stdin.writableEnded, newest().killed]).toEqual([true, false]);
+    newest().end(0);
+    await stopped;
+    expect(kernelRun.state()).toEqual({ state: "stopped" });
+    // One that waits for its next start is not started either.
+    kernelRun.begin();
+    newest().end(1);
+    await kernelRun.stop();
+    await vi.advanceTimersByTimeAsync(2 * START_EVERY_MS);
+    expect(kernels).toHaveLength(2);
+    // One that doesn't end is ended.
+    kernelRun.begin();
+    const forced = kernelRun.stop();
+    await vi.advanceTimersByTimeAsync(END_WITHIN_MS);
+    await forced;
+    expect(newest().killed).toBe(true);
+  });
+
+  it("tries a kernel once: it runs, or no other is started", async () => {
+    const kernelRun = run();
+    const good = kernelRun.attempt();
+    newest().say(HELLO, READY);
+    expect(await good).toBe(true);
+    const stopped = kernelRun.stop();
+    newest().end(0);
+    await stopped;
+    expect(kernelRun.fits()).toBe(true);
+    const bad = kernelRun.attempt();
+    newest().say({ type: "hello", version: 2 });
+    expect(await bad).toBe(false);
+    expect(kernelRun.fits()).toBe(false);
+    await vi.advanceTimersByTimeAsync(2 * START_EVERY_MS);
+    expect(kernels).toHaveLength(2);
+    expect(kernelRun.state()).toEqual({ state: "stopped" });
+  });
+
   it("logs no line of the kernel's and no key", async () => {
     await started(run());
     newest().say("made-up not json", { type: "made-up" }, { type: "key-add", id: 1, service: 5, value: "made-up" });
     await settle();
-    expect(logged).toHaveLength(4);
+    expect(logged).toHaveLength(5);
     expect(logged.join()).not.toContain("made-up");
   });
 });
@@ -317,6 +375,19 @@ describe("the app's way to the keeper", () => {
     const [one, two] = await Promise.all([place.where(), place.where(), place.where()]);
     if (one.state !== "found" || two.state !== "found") throw new Error("not found");
     expect([one.port, await place.token(one), two.port, await place.token(two)]).toEqual([1, "a", 2, "b"]);
+  });
+
+  it("passes the owner's words about the update on, and answers how it is", async () => {
+    const heard: string[] = [];
+    const door = await openDoor(dir, (word) => {
+      heard.push(word);
+      return word === "kernel" ? { state: "stopped" } : { state: "waiting", running: 2 };
+    });
+    expect(await askKeeper(dir)).toEqual({ state: "stopped" });
+    for (const word of ["update", "update start", "update stop"] as const) expect(await askUpdate(dir, word)).toEqual({ state: "waiting", running: 2 });
+    expect(heard).toEqual(["kernel", "update", "update start", "update stop"]);
+    door.close();
+    expect(await askUpdate(dir)).toEqual({ state: "none" });
   });
 
   it("gives the port and the token, and neither is in the file", async () => {

@@ -130,6 +130,7 @@ describe("words", () => {
     expect(queuedIdOf("queued: run queue 412, lw-manager's run")).toBe(412);
     expect(queuedIdOf(null)).toBeNull();
     expect(waitingWords("run_queued: checkout busy: run 20261206 holds the lock")).toBe("Waiting: checkout busy: run 20261206 holds the lock");
+    expect(waitingWords("project_busy: Waits for maya (session 3) to finish.")).toBe("Waits for maya (session 3) to finish.");
     expect(waitingWords(null)).toBe("Waiting its turn.");
     expect(startRefusalText("no_manager_assigned", "x")).toMatch(/no Manager yet/);
     // One it does not know: the shared wording says it.

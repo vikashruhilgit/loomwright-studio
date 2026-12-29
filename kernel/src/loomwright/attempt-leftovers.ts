@@ -25,9 +25,9 @@
 // owner's Mac (2026-11-28, `docs/evidence/23s-discard-attempt.md`), and a synchronous call would stop the kernel
 // daemon serving every other session that long. Every value read from janitor or state.md is untrusted data, cut
 // to one short line and never interpreted.
-import { execFile } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { execWork } from "../sessions/work-user.js";
 import { oneReason } from "./attempt-branch.js";
 import type { StepOutcome } from "./attempt-branch.js";
 
@@ -86,7 +86,7 @@ export const runJanitorScript: JanitorRunner = (script, args, cwd, signal, killS
       return;
     }
     let grace: ReturnType<typeof setTimeout> | undefined;
-    const child = execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: JANITOR_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execWork("bash", [script, ...args], { cwd, encoding: "utf8", timeout: JANITOR_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (grace !== undefined) clearTimeout(grace);
       signal?.removeEventListener("abort", onStop);
       killSignal?.removeEventListener("abort", onKill);

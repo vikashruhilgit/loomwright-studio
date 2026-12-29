@@ -1945,31 +1945,36 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
   it("is the one file under src/loomwright/ that imports node:child_process, and every call it makes is `git -C <cwd> …` (28r: or `git --git-dir <mirror> …`)", () => {
     const dir = new URL("../src/loomwright/", import.meta.url);
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
-    const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
+    const importers = files.filter((f) => /^import \{.*from\s+["']node:child_process["']/m.test(readFileSync(new URL(f, dir), "utf8")));
     // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
     // cockpit's read-only report runner and its readiness check's `gh` read, 28r the meta mirror's fetch, lq8 the lane commands,
     // D61 the Ready check's `git ls-remote`, D72 its guarded Pull, D62 Update Loomwright's two `claude plugin` commands,
     // D225 the setup review's read, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "readiness.ts", "ready-check.ts", "ready-pull.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts", "setup-review.ts"]);
+    // D238: what runs in a checkout goes through `sessions/work-user.ts`; only what stays in the kernel's own folders
+    // (and `ps`) is still started here. `import type` starts nothing.
+    expect(importers).toEqual(["gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "ready-check.ts", "ready-pull.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    const throughWork = files.filter((f) => /import \{[^}]*\b(?:execWork|execWorkSync|spawnWork)\b[^}]*\} from\s+["']\.\.\/sessions\/work-user\.js["']/.test(readFileSync(new URL(f, dir), "utf8")));
+    expect(throughWork).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "lanes.ts", "readiness.ts", "ready-pull.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts", "setup-review.ts"]);
     // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
     // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.
     const lanes = readFileSync(new URL("lanes.ts", dir), "utf8");
     expect(lanes).toContain('return join(installPath, "scripts", "automate-lanes.sh");');
     // 2026-12-08: the lane script runs through one `spawn` of `/bin/bash`, no shell, in its own process group, so a lane
     // `lane-answer` relaunches never joins the kernel's launchd group (killed with the kernel otherwise).
-    expect(lanes.match(/\bspawn\(/g)).toHaveLength(1);
-    expect(lanes).toContain('spawn("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] })');
-    expect(lanes).not.toMatch(/\bexecFile\(|shell:\s*true/);
-    expect(lanes.match(/\bexecFileSync\(/g)).toHaveLength(3);
-    expect(lanes).toContain('execFileSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)]');
+    expect(lanes.match(/\bspawnWork<\w+>\(/g)).toHaveLength(1);
+    expect(lanes).toContain('spawnWork<ChildProcessWithoutNullStreams>("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] })');
+    expect(lanes).not.toMatch(/\bexecFile\(|\bspawn\(|shell:\s*true/);
+    expect(lanes.match(/\bexecFileSync\(/g)).toHaveLength(1);
+    expect(lanes.match(/\bexecWorkSync\(/g)).toHaveLength(2);
+    expect(lanes).toContain('execWorkSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)]');
     // D175: Loomwright's read-only `parallel-resolve`, the lane count a new run takes (a page start's own check).
-    expect(lanes).toContain('execFileSync("/bin/bash", [laneScriptOf(installPath), "parallel-resolve", ...(flag === undefined ? [] : ["--flag", String(flag)])]');
+    expect(lanes).toContain('execWorkSync("/bin/bash", [laneScriptOf(installPath), "parallel-resolve", ...(flag === undefined ? [] : ["--flag", String(flag)])]');
     // 2026-12-10: one `ps` per pid (it runs on the event loop), reading only a pid's start time and command line.
     expect(lanes).toContain('execFileSync("/bin/ps", [...args], { encoding: "utf8", timeout: PS_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] })');
     expect(lanes).toContain('exec(["-ww", "-o", "lstart=", "-o", "command=", "-p", String(pid)])');
     expect(lanes.match(/\bexec\(\[/g)).toHaveLength(1);
-    expect(lanes.match(/process\.kill\(/g)).toHaveLength(1);
-    expect(lanes).toContain('signal: (pid, signal) => process.kill(pid, signal),');
+    expect(lanes).not.toMatch(/process\.kill\(/);
+    expect(lanes).toContain('signal: (pid, signal) => signalWork(pid, signal),');
     expect(lanes).toContain('readonly signal: (pid: number, signal: "SIGTERM") => void;');
     expect(lanes).not.toMatch(/SIGKILL|\bspawnSync\(|child_process\.exec\b|\bexecSync\(/);
     // The script's timeout ends only its own pid (never its group, which may hold a lane it just launched).
@@ -1981,8 +1986,11 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(gates).toContain('execFileSync("/bin/bash", [script, "catalog"]');
     expect(gates).toContain('join(install.installPath, "scripts", "lane-policy.sh")');
     const text = readFileSync(new URL("run-state-checkout.ts", dir), "utf8");
-    expect(text.match(/execFileSync\(/g)).toHaveLength(1);
-    expect(text).toMatch(/execFileSync\("git", \[\.\.\.placeArgs\(cwd\), \.\.\.args\]/);
+    // A checkout's git runs as the sessions' user (D238), a bare repository of the kernel's as the kernel.
+    expect(text.match(/\bexecFileSync\(|\bexecWorkSync\(/g)).toBeNull();
+    expect(text).toContain('const run = typeof cwd === "string" ? execWorkSync : execFileSync;');
+    expect(text.match(/\brun\(/g)).toHaveLength(1);
+    expect(text).toMatch(/run\("git", \[\.\.\.placeArgs\(cwd\), \.\.\.args\]/);
     // A place is a checkout (`-C <dir>`) or, 28r, the kernel's own bare mirror named explicitly (`--git-dir <dir>`).
     expect(text).toContain('return typeof place === "string" ? ["-C", place] : ["--git-dir", place.gitDir];');
   });
@@ -2018,19 +2026,23 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
 
   it("ready-pull.ts (D72) runs only git: GitHub into the kernel's own repository, then the checkout from that repository alone, hardened", () => {
     const text = readFileSync(new URL("../src/loomwright/ready-pull.ts", import.meta.url), "utf8");
-    expect(text.match(/\bexecFile\(/g)).toHaveLength(1);
-    expect(text).toContain('execFile("git", [...args], { cwd, env: gitEnv(dirname(cwd)), timeout: timeoutMs');
-    expect(text.match(/await run\((?:inMirror\(|inCheckout\(|\[)"[a-z-]+"/g)).toEqual([
+    expect(text.match(/\bexec\(/g)).toHaveLength(1);
+    expect(text).toContain('exec("git", [...args], { cwd, env: gitEnv(dirname(cwd)), timeout: timeoutMs');
+    // D238: in the checkout as the sessions' user, and with a pipe in place of the fetch where there is one.
+    expect(text).toContain("run(args, cwd, LOCAL_TIMEOUT_MS, execWork)");
+    expect(text.match(/\bspawn(?:Work<[^(]*)?\("[^"]*"/g)).toEqual(['spawn("git"', 'spawnWork<ChildProcessByStdio<Writable, null, Readable>>("git"']);
+    expect(text).toContain('carryCommits(inMirror("pack-objects", "--revs", "--stdout", "-q"), root, inCheckout("index-pack", "--stdin"), ws.path, remote, local)');
+    expect(text.match(/await run(?:InCheckout)?\((?:inMirror\(|inCheckout\(|\[)"[a-z-]+"/g)).toEqual([
       'await run(["init"',
       'await run(inMirror("update-ref"',
       'await run(inMirror("fetch"',
       'await run(inMirror("rev-parse"',
       'await run(inMirror("merge-base"',
-      'await run(inCheckout("fetch"',
-      'await run(inCheckout("worktree"',
-      'await run(inCheckout("update-ref"',
-      'await run(["--git-dir"',
-      'await run(inCheckout("merge"',
+      'await runInCheckout(inCheckout("fetch"',
+      'await runInCheckout(inCheckout("worktree"',
+      'await runInCheckout(inCheckout("update-ref"',
+      'await runInCheckout(["--git-dir"',
+      'await runInCheckout(inCheckout("merge"',
     ]);
     // GitHub (https) is fetched only into the kernel's repository; the checkout fetches only `file` (that repository).
     expect(text).toContain('const inMirror = (...args: string[]) => ["--git-dir", mirror, ...hardening(protocols), ...args];');
@@ -2038,7 +2050,7 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).toContain('"merge", "-q", "--ff-only", "--no-stat"');
     for (const c of ['["protocol.allow", "never"]', '["core.hooksPath", "/dev/null"]', '["core.fsmonitor", "false"]', '["submodule.recurse", "false"]', '["gc.auto", "0"]']) expect(text).toContain(c);
     expect(text).toContain('if (!k.startsWith("GIT_") && v !== undefined) env[k] = v;');
-    expect(text).not.toMatch(/"-C"|"pull"|"reset"|"--force"|"checkout"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(|shell: true/);
+    expect(text).not.toMatch(/"-C"|"pull"|"reset"|"--force"|"checkout"|execFileSync|\bspawnSync\(|\bexecSync\(|shell: true/);
   });
 
   it("plugin-update.ts (D62) runs only `claude plugin marketplace update atelier` and `claude plugin update loomwright@atelier`, by absolute path, never a shell", () => {
@@ -2056,8 +2068,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
 
   it("setup-review.ts (D225) runs only `/bin/bash <install>/scripts/config-integrity.sh review --json --project <folder>`, in its own process group, never a shell, never `approve`", () => {
     const text = readFileSync(new URL("../src/loomwright/setup-review.ts", import.meta.url), "utf8");
-    expect(text.match(/\bspawn\(/g)).toHaveLength(1);
-    expect(text).toContain('spawn("/bin/bash", [script, ...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"], detached: true })');
+    expect(text.match(/\bspawnWork</g)).toHaveLength(1);
+    expect(text).toContain('spawnWork<ChildProcessByStdio<null, Readable, null>>("/bin/bash", [script, ...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"], detached: true })');
     expect(text).toContain('export const SETUP_REVIEW_SCRIPT = join("scripts", "config-integrity.sh");');
     expect(text).toContain("script = join(this.#deps.installOf(target.path), SETUP_REVIEW_SCRIPT);");
     // The runner is called once, with the read's arguments; the comments may say "approved", an argument never does.
@@ -2065,24 +2077,25 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text.match(/\brunReview\b/g)).toHaveLength(2);
     expect(text).not.toMatch(/["'`](?:--)?approve["'`]/);
     // Only the child's own group is signalled.
-    expect(text.match(/process\.kill\(/g)).toHaveLength(1);
-    expect(text).toContain("process.kill(-child.pid, signal);");
-    expect(text).not.toMatch(/\bexecFile(Sync)?\(|\bexec(Sync)?\(|\bspawnSync\(|shell:\s*true/);
+    expect(text.match(/signalWork\(/g)).toHaveLength(1);
+    expect(text).toContain("signalWork(-child.pid, signal);");
+    expect(text).not.toMatch(/process\.kill\(|\bspawn\(|\bexecFile(Sync)?\(|\bexec(Sync)?\(|\bspawnSync\(|shell:\s*true/);
   });
 
   it("readiness.ts (lc-2) runs only `gh repo view <repo> --json name` (its setup status scripts go through reports.ts's runner)", () => {
     const text = readFileSync(new URL("../src/loomwright/readiness.ts", import.meta.url), "utf8");
-    expect(text.match(/execFile\(/g)).toHaveLength(1);
-    expect(text).toMatch(/execFile\("gh", \[\.\.\.args\]/);
+    expect(text.match(/execWork\(/g)).toHaveLength(1);
+    expect(text).toMatch(/execWork\("gh", \[\.\.\.args\]/);
     expect(text.match(/\.gh \?\? runGh\)\(\[[^\]]*\]/g)).toEqual(['.gh ?? runGh)(["repo", "view", found.repo, "--json", "name"]']);
     expect(text).not.toMatch(/writeFileSync|writeFileAtomic|renameSync|unlinkSync|rmSync|"setup-providers\.sh"/);
   });
 
   it("run-lock.ts (D46) runs only `ps -o lstart= -p <pid>` and `bash <install>/scripts/run-lock.sh liveness|release`, never --force-unlock", () => {
     const text = readFileSync(new URL("../src/loomwright/run-lock.ts", import.meta.url), "utf8");
-    expect(text.match(/execFileSync\(/g)).toHaveLength(2);
+    expect(text.match(/execFileSync\(/g)).toHaveLength(1);
+    expect(text.match(/execWorkSync\(/g)).toHaveLength(1);
     expect(text).toMatch(/execFileSync\("ps", \["-o", "lstart=", "-p", String\(pid\)\]/);
-    expect(text).toMatch(/execFileSync\("bash", \[script, \.\.\.args\]/);
+    expect(text).toMatch(/execWorkSync\("bash", \[script, \.\.\.args\]/);
     expect(text).toMatch(/join\(lock\.loomwrightPath, "scripts", "run-lock\.sh"\)/);
     expect(text.match(/run\(script, \[[^\]]*\]/g)).toEqual([
       'run(script, ["liveness", "--pid", String(lock.pid), "--root", checkout]',
@@ -2093,8 +2106,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
 
   it("run-close.ts (28c) runs only `bash <install>/scripts/automate-helpers.sh queue-checkoff … abandoned`, `automate-lanes.sh fleet-closeout <runfile>` (a parallel run, D125: before and after the checkoffs) and `automate-next-step.sh --resume … --run … --session-id … --inline-phases`", () => {
     const text = readFileSync(new URL("../src/loomwright/run-close.ts", import.meta.url), "utf8");
-    expect(text.match(/execFile\(/g)).toHaveLength(1);
-    expect(text).toMatch(/execFile\("bash", \[script, \.\.\.args\]/);
+    expect(text.match(/execWork\(/g)).toHaveLength(1);
+    expect(text).toMatch(/execWork\("bash", \[script, \.\.\.args\]/);
     expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-helpers\.sh"\)/);
     expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-next-step\.sh"\)/);
     expect(text).toMatch(/join\(loomwrightPath, "scripts", "automate-lanes\.sh"\)/);
@@ -2114,11 +2127,11 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
 
   it("attempt-branch.ts (23s) runs only `git -C <checkout> -c safe.bareRepository=explicit …`; attempt-leftovers.ts only `bash <install>/scripts/janitor-report.sh --json|act`, never --force-unlock", () => {
     const branch = readFileSync(new URL("../src/loomwright/attempt-branch.ts", import.meta.url), "utf8");
-    expect(branch.match(/execFile\(/g)).toHaveLength(1);
-    expect(branch).toMatch(/execFile\(\s*"git",\s*\["-C", cwd, "-c", "safe\.bareRepository=explicit", \.\.\.args\]/);
+    expect(branch.match(/execWork\(/g)).toHaveLength(1);
+    expect(branch).toMatch(/execWork\(\s*"git",\s*\["-C", cwd, "-c", "safe\.bareRepository=explicit", \.\.\.args\]/);
     const leftovers = readFileSync(new URL("../src/loomwright/attempt-leftovers.ts", import.meta.url), "utf8");
-    expect(leftovers.match(/execFile\(/g)).toHaveLength(1);
-    expect(leftovers).toMatch(/execFile\("bash", \[script, \.\.\.args\]/);
+    expect(leftovers.match(/execWork\(/g)).toHaveLength(1);
+    expect(leftovers).toMatch(/execWork\("bash", \[script, \.\.\.args\]/);
     expect(leftovers).toMatch(/join\(loomwrightPath, "scripts", "janitor-report\.sh"\)/);
     expect(leftovers.match(/run\(script, \[[^\]]*\]/g)).toEqual(['run(script, ["--json", "--root", checkout]', 'run(script, ["act", "--confirm", "--root", checkout, ...ids]']);
     expect(leftovers).not.toMatch(/"--force-unlock"/);
@@ -2126,8 +2139,8 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
 
   it("reports.ts (lc-2, D53) runs only `bash <install>/<report script> <args>`, the script admitted by isInsideResolved, never --force-unlock", () => {
     const text = readFileSync(new URL("../src/loomwright/reports.ts", import.meta.url), "utf8");
-    expect(text.match(/execFile\(/g)).toHaveLength(1);
-    expect(text).toMatch(/execFile\(\s*"bash",\s*\[script, \.\.\.args\]/);
+    expect(text.match(/execWork\(/g)).toHaveLength(1);
+    expect(text).toMatch(/execWork\(\s*"bash",\s*\[script, \.\.\.args\]/);
     expect(text).toMatch(/const script = resolve\(install\.installPath, report\.script\);\s*if \(!isInsideResolved\(script, install\.installPath\)\)/);
     expect(text.match(/\(deps\.run \?\? runReportScript\)\([^,]+, [^,]+, [^,]+,/g)).toEqual(["(deps.run ?? runReportScript)(script, report.args, workspace.path,"]);
     expect(text).not.toMatch(/"--force-unlock"|--auto-merge|writeFileSync|renameSync|unlinkSync|rmSync/);

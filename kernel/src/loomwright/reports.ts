@@ -38,7 +38,6 @@
 // `../automate/text-rules.js`, `../api/kill-switch.js`, `../approvals/store.js` (`canonicalJson`), `../tools/handoff.js`
 // and the migration's constant: never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the console graph).
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -52,6 +51,7 @@ import { isInsideResolved } from "../protected-paths.js";
 import { LOOMWRIGHT_REPORT_REASON_MAX } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
+import { execWork } from "../sessions/work-user.js";
 import { resolveLoomwrightInstall } from "./active-install.js";
 import { readBounded } from "./bounded-read.js";
 import { resolveInstallCockpit } from "./pin-adoption.js";
@@ -254,7 +254,7 @@ export type ReportRunner = (script: string, args: readonly string[], cwd: string
 /** The real runner: `bash <script> <args>` in `cwd`, with `options.env`, `options.timeoutMs` and `options.maxBytes`. */
 export const runReportScript: ReportRunner = (script, args, cwd, options) =>
   new Promise((done, fail) => {
-    execFile(
+    execWork(
       "bash",
       [script, ...args],
       { cwd, env: options.env, encoding: "utf8", timeout: options.timeoutMs, maxBuffer: options.maxBytes, killSignal: "SIGTERM" },

@@ -432,6 +432,16 @@ describe("reapOrphans on a real process group (AC5)", () => {
     expect(manager.getSession(id)?.status).toBe("interrupted");
   }, 10_000);
 
+  it("knows the box around a session as well: a killed kernel leaves it, and the next one ends it", async () => {
+    const store = openStore();
+    const pgid = startGroup("sleep 60 & sleep 60");
+    const id = insertRunning(store, pgid, realStartIso(pgid));
+    const asBox = (g: number): GroupLeader => ({ ...readGroupLeader(g), command: "bwrap" }) as GroupLeader;
+    const manager = new SessionManager({ store, authProvider: provider, loomwrightPath: pluginDir }, { readGroupLeader: asBox });
+    expect(await manager.reapOrphans()).toEqual([{ sessionId: id, pgid, status: "interrupted", reason: "group_killed" }]);
+    expect(await waitGone(pgid)).toBe(true);
+  }, 10_000);
+
   it("leaves a live claude-led group alone when its start time is not the recorded one (pgid_reused)", async () => {
     const store = openStore();
     const pgid = startGroup("sleep 60");

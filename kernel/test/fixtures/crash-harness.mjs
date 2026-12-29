@@ -341,6 +341,7 @@ async function main() {
 
   const kernel = await startKernel(
     {
+      ...(pipe === undefined ? {} : { restingUntil: pipe.restingUntil }),
       dataDir: args.dataDir,
       env: args.live ? process.env : { PATH: "/usr/bin:/bin" },
       ...(args.live ? { authProviderId: "subscription-token" } : {}),

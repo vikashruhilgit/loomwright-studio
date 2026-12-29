@@ -21,6 +21,7 @@ import { parseLsofCwd } from "./parse.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
 import { lsofPath, readProcessTable } from "./sample.js";
 import type { ProcessReading } from "./types.js";
+import { signalWork } from "../sessions/work-user.js";
 
 /** How long after TERM the kernel sends KILL to the same process. */
 export const KILL_GRACE_MS = 5_000;
@@ -42,7 +43,7 @@ export interface KillSignaller {
 export const REAL_SIGNALLER: KillSignaller = {
   signal(pid, signal) {
     try {
-      process.kill(pid, signal);
+      signalWork(pid, signal);
       return true;
     } catch {
       return false;

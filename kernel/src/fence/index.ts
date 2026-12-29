@@ -1,6 +1,8 @@
 export { macosFence } from "./macos.js";
 export type { Fence, FenceCheck, FenceListener, FenceRefusal, FenceScope, FencedCommand } from "./types.js";
+import { linuxFence } from "./linux.js";
 import { macosFence } from "./macos.js";
+import { workStarter } from "../sessions/work-user.js";
 import type { Fence } from "./types.js";
 
 const NONE: Fence = {
@@ -13,5 +15,7 @@ const NONE: Fence = {
 
 /** This computer's fence. One that has none says so in `check`, and a session that needs it does not start. */
 export function platformFence(): Fence {
-  return process.platform === "darwin" ? macosFence() : NONE;
+  if (process.platform === "darwin") return macosFence();
+  // Studio's own Linux. Another Linux has no second user, and no fence.
+  return workStarter() === undefined ? NONE : linuxFence();
 }

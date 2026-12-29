@@ -11,7 +11,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
-import type { ApiRequest, FeedRelayFrame, KernelLogReveal, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
+import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
@@ -23,6 +23,7 @@ import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
 import { createKernelConnection } from "./kernel-connection";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
+import { askUpdate } from "./keeper/door";
 import { isKeeperStart, keeperDir, runKeeper, startKeeper } from "./keeper";
 import { macKernelPlace, resolveDataDir, tokenReaderFor, usesFixtureKernel, windowsKernelPlace } from "./kernel-place";
 import { createMicrophone, fakeMicrophone, macMicrophone } from "./microphone";
@@ -85,7 +86,7 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, dataDir: string, setup: Setup | undefined, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, dataDir: string, setup: Setup | undefined, updateOf: ((word: "update" | "update start" | "update stop") => Promise<KernelUpdate>) | undefined, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -325,6 +326,13 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event) || !isSetupAction(action)) throw new Error("refused");
     await setup?.press(action);
   });
+  // The kernel's update on Windows (`update/`), which the keeper does. No argument: there is only one, the kernel that came with this Studio.
+  for (const [channel, word] of [[CHANNELS.kernelUpdateGet, "update"], [CHANNELS.kernelUpdateStart, "update start"], [CHANNELS.kernelUpdateStop, "update stop"]] as const) {
+    ipcMain.handle(channel, async (event): Promise<KernelUpdate> => {
+      if (!fromOwner(event)) throw new Error("refused");
+      return updateOf === undefined ? { state: "none" } : updateOf(word);
+    });
+  }
   // Read-only and argument-free: the main process answers its own home folder, never a path from the renderer.
   ipcMain.handle(CHANNELS.homeDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -502,7 +510,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, () => window?.webContents);
   const links = registerDeepLinks({
     navigate: (route) => {
       showWindow();

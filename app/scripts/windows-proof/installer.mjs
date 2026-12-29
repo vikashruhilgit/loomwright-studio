@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bringIn, endAll, expect, finish, step } from "../../../windows/linux/proof.mjs";
-import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, powershell, running, saveKey, studios, until } from "./studio.mjs";
+import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, powershell, running, saveKey, studios, until, whatRuns } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This installs and uninstalls Studio, so it runs only on a Windows CI machine.");
@@ -162,7 +162,8 @@ function ordinaryUser() {
     "$($p.ExitCode) $(Test-Path 'C:\\Users\\ordinary\\AppData\\Local\\Programs\\loomwright-studio-app\\Loomwright Studio.exe')"`, 200_000);
 }
 
-const asStudio = (script) => inLinux(["/opt/studio/closed", "studio", "bash", "-c", script]);
+// Projects are the sessions' own (D259).
+const inProjects = (script) => inLinux(["/opt/studio/closed", "studio-work", "bash", "-c", script]);
 const PROJECTS = `
   set -e; mkdir -p ~/projects; cd ~/projects
   for p in shop-site notes; do
@@ -171,7 +172,7 @@ const PROJECTS = `
     git -C $p remote add origin https://example.invalid/$p.git; git -C $p update-ref refs/remotes/origin/main HEAD
   done
   echo changed > shop-site/a`;
-const projectIsThere = () => asStudio("cat ~/projects/shop-site/a");
+const projectIsThere = () => inProjects("cat ~/projects/shop-site/a");
 
 async function check() {
   expect("an ordinary user can install it", await step("an ordinary user installs it", 210, async () => ordinaryUser()), "0 True");
@@ -183,6 +184,7 @@ async function check() {
   expect("shortcuts", SHORTCUTS.filter((path) => existsSync(path)).length, 2);
   const linuxFile = join(HOME, "resources", "studio-linux.tar.gz");
   expect("Studio's Linux for this chip is inside", sha256(linuxFile), sha256(join(linuxFiles, "studio-linux-amd64.tar.gz")));
+  expect("and its checksum, for an update of the kernel", JSON.parse(readFileSync(join(HOME, "resources", "studio-linux.json"), "utf8")).sha256, sha256(linuxFile));
   await step("Studio's links open it", 30, () => until(() => query(LINKS, "/s").includes(EXE)));
 
   // What the first start does after its question. That has a check of its own.
@@ -191,7 +193,7 @@ async function check() {
   await bringIn(LINUX, linuxFile, DISK);
   start(`"${EXE}"`);
   const first = await step("the kernel runs", 120, () => running());
-  await asStudio(PROJECTS);
+  await inProjects(PROJECTS);
   writeFileSync(SETTINGS, "made up");
 
   // The update starts straight after Studio says that a key is saved.
@@ -282,6 +284,7 @@ try {
 } catch (err) {
   status = 1;
   console.error(`FAILED: ${err.message}`);
+  console.error(whatRuns());
   console.error(`left: ${await left().then((l) => l.join(", "), () => "not known")}`);
   try {
     execFileSync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $p=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($p).CopyFromScreen(0,0,0,0,$p.Size); $p.Save('${join(pictures, "failed.png")}')`], { timeout: 30_000 });
