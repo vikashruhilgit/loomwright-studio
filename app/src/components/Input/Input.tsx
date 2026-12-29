@@ -219,7 +219,7 @@ export interface ComposerProps
   /** One quiet line in the row while the owner writes and Stop shows: what Enter does now. */
   readonly note?: string | undefined;
   readonly sending?: boolean;
-  /** The box stands in a page that scrolls: all of it, with Send or Stop, stays in sight as it opens and grows. */
+  /** The box stands in a page that scrolls: the element around it (the box and what stands under it) stays in sight as it opens and grows. */
   readonly scrollsWithPage?: boolean;
   /** Send waits for something else: the button's own reason and state. */
   readonly send?: { readonly disabled?: boolean; readonly title?: string | undefined; readonly describedBy?: string | undefined; readonly testId?: string };
@@ -301,7 +301,7 @@ export function Composer({
   }, []);
 
   useLayoutEffect(() => {
-    if (scrollsWithPage && focused) root.current?.scrollIntoView?.({ block: "nearest" });
+    if (scrollsWithPage && focused) root.current?.parentElement?.scrollIntoView?.({ block: "nearest" });
   }, [scrollsWithPage, focused, text]);
 
   const stops = stop !== undefined;

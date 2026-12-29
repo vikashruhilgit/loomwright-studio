@@ -424,6 +424,8 @@
   flex-direction: column;
   gap: var(--space-2);
   max-width: 760px;
+  /* Clear of the bottom bar when the box opens or grows and scrolls all of this into sight. */
+  scroll-margin-bottom: var(--space-3);
 }
 .lw-req-new-label {
   font-family: var(--type-body-strong-family);
