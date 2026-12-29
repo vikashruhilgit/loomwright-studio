@@ -35,6 +35,7 @@ it("is off at first, says what it covers and that it isn't a lock", async () => 
   expect(t.toggle.getAttribute("aria-checked")).toBe("false");
   expect(document.body.textContent).toContain("Merging, deleting, money and access always need your press.");
   expect(document.body.textContent).toContain("It isn't a lock.");
+  expect(document.body.textContent).toContain("Say no to stop it, until 5 seconds after the tone.");
 });
 
 it("the switch asks for a phrase first, tries it three times, and only then turns on", async () => {

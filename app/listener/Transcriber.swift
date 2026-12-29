@@ -23,6 +23,8 @@ struct Heard {
     return now.dropFirst(zip(now, old).prefix { Self.same($0, $1) }.count).joined(separator: " ")
   }
   var text: String { Self.tidy(words.map(\.text).joined() + " " + live) }
+  /// When the first of it began, about.
+  var began: Double? { [words.first { wordCount($0.text) > 0 }?.from, wordCount(live) > 0 ? open?.from : nil].compactMap { $0 }.min() }
   /// The text without what came while nobody was heard speaking.
   func text(where spoken: (Double, Double) -> Bool) -> String {
     Self.tidy(words.filter { spoken($0.from, $0.end) }.map(\.text).joined() + (open.map { spoken($0.from, $0.to) } ?? false ? " " + live : ""))
@@ -103,6 +105,7 @@ final class Transcriber: @unchecked Sendable {
   var failed: Bool { lock.withLock { broken } }
   var text: String { lock.withLock { heard.text } }
   func text(where spoken: (Double, Double) -> Bool) -> String { lock.withLock { heard.text(where: spoken) } }
+  var began: Double? { lock.withLock { heard.began } }
   /// Forgets everything heard until now, also what is still on its way.
   func clear() { lock.withLock { heard.forget(before: fed) } }
   func forget(before time: Double) { lock.withLock { heard.forget(before: time) } }
