@@ -3,12 +3,13 @@
 // `confirm_required` with it); `more` here only marks the row and the button before that.
 import type { AgentEditValues, DetectedModel } from "../../api/contract";
 import { countText } from "../../components/format";
-import { type CharterForm, limitOf, linesOf, toolsOf } from "./model";
+import { type CharterForm, STUDIOS_STOP, isWright, limitOf, linesOf, toolsOf } from "./model";
 import { BROWSER_ACCESS, BROWSER_LIMITS, type BrowserForm, browserBody, browserFormOf, browserLimitProblem, chosenModel, namedModel } from "./browser";
+import { type OtherChatsForm, otherChatsBody, otherChatsFormOf, otherChatsReach, otherChatsWords, reachesMore } from "./other-chats";
 import { EFFORT_LEVELS } from "./pickers";
 
-/** The New crew member form's fields, and the browser (D230), which only an edit can turn on. */
-export interface EditForm extends CharterForm, BrowserForm {}
+/** The New crew member form's fields, and the browser (D230) and the other chats (D273), which only an edit can turn on. */
+export interface EditForm extends CharterForm, BrowserForm, OtherChatsForm {}
 export type EditKey = Exclude<keyof EditForm, "id">;
 
 /** Every field of the form in the order it shows them, in words. */
@@ -27,7 +28,8 @@ export const EDIT_LABELS: Readonly<Record<EditKey, string>> = {
   never: "Never list",
   tokensPerDay: "Tokens per day",
   sessionsAtOnce: "Sessions at once",
-  delegationDepth: "Delegation depth",
+  delegationDepth: "Requests in a row",
+  otherChats: "Writing in other chats",
   browserAccess: "Browser",
   browserSites: "Sites",
   browserModel: "Model for web pages",
@@ -61,6 +63,7 @@ const WIRE_FIELDS: readonly (readonly [prefix: string, key: EditKey])[] = [
   ["browser.model", "browserModel"],
   ...BROWSER_LIMITS.map((l) => [`browser.limits.${l.wire}`, l.key] as const),
   ["browser", "browserAccess"],
+  ["other_chats", "otherChats"],
 ];
 
 /** The form's field for a refusal's; undefined when it names none of them. */
@@ -91,6 +94,7 @@ export function formOf(id: string, v: AgentEditValues): EditForm {
     delegationDepth: limitText(v.limits.delegation_depth),
     workspaces: (v.workspaces ?? []).join("\n"),
     ...browserFormOf(v.browser),
+    ...otherChatsFormOf(v.other_chats, isWright({ id })),
   };
 }
 
@@ -112,6 +116,7 @@ function setOf(form: EditForm, key: EditKey): readonly string[] | undefined {
 const PROSE: readonly EditKey[] = ["persona", "duties", "boundaries"];
 
 function textOf(form: EditForm, key: Exclude<EditKey, "never">): string {
+  if (key === "otherChats") return otherChatsReach(form);
   return PROSE.includes(key) ? linesOf(form[key]).join("\n") : form[key].trim();
 }
 
@@ -138,7 +143,7 @@ export function valueText(key: EditKey, value: string): string {
   if (key === "effort") return value === "" ? "the model's default" : value;
   if (key === "tokensPerDay" || key === "sessionsAtOnce" || key === "delegationDepth") {
     const n = limitOf(value);
-    return n === undefined ? "no limit" : typeof n === "number" ? countText(n) : n;
+    return n === undefined ? (key === "delegationDepth" ? STUDIOS_STOP : "no limit") : typeof n === "number" ? countText(n) : n;
   }
   return value === "" ? "none" : value;
 }
@@ -157,8 +162,8 @@ function browserText(key: EditKey, value: string, form: EditForm, models: readon
   return value === "" ? "not set" : browserLimitProblem(value, limit.max) === undefined ? countText(Number(value)) : "needs a number";
 }
 
-/** What differs between the opened form and the form now, in the form's order. `models` names the model for web pages as the form does. */
-export function changesBetween(was: EditForm, now: EditForm, models: readonly DetectedModel[] = []): EditChange[] {
+/** What differs between the opened form and the form now, in the form's order. `nameOf`: an agent's name. `models` names the model for web pages as the form does. */
+export function changesBetween(was: EditForm, now: EditForm, models: readonly DetectedModel[] = [], nameOf: (id: string) => string = (id) => id): EditChange[] {
   return KEYS.flatMap((key): EditChange[] => {
     if (hidden(key, now)) return [];
     const label = EDIT_LABELS[key];
@@ -172,6 +177,7 @@ export function changesBetween(was: EditForm, now: EditForm, models: readonly De
     const [from, to] = [textOf(was, k), textOf(now, k)];
     if (from === to) return [];
     if (PROSE.includes(key)) return [{ key, label, more: false }];
+    if (key === "otherChats") return [{ key, label, from: otherChatsWords(was, nameOf), to: otherChatsWords(now, nameOf), more: reachesMore(was, now) }];
     const more = key === "browserAccess" ? to !== "off" && from !== "public" : key === "permissionMode" && MODES_NARROW_TO_WIDE.indexOf(to) > MODES_NARROW_TO_WIDE.indexOf(from);
     return [{ key, label, from: browserText(key, from, was, models) ?? valueText(key, from), to: browserText(key, to, now, models) ?? valueText(key, to), more }];
   });
@@ -235,6 +241,7 @@ export function changesBody(was: EditForm, now: EditForm): Record<string, unknow
   if (Object.keys(limits).length > 0) body.limits = limits;
   if (keys.has("workspaces")) body.workspaces = linesOf(now.workspaces);
   if (BROWSER_KEYS.some((k) => keys.has(k))) body.browser = browserBody(was, now);
+  if (keys.has("otherChats")) body.other_chats = otherChatsBody(now);
   return body;
 }
 

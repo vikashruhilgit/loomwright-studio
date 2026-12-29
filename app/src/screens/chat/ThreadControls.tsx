@@ -38,6 +38,8 @@ import { copyText } from "../../components/copyText";
 import { useKernelReach } from "../../shell/last-known";
 import { threadResource } from "../../store/resources";
 import {
+  isAsked,
+  placeOf,
   count,
   firstLine,
   hintFromThreads,
@@ -356,7 +358,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
     let newest: MessageItem | undefined;
     let newestAny: MessageItem | undefined;
     for (const item of items) {
-      if (item.type !== "message") continue;
+      if (item.type !== "message" || isAsked(item, agent)) continue;
       const thread = threadOf(item);
       const before = lastOf.get(thread);
       if (before !== undefined) prev.set(item.id, before);
@@ -368,9 +370,9 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
       }
     }
     return { latestReply: latest, previous: prev, newestReply: newest, newestMessage: newestAny };
-  }, [items]);
+  }, [items, agent]);
 
-  const threadIdOf = useCallback((item: ThreadItem): number | undefined => (on && item.type === "message" ? threadOf(item) : undefined), [on]);
+  const threadIdOf = useCallback((item: ThreadItem): number | undefined => (on && item.type === "message" ? placeOf(item, agent) : undefined), [on, agent]);
   const titleOf = useCallback((thread: number): string => threadTitle(figures.get(thread), thread), [figures]);
 
   const remember = useCallback(
@@ -582,8 +584,8 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
   const statusId = `chat-summarizing-${agent}`;
 
   const header = (item: MessageItem, first: boolean): ReactNode => {
-    if (!on || !first) return null;
-    const thread = threadOf(item);
+    const thread = placeOf(item, agent);
+    if (!on || !first || thread === undefined) return null;
     const f = figures.get(thread);
     if (f === undefined) return null;
     const into = summarizedInto(api, agent, thread);
@@ -618,7 +620,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
   };
 
   const note = (item: MessageItem): ReactNode => {
-    if (!on) return null;
+    if (!on || isAsked(item, agent)) return null;
     if (item.continuation === "replayed") {
       return (
         <div className="chat-thread-fallback" role="note">
@@ -632,7 +634,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
   };
 
   const actions = (item: MessageItem): ReactNode => {
-    if (!on || item.status !== "replied") return null;
+    if (!on || item.status !== "replied" || isAsked(item, agent)) return null;
     const thread = threadOf(item);
     const isLatest = latestReply.get(thread) === item.id;
     const f = figures.get(thread);
@@ -694,7 +696,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
     );
   };
 
-  const joined = (item: MessageItem, first: boolean): boolean => on && !first && figures.has(threadOf(item));
+  const joined = (item: MessageItem, first: boolean): boolean => on && !first && figures.has(placeOf(item, agent) ?? 0);
 
   const chipFigures = chip === null ? undefined : chip.agent === agent ? (figures.get(chip.thread) ?? chip.figures) : chip.figures;
   const shownChip: ChipState | null = chip === null ? null : { ...chip, ...(chipFigures === undefined ? {} : { figures: chipFigures }) };

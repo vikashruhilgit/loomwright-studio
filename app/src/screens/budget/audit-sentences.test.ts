@@ -798,6 +798,15 @@ it("D230: says that a browser task started and how it ended, with counts only", 
   expect(auditSentence("browser_task_ended", {}, refs())).toBe("A task in Studio's browser ended without a report.");
 });
 
+it("D273: says when Studio stopped requests in a row, and why a question in another chat was refused", () => {
+  expect(auditSentence("agent_chain_stopped", { agent: "mason", limit: 20, own: false }, refs())).toBe("Studio stopped Mason: 20 requests between agents in a row, with no word from you.");
+  expect(auditSentence("agent_chain_stopped", { agent: "mason", limit: 1, own: true }, refs())).toBe("Studio stopped Mason: 1 request between agents in a row, the most you allow, with no word from you.");
+  expect(auditSentence("agent_chain_stopped", {}, refs())).toBe("Studio stopped an agent: too many requests between agents in a row, with no word from you.");
+  expect(auditSentence("agent_message_queued", { from: "mason", to: "wright", depth: 1, queue_id: 3, chat: 7 }, refs())).toBe("Mason sent a message to wright, in a chat it already has.");
+  expect(auditSentence("agent_message_refused", { from: "mason", to: "wright", depth: 1, reason: "still_open" }, refs())).toBe("Mason's message to wright was refused: its last question there has no answer yet.");
+  expect(auditSentence("agent_message_refused", { from: "mason", to: "wright", depth: 1, reason: "agent_off" }, refs())).toContain("was refused: agent off");
+});
+
 it("D268: says that an answer started a new conversation, and why when the payload tells", () => {
   const said = (payload: object): string => auditSentence("answer_new_conversation", payload, refs());
   expect(said({ from: "mason", message_id: 4, why: "chat_not_continued" })).toBe("Mason's answer started a new conversation: the chat that asked is too long to read again.");

@@ -20,7 +20,8 @@
 // - Every title is one line (`titleLine`): control and bidi characters
 //   stripped, whitespace collapsed, at most `MAX_TITLE_CHARS` characters (a
 //   longer derived line ends in `…`). Titles are untrusted text shown to the
-//   owner: never fed back into a prompt, and no agent tool renames.
+//   owner. A session gets one only wrapped as data, in a list tool's answer (`./studio-tools.ts`, `./chats.ts`), and no
+//   agent tool renames.
 //
 // Imports only its siblings and the store's type: the `studio` CLI loads the
 // console part, so never the session manager or the Agent SDK.

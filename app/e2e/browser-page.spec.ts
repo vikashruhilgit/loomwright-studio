@@ -115,5 +115,5 @@ test("nobody may browse: the button opens Wright's Edit form at its browser part
   await page.getByRole("button", { name: "Let Wright use it" }).click();
   await expect(page.getByTestId("team-browser")).toBeFocused();
   await expect(page.getByTestId("team-browser")).toBeInViewport();
-  await expect(page.getByRole("radio", { name: "Off" })).toBeChecked();
+  await expect(page.getByTestId("team-browser").getByRole("radio", { name: "Off" })).toBeChecked();
 });

@@ -110,7 +110,8 @@ import { relayCockpitDecision } from "../loomwright/actions.js";
 import { relayRequirementDecision } from "../loomwright/requirement-threads.js";
 import { endLiveReply, writeLiveReply } from "../api/live-replies.js";
 import { wrightAccessTools } from "./access.js";
-import { CHAT_BUSY, CHAT_BUSY_RECHECK_MS, answerLead, askedOf, chatBusy, finish, joinChat, recordNewConversation, settleStranded } from "./answers.js";
+import { CHAT_TOOL_FULL_NAMES, mayWriteTo, mayWriteToAny } from "./chats.js";
+import { CHAT_BUSY, CHAT_BUSY_RECHECK_MS, answerLead, askedOf, chatAsNow, chatBusy, finish, isChatQuestion, joinChat, questionLead, recordNewConversation, settleStranded } from "./answers.js";
 import type { AnswerPath } from "./answers.js";
 import { buildContext, isOwnerSource, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
@@ -138,6 +139,7 @@ import {
   setContinuation,
   summaryRequestOf,
   writeSummaryReply,
+  threadIdOf,
 } from "./threads.js";
 import type { Continuation } from "./threads.js";
 import { maybeQueueRolloverSummary, tryRollover } from "./rollover.js";
@@ -404,6 +406,16 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const asked = askedOf(store, row);
     const waiting = row.status === "queued" || row.status === "parked";
     if (asked?.chat !== undefined && replayOf === undefined && waiting) joinChat(store, row, asked.chat, now());
+    // A question another agent asks in this chat (D273) goes on with the chat as it is now, if the owner still allows it.
+    const question = isChatQuestion(store, row);
+    if (question && replayOf === undefined && waiting) {
+      if (!mayWriteTo(store.dataDir, row.from_agent as string, agent)) {
+        finish(store, row, ["queued", "parked"], { status: "failed", detail: `not_allowed: the owner no longer lets ${row.from_agent} write in ${agent}'s chats` }, now());
+        return;
+      }
+      const chat = chatAsNow(store, threadIdOf(store, row.id), row.id);
+      if (chat !== undefined) joinChat(store, row, chat, now());
+    }
     const answersEarlier = approvalId !== undefined || browserTask !== undefined || asked !== undefined;
     if ((approvalId !== undefined || browserTask !== undefined) && replayOf === undefined && getMessageThread(store, row.id) === undefined) {
       const from = approvalId !== undefined ? approvalContinuation(store, approvalId, agent) : browserContinuation(store, browserTask as number, agent);
@@ -411,7 +423,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     }
     // D268: one session at a time in a chat an answer came back to. The event waits; the row stays as it is, in the chat.
     const busy = waiting ? chatBusy(store, ctx.sessions, row, now()) : undefined;
-    if (busy !== undefined) throw new AdmissionRefusedError(CHAT_BUSY, new Date(now().getTime() + CHAT_BUSY_RECHECK_MS).toISOString(), `${CHAT_BUSY}: session ${busy} is at work in this message's chat`);
+    if (busy !== undefined) throw new AdmissionRefusedError(CHAT_BUSY, new Date(now().getTime() + CHAT_BUSY_RECHECK_MS).toISOString(), `${CHAT_BUSY}: ${busy} in this message's chat`);
     // D232: any new message of the owner's ends the wait of a change read back in a talk; only a plain spoken yes to it lets it run.
     const yes = agent === "wright" && isOwnerSource(row.source) ? talkYesOf(store, row, now()) : undefined;
     // A redelivery that found the row `running` with its session still live
@@ -488,6 +500,9 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     if (isOwnerSource(row.source) && mayBrowse(dataDir, agent)) session = { ...session, policy: { ...session.policy, allowedTools: [...new Set([...session.policy.allowedTools, BROWSER_TASK_FULL_NAME])] } };
     // D232: a talk has the access typing has, and the gate holds each change until the owner's yes.
     const spoken = agent === "wright" && messageSpokenOf(store, row);
+    // D273: the tools that write in others' chats, while the owner lets this agent. Never in a talk, nor in a Manager wake,
+    // whose session has only its project's run to look at.
+    if (!spoken && !isManagerWakeRef(event.sourceRef) && mayWriteToAny(dataDir, agent)) session = { ...session, policy: { ...session.policy, allowedTools: [...new Set([...session.policy.allowedTools, ...CHAT_TOOL_FULL_NAMES])] } };
     if (spoken) session = { ...session, policy: talkPolicy(session.policy, yes) };
     // The guide's tool list: the loop's catalogue (absent: the guide says the list is unavailable) and this session's allowed tools.
     const guideOf = { ...(ctx.catalogue === undefined ? {} : { catalogue: ctx.catalogue }), allowedTools: session.policy.allowedTools };
@@ -506,7 +521,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const managerWake = isManagerWakeRef(event.sourceRef);
     // D222: read now, not when the wake was queued: it may have waited for hours.
     const wording = managerWake ? `${row.text}\n${macState(store, now())}` : row.text;
-    const answerOf = (path: AnswerPath): { answer?: string } => (asked === undefined ? {} : { answer: answerLead(store, row, asked, path) });
+    const answerOf = (path: AnswerPath): { answer?: string } => (asked !== undefined ? { answer: answerLead(store, row, asked, path) } : question ? { answer: questionLead(row) } : {});
     const contextOf = (extra: Pick<ContextInput, "history" | "resumed" | "answer"> & Partial<Pick<ContextInput, "studio" | "spoken">>): string =>
       buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...spokenOf(lines), ...extra });
     /** The prompt of a message that resumes its conversation: in a talk, without what that already says (D262). */

@@ -158,11 +158,13 @@ describe("the threads part against the app contract", () => {
     expect(Object.keys(body)).toEqual(["items", "next_before", "pending_approvals", "thread_summarize_hint_tokens", "threads"]);
     const [message, event] = body.items as [Item, Item];
     const fields = ["type", ...contractInterfaceFields("BrainMessage"), ...contractInterfaceFields("ThreadMessageFields")];
-    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title", "place", "spoken"]);
-    // `spoken` is only on a message the owner said out loud (D216); every other field is always there.
-    expect(Object.keys(message)).toEqual(fields.filter((f) => f !== "spoken"));
+    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title", "place", "spoken", "between"]);
+    // `spoken` is only on a message the owner said out loud (D216), `between` on one from another agent (D273).
+    expect(contractInterfaceFields("BetweenAgents")).toEqual(["asked_in", "into", "finished"]);
+    expect(contractInterfaceFields("ChatName")).toEqual(["agent", "thread", "title"]);
+    expect(Object.keys(message)).toEqual(fields.filter((f) => f !== "spoken" && f !== "between"));
     store.prepare("UPDATE event_queue SET payload_json = '{\"spoken\":true}'").run();
-    expect(Object.keys((await page(store, "/threads/wright")).items[0] ?? {})).toEqual(fields);
+    expect(Object.keys((await page(store, "/threads/wright")).items[0] ?? {})).toEqual(fields.filter((f) => f !== "between"));
     const [figures] = (body as unknown as { threads: object[] }).threads;
     expect(Object.keys(figures ?? {})).toEqual(contractInterfaceFields("ThreadFigures"));
     expect(Object.keys(event)).toEqual(["type", "id", "at", "kind", "summary", "ref"]);
@@ -378,6 +380,9 @@ describe("GET /threads/:agent", () => {
     // D268: an answer to a delegation that no conversation could take.
     addEvent(store, "answer_new_conversation", 21, { from: "ivy\u001b", message_id: 4, why: "chat_not_continued" }, session);
     addEvent(store, "answer_new_conversation", 21, { from: 3 }, session);
+    // D273: requests between agents that Studio stopped.
+    addEvent(store, "agent_chain_stopped", 21, { agent: "mason\u001b", limit: 20, own: false }, session);
+    addEvent(store, "agent_chain_stopped", 21, { limit: 1, own: true }, session);
     addEvent(store, "connector_status", 22, { connector_id: 1, kind: "github", status: "connected" });
     addEvent(store, "connector_status", 23, { kind: ["github"] });
 
@@ -407,9 +412,11 @@ describe("GET /threads/:agent", () => {
       ["poll_item_queued", "Playbook triage queued an item", { playbook_id: playbook }],
       ["answer_new_conversation", "ivy\\x1b's answer started a new conversation: the chat that asked is too long to read again", { session_id: session }],
       ["answer_new_conversation", "An answer started a new conversation: it was not asked in a chat", { session_id: session }],
+      ["agent_chain_stopped", "Studio stopped mason\\x1b: 20 requests between agents in a row, with no word from you", { session_id: session, agent_id: "mason\u001b" }],
+      ["agent_chain_stopped", "Studio stopped an agent: 1 request between agents in a row, the most you allow, with no word from you", { session_id: session, agent_id: null }],
     ]);
     // The non-JSON payload has no `to`, so it is neither a start nor an end: not a card.
-    expect(eventsOf(body)).toHaveLength(24);
+    expect(eventsOf(body)).toHaveLength(26);
     // The owner's kind is in Wright's thread, never a crew member's.
     const wright = await page(store, "/threads/wright");
     expect(eventsOf(wright).map((e) => [e.kind, e.summary, e.ref])).toEqual([

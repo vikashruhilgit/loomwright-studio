@@ -31,7 +31,8 @@ import { sharedNames } from "../team/model";
 import { ApprovalCard, CharterCard, PlaybookCard, TriggerCard } from "./cards";
 import { ChatComposer } from "./ChatComposer";
 import { useHash } from "./CrewSection";
-import { joinThreads } from "./continuity";
+import { Asked, ChainStopped, FromAgent } from "./BetweenAgents";
+import { isAsked, isSentBack, joinThreads } from "./continuity";
 import { takeComposerHandoff } from "./handoff";
 import { AccountLinks } from "./AccountLinks";
 import { ConnectorLine, DraftCard, PollQueuedLine, SkipGroupCard, groupThreadRows, useDraftList } from "./integrationCards";
@@ -128,6 +129,15 @@ interface MessageViewProps {
 /** One message row: the owner's turn (or a quoted delegation), then the agent's reply or the row's state. */
 function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit, links }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
+  const named = (id: string): string => nameOf(roster, id);
+  // What this agent asked another one: a line of the kernel's. The other one's chat has the rest.
+  if (isAsked(item, agent)) {
+    return (
+      <div className="chat-message" data-message={item.id} data-status={item.status} data-highlight={lit}>
+        <Asked item={item} nameOf={named} />
+      </div>
+    );
+  }
   let outcome: ReactNode = null;
   if (item.status === "replied" && item.spoken === true && isNotForWright(item.reply_text)) {
     outcome = <p className="chat-state">This didn't sound meant for Wright, so it stayed quiet.</p>;
@@ -136,7 +146,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
       <ChatBubble
         speaker={name}
         from={item.agent === WRIGHT ? "wright" : "specialist"}
-        time={clock(item.updated_at)}
+        time={item.from_agent !== null && item.reply_to === null && item.between !== undefined ? `${clock(item.updated_at)} · sent back to ${nameOf(roster, item.from_agent)}` : clock(item.updated_at)}
         body={item.reply_text ?? ""}
         links={links}
         avatar={<AgentAvatar agent={item.agent} roster={roster} />}
@@ -149,7 +159,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
       <>
         {item.status === "running" ? <LiveReply api={api} item={item} roster={roster} onGrow={onGrow} /> : null}
         <p className="chat-state pending" role="status">
-          <RowStateText item={item} name={name} />
+          {item.status === "queued" && item.between?.into != null ? "Waiting for its turn in this chat" : <RowStateText item={item} name={name} />}
         </p>
       </>
     );
@@ -209,13 +219,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
           )}
         </>
       ) : (
-        <blockquote className="chat-quote" data-from-agent={item.from_agent}>
-          <p className="chat-quote-label">
-            From {nameOf(roster, item.from_agent)} · {item.source}
-            {item.agent === agent ? null : ` · to ${nameOf(roster, item.agent)}`}
-          </p>
-          <p className="chat-quote-text">{item.text}</p>
-        </blockquote>
+        <FromAgent item={item} agent={agent} roster={roster} nameOf={named} />
       )}
       {note}
       {outcome}
@@ -397,7 +401,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   const continuity = useThreadContinuity({ api, agent, nameOf: (id) => nameOf(roster, id), data, items, focusComposer: () => inputRef.current?.focus() });
   const { threadIdOf } = continuity;
   // With threads on, each thread's messages sit together on one rail (a reply joins the thread it continues).
-  const rows = useMemo(() => joinThreads(groupThreadRows(items), (row) => (row.type === "skips" ? undefined : threadIdOf(row))), [items, threadIdOf]);
+  const rows = useMemo(() => joinThreads(groupThreadRows(items.filter((item) => !isSentBack(item, agent))), (row) => (row.type === "skips" ? undefined : threadIdOf(row))), [items, agent, threadIdOf]);
   // The first row of each thread: its header goes there; every later row of it is joined to the rail above.
   const firstRows = useMemo(() => {
     const seen = new Set<number>();
@@ -708,6 +712,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
         </>
       );
     }
+    if (row.kind === "agent_chain_stopped") return <ChainStopped summary={row.summary} at={row.at} agent={agent} name={name} />;
     return <IntegrationEvent api={api} item={row} drafts={drafts} />;
   };
 

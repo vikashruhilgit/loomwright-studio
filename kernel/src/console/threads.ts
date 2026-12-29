@@ -101,6 +101,7 @@ import { shown } from "../approvals/cli.js";
 import { answeredElsewhereText, laneAnsweredElsewhereOf } from "../approvals/replace.js";
 import { approvalView, getApproval, withoutEmail } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
+import { askingMessageOf, isChatQuestion } from "../brain/answers.js";
 import { readThreadSummary, threadSummaryRelativePath, writeThreadSummary } from "../brain/memory.js";
 import { ensureBrainMessage, getBrainMessage } from "../brain/messages.js";
 import type { BrainMessageRow } from "../brain/messages.js";
@@ -120,6 +121,7 @@ import {
   summarizeText,
   threadLinks,
   threadProblem,
+  threadIdOf,
 } from "../brain/threads.js";
 import type { Continuation } from "../brain/threads.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
@@ -179,6 +181,8 @@ export const THREAD_EVENT_KINDS: Readonly<Record<string, ThreadEventTie>> = Obje
   connector_status: "owner",
   // D268: an answer to a delegation that no conversation could take (`../brain/answers.ts`), said in the chat that got it.
   answer_new_conversation: "session",
+  // D273: Studio stopped requests in a row between agents (`../agents/delegate.ts`), said in the chat of the agent that was stopped.
+  agent_chain_stopped: "session",
 });
 
 /** The `session_status` targets a thread shows: the start and every end. */
@@ -201,6 +205,25 @@ export interface ThreadMessageFields {
   readonly place: MessagePlace | null;
   /** The owner said it out loud (`../brain/spoken.ts`, D216); absent for any other message. */
   readonly spoken?: true;
+  /** What passed between two agents (D273); absent for a message no agent sent. */
+  readonly between?: BetweenAgents;
+}
+
+/** One chat, as a line in another names it. The title is untrusted text. */
+export interface ChatName {
+  readonly agent: string;
+  readonly thread: number;
+  readonly title: string;
+}
+
+/** A message between agents: where it was asked and where it went, or what an answer answers. */
+export interface BetweenAgents {
+  /** The chat it was asked in; null for an answer, and when it was not asked in a chat. */
+  readonly asked_in: ChatName | null;
+  /** The chat that existed already and that it was asked in; null for one that started a new chat, and for an answer. */
+  readonly into: ChatName | null;
+  /** An answer: whether the other agent finished what it was asked. Null for a request. */
+  readonly finished: boolean | null;
 }
 
 /** A message item: the row, marked, then its thread fields. */
@@ -400,6 +423,10 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
               : "it was not asked in a chat";
         return card(`${whose} started a new conversation: ${why}`, { session_id: row.session_id });
       }
+      if (row.kind === "agent_chain_stopped") {
+        const requests = isId(p.limit) ? `${p.limit} ${p.limit === 1 ? "request" : "requests"} between agents in a row` : "too many requests between agents in a row";
+        return card(`Studio stopped ${isText(p.agent) ? shown(p.agent) : "an agent"}: ${requests}${p.own === true ? ", the most you allow," : ","} with no word from you`, { session_id: row.session_id, agent_id: isText(p.agent) ? p.agent : null });
+      }
       const to = isText(p.to) ? p.to : "";
       if (to === "running") return card(`${session} started`, { session_id: row.session_id });
       const reason = isText(p.reason) ? ` (${shown(p.reason)})` : "";
@@ -453,6 +480,17 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
 
 // ---- Thread fields and figures (phase 8 item 17) ----------------------------------
 
+function chatName(store: Store, message: number | undefined): ChatName | null {
+  const thread = message === undefined ? undefined : threadIdOf(store, message);
+  const agent = thread === undefined ? undefined : getBrainMessage(store, thread)?.agent;
+  return thread === undefined || agent === undefined ? null : { agent, thread, title: threadTitle(store, thread) };
+}
+
+function betweenOf(store: Store, row: BrainMessageRow): BetweenAgents {
+  if (row.reply_to !== null) return { asked_in: null, into: null, finished: getBrainMessage(store, row.reply_to)?.status !== "failed" };
+  return { asked_in: chatName(store, askingMessageOf(store, row)), into: isChatQuestion(store, row) ? chatName(store, row.id) : null, finished: null };
+}
+
 /** `row` as a message item: marked, then its thread, its continuation and its session's title. */
 function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
   const thread = getMessageThread(store, row.id);
@@ -464,6 +502,7 @@ function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
     session_title: row.session_id === null ? null : sessionTitle(store, row.session_id),
     place: messagePlaceOf(store, row),
     ...(messageSpokenOf(store, row) ? { spoken: true as const } : {}),
+    ...(row.from_agent === null ? {} : { between: betweenOf(store, row) }),
   };
 }
 
@@ -565,7 +604,7 @@ export function readThreadPage(store: Store, agent: string, cursor: ThreadKey | 
     next_before: newestFirst.length > limit && oldest !== undefined ? encodeThreadCursor(keyOf(oldest)) : null,
     pending_approvals: withHelp(store, pendingApprovals(store, agent)),
     thread_summarize_hint_tokens: threadSummarizeHintTokens(store.dataDir, agent),
-    threads: [...new Set(page.flatMap((item) => (item.type === "message" ? [item.thread_id] : [])))].sort((a, b) => a - b).map((thread) => threadFiguresOf(store, thread)),
+    threads: [...new Set(page.flatMap((item) => (item.type === "message" ? [item.thread_id, ...(item.from_agent === agent && item.between?.asked_in?.agent === agent ? [item.between.asked_in.thread] : [])] : [])))].sort((a, b) => a - b).map((thread) => threadFiguresOf(store, thread)),
   };
 }
 

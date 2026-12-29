@@ -94,7 +94,7 @@
 .chat-quote-text {
   margin: 0;
   white-space: pre-wrap;
-  color: var(--ink-secondary);
+  color: var(--ink);
 }
 
 .chat-empty {
@@ -295,6 +295,24 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--ink);
+}
+.chat-kernel[data-tone="attention"] {
+  border-left-color: var(--attention);
+}
+.chat-quote[data-unfinished] {
+  border-left-color: var(--danger);
+}
+.chat-between-note {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-secondary);
+}
+.chat-between-link {
+  color: var(--accent);
+  border-radius: var(--radius-xs);
+}
+.chat-between-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .chat-kernel-report {
   margin-top: var(--space-2);
