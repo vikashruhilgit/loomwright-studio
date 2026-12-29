@@ -144,6 +144,7 @@ test("the title bar moves the window, and its buttons can still be pressed", asy
   await expect(messageBox(page)).toBeVisible();
   // On Linux the window has the system's title bar, above Studio.
   if (process.platform === "linux") return;
+  // macOS keeps a window on the screen while it is dragged, so on GitHub's low Mac screen the tall one stops early, any app's.
   // How far a drag of 60 and 40 points moves a window of this height. Beside Studio's window an ordinary one, so that a limit
   // of the system isn't taken for one of ours.
   const studio = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.id ?? 0);

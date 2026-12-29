@@ -3,6 +3,7 @@
 // process over IPC: no `ipcRenderer`, no channel names, no Node API and no
 // token reach the renderer.
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { HAS_OWN_TABS } from "./channels";
 
 const electron = vi.hoisted(() => ({
   exposed: [] as { key: string; value: unknown }[],
@@ -51,6 +52,25 @@ function bridge(): Record<string, unknown> {
 describe("the preload bridge", () => {
   it("exposes exactly one key, api, once", () => {
     expect(electron.exposed.map((e) => e.key)).toEqual(["api"]);
+  });
+
+  it("has the owner's own tabs only where the main process says so, with just their four calls", async () => {
+    expect(bridge()).not.toHaveProperty("ownTabs");
+    process.argv.push(HAS_OWN_TABS);
+    vi.resetModules();
+    await import("./preload");
+    process.argv.pop();
+    const own = (electron.exposed.pop()?.value as { ownTabs: Record<string, (...args: unknown[]) => unknown> }).ownTabs;
+    expect(Object.keys(own).sort()).toEqual(["act", "get", "onState", "place"]);
+    const before = electron.invoked.length;
+    await own.get?.();
+    await own.act?.({ do: "new" }, "more");
+    await own.place?.(null, "none");
+    expect(electron.invoked.splice(before)).toEqual([
+      { channel: "studio:own-tabs:get", args: [] },
+      { channel: "studio:own-tabs:act", args: [{ do: "new" }] },
+      { channel: "studio:own-tabs:place", args: [null, "none"] },
+    ]);
   });
 
   it("holds only the bridge's methods: nothing that is ipcRenderer, a Node API or a secret", () => {

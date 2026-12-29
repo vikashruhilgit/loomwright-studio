@@ -1,0 +1,35 @@
+// Throwaway pages for the tests of the owner's own tabs, on names under `.test` that lead to this server alone.
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { BROWSER_TEST_ENV } from "../../electron/browser/test-seam";
+
+export interface OwnPages {
+  readonly env: Readonly<Record<string, string>>;
+  readonly port: number;
+  /** `METHOD host/path` of every request, in order. */
+  readonly asked: string[];
+  readonly close: () => Promise<void>;
+}
+
+export async function startOwnPages(pages: Readonly<Record<string, string>>, more: Readonly<Record<string, readonly string[]>> = {}): Promise<OwnPages> {
+  const asked: string[] = [];
+  const server = createServer((req, res) => {
+    const path = (req.url ?? "").split("?")[0] ?? "";
+    asked.push(`${req.method} ${req.headers.host}${path}`);
+    const body = pages[path];
+    if (path === "/file") return void res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment; filename=x.bin" }).end("x");
+    if (path === "/to-this-computer") return void res.writeHead(302, { Location: "http://127.0.0.1:9/" }).end();
+    res.writeHead(body === undefined ? 404 : 200, { "Content-Type": "text/html" }).end(`<!doctype html><title>Page ${path}</title>${body ?? "missing"}`);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  return {
+    env: { [BROWSER_TEST_ENV]: JSON.stringify({ hosts: { "one.test": port, "two.test": port, ...more } }) },
+    port,
+    asked,
+    close: () => new Promise((done) => {
+      server.closeAllConnections();
+      server.close(() => done());
+    }),
+  };
+}

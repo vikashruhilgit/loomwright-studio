@@ -2,7 +2,7 @@
 
 D230: the browser itself, the site rules it asks before it opens anything, the [looking session](#the-looking-session) that reads pages with it, [who may use it](#who-may-use-it) and [how a task starts](#starting-a-task-from-chat). It has no channel to the window yet: the owner sees its settings, and in Chat what came of a task. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
 
-**This is Wright's browser,** and that of the crew members the owner allows. The owner's own ([D263](../decisions/D263.md)) will be a second one beside it. It is not built.
+**This is Wright's browser,** and that of the crew members the owner allows. The owner's own ([D263](../decisions/D263.md)) is a second one beside it: [the owner's own tabs](#the-owners-own-tabs).
 
 ## What it is
 
@@ -165,13 +165,39 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 `app/src/screens/browser/`. `index.tsx` is only the frame. What it shows comes in two parts, each in a file of its own: `TaskPart.tsx` (the page of a running task, its record and Stop) and `SignedInPart.tsx` (the signed-in sites). A part says with `shows(api)` whether this run of the app has anything for it, read once when the window loads. The sidebar entry, second after Chat, exists only if one says yes. `TaskPart.tsx` always has. `SignedInPart.tsx` has nothing yet.
 
-**One row above the page** (D263). A screen can give `Row` in place of the window's title bar: `BrowserRow` is 40 points high and says who reads which page, with Stop. It can also give `NavList`, a list under its own sidebar entry while it is open: `TabList` holds Wright's entry, and the owner's tabs will follow it.
+**One row above the page** (D263). A screen can give `Row` in place of the window's title bar: `BrowserRow` is 40 points high and says who reads which page, with Stop. It can also give `NavList`, a list under its own sidebar entry while it is open: `TabList` holds Wright's entry, then the owner's tabs.
 
 **Four states:** nobody may browse yet, nothing to do, at work, finished. "Let Wright use it" and "Choose in Team" only lead to Team; `#/team/<id>/browser` opens the Edit form at its browser part and turns nothing on. "Start again" sends the owner's own message once more with one press, as the message box would (`POST /ask`), in the conversation it belonged to. So a task still starts only from the owner's message, and Wright decides again whether one is needed. A message that wasn't typed in the window (from the command line, or spoken) goes into the message box instead, because what the window sends counts as typed, and typed words may name a model (D255). The page itself isn't shown yet, so the list of what it did stands there.
 
 **One source.** `task.ts` reads the tasks for the page, the sidebar and the bottom bar, so they can't disagree. The kernel's `browser_task_*` events bring the list again. No event says that a page was opened, so a running task's steps are read every 2 seconds, and only while the page is open. Addresses are text, never links.
 
 **The sign and Stop.** While a task works, the bottom bar says so on every screen (`DockSign.tsx`), and a second picture, a globe, is in the menu bar with every window closed (`electron/browser-sign.ts`). Each has Stop, which ends that task by its number. The globe is made once for a task and never changes (D112). Its "Show it" is the only thing outside the window that leads to this screen: no link can. A failed read keeps the sign, as the task may still work.
+
+## The owner's own tabs
+
+`app/electron/browser/owner-browser.ts` (D263). A browser for a person, apart from Wright's: it shares only the check of addresses (`addresses.ts`) and the kind of proxy (`guard-proxy.ts`), each with its own copy running. Built so far: open a tab, type an address or words to search for, back, forward, reload, close. It is on in every unpackaged run, and in the installed app on the Mac (`mayHaveOwnTabs`).
+
+**Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The store is in memory, so quitting Studio ends every tab, cookie and sign-in.
+
+| What a page can't have | How |
+|---|---|
+| An address on this computer or its own network | Refused before anything is asked for, for the page and all its parts, WebSockets too; names are looked up and judged again by the proxy when it connects |
+| Any permission or device, a certificate, a site password's pop-up | Refused without a question |
+| A download, a PDF, another app, a dialog of its own, a background worker | Refused; the first three are said beside the page |
+| A window | It becomes a tab beside it, only within two seconds of the owner's click or key in that page, and one for each |
+| More than 30 tabs | The owner is told to close one |
+
+Wright's closed list, `robots.txt` and limits of size and time don't apply here: they are about software that reads.
+
+**Where the page lies.** Above Studio's own drawing, inside its rectangle only, because the mouse and the keys have to reach it. While Studio draws something over that rectangle, the window says so (`coverOf` in `OwnPage.tsx`) and the page goes below, seen through its empty box. A dialog also takes the keyboard from it. Wright's page always stays below.
+
+**Keys.** While the page has the keyboard, the keys that Studio itself needs go to Studio (the screens, the command palette, Pause all, new tab, address, close, reload), and the menu key with `[` or `]` goes back or forward in the page. The page gets all others.
+
+**What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to DuckDuckGo.
+
+**Not built yet:** Ask Wright, the settings, the camera and microphone question, downloads, PDFs, full screen, kept sign-ins, and sign-in windows that must talk to the page that opened them.
+
+Tests: `owner-browser.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
 
 ## Signed-in sites
 

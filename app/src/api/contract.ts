@@ -5507,10 +5507,64 @@ export interface StudioBridge {
   voiceApproval?: VoiceApprovalBridge;
   /** The owner's words to hold and end a talk (D277). Optional, as `prefs`. */
   talkPhrases?: TalkPhrasesBridge;
+  /** The owner's own tabs in Studio's browser (D263). Absent where they are off: then nothing of them is drawn. */
+  ownTabs?: OwnTabsBridge;
   /** The first start on a Windows PC (D238). Only there. */
   setup?: SetupBridge;
   /** The kernel's update. Windows only: on the Mac `studio service install` does it. */
   kernelUpdate?: KernelUpdateBridge;
+}
+
+/** Why a page of the owner's isn't there, or why something it asked for didn't happen. Fixed words: never a site's. */
+export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "outside-app", "too-many-tabs"] as const;
+export type OwnTabReason = (typeof OWN_TAB_REASONS)[number];
+export interface OwnTabTrouble {
+  readonly reason: OwnTabReason;
+  /** There is no page to look at. Otherwise the page is as it was, and this is only said beside it. */
+  readonly instead: boolean;
+}
+
+/** One of the owner's tabs. `address` and `title` are a site's own words: text only, and never on their way to the kernel or a log. */
+export interface OwnTab {
+  readonly id: number;
+  readonly address: string;
+  readonly title: string;
+  readonly loading: boolean;
+  /** Something was loaded in it. A new tab has no page yet. */
+  readonly page: boolean;
+  readonly back: boolean;
+  readonly forward: boolean;
+  readonly trouble: OwnTabTrouble | null;
+}
+export interface OwnTabsState {
+  readonly tabs: readonly OwnTab[];
+  /** The tab the owner has open, or null for Wright's. */
+  readonly open: number | null;
+}
+export type OwnTabsAction =
+  | { readonly do: "new" | "wright" }
+  | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss"; readonly tab: number }
+  /** `words`: an address, or words to search for. */
+  | { readonly do: "open"; readonly tab: number; readonly words: string };
+
+/** A part of the window, in its own pixels, as `getBoundingClientRect` gives it. */
+export interface WindowPlace {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** What Studio draws over the page: nothing, something the owner can leave alone, or a dialog, which also takes the keyboard. */
+export type PageCover = "none" | "over" | "dialog";
+
+/** `window.api.ownTabs`. The main process has the pages; the window has what it draws around them. */
+export interface OwnTabsBridge {
+  get(): Promise<OwnTabsState>;
+  act(action: OwnTabsAction): Promise<void>;
+  /** Where the open tab's page goes, or null, and what lies over that place. Answers whether the page is there. */
+  place(place: WindowPlace | null, cover: PageCover): Promise<boolean>;
+  onState(listener: (state: OwnTabsState) => void): () => void;
 }
 
 /** What Studio needs of a Windows PC. Chosen, not measured. */

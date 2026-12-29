@@ -1,0 +1,257 @@
+// The owner's own tab on the Browser screen (D263): the row above the page, and the page's place. The page itself is the main
+// process's; it lies over the empty box drawn here, so the owner's mouse and keys reach it. While Studio draws something over the box
+// (a dialog, the command palette, a message, a tip) the page goes below, and shows through the box.
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode, Ref } from "react";
+import type { OwnTab, PageCover, StudioBridge, WindowPlace } from "../../api/contract";
+import { modalOpen } from "../../commands/keyboard";
+import { commandRegistry } from "../../commands/registry";
+import { Button } from "../../components/Button/Button";
+import { Glyph } from "../../components/Glyph";
+import { act, shownAddress, tabName, troubleText } from "./own-tabs";
+
+const LOOK_EVERY_MS = 100;
+/** How far apart the points are that are looked at for something over the page. Nothing Studio lays there is smaller. */
+const STEP = { x: 80, y: 20 };
+/** What shows a tip while the mouse or the keyboard is on it. A tip is drawn by its owner's style, so no point finds it. */
+const TIPS = ":is(.window.folded [data-tip], .iconbtn, .dock-btn, .dock-health)";
+
+/** Where the page goes now, or null while there is no room for it. */
+export function placeOf(box: Element): WindowPlace | null {
+  const at = box.getBoundingClientRect();
+  // Something above can push the box down; the page must not go over the bottom bar.
+  const within = box.closest(".content")?.getBoundingClientRect() ?? at;
+  const [x, y] = [Math.max(at.left, within.left), Math.max(at.top, within.top)];
+  const [width, height] = [Math.min(at.right, within.right) - x, Math.min(at.bottom, within.bottom) - y];
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+/** What Studio draws over the page's place. */
+export function coverOf(box: Element, { x, y, width, height }: WindowPlace): PageCover {
+  if (modalOpen()) return "dialog";
+  if (document.querySelector(`${TIPS}:hover`) !== null || (document.hasFocus() && document.querySelector(`${TIPS}:focus-visible`) !== null)) return "over";
+  const last = { x: x + width - 2, y: y + height - 2 };
+  for (let down = y + 2; ; down = Math.min(down + STEP.y, last.y)) {
+    for (let right = x + 2; ; right = Math.min(right + STEP.x, last.x)) {
+      const top = document.elementFromPoint(right, down);
+      if (top !== null && !box.contains(top) && !top.contains(box)) return "over";
+      if (right >= last.x) break;
+    }
+    if (down >= last.y) return "none";
+  }
+}
+
+/** The empty box, and the page in it. `there`: the page is, so the box is see-through. */
+function PageBox({ api }: { readonly api: StudioBridge }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [there, setThere] = useState(false);
+  useEffect(() => {
+    const own = api.ownTabs;
+    const el = box.current;
+    if (own === undefined || el === null) return undefined;
+    let last: string | undefined;
+    let over = false;
+    /** The owner pressed the page beside a message that lies over it: the page comes back up, until that message is gone. */
+    let pressed = false;
+    const look = (): void => {
+      if (over) return;
+      const place = placeOf(el);
+      const found = place === null ? "none" : coverOf(el, place);
+      if (found !== "over") pressed = false;
+      const cover = pressed ? "none" : found;
+      const now = JSON.stringify([place, cover]);
+      if (now === last) return;
+      last = now;
+      own.place(place, cover).then(
+        (is) => void (last === now && !over && setThere(is)),
+        // Asked again at the next look.
+        () => void (last === now && (last = undefined)),
+      );
+    };
+    const press = (): void => {
+      pressed = true;
+      look();
+    };
+    el.addEventListener("pointerdown", press);
+    el.addEventListener("wheel", press, { passive: true });
+    look();
+    // The box can move without changing its size, which no single event says. What is laid over it is seen at once.
+    const timer = setInterval(look, LOOK_EVERY_MS);
+    let frame = 0;
+    const soon = (): void => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(look);
+    };
+    const seen = new MutationObserver(soon);
+    seen.observe(document.body, { childList: true, subtree: true });
+    const events = ["resize", "pointerover", "focusin"] as const;
+    for (const event of events) window.addEventListener(event, soon);
+    return () => {
+      over = true;
+      clearInterval(timer);
+      cancelAnimationFrame(frame);
+      seen.disconnect();
+      for (const event of events) window.removeEventListener(event, soon);
+      void own.place(null, "none").catch(() => undefined);
+    };
+  }, [api]);
+  return <div ref={box} className="own-page" data-testid="own-page" data-there={there ? "" : undefined} />;
+}
+
+function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
+  if (tab.trouble === null) return null;
+  const [title, more] = troubleText(tab.trouble.reason);
+  const again = tab.address !== "" && ["not-found", "could-not-load", "crashed", "bad-certificate"].includes(tab.trouble.reason);
+  if (tab.trouble.instead)
+    return (
+      <section className="browser-card own-trouble" role="alert" data-testid="own-trouble">
+        <h2>{title}</h2>
+        {tab.address === "" ? null : <p className="own-trouble-address">{shownAddress(tab.address)}</p>}
+        <p>{more}</p>
+        {again || tab.back ? (
+          <div className="browser-acts">
+            {again ? (
+              <Button variant="primary" onClick={() => act(api, { do: "reload", tab: tab.id })}>
+                Try again
+              </Button>
+            ) : null}
+            {tab.back ? <Button onClick={() => act(api, { do: "back", tab: tab.id })}>Go back</Button> : null}
+          </div>
+        ) : null}
+      </section>
+    );
+  return (
+    <div className="own-note" role="alert" data-testid="own-note">
+      <p>
+        <b>{title}.</b> {more}
+      </p>
+      <Button size="row" onClick={() => act(api, { do: "dismiss", tab: tab.id })}>
+        OK
+      </Button>
+    </div>
+  );
+}
+
+function NewTab() {
+  return (
+    <section className="own-new" data-testid="own-new">
+      <p>Words go to DuckDuckGo. An address opens the page.</p>
+      <p>These pages are yours: Wright can&apos;t see them. When you quit Studio they close, and sites forget you.</p>
+    </section>
+  );
+}
+
+export function OwnPage({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
+  const instead = tab.trouble?.instead === true;
+  return (
+    <>
+      <Trouble api={api} tab={tab} />
+      {instead ? null : tab.page ? <PageBox key={tab.id} api={api} /> : tab.address === "" ? <NewTab /> : <p className="browser-quiet own-opening">Opening {shownAddress(tab.address)}…</p>}
+    </>
+  );
+}
+
+const ICONS = {
+  back: <path d="m15 18-6-6 6-6" />,
+  forward: <path d="m9 18 6-6-6-6" />,
+  reload: <path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5" />,
+  stop: <path d="M18 6 6 18M6 6l12 12" />,
+  hidden: <path d="m2 2 20 20M6.7 6.7C4 8.4 2 12 2 12s3.5 7 10 7c2 0 3.8-.7 5.3-1.7M10 5.2c.6-.1 1.3-.2 2-.2 6.5 0 10 7 10 7s-.7 1.5-2.2 3.1M14.1 14.1a3 3 0 0 1-4.2-4.2" />,
+} as const;
+
+function RowButton({ icon, label, off = false, onPress }: { readonly icon: keyof typeof ICONS; readonly label: string; readonly off?: boolean; readonly onPress: () => void }) {
+  return (
+    <button type="button" className="own-row-button" aria-label={label} title={label} disabled={off} onClick={onPress}>
+      <Glyph className="own-row-glyph">{ICONS[icon]}</Glyph>
+    </button>
+  );
+}
+
+function AddressField({ api, tab, field }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly field: Ref<HTMLInputElement> }) {
+  /** What the owner types. Undefined while the field shows where the page is. */
+  const [typed, setTyped] = useState<string | undefined>(undefined);
+  const said = useId();
+  return (
+    <form
+      className="own-address"
+      role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const input = event.currentTarget.querySelector("input");
+        const words = (typed ?? tab.address).trim();
+        if (words === "") return;
+        act(api, { do: "open", tab: tab.id, words });
+        setTyped(undefined);
+        input?.blur();
+      }}
+    >
+      <span className="own-address-eye" title="Your page. Wright can't see it.">
+        <Glyph className="own-row-glyph">{ICONS.hidden}</Glyph>
+      </span>
+      <span id={said} className="vh">
+        Your page. Wright can&apos;t see it.
+      </span>
+      <input
+        ref={field}
+        className="own-address-input"
+        type="text"
+        inputMode="url"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        aria-label="Address or search"
+        aria-describedby={said}
+        placeholder="Type an address, or words to search for"
+        value={typed ?? shownAddress(tab.address)}
+        onFocus={(event) => {
+          // The whole address, as it would be copied.
+          setTyped(tab.address);
+          const input = event.currentTarget;
+          requestAnimationFrame(() => input.select());
+        }}
+        onChange={(event) => setTyped(event.currentTarget.value)}
+        onBlur={() => setTyped(undefined)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) event.currentTarget.blur();
+        }}
+      />
+    </form>
+  );
+}
+
+export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly talk?: ReactNode }) {
+  const field = useRef<HTMLInputElement>(null);
+  const { id } = tab;
+  const empty = !tab.page && tab.address === "" && tab.trouble === null;
+  // A new tab is there to be typed in.
+  useLayoutEffect(() => {
+    if (empty) field.current?.focus();
+  }, [id, empty]);
+  useEffect(
+    () =>
+      commandRegistry.register("browser-tab", [
+        { id: "browser.address", title: "Type an address", group: "Browser", shortcut: "⌘L", run: () => field.current?.focus() },
+        { id: "browser.reload", title: "Load the page again", group: "Browser", shortcut: "⌘R", run: () => act(api, { do: "reload", tab: id }) },
+        { id: "browser.close-tab", title: "Close the tab", group: "Browser", shortcut: "⌘W", run: () => act(api, { do: "close", tab: id }) },
+      ]),
+    [api, id],
+  );
+  return (
+    <header className="browser-row own-row" data-testid="own-row">
+      <h1 className="vh">Browser</h1>
+      <RowButton icon="back" label="Back" off={!tab.back} onPress={() => act(api, { do: "back", tab: id })} />
+      <RowButton icon="forward" label="Forward" off={!tab.forward} onPress={() => act(api, { do: "forward", tab: id })} />
+      {tab.loading ? (
+        <RowButton icon="stop" label="Stop loading" onPress={() => act(api, { do: "stop", tab: id })} />
+      ) : (
+        <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={() => act(api, { do: "reload", tab: id })} />
+      )}
+      <AddressField key={id} api={api} tab={tab} field={field} />
+      <span className="vh" role="status">
+        {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
+      </span>
+      {talk}
+    </header>
+  );
+}

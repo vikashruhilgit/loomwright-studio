@@ -146,6 +146,147 @@
   color: var(--attention);
 }
 
+/* The ways to open something, beside each other where there is room. */
+.browser-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-4);
+  max-width: 900px;
+}
+.browser-ways .browser-card {
+  grid-template-rows: auto 1fr auto;
+}
+
+/* The owner's own tab (D263). */
+.browser-row.own-row {
+  gap: var(--space-1);
+  padding-left: var(--space-2);
+  background: var(--surface);
+}
+.window.folded .own-row {
+  /* The Mac's window buttons, and at the other end a strip to move the window by: folded, there is no other. */
+  padding-left: 22px;
+}
+.window.folded .own-address {
+  margin-right: 40px;
+}
+.own-row-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--row-height);
+  height: var(--row-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+  -webkit-app-region: no-drag;
+}
+.own-row-button:hover:not(:disabled) {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.own-row-button:disabled {
+  color: var(--ink-disabled);
+}
+.own-row-glyph {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.own-address {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: var(--row-height);
+  margin: 0 var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  -webkit-app-region: no-drag;
+}
+.own-address:focus-within {
+  outline: 2px solid var(--focus);
+  background: var(--surface);
+}
+.own-address-eye {
+  flex: none;
+  color: var(--ink-secondary);
+}
+.own-address-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.own-address-input::placeholder {
+  color: var(--ink-secondary);
+}
+.browser:has(> .own-page) {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.own-page {
+  flex: 1;
+  min-height: 0;
+  background: var(--surface);
+}
+/* While Studio draws something over the page, the page lies below the window and shows through its box. Everywhere else the ground
+   stays: `.main` and `.content` lose theirs, and the box throws it around itself, under whatever stands beside it. A part of `.main`
+   without a ground gets one (`:where`, so its own always wins). */
+.main:has(.own-page[data-there]),
+.own-page[data-there] {
+  background: transparent;
+}
+.main:has(.own-page[data-there]) > .content {
+  isolation: isolate;
+}
+.browser:has(> .own-page[data-there]) {
+  position: relative;
+  z-index: -1;
+  box-shadow: 0 0 0 100vmax var(--ground);
+}
+:where(.main:has(.own-page[data-there]) > :not(.content)) {
+  background: var(--ground);
+}
+.own-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--attention-soft);
+}
+.own-new,
+.own-trouble {
+  align-self: center;
+  width: 100%;
+  max-width: 600px;
+  margin-top: 8vh;
+}
+.own-new {
+  display: grid;
+  gap: var(--space-2);
+  color: var(--ink-secondary);
+}
+.own-trouble-address {
+  overflow-wrap: anywhere;
+  color: var(--ink-secondary);
+}
+
 /* The tabs, under the sidebar's Browser entry. */
 .tab-list {
   margin: 2px 0 var(--space-1) 15px;
@@ -178,6 +319,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tab-wright {
+  color: var(--accent);
+}
 .tab-wright[aria-current="true"] {
   background: var(--accent);
   color: var(--on-accent);
@@ -187,6 +331,74 @@
   flex: none;
   width: 18px;
   height: 18px;
+}
+.tab-entry:hover {
+  color: var(--ink);
+}
+.tab-wright:hover {
+  color: var(--accent);
+}
+.tab-wright[aria-current="true"]:hover {
+  color: var(--on-accent);
+}
+.tab-glyph,
+.tab-letter {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.tab-glyph {
+  padding: 1px;
+}
+.tab-letter {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  background: var(--ink-secondary);
+  color: var(--ground);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.own-tab {
+  position: relative;
+  border-radius: var(--radius-sm);
+}
+.own-tab[data-open] {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.own-tab[data-open] .tab-entry {
+  color: var(--ink);
+  font-weight: 500;
+}
+.tab-close {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-secondary);
+}
+.tab-close:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.tab-close-glyph {
+  width: 12px;
+  height: 12px;
+}
+.own-tab:is([data-open], :hover, :focus-within) .tab-close {
+  display: grid;
+}
+.own-tab:is([data-open], :hover, :focus-within) .tab-entry {
+  padding-right: 26px;
 }
 .tab-dots {
   display: flex;
@@ -237,6 +449,13 @@
 .window.folded .tab-entry {
   justify-content: center;
   width: 36px;
+  padding: 0;
+}
+.window.folded .own-tab .tab-close,
+.window.folded .tab-entry .nav-key {
+  display: none;
+}
+.window.folded .own-tab .tab-entry {
   padding: 0;
 }
 .window.folded .tab-dots {

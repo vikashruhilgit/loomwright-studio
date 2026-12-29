@@ -1,0 +1,154 @@
+// The owner's own tabs (D263) in the built app: open, type, go back, forward and reload, close; what is refused; and where the page
+// lies. Every page is this test's own. The real mouse and keys are in `own-tabs-input.spec.ts`.
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
+import { launchApp } from "./electron-harness";
+import { startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel } from "./fixture-kernel";
+import { browserScene } from "./fixtures/browser-page";
+import { startOwnPages } from "./fixtures/own-pages";
+import type { OwnPages } from "./fixtures/own-pages";
+
+const FORM = `<form method="post" action="/sent"><input name="q" value="1"></form>`;
+let app: ElectronApplication;
+let kernel: FixtureKernel;
+let pages: OwnPages;
+let page: Page;
+let dir = "";
+let output = "";
+
+test.beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "studio-own-tabs-"));
+  output = "";
+  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
+  const scene = browserScene("idle");
+  kernel = await startFixtureKernel({
+    routes: {
+      "GET /browser/tasks": () => ({ status: 200, body: scene.tasks }),
+      "GET /agents": () => ({ status: 200, body: scene.agents }),
+      "GET /agents/:id/edit": ({ params }) => ({ status: 200, body: scene.edit(params.id ?? "") }),
+    },
+  });
+  app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"));
+  app.process().stdout?.on("data", (chunk) => (output += String(chunk)));
+  app.process().stderr?.on("data", (chunk) => (output += String(chunk)));
+  page = await app.firstWindow();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.evaluate(() => void (window.location.hash = "#/browser"));
+});
+test.afterEach(async () => {
+  await app.close().catch(() => undefined);
+  await kernel.close();
+  await pages.close();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const list = () => page.getByRole("list", { name: "Tabs" });
+const field = () => page.getByRole("textbox", { name: "Address or search" });
+const box = () => page.getByTestId("own-page");
+async function go(address: string): Promise<void> {
+  await field().click();
+  await field().fill(address);
+  await field().press("Enter");
+}
+/** Runs a script in the owner's page. */
+const inside = <T>(code: string): Promise<T> => app.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.executeJavaScript(script) as never, code);
+/** The views in Studio's window from the lowest: "page" for the owner's, with its rectangle. */
+const views = (): Promise<{ readonly what: string; readonly at: { x: number; y: number; width: number; height: number } }[]> =>
+  app.evaluate(({ BaseWindow }) =>
+    (BaseWindow.getAllWindows()[0]?.contentView.children ?? []).map((view) => ({ what: (view as Electron.WebContentsView).webContents.getURL().startsWith("http") ? "page" : "studio", at: view.getBounds() })),
+  );
+const order = async (): Promise<string[]> => (await views()).map((v) => v.what);
+
+test("a tab: open it, type an address, go on, back, forward and reload, and close it", async () => {
+  await page.getByTestId("browser-yourself").getByRole("button", { name: "New tab" }).click();
+  await expect(field()).toBeFocused();
+  await go("http://one.test/");
+  await expect(list().getByRole("button", { name: "Page /", exact: true })).toBeVisible();
+  await expect(box()).toHaveAttribute("data-there", "");
+  await expect.poll(order).toEqual(["studio", "page"]);
+  const place = await box().boundingBox();
+  const at = (await views())[1]?.at;
+  for (const side of ["x", "y", "width", "height"] as const) expect(Math.abs((at?.[side] ?? 0) - (place?.[side] ?? 0))).toBeLessThanOrEqual(1);
+
+  await go("http://one.test/two");
+  await expect(field()).toHaveValue("http://one.test/two");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(field()).toHaveValue("http://one.test/");
+  await page.getByRole("button", { name: "Forward", exact: true }).click();
+  await expect(field()).toHaveValue("http://one.test/two");
+  const before = pages.asked.filter((a) => a === "GET one.test/two").length;
+  await page.getByRole("button", { name: "Load again" }).click();
+  await expect.poll(() => pages.asked.filter((a) => a === "GET one.test/two").length).toBe(before + 1);
+
+  await page.getByRole("button", { name: "Close Page /two" }).click();
+  await expect(page.getByTestId("browser-row")).toBeVisible();
+  await expect.poll(order).toEqual(["studio"]);
+  await expect.poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().length)).toBe(1);
+});
+
+test("a page keeps its place under a dialog of Studio's, and leaves with the screen", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/");
+  await expect.poll(order).toEqual(["studio", "page"]);
+  await page.getByRole("button", { name: "Command palette", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Command" })).toBeVisible();
+  await expect.poll(order).toEqual(["page", "studio"]);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(400, 300);
+  await expect.poll(order).toEqual(["studio", "page"]);
+  await page.evaluate(() => void (window.location.hash = "#/team"));
+  await expect.poll(order).toEqual(["studio"]);
+  await page.evaluate(() => void (window.location.hash = "#/browser"));
+  await expect.poll(order).toEqual(["studio", "page"]);
+  expect(pages.asked.filter((a) => a === "GET one.test/")).toHaveLength(1);
+});
+
+test("this computer and its network can't be opened, however they are written or reached", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  for (const address of [`127.0.0.1:${pages.port}`, `http://localhost:${pages.port}/`, `http://2130706433:${pages.port}/`, "http://inside.test/", "http://one.test/to-this-computer"]) {
+    await go(address);
+    await expect(page.getByTestId("own-trouble")).toContainText("or your own network");
+  }
+  await go("http://one.test/");
+  await expect(box()).toHaveAttribute("data-there", "");
+  // From the page itself: a link, a request in the background and a frame.
+  const here = `http://127.0.0.1:${pages.port}/secret`;
+  expect(await inside(`fetch(${JSON.stringify(here)}, { mode: "no-cors" }).then(() => "reached", () => "refused")`)).toBe("refused");
+  await inside(`{ const f = document.createElement("iframe"); f.src = ${JSON.stringify(here)}; document.body.append(f); } 1`);
+  await inside(`setTimeout(() => { location.href = ${JSON.stringify(here)} }, 0); 1`);
+  await expect(page.getByTestId("own-note")).toContainText("or your own network");
+  await expect(field()).toHaveValue("http://one.test/");
+  expect(pages.asked.filter((a) => a.includes("127.0.0.1") || a.includes("secret") || a.includes("localhost"))).toEqual([]);
+});
+
+test("a page gets no permission, no window, no dialog, no download and no background worker; a form is not sent twice", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/form");
+  await expect(box()).toHaveAttribute("data-there", "");
+  expect(await inside("Notification.requestPermission()")).toBe("denied");
+  expect(await inside("[typeof require, typeof window.api, window.open('http://two.test/') === null, (alert('x'), confirm('x'))]")).toEqual(["undefined", "undefined", true, false]);
+  await expect(list().getByRole("listitem")).toHaveCount(3);
+  await inside("setTimeout(() => { location.href = '/file' }, 0); 1");
+  await expect(page.getByTestId("own-note")).toContainText("can't download files");
+  await inside("setTimeout(() => document.forms[0].submit(), 0); 1");
+  await expect(field()).toHaveValue("http://one.test/sent");
+  await page.getByRole("button", { name: "Load again" }).click();
+  await page.waitForTimeout(1_000);
+  expect(pages.asked.filter((a) => a === "POST one.test/sent")).toHaveLength(1);
+});
+
+test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://two.test/private-marker-5d1c");
+  await expect(box()).toHaveAttribute("data-there", "");
+  await inside("document.cookie = 'marker-5d1c=1; max-age=9999'; localStorage.setItem('marker-5d1c', '1'); 1");
+  expect(JSON.stringify(kernel.requests)).not.toContain("5d1c");
+  await app.close();
+  expect(output).not.toContain("5d1c");
+  const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((file) => statSync(join(dir, file), { throwIfNoEntry: false })?.isFile());
+  expect(files.filter((file) => readFileSync(join(dir, file)).includes("5d1c"))).toEqual([]);
+});

@@ -2,6 +2,7 @@
 import type { StudioBridge } from "../../api/contract";
 import { Glyph } from "../../components/Glyph";
 import { GLOBE } from "../../components/icons/globe";
+import { goToWright } from "./own-tabs";
 import { stopTask, useBrowserNow, useSaidOnce, useStopping } from "./task";
 import "./browser.css";
 
@@ -17,7 +18,7 @@ export function DockSign({ api }: { readonly api: StudioBridge }) {
       </span>
       {running === undefined ? null : (
         <div className="dock-group dock-browser" role="group" aria-label="Studio's browser">
-          <button type="button" className="dock-browser-open" onClick={() => (window.location.hash = "#/browser")}>
+          <button type="button" className="dock-browser-open" onClick={() => goToWright(api)}>
             <Glyph className="dock-glyph">{GLOBE}</Glyph>
             <span>{name} is using the browser</span>
           </button>

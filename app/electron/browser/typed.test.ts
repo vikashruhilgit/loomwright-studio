@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { refuseAddress } from "./addresses";
+import { placeIn } from "./place-in";
+import { addressFor } from "./typed";
+
+describe("what the owner typed", () => {
+  it.each([
+    ["tidewater.example", "https://tidewater.example"],
+    ["  tidewater.example/news?a=1 ", "https://tidewater.example/news?a=1"],
+    ["tidewater.example:8443/x", "https://tidewater.example:8443/x"],
+    ["http://tidewater.example", "http://tidewater.example"],
+    ["HTTPS://tidewater.example", "HTTPS://tidewater.example"],
+    ["203.0.113.9", "https://203.0.113.9"],
+    ["bücher.example", "https://bücher.example"],
+  ])("%s is an address", (typed, address) => expect(addressFor(typed)).toBe(address));
+
+  it.each(["winter boats", "boats", "what is 3.5", "3.5 litres", "me@tidewater.example", "define: skerry", "c++ & c#", "a.b c.d"])("%s is searched for", (typed) =>
+    expect(addressFor(typed)).toBe(`https://duckduckgo.com/?q=${encodeURIComponent(typed)}`),
+  );
+
+  it.each(["localhost", "localhost:3000", "127.0.0.1:8080", "[::1]:3000", "192.168.1.1", "2130706433.localhost", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "about:blank", "ftp://tidewater.example"])(
+    "%s is never sent to a search engine, and is refused",
+    (typed) => {
+      const address = addressFor(typed) ?? "";
+      expect(address).not.toContain("duckduckgo");
+      expect(refuseAddress(address)).toBeDefined();
+    },
+  );
+
+  it("nothing opens nothing", () => expect(addressFor("  ")).toBeUndefined());
+});
+
+describe("the page's place in the window", () => {
+  const size = { width: 1000, height: 600 };
+  it("follows the zoom and is cut to the window", () => {
+    expect(placeIn({ x: 100, y: 40, width: 500, height: 300 }, 1.5, size)).toEqual({ x: 150, y: 60, width: 750, height: 450 });
+    expect(placeIn({ x: -20, y: 40, width: 5_000, height: 5_000 }, 1, size)).toEqual({ x: 0, y: 40, width: 1000, height: 560 });
+  });
+  it.each([null, 3, {}, { x: 0, y: 0, width: Number.NaN, height: 1 }, { x: 0, y: 0, width: "9", height: 1 }, { x: 1000, y: 0, width: 5, height: 5 }, { x: 0, y: 0, width: -5, height: 5 }])("%j is no place", (place) =>
+    expect(placeIn(place, 1, size)).toBeUndefined(),
+  );
+});

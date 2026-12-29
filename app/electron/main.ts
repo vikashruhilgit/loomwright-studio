@@ -10,14 +10,15 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
-import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions } from "electron";
-import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
+import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
+import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
 import { createBrowserLink } from "./browser/kernel-link";
-import { setUpBrowser, setUpSignedIn } from "./browser";
-import { CHANNELS, PLAYS_WINDOWS } from "./channels";
+import { mayHaveOwnTabs, setUpBrowser, setUpOwnerBrowser, setUpSignedIn } from "./browser";
+import type { OwnerBrowser } from "./browser/owner-browser";
+import { CHANNELS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
@@ -88,7 +89,7 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, dataDir: string, setup: Setup | undefined, updateOf: ((word: "update" | "update start" | "update stop") => Promise<KernelUpdate>) | undefined, owner: () => StudioWindow | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, dataDir: string, setup: Setup | undefined, updateOf: ((word: "update" | "update start" | "update stop") => Promise<KernelUpdate>) | undefined, ownTabs: OwnerBrowser | undefined, owner: () => StudioWindow | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner()?.webContents;
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -335,6 +336,19 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
       return updateOf === undefined ? { state: "none" } : updateOf(word);
     });
   }
+  // The owner's own tabs (D263). Addresses, titles and states go to Studio's window, never a page's content.
+  ipcMain.handle(CHANNELS.ownTabsGet, async (event): Promise<OwnTabsState> => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return ownTabs?.state() ?? { tabs: [], open: null };
+  });
+  ipcMain.handle(CHANNELS.ownTabsAct, async (event, action: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    ownTabs?.act(action);
+  });
+  ipcMain.handle(CHANNELS.ownTabsPlace, async (event, place: unknown, cover: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return ownTabs?.put(place, cover) ?? false;
+  });
   // Read-only and argument-free: the main process answers its own home folder, never a path from the renderer.
   ipcMain.handle(CHANNELS.homeDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -376,14 +390,15 @@ function lockDown(window: StudioWindow): void {
 }
 
 /** The right-click menu (`context-menu.ts`): built here from the event's own params, shown over the window. */
-function addContextMenu(window: StudioWindow): void {
-  window.webContents.on("context-menu", (_event, params) => {
+function addContextMenu(contents: WebContents, window: () => StudioWindow | undefined): void {
+  contents.on("context-menu", (_event, params) => {
     const template = contextMenuTemplate(params, {
       // Reasons only: never the address. Electron 44's main-process `clipboard.writeText` returns a Promise (hence
       // `.catch`); `e2e/selection.spec.ts` runs this against real Electron.
       copyLink: (url) => void clipboard.writeText(url).catch(() => console.warn("loomwright-studio: could not copy the link")),
     });
-    Menu.buildFromTemplate(template).popup({ window });
+    const over = window();
+    Menu.buildFromTemplate(template).popup(over === undefined ? {} : { window: over });
   });
 }
 
@@ -403,7 +418,7 @@ async function main(): Promise<void> {
   const place = kept ? windowsKernelPlace(keeperDir()) : macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) });
   const kernel = createKernelConnection({ place, log });
   let window: StudioWindow | undefined;
-  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState): void => {
+  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   // It starts the keeper once Studio's Linux is there. The keeper goes on when Studio is quit, and with it the kernel.
@@ -428,6 +443,9 @@ async function main(): Promise<void> {
   // Studio's own browser (D230). Nothing starts until the kernel has a browser task and asks for a page.
   const browser = setUpBrowser(process.env, app.isPackaged);
   const browserLink = createBrowserLink({ kernel, browser });
+  const ownTabs = mayHaveOwnTabs(app.isPackaged, process.platform)
+    ? setUpOwnerBrowser(process.env, app.isPackaged, { window: () => window, tell: (state) => send(CHANNELS.ownTabsState, state), menu: (contents) => addContextMenu(contents, () => window) })
+    : undefined;
   const talkLimits = createTalkLimits(voiceDir);
   const talkTone = createTalkTone(voiceDir);
   const ears = usesFakeOs(process.env, app.isPackaged)
@@ -480,14 +498,19 @@ async function main(): Promise<void> {
     // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
     // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
     const drawn = (): void => (shows ? created.show() : undefined);
-    const created = createStudioWindow(played ? { ...options, webPreferences: { ...options.webPreferences, additionalArguments: [PLAYS_WINDOWS] } } : options, drawn);
+    const words = [...(played ? [PLAYS_WINDOWS] : []), ...(ownTabs === undefined ? [] : [HAS_OWN_TABS])];
+    const created = createStudioWindow(words.length === 0 ? options : { ...options, webPreferences: { ...options.webPreferences, additionalArguments: words } }, drawn);
     if (!shows) created.webContents.setBackgroundThrottling(false);
     if (WINDOWS) followTheme(created);
     lockDown(created);
-    addContextMenu(created);
+    addContextMenu(created.webContents, () => created);
+    ownTabs?.attend(created);
     // Swipe between pages. `left` is macOS's own back (a positive deltaX, as in Apple's `swipeWithEvent:`).
     created.on("swipe", (_event, direction) => {
-      if (direction === "left" || direction === "right") created.webContents.send(CHANNELS.historySwipe, direction === "left" ? "back" : "forward");
+      if (direction !== "left" && direction !== "right") return;
+      const way = direction === "left" ? "back" : "forward";
+      // Over a page of the owner's it is the page's.
+      if (ownTabs?.swipe(way) !== true) created.webContents.send(CHANNELS.historySwipe, way);
     });
     created.on("closed", () => {
       if (window === created) window = undefined;
@@ -512,7 +535,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, () => window);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => window);
   const links = registerDeepLinks({
     window: () => window,
     navigate: (route) => {
@@ -545,11 +568,16 @@ async function main(): Promise<void> {
   // The sites the owner is signed in to lock with the screen (D247). Nothing in the app opens one yet.
   const signedIn = setUpSignedIn(process.env, app.isPackaged, browser);
   for (const away of ["suspend", "lock-screen", "user-did-resign-active"] as const) powerMonitor.on(away as "suspend", () => void signedIn.lock());
-  createTray({ kernel, showWindow, showBrowser: () => links.deliver(BROWSER_ROUTE), windows: WINDOWS });
+  createTray({ kernel, showWindow, showBrowser: () => {
+      // The menu bar's sign is a task's, so it leads to Wright's tab.
+      ownTabs?.act({ do: "wright" });
+      links.deliver(BROWSER_ROUTE);
+    }, windows: WINDOWS });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`), browserAsked: browserLink.wake });
   app.on("before-quit", () => {
     browserLink.stop();
+    ownTabs?.stop();
     void signedIn.lock();
     voice.stop();
     quiet("stopped");

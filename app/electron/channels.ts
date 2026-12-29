@@ -91,6 +91,14 @@ export const CHANNELS = Object.freeze({
   kernelUpdateGet: "studio:kernel-update:get",
   kernelUpdateStart: "studio:kernel-update:start",
   kernelUpdateStop: "studio:kernel-update:stop",
+  /** Renderer -> main: the owner's own tabs (`browser/owner-browser.ts`). Carries no argument. */
+  ownTabsGet: "studio:own-tabs:get",
+  /** Renderer -> main: one `OwnTabsAction`; the main process validates it. */
+  ownTabsAct: "studio:own-tabs:act",
+  /** Renderer -> main: where the open tab's page goes in the window, and whether something lies over it; the main process validates it. */
+  ownTabsPlace: "studio:own-tabs:place",
+  /** Main -> renderer: one `OwnTabsState`. It goes to Studio's window and nowhere else. */
+  ownTabsState: "studio:own-tabs:state",
   /** Main -> renderer: one `FeedRelayFrame`. */
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
@@ -153,7 +161,13 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.kernelUpdateGet,
   CHANNELS.kernelUpdateStart,
   CHANNELS.kernelUpdateStop,
+  CHANNELS.ownTabsGet,
+  CHANNELS.ownTabsAct,
+  CHANNELS.ownTabsPlace,
 ];
 
 /** A word the main process gives its own window in a test, so that the preload shows a Windows PC on any computer. */
 export const PLAYS_WINDOWS = "--studio-plays-windows";
+
+/** A word the main process gives its own window where the owner's own tabs are on. */
+export const HAS_OWN_TABS = "--studio-own-tabs";

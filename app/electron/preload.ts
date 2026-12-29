@@ -15,6 +15,9 @@ import type {
   KernelLogReveal,
   KernelUpdate,
   MicrophoneState,
+  OwnTabsAction,
+  OwnTabsState,
+  PageCover,
   SetupAction,
   SetupState,
   StudioBridge,
@@ -34,8 +37,9 @@ import type {
   VoicePatch,
   VoicePlayed,
   VoiceSettings,
+  WindowPlace,
 } from "../src/api/contract";
-import { CHANNELS, PLAYS_WINDOWS } from "./channels";
+import { CHANNELS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 
 /** Subscribe to a main -> renderer channel; the listener gets only the payload, never the IPC event. */
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
@@ -117,6 +121,16 @@ const windows: Pick<StudioBridge, "setup" | "kernelUpdate"> = {
   },
 };
 
+/** The owner's own tabs (D263), where the main process says they are on. */
+const ownTabs: Pick<StudioBridge, "ownTabs"> = {
+  ownTabs: {
+    get: () => ipcRenderer.invoke(CHANNELS.ownTabsGet) as Promise<OwnTabsState>,
+    act: (action: OwnTabsAction) => ipcRenderer.invoke(CHANNELS.ownTabsAct, action) as Promise<void>,
+    place: (place: WindowPlace | null, cover: PageCover) => ipcRenderer.invoke(CHANNELS.ownTabsPlace, place, cover) as Promise<boolean>,
+    onState: (listener: (state: OwnTabsState) => void) => listen(CHANNELS.ownTabsState, listener),
+  },
+};
+
 const api: StudioBridge = {
   // The computer's name and nothing more. Anything but Windows reads as the Mac, so a Linux test run shows the Mac's screens.
   platform: WINDOWS ? "windows" : "mac",
@@ -143,6 +157,7 @@ const api: StudioBridge = {
     revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
   },
   ...(WINDOWS ? windows : talking),
+  ...(process.argv.includes(HAS_OWN_TABS) ? ownTabs : {}),
 };
 
 contextBridge.exposeInMainWorld("api", api);
