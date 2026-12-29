@@ -130,7 +130,11 @@ export function joinChat(store: Store, row: BrainMessageRow, chat: NonNullable<A
 export const CHAT_BUSY = "chat_busy";
 /** How soon a message waiting for its chat is looked at again. */
 export const CHAT_BUSY_RECHECK_MS = 2_000;
-/** A session that ended this recently may not have its reply on its row yet: its chat still counts as busy. */
+/**
+ * A session that ended this recently may not have its reply on its row yet: its chat still counts as busy. The write follows
+ * the end in this same process with nothing to wait for but the session's own result (`attachReply`), so a slow kernel holds up this check
+ * too. The bound is for a write that failed: such a row stays `running`, and must not close its chat for good.
+ */
 const REPLY_WRITE_MS = 10_000;
 /** The longest a message that isn't an answer waits for an answer being read in its chat; then it goes ahead as before D268. */
 export const MAX_WAIT_FOR_ANSWER_MS = 5 * 60_000;

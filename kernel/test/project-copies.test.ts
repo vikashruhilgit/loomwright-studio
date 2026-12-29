@@ -172,6 +172,21 @@ describe("a copy of a project", () => {
     expect(readdirSync(there(".copying", "someone"))).toEqual([]);
   });
 
+  it("that was in its place when the kernel ended, and not saved yet, is saved at the next start", async () => {
+    let asked = 0;
+    git("clone", "-q", join(tmp, "hub", `${REPO}.git`), there(REPO));
+    git("-C", there(REPO), "remote", "set-url", "origin", `https://github.com/${REPO}.git`);
+    // The folder of an unfinished copy goes only after the save.
+    mkdirSync(there(".copying", REPO), { recursive: true });
+    const p = part({ token: async () => ((asked += 1), { ok: true, token: TOKEN }) });
+    expect(await p.state()).toEqual({ repo: REPO, state: "none" });
+    await p.tick();
+    await p.idle();
+    expect(await p.state()).toEqual({ repo: REPO, state: "done" });
+    expect(asked).toBe(0);
+    expect(existsSync(there(".copying", REPO))).toBe(false);
+  });
+
   it("never touches what is in its place: another thing stops it, and an earlier copy is used", async () => {
     mkdirSync(there(REPO), { recursive: true });
     writeFileSync(there(REPO, "mine"), "mine");
