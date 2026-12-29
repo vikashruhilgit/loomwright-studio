@@ -15,6 +15,7 @@ import type { GuardProxy } from "./guard-proxy";
 import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrollScript, searchScript } from "./page-reader";
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
+import { unasked } from "./unasked";
 
 /** The profile's folder is `Partitions/studio-browser` under the app's user data. */
 export const PARTITION = "persist:studio-browser";
@@ -273,10 +274,9 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       });
     });
     ses.webRequest.onBeforeSendHeaders((details, answer) => {
-      // A service worker outlives its page and could answer for a site later without the site being asked.
-      const worker = Object.keys(details.requestHeaders).some((name) => name.toLowerCase() === "service-worker");
-      if (worker) refused("background-worker");
-      answer({ cancel: worker });
+      const what = unasked(details.requestHeaders);
+      if (what === "worker") refused("background-worker");
+      answer({ cancel: what !== undefined });
     });
     // A move that led nowhere. The page that made it stays, and pays for what came in: counted apart until now, the two
     // together can be over the limit with nothing more to come.

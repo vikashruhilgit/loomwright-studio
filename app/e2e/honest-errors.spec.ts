@@ -171,8 +171,9 @@ test("words the kernel refuses in a talk are said as refused, once", async ({}, 
   const page = await app.firstWindow();
   await expect(page.getByTestId("sidebar")).toBeVisible();
   await page.getByRole("button", { name: "Start talk", exact: true }).click();
-  await expect(page.getByTestId("talk-strip")).toBeVisible();
-  appendFileSync(join(prefsDir, "talk-fake.jsonl"), [{ t: "ready" }, { t: "turn", text: "What is running?" }].map((l) => `${JSON.stringify(l)}\n`).join(""));
+  // The strip is there while the microphone still opens, and nothing written before it is open is heard.
+  await expect(page.getByTestId("talk-strip")).toContainText("Listening");
+  appendFileSync(join(prefsDir, "talk-fake.jsonl"), `${JSON.stringify({ t: "turn", text: "What is running?" })}\n`);
   const panel = page.getByTestId("talk-problem");
   await expect(panel).toContainText("The kernel refused, so nothing was sent. Your words wait in the message box.");
   expect(asked).toBe(1);
