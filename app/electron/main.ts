@@ -39,6 +39,7 @@ import { createTalkLimits } from "./talk-limits";
 import type { TalkLimitsStore } from "./talk-limits";
 import type { Talk } from "./talk";
 import { createTray, trayShown } from "./tray";
+import { BROWSER_ROUTE } from "../src/screens/menubar/state";
 import { createVoice, fakeSpeaker, macSpeaker } from "./voice";
 import { createVoiceApproval } from "./voice-approval";
 import type { VoiceApproval } from "./voice-approval";
@@ -482,7 +483,7 @@ async function main(): Promise<void> {
   // The sites the owner is signed in to lock with the screen (D247). Nothing in the app opens one yet.
   const signedIn = setUpSignedIn(process.env, app.isPackaged, browser);
   for (const away of ["suspend", "lock-screen", "user-did-resign-active"] as const) powerMonitor.on(away as "suspend", () => void signedIn.lock());
-  createTray({ kernel, showWindow, windows: WINDOWS });
+  createTray({ kernel, showWindow, showBrowser: () => links.deliver(BROWSER_ROUTE), windows: WINDOWS });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`), browserAsked: browserLink.wake });
   app.on("before-quit", () => {

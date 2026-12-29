@@ -38,6 +38,16 @@ export const ChevronGlyph = () => (
     <path d="m9 6 6 6-6 6" />
   </Glyph>
 );
+export const BackGlyph = () => (
+  <Glyph>
+    <path d="m15 18-6-6 6-6" />
+  </Glyph>
+);
+export const PlusGlyph = () => (
+  <Glyph>
+    <path d="M12 5v14M5 12h14" />
+  </Glyph>
+);
 export const EyeGlyph = () => (
   <Glyph>
     <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
@@ -63,10 +73,11 @@ export const ClockGlyph = () => (
 );
 
 /** The panes a service has a mark for. The marks beside GitHub's are Studio's own line drawings, not the services' logos. */
-export type ServiceId = "github" | "gmail" | "slack" | "clickup" | "jira" | "telegram";
+export type ServiceId = "github" | "gmail" | "google_calendar" | "slack" | "clickup" | "jira" | "telegram";
 
 const MARKS: Readonly<Record<Exclude<ServiceId, "github">, ReactNode>> = {
   gmail: <path d="M3 19V6l9 7 9-7v13M3 19h4V9.5M21 19h-4V9.5" />,
+  google_calendar: <path d="M5.5 5h13a2 2 0 0 1 2 2v11.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3.5 10h17M8 3v4M16 3v4" />,
   slack: <path d="M9 3 7 21M17 3l-2 18M4 9h17M3 15h17" />,
   clickup: <path d="m5 11 7-6 7 6M5 16c4 5 10 5 14 0" />,
   jira: <path d="M12 3l9 9-9 9-9-9zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />,
@@ -112,6 +123,12 @@ export function ConnectFacts({ signIn, children }: { readonly signIn: string; re
     </ul>
   );
 }
+
+export const KeyGlyph = () => (
+  <Glyph>
+    <path d="M12 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM11 12l8-8M16 7l3 3" />
+  </Glyph>
+);
 
 export const ExternalGlyph = () => (
   <Glyph>

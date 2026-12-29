@@ -33,6 +33,7 @@ import { ChatComposer } from "./ChatComposer";
 import { useHash } from "./CrewSection";
 import { joinThreads } from "./continuity";
 import { takeComposerHandoff } from "./handoff";
+import { AccountLinks } from "./AccountLinks";
 import { ConnectorLine, DraftCard, PollQueuedLine, SkipGroupCard, groupThreadRows, useDraftList } from "./integrationCards";
 import type { ThreadRow } from "./integrationCards";
 import {
@@ -120,10 +121,12 @@ interface MessageViewProps {
   readonly actions?: ReactNode;
   /** The part a `#/chat?reply=<id>` / `?answer=<id>` route just scrolled to: lit briefly (chat.css). */
   readonly lit?: MessagePart | undefined;
+  /** Where the owner's own mailbox addresses in a reply link to (D226). */
+  readonly links: ReadonlyMap<string, string>;
 }
 
 /** One message row: the owner's turn (or a quoted delegation), then the agent's reply or the row's state. */
-function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit }: MessageViewProps) {
+function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit, links }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   let outcome: ReactNode = null;
   if (item.status === "replied" && item.spoken === true && isNotForWright(item.reply_text)) {
@@ -135,6 +138,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
         from={item.agent === WRIGHT ? "wright" : "specialist"}
         time={clock(item.updated_at)}
         body={item.reply_text ?? ""}
+        links={links}
         avatar={<AgentAvatar agent={item.agent} roster={roster} />}
       />
     );
@@ -239,7 +243,7 @@ function IntegrationEvent({ api, item, drafts }: { readonly api: StudioBridge; r
   } else if (item.kind === "poll_item_queued") {
     return <PollQueuedLine api={api} item={item} />;
   } else if (item.kind === "connector_status") {
-    return <ConnectorLine item={item} />;
+    return <ConnectorLine api={api} item={item} />;
   }
   return <EventView item={item} />;
 }
@@ -291,6 +295,8 @@ function Skeleton() {
     </Loading>
   );
 }
+
+const NO_LINKS: ReadonlyMap<string, string> = new Map();
 
 interface AgentThreadProps {
   readonly api: StudioBridge;
@@ -373,6 +379,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
+  const [links, setLinks] = useState<ReadonlyMap<string, string>>(NO_LINKS);
   const isWright = agent === WRIGHT;
   const name = nameOf(roster, agent);
   usePlaceName(isWright ? undefined : `Chat with ${name}`);
@@ -383,6 +390,8 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   const idShown = sharedNames(roster ?? []).has(agent);
   const data: ThreadResponse | undefined = thread?.data;
   const items = useMemo(() => mergeItems(older?.items ?? [], data?.items ?? []), [older, data]);
+  // Only a reply with an address in it needs to know which are the owner's.
+  const addressed = useMemo(() => items.some((item) => item.type === "message" && item.reply_text?.includes("@") === true), [items]);
   const cursor = older === null ? (data?.next_before ?? null) : older.next;
   const pending = (data?.pending_approvals ?? []).filter((a) => a.requesting_agent === agent);
   const continuity = useThreadContinuity({ api, agent, nameOf: (id) => nameOf(roster, id), data, items, focusComposer: () => inputRef.current?.focus() });
@@ -694,6 +703,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
             note={continuity.note(row)}
             actions={continuity.actions(row)}
             lit={lit?.id === row.id ? lit.part : undefined}
+            links={links}
           />
         </>
       );
@@ -802,6 +812,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
       }}
       onKeyDown={continuity.onKeyDown}
     >
+      {addressed ? <AccountLinks api={api} onLinks={setLinks} /> : null}
       <div className="chat-titlerow">
         <span className="chat-with" title={agent}>
           with {name}

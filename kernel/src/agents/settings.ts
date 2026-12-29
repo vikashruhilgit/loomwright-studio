@@ -121,7 +121,7 @@ const crewSchema = z.object({ ...shape, tool_policy: z.object(toolPolicyShape).s
 /** The MCP connector kinds (D38): the kinds whose grant names server tools. Every `ConnectorKind` but `github`. */
 export type McpGrantKind = Exclude<ConnectorKind, "github">;
 
-const MCP_GRANT_KINDS: readonly McpGrantKind[] = Object.freeze((CONNECTOR_KINDS as readonly ConnectorKind[]).filter((kind): kind is McpGrantKind => kind !== "github"));
+const MCP_GRANT_KINDS: readonly McpGrantKind[] = Object.freeze(CONNECTOR_KINDS.filter((kind): kind is McpGrantKind => kind !== "github"));
 
 /** The first MCP connector kind (`jira`, `clickup`) in `kinds`, or undefined. The one check the settings reader and the charter validator share. */
 export function mcpGrantKindOf(kinds: Iterable<string>): McpGrantKind | undefined {
@@ -162,7 +162,7 @@ const MAX_GRANTED_TOOL_NAME = 200;
 // eslint-disable-next-line no-control-regex
 const NO_CONTROL_OR_BIDI = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/;
 
-const GRANT_FORMS = 'an array of connector kinds, or an object with "github" ("read" or "write") and "jira" / "clickup" / "slack" / "gmail" (each a non-empty array of tool names; "gmail" may name them for each address)';
+const GRANT_FORMS = 'an array of connector kinds, or an object with "github" ("read" or "write") and "jira" / "clickup" / "slack" / "gmail" / "google_calendar" (each a non-empty array of tool names; "gmail" may name them for each address)';
 
 /** The most mailboxes one grant names, and an address as a grant names it. */
 const MAX_GRANTED_MAILBOXES = 20;

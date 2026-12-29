@@ -10,6 +10,8 @@ import { linesOf } from "./model";
 import { PickField, modelOptions } from "./pickers";
 
 export interface BrowserFieldsProps {
+  /** The first group's own id, so a link can open the form there. */
+  readonly id?: string;
   readonly form: BrowserForm;
   readonly was: BrowserForm;
   readonly set: (patch: Partial<BrowserForm>) => void;
@@ -99,7 +101,7 @@ function Sites({ value, onChange, error }: { readonly value: string; readonly on
   );
 }
 
-export function BrowserFields({ form, was, set, name, model, models, errors }: BrowserFieldsProps) {
+export function BrowserFields({ id, form, was, set, name, model, models, errors }: BrowserFieldsProps) {
   const group = useId();
   const own = chosenModel(form.browserModel);
   const reads = form.browserModel === "same" ? model : own;
@@ -117,7 +119,7 @@ export function BrowserFields({ form, was, set, name, model, models, errors }: B
   };
   return (
     <>
-      <fieldset className="team-new-group" data-testid="team-browser">
+      <fieldset id={id} tabIndex={-1} className="team-new-group" data-testid="team-browser">
         <legend className="team-new-legend">Browser</legend>
         <div className="crew-box">
           {BROWSER_ACCESS.map(({ value, label }) => (

@@ -11,6 +11,7 @@
 import type {
   AgentsResponse,
   ApprovalsResponse,
+  BrowserTasksResponse,
   GrantsResponse,
   MessagesResponse,
   NotificationsResponse,
@@ -45,6 +46,8 @@ export interface FixedResourceBodies {
   readonly archivedPlaybooks: PlaybooksResponse;
   readonly triggers: TriggersResponse;
   readonly notifications: NotificationsResponse;
+  /** D230: the running browser task and the newest ones. */
+  readonly browserTasks: BrowserTasksResponse;
 }
 
 export type FixedResourceName = keyof FixedResourceBodies;
@@ -70,6 +73,7 @@ export const FIXED_RESOURCES: { readonly [N in FixedResourceName]: ResourceReque
   archivedPlaybooks: { method: "GET", path: "/playbooks", query: { all: "1", archived: "1" } },
   triggers: { method: "GET", path: "/triggers", query: { all: "1" } },
   notifications: { method: "GET", path: "/notifications" },
+  browserTasks: { method: "GET", path: "/browser/tasks" },
 });
 
 const THREAD_PREFIX = "thread:";
@@ -115,6 +119,7 @@ export const KIND_ROUTES: readonly { readonly prefix: string; readonly resources
   { prefix: "wakeup_", resources: ["triggers", "status"] },
   { prefix: "notification_", resources: ["notifications"] },
   { prefix: "notify", resources: ["notifications"] },
+  { prefix: "browser_task_", resources: ["browserTasks", "status"] },
   { prefix: "session_", resources: ["sessions", "status"] },
   { prefix: "stop_", resources: ["sessions", "status"] },
   { prefix: "tool_decision", resources: ["sessions", "status"] },

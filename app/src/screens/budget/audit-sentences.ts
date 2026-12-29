@@ -207,6 +207,21 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const change = `${agentOf(r, g("id"), "An agent")} was updated${g("by") === "owner" ? " by the owner" : ""}${withText(listed(fields(p).fields), ": ")}${approval === undefined ? "" : ` (approval ${approval})`}.`;
     return confirmed === undefined ? change : `${change} The owner confirmed what it gains: ${confirmed}.`;
   },
+  // D268: `{from, message_id, why, playbook?}`; the same words as its line in Chat (`kernel/src/console/threads.ts`).
+  answer_new_conversation: (p, r) => {
+    const g = reader(p);
+    const why = g("why");
+    const playbook = playbookOf(p, r);
+    const because =
+      why === "chat_not_continued"
+        ? "the chat that asked is too long to read again"
+        : why === "playbook_asked"
+          ? `it was asked by a run of ${playbook === undefined ? "a playbook" : `the playbook ${playbook}`}, not in a chat`
+          : why === "not_a_chat"
+            ? "it was not asked in a chat"
+            : undefined;
+    return `${agentOf(r, g("from"), "An agent")}'s answer started a new conversation${withText(because, ": ")}.`;
+  },
   api_key_ceiling_reached: (p, r) => `Playbook ${playbookOf(p, r) ?? "unknown"} reached its API-key fallback ceiling.`,
   api_key_fallback_admitted: (p, r) => {
     const g = reader(p);

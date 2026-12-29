@@ -48,6 +48,7 @@ import {
   acceptedSettings,
   agentSessionsText,
   crewIds,
+  isBrowserHash,
   isWright,
   orderRoster,
   roleOf,
@@ -381,7 +382,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
       if (id === undefined) return;
       routedId.current = id;
       setCreating(false);
-      setEditing(false);
+      setEditing(isBrowserHash(window.location.hash));
       setSelectedId(id);
     };
     selectFromHash();
@@ -544,6 +545,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
           key={selected.id}
           api={api}
           agent={selected}
+          atBrowser={isBrowserHash(window.location.hash) && memberIdFromHash(window.location.hash) === selected.id}
           onCancel={() => setEditing(false)}
           onSaved={(text) => {
             setSaved({ id: selected.id, text });

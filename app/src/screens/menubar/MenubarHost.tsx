@@ -38,7 +38,7 @@ import { liveStoreFor, useResource } from "../../store/react";
 import { printable } from "../approvals/printable";
 import { LINK_NOTHING_TITLE, linkTarget } from "./links";
 import { NOT_ALL_STOPPED, NOT_ALL_WAS_STOPPED, notStoppedFailure } from "./not-stopped";
-import { INVALID_LINK_ROUTE, notificationRoute, parseNavigateRoute } from "./state";
+import { BROWSER_ROUTE, INVALID_LINK_ROUTE, notificationRoute, parseNavigateRoute } from "./state";
 import type { NavigateRoute } from "./state";
 
 // ---- the navigate queue ------------------------------------------------------------------
@@ -69,7 +69,7 @@ export function createNavigateQueue(now: () => number = monotonicNow): NavigateQ
   const queue: NavigateQueue = {
     receive(route) {
       const parsed = parseNavigateRoute(route);
-      const key = parsed.kind === "notification" ? notificationRoute(parsed.id) : INVALID_LINK_ROUTE;
+      const key = parsed.kind === "notification" ? notificationRoute(parsed.id) : parsed.kind === "browser" ? BROWSER_ROUTE : INVALID_LINK_ROUTE;
       const at = now();
       // The cold-window delivery (deeplink.ts) can send one route twice: the repeat is dropped here.
       // A clock that reads earlier than the last route (an injected wall clock stepped back) is never a repeat.
@@ -400,6 +400,10 @@ function Host({ api, registry, queue, actions }: HostProps) {
         return;
       }
       linkSeq.current += 1;
+      if (route.kind === "browser") {
+        openHash("#/browser");
+        return;
+      }
       const mine = linkSeq.current;
       const result = await request(api, { method: "GET", path: "/notifications/:id", params: { id: route.id } });
       if (!mounted.current || mine !== linkSeq.current) return;

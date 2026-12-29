@@ -114,8 +114,8 @@ describe("the first start", () => {
 
     const after = play({ saved: first.world.saved, restarted: true, reading: reading({ linux: "on" }) });
     await after.setup.begin();
-    expect(after.steps).toEqual(["checking", "linux", "linux", "linux", "kernel", "none"]);
-    expect(after.asked).toEqual(["save", "bring in", "kernel", "forget", "don't open again"]);
+    expect(after.steps).toEqual(["checking", "linux", "linux", "linux", "kernel", "accounts"]);
+    expect(after.asked).toEqual(["save", "bring in", "kernel", "don't open again"]);
   });
 
   it("a no in Windows: nothing has changed, and it can be asked again", async () => {
@@ -137,8 +137,24 @@ describe("the first start", () => {
     };
     await setup.begin();
     await setup.press("go");
-    expect((await state()).step).toBe("none");
-    expect(asked).toEqual(["install", "save", "bring in", "kernel", "forget", "don't open again"]);
+    expect((await state()).step).toBe("accounts");
+    expect(asked).toEqual(["install", "save", "bring in", "kernel", "don't open again"]);
+  });
+
+  it("the accounts come once, also after a quit in the middle of them, and Studio opens when the owner says so", async () => {
+    const first = play({ reading: reading({ linux: "on" }) });
+    await first.setup.begin();
+    await first.setup.press("open");
+    expect((await first.state()).step).toBe("ready");
+    await first.setup.press("go");
+    expect((await first.state()).step).toBe("accounts");
+    const again = play({ saved: first.world.saved, linux: "whole" });
+    await again.setup.begin();
+    expect(again.steps).toEqual(["kernel", "accounts"]);
+    await again.setup.press("open");
+    expect((await again.state()).step).toBe("none");
+    expect(again.asked).toEqual(["kernel", "don't open again", "forget"]);
+    expect(again.world.saved).toBeUndefined();
   });
 
   it("one that is too old is updated, also when turning it on left an old one", async () => {
@@ -152,7 +168,7 @@ describe("the first start", () => {
     };
     await setup.press("go");
     expect(asked.slice(0, 2)).toEqual(["install", "update"]);
-    expect((await state()).step).toBe("none");
+    expect((await state()).step).toBe("accounts");
   });
 
   it("Windows failed at it: it says so with Windows' code, and Try again asks Windows at once", async () => {
@@ -179,7 +195,7 @@ describe("the first start", () => {
     expect(await state()).toMatchObject({ step: "failed", failure: { at: "linux", why: "windows", code: "Wsl/Service/RegisterDistro/E_FAIL", said: "it broke" } });
     world.bringIn = () => void (world.linux = "whole");
     await setup.press("go");
-    expect((await state()).step).toBe("none");
+    expect((await state()).step).toBe("accounts");
   });
 
   it("a copy that stops because the disk is full says that, whatever Windows called it", async () => {
@@ -198,7 +214,7 @@ describe("the first start", () => {
     const ok = play({ saved, linux: "half", reading: reading({ linux: "on" }) });
     await ok.setup.begin();
     expect(ok.asked.slice(0, 3)).toEqual(["remove", "save", "bring in"]);
-    expect((await ok.state()).step).toBe("none");
+    expect((await ok.state()).step).toBe("accounts");
     const stuck = play({
       saved,
       linux: "half",
@@ -236,7 +252,7 @@ describe("the first start", () => {
     await setup.begin();
     world.linux = "whole";
     await setup.press("go");
-    expect(asked).toEqual(["kernel", "forget", "don't open again"]);
+    expect(asked).toEqual(["kernel", "don't open again"]);
   });
 
   it("a kernel that doesn't come: the Linux stays, and Try again starts only the kernel", async () => {
@@ -248,7 +264,7 @@ describe("the first start", () => {
     world.kernel = true;
     asked.length = 0;
     await setup.press("go");
-    expect(asked).toEqual(["kernel", "forget", "don't open again"]);
+    expect(asked).toEqual(["kernel", "don't open again"]);
   });
 
   it("a second press while a step runs does nothing", async () => {

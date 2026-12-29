@@ -34,6 +34,7 @@ import { createFailureLog } from "../src/components/Failure/failure-log";
 import { type Failure, failureOf, reportText } from "../src/components/Failure/failure-model";
 import { GLYPH_SCALE, glyphBitmap } from "./tray-glyph";
 import type { GlyphState } from "./tray-glyph";
+import { createBrowserSign } from "./browser-sign";
 import { onThemeChange, taskbarIsDark } from "./window-frame";
 
 export interface TrayDeps {
@@ -41,6 +42,8 @@ export interface TrayDeps {
   readonly kernel: KernelConnection;
   /** Show (or create) the main window. */
   readonly showWindow: () => void;
+  /** Show the main window at the Browser screen. */
+  readonly showBrowser: () => void;
   /** Windows: its taskbar recolours no picture, shows no text beside one, and opens the app on a plain click. */
   readonly windows?: boolean;
 }
@@ -52,7 +55,7 @@ export const TRAY_POLL_MS = 10_000;
 export const TRAY_FEED_THROTTLE_MS = 250;
 
 /** The tray's writes, as the owner knows them. */
-const ACTIONS = Object.freeze({ "/pause": "Pause all", "/unpause": "Unpause", "/stop-all": "The kill switch", "/resume": "Resume" } as const);
+const ACTIONS = Object.freeze({ "/pause": "Pause all", "/unpause": "Unpause", "/stop-all": "The kill switch", "/resume": "Resume", "/browser/tasks/:id/stop": "Stop the browser task" } as const);
 
 /** The kill confirm's buttons: Cancel is the default and the cancel answer. */
 export const KILL_CONFIRM_BUTTONS = Object.freeze(["Cancel", "Engage kill switch"] as const);
@@ -85,6 +88,14 @@ function pendingCount(body: unknown): number | undefined {
   return body.approvals.filter((a: unknown) => isRecord(a) && a.status === "pending").length;
 }
 
+/** The running browser task in a `GET /browser/tasks` body: null for none, `undefined` when the body is not that shape. */
+function runningTask(body: unknown): { readonly id: number; readonly agent: string } | null | undefined {
+  if (!isRecord(body) || !Array.isArray(body.tasks)) return undefined;
+  if (body.running === null) return null;
+  const task: unknown = body.tasks.find((one: unknown) => isRecord(one) && one.id === body.running);
+  return isRecord(task) && typeof task.id === "number" && typeof task.agent === "string" ? { id: task.id, agent: task.agent } : undefined;
+}
+
 /** Why a call failed, in words safe to log: a status or a connection reason, never a body. */
 function failure(result: ApiResult<unknown>): string {
   if ("connection" in result) return result.connection.state === "unreachable" ? `unreachable (${result.connection.reason})` : result.connection.state;
@@ -102,9 +113,10 @@ const GLYPHS: Readonly<Record<MenubarDotState, GlyphState>> = {
   failed: "killed",
 };
 
+type Bitmap = ReturnType<typeof glyphBitmap>;
+
 /** The glyph's still frame as a template image: black with alpha, which macOS recolours for the bar and the highlight. */
-function glyphImage(state: GlyphState): NativeImage {
-  const { buffer, size } = glyphBitmap(state, 0, true);
+function glyphImage({ buffer, size }: Bitmap): NativeImage {
   const image = nativeImage.createFromBitmap(buffer, { width: size, height: size, scaleFactor: GLYPH_SCALE });
   image.setTemplateImage(true);
   return image;
@@ -121,8 +133,7 @@ const WINDOWS_STRENGTH = 1.5;
  * The same still frame in white for a dark taskbar and black for a light one. Windows multiplies a tray picture's colour
  * by its alpha itself, so the white is whole here: already multiplied, as Electron's bitmaps are, it comes out grey.
  */
-function windowsGlyphImage(state: GlyphState, dark: boolean): NativeImage {
-  const { buffer, size } = glyphBitmap(state, 0, true);
+function windowsGlyphImage({ buffer, size }: Bitmap, dark: boolean): NativeImage {
   const drawn = nativeImage.createFromBitmap(buffer, { width: size, height: size });
   const image = nativeImage.createEmpty();
   for (const scaleFactor of WINDOWS_SCALES) {
@@ -155,7 +166,8 @@ export const trayShown = (): boolean => tray !== undefined;
  */
 export function createTray(deps: TrayDeps): () => void {
   const { kernel, windows = false } = deps;
-  const imageOf = (state: GlyphState): NativeImage => (windows ? windowsGlyphImage(state, taskbarIsDark()) : glyphImage(state));
+  const pictureOf = (bitmap: Bitmap): NativeImage => (windows ? windowsGlyphImage(bitmap, taskbarIsDark()) : glyphImage(bitmap));
+  const imageOf = (state: GlyphState): NativeImage => pictureOf(glyphBitmap(state, 0, true));
   // Reasons only: never a token, never a response body. A repeated reason is logged once.
   const lastLogged = new Map<string, string>();
   const log = (key: string, line: string): void => {
@@ -208,6 +220,14 @@ export function createTray(deps: TrayDeps): () => void {
     }
   };
 
+  const sign = createBrowserSign({
+    show: deps.showBrowser,
+    stop: (task) => act("/browser/tasks/:id/stop", { id: task }),
+    image: pictureOf,
+    windows,
+    log: (line) => log("browser-sign", line),
+  });
+
   let stopped = false;
   let rendered = "";
   const render = (): void => {
@@ -233,7 +253,7 @@ export function createTray(deps: TrayDeps): () => void {
 
   // ---- reads (single flight, coalesced) ----
 
-  const read = async <T>(path: "/status" | "/approvals", check: (body: unknown) => T | undefined): Promise<T | undefined> => {
+  const read = async <T>(path: "/status" | "/approvals" | "/browser/tasks" | "/agents", check: (body: unknown) => T | undefined): Promise<T | undefined> => {
     let result: ApiResult<unknown>;
     try {
       result = await kernel.request({ method: "GET", path });
@@ -254,15 +274,32 @@ export function createTray(deps: TrayDeps): () => void {
     return value;
   };
 
+  let named: { readonly agent: string; readonly name: string } | undefined;
+  /** A member's name for the globe, read once for each that works. */
+  const nameOf = async (agent: string): Promise<string> => {
+    if (named?.agent === agent) return named.name;
+    const name = await read("/agents", (body) => {
+      const found: unknown = isRecord(body) && Array.isArray(body.agents) ? body.agents.find((one: unknown) => isRecord(one) && one.id === agent) : undefined;
+      return isRecord(found) && typeof found.display_name === "string" ? found.display_name : undefined;
+    });
+    if (name !== undefined) named = { agent, name };
+    return name ?? (agent === "wright" ? "Wright" : agent);
+  };
+
   const readOnce = async (): Promise<void> => {
-    const [nextStatus, nextPending] = await Promise.all([
+    const [nextStatus, nextPending, task] = await Promise.all([
       read("/status", (body) => (isStatusBody(body) ? body : undefined)),
       read("/approvals", pendingCount),
+      read("/browser/tasks", runningTask),
     ]);
     if (nextStatus !== undefined) status = nextStatus;
     if (nextPending !== undefined) pending = nextPending;
     staleRead = nextStatus === undefined || nextPending === undefined;
     render();
+    // A read that failed says nothing about the task, so the globe stays as it was.
+    if (task === undefined || stopped) return;
+    const name = task === null ? undefined : await nameOf(task.agent);
+    if (!stopped) sign.set(task === null || name === undefined ? undefined : { id: task.id, name });
   };
 
   let reading: Promise<void> | undefined;
@@ -380,10 +417,10 @@ export function createTray(deps: TrayDeps): () => void {
   const failures = createFailureLog(kernel);
 
   /** An action's call. Its answer only triggers a re-read: it never sets the state. */
-  const act = async (path: keyof typeof ACTIONS): Promise<void> => {
+  const act = async (path: keyof typeof ACTIONS, params?: { readonly id: number }): Promise<void> => {
     let result: ApiResult<unknown> | undefined;
     try {
-      result = await kernel.request({ method: "POST", path });
+      result = await kernel.request({ method: "POST", path, ...(params === undefined ? {} : { params }) });
     } catch (err) {
       log(`POST ${path}`, `POST ${path} failed (${err instanceof Error ? err.name : "error"})`);
     }
@@ -488,7 +525,7 @@ export function createTray(deps: TrayDeps): () => void {
   render();
 
   if (!app.isPackaged && process.env[TRAY_SEAM_ENV] === "1") {
-    const seam: TraySeam = { model, click: press };
+    const seam: TraySeam = { model, click: press, browser: sign.model, clickBrowser: sign.press };
     (globalThis as Record<string, unknown>)[TRAY_SEAM_GLOBAL] = seam;
   }
 
@@ -500,6 +537,7 @@ export function createTray(deps: TrayDeps): () => void {
     const shown = glyph;
     glyph = undefined;
     if (shown !== undefined) showGlyph(shown);
+    sign.repaint();
   };
   const unfollow = windows ? onThemeChange(repaint) : undefined;
 
@@ -507,6 +545,7 @@ export function createTray(deps: TrayDeps): () => void {
     unfollow?.();
     // A read still in flight renders nothing after this.
     stopped = true;
+    sign.end();
     if (feedWindow !== undefined) clearTimeout(feedWindow);
     feedWindow = undefined;
     clearInterval(poll);

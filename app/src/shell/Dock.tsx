@@ -7,6 +7,7 @@
 // are today's estimate and this calendar month so far, always "at API rates" (D24), never a limit; D143 puts both on
 // one icon. The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
 // screen keeps its own 7-day read. D143: each budget icon opens its own section of the budget page.
+// D230: while a task works in Studio's browser, a globe says so in words, with Stop.
 // D222: the cup beside Pause all is keep awake (`screens/power/KeepAwakeCup.tsx`).
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -20,6 +21,7 @@ import { prefFailureToast } from "../screens/settings/prefs-failure";
 import { usePreferences } from "../screens/settings/useSettings";
 import { useFeedRefetch, useUsageRead } from "../screens/budget/useUsage";
 import { useLiveStore, useResource } from "../store/react";
+import { DockSign } from "../screens/browser/DockSign";
 import { KeepAwakeCup } from "../screens/power/KeepAwakeCup";
 import { newestKeepAwakeEventId } from "../screens/power/model";
 import { dockHealthTip } from "../screens/health/model";
@@ -235,6 +237,7 @@ export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
         <DockButton tip={costTip} label="Spend at API rates" onClick={goBudget("spend")} icon={API_RATES_ICON} />
         <DockButton tip={unusual?.tip ?? (usage.read.lastOk === undefined ? "Unusual use · not read yet" : "Unusual use · nothing open")} label={unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`} onClick={goBudget("unusual")} badge={unusual?.count} badgeTone={unusual?.tone} icon={UNUSUAL_ICON} />
       </div>
+      <DockSign api={api} />
       <div className="dock-end">
         <DockButton tip={`Theme · ${themeLabel(theme)}`} label={`Theme · ${themeLabel(theme)}`} disabled={preferences.prefs === undefined} onClick={nextTheme} icon={themeIcon(theme)} />
         <DockButton tip="API key" label="API key" onClick={() => { window.location.hash = "#/settings/ai-providers"; }} icon={API_KEY_ICON} />

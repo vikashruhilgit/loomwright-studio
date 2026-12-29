@@ -7,7 +7,9 @@ import type { SetupBridge, SetupState, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { FailureInfo } from "../../components/Failure/Failure";
 import { keepFailure } from "../../components/Failure/failure-log";
-import { type Mark, type Row, blockWords, pcRows, stopWords } from "./words";
+import { Accounts } from "./Accounts";
+import { Heading, MarkSign } from "./parts";
+import { type Row, blockWords, pcRows, stopWords } from "./words";
 import "./windows-setup.css";
 
 const TURN_ON = "Turn on Linux on Windows";
@@ -15,18 +17,12 @@ const RESTART = "Restart the PC";
 const PUT_IN = "Put in Studio's Linux";
 const KERNEL: Pick<Row, "title" | "note"> = { title: "Start Wright's kernel", note: "It runs in the background, also when this window is closed." };
 
-const SIGN: Readonly<Record<Mark, string>> = { ok: "✓", attention: "!", bad: "×", now: "", next: "" };
-const SAID: Readonly<Record<Mark, string>> = { ok: "Fine", attention: "Look", bad: "Not possible yet", now: "Now", next: "Later" };
-
 function Rows({ rows, percent }: { readonly rows: readonly Row[]; readonly percent?: number | undefined }) {
   return (
     <ul className="wset-card">
       {rows.map((row, i) => (
         <li key={row.title} className="wset-row">
-          <span className="wset-mark" data-mark={row.mark}>
-            <span aria-hidden="true">{row.mark === "next" ? i + 1 : SIGN[row.mark]}</span>
-            <span className="wset-sr">{SAID[row.mark]}: </span>
-          </span>
+          <MarkSign mark={row.mark} n={i + 1} />
           <div>
             <strong>{row.title}</strong>
             {row.note === undefined ? null : <small>{row.note}</small>}
@@ -62,7 +58,9 @@ function List({ title, steps }: { readonly title: string; readonly steps: readon
 const PUTS_IN = "*Studio puts in its own Linux.* It can't open your Windows files. Any other Linux you have stays as it is.";
 const ASKS = "*Windows asks for an administrator.* Studio itself never becomes one.";
 
-function Page({ state, press }: { readonly state: Exclude<SetupState, { readonly step: "none" }>; readonly press: SetupBridge["press"] }) {
+type PageState = Exclude<SetupState, { readonly step: "none" | "accounts" }>;
+
+function Page({ state, press }: { readonly state: PageState; readonly press: SetupBridge["press"] }) {
   const title = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
   // A new page is read out from its title. The copy's figures are not a new page.
@@ -77,14 +75,7 @@ function Page({ state, press }: { readonly state: Exclude<SetupState, { readonly
     if (failure !== undefined) keepFailure(stopWords(failure).report);
   }, [failure]);
 
-  const heading = (words: string, lead: ReactNode): ReactNode => (
-    <div>
-      <h1 ref={title} tabIndex={-1}>
-        {words}
-      </h1>
-      <p className="wset-lead">{lead}</p>
-    </div>
-  );
+  const heading = (words: string, lead: ReactNode): ReactNode => <Heading ref={title} words={words} lead={lead} />;
   const button = (words: string, action: Parameters<SetupBridge["press"]>[0], main = false): ReactNode => (
     <Button variant={main ? "primary" : "secondary"} onClick={() => void press(action)}>
       {words}
@@ -179,7 +170,7 @@ function Page({ state, press }: { readonly state: Exclude<SetupState, { readonly
       const copying = state.step === "linux";
       return (
         <>
-          {heading(copying ? "Putting in Studio's Linux" : "Starting Wright's kernel", copying ? "This is where Wright, the crew and your projects live. It comes with Studio, so nothing is downloaded." : "Studio's Linux is in. Studio opens as soon as the kernel answers.")}
+          {heading(copying ? "Putting in Studio's Linux" : "Starting Wright's kernel", copying ? "This is where Wright, the crew and your projects live. It comes with Studio, so nothing is downloaded." : "Studio's Linux is in. The kernel answers in a moment.")}
           <Rows
             percent={copying ? state.percent : undefined}
             rows={[
@@ -223,10 +214,10 @@ const inLinux = (state: SetupState): boolean => state.step === "linux" || state.
 
 /** The setup's own window, or `children` once there is nothing to set up. On the Mac it is `children` alone. */
 export function WindowsSetup({ api, children }: { readonly api: StudioBridge; readonly children: ReactNode }) {
-  return api.setup === undefined ? children : <Gate setup={api.setup}>{children}</Gate>;
+  return api.setup === undefined ? children : <Gate api={api} setup={api.setup}>{children}</Gate>;
 }
 
-function Gate({ setup, children }: { readonly setup: SetupBridge; readonly children: ReactNode }) {
+function Gate({ api, setup, children }: { readonly api: StudioBridge; readonly setup: SetupBridge; readonly children: ReactNode }) {
   const [state, setState] = useState<SetupState>();
   useEffect(() => {
     let here = true;
@@ -258,10 +249,11 @@ function Gate({ setup, children }: { readonly setup: SetupBridge; readonly child
         {state === undefined ? null : (
           <div className="wset-col">
             <ol className="wset-where" aria-label="Setting up">
-              <li aria-current={inLinux(state) ? undefined : "step"}>This PC</li>
+              <li aria-current={inLinux(state) || state.step === "accounts" ? undefined : "step"}>This PC</li>
               <li aria-current={inLinux(state) ? "step" : undefined}>Studio's Linux</li>
+              <li aria-current={state.step === "accounts" ? "step" : undefined}>Your accounts</li>
             </ol>
-            <Page state={state} press={setup.press} />
+            {state.step === "accounts" ? <Accounts api={api} onDone={() => void setup.press("open")} /> : <Page state={state} press={setup.press} />}
           </div>
         )}
       </main>
