@@ -16,15 +16,16 @@ export function createStudioWindow({ webPreferences, ...frame }: BrowserWindowCo
   view.setBackgroundColor("#00000000");
   window.contentView.addChildView(view);
   const fit = (): void => {
-    const { width, height } = window.getContentBounds();
+    const { width, height } = window.contentView.getBounds();
     view.setBounds({ x: 0, y: 0, width, height });
   };
   fit();
-  window.on("resize", fit);
+  // Not on the window's own `resize`: on Linux that comes while the window still answers with its size from before.
+  window.contentView.on("bounds-changed", fit);
   // The keyboard is Studio's whenever the window has it.
   window.on("focus", () => webContents.focus());
   // Neither stays without the other: no contents that nobody sees, and no empty window.
-  window.once("closed", () => webContents.close());
+  window.once("closed", () => (webContents.isDestroyed() ? undefined : webContents.close()));
   webContents.once("destroyed", () => (window.isDestroyed() ? undefined : window.close()));
   webContents.once("did-finish-load", () => (window.isDestroyed() ? undefined : drawn()));
   return Object.assign(window, { webContents });

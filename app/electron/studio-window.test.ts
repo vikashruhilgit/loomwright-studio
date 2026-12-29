@@ -5,16 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const made = vi.hoisted(() => ({ base: [] as unknown[], views: [] as { options: unknown; bounds?: unknown; ground?: string }[] }));
 vi.mock("electron", async () => {
   const { EventEmitter: Emitter } = await import("node:events");
-  const contents = () => Object.assign(new Emitter(), { focus: vi.fn(), close: vi.fn() });
+  const contents = () => Object.assign(new Emitter(), { focus: vi.fn(), close: vi.fn(), isDestroyed: vi.fn(() => false) });
   class BaseWindow extends Emitter {
-    size = { x: 5, y: 5, width: 1180, height: 760 };
     gone = false;
-    readonly contentView = { children: [] as unknown[], addChildView(view: unknown): void { this.children.push(view); } };
+    readonly contentView = Object.assign(new Emitter(), { size: { x: 0, y: 0, width: 1180, height: 760 }, getBounds: () => this.contentView.size as object, addChildView: vi.fn() });
     constructor(options: unknown) {
       super();
       made.base.push(options);
     }
-    getContentBounds = () => this.size;
     isDestroyed = () => this.gone;
     close = vi.fn();
   }
@@ -41,8 +39,9 @@ describe("Studio's window", () => {
     const window = createStudioWindow(OPTIONS, drawn);
     expect(made.base).toEqual([{ width: 1180, titleBarStyle: "hiddenInset" }]);
     expect(made.views).toEqual([{ options: { webPreferences }, ground: "#00000000", bounds: { x: 0, y: 0, width: 1180, height: 760 } }]);
-    (window as unknown as { size: object }).size = { x: 0, y: 0, width: 900, height: 560 };
-    window.emit("resize");
+    const inside = window.contentView as unknown as EventEmitter & { size: object };
+    inside.size = { x: 0, y: 0, width: 900, height: 560 };
+    inside.emit("bounds-changed");
     expect(made.views[0]?.bounds).toEqual({ x: 0, y: 0, width: 900, height: 560 });
     const contents = window.webContents as unknown as EventEmitter;
     contents.emit("did-finish-load");
@@ -68,7 +67,10 @@ describe("Studio's window", () => {
 
   it("closes when its contents end by themselves, so no empty window stays", () => {
     const window = createStudioWindow(OPTIONS, vi.fn());
+    vi.mocked(window.webContents.isDestroyed).mockReturnValue(true);
     window.webContents.emit("destroyed");
     expect(window.close).toHaveBeenCalledOnce();
+    window.emit("closed");
+    expect(window.webContents.close).not.toHaveBeenCalled();
   });
 });
