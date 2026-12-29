@@ -77,13 +77,27 @@ test("a tab: open it, type an address, go on, back, forward and reload, and clos
 
   await go("http://one.test/two");
   await expect(field()).toHaveValue("http://one.test/two");
+  // After each step the tab says the page's name, and goes on saying it.
+  const named = async (name: string): Promise<void> => {
+    await expect(list().getByRole("button", { name, exact: true })).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(list().getByRole("button", { name, exact: true })).toBeVisible();
+  };
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(field()).toHaveValue("http://one.test/");
+  await named("Page /");
   await page.getByRole("button", { name: "Forward", exact: true }).click();
   await expect(field()).toHaveValue("http://one.test/two");
+  await named("Page /two");
   const before = pages.asked.filter((a) => a === "GET one.test/two").length;
   await page.getByRole("button", { name: "Load again" }).click();
   await expect.poll(() => pages.asked.filter((a) => a === "GET one.test/two").length).toBe(before + 1);
+  await named("Page /two");
+  await go("http://one.test/no-title");
+  await expect(field()).toHaveValue("http://one.test/no-title");
+  await named("one.test");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await named("Page /two");
 
   await page.getByRole("button", { name: "Close Page /two" }).click();
   await expect(page.getByTestId("browser-row")).toBeVisible();

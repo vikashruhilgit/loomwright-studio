@@ -104,6 +104,8 @@ interface Tab {
 
 /** A site's own words, for one line of Studio's: no line breaks, nothing invisible, nothing that turns the direction of reading. */
 export const oneLine = (text: string): string => [...text.replace(/[\p{C}\p{Zl}\p{Zp}\s\u115f\u1160\u2800\u3164\uffa0]+/gu, " ").trim()].slice(0, LONGEST_TITLE).join("");
+/** The page's title. For a page without one Chromium gives its address, with or without the scheme: that is no title. */
+export const titleIn = (title: string, address: string): string => (["", "http://", "https://"].some((scheme) => URL.parse(scheme + title)?.href === address) ? "" : title);
 /** A WebSocket goes where a web address goes, so it is judged as one. */
 const refuse = (address: string): BrowserReason | undefined => refuseAddress(address.replace(/^ws(s?):/i, "http$1:"));
 /** The window knows a sentence for each of its own reasons. Any other is said as a page that couldn't be loaded. */
@@ -421,7 +423,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       update(() => {
         page.there = true;
         tab.address = address;
-        tab.title = "";
+        // Chromium tells of a title only when it changes: not after "Load again", nor for a page gone back to.
+        tab.title = titleIn(contents.getTitle(), address);
         tab.trouble = undefined;
         tab.loading = contents.isLoading();
       })();

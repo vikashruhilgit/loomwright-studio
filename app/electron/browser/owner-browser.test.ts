@@ -39,6 +39,8 @@ const electron = vi.hoisted(() => {
     setWebRTCIPHandlingPolicy(policy: string): void { this.did.push(policy); }
     setWindowOpenHandler(handler: Listener): void { this.openHandler = handler; }
     async loadURL(address: string): Promise<void> { this.loads.push(address); }
+    title = "";
+    getTitle(): string { return this.title; }
     isLoading(): boolean { return false; }
     isDestroyed(): boolean { return this.destroyed; }
     focus(): void { this.did.push("focus"); this.emit("focus"); }
@@ -66,7 +68,7 @@ vi.mock("./guard-proxy", () => ({
     return { port: 4567, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
   },
 }));
-const { createOwnerBrowser, MOST_TABS, oneLine } = await import("./owner-browser");
+const { createOwnerBrowser, MOST_TABS, oneLine, titleIn } = await import("./owner-browser");
 
 type View = InstanceType<typeof electron.WebContentsView>;
 function studio() {
@@ -197,6 +199,25 @@ describe("tabs", () => {
     expect(tab()).toMatchObject({ back: true, forward: true });
   });
 
+  it("a page loaded again keeps its name, though Chromium tells of no new title, and a new page doesn't take the last one's", async () => {
+    const contents = await opened("https://site.example/one");
+    contents.title = "site.example/one";
+    contents.emit("did-navigate", {}, "https://site.example/one");
+    expect(tab()?.title).toBe("");
+    contents.title = "One";
+    contents.emit("page-title-updated", {}, "One");
+    contents.emit("did-navigate", {}, "https://site.example/one");
+    expect(tab()?.title).toBe("One");
+    contents.title = "site.example/two";
+    contents.emit("did-navigate", {}, "https://site.example/two");
+    expect(tab()?.title).toBe("");
+  });
+  it("an address is no title", () => {
+    expect(titleIn("site.example", "https://site.example/")).toBe("");
+    expect(titleIn("http://site.example/a b", "http://site.example/a%20b")).toBe("");
+    expect(titleIn("site.example", "https://site.example/one")).toBe("site.example");
+    expect(titleIn("About: us", "https://site.example/")).toBe("About: us");
+  });
   it("a title is one line of plain words", () => {
     expect(oneLine("  Winter\n\u202Esailings\u0000 \u2028now ")).toBe("Winter sailings now");
     expect(oneLine("é".repeat(500))).toHaveLength(200);
