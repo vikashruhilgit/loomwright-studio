@@ -148,7 +148,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   expect(await inStudio()).toMatchObject({ wheel: expect.any(Number), mousedown: expect.any(Number) });
 
   // What Studio lays over the page takes real clicks, and the page stays where it is below it.
-  await studio.keyboard.press("ControlOrMeta+k");
+  await studio.keyboard.press(process.platform === "win32" ? "Control+k" : "Meta+k");
   const palette = studio.getByRole("dialog");
   await expect(palette).toBeVisible();
   expect(await shown()).toBe(true);
