@@ -74,8 +74,13 @@ const BEFORE_IT = "(?:(?:no|sorry|wait|oh|oops|um|uh|well|okay|ok|and|but|wright
 const CORRECTS = new RegExp(`^${BEFORE_IT}(?:i (?:meant|said)|(?:no|sorry|oops|wait) i mean|make (?:that|it)|or rather|rather)\\b`);
 const ADDS = new RegExp(`^${BEFORE_IT}(?:also|actually|(?:and|but) only|and also|plus)\\b`);
 const DONE = /\b(?:thats (?:all|it|everything)|write it|im done)\b/;
-/** Whether the owner told the product owner that it may write (D281). It is a go-ahead, so it starts a turn of its own. */
-export const saysDone = (text: string): boolean => DONE.test(wordsOf(text).join(" "));
+const NOT_DONE = /\b(?:dont|not|never)\b.*(?:thats (?:all|it|everything)|write it|im done)\b/;
+/** Whether the owner told the product owner that it may write (D281), in any part of a sentence. It is a go-ahead, so it starts a turn of its own. */
+export const saysDone = (text: string): boolean =>
+  text.split(/[.,;:!?]+/).some((part) => {
+    const said = wordsOf(part).join(" ");
+    return DONE.test(said) && !NOT_DONE.test(said);
+  });
 
 const DROPS = /\b(?:never mind|forget it|forget that)\b/;
 

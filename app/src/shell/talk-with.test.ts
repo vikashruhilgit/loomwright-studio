@@ -248,8 +248,8 @@ describe("what is said of its answer", () => {
   ])("%j", (reply, said) => expect(aloudOf(reply)).toEqual(said));
 
   it("knows a go-ahead", () => {
-    for (const text of ["That's all.", "OK, that is it, write it.", "I'm done", "thats everything"]) expect(saysDone(text), text).toBe(true);
-    for (const text of ["All of them.", "Also on Sundays.", "Yes."]) expect(saysDone(text), text).toBe(false);
+    for (const text of ["That's all.", "OK, that is it, write it.", "Not on Sundays. That's all.", "No, don't add that, write it.", "I'm done", "thats everything"]) expect(saysDone(text), text).toBe(true);
+    for (const text of ["All of them.", "Also on Sundays.", "Yes.", "Don't write it yet, there's one more thing.", "Do not write it.", "I don't think that's all.", "I'm not sure that's everything."]) expect(saysDone(text), text).toBe(false);
   });
 
   it("asks with the kernel's own question", () => {
