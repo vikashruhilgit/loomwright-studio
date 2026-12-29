@@ -306,6 +306,30 @@ describe("when things cross", () => {
     await look(BOOKS, LOCKED);
     expect(said()).not.toContain("fernhill.example");
   });
+  it("what is missing is said while the kept page still loads", async () => {
+    await look(BOOKS);
+    const done = later();
+    await press("I'm signed in");
+    acts(() => tell({ tabs: [{ ...BOOKS, kept: true, page: false }], open: 1 }));
+    await done({ ok: true, left: true });
+    expect(said()).toContain("may still be signed in to harbourbooks.example");
+  });
+  it("not saved is said when a lock is about to close the tab", async () => {
+    await look(BOOKS);
+    const done = later();
+    await press("I'm signed in");
+    kept = LOCKED;
+    changed();
+    await done({ ok: true, unsaved: true });
+    expect(toasts()).toEqual(["Your sign-in isn't saved."]);
+  });
+  it("isn't said again when the eye closes the pop-up, by mouse or keyboard", async () => {
+    await look(BOOKS);
+    answer = () => ({ ok: false, why: "failed" });
+    await press("I'm signed in");
+    fireEvent.click(eye());
+    expect([page.queryByTestId("eye-popup"), toasts()]).toEqual([null, []]);
+  });
   it("an unlock pressed twice is asked and answered once", async () => {
     await look(BOOKS, LOCKED);
     const done = later();

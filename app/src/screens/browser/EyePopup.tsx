@@ -101,7 +101,7 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
   const any = work.busy !== undefined || leaving;
   const host = hostOf(tab);
   const site = tab.kept === true ? kept.sites.find((one) => one.tabs.includes(tab.id)) : undefined;
-  const said = work.said?.tab === now.id && work.said.host === host ? work.said.words : undefined;
+  const said = work.said?.tab === now.id && (host === "" || work.said.host === host) ? work.said.words : undefined;
 
   /** The name that a press is about, and the one the owner has had time to read. */
   const name = tab.kept === true ? (site?.name ?? "") : host;
@@ -130,13 +130,17 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
   }, [any, said, unread]);
   useEffect(() => {
     const away = (event: Event): void => {
-      if (!(event.target instanceof Node) || box.current?.contains(event.target)) return;
-      // The eye closes it by its own press.
-      if (eye.current?.contains(event.target)) closed.current = true;
-      else onClose(false);
+      if (event.target instanceof Node && !box.current?.contains(event.target) && !eye.current?.contains(event.target)) onClose(false);
     };
+    // The eye closes it by its own press, also from the keyboard.
+    const button = eye.current;
+    const byEye = (): void => void (closed.current = true);
+    button?.addEventListener("click", byEye, true);
     document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      button?.removeEventListener("click", byEye, true);
+    };
   }, [eye, onClose]);
 
   const press = (action: KeptTabsAction): void => {

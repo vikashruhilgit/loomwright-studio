@@ -247,7 +247,8 @@ export async function pressKept(api: StudioBridge, action: KeptTabsAction, from?
   const { busy: _busy, ...rest } = copy.work;
   copy.work = rest;
   // A tab that a lock has closed may still be on the list here for a moment.
-  const here = from !== undefined && copy.popup?.tab === from.tab.id && (copy.popup.host === from.host || copy.popup.host === "") && !(action.do === "sign-out" && copy.now.locked);
+  const closes = copy.now.locked && (action.do === "sign-out" || (action.do === "keep" && answer.ok));
+  const here = from !== undefined && copy.popup?.tab === from.tab.id && (copy.popup.host === from.host || copy.popup.host === "") && !closes;
   const words = wordsFor(action, from?.host ?? "", answer, { here });
   const locked = wordsFor(action, from?.host ?? "", answer, { here, named: false });
   if (words === undefined || locked === undefined || outs !== copy.outs) return copy.tell();
