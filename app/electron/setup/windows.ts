@@ -152,9 +152,9 @@ export function stopOf(ran: Ran): SetupError {
  * Studio feeds the file to WSL itself. So it knows how far it is, and when Studio ends in the middle, WSL's own side ends
  * too, finds the file cut short and removes what it had.
  */
-async function copyIn(file: string, progress: (percent: number) => void): Promise<Ran> {
+export async function copyIn(file: string, progress: (percent: number) => void, [command, ...args]: readonly [string, ...string[]] = [wslExe(), "--import", STUDIO_LINUX, linuxFolder(), "-", "--version", "2"], stalledMs = STALLED_MS): Promise<Ran> {
   const { size } = await stat(file);
-  const child = spawn(wslExe(), ["--import", STUDIO_LINUX, linuxFolder(), "-", "--version", "2"], { stdio: "pipe", windowsHide: true, env: { ...process.env, ...WSL_ENV } });
+  const child = spawn(command, args, { stdio: "pipe", windowsHide: true, env: { ...process.env, ...WSL_ENV } });
   let out = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (part: string) => (out += part));
   const ended = new Promise<number | null>((done, fail) => {
@@ -166,13 +166,16 @@ async function copyIn(file: string, progress: (percent: number) => void): Promis
   const stop = (): void => {
     stalled = true;
     child.kill();
+    // `wsl.exe` starts a second one with the same output, which this doesn't end and which may be the one that hangs.
+    child.stdout.destroy();
+    child.stderr.destroy();
   };
-  let timer = setTimeout(stop, STALLED_MS);
+  let timer = setTimeout(stop, stalledMs);
   const source = createReadStream(file);
   source.on("data", (part) => {
     fed += part.length;
     clearTimeout(timer);
-    timer = setTimeout(stop, STALLED_MS);
+    timer = setTimeout(stop, stalledMs);
     progress((fed / size) * 100);
   });
   try {
