@@ -370,10 +370,10 @@ test("AC4b + AC5 (macOS): with the window closed the app and the tray keep runni
   const { launched } = await launch(started.env);
   await expect.poll(async () => (await trayModel(launched))?.state).toBe("waiting");
 
-  await launched.evaluate(({ BrowserWindow }) => {
-    for (const w of BrowserWindow.getAllWindows()) w.close();
+  await launched.evaluate(({ BaseWindow }) => {
+    for (const w of BaseWindow.getAllWindows()) w.close();
   });
-  await expect.poll(() => launched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
+  await expect.poll(() => launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length)).toBe(0);
   await new Promise((done) => setTimeout(done, 500));
   expect(launched.process().exitCode).toBeNull();
   expect((await trayModel(launched))?.count).toBe(2);
@@ -384,7 +384,7 @@ test("AC4b + AC5 (macOS): with the window closed the app and the tray keep runni
   const page = await opened;
   await expect.poll(() => hash(page)).toBe("#/approvals/7");
   await expect(page.getByTestId("approval-detail")).toHaveAttribute("data-approval-id", "7");
-  await expect.poll(() => launched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  await expect.poll(() => launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length)).toBe(1);
   // The no-window path may deliver the route twice; the renderer handles it once.
   await page.waitForTimeout(1_000);
   expect(started.requests.slice(from).filter((r) => r.path === "/notifications/7")).toHaveLength(1);

@@ -171,8 +171,8 @@ async function screenshots(page: Page, state: (typeof STATES)[number], testInfo:
   const evidence = process.env.SETTINGS_EVIDENCE === "1";
   if (evidence) mkdirSync(EVIDENCE_DIR, { recursive: true });
   // The screen scrolls inside the window, and it is taller than the default one: grow the window for the shots so "This app" is in them.
-  const size: { width: number; height: number } | undefined = await app?.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0];
+  const size: { width: number; height: number } | undefined = await app?.evaluate(({ BaseWindow }) => {
+    const win = BaseWindow.getAllWindows()[0];
     const [width = 0, height = 0] = win?.getSize() ?? [];
     win?.setSize(width, 1100);
     return { width, height };
@@ -196,7 +196,7 @@ async function screenshots(page: Page, state: (typeof STATES)[number], testInfo:
   await setTheme(page, undefined);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   if (size !== undefined && size.width > 0) {
-    await app?.evaluate(({ BrowserWindow }, { width, height }) => BrowserWindow.getAllWindows()[0]?.setSize(width, height), size);
+    await app?.evaluate(({ BaseWindow }, { width, height }) => BaseWindow.getAllWindows()[0]?.setSize(width, height), size);
   }
 }
 
@@ -620,8 +620,8 @@ test("the window never scrolls: Settings scrolls inside its pane, and an absolut
   const at = await doc();
   expect(at.scrollHeight, "the document is no taller than the window").toBe(at.clientHeight);
   // A tall window may hold the whole page. A short window is what makes the pane overflow, so the wheel has a scroller to move.
-  await app?.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.setContentSize(1180, 360);
+  await app?.evaluate(({ BaseWindow }) => {
+    BaseWindow.getAllWindows()[0]?.setContentSize(1180, 360);
   });
   const shrunk = await doc();
   expect(shrunk.scrollHeight, "the document stays within the short window").toBe(shrunk.clientHeight);
@@ -698,10 +698,10 @@ test("item 18 AC5: each command block is one line at the default window size and
         };
       }),
     );
-  const size = await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getSize());
+  const size = await app?.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getSize());
   expect(size, "the default window size (main.ts)").toEqual([1180, 760]);
   for (const width of [1180, 900]) {
-    await app?.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]?.setSize(w, 760), width);
+    await app?.evaluate(({ BaseWindow }, w) => BaseWindow.getAllWindows()[0]?.setSize(w, 760), width);
     await settle(page);
     const blocks = await measure();
     expect(blocks).toHaveLength(3);

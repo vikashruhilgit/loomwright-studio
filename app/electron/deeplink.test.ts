@@ -11,7 +11,7 @@ type Listener = (...args: unknown[]) => void;
 
 const electron = vi.hoisted(() => ({
   listeners: new Map<string, Listener[]>(),
-  /** Every window constructed (`BrowserWindow.getAllWindows()`). */
+  /** Every window constructed. */
   windows: [] as unknown[],
 }));
 
@@ -34,9 +34,6 @@ vi.mock("electron", () => {
     }
     isDestroyed(): boolean {
       return this.destroyed;
-    }
-    static getAllWindows(): BrowserWindow[] {
-      return electron.windows as BrowserWindow[];
     }
   }
   return {
@@ -82,7 +79,7 @@ function mainProcess() {
     if (window === undefined || window.destroyed) createWindow();
     window?.sent.push(route);
   });
-  return { createWindow, navigate };
+  return { createWindow, navigate, window: () => (window === undefined || window.destroyed ? undefined : (window as never)) };
 }
 
 function openUrl(url: string): { preventDefault: ReturnType<typeof vi.fn> } {
@@ -110,7 +107,7 @@ describe("the link grammar at the boundary", () => {
 
   it("sends only notification/<id> or invalid-link, never the raw URL, and prevents the default", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate }).start();
+    registerDeepLinks(main).start();
     main.createWindow();
     finishLoad(windows()[0]);
     const links = [
@@ -138,7 +135,7 @@ describe("a link among Windows' arguments", () => {
 
   it("goes through the same grammar and the same wait as a link macOS sends, and no link does nothing", async () => {
     const main = mainProcess();
-    const links = registerDeepLinks({ navigate: main.navigate });
+    const links = registerDeepLinks(main);
     links.open("loomwright-studio://notifications/7");
     links.open(undefined);
     expect(main.navigate).not.toHaveBeenCalled();
@@ -154,7 +151,7 @@ describe("a link among Windows' arguments", () => {
 describe("delivery order (AC4b)", () => {
   it("(i) a link from before the window waits for it, however long that takes, leaves exactly one window, and arrives after did-finish-load", async () => {
     const main = mainProcess();
-    const links = registerDeepLinks({ navigate: main.navigate });
+    const links = registerDeepLinks(main);
     openUrl("loomwright-studio://notifications/7");
     // Ready came long ago; `main.ts` still reads the preferences.
     await nextTurn();
@@ -174,7 +171,7 @@ describe("delivery order (AC4b)", () => {
 
   it("only the latest link from before the window is delivered", () => {
     const main = mainProcess();
-    const links = registerDeepLinks({ navigate: main.navigate });
+    const links = registerDeepLinks(main);
     openUrl("loomwright-studio://notifications/7");
     openUrl("loomwright-studio://notifications/8");
     main.createWindow();
@@ -185,7 +182,7 @@ describe("delivery order (AC4b)", () => {
 
   it("(ii) with no window, navigate is called, then again after the new window's did-finish-load", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate }).start();
+    registerDeepLinks(main).start();
     expect(windows()).toHaveLength(0);
 
     openUrl("loomwright-studio://notifications/7");
@@ -199,7 +196,7 @@ describe("delivery order (AC4b)", () => {
 
   it("(ii) a closed window counts as no window", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate }).start();
+    registerDeepLinks(main).start();
     main.createWindow();
     finishLoad(windows()[0]);
     const closed = windows()[0];
@@ -214,7 +211,7 @@ describe("delivery order (AC4b)", () => {
 
   it("(iii) with a loaded window, navigate is called exactly once", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate }).start();
+    registerDeepLinks(main).start();
     main.createWindow();
     finishLoad(windows()[0]);
 
@@ -226,7 +223,7 @@ describe("delivery order (AC4b)", () => {
 
   it("a window still loading gets the route once, after did-finish-load", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate }).start();
+    registerDeepLinks(main).start();
     main.createWindow();
 
     openUrl("loomwright-studio://notifications/7");
@@ -237,7 +234,7 @@ describe("delivery order (AC4b)", () => {
 
   it("a window whose page has not started loading (no URL) counts as loading", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate }).start();
+    registerDeepLinks(main).start();
     const window = main.createWindow();
     window.loading = false;
 
