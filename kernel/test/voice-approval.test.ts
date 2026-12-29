@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KERNEL_HELD_CHOICES, OWNER, decideApproval, getApproval, listApprovals, requestApproval } from "../src/approvals/store.js";
-import { LISTEN_MS, MAX_WORDS, STOP_MS, VOICE_CARDS, VoiceError, finish, heard, listen, readCard, setVoiceApproval, stop, voiceApprovalOn, voiceCheck } from "../src/approvals/voice.js";
+import { LISTEN_MS, MAX_WORDS, SAY_MS, STOP_MS, VOICE_CARDS, VoiceError, finish, heard, listen, readCard, setVoiceApproval, stop, toned, voiceApprovalOn, voiceCheck } from "../src/approvals/voice.js";
 import { countsAsOwnerSeen } from "../src/console/away.js";
 import { voiceApprovalPart } from "../src/console/voice-approval.js";
 import { cardKindOf } from "../src/gateway/cards.js";
@@ -65,6 +65,7 @@ const byVoice = (id: number): void => {
   const { pass } = read(id);
   listen(env.store, id, pass, false, env.now());
   heard(env.store, id, pass, "matched", false, env.now());
+  toned(env.store, id, pass, false, env.now());
   env.advance(STOP_MS);
   finish(env.store, id, pass, false, env.now());
 };
@@ -236,7 +237,10 @@ describe("one approval", () => {
     const again = read(id).pass;
     expect(listen(env.store, id, again, false, env.now())).toEqual({ listen_ms: LISTEN_MS });
     env.advance(LISTEN_MS);
-    expect(heard(env.store, id, again, "matched", false, env.now())).toEqual({ next: "stopping", stop_ms: STOP_MS });
+    expect(heard(env.store, id, again, "matched", false, env.now())).toEqual({ next: "tone" });
+    // The time to stop it begins with the tone, not with the match.
+    env.advance(SAY_MS);
+    expect(toned(env.store, id, again, false, env.now())).toEqual({ stop_ms: STOP_MS });
     env.advance(STOP_MS - 1);
     expect(refusal(() => finish(env.store, id, again, false, env.now()))).toBe("too_early");
     expect(status(id)).toBe("pending");
@@ -262,9 +266,33 @@ describe("one approval", () => {
     const { pass } = read(id);
     listen(env.store, id, pass, false, env.now());
     heard(env.store, id, pass, "matched", false, env.now());
+    toned(env.store, id, pass, false, env.now());
     env.advance(STOP_MS + 5_001);
     expect(refusal(() => finish(env.store, id, pass, false, env.now()))).toBe("too_late");
     expect(status(id)).toBe("pending");
+  });
+
+  it("without the tone, or with one that comes too late, there is no finish", () => {
+    const matched = (): readonly [number, string] => {
+      const id = wake();
+      const { pass } = read(id);
+      listen(env.store, id, pass, false, env.now());
+      heard(env.store, id, pass, "matched", false, env.now());
+      return [id, pass];
+    };
+    const [one, first] = matched();
+    env.advance(STOP_MS + 1_000);
+    expect(refusal(() => finish(env.store, one, first, false, env.now()))).toBe("no_pass");
+    const [two, second] = matched();
+    env.advance(SAY_MS + 1);
+    expect(refusal(() => toned(env.store, two, second, false, env.now()))).toBe("too_late");
+    const [three, third] = matched();
+    expect(refusal(() => toned(env.store, three, third, true, env.now()))).toBe("stopped");
+    const [four, fourth] = matched();
+    toned(env.store, four, fourth, false, env.now());
+    // The time can't be begun again.
+    expect(refusal(() => toned(env.store, four, fourth, false, env.now()))).toBe("no_pass");
+    expect([one, two, three, four].map(status)).toEqual(["pending", "pending", "pending", "pending"]);
   });
 
   /** Card `id` matched, `between` happens, and the finish is tried. */
@@ -272,6 +300,7 @@ describe("one approval", () => {
     const { pass } = read(id);
     listen(env.store, id, pass, false, env.now());
     heard(env.store, id, pass, "matched", false, env.now());
+    toned(env.store, id, pass, false, env.now());
     between(pass);
     env.advance(STOP_MS);
     return refusal(() => finish(env.store, id, pass, killed, env.now()));
@@ -406,7 +435,7 @@ describe("over the API", () => {
   });
 
   it("a card read to an empty room is no sign of the owner; their yes and their switch are", () => {
-    for (const step of ["read", "listen", "heard", "stop"]) expect(countsAsOwnerSeen("POST", `/voice-approval/7/${step}`, "app")).toBe(false);
+    for (const step of ["read", "listen", "heard", "toned", "stop"]) expect(countsAsOwnerSeen("POST", `/voice-approval/7/${step}`, "app")).toBe(false);
     expect([countsAsOwnerSeen("POST", "/voice-approval/7/finish", "app"), countsAsOwnerSeen("PUT", "/voice-approval", "app")]).toEqual([true, true]);
   });
 

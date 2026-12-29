@@ -29,6 +29,8 @@ func obey(_ line: Data, _ mouth: Mouth, _ watch: Watch? = nil) {
   if t == "voice", let name = o["name"] as? String, let speed = o["speed"] as? Double { return mouth.use(name, wordsPerMinute: speed) }
   guard let n = o["n"] as? Int else { return }
   switch t {
+  // Studio says a sentence while the owner can stop an email. Where that would drown a "no", it says that it couldn't.
+  case "say" where watch?.drowned == true: mouth.fail(n: n)
   case "say": if let i = o["i"] as? Int, let text = o["text"] as? String { mouth.say(n: n, i: i, text) }
   case "end": mouth.end(n: n)
   case "hush": mouth.hush(n: n)
@@ -76,6 +78,11 @@ final class Watch: @unchecked Sendable {
   /// Its number, once after each `begin`.
   func starts() -> Int? { lock.withLock { defer { new = false }; return new ? n : nil } }
   var number: Int? { lock.withLock { n } }
+  /// Studio's own voice comes back so loud here that a "no" under it could be lost (`Hearing.echo`).
+  private var loudEcho = false
+  func echo(tooLoud: Bool) { lock.withLock { loudEcho = tooLoud } }
+  /// The same, while Studio waits and hasn't asked yet.
+  var drowned: Bool { lock.withLock { loudEcho && n != nil && asked == nil } }
   func ask(_ n: Int, at time: Double = now()) { lock.withLock { asked = (n, time) } }
   /// This many seconds of sound arrived.
   func sound(_ seconds: Double) { lock.withLock { heard += seconds } }
@@ -109,7 +116,7 @@ final class Listener: @unchecked Sendable {
   private let q = DispatchQueue(label: "sound")
   private var hearing = Hearing(), toWords: AVAudioConverter?, from: AVAudioFormat?, arrivedAt = now(), nobody = 0
 
-  init(words: Transcriber, check: FinishCheck, mouth: Mouth, watch: Watch = Watch(), say: @escaping (Said) -> Void) { self.words = words; self.check = check; self.mouth = mouth; self.watch = watch; self.say = say; hearing.likeOwn = mouth.like }
+  init(words: Transcriber, check: FinishCheck, mouth: Mouth, watch: Watch = Watch(), say: @escaping (Said) -> Void) { self.words = words; self.check = check; self.mouth = mouth; self.watch = watch; self.say = say; hearing.likeOwn = { mouth.like($0) }; hearing.likeOwnSmooth = { mouth.like($0, smoothed: true) } }
   /// Bursts of Wright's own voice that were left alone, since the talk began.
   var bursts: Int { held { hearing.bursts } }
   /// Sounds that were nobody speaking, since the talk began.
@@ -167,6 +174,17 @@ final class Listener: @unchecked Sendable {
     var live = "", level = 0, tick = 0, asked = -1.0, sounding = false
     /// The turn began over Wright's voice, so its words may be Wright's own; what it has turned out to be so far.
     var over = false, begun = false, speech = false, meant = CutIn.Meaning.nothing
+    /// What Studio itself says while it waits for a "no", and which wait that was.
+    var aside = "", asideOf: Int?, lastAside = "", soundedAt = 0.0
+    /// `CutIn.meaning`, but in such a wait Studio's own "no" and "stop" are told from the owner's.
+    func meaning(_ text: String, _ h: Hearing) -> CutIn.Meaning {
+      let plain = CutIn.meaning(text, own: mouth.words, sure: speech && h.knowsEcho)
+      guard !aside.isEmpty else { return plain }
+      if CutIn.isAside(text, aside) { return h.somethingSounded && plain == .stop ? .stop : CutIn.tokens(text).isEmpty ? .nothing : .own }
+      return plain == .own ? .words : plain
+    }
+    /// Whether the reader's words are somebody's though no sound went with them. What it writes of Studio's sentence can come late.
+    func isSomebodys(_ text: String) -> Bool { !CutIn.isStray(text, !aside.isEmpty ? aside : (words.began ?? .infinity) < soundedAt ? lastAside : "", over: aside.isEmpty) }
     func newTurn() { held { hearing.newTurn() }; words.clear(); live = ""; asked = -1; begun = false; over = false; speech = false; meant = .nothing }
     func end(_ how: CutIn.Meaning) {
       meant = how
@@ -186,16 +204,22 @@ final class Listener: @unchecked Sendable {
       let others = gone || seen.from > h.began
       if words.failed { return say(.failed("reader")) }
       if now() - arrived > 3 { return say(.failed("sound")) }
+      let waits = watch.number != nil && h.wait == watch.number
+      if !waits || asideOf != h.wait { (aside, lastAside, asideOf) = ("", "", waits ? h.wait : nil) }
+      if waits, mouth.loudness != nil { let words = mouth.ownWords; if wordCount(words) > 0 { (aside, lastAside) = (words, words) } }
       // Every word counts for `watch`, also one too soft to be a turn, or beside a fan.
-      if !somebody, !speech, wordCount(words.text) > 0 { watch.unsure(.word) }
+      if !somebody, !speech, isSomebodys(words.text) { watch.unsure(.word) }
       if h.somethingSounded, h.wait == watch.number { watch.unsure(.sound) }
-      if h.needed > (somebody ? h.loudest : lastLoudest) - Watch.softer { watch.unsure(.room) }
+      let owners = somebody && !(begun ? over : mouth.loudness != nil) ? h.loudest : lastLoudest
+      if h.needed > owners - Watch.softer { watch.unsure(.room) }
+      watch.echo(tooLoud: h.echo > owners - Watch.softer)
+      if watch.drowned, mouth.loudness != nil { watch.unsure(.room) }
       if !h.hasTurn || (!somebody && !speech && h.fed - h.began >= SpeechSense.toKnow), watch.due() {
         await words.settle(lastSound: h.fed)
         // Somebody began meanwhile, and that goes first.
         if held({ hearing.hasTurn }) == h.hasTurn {
           let h = held { hearing }
-          if wordCount(words.text) > 0 { watch.unsure(.word) }
+          if isSomebodys(words.text) { watch.unsure(.word) }
           if h.somethingSounded, h.wait == watch.number { watch.unsure(.sound) }
           let why = watch.reasons
           if let answer = watch.answer() {
@@ -214,23 +238,29 @@ final class Listener: @unchecked Sendable {
       sounding = mouth.loudness != nil
       // In a quiet the reader makes up words, now and then the last "stop" again. From before the voice, none is about it.
       if sounding, !wasSounding, !h.hasTurn { words.clear() }
+      // Studio's sentence is over: what is written from here on is somebody's.
+      if sounding { soundedAt = h.fed } else if !aside.isEmpty, !(h.hasTurn && over) { words.forget(before: soundedAt); aside = "" }
       guard h.hasTurn else {
         // Said too softly to stand out from the voice, but the words are there.
-        if sounding, CutIn.meaning(words.text, own: mouth.words) == .stop { end(.stop); say(.noise); newTurn() }
+        if sounding, meaning(words.text, h) == .stop { end(.stop); say(.noise); newTurn() }
         continue
       }
       // A baby can begin before Wright and go on after it, so this is settled only once somebody speaks.
-      if !begun || (!somebody && !speech && meant == .nothing) { begun = true; over = sounding }
+      if !begun || (!somebody && !speech && meant == .nothing) { begun = true; over = sounding || (waits && !aside.isEmpty && h.began > h.watchedFrom && h.began < soundedAt) }
       // A word's time can be a little early. Over the voice, what came before is Wright's own.
       let from = max(h.began - (over ? 0 : 0.3), somebody && !deaf ? seen.from : h.fed - Self.mayBeTheirs)
       words.forget(before: from)
       let text = words.text
       if over, meant == .nothing {
-        switch CutIn.meaning(text, own: mouth.words, sure: speech && h.knowsEcho) {
+        switch meaning(text, h) {
         case .stop: end(.stop)
         case .words where somebody: end(.words)
         default:
-          if looks.run >= 2, h.quiet < 0.2, !h.steady, speech || !h.isOwn { speech = true; mouth.low(true) }
+          if looks.run >= 2, h.quiet < 0.2, !h.steady, speech || !h.isOwn {
+              speech = true; mouth.low(true)
+              // Somebody spoke over what Studio says while it waits for a "no". Whatever is understood of it, it isn't a yes.
+              if waits { watch.unsure(.word) }
+            }
           if speech, h.fed - h.began >= Self.speechToPause { mouth.pause() }
           if h.quiet > 0.4, !mouth.paused { mouth.low(false) }
         }
@@ -239,7 +269,8 @@ final class Listener: @unchecked Sendable {
       guard quiet >= Hearing.quietToAsk else { continue }
       // Beside other sound the reader can need longer for a word, and asked too early it gives none.
       if somebody, !over, text.isEmpty, h.quiet < quiet, quiet < Hearing.quietToEnd { continue }
-      if quiet < Hearing.quietToEnd, somebody, !over || meant == .words {
+      // Studio had the phrase before its turn was over, and goes on with it.
+      if quiet < Hearing.quietToEnd, !(waits && h.watchedFrom > h.began), somebody, !over || meant == .words {
         if abs(asked - last) < 0.01 { continue }
         asked = last
         if check.ask(others ? h.forCheck(from: from, to: last) : h.forCheck) <= 0.5 { if !live.isEmpty { say(.thinking) }; continue }
@@ -249,7 +280,7 @@ final class Listener: @unchecked Sendable {
       if !somebody { held { nobody += 1 } }
       let whole = deaf || !others || (over && meant != .words) ? words.text : Self.theirs(words.text(where: looks.near), of: words.text)
       if over, meant == .nothing {
-        var how = CutIn.meaning(whole, own: mouth.words, sure: speech && h.knowsEcho)
+        var how = meaning(whole, h)
         // One word nobody planned for, said over the voice, is a misheard "stop" far more often than a question.
         if how == .word { how = speech ? .stop : .nothing }
         if how == .words, !somebody { how = .nothing }
@@ -257,7 +288,7 @@ final class Listener: @unchecked Sendable {
           note?("heard \(whole), \(how), speech \(speech), paused \(mouth.paused), knows \(h.knowsEcho)")
           // "Mm-hm", or only its own echo: Wright goes on. When somebody did speak and no word was understood it stays quiet: a
           // missed "stop" must not start it again.
-          let echo = how == .own && (!h.knowsEcho || !h.clear)
+          let echo = !aside.isEmpty ? !speech && !h.somethingSounded && CutIn.isStray(whole, aside) : how == .own && (!h.knowsEcho || !h.clear)
           if echo { held { hearing.wasEcho() } }
           if how != .listening, !echo, mouth.paused { if let n = mouth.answer { mouth.hush(n: n) } } else { mouth.resume() }
           if !echo, speech || somebody || (how != .own && wordCount(whole) > 0) { watch.unsure(.word) }

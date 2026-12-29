@@ -51,7 +51,8 @@ test.beforeEach(async () => {
     "GET /voice-approval/cards": () => ({ status: 200, body: { cards: press ? [{ id: 412, voice: false, reason: "needs_press", message: PRESS }] : approved ? [] : [{ id: 412, voice: true }] } }),
     "POST /voice-approval/:id/read": step("read", () => ({ pass: "12345678", read: ["An email to maya at example dot org.", "The subject is: Saturday.", "It says:", EMAIL.body], ask: "To send it, say your approval phrase." })),
     "POST /voice-approval/:id/listen": step("listen", () => ({ listen_ms: 10_000 })),
-    "POST /voice-approval/:id/heard": step("heard", (heard) => (heard === "matched" ? { next: "stopping", stop_ms: 5_000 } : { next: heard === "none" || (wrong += 1) > 1 ? "waiting" : "again" })),
+    "POST /voice-approval/:id/heard": step("heard", (heard) => (heard === "matched" ? { next: "tone" } : { next: heard === "none" || (wrong += 1) > 1 ? "waiting" : "again" })),
+    "POST /voice-approval/:id/toned": step("toned", () => ({ stop_ms: 5_000 })),
     "POST /voice-approval/:id/finish": step("finish", () => ((approved = true), kernel?.appendEvent({ type: "event", id: 90_001, at: new Date().toISOString(), kind: "approval_decided", session_id: null, task_id: null, payload: { approval_id: 412 } }), {})),
     "POST /voice-approval/:id/stop": step("stop", () => ({ stopped: true })),
     "GET /voice-approval/:id/result": () => lost ? { status: 500, body: { error: "internal" } } : ({ status: 200, body: { email: true, outcome: "sent", next: null } }),
@@ -132,6 +133,14 @@ async function pick(page: Page, info?: { outputDir: string }): Promise<void> {
 const done = (): void => hears({ t: "voice", s: "done", n: said().at(-1)?.n });
 const steps = (step: string): number => calls.filter((c) => c === step).length;
 
+/** Studio said that it heard the phrase, so the tone sounds and the time to stop it begins. */
+async function confirmed(): Promise<void> {
+  const before = steps("toned");
+  await expect.poll(() => said().at(-1)?.text).toBe("I heard your approval. After the tone, say no to stop it.");
+  done();
+  await expect.poll(() => steps("toned")).toBe(before + 1);
+}
+
 async function listening(page: Page): Promise<void> {
   const before = said().length;
   const listens = steps("listen");
@@ -173,13 +182,16 @@ test("a phrase is picked in Settings, a card is read out, and the phrase sends i
   await expect(strip(page)).toContainText("Waiting for your phrase");
   await expect.poll(() => steps("listen")).toBe(2);
   hears({ t: "turn", text: "Purple kettle dancing." });
-  await expect(strip(page)).toContainText("That's your phrase");
+  await expect(strip(page)).toContainText("After the tone, say no to stop it.");
+  await shots(page, info.outputDir, "heard");
+  await confirmed();
+  await expect(strip(page)).toContainText("It goes in");
   expect(approved).toBe(false);
   await shots(page, info.outputDir, "stopping");
   await expect(strip(page)).toContainText("Sent. You approved it by voice.", { timeout: 10_000 });
   await expect(page.getByText(/by owner, by voice, at/).first()).toBeVisible();
   await shots(page, info.outputDir, "sent");
-  expect(calls).toEqual(["read", "listen", "heard not_matched", "listen", "heard matched", "finish"]);
+  expect(calls).toEqual(["read", "listen", "heard not_matched", "listen", "heard matched", "toned", "finish"]);
   // Nothing the owner said to a card went to Wright, and the log of the window holds no phrase.
   expect(asks).toEqual([]);
 });
@@ -238,6 +250,7 @@ test("a kernel that stops answering after the phrase: Studio never says that not
   await expect(strip(page)).toContainText("Listening");
   await listening(page);
   hears({ t: "turn", text: PHRASE });
+  await confirmed();
   await expect(strip(page)).toContainText("Studio can't tell", { timeout: 40_000 });
   await shots(page, info.outputDir, "unclear");
   expect(said().at(-1)?.text).toBe("I can't tell if it was approved. Look at the card.");
@@ -251,6 +264,7 @@ test("a listener that can't say it heard everything sends nothing", async ({}, i
   await listening(page);
   appendFileSync(join(dir, "talk-fake.jsonl"), "deaf\n");
   hears({ t: "turn", text: PHRASE });
+  await confirmed();
   await expect(strip(page)).toContainText("couldn't hear well enough", { timeout: 20_000 });
   await shots(page, info.outputDir, "deaf");
   expect(steps("finish")).toBe(0);
@@ -271,6 +285,7 @@ test("stop, Esc, a wrong phrase and silence each leave the card waiting", async 
   await listening(page);
   hears({ t: "turn", text: PHRASE });
   await expect(strip(page)).toContainText("That's your phrase");
+  await confirmed();
   await page.keyboard.press("Escape");
   await expect(strip(page)).toContainText("The card stays in Approvals");
   await shots(page, info.outputDir, "kept");

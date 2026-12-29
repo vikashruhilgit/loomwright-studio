@@ -9,13 +9,14 @@
 //   POST /voice-approval/:id/read {talk}    {pass, read, ask}
 //   POST /voice-approval/:id/listen {pass}  {listen_ms}
 //   POST /voice-approval/:id/heard {pass, heard: "matched" | "not_matched" | "none"}   {next}
+//   POST /voice-approval/:id/toned {pass}   {stop_ms}: after a match, once the tone has sounded
 //   POST /voice-approval/:id/finish {pass}  {approval}
 //   POST /voice-approval/:id/stop {pass}    {stopped}
 //   GET  /voice-approval/:id/result         {email, outcome, next}: what became of a card approved by voice. `outcome` is
 //                                           `null` while an email is being sent, `next` the card that carries on from it
 //
 // A refusal is a 409 with `error` and, for `needs_press`, the sentence the owner hears.
-import { VoiceError, cardNames, finish, heard, listen, readCard, setVoiceApproval, stop, voiceApprovalOn, voiceCheck } from "../approvals/voice.js";
+import { VoiceError, cardNames, finish, heard, listen, readCard, setVoiceApproval, stop, toned, voiceApprovalOn, voiceCheck } from "../approvals/voice.js";
 import type { Heard } from "../approvals/voice.js";
 import { approvalView, getApproval, isEmailSendPayload } from "../approvals/store.js";
 import { getBrainMessage } from "../brain/messages.js";
@@ -126,6 +127,7 @@ export const voiceApprovalPart: ConsolePart = Object.freeze({
     step("read", ["talk"], (req, id, b) => readCard(req.store, id, b["talk"] as string, killed(req), req.now())),
     step("listen", ["pass"], (req, id, b) => listen(req.store, id, b["pass"] as string, killed(req), req.now())),
     step("heard", ["pass", "heard"], (req, id, b) => heard(req.store, id, b["pass"] as string, b["heard"] as Heard, killed(req), req.now())),
+    step("toned", ["pass"], (req, id, b) => toned(req.store, id, b["pass"] as string, killed(req), req.now())),
     step("finish", ["pass"], (req, id, b) => ({ approval: approvalView(req.store, finish(req.store, id, b["pass"] as string, killed(req), req.now())) })),
     step("stop", ["pass"], (req, id, b) => ({ stopped: stop(req.store, id, b["pass"] as string) })),
   ] satisfies ContributedRoute[]),
