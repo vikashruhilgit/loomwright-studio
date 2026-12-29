@@ -123,7 +123,7 @@ async function settle(page: Page): Promise<void> {
 
 /** `settings-threads-<state>-light.png` and `-dark.png` of the window with the Threads section in view; the dark tokens must really apply. */
 async function screenshots(page: Page, state: ShotState, testInfo: TestInfo): Promise<void> {
-  await app?.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setSize(size.width, size.height), SHOT_SIZE);
+  await app?.evaluate(({ BaseWindow }, size) => BaseWindow.getAllWindows()[0]?.setSize(size.width, size.height), SHOT_SIZE);
   await settle(page);
   await byId(page, IDS.threads).scrollIntoViewIfNeeded();
   await page.emulateMedia({ reducedMotion: "reduce" });

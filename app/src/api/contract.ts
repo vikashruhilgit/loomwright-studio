@@ -5511,6 +5511,8 @@ export interface StudioBridge {
   talkPhrases?: TalkPhrasesBridge;
   /** The first start on a Windows PC (D238). Only there. */
   setup?: SetupBridge;
+  /** The kernel's update. Windows only: on the Mac `studio service install` does it. */
+  kernelUpdate?: KernelUpdateBridge;
 }
 
 /** What Studio needs of a Windows PC. Chosen, not measured. */
@@ -5586,6 +5588,35 @@ export type SetupAction = (typeof SETUP_ACTIONS)[number];
 
 /** D267: the page of Anthropic's Console that makes an API key. The first start opens it, and the main process allows it. */
 export const KEY_PAGE = "https://platform.claude.com/settings/keys";
+
+/**
+ * Why the last try to change the kernel came to nothing. `damaged`: the file isn't the one that was made. `no_claude`: it
+ * lacks the Claude tool, which the one in use has. `copy`: Linux didn't take it. `no_start`: it was changed, didn't start, and the old one was put back. `interrupted`: the PC or Studio
+ * ended in the middle, and the old one was put back.
+ */
+export type KernelUpdateStop = "damaged" | "no_claude" | "copy" | "no_start" | "interrupted";
+
+/** On Windows: whether the kernel in Studio's Linux is the one that came with this Studio, and the way there (D238). */
+export type KernelUpdate =
+  | { readonly state: "none" }
+  /** Another one came with this Studio. `fits`: the one in use can work with this Studio. */
+  | { readonly state: "offered"; readonly fits: boolean; readonly failed?: KernelUpdateStop }
+  | { readonly state: "copying"; readonly percent: number }
+  /** No new session starts, and the running ones finish. `null`: how many isn't known. */
+  | { readonly state: "waiting"; readonly running: number | null }
+  | { readonly state: "changing" }
+  /** They don't fit, and this Studio brought no other. */
+  | { readonly state: "misfit" }
+  /** The old kernel could not be put back. */
+  | { readonly state: "stuck" };
+
+export interface KernelUpdateBridge {
+  get(): Promise<KernelUpdate>;
+  /** The owner's yes. */
+  start(): Promise<KernelUpdate>;
+  /** Don't wait any more. Too late once the kernel is being changed. */
+  stop(): Promise<KernelUpdate>;
+}
 
 export interface SetupBridge {
   get(): Promise<SetupState>;

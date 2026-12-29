@@ -28,6 +28,7 @@ import {
   STARTING_GRACE_MS,
   closeRequirementThread,
   drainRequirementRelays,
+  drainWaitingRelays,
   firstPrompt,
   publishHeld,
   relayRequirementDecision,
@@ -290,6 +291,7 @@ describe("starting a conversation", () => {
     expect(await startRequirementThread(a.deps, { workspaceId: a.ws, text: "x", brainstorm: "yes" })).toMatchObject({ ok: false, error: "invalid_input" });
     expect(await startRequirementThread(a.deps, { workspaceId: 999, text: "x" })).toMatchObject({ ok: false, error: "workspace_unknown" });
     expect(await startRequirementThread(env({ killSwitchEngaged: () => true }).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "kill_switch" });
+    expect(await startRequirementThread(env({ runWaits: () => "Not now: maya." }).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "project_busy", message: "Not now: maya." });
     expect(await startRequirementThread(env({}, contract(false)).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "action_unknown" });
     expect(await startRequirementThread(env({ wrightSettings: () => undefined }).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "wright_settings_unreadable" });
     expect(count()).toBe(0);
@@ -654,6 +656,44 @@ describe("an owner decision on a conversation's card", () => {
     expect(relayRequirementDecision(store, "approval:71", T0)).toBe(true);
     await drainRequirementRelays(deps, thread);
     expect(fake.started).toHaveLength(2);
+  });
+
+  /** An approved step of a conversation whose session has ended, and a restart: the same data, nothing in memory. */
+  async function approvedStep(refusal: Partial<CockpitActionDeps>) {
+    const { deps, fake, thread } = await threadWithEndedTurn();
+    fake.end(300, "completed");
+    await flush();
+    store.pragma("foreign_keys = OFF");
+    approval(73, 300, "approved");
+    relayRequirementDecision(store, "approval:73", T0);
+    const depsNow = (over: Partial<CockpitActionDeps>) => ({ ...deps, actions: { ...deps.actions, store, runWaits: () => undefined, ...over } });
+    await drainRequirementRelays(depsNow(refusal), thread);
+    await drainWaitingRelays(depsNow(refusal));
+    const { dataDir } = store;
+    store.close();
+    store = new Store({ dataDir });
+    return { fake, depsNow };
+  }
+
+  it("an approved step that waits for its project starts by itself when that is free, also after a restart (D259)", async () => {
+    const { fake, depsNow } = await approvedStep({ runWaits: () => "Not now." });
+    await drainWaitingRelays(depsNow({ runWaits: () => "Not now." }));
+    expect(fake.started).toHaveLength(1);
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(2);
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(2);
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'requirement_relay_waits'").pluck().get()).toBe(1);
+  });
+
+  it("one that waits for another reason is left for the owner's next message, also after a restart and after a wait for the project", async () => {
+    const { fake, depsNow } = await approvedStep({ killSwitchEngaged: () => true });
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(1);
+    await drainRequirementRelays(depsNow({ runWaits: () => "Not now." }), 1);
+    await drainWaitingRelays(depsNow({ killSwitchEngaged: () => true }));
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(1);
   });
 
   it("a denial starts nothing and is told in the owner's next message", async () => {

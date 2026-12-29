@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RunStateRead } from "../src/automate/run-state.js";
 import { PULL_OFFER } from "../src/loomwright/ready-check.js";
 import type { ReadyCheck } from "../src/loomwright/ready-check.js";
-import { READY_PULL_EVENT, clearPullState, guardedPull, isReadyPull, pullMirrorOf, withPullGuard } from "../src/loomwright/ready-pull.js";
+import { READY_PULL_EVENT, carryCommits, clearPullState, guardedPull, isReadyPull, pullMirrorOf, withPullGuard } from "../src/loomwright/ready-pull.js";
 import type { PullDeps } from "../src/loomwright/ready-pull.js";
 import { Store } from "../src/store/index.js";
 
@@ -22,6 +22,7 @@ let author: string;
 let ws: string;
 let store: Store;
 let killed: boolean;
+let separate = false;
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: ENV });
@@ -44,6 +45,7 @@ const deps = (extra: Partial<PullDeps> = {}): PullDeps => ({
   readRunState: () => IDLE,
   url: `file://${remote}`,
   allowProtocol: "file",
+  separateUser: separate,
   ...extra,
 });
 
@@ -74,7 +76,9 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-describe("guardedPull", () => {
+describe.each([["one user", false], ["the sessions' own user, through a pipe", true]] as const)("guardedPull (%s)", (_name, separateUser) => {
+  beforeEach(() => void (separate = separateUser));
+
   it("fast-forwards the checked-out base branch and its files to GitHub's", async () => {
     const before = head();
     const tip = pushCommit("b");
@@ -217,6 +221,21 @@ describe("guardedPull", () => {
     const first = guardedPull(target(), deps());
     expect(await guardedPull(target(), deps())).toMatchObject({ ok: false, error: "pull_running" });
     expect(await first).toMatchObject({ ok: true });
+  });
+});
+
+describe("carryCommits", () => {
+  it("ends both sides and says why when the checkout's git can't take the commits", async () => {
+    const want = pushCommit();
+    const out = await carryCommits(["pack-objects", "--revs", "--stdout", "-q"], author, ["index-pack", "--stdin", "--no-such-option"], ws, want, head());
+    expect(out.ok).toBe(false);
+    expect(out.reason).toMatch(/usage: git index-pack/);
+  });
+
+  it("says why when the commits can't be read", async () => {
+    const out = await carryCommits(["pack-objects", "--revs", "--stdout", "-q"], author, ["index-pack", "--stdin"], ws, "0".repeat(40), head());
+    expect(out.ok).toBe(false);
+    expect(out.reason).not.toBe("");
   });
 });
 

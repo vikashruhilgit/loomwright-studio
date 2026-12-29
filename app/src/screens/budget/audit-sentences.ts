@@ -1615,6 +1615,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `Loomwright cockpit action run${withText(g("run_id"), " ")} took up approved card${withText(g("approval_id"), " ")}, continuing run${withText(g("from_run"), " ")}.`;
   },
+  // D259: a step you approved in a requirements conversation began or stopped waiting for its project: `{approval_id, waits}`.
+  requirement_relay_waits: (p) => {
+    const step = `The requirements step you approved${withText(reader(p)("approval_id"), " on card ")}`;
+    return fields(p).waits === true ? `${step} waits for other work in the project to finish, then starts by itself.` : `${step} no longer starts by itself: it goes on with your next message there.`;
+  },
   auth_provider_chosen: (p) => {
     const g = reader(p);
     return `You chose ${g("to") ?? "an auth provider"} for every session${withText(g("from"), " (was ")}${g("from") === undefined ? "" : ")"}.`;

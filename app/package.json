@@ -119,6 +119,10 @@
         {
           "from": "dist-linux/${arch}/studio-linux.tar.gz",
           "to": "studio-linux.tar.gz"
+        },
+        {
+          "from": "dist-linux/${arch}/studio-linux.json",
+          "to": "studio-linux.json"
         }
       ]
     },

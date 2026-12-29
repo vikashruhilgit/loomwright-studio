@@ -329,6 +329,7 @@ describe("thread", () => {
           message(1, { status: "failed", detail: "session_failed: tool crashed", reply_text: null }),
           message(2, { status: "parked", detail: "admission_refused: cap; retry at 2026-10-22T09:00:00.000Z", reply_text: null }),
           message(3, { status: "parked", detail: "admission_refused: cap; retry time unknown", reply_text: null }),
+          message(4, { status: "parked", detail: "project_busy: Waits for a Loomwright run (session 7) to finish.; retry at 2026-10-22T09:00:00.000Z", reply_text: null }),
         ]),
       },
     });
@@ -338,6 +339,7 @@ describe("thread", () => {
     expect(parked?.textContent).toMatch(/^Paused: retries at /);
     expect(parked?.querySelector("time")?.getAttribute("dateTime")).toBe("2026-10-22T09:00:00.000Z");
     expect(view.container.querySelector('[data-message="3"] .chat-state')?.textContent).toBe("Paused: retry time unknown");
+    expect(view.container.querySelector('[data-message="4"] .chat-state')?.textContent).toBe("Waits for a Loomwright run (session 7) to finish.");
   });
 
   it("Load earlier sends before and prepends", async () => {

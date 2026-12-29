@@ -21,7 +21,7 @@
 //   module waits for that window's `did-finish-load` and delivers then. Only
 //   the no-window case can deliver a route twice (once on create, once after
 //   load); the renderer drops the repeat.
-import { BrowserWindow, app } from "electron";
+import { app } from "electron";
 import type { WebContents } from "electron";
 import { navigateRouteFor, parseDeepLink } from "../src/screens/menubar/state";
 
@@ -29,6 +29,8 @@ import { navigateRouteFor, parseDeepLink } from "../src/screens/menubar/state";
 export const DEEP_LINK_SCHEME = "loomwright-studio";
 
 export interface DeepLinkDeps {
+  /** The main window, while there is one. */
+  readonly window: () => { readonly webContents: WebContents } | undefined;
   /** Open the main window on an app route (sent to the renderer's `api.onNavigate`). */
   readonly navigate: (route: string) => void;
 }
@@ -36,10 +38,6 @@ export interface DeepLinkDeps {
 /** A window that has loaded its page (one whose `loadFile` has not started yet has no URL, so it counts as loading). */
 function isLoaded(contents: WebContents): boolean {
   return !contents.isLoading() && contents.getURL() !== "";
-}
-
-function liveWindow(): BrowserWindow | undefined {
-  return BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
 }
 
 /**
@@ -66,11 +64,11 @@ export function registerDeepLinks(deps: DeepLinkDeps): DeepLinks {
   let held: string | undefined;
 
   const deliver = (route: string): void => {
-    const window = liveWindow();
+    const window = deps.window();
     if (window === undefined) {
       // `navigate` creates the window; its own send may be dropped, so send again once it has loaded.
       deps.navigate(route);
-      const created = liveWindow();
+      const created = deps.window();
       if (created !== undefined && !isLoaded(created.webContents)) created.webContents.once("did-finish-load", () => deps.navigate(route));
       return;
     }

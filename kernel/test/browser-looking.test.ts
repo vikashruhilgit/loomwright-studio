@@ -307,7 +307,8 @@ describe("ending", () => {
     const from = Date.now();
     await kernel.stop();
     expect(Date.now() - from).toBeLessThan(4_000);
-    expect(app?.endings).toBe(1);
+    // The answer is sent before the kernel is gone; the app may read it a moment later.
+    await expect.poll(() => app?.endings).toBe(1);
   });
 
   it("closes what a stopped kernel left, and never resumes its session", async () => {

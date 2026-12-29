@@ -2,7 +2,7 @@
 // keys. Turning it off asks first; turning it on doesn't. Data: `GET /fence`, read on mount and when the kernel answers
 // again, and `PUT /fence`, which answers the new state, so what is shown is always the kernel's own.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ApiRequest, ApiResult, FenceResponse, StudioBridge } from "../../api/contract";
+import type { ApiRequest, ApiResult, FenceResponse, StudioBridge, StudioPlatform } from "../../api/contract";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { type Reply, replyOf } from "../schedules/model";
 import { isRecord } from "./model";
@@ -11,14 +11,24 @@ import { FailureLine } from "../../components/Failure/Failure";
 import { ReadFailure, type Unread } from "../../components/Failure/ReadFailure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
+import { platform } from "../../platform/platform";
 
 export const FENCE_TEST_IDS = { section: "settings-fence", loading: "settings-fence-loading", toggle: "settings-fence-toggle", help: "settings-fence-help", error: "settings-fence-error" } as const;
 const IDS = FENCE_TEST_IDS;
 
-const HELP = {
-  on: "Wright and crew members that run commands can't reach your saved keys. Loomwright runs and other Loomwright commands still can.",
-  off: "Sessions that run commands can read your saved keys. Turn this on to stop that.",
-} as const;
+/** On a PC every session runs as another user than the kernel, with or without this switch, which only takes its box away. */
+const TEXT: Readonly<Record<StudioPlatform, Readonly<Record<"on" | "off" | "ask", string>>>> = {
+  mac: {
+    on: "Wright and crew members that run commands can't reach your saved keys. Loomwright runs and other Loomwright commands still can.",
+    off: "Sessions that run commands can read your saved keys. Turn this on to stop that.",
+    ask: "New sessions that run commands could then read your saved API key, your other tokens and everything Studio stores. Sessions already running keep the protection.",
+  },
+  windows: {
+    on: "Wright and crew members that run commands each work in a closed box. Loomwright runs and other Loomwright commands have none: they can reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them. So in one project, a crew member and a run wait for each other.",
+    off: "Sessions that run commands can reach each other's projects and shared folders, with a GitHub token and the crew's memory among them. Turn this on to give each a closed box.",
+    ask: "New sessions that run commands could then reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them. Studio's own folder stays closed to them. Sessions already running keep their box. A conversation from before can't go on until you turn this on again.",
+  },
+};
 
 export function FenceSection({ api, offline }: { readonly api: StudioBridge; readonly offline: boolean }) {
   const [state, setState] = useState<FenceResponse["sessions"] | undefined>(undefined);
@@ -76,7 +86,7 @@ export function FenceSection({ api, offline }: { readonly api: StudioBridge; rea
             <span className="settings-ttext">
               <b>Protect saved keys</b>
               <span className="settings-cap" data-tone={state === "off" ? "attention" : undefined} data-testid={IDS.help}>
-                {HELP[state]}
+                {TEXT[platform()][state]}
               </span>
             </span>
             <Switch checked={state === "on"} label={`Protect saved keys is ${state}`} busy={busy} disabled={offline || busy} testId={IDS.toggle} onToggle={() => (state === "on" ? setAsking(true) : void set("on"))} />
@@ -105,7 +115,7 @@ export function FenceSection({ api, offline }: { readonly api: StudioBridge; rea
         <Dialog
           kind="confirm"
           title="Turn off the protection?"
-          description="New sessions that run commands could then read your saved API key, your other tokens and everything Studio stores. Sessions already running keep the protection."
+          description={TEXT[platform()].ask}
           action={{ label: "Turn off", onAction: () => void set("off") }}
           onCancel={() => setAsking(false)}
         />

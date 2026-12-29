@@ -1,6 +1,5 @@
 import { randomUUID as nodeRandomUUID } from "node:crypto";
 import { lstatSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -43,7 +42,7 @@ import { PLAYBOOK_MODES, prClaimOf } from "../playbooks/types.js";
 import type { PlaybookMode, PrClaim } from "../playbooks/types.js";
 import { AuthProviderError } from "../auth/types.js";
 import type { AuthProvider, BaseEnv, ChildEnv } from "../auth/types.js";
-import { isProtectedPath, protectedLocationsText, resolvedPath } from "../protected-paths.js";
+import { isInsideResolved, isProtectedPath, protectedLocationsText, resolvedPath } from "../protected-paths.js";
 import { loomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { withoutGateOptout } from "../loomwright/gate-optout-env.js";
 import { checkoutConfinement, refTracksRunState, writeTargetInGitConfig, writeTargetInGitDir } from "../loomwright/run-state-checkout.js";
@@ -84,6 +83,9 @@ import { credentialByPipe } from "./credential-pipe.js";
 import { POWERSHELL_TOOL, unreadableFolder } from "./windows-names.js";
 import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch } from "./session-fence.js";
 import type { FencedLaunch } from "./session-fence.js";
+import { readFenceSetting } from "../fence/setting.js";
+import { UNSEEN, inTheWay, notNow, openRuns, projectBusy, projectFolders, runningPrograms } from "./project-hold.js";
+import type { ProjectWork, RunningFor, WorkKind } from "./project-hold.js";
 import {
   KILL_GROUP_DEADLINE_MS,
   LEADER_EXIT_WAIT_MS,
@@ -138,6 +140,7 @@ import type {
   ToolPolicy,
   WouldDoEntry,
 } from "./types.js";
+import { workHome } from "./work-user.js";
 
 /** Cap for a recorded stack or stderr tail. The error message itself is never truncated. */
 const MAX_RECORDED_TEXT = 64 * 1024;
@@ -220,6 +223,8 @@ const DRY_RUN_EVENT = "session_dry_run";
 export const DISMISSED_REASON = "dismissed_by_owner";
 /** The bundled CLI's executable name; the reaper kills only groups led by it (or leaderless). */
 const CLI_BASENAME = "claude";
+/** What leads a session's group: its CLI, or in Studio's Linux the box around it (`fence/`, D235). */
+const LEADER_BASENAMES: readonly string[] = [CLI_BASENAME, "bwrap"];
 /**
  * The reaper treats a live leader as the session's own CLI only when its start
  * time is within this of the recorded one. `ps` prints whole seconds, so the
@@ -497,6 +502,8 @@ interface LiveSession {
   readonly policy: ToolPolicy;
   /** `StartSessionParams.onText`: set before the first launch, dropped if it throws. */
   onText: ((text: string, fresh: boolean, whole?: boolean) => void) | undefined;
+  /** D259: what it is to others in its project; none where the fence doesn't ask, or when it can start no program. */
+  work: ProjectWork | undefined;
   /** The next piece of text starts a new block. */
   textFresh: boolean;
   status: SessionStatus;
@@ -1099,11 +1106,13 @@ export class SessionManager {
 
   /** D235: the key fence, or none when a test injects its own `spawn` (nothing real starts then). */
   readonly #fence: Fence | undefined;
+  readonly #runningPrograms: () => readonly RunningFor[];
   readonly #apiPort: (() => number | undefined) | undefined;
   readonly #runNotes: SessionManagerOptions["runNotes"];
 
   constructor(options: SessionManagerOptions, deps: SessionManagerDeps = {}) {
     this.#fence = deps.fence ?? (deps.spawn === undefined ? platformFence() : undefined);
+    this.#runningPrograms = deps.runningPrograms ?? (() => runningPrograms(this.#store.dataDir));
     this.#apiPort = options.apiPort;
     this.#runNotes = options.runNotes;
     this.#store = options.store;
@@ -1151,7 +1160,7 @@ export class SessionManager {
     this.#schedule = deps.schedule ?? defaultSchedule;
     this.#now = deps.now ?? (() => new Date());
     this.#randomUUID = deps.randomUUID ?? nodeRandomUUID;
-    this.#homeDir = deps.homeDir ?? homedir();
+    this.#homeDir = deps.homeDir ?? workHome();
     this.#githubWriteFor = options.githubWriteFor;
     // D88: like the other probes, a test that injects only the sync leader probe never reaches the real `ps`.
     const holders = deps.githubTokenHolders ?? (injectedLeader === undefined ? (ghDir: string) => pidsHoldingEnv("GH_CONFIG_DIR", ghDir) : undefined);
@@ -1213,6 +1222,17 @@ export class SessionManager {
   }
 
   /**
+   * D259: why Loomwright's work can't start in `cwd` now, for the owner, or `undefined` when nothing with a box is there.
+   * `look` also asks Linux for boxes that a session left.
+   */
+  runWaits(cwd: string, look = false): string | undefined {
+    if (this.#fence?.alone !== true) return undefined;
+    const mine = { kind: "open" as const, folders: projectFolders(cwd) };
+    const other = inTheWay(mine, this.#liveWork()) ?? (look ? inTheWay(mine, this.#leftWork(undefined) ?? [{ kind: "box", folders: mine.folders, who: UNSEEN }]) : undefined);
+    return other && notNow(other);
+  }
+
+  /**
    * lq8 (D60): the environment for a Loomwright lane command the kernel runs on behalf of kernel run session `id`
    * (`lane-answer`, which resumes a lane's `claude -p`): the env of the provider that session ran on (`#providerOfRow`;
    * for a run on `cli-login`, no credential at all, so the resumed lane uses the CLI's own login, never Studio's key),
@@ -1227,6 +1247,9 @@ export class SessionManager {
     const row = this.getSession(id);
     if (row === undefined) throw new SessionError("not_found", `no session ${id}`);
     if (row.loomwright_path === null) throw new SessionError("not_found", `session ${id} ran with no Loomwright`);
+    // D259: every command that starts a lane again asks here first.
+    const busy = row.cwd == null ? undefined : this.runWaits(row.cwd);
+    if (busy !== undefined) throw new SessionError("project_busy", busy);
     const loomwright = readSessionLoomwright(row.loomwright_path);
     // The provider that session ran on (D60: a run on the CLI login gives its lanes no key either).
     const env = this.#providerOfRow(row).buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
@@ -1352,6 +1375,7 @@ export class SessionManager {
     let githubToken: MintedGithubToken | undefined;
     if (this.#githubWriteQualifies(params.agent, params.playbook ?? null, dryRun)) {
       const epoch = this.#stopEpoch;
+      this.#holdProject(policy, auth, params.cwd, params.agent, from?.id); // Asked again below; a start that waits makes no token.
       githubToken = await this.#mintGithubToken(params.playbook as number, null);
       this.#refuseIfStoppedSince(epoch, null);
       // The mint was awaited: the continued row (another continuation may have claimed its conversation meanwhile), then admission (cap, budget, pause) and the grant are asked again, synchronously with the insert below. A refusal drops the in-memory token; nothing was written.
@@ -1359,6 +1383,9 @@ export class SessionManager {
       this.#admit(startRequest);
       if (!this.#githubWriteQualifies(params.agent, params.playbook ?? null, dryRun)) githubToken = undefined;
     }
+    const sessionPolicy = this.#sessionPolicy(policy, params.agent, params.playbook ?? null, forceDraft, githubToken !== undefined, scriptPaths);
+    // Synchronous from here to the row and `#live`: no other start comes in between.
+    const work = this.#holdProject(sessionPolicy, auth, params.cwd, params.agent, from?.id);
     // A continuation keeps the SDK conversation's id: the CLI resumes it under the same id (docs/evidence/p17-resume-completed-session.md).
     const sdkSessionId = from === undefined ? this.#randomUUID() : (from.sdk_session_id as string);
     const at = this.#nowIso();
@@ -1370,7 +1397,8 @@ export class SessionManager {
       return rowId;
     });
 
-    const live = this.#newLive(id, sdkSessionId, this.#sessionPolicy(policy, params.agent, params.playbook ?? null, forceDraft, githubToken !== undefined, scriptPaths), "starting", dryRun, forceDraft, auth);
+    const live = this.#newLive(id, sdkSessionId, sessionPolicy, "starting", dryRun, forceDraft, auth);
+    live.work = work && { ...work, who: `${work.who} (session ${id})` };
     live.onText = params.onText;
     let attempt: Attempt;
     try {
@@ -1685,6 +1713,7 @@ export class SessionManager {
     let githubToken: MintedGithubToken | undefined;
     if (this.#githubWriteQualifies(row.agent, playbook, dryRun)) {
       const epoch = this.#stopEpoch;
+      this.#holdProject(policy, auth, params.cwd, row.agent, id);
       githubToken = await this.#mintGithubToken(playbook as number, id);
       this.#refuseIfStoppedSince(epoch, id);
       // The mint was awaited: another resume or a reap may have taken the row meanwhile.
@@ -1694,7 +1723,9 @@ export class SessionManager {
       if (!this.#githubWriteQualifies(row.agent, playbook, dryRun)) githubToken = undefined;
     }
 
+    const sessionPolicy = this.#sessionPolicy(policy, row.agent, playbook, forceDraft, githubToken !== undefined, scriptPaths);
     // Synchronous from here to the launch: no reap or other resume interleaves.
+    const work = this.#holdProject(sessionPolicy, auth, params.cwd, row.agent, id);
     let check: GroupCheck;
     let probeError: string | undefined;
     try {
@@ -1716,7 +1747,8 @@ export class SessionManager {
     // The resume goes ahead: record the playbook it runs for, when given (an absent one keeps the row's value).
     this.#writePlaybook(id, params);
 
-    const live = this.#newLive(id, row.sdk_session_id, this.#sessionPolicy(policy, row.agent, playbook, forceDraft, githubToken !== undefined, scriptPaths), "interrupted", dryRun, forceDraft, auth);
+    const live = this.#newLive(id, row.sdk_session_id, sessionPolicy, "interrupted", dryRun, forceDraft, auth);
+    live.work = work && { ...work, who: `${work.who} (session ${id})` };
     live.onText = params.onText;
     let githubEnv: ChildEnv = {};
     try {
@@ -2062,7 +2094,7 @@ export class SessionManager {
   /**
    * Whether a recorded group may still be the session's and alive. Throws when
    * `ps` failed (never read as "the leader exited"). `ours` means alive and
-   * either led by the session's CLI (basename `claude` with the recorded start
+   * either led by the session's CLI or its box (`LEADER_BASENAMES`, with the recorded start
    * time) or leaderless (a pid is never reused while its group exists).
    */
   #checkGroup(pgid: number | null, recordedStart: string | null, ownerPid: number | null): GroupCheck {
@@ -2070,7 +2102,7 @@ export class SessionManager {
     if (!this.#isGroupAlive(pgid)) return "group_gone";
     const leader = this.#readLeader(pgid);
     if (leader.status === "present") {
-      if (leaderBasename(leader.command) !== CLI_BASENAME) return "pgid_reused";
+      if (!LEADER_BASENAMES.includes(leaderBasename(leader.command))) return "pgid_reused";
       const recordedMs = recordedStart === null ? Number.NaN : Date.parse(recordedStart);
       if (!Number.isFinite(recordedMs)) return "leader_unverified";
       if (Math.abs(leader.startedAtMs - recordedMs) > LEADER_START_TOLERANCE_MS) return "pgid_reused";
@@ -2140,6 +2172,7 @@ export class SessionManager {
       sdkSessionId,
       policy,
       onText: undefined,
+      work: undefined,
       textFresh: true,
       status,
       auth,
@@ -2335,8 +2368,9 @@ export class SessionManager {
    * is recorded, never silent.
    */
   #protect(live: LiveSession, options: SpawnOptions): { readonly options: SpawnOptions; readonly credential: string | undefined; readonly fenced: FencedLaunch | undefined } {
-    const run = (live.policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && live.auth.id === this.#runAuth.id);
-    if (run) {
+    // D259: a later attempt of the same start is what the project was held for, whatever the owner's switch says by now.
+    if (live.work !== undefined && live.work.kind !== this.#workKind(live.policy, live.auth)) throw new SessionError("fence_unavailable", "the switch for the box was turned while this session started again");
+    if (this.#isRun(live.policy, live.auth)) {
       if (this.#fence === undefined || !canRunCommands(live.policy)) return { options, credential: undefined, fenced: undefined };
       const gh = options.env["GH_CONFIG_DIR"];
       const noted = this.#runNotes?.wrap(options, { sessionId: live.id, conversation: live.sdkSessionId, cwd: options.cwd ?? process.cwd(), own: [this.#makeLoomwrightStateDir(live.id), ...(gh === undefined ? [] : [dirname(gh)])] });
@@ -2787,6 +2821,57 @@ export class SessionManager {
     return true;
   }
 
+  /** Loomwright's own work, a run or one of its commands: it has no fence yet (D235). */
+  #isRun(policy: ToolPolicy, auth: AuthProvider): boolean {
+    return (policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && auth.id === this.#runAuth.id);
+  }
+
+  #workKind(policy: ToolPolicy, auth: AuthProvider): WorkKind {
+    return this.#isRun(policy, auth) || readFenceSetting(this.#store.dataDir) === "off" ? "open" : "box";
+  }
+
+  /**
+   * D259: what a session is to others in its project, or a refusal (`project_busy`, asked again soon) while work of the
+   * other kind is there. `same`: a session of its own conversation, whose programs are its own.
+   */
+  #holdProject(policy: ToolPolicy, auth: AuthProvider, cwd: string, agent: string | null, same: number | undefined): ProjectWork | undefined {
+    if (this.#fence?.alone !== true || !canRunCommands(policy)) return undefined;
+    const kind = this.#workKind(policy, auth);
+    const mine: ProjectWork = { kind, folders: projectFolders(cwd), who: this.#isRun(policy, auth) ? "a Loomwright run or command" : (agent ?? "a session") };
+    this.#refuseBusy(mine, this.#liveWork());
+    // In Studio's own folder, such as a crew member's memory, there is no project to share.
+    if (isInsideResolved(resolvedPath(cwd), resolvedPath(this.#store.dataDir))) return mine;
+    this.#refuseBusy(mine, openRuns(this.#store));
+    const left = this.#leftWork(same === undefined ? undefined : this.#conversationRootOf(same));
+    if (left === undefined) throw projectBusy({ kind, folders: [], who: UNSEEN }, this.#now());
+    this.#refuseBusy(mine, left);
+    return mine;
+  }
+
+  #liveWork(): ProjectWork[] {
+    return [...this.#live.values()].flatMap((l) => l.work ?? []);
+  }
+
+  /** What sessions other than conversation `own` left running, or `undefined` when Linux doesn't say. */
+  #leftWork(own: number | undefined): ProjectWork[] | undefined {
+    try {
+      return this.#runningPrograms().flatMap((p): ProjectWork[] => {
+        const at = p.root === own ? undefined : this.getSession(p.root);
+        if (at?.cwd == null) return [];
+        // What a session without a box started stays without one, also in a box of its own making.
+        const unfenced = this.#store.prepare("SELECT 1 FROM events WHERE session_id = ? AND kind = ? LIMIT 1").get(p.root, SESSION_UNFENCED_EVENT) !== undefined;
+        return [{ kind: unfenced ? "open" : p.kind, folders: projectFolders(at.cwd), who: `a program that session ${p.root} started` }];
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
+  #refuseBusy(mine: Pick<ProjectWork, "kind" | "folders">, others: readonly ProjectWork[]): void {
+    const other = inTheWay(mine, others);
+    if (other !== undefined) throw projectBusy(other, this.#now());
+  }
+
   /** Ask the `admission` check; a refusal throws before any side effect. */
   #admit(request: AdmissionRequest): void {
     if (this.#admission === undefined) return;
@@ -3214,7 +3299,7 @@ export class SessionManager {
     }
     const leader = table.find((p) => p.pid === pgid);
     const recordedMs = recordedStart === null ? Number.NaN : Date.parse(recordedStart);
-    if (leader === undefined || leaderBasename(leader.command) !== CLI_BASENAME || !Number.isFinite(recordedMs)) return;
+    if (leader === undefined || !LEADER_BASENAMES.includes(leaderBasename(leader.command)) || !Number.isFinite(recordedMs)) return;
     if (Math.abs(leader.startedAtMs - recordedMs) > LEADER_START_TOLERANCE_MS) return;
     this.#recordGroups(sessionId, descendantGroups(table, pgid));
   }

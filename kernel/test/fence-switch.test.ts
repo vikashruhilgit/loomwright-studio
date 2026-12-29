@@ -31,7 +31,7 @@ describe("which git folder a workspace has", () => {
   it("is found from a folder inside it, and from a linked worktree", () => {
     const common = join(tmp, "ws", ".git");
     expect(gitDirsOf(join(tmp, "ws", "deep"))).toEqual({ top: join(tmp, "ws"), common });
-    expect(gitDirsOf(join(tmp, "wt"))).toEqual({ top: join(tmp, "wt"), common });
+    expect(gitDirsOf(join(tmp, "wt"))).toEqual({ top: join(tmp, "wt"), common, own: join(common, "worktrees", "wt") });
   });
 
   it("is not believed from a file that names a repository which doesn't know the folder", () => {

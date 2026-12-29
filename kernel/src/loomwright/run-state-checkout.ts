@@ -19,6 +19,7 @@ import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import type { RunGateView } from "../sessions/policy.js";
 import { confinementVerdict } from "../sessions/run-confinement.js";
 import type { ConfinementRefusal, ResolvedOperand } from "../sessions/run-confinement.js";
+import { execWorkSync } from "../sessions/work-user.js";
 
 /**
  * Where a git call runs: a checkout directory (`git -C <dir>`), or (28r) a bare repository the kernel owns, named
@@ -41,13 +42,15 @@ function placePath(place: GitPlace): string {
  * output whose sizes count bytes.
  */
 function gitCall(cwd: GitPlace, args: readonly string[], input: string | undefined, raw: boolean): string | Buffer {
-  return execFileSync("git", [...placeArgs(cwd), ...args], {
+  // A checkout is the sessions' own; the bare repositories are the kernel's.
+  const run = typeof cwd === "string" ? execWorkSync : execFileSync;
+  return run("git", [...placeArgs(cwd), ...args], {
     encoding: raw ? "buffer" : "utf8",
     timeout: 10_000,
     maxBuffer: 64 * 1024 * 1024,
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     ...(input === undefined ? {} : { input: Buffer.from(input, "utf8") }),
-  } as Parameters<typeof execFileSync>[2]) as string | Buffer;
+  }) as string | Buffer;
 }
 
 /** `git -C <cwd> <args>`, its output as text. */

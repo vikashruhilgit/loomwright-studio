@@ -5,6 +5,7 @@
 // (merged PR, nothing unsaved, nothing live) right before it removes anything. Read-only `git` calls, each with a limit.
 import { basename } from "node:path";
 import type { ExecFn } from "../sample.js";
+import { workStarter } from "../../sessions/work-user.js";
 import { parseLsofCwd } from "../parse.js";
 import type { DiskRow, DiskSection } from "./types.js";
 import { SECTION_TITLES, bySize, totalOf } from "./types.js";
@@ -38,6 +39,8 @@ export interface WorktreeScanDeps {
   readonly git: string;
   /** Default: the Mac's. */
   readonly lsof?: string;
+  /** Whether another user runs the sessions. Default: as it is here. */
+  readonly secondUser?: boolean;
   readonly checkouts: readonly string[];
   /** Saved workspace ids by checkout path: the Cleanup section's link. */
   readonly workspaceIds: Readonly<Record<string, number>>;
@@ -67,7 +70,11 @@ export async function scanWorktrees(deps: WorktreeScanDeps): Promise<DiskSection
   }
   // One read of every process's working directory: a worktree with a process in it is in use, whoever started it.
   const lsof = records.length === 0 ? { ok: true, stdout: "", message: "" } : await deps.exec(deps.lsof ?? "/usr/sbin/lsof", ["-d", "cwd", "-Fn"], { timeoutMs: 20_000 });
-  const cwds = [...parseLsofCwd(lsof.stdout).entries()];
+  // In Studio's Linux the kernel sees nothing of the sessions' programs, and says so nowhere: that user looks too.
+  const theirs = records.length === 0 || !(deps.secondUser ?? workStarter() !== undefined) ? undefined : await deps.exec(deps.lsof ?? "/usr/sbin/lsof", ["-d", "cwd", "-Fn"], { timeoutMs: 20_000, asSessions: true });
+  // Its own look is always among them, so none at all means that the look failed.
+  const theirCwds = theirs === undefined ? undefined : parseLsofCwd(theirs.stdout);
+  const cwds = theirCwds?.size === 0 ? [] : [...parseLsofCwd(lsof.stdout).entries(), ...(theirCwds?.entries() ?? [])];
   if (records.length > 0 && cwds.length === 0) notes.push("The kernel could not read which processes run where, so every worktree is treated as possibly in use.");
   const facts = await bounded(records, 2, startMs + SECTION_DEADLINE_MS, () => deps.now().getTime(), async ({ wt }) => {
     if (wt.prunable) return { size: null, dirty: null, ahead: null, upstream: null };

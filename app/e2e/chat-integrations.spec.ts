@@ -43,8 +43,8 @@ async function open(): Promise<{ readonly page: Page; readonly chat: ChatIntegra
   await page.evaluate(() => {
     window.location.hash = "#/chat";
   });
-  await app.evaluate(({ BrowserWindow }, size) => {
-    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(size.width, size.height);
+  await app.evaluate(({ BaseWindow }, size) => {
+    for (const win of BaseWindow.getAllWindows()) win.setContentSize(size.width, size.height);
   }, SHOT_SIZE);
   // Every card, and the collapsed draft's PR (read from GET /drafts), is in place.
   await expect(draftCard(page, "draft")).toBeVisible();

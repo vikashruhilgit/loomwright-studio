@@ -146,8 +146,8 @@ async function open(fx: IntegrationsFixture): Promise<Page> {
   await expect(page.getByTestId("sidebar")).toBeVisible();
   // The shots are taken still, as under the owner's reduced-motion setting, in a window tall enough for a policy card.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await app.evaluate(({ BrowserWindow }, size) => {
-    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(size.width, size.height);
+  await app.evaluate(({ BaseWindow }, size) => {
+    for (const win of BaseWindow.getAllWindows()) win.setContentSize(size.width, size.height);
   }, SHOT_SIZE);
   await page.evaluate(() => {
     window.location.hash = "#/integrations";

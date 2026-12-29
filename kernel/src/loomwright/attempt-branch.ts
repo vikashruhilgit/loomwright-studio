@@ -24,9 +24,9 @@
 // can take the whole timeout, and the kernel daemon must keep serving every other session meanwhile.
 //
 // It lives here, not under `src/automate/`, which starts no process (`automate-merge-check.test.ts` scans it).
-import { execFile } from "node:child_process";
 import { oneLine } from "../automate/text-rules.js";
 import { resolvedPath } from "../protected-paths.js";
+import { execWork } from "../sessions/work-user.js";
 import { isLocalBranch } from "./run-state-checkout.js";
 
 /** A local git call's timeout. */
@@ -74,7 +74,7 @@ export function gitFailure(err: unknown): string {
 /** `git -C <cwd> -c safe.bareRepository=explicit <args>`, with `timeout`. Resolves stdout; rejects with stderr attached. */
 function gitWith(cwd: string, args: readonly string[], timeout: number): Promise<string> {
   return new Promise((done, fail) => {
-    execFile(
+    execWork(
       "git",
       ["-C", cwd, "-c", "safe.bareRepository=explicit", ...args],
       { encoding: "utf8", timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
