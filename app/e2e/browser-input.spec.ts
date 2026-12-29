@@ -112,7 +112,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
     await input.key("a");
     await input.right(spot);
     await studio.waitForTimeout(500);
-    // It opened Studio's own menu, which has the keyboard until it is closed.
+    // Closes Studio's own menu, which that opened.
     await input.key("Escape");
     await studio.waitForTimeout(300);
     return { noticed: await inPage("n"), top };
@@ -152,10 +152,13 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
 
   // What Studio lays over the page takes real clicks, and the page stays where it is below it.
   await studio.keyboard.press(process.platform === "win32" ? "Control+k" : "Meta+k");
-  const palette = studio.getByRole("dialog");
+  const palette = studio.getByRole("combobox", { name: "Command palette" });
   await expect(palette).toBeVisible();
   expect(await shown()).toBe(true);
-  await input.click(await spotOf(palette.getByRole("option", { name: /^Team/ })));
+  await palette.getByRole("textbox", { name: "Command" }).fill("Team");
+  const team = palette.getByRole("option", { name: /^Team/ });
+  await expect(team).toBeInViewport();
+  await input.click(await spotOf(team));
   await expect(studio.getByTestId("screen-team")).toBeVisible();
   await expect.poll(shown).toBe(false);
   await studio.evaluate(() => void (window.location.hash = "#/browser"));
