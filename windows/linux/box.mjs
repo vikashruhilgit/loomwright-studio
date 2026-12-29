@@ -165,7 +165,8 @@ const others = sh(`d=$(printf '%s/x\n/proc/1/ns' "$TMP_OF"); mkdir -p "$d"; cp /
   HOST_STATE=${stateOf(900045)} setsid -f "$d/pid:${ns}" 3444; env -i /usr/bin/setsid -f /usr/bin/sleep 3444; sleep 0.3; echo up; sleep 3444`);
 const inBox = fence.wrap(others, scope(work, stateOf(900042)));
 const crew = await up(marked(900042, { command: "/usr/bin/env", args: [`TMP_OF=${mine.tmp}`, inBox.command, ...inBox.args] }), work);
-say(Number(open("pgrep -fc ' 3444$'", home)) >= 8, "the box's programs that name other sessions run");
+const named = open("grep -lzE 'session-90004[345]' /proc/[0-9]*/environ 2>/dev/null | wc -l", home).trim();
+say(Number(named) >= 3, "the try works: programs in the box name three other sessions", named);
 const seen = seenNow();
 say(seen === "900041 open, 900042 box", "the kernel sees what a run left going, and a box only as itself, whatever its programs say", seen);
 // Its own process outside is ended by something else than the kernel, and what is in the box lives on.
