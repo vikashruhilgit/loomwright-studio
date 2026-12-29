@@ -20,6 +20,8 @@ import { navigation, readDraft, writeDraft } from "./navigation";
 import { ASKS_YES, IS_THAT_ALL } from "./spoken";
 import { Talk } from "./talk";
 import type { HeldWhy, TalkProblem, TalkState } from "./talk";
+import { CARD_PRESS } from "./meant";
+import { ON_SCREEN } from "./talk-with";
 import type { RequirementChat } from "./talk-with";
 import { WrightFigure, WrightMark } from "./WrightFigure";
 import type { WrightPose } from "./WrightFigure";
@@ -393,6 +395,20 @@ const CARD_ENDS: Readonly<Record<Extract<TalkState["last"], { readonly kind: "ca
   ended: { text: "The card waits in Approvals." },
 };
 
+/**
+ * What the product owner answered, under its name: whatever it claims is its own claim. Studio's own lines stand apart. In its
+ * own chat (`boxed`) the whole answer is right above, so its last sentence is enough.
+ */
+function Answered({ says, boxed }: { readonly says: readonly string[]; readonly boxed: boolean }) {
+  const its = says.filter((t) => t !== CARD_PRESS && t !== ON_SCREEN);
+  return (
+    <>
+      {its.length === 0 ? null : <><span className="talk-quiet">Product owner:</span> {boxed ? its.at(-1) : its.join(" ")} </>}
+      {says.includes(CARD_PRESS) ? <span className="talk-quiet">{CARD_PRESS}</span> : null}
+    </>
+  );
+}
+
 export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
   const busy = <Loader />;
   const { chat } = s;
@@ -412,7 +428,7 @@ export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Sho
   if (answer !== null && answer.at !== null && answer.over === null) {
     // The sentence being said is brighter than the ones still to come.
     const [now, ...rest] = answer.says.slice(answer.at);
-    return { pose: "speak", icon: <VoiceIcon />, state: "Speaking", hint: s.waiting === "" ? "Say “stop”, or just talk" : `Next: ${s.waiting}`, words: <>{now} <span className="talk-quiet">{rest.join(" ")}</span></> };
+    return { pose: "speak", icon: <VoiceIcon />, state: "Speaking", hint: s.waiting === "" ? "Say “stop”, or just talk" : `Next: ${s.waiting}`, words: <>{chat === null || now === CARD_PRESS || now === ON_SCREEN ? null : <span className="talk-quiet">Product owner: </span>}{now} <span className="talk-quiet">{rest.join(" ")}</span></> };
   }
   const mute = answer?.over === "failed" ? `This ${WORDS.computer}'s voice didn't work. The answer is ${there}` : undefined;
   if (s.working !== null && s.waiting === "" && answer !== null) return { pose: "work", icon: busy, state: "Answering", hint: mute ?? (answer.over === "cut" ? `The rest is ${there}` : "Say “stop” to stop it"), words: answer.says.join(" ") };
@@ -423,8 +439,7 @@ export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Sho
   }
   switch (s.last?.kind) {
     case "answer":
-      // In its own chat the whole answer stands right above.
-      if (chat !== null) return { ...listening, hint: mute ?? (answer?.says.some((t) => t.includes(IS_THAT_ALL)) === true ? "Say “yes” to have it written, or add more" : "Say more, or “that's all” when you're done"), words: (s.boxed ? answer?.says.at(-1) : answer?.says.join(" ")) ?? "" };
+      if (chat !== null) return { ...listening, hint: mute ?? (answer?.says.some((t) => t.includes(IS_THAT_ALL)) === true ? "Say “yes” to have it written, or add more" : "Say more, or “that's all” when you're done"), words: <Answered says={answer?.says ?? []} boxed={s.boxed} /> };
       return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : answer?.over === "done" && answer.says.at(-1) === ASKS_YES ? "Say “yes” to go ahead" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
     case "not-for-wright":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.{s.last.dropped ? " The change it read out was dropped. Ask again if you still want it." : ""}</span> };

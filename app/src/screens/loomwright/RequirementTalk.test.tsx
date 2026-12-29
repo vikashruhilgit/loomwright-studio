@@ -75,12 +75,31 @@ it("a spoken message shows in the chat at once, and the question says what to sa
   await t.settle(1_200);
   await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
   expect(box()?.textContent).toContain("Speaking");
+  expect(box()?.textContent).toContain("Product owner: I'll write");
   await t.hear({ t: "voice", s: "on", n: 1, i: 1 });
   await t.hear({ t: "voice", s: "done", n: 1 });
   expect(box()?.textContent).toContain("Say “yes” to have it written, or add more");
+  expect(box()?.textContent).toContain("Product owner: Is that everything?");
   expect(box()?.textContent).not.toContain("I'll write");
   expect(screen.getAllByTestId("lw-req-reply")).toHaveLength(2);
   expect(screen.queryByRole("button", { name: "Stop the product owner's answer" })).toBeNull();
+});
+
+it("what it says it did is shown as its own words, a waiting card as Studio's, and nothing is published", async () => {
+  const t = show();
+  await t.settle();
+  await t.press("Talk");
+  await t.hear({ t: "ready" });
+  await t.hear({ t: "turn", text: "That's all." });
+  await t.settle(50);
+  expect(box()?.textContent).not.toMatch(/written|saved|published/i);
+  t.fake.route("GET /approvals", () => ok({ approvals: [{ id: 12, status: "pending", payload: {}, requesting_session: 42, requesting_agent: "wright", action: "x", requested_at: AT, decision: null, decided_by: null, decided_at: null, playbook: null }] }));
+  t.turns[1] = { ...(t.turns[1] as RequirementTurn), status: "done", reply: "It's written." };
+  await t.settle(1_200);
+  await t.hear({ t: "voice", s: "done", n: 1 });
+  expect(box()?.querySelector(".talking-words")?.textContent).toBe("Product owner: It's written. A card waits for your press.");
+  await t.press("End talk");
+  expect(t.fake.requests.filter((r) => r.req.method !== "GET").map((r) => r.req.path)).toEqual(["/loomwright/requirement-threads/:id/turns"]);
 });
 
 it("on another screen the strip has the talk, says with whom, and leads back", async () => {
