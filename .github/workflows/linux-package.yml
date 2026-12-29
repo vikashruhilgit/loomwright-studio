@@ -22,6 +22,7 @@ on:
       - app/electron/start-options.ts
       - app/package.json
       - app/scripts/package-windows.mjs
+      - app/scripts/windows-proof/first-start.mjs
       - app/scripts/windows-proof/installer.mjs
       - app/scripts/windows-proof/keeper.mjs
       - app/scripts/windows-proof/studio.mjs
@@ -239,15 +240,53 @@ jobs:
           npm ci
           npm run build
 
-      - name: From the yes to the running kernel
-        timeout-minutes: 15
-        working-directory: app
+      # Whole machines have stood still in this job, and then GitHub keeps nothing but the step it was in. So the test
+      # runs beside the steps, and each one waits for the next thing it says.
+      - name: The test's limit ends everything
+        run: node app/scripts/windows-proof/first-start.mjs try
+
+      - name: Start the test
         env:
           STUDIO_LINUX_FILE: ${{ github.workspace }}\studio-linux-amd64.tar.gz
           STUDIO_WITHOUT_WSL: ${{ inputs.without_wsl && '1' || '0' }}
-        run: npx playwright test e2e/windows-first-start.spec.ts --workers=1
+        run: node app/scripts/windows-proof/first-start.mjs begin
+
+      - name: Studio looks at the PC
+        run: node app/scripts/windows-proof/first-start.mjs until "the PC:"
+
+      - name: The yes, and no Linux in this copy
+        run: node app/scripts/windows-proof/first-start.mjs until "Linux on Windows is ready"
+
+      - name: A file cut short
+        run: node app/scripts/windows-proof/first-start.mjs until "half a file:"
+
+      - name: Studio is ended in the middle
+        run: node app/scripts/windows-proof/first-start.mjs until "WSL removed it by itself"
+
+      - name: WSL is ended in the middle
+        run: node app/scripts/windows-proof/first-start.mjs until "WSL ended hard"
+
+      - name: And Studio says so
+        run: node app/scripts/windows-proof/first-start.mjs until "and then:"
+
+      - name: The whole way to the running kernel
+        run: node app/scripts/windows-proof/first-start.mjs until "Studio's window is open"
+
+      - name: Studio is opened again
+        run: node app/scripts/windows-proof/first-start.mjs until "opened again"
+
+      - name: From the yes to the running kernel
+        run: node app/scripts/windows-proof/first-start.mjs end
 
       - name: The kernel's log
         if: always()
         shell: bash
         run: tail -c 4000 ~/.loomwright-studio/logs/kernel.err.log || true
+
+      - name: Keep what ran and the logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: first-start-stopped
+          path: app/test-results-first-start
+          retention-days: 7
