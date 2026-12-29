@@ -15,6 +15,10 @@ on:
       - kernel/src/fence/**
       - kernel/src/sessions/work-user.ts
       - kernel/src/sessions/session-fence.ts
+      # These hold new sessions back while the kernel is changed.
+      - kernel/src/daemon.ts
+      - kernel/src/kernel.ts
+      - kernel/src/sessions/types.ts
       - app/electron/keeper/**
       - app/electron/setup/**
       - app/e2e/windows-first-start.spec.ts
