@@ -95,9 +95,9 @@ export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: ()
       description={
         <ul className="talk-first-use">
           <li>
-            <b>The microphone is on only during a talk</b>, or while you try an approval phrase. You start it and you end it, and {WORDS.system} shows its own light.
+            <b>The microphone is on only during a talk</b>, or while you try a phrase in Settings. You start it and you end it, and {WORDS.system} shows its own light.
           </li>
-          <li>Just talk. Wright answers aloud and in Chat. Say “stop” to stop it, or talk over it. Say “hold on” to pause the talk.</li>
+          <li>Just talk. Wright answers aloud and in Chat. Say “stop” to stop it, or talk over it. Say “hold on”, or your own phrase for it, to pause the talk.</li>
           <li>
             Your {WORDS.computer} turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
           </li>
@@ -372,7 +372,7 @@ const CARD_ENDS: Readonly<Record<Extract<TalkState["last"], { readonly kind: "ca
   ended: { text: "The card waits in Approvals." },
 };
 
-function shownOf(s: TalkState, level: ReactNode): Shown {
+function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
   const busy = <Loader />;
   if (s.keychain) return { pose: "idle", icon: busy, state: `${WORDS.system} is asking`, hint: "Microphone off", words: `It asks if Studio may use the ${WORDS.keyStore}, where the key to your approval phrase is. The talk starts once you answer. End talk stops waiting.`, tone: "soon" };
   if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
@@ -383,7 +383,7 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
   if (s.card !== null) return shownCard(s.card, level);
   if (s.holdsAt !== null) return { pose: "listen", icon: level, state: "Quiet", hint: "Say anything to go on", words: <>On hold in <Countdown until={s.holdsAt} /></>, tone: "soon" };
   const listening = { pose: "listen", icon: level, state: "Listening" } as const;
-  if (s.live !== "") return { ...listening, hint: s.thinking ? "Take your time" : "Say “hold on” to pause", words: s.live };
+  if (s.live !== "") return { ...listening, hint: s.thinking ? "Take your time" : `Say “${holdPhrase}” to pause`, words: s.live };
   const { answer } = s;
   if (answer !== null && answer.at !== null && answer.over === null) {
     // The sentence being said is brighter than the ones still to come.
@@ -453,7 +453,7 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [api, card]);
   if (state.phase === "off") return null;
-  const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />);
+  const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />, talk.holdPhrase);
   const held = state.phase === "hold";
   return (
     <section className="talk-strip" aria-label="Talk with Wright" data-testid="talk-strip" data-tone={tone}>

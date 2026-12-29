@@ -34,6 +34,7 @@ const COMMON: ReadonlySet<string> = new Set(
   "a an the and or but so if of to in on at for from with by up out it its is are was were be been do does did done go going goes gone get got ahead that this these those there here i im me my you your he she we us they them his her our their what when where which who how why not dont can could will would should may let lets please thanks thank hello hi hey now then just right sure good great fine well really very more some any all one two three time day today tomorrow morning night want need know think see say said tell look like make come back have has had yours mine sounds sound".split(" "),
 );
 const unusual = (words: readonly string[]): string[] => words.filter((w) => !COMMON.has(w));
+export const isEveryday = (word: string): boolean => COMMON.has(word);
 
 /** Why `text` can't be a phrase, or `null` when it can. */
 export function phraseWeakness(text: string): PhraseWeakness | null {

@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TALK_LIMITS } from "../api/contract";
-import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkCards, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
+import { TALK_LIMITS, TALK_PHRASES } from "../api/contract";
+import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkCards, TalkEvent, TalkLimits, TalkPhrases, TalkSpeak, TalkStart } from "../api/contract";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
 import { CHECKING, STILL_CHECKING, isFiller, isHalf, isNicety, plainlyAsks } from "./meant";
@@ -72,6 +72,7 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
   return {
     talk,
+    bridge,
     records,
     writes: () => fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path}`),
     mic,
@@ -451,8 +452,38 @@ describe("starting and ending", () => {
 });
 
 describe("hold", () => {
-  it.each(["Hold on.", "hold on", "Hold on, hold on.", "Okay, hold on please.", "Wait, hold on.", "One moment."])("%j holds", (text) => expect([isHold(text), isEnd(text)]).toEqual([true, false]));
-  it.each(["Hold on to that idea.", "Hold the merge", "What is on hold?", "One moment ago it ran", "Hold on. What is running?", "When does the talk end?", "End the talk at five.", "wait", "please", ""])("%j is neither", (text) => expect([isHold(text), isEnd(text)]).toEqual([false, false]));
+  it.each(["Hold on.", "hold on", "Hold on, hold on.", "Okay, hold on please.", "Wait, hold on.", "One moment."])("%j holds", (text) => expect([isHold(text, TALK_PHRASES), isEnd(text, TALK_PHRASES)]).toEqual([true, false]));
+  it.each(["Hold on to that idea.", "Hold the merge", "What is on hold?", "One moment ago it ran", "Hold on. What is running?", "When does the talk end?", "End the talk at five.", "wait", "please", ""])("%j is neither", (text) => expect([isHold(text, TALK_PHRASES), isEnd(text, TALK_PHRASES)]).toEqual([false, false]));
+
+  it("the owner's own phrases do it, are never sent, and a change counts when the talk carries on (D277)", async () => {
+    const t = setup();
+    const own = { now: { hold: [{ text: "goodnight studio", heard: ["good night studio"] }], end: [{ text: "hang up now", heard: [] }] } as TalkPhrases };
+    t.bridge.talkPhrases = { get: async () => own.now } as NonNullable<StudioBridge["talkPhrases"]>;
+    await t.talk.start();
+    await t.hear({ t: "ready" });
+    expect(t.talk.holdPhrase).toBe("goodnight studio");
+    // A comma the Mac puts inside a phrase changes nothing.
+    await t.say("Good night, studio.");
+    expect([t.talk.snapshot().phase, t.mic.holds, t.asks()]).toEqual(["hold", 1, []]);
+    own.now = { ...own.now, hold: TALK_PHRASES.hold };
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    await t.say("Hold on.");
+    expect([t.talk.snapshot().phase, t.mic.holds]).toEqual(["hold", 2]);
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    await t.say("Okay, hang up now.");
+    expect([t.talk.snapshot().phase, t.mic.stops, t.asks()]).toEqual(["off", 1, []]);
+  });
+
+  it("without a hold phrase the owner took away, those words are like any other", async () => {
+    const t = setup();
+    t.bridge.talkPhrases = { get: async () => ({ ...TALK_PHRASES, hold: [{ text: "hang on", heard: [] }] }) } as unknown as NonNullable<StudioBridge["talkPhrases"]>;
+    await t.talk.start();
+    await t.hear({ t: "ready" });
+    await t.say("One moment.");
+    expect(t.talk.snapshot().phase).toBe("on");
+  });
 
   it('"hold on" closes the microphone, and nothing is heard, said or sent until the owner carries on', async () => {
     const t = await talking();

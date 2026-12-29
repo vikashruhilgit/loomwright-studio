@@ -72,6 +72,8 @@ export const SETTINGS_TEST_IDS = {
   talkLoading: "settings-talk-loading",
   talkNote: "settings-talk-note",
   talkLimits: "settings-talk-limits",
+  talkPhrases: "settings-talk-phrases",
+  talkPhraseEdit: "settings-talk-phrase-edit",
   voiceApproval: "settings-voice-approval",
   voiceApprovalLoading: "settings-voice-approval-loading",
   voiceApprovalToggle: "settings-voice-approval-toggle",

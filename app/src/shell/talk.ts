@@ -22,8 +22,8 @@
 // - On hold (D221) the microphone is off, and nothing is heard, said or sent. An answer being written goes on being written, and what was
 //   not said of it yet is said when the owner carries on. "Hold on", a quiet minute, a click, a lock and sleep all hold a talk.
 // - Words that couldn't be sent wait in Chat's message box. Nothing heard is written to disk here.
-import { TALK_LIMITS } from "../api/contract";
-import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkCard, TalkCards, TalkEnd, TalkEvent, TalkLimits, TalkSpeak, TalkStart, TalkTold } from "../api/contract";
+import { TALK_LIMITS, TALK_PHRASES } from "../api/contract";
+import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkCard, TalkCards, TalkEnd, TalkEvent, TalkLimits, TalkPhrases, TalkSpeak, TalkStart, TalkTold } from "../api/contract";
 import type { Failure } from "../components/Failure/failure-model";
 import { askBodyOf } from "../screens/chat/continuity";
 import { WRIGHT, write } from "../screens/chat/model";
@@ -102,7 +102,7 @@ export interface TalkState {
   readonly retrying: boolean;
   /** The talk waits to start: macOS asks the owner about the Keychain (D243). */
   readonly keychain: boolean;
-  /** Settings has the microphone open, to try an approval phrase (D243). */
+  /** Settings has the microphone open, to try a phrase (D243, D277). */
   readonly trying: boolean;
   /** The card that is read to the owner, or waits for their phrase. */
   readonly card: Exclude<TalkCard, { readonly s: "over" }> | null;
@@ -176,6 +176,8 @@ export class Talk {
   #quiet: ReturnType<typeof setTimeout> | undefined;
   /** Read as a talk starts, and kept until it ends. */
   #limits: TalkLimits = TALK_LIMITS;
+  /** The owner's words for hold and end (D277). Read each time the microphone opens, as the main process does. */
+  #phrases: TalkPhrases = TALK_PHRASES;
   /** The talk's clock on hold, and when that began. */
   #holding: ReturnType<typeof setInterval> | undefined;
   #heldAt = 0;
@@ -214,6 +216,14 @@ export class Talk {
     return () => void this.#listeners.delete(listener);
   };
 
+  /** What the strip tells the owner to say to hold the talk. */
+  get holdPhrase(): string {
+    return this.#phrases.hold[0]?.text ?? "hold on";
+  }
+  async #readPhrases(): Promise<void> {
+    this.#phrases = (await this.#parts.api.talkPhrases?.get().catch(() => undefined)) ?? this.#phrases;
+  }
+
   /** The owner pressed Start talk. Before macOS was ever asked, the first-use panel comes first. */
   async start(): Promise<void> {
     const bridge = this.#parts.api.talk;
@@ -222,6 +232,7 @@ export class Talk {
     this.#set({ ...OFF, phase: "starting" });
     this.#off ??= bridge.onEvent((event) => this.#heard(event));
     this.#limits = await bridge.limits().catch(() => TALK_LIMITS);
+    await this.#readPhrases();
     if (mine !== this.#talk) return;
     const answer = await bridge.start().catch(() => "unknown" as const);
     if (mine !== this.#talk || answer === "started") return;
@@ -281,6 +292,8 @@ export class Talk {
     clearInterval(this.#holding);
     this.#carriesOn = true;
     this.#change({ phase: "starting" });
+    await this.#readPhrases();
+    if (mine !== this.#opening) return;
     const answer = await bridge.start().catch(() => "unknown" as const);
     if (mine !== this.#opening || answer === "started") return;
     // Nothing is wrong that another press can't settle: the Mac was locked in between, or couldn't say.
@@ -485,8 +498,8 @@ export class Talk {
         this.#card(event);
         break;
       case "turn": {
-        if (isEnd(event.text)) return this.stop();
-        if (isHold(afterStop(event.text))) {
+        if (isEnd(event.text, this.#phrases)) return this.stop();
+        if (isHold(afterStop(event.text), this.#phrases)) {
           // "Stop. Hold on.": the answer ends too.
           if (afterStop(event.text) !== event.text.trim() && !this.#stoppedThisTurn) this.#halt();
           return this.hold();

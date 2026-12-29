@@ -1,15 +1,15 @@
 // Settings, Talk (D243): approving a card by voice. The switch, and the owner's own phrase: picked by typing or saying it, then
 // said three times. The main process hears and keeps it (`electron/voice-approval-setup.ts`); once saved, it is never shown again.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { VOICE_TRIES } from "../../api/contract";
 import type { PhraseHeard, PhraseTry, PhraseWeakness, StudioBridge, VoiceApprovalState } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
-import { talkOf, useTalking } from "../../shell/TalkView";
+import { useTalking } from "../../shell/TalkView";
 import { dateText } from "../../components/format";
 import { WORDS } from "../../platform/words";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { Skeleton, Switch } from "./parts";
+import { ENDED, MIC_NOTE, NOT_HEARD, SAY_IT, TryList, whileTrying } from "./phrase-tries";
 
 const WHICH = "Emails to people you've written to before, and “wake it” cards. Merging, deleting, money and access always need your press.";
 const THEN = "After your phrase, Studio says that it heard you and sounds a tone. Say no to stop it, until 5 seconds after the tone.";
@@ -18,15 +18,6 @@ const WEAK: Readonly<Record<PhraseWeakness, string>> = {
   long: "Too long. Use eight words or fewer.",
   common: "Too common. People say this all the time. Pick words that don't belong together.",
   taken: "Studio uses one of these words itself, or people say it to answer. Pick others.",
-};
-const NOT_HEARD = "The microphone didn't open. Press Start talk once to see why.";
-/** Why trying the phrase ended without one that works. */
-const ENDED: Partial<Record<PhraseHeard, string>> = {
-  differs: `Your ${WORDS.computer} heard something else at least once. Try again, or pick other words.`,
-  quiet: "Nobody spoke, so the microphone is off again. Try again when you're ready.",
-  talking: "End the talk first: the microphone is in use.",
-  ask: "Studio may not use the microphone yet. Allow it below, under Microphone.",
-  refused: `${WORDS.system} doesn't let Studio use the microphone. See below, under Microphone.`,
 };
 
 type Panel = { readonly step: "pick"; readonly hearing: boolean } | { readonly step: "say"; readonly ended: PhraseHeard | undefined };
@@ -84,13 +75,7 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
     // A phrase that can't be read any more is picked again.
     if (!(await change(bridge.set(true), "Studio couldn't turn it on. Try again, or pick a new phrase."))) setPanel({ step: "pick", hearing: false });
   };
-  /** Opens the microphone, and the title bar says so for as long as it is on. */
-  const listen = async (what: string | null): Promise<PhraseHeard> => {
-    talkOf(api).trying(true);
-    const ended = await bridge.listen(what).catch(() => "unknown" as const);
-    talkOf(api).trying(false);
-    return ended;
-  };
+  const listen = async (what: string | null): Promise<PhraseHeard> => (await whileTrying(api, () => bridge.listen(what))) ?? "unknown";
   const speak = async (): Promise<void> => {
     const mine = (asked.current += 1);
     setNote(undefined);
@@ -198,14 +183,8 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
                 </>
               ) : (
                 <>
-                  <p role="status">{works ? "It works well. Studio knows it by the way you say it." : panel.ended === undefined ? "Say it the way you would in a talk, 3 times, with a short pause between." : (ENDED[panel.ended] ?? NOT_HEARD)}</p>
-                  <ol className="settings-phrase-tries">
-                    {Array.from({ length: VOICE_TRIES }, (_, i) => tries.find((t) => t.n === i + 1)).map((heard, i) => (
-                      <li key={i} data-same={heard?.same}>
-                        {heard === undefined ? <span className="settings-cap">{panel.ended === undefined && i === tries.length ? "Say it now" : "Not yet"}</span> : `“${heard.words}” ${heard.same ? "matches" : "sounds different"}`}
-                      </li>
-                    ))}
-                  </ol>
+                  <p role="status">{works ? "It works well. Studio knows it by the way you say it." : panel.ended === undefined ? SAY_IT : (ENDED[panel.ended] ?? NOT_HEARD)}</p>
+                  <TryList tries={tries} going={panel.ended === undefined} />
                   <div className="settings-phrase-acts">
                     {works ? (
                       <Button size="row" variant="primary" disabled={busy} onClick={() => void save()}>
@@ -225,7 +204,7 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
                   </div>
                 </>
               )}
-              <p className="settings-cap">The microphone is on only while you say it. No sound is kept, and nothing goes to Claude.</p>
+              <p className="settings-cap">{MIC_NOTE}</p>
             </li>
           )}
         </ul>

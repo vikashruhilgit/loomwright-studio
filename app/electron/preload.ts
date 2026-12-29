@@ -23,6 +23,10 @@ import type {
   TalkCards,
   TalkEvent,
   TalkLimits,
+  TalkPhraseKind,
+  TalkPhraseProblem,
+  TalkPhraseTried,
+  TalkPhrases,
   TalkSpeak,
   TalkStart,
   VoiceApprovalState,
@@ -42,7 +46,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 }
 
 /** Talking uses parts only a Mac has. Without them the window shows no control for it, and Settings says so. */
-const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApproval"> = {
+const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApproval" | "talkPhrases"> = {
   voice: {
     get: () => ipcRenderer.invoke(CHANNELS.voiceGet) as Promise<VoiceSettings>,
     set: (patch: VoicePatch) => ipcRenderer.invoke(CHANNELS.voiceSet, patch) as Promise<VoiceSettings>,
@@ -80,6 +84,16 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
     onTry: (listener: (heard: PhraseTry) => void) => listen(CHANNELS.phraseTry, listener),
     cancel: () => ipcRenderer.invoke(CHANNELS.phraseCancel) as Promise<void>,
     save: () => ipcRenderer.invoke(CHANNELS.phraseSave) as Promise<VoiceApprovalState>,
+  },
+  talkPhrases: {
+    get: () => ipcRenderer.invoke(CHANNELS.talkPhrasesGet) as Promise<TalkPhrases>,
+    check: (kind: TalkPhraseKind, text: string) => ipcRenderer.invoke(CHANNELS.talkPhrasesCheck, kind, text) as Promise<TalkPhraseProblem | null>,
+    listen: (kind: TalkPhraseKind, text: string | null) => ipcRenderer.invoke(CHANNELS.talkPhrasesListen, kind, text) as Promise<TalkPhraseTried>,
+    onTry: (listener: (heard: PhraseTry) => void) => listen(CHANNELS.talkPhrasesTry, listener),
+    cancel: () => ipcRenderer.invoke(CHANNELS.talkPhrasesCancel) as Promise<void>,
+    save: () => ipcRenderer.invoke(CHANNELS.talkPhrasesSave) as Promise<TalkPhrases>,
+    remove: (kind: TalkPhraseKind, text: string) => ipcRenderer.invoke(CHANNELS.talkPhrasesRemove, kind, text) as Promise<TalkPhrases>,
+    reset: (kind: TalkPhraseKind) => ipcRenderer.invoke(CHANNELS.talkPhrasesReset, kind) as Promise<TalkPhrases>,
   },
 };
 

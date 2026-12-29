@@ -318,6 +318,27 @@ test('"hold on" turns the microphone off and keeps the place; Carry on, ⌘J and
   expect(asks).toHaveLength(2);
 });
 
+test("the owner's own hold phrase is said three times in Settings, kept, and holds the next talk (D277)", async () => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await go(page, "#/settings/talk");
+  const section = page.getByTestId("settings-talk-phrases");
+  await button(page, "Change the phrases for Hold").click();
+  await section.getByRole("textbox").fill("Hang on");
+  await button(page, "Test it: say it 3 times").click();
+  await expect.poll(mic).toEqual(["open"]);
+  hears({ t: "turn", text: "Hang on." }, { t: "turn", text: "Hang on." }, { t: "turn", text: "Hang on." });
+  await expect(section).toContainText("Works well. Heard 3 of 3 times.");
+  await expect.poll(mic).toEqual(["open", "close"]);
+  await button(page, "Save").click();
+  await expect(section).toContainText("Say “hold on” or “one moment” or “hang on”.");
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "Okay, hang on." });
+  await expect(page.getByTestId("talk-mic")).toHaveText("On hold: microphone off");
+  expect(asks).toEqual([]);
+});
+
 test("the choices in Settings are kept, and a quiet talk goes on hold after the time chosen", async ({}, info) => {
   macSays({ status: "granted" });
   const page = await open();
