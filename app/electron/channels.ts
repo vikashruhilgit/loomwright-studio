@@ -37,6 +37,10 @@ export const CHANNELS = Object.freeze({
   talkLimitsGet: "studio:talk:limits:get",
   /** Renderer -> main: change that; the main process validates the patch. */
   talkLimitsSet: "studio:talk:limits:set",
+  /** Renderer -> main: how much humour Wright has in a talk (`talk-tone.ts`). Carries no argument. */
+  talkToneGet: "studio:talk:tone:get",
+  /** Renderer -> main: change that; the main process validates it. */
+  talkToneSet: "studio:talk:tone:set",
   /** Renderer -> main: a sentence of Wright's answer for the voice, or its end; the main process validates it. */
   talkSpeak: "studio:talk:speak",
   /** Renderer -> main: read these cards out (`voice-approval.ts`); the main process validates which. */
@@ -55,6 +59,20 @@ export const CHANNELS = Object.freeze({
   phraseCancel: "studio:voice-approval:cancel",
   /** Renderer -> main: keep the phrase just tried. Carries no argument. */
   phraseSave: "studio:voice-approval:save",
+  /** Renderer -> main: the owner's words to hold and end a talk (`talk-phrases.ts`). Carries no argument. */
+  talkPhrasesGet: "studio:talk-phrases:get",
+  /** Renderer -> main: whether these words could be one. */
+  talkPhrasesCheck: "studio:talk-phrases:check",
+  /** Renderer -> main: open the microphone to pick one, or to try one. */
+  talkPhrasesListen: "studio:talk-phrases:listen",
+  /** Renderer -> main: close it. Carries no argument. */
+  talkPhrasesCancel: "studio:talk-phrases:cancel",
+  /** Renderer -> main: keep the one just tried. Carries no argument. */
+  talkPhrasesSave: "studio:talk-phrases:save",
+  /** Renderer -> main: drop one of them. */
+  talkPhrasesRemove: "studio:talk-phrases:remove",
+  /** Renderer -> main: go back to the first ones. */
+  talkPhrasesReset: "studio:talk-phrases:reset",
   /** Renderer -> main: open the main process's own resolved data dir in Finder. Carries no argument. */
   revealDataDir: "studio:reveal-data-dir",
   /** Renderer -> main: reveal the kernel service's own log in Finder. Carries no argument. */
@@ -77,6 +95,8 @@ export const CHANNELS = Object.freeze({
   talkEvent: "studio:talk:event",
   /** Main -> renderer: one `PhraseTry`, while a phrase is being picked. */
   phraseTry: "studio:voice-approval:try",
+  /** Main -> renderer: one `PhraseTry`, while a talk phrase is being picked. */
+  talkPhrasesTry: "studio:talk-phrases:try",
   /** main -> renderer: macOS's swipe between pages (`back` or `forward`). */
   historySwipe: "studio:history-swipe",
 } as const);
@@ -103,6 +123,8 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.talkHold,
   CHANNELS.talkLimitsGet,
   CHANNELS.talkLimitsSet,
+  CHANNELS.talkToneGet,
+  CHANNELS.talkToneSet,
   CHANNELS.talkCards,
   CHANNELS.talkStopCard,
   CHANNELS.approvalGet,
@@ -111,6 +133,13 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.phraseListen,
   CHANNELS.phraseCancel,
   CHANNELS.phraseSave,
+  CHANNELS.talkPhrasesGet,
+  CHANNELS.talkPhrasesCheck,
+  CHANNELS.talkPhrasesListen,
+  CHANNELS.talkPhrasesCancel,
+  CHANNELS.talkPhrasesSave,
+  CHANNELS.talkPhrasesRemove,
+  CHANNELS.talkPhrasesReset,
   CHANNELS.revealDataDir,
   CHANNELS.revealKernelLog,
   CHANNELS.homeDir,

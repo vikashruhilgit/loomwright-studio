@@ -2,12 +2,18 @@
 // waits for the owner, what is running, and a plain yes or no that answers nothing. Only a whole sentence that is plainly one of
 // these counts; everything else goes to Wright, and so do these when the records can't be read. Nothing here approves, denies,
 // sends or changes anything: it only reads.
-import type { StudioBridge, TalkTold } from "../api/contract";
+import type { StudioBridge, TalkTold, TalkTone } from "../api/contract";
 import { wordsOf } from "./said";
 
 export const CARD_STAYS = "OK. The card stays in Approvals.";
 export const YES_ISNT = "A yes doesn't approve a card. It stays in Approvals.";
 export const NOTHING_ASKED = "Nothing is waiting for a yes or a no.";
+/** What "Thanks, that's all." gets, for each choice of humour. */
+export const ANY_TIME: Readonly<Record<TalkTone, string>> = {
+  off: "You're welcome.",
+  light: "Any time. I'll be here.",
+  playful: "Any time. I'll be here, mostly because I can't leave.",
+};
 /** How long after a card a no is about it. */
 export const CARD_MS = 60_000;
 /** Longest wait for the records. Then Wright answers. */
@@ -16,6 +22,18 @@ const READ_MS = 2_500;
 const BESIDE: ReadonlySet<string> = new Set(["ok", "okay", "please", "wright", "hey", "so"]);
 const WAITING = /^(?:whats|what is|is anything|is there anything) waiting(?: for me| on me)?(?: in approvals)?(?: right now| now)?$/;
 const RUNNING = /^(?:whats|what is|is anything) running(?: right now| now| at the moment)?$/;
+
+const THANKS = "(?:many thanks|thanks(?: a lot| so much)?|thank you(?: very much| so much)?)";
+const ALL = "thats (?:all|it|everything)(?: for now| for today| i need| i needed)?";
+const CLOSES = new RegExp(`^(?:no )?(?:${THANKS} (?:wright )?${ALL}|${ALL} (?:wright )?${THANKS})$`);
+
+/** "Thanks, that's all.", whole: the owner needs nothing more. */
+export function isClosing(text: string): boolean {
+  const words = wordsOf(text.replace(/\bthat is\b/gi, "thats"));
+  while (BESIDE.has(words[0] ?? "")) words.shift();
+  while (BESIDE.has(words.at(-1) ?? "")) words.pop();
+  return !text.includes("?") && CLOSES.test(words.join(" "));
+}
 
 /** Which question about Studio's own records `text` is, whole. */
 export function asksRecords(text: string): "waiting" | "running" | null {

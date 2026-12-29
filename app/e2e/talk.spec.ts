@@ -142,7 +142,7 @@ test("a talk: asked once, heard, answered in writing, stopped by voice and ended
   expect(asks).toEqual([]);
   hears({ t: "level", n: 0 }, { t: "turn", text: "Explain this card, because I lost track." });
   await expect(strip(page)).toContainText("You: Explain this card, because I lost track.");
-  await expect.poll(() => asks).toEqual([{ text: "Explain this card, because I lost track.", agent: "wright", place: { screen: "approvals", item: { kind: "approval", id: "130" } }, spoken: true }]);
+  await expect.poll(() => asks).toEqual([{ text: "Explain this card, because I lost track.", agent: "wright", place: { screen: "approvals", item: { kind: "approval", id: "130" } }, spoken: true, humour: "light" }]);
   await shots(page, info.outputDir, "working");
 
   // The talk goes on through another screen, and the answer is the thread's.
@@ -316,6 +316,41 @@ test('"hold on" turns the microphone off and keeps the place; Carry on, ⌘J and
   await expect(strip(page)).toHaveCount(0);
   await expect.poll(mic).toEqual(["open", "close", "open", "close", "open", "close"]);
   expect(asks).toHaveLength(2);
+});
+
+test("the owner's own hold phrase is said three times in Settings, kept, and holds the next talk (D277)", async () => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await go(page, "#/settings/talk");
+  const section = page.getByTestId("settings-talk-phrases");
+  await button(page, "Change the phrases for Hold").click();
+  await section.getByRole("textbox").fill("Hang on");
+  await button(page, "Test it: say it 3 times").click();
+  await expect.poll(mic).toEqual(["open"]);
+  hears({ t: "turn", text: "Hang on." }, { t: "turn", text: "Hang on." }, { t: "turn", text: "Hang on." });
+  await expect(section).toContainText("Works well. Heard 3 of 3 times.");
+  await expect.poll(mic).toEqual(["open", "close"]);
+  await button(page, "Save").click();
+  await expect(section).toContainText("Say “hold on” or “one moment” or “hang on”.");
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "Okay, hang on." });
+  await expect(page.getByTestId("talk-mic")).toHaveText("On hold: microphone off");
+  expect(asks).toEqual([]);
+});
+
+test("the humour chosen in Settings goes with the next thing the owner says (D278)", async () => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await go(page, "#/settings/talk");
+  const section = page.getByTestId("settings-talk-tone");
+  await expect(section.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+  await section.getByRole("button", { name: "Playful" }).click();
+  await expect(section).toContainText("I'd do a victory lap, but I have no legs.");
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "What is running in the harbour project?" });
+  await expect.poll(() => asks.at(-1)).toMatchObject({ spoken: true, humour: "playful" });
 });
 
 test("the choices in Settings are kept, and a quiet talk goes on hold after the time chosen", async ({}, info) => {

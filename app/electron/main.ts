@@ -35,8 +35,14 @@ import type { Preferences } from "./settings";
 import { isSetupAction, playedPcFile, setUpWindows } from "./setup";
 import type { Setup } from "./setup";
 import { createTalk, fakeEars, helperDir, macEars } from "./talk";
+import { createPhraseTries } from "./phrase-tries";
+import type { PhraseTries } from "./phrase-tries";
 import { createTalkLimits } from "./talk-limits";
 import type { TalkLimitsStore } from "./talk-limits";
+import { createTalkTone } from "./talk-tone";
+import type { TalkToneStore } from "./talk-tone";
+import { allWays, clashes, createTalkPhrases } from "./talk-phrases";
+import type { TalkPhrasesSetup } from "./talk-phrases";
 import type { Talk } from "./talk";
 import { createTray, trayShown } from "./tray";
 import { BROWSER_ROUTE } from "../src/screens/menubar/state";
@@ -79,7 +85,7 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, dataDir: string, setup: Setup | undefined, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, dataDir: string, setup: Setup | undefined, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -193,6 +199,7 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     voice.stop();
     phrase.cancel();
+    talkPhrases.cancel();
     return talk.start();
   });
   ipcMain.handle(CHANNELS.talkStop, async (event) => {
@@ -210,6 +217,14 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.talkLimitsSet, async (event, patch: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
     return talkLimits.set(patch);
+  });
+  ipcMain.handle(CHANNELS.talkToneGet, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkTone.get();
+  });
+  ipcMain.handle(CHANNELS.talkToneSet, async (event, tone: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkTone.set(tone);
   });
   ipcMain.handle(CHANNELS.talkSpeak, async (event, part: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -249,6 +264,36 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.phraseSave, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     return phrase.save();
+  });
+  // The owner's words to hold and end a talk (D277).
+  ipcMain.handle(CHANNELS.talkPhrasesGet, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkPhrases.get();
+  });
+  ipcMain.handle(CHANNELS.talkPhrasesCheck, async (event, kind: unknown, text: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkPhrases.check(kind, text);
+  });
+  ipcMain.handle(CHANNELS.talkPhrasesListen, async (event, kind: unknown, text: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    voice.stop();
+    return talkPhrases.listen(kind, text);
+  });
+  ipcMain.handle(CHANNELS.talkPhrasesCancel, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkPhrases.cancel();
+  });
+  ipcMain.handle(CHANNELS.talkPhrasesSave, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkPhrases.save();
+  });
+  ipcMain.handle(CHANNELS.talkPhrasesRemove, async (event, kind: unknown, text: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkPhrases.remove(kind, text);
+  });
+  ipcMain.handle(CHANNELS.talkPhrasesReset, async (event, kind: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkPhrases.reset(kind);
   });
   ipcMain.handle(CHANNELS.revealDataDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -374,6 +419,7 @@ async function main(): Promise<void> {
   const browser = setUpBrowser(process.env, app.isPackaged);
   const browserLink = createBrowserLink({ kernel, browser });
   const talkLimits = createTalkLimits(voiceDir);
+  const talkTone = createTalkTone(voiceDir);
   const ears = usesFakeOs(process.env, app.isPackaged)
     ? fakeEars(voiceDir)
     : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) });
@@ -381,6 +427,7 @@ async function main(): Promise<void> {
   const approval = createVoiceApproval({
     kernel: (method, path, body) => kernel.voiceApproval(method, path, body),
     phrase: () => phrases.read(),
+    talkPhrases: () => talkPhrases.get(),
     say: (lines) => talk.say(lines),
     hush: (n) => talk.hush(n),
     ring: () => talk.ring(),
@@ -398,19 +445,23 @@ async function main(): Promise<void> {
     },
     tell: (event) => send(CHANNELS.talkEvent, event),
   });
+  /** Only one of a talk and the two that try a phrase has the microphone. */
+  const triesFor = (channel: string, busy: () => boolean): PhraseTries => createPhraseTries({ ears, microphone: () => microphone.get(), talking: () => talk.on() || busy(), tell: (heard) => send(channel, heard) });
+  const talkTries = triesFor(CHANNELS.talkPhrasesTry, () => approvalTries.on());
+  const approvalTries: PhraseTries = triesFor(CHANNELS.phraseTry, () => talkTries.on());
+  const talkPhrases = createTalkPhrases({ dir: voiceDir, tries: talkTries, approval: () => phrases.read() });
   const phrase = createVoiceApprovalSetup({
     store: phrases,
-    ears,
-    microphone: () => microphone.get(),
-    talking: () => talk.on(),
+    tries: approvalTries,
+    clashes: async (spellings) => clashes(allWays(await talkPhrases.get()), spellings),
     kernel: (method, body) => kernel.voiceApproval(method, "/voice-approval", body),
     use: (spellings) => approval.use(spellings),
-    tell: (heard) => send(CHANNELS.phraseTry, heard),
   });
   /** Closes the microphone, whoever has it. */
   const quiet = (why: TalkEnd): void => {
     talk.stop(why);
     phrase.cancel();
+    talkPhrases.cancel();
   };
   const shows = showsWindow(process.env, app.isPackaged);
 
@@ -451,7 +502,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, approval, phrase, dataDir, setup, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, () => window?.webContents);
   const links = registerDeepLinks({
     navigate: (route) => {
       showWindow();

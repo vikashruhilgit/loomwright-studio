@@ -5,7 +5,9 @@ import type { MicrophoneState, PhraseTry } from "../src/api/contract";
 import type { PhraseStore } from "./approval-phrase";
 import { READY_LIMIT_MS } from "./talk";
 import type { Ears } from "./talk";
-import { LONGEST_MS, QUIET_MS, createVoiceApprovalSetup } from "./voice-approval-setup";
+import { clashes } from "./talk-phrases";
+import { LONGEST_MS, QUIET_MS, createPhraseTries } from "./phrase-tries";
+import { createVoiceApprovalSetup } from "./voice-approval-setup";
 
 const PHRASE = "purple kettle dancing";
 beforeEach(() => void vi.useFakeTimers());
@@ -28,13 +30,17 @@ function setup(microphone: MicrophoneState = "allowed") {
     },
   };
   const tries: PhraseTry[] = [];
+  const talking = { phrases: [] as readonly string[] };
   const made = createVoiceApprovalSetup({
     store,
-    ears: { problem: () => null, open: (given) => ((ear = given), (mic.open += 1), (mic.opened += 1), { close: () => void (mic.open -= 1), tell: () => undefined }) },
-    microphone: async () => microphone,
-    talking: () => world.talking,
+    tries: createPhraseTries({
+      ears: { problem: () => null, open: (given) => ((ear = given), (mic.open += 1), (mic.opened += 1), { close: () => void (mic.open -= 1), tell: () => undefined }) },
+      microphone: async () => microphone,
+      talking: () => world.talking,
+      tell: (t) => void tries.push(t),
+    }),
+    clashes: async (spellings) => clashes(talking.phrases, spellings),
     kernel: async (method, body) => (world.refuses ? { ok: false, status: 500, body: { error: "x" } } : (method === "PUT" && (world.on = body?.on === true), { ok: true, status: 200, body: { on: world.on } })),
-    tell: (t) => void tries.push(t),
     use: (s) => void used.push(s),
   });
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
@@ -43,7 +49,7 @@ function setup(microphone: MicrophoneState = "allowed") {
     await settle();
   };
   const line = async (o: unknown): Promise<void> => (ear?.line(JSON.stringify(o)), void (await settle()));
-  return { made, mic, world, tries, used, settle, say, line, gone: () => ear?.gone() };
+  return { made, talking, mic, world, tries, used, settle, say, line, gone: () => ear?.gone() };
 }
 
 describe("trying a phrase", () => {
@@ -57,6 +63,20 @@ describe("trying a phrase", () => {
     expect(t.used).toEqual([t.world.phrase]);
     expect(t.world.phrase).toEqual(["purple kettle dancing", "purple cattle dancing"]);
     await expect(t.made.save()).rejects.toThrow("nothing_tried");
+  });
+
+  it("one too close to words that hold or end a talk is refused, also when those are newer (D277)", async () => {
+    const t = setup();
+    t.talking.phrases = ["hang on", "purple kettle"];
+    expect([await t.made.weakness(PHRASE), await t.made.weakness("green kettle dancing")]).toEqual(["taken", null]);
+    t.talking.phrases = [];
+    const ended = t.made.listen(PHRASE);
+    await t.settle();
+    await t.say(PHRASE, PHRASE, PHRASE);
+    await ended;
+    t.talking.phrases = ["purple kettle"];
+    await expect(t.made.save()).rejects.toThrow("taken");
+    expect([t.world.phrase, t.world.on]).toEqual([null, false]);
   });
 
   it("one try that sounds different, and there is nothing to save", async () => {
