@@ -22,15 +22,16 @@ import { CardAdvicePanel } from "../approvals/CardAdvice";
 import { HelpHoldLine, useCardHelp } from "../approvals/HelpMeDecide";
 import { printable } from "../approvals/printable";
 import { HELD_ALWAYS_REFUSED, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, heldChoiceLabels, isMergeApproval } from "../approvals/subject";
-import { type CardRefusal, Refusal, approvalChanges, useCardAction } from "./cardActions";
-import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
+import { ALWAYS_INELIGIBLE, alwaysRefusalFor } from "../approvals/kernel-mirror";
+import { loomwrightStepWords } from "../approvals/loomwright-step";
+import { type CardRefusal, Refusal, SettledLine, approvalChanges, settledBy, useCardAction } from "./cardActions";
+import { type WriteOutcome, focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
 
 export { CharterCard } from "./CharterCard";
 export type { CharterCardProps } from "./CharterCard";
 import { useQuestionDraft } from "../approvals/question-drafts";
 
-/** What Always says when the approval did not come from a playbook session. */
-export const ALWAYS_INELIGIBLE = "Always needs an approval from a playbook session; approve once";
+export { ALWAYS_INELIGIBLE };
 
 export const LAST_DRY_RUN_GAP = "Last dry run: not available from the kernel yet";
 
@@ -41,6 +42,21 @@ export interface ApprovalCardProps {
   readonly agent: string;
   /** The kernel's playbooks, for the link's slug; `undefined` while unread. */
   readonly playbooks: readonly PlaybookListing[] | undefined;
+  /** The kernel took the owner's answer: a screen that keeps its own list drops the card now. */
+  readonly onAnswered?: () => void;
+}
+
+/** What a card says once an answer came back: nothing, a refusal under it, or that it already had its answer (in place of its buttons). */
+function useAnswer(onAnswered: (() => void) | undefined, question = false) {
+  const [refusal, setRefusal] = useState<CardRefusal>("");
+  const [settled, setSettled] = useState<string | undefined>(undefined);
+  const land = (outcome: WriteOutcome<unknown>): void => {
+    const already = settledBy(outcome, question);
+    setSettled(already);
+    setRefusal(outcome.ok || already !== undefined ? "" : outcome.failure);
+    if (outcome.ok) onAnswered?.();
+  };
+  return { refusal, setRefusal, settled, land };
 }
 
 /**
@@ -63,8 +79,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
  * The Approvals screen's `QuestionCard` shows the options and the note; Submit sends the same request its Answer does
  * (`POST /approvals/:id/approve` with `decision: "once"`, `answers`, `notes`), and Decline its deny. No Always, ever.
  */
-function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardProps & { readonly questions: readonly OwnerQuestion[] }) {
-  const [refusal, setRefusal] = useState<CardRefusal>("");
+function QuestionApprovalCard({ api, approval, agent, questions, onAnswered }: ApprovalCardProps & { readonly questions: readonly OwnerQuestion[] }) {
+  const { refusal, setRefusal, settled, land } = useAnswer(onAnswered, true);
   const [draft, setDraft] = useQuestionDraft(approval.id);
   const { busy, act } = useCardAction();
   const help = useCardHelp(api, approval);
@@ -82,37 +98,42 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
       const body = { decision: "once", ...questionBody(questions, sent), ...(answer?.recommended === true ? { recommended: true } : {}) };
       const outcome = await write(api, "/approvals/:id/approve", params, body, changes);
       if (outcome.ok) setDraft(EMPTY_DRAFT);
-      setRefusal(outcome.ok ? "" : outcome.failure);
+      land(outcome);
     });
   };
   const decline = (): void =>
     act("deny", async () => {
-      const outcome = await write(api, "/approvals/:id/deny", params, undefined, changes);
-      setRefusal(outcome.ok ? "" : outcome.failure);
+      land(await write(api, "/approvals/:id/deny", params, undefined, changes));
     });
   return (
     <div className="chat-approval" data-approval={approval.id}>
       <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, /^Question:/.test(approval.action) ? approval.action : `Question: ${approval.action}`)}>
-        <CardHeader id={approval.id} title={approval.action} />
+        <CardHeader id={approval.id} title={approval.action} settled={settled !== undefined} />
         <div className="eventcard-approval-body">
-          <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} draft={draft} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null} help={help}>
-            <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} verb="Submit" />
+          <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} draft={draft} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null || settled !== undefined} help={help}>
+            <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null || settled !== undefined} verb="Submit" />
           </CardAdvicePanel>
           {/* A lane question has no requester in chat: the card's own line names the lane and its run. */}
           {laneQuestionOf(approval) === undefined ? <p className="eventcard-approval-reason">{approvalSourceText(approval)}</p> : null}
         </div>
         <div className="eventcard-approval-actions">
-          <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null || waiverNoteMissing(questions, draft)} onClick={() => submit()}>
-            Submit
-          </button>
-          <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={decline}>
-            Decline
-          </button>
+          {settled !== undefined ? (
+            <SettledLine text={settled} />
+          ) : (
+            <>
+              <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null || waiverNoteMissing(questions, draft)} onClick={() => submit()}>
+                Submit
+              </button>
+              <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={decline}>
+                Decline
+              </button>
+            </>
+          )}
           <button type="button" className="eventcard-btn eventcard-btn-ghost" onClick={() => navigate("#/approvals")}>
             Full payload
           </button>
         </div>
-        <HelpHoldLine state={help} disabled={busy !== null} />
+        {settled !== undefined ? null : <HelpHoldLine state={help} disabled={busy !== null} />}
       </div>
       <Refusal refusal={refusal} />
     </div>
@@ -120,35 +141,40 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
 }
 
 /** An email to send (D220): the whole email, as on the Approvals screen, with the kernel's answers. */
-function EmailApprovalCard({ api, approval, agent, email }: ApprovalCardProps & { readonly email: EmailApproval }) {
-  const [refusal, setRefusal] = useState<CardRefusal>("");
+function EmailApprovalCard({ api, approval, agent, email, onAnswered }: ApprovalCardProps & { readonly email: EmailApproval }) {
+  const { refusal, settled, land } = useAnswer(onAnswered);
   const { busy, act } = useCardAction();
   const held = heldChoiceLabels(approval);
   const answer = (path: "/approvals/:id/approve" | "/approvals/:id/deny", gmailAlways = false): void =>
     act(path, async () => {
-      const outcome = await write(api, path, { id: approval.id }, path === "/approvals/:id/approve" ? { decision: "once", ...(gmailAlways ? { gmail_always: true } : {}) } : undefined, approvalChanges(agent));
-      setRefusal(outcome.ok ? "" : outcome.failure);
+      land(await write(api, path, { id: approval.id }, path === "/approvals/:id/approve" ? { decision: "once", ...(gmailAlways ? { gmail_always: true } : {}) } : undefined, approvalChanges(agent)));
     });
   const title = emailTitle(approval, email);
   return (
     <div className="chat-approval" data-approval={approval.id}>
       <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, title)}>
-        <CardHeader id={approval.id} title={title} />
+        <CardHeader id={approval.id} title={title} settled={settled !== undefined} />
         <div className="eventcard-approval-body">
           <EmailCard api={api} approval={approval} email={email} />
         </div>
         <div className="eventcard-approval-actions">
-          <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null || held === undefined} onClick={() => answer("/approvals/:id/approve")}>
-            {held?.once ?? "Send"}
-          </button>
-          {approval.gmail_always === undefined || approval.email_needs !== undefined ? null : (
-            <button type="button" className="eventcard-btn eventcard-btn-secondary" disabled={busy !== null} onClick={() => answer("/approvals/:id/approve", true)}>
-              {printable(approval.gmail_always.label)}
-            </button>
+          {settled !== undefined ? (
+            <SettledLine text={settled} />
+          ) : (
+            <>
+              <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null || held === undefined} onClick={() => answer("/approvals/:id/approve")}>
+                {held?.once ?? "Send"}
+              </button>
+              {approval.gmail_always === undefined || approval.email_needs !== undefined ? null : (
+                <button type="button" className="eventcard-btn eventcard-btn-secondary" disabled={busy !== null} onClick={() => answer("/approvals/:id/approve", true)}>
+                  {printable(approval.gmail_always.label)}
+                </button>
+              )}
+              <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={() => answer("/approvals/:id/deny")}>
+                {held?.deny ?? "Don't send"}
+              </button>
+            </>
           )}
-          <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={() => answer("/approvals/:id/deny")}>
-            {held?.deny ?? "Don't send"}
-          </button>
           <button type="button" className="eventcard-btn eventcard-btn-ghost" onClick={() => navigate(`#/approvals/${approval.id}`)}>
             Open in Approvals
           </button>
@@ -160,8 +186,8 @@ function EmailApprovalCard({ api, approval, agent, email }: ApprovalCardProps & 
 }
 
 /** Any other pending approval: EventCard's Allow once / Always / Deny, or a kernel-held card's own two answers (D107). */
-function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardProps) {
-  const [refusal, setRefusal] = useState<CardRefusal>("");
+function ActionApprovalCard({ api, approval, agent, playbooks, onAnswered }: ApprovalCardProps) {
+  const { refusal, setRefusal, settled, land } = useAnswer(onAnswered);
   // EventCard's approval buttons take no `loading`, so the guard only drops repeats here.
   const { act } = useCardAction();
   const changes = approvalChanges(agent);
@@ -173,10 +199,11 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
   // D107: a kernel-held card (the run-login card's Retry / Leave it, ...) says what the kernel will do, and has no Always.
   const held = heldChoiceLabels(approval);
   const access = accessRequestOf(approval);
+  const step = loomwrightStepWords(approval);
+  const summary = access?.lines.map((l) => (l.label === undefined ? l.text : `${l.label}: ${l.text}`)).join("\n") ?? approval.display ?? step?.lines.join("\n");
   const decide = (decision: "once" | "always"): void =>
     act(decision, async () => {
-      const outcome = await write(api, "/approvals/:id/approve", params, { decision }, changes);
-      setRefusal(outcome.ok ? "" : outcome.failure);
+      land(await write(api, "/approvals/:id/approve", params, { decision }, changes));
     });
   return (
     <div className="chat-approval" data-approval={approval.id}>
@@ -186,13 +213,16 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
         approval={{
           id: String(approval.id),
           requestingAgent: approval.requesting_agent,
-          title: access?.title ?? approval.action,
-          summary: access?.lines.map((l) => (l.label === undefined ? l.text : `${l.label}: ${l.text}`)).join("\n") ?? approval.display ?? approval.action,
+          title: access?.title ?? step?.title ?? approval.action,
+          // With nothing more to say than the title, the card doesn't say it twice.
+          ...(summary === undefined ? {} : { summary }),
           reason: approvalSourceText(approval),
         }}
         onAllowOnce={() => decide("once")}
-        // A merge, a memory proposal or a skill proposal is asked every time, as on the Approvals screen: no Always button, and ⇧A sends nothing.
-        offerAlways={held === undefined && !merge && !memory && !skill}
+        // A merge, a memory proposal or a skill proposal is asked every time, and a card no playbook asked for can't have a
+        // standing allowance: no Always button, as on the Approvals screen, and ⇧A says why and sends nothing.
+        offerAlways={held === undefined && !merge && !memory && !skill && alwaysRefusalFor(approval) === undefined}
+        {...(settled === undefined ? {} : { settled: <SettledLine text={settled} /> })}
         {...(held === undefined ? {} : { allowLabel: held.once, denyLabel: held.deny })}
         onAlways={() => {
           if (held !== undefined) {
@@ -212,16 +242,16 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
             return;
           }
           // The app sees only this part of the kernel's `alwaysRefusal`; the kernel's 409 covers the rest.
-          if (approval.playbook === null) {
-            setRefusal(ALWAYS_INELIGIBLE);
+          const ineligible = alwaysRefusalFor(approval);
+          if (ineligible !== undefined) {
+            setRefusal(ineligible);
             return;
           }
           decide("always");
         }}
         onDeny={() =>
           act("deny", async () => {
-            const outcome = await write(api, "/approvals/:id/deny", params, undefined, changes);
-            setRefusal(outcome.ok ? "" : outcome.failure);
+            land(await write(api, "/approvals/:id/deny", params, undefined, changes));
           })
         }
         onFullPayload={() => navigate("#/approvals")}

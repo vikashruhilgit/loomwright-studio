@@ -2,7 +2,6 @@
 // writes start or continue a `/product-owner` session in the owner's name; the kernel refuses them to a session.
 // The session's questions and held steps are answered through the existing approval routes (the chat's cards).
 import type {
-  ApprovalsResponse,
   RequirementCloseDraftsBody,
   RequirementCloseDraftsResponse,
   RequirementFileResponse,
@@ -43,6 +42,3 @@ export const closeThreadDrafts = (api: StudioBridge, thread: number, body: Requi
 /** The session manager's own Stop of the running turn's session. */
 export const stopRequirementTurn = (api: StudioBridge, session: number): Promise<Reply<SessionControlResponse>> =>
   send(api, { method: "POST", path: "/sessions/:id/stop", params: { id: session } });
-
-/** The pending approvals (the thread shows those its sessions asked for). */
-export const readPendingApprovals = (api: StudioBridge): Promise<Reply<ApprovalsResponse>> => send(api, { method: "GET", path: "/approvals" });

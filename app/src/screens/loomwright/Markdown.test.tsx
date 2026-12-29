@@ -66,6 +66,13 @@ describe("Markdown", () => {
     ]);
   });
 
+  it("an underscore inside a word is part of the word; a word in underscores is still emphasis", () => {
+    const { container } = render(<Markdown text={"It accepts claim_lost, claim_unreadable and pr_é_x. This _word_ and (_two words_), not a_b_ or _c_d."} />);
+    expect([...container.querySelectorAll("em")].map((e) => e.textContent)).toEqual(["word", "two words"]);
+    expect(container.textContent).toContain("claim_lost, claim_unreadable and pr_é_x");
+    expect(container.textContent).toContain("not a_b_ or _c_d.");
+  });
+
   it("reads a double-backtick code span, backticks inside included", () => {
     const { container } = render(
       <Markdown text={"Run `` bash x.sh `a` `` now, or `y`."} />,
