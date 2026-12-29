@@ -77,7 +77,7 @@ export interface OwnerBrowser {
   readonly origins: (store: TabStore) => readonly string[] | undefined;
   /** The store was emptied, so its origins no longer matter. Ignored while it has a tab, which can have stored something since. */
   readonly emptied: (store: TabStore) => void;
-  /** The hosts the tab was on or headed for in its present store since the owner last typed an address, each with its first and its last turn. Undefined when there were too many. Never for the window or a log. */
+  /** The hosts the tab was on or headed for in its present store, each with its first and its last turn. Undefined when there were too many. Never for the window or a log. */
   readonly visits: (tab: number) => ReadonlyMap<string, Visit> | undefined;
   /** The store itself, with everything its pages are held to. */
   readonly session: (store: TabStore) => Session;
@@ -89,11 +89,15 @@ export interface OwnerBrowser {
   readonly wait: (address: string) => number | undefined;
   /** Closes these tabs together. */
   readonly close: (tabs: readonly number[]) => void;
+  /** Ends the store's tabs and begins with a new, empty store in its place, for when the old one no longer answers. No page is left that could reach the old one. */
+  readonly renew: (store: TabStore) => void;
   /** The owner hears the kept page in sight, with Studio in front. */
   readonly heard: () => boolean;
 }
 /** Counted up in one tab when it sets out: of two visits the later one has the higher number. */
 export interface Visit {
+  /** It was before the address the owner typed last, so it has nothing to do with where the tab went from there. */
+  readonly before?: true;
   readonly first: number;
   readonly last: number;
 }
@@ -120,6 +124,8 @@ export interface OwnerBrowserOptions {
 
 interface Store {
   readonly name: TabStore;
+  /** How often it was replaced. */
+  renewed: number;
   session: Session | undefined;
   started: Promise<{ readonly store: Session; readonly proxy: GuardProxy }> | undefined;
   running: GuardProxy | undefined;
@@ -176,7 +182,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   /** The open tab, or undefined for Wright's. */
   let open: number | undefined;
   let nextId = 1;
-  const newStore = (name: TabStore): Store => ({ name, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set() });
+  const newStore = (name: TabStore): Store => ({ name, renewed: 0, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set() });
   const stores: Readonly<Record<TabStore, Store>> = { own: newStore("own"), kept: newStore("kept") };
   let wanted: unknown = null;
   let covered = false;
@@ -292,8 +298,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   };
 
   /** Everything a store's pages are held to. No session of a store is handed out without it. */
-  function lockStore({ name, origins }: Store): Session {
-    const store = session.fromPartition(PARTITIONS[name], { cache: false });
+  function lockStore({ name, renewed, origins }: Store): Session {
+    const store = session.fromPartition(renewed === 0 ? PARTITIONS[name] : `${PARTITIONS[name]}-${renewed}`, { cache: false });
     store.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
     store.setPermissionCheckHandler(() => false);
     store.setDevicePermissionHandler(() => false);
@@ -353,7 +359,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   const seen = (origins: Set<string>, address: string): void => void (origins.size <= mostPlaces && origins.add(new URL(address).origin));
   /** `turn`: when it set out, because a slow lookup can be told of late. */
   function visited(tab: Tab, host: string, turn: number): void {
-    const known = tab.visits.get(host) ?? { first: turn, last: turn };
+    const earlier = tab.visits.get(host);
+    const known = earlier === undefined || earlier.before === true ? { first: turn, last: turn } : earlier;
     if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
   }
 
@@ -667,7 +674,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       if (address === undefined) return;
       next = { tab: tab.id, ofPage: false, arrived: false };
       // Another way begins. Where the tab was before has nothing to do with where it goes now.
-      if (!unchanged && refuse(address) === undefined) tab.visits = new Map();
+      if (!unchanged && refuse(address) === undefined) tab.visits = new Map([...tab.visits].map(([host, visit]) => [host, { ...visit, before: true }]));
       // The page may have chosen the address that stands there, so Enter alone doesn't take it into the kept store. Out of it, it may.
       return void load(tab, address, unchanged && tab.store === stores.own ? stores.own : choose(address));
     }
@@ -817,6 +824,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       return id;
     },
     close: (ids) => closeAll((tab) => ids.includes(tab.id)),
+    renew: (name) => {
+      const store = stores[name];
+      endStore(store);
+      // What it still holds is only in memory. If it does answer one day, that goes too.
+      store.session?.clearData().catch(() => undefined);
+      store.session = undefined;
+      store.renewed += 1;
+      store.origins.clear();
+    },
     heard: () => {
       const tab = byId(open);
       if (tab?.store !== stores.kept || tab.page === undefined || shown?.covered !== false || shown.view !== tab.page.view || tab.page.contents.isDestroyed()) return false;

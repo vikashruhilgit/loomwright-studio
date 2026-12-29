@@ -57,7 +57,7 @@ test.afterAll(() => void server.close());
 test.beforeEach(() => {
   sent = [];
   output = "";
-  profile = mkdtempSync(join(tmpdir(), "studio-signed-in-e2e-"));
+  profile = mkdtempSync(join(tmpdir(), "studio-tabs-e2e-"));
 });
 test.afterEach(async () => {
   await app?.close();
@@ -102,13 +102,14 @@ async function go(address: string): Promise<number> {
 /** Signs in on a site in an ordinary tab and says so. */
 async function signIn(site: string): Promise<number> {
   const id = await go(`${site}sign-in`);
-  expect(await call("keep", id)).toBe("saved");
+  expect(await call("keep", id)).toEqual({ kept: true, saved: true, left: false });
   await there(id, `${site}sign-in`);
   return id;
 }
 const pages = (): Promise<number> => studio().evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getURL().startsWith("http")).length);
 /** What Chromium holds in a store. */
-const held = (store: "kept" | "own" = "kept"): Promise<string[]> => studio().evaluate(async ({ session }, name) => (await session.fromPartition(name).cookies.get({})).map((c) => `${c.domain} ${c.name}`).sort(), `studio-${store}-tabs`);
+const held = (store: "kept" | "own" = "kept"): Promise<string[]> =>
+  studio().evaluate(async (_electron, [handle, name]) => ((await (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.session(name).cookies.get({})) ?? []).map((c) => `${c.domain} ${c.name}`).filter((c) => !c.startsWith("studio.invalid")).sort(), [OWN_TABS_TEST_HANDLE, store] as const);
 const files = () => readdirSync(profile, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
 /** Every file that has the made-up sign-in in plain sight. */
 const plain = (): string[] => files().filter((entry) => readFileSync(join(entry.parentPath, entry.name)).includes(MARKER)).map((entry) => entry.name);
@@ -214,14 +215,14 @@ test("the screen's lock, sleep and another person's account lock it at once, and
 });
 
 test("the owner's own keys in a page keep it open, and it locks once they stop", async () => {
-  await start(3_000);
+  await start(6_000);
   await signIn(SHOP);
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < 14; i += 1) {
     await studio().evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.sendInputEvent({ type: "keyDown", keyCode: "a" }));
     await new Promise((done) => setTimeout(done, 600));
   }
   expect(await call("locked")).toBe(false);
-  await expect.poll(() => call("locked"), { timeout: 10_000 }).toBe(true);
+  await expect.poll(() => call("locked"), { timeout: 15_000 }).toBe(true);
   expect(await pages()).toBe(0);
 });
 
@@ -258,7 +259,7 @@ test("a page that keeps setting cookies leaves none behind when it is signed out
   // All of it runs inside the app, and starts from its own loop. A call from here can cut into Node in the middle of a read, and
   // stopping the browser at that point is an error that Studio itself can't make.
   const left = await studio().evaluate(
-    ({ session }, [handle, tabsHandle, address]) =>
+    (_electron, [handle, tabsHandle, address]) =>
       new Promise<string[]>((done, fail) => {
         const sites = (globalThis as unknown as Record<string, SignedInSites>)[handle] as SignedInSites;
         const tabs = (globalThis as unknown as Record<string, OwnerBrowser>)[tabsHandle] as OwnerBrowser;
@@ -272,12 +273,13 @@ test("a page that keeps setting cookies leaves none behind when it is signed out
             for (let tries = 0; tries < 100 && tabs.state().tabs.find((tab) => tab.id === id)?.page !== true; tries += 1) await wait(20);
             await wait(100);
             const kept = await sites.keep(id ?? 0);
-            if (kept !== "saved") found.push(`round ${i}: ${kept}`);
+            if (!kept.kept || !kept.saved || kept.left) found.push(`round ${i}: ${JSON.stringify(kept)}`);
+            for (const cookie of await tabs.session("own").cookies.get({})) found.push(`round ${i}: ordinary after keeping ${cookie.name}`);
             await wait(60 + i * 3);
             const said = await sites.signOutOfEverything();
             if (!said.ok) found.push(`round ${i}: ${said.why}`);
             await wait(100);
-            for (const store of ["studio-kept-tabs", "studio-own-tabs"]) for (const cookie of await session.fromPartition(store).cookies.get({})) found.push(`round ${i}: ${store} ${cookie.name}`);
+            for (const store of ["kept", "own"] as const) for (const cookie of await tabs.session(store).cookies.get({})) found.push(`round ${i}: ${store} ${cookie.name}`);
           }
           return found;
         };

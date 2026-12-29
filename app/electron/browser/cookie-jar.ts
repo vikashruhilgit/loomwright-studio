@@ -38,6 +38,8 @@ export interface CookieJar {
 
 const CLEAR_TRIES = 20;
 const CLEAR_WAIT_MS = 50;
+/** The blank page goes after this in any case, also when Chromium never answers. */
+const PAGE_MS = 10_000;
 
 export const hostOf = (cookie: Pick<JarCookie, "domain">): string => cookie.domain.replace(/^\./, "");
 /** Two cookies with the same one take each other's place. */
@@ -67,13 +69,18 @@ type Ask = (call: string, given?: Record<string, unknown>) => Promise<unknown>;
 export function createCookieJar(store: () => Session): CookieJar {
   async function asking<T>(work: (ask: Ask) => Promise<T>): Promise<T> {
     const { webContents: page } = new WebContentsView({ webPreferences: { session: store(), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const close = (): void => {
+      if (!page.isDestroyed()) page.close({ waitForBeforeUnload: false });
+    };
+    const timer = setTimeout(close, PAGE_MS);
     try {
       page.setWindowOpenHandler(() => ({ action: "deny" }));
       await page.loadURL("about:blank");
       page.debugger.attach("1.3");
       return await work((call, given) => page.debugger.sendCommand(call, given));
     } finally {
-      if (!page.isDestroyed()) page.close({ waitForBeforeUnload: false });
+      clearTimeout(timer);
+      close();
     }
   }
   const all = (): Promise<readonly JarCookie[]> =>
@@ -91,8 +98,9 @@ export function createCookieJar(store: () => Session): CookieJar {
     clear: async (origins) => {
       if (origins.length === 0) return;
       // Each reaches what the other leaves: the site inside others, and others inside the site.
-      await store().clearData({ origins: [...origins], originMatchingMode: "origin-in-all-contexts" });
-      await store().clearData({ origins: [...origins] });
+      const own = store();
+      await own.clearData({ origins: [...origins], originMatchingMode: "origin-in-all-contexts" });
+      await own.clearData({ origins: [...origins] });
     },
     empty: async () => {
       const own = store();

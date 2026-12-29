@@ -34,17 +34,17 @@ Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md). Code: `ap
 
 | Call | Asks the owner | Does |
 |---|---|---|
-| `keep` | once, if others are saved and locked | moves the site of an ordinary tab, with its sign-in and all its tabs, to the kept store and saves it. Any answer but `saved` and `not-saved` leaves the tab as it was |
-| `saveAgain` | no | after `not-saved` |
+| `keep` | once, if others are saved and locked | moves the site of an ordinary tab, with its sign-in and all its tabs, to the kept store and saves it. `kept: false` leaves the tab as it was; otherwise `saved` and `left` say whether the file has it and whether ordinary tabs may still be signed in there |
+| `saveAgain` | no | after an answer without `saved` |
 | `unlock` | once, if anything is saved | brings the saved cookies back, and the tabs, which load when picked. `refused` can't be helped by asking again; signing out of everything clears the way |
 | `lock` | no | closes the kept tabs at once, empties the store, saves the last change |
-| `signOutOf` | no | one site: writes the file without it, closes its tabs, clears what it stored. If something may be left, it locks |
+| `signOutOf` | no | one site: writes the file without it, closes its tabs and those that had been there, clears what it stored. If something may be left, it locks |
 | `signOutOfEverything` | no | closes all the owner's tabs, empties every store and deletes the saved sign-ins. The next start deletes the public browser's folder too, with whatever it has stored since. A failure means that something may be left |
 | `storeFor` | no | which store an address opens in |
 
 `main.ts` calls `lock` when the screen locks, the Mac sleeps, another account comes to the front, and on quit. Quitting doesn't wait for the file: a change of the last five seconds can be lost.
 
-One locked file, `signed-in`, holds the list of kept sites and their lasting cookies. If it can't be written, the older one stays, and the next change or the lock tries again. If it would be over 4 MiB, the largest sites are left out. If Chromium's network process ends, its store is gone, so Studio locks without saving. The first call after that can go to the process that is gone and get no answer, so Studio asks again until the new one answers. If a lock can't empty the store, it stays locked and every unlock empties it first or fails.
+One locked file, `signed-in`, holds the list of kept sites and their lasting cookies. If it can't be written, the older one stays, and the next change or the lock tries again. If it would be over 4 MiB, the largest sites are left out. If Chromium's network process ends, its store is gone, so Studio locks without saving. A mark in the store (a cookie for `studio.invalid`, sent to nobody) tells an empty store from a lost one, so a lost one never replaces the file. A store that can't be emptied, or doesn't answer within ten seconds, is given up for a new one (`renew`).
 
 **The cookies** go through `cookie-jar.ts`: Chromium's debugging calls on a blank page of Studio's own, because Electron's cookie calls leave out which surrounding site a cookie is tied to.
 

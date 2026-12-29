@@ -25,6 +25,8 @@ const electron = vi.hoisted(() => {
     setPermissionCheckHandler(handler: unknown): void { this.set.set("check", handler); }
     setDevicePermissionHandler(handler: unknown): void { this.set.set("device", handler); }
     setSpellCheckerEnabled(): void {}
+    cleared = 0;
+    async clearData(): Promise<void> { this.cleared += 1; }
     async setProxy(proxy: unknown): Promise<void> { this.set.set("proxy", proxy); }
   }
   class FakeContents extends Emitter {
@@ -1121,7 +1123,24 @@ describe("the two stores", () => {
     await ask("studio-kept-tabs", shop.id, "https://shop.example/");
     browser.act({ do: "open", tab: 1, words: "https://mail.example/" });
     await settled();
-    expect([...(browser.visits(1) ?? [])].map(([host]) => host)).not.toContain("shop.example");
+    expect(browser.visits(1)?.get("shop.example")).toMatchObject({ before: true });
+    await ask("studio-kept-tabs", shop.id, "https://login.example/");
+    await ask("studio-kept-tabs", shop.id, "https://shop.example/");
+    const [login, back] = ["login.example", "shop.example"].map((host) => browser.visits(1)?.get(host));
+    expect(back?.before).toBeUndefined();
+    expect(back?.first).toBeGreaterThan(login?.first ?? 99);
+  });
+
+  it("begins again with an empty store of its own, held to the same, and leaves the ordinary one alone", async () => {
+    const [plain, shop] = [await opened(), await opened("https://shop.example/")];
+    const old = electron.hooks.stores.get("studio-kept-tabs");
+    await ask("studio-kept-tabs", shop.id, "https://shop.example/");
+    browser.renew("kept");
+    expect([shop.destroyed, plain.destroyed, old?.cleared, browser.origins("kept")]).toEqual([true, false, 1, []]);
+    const next = await opened("https://shop.example/");
+    expect(storeOf(next)).toBe("studio-kept-tabs-1");
+    const made = electron.hooks.stores.get("studio-kept-tabs-1");
+    expect([[...(made?.set.keys() ?? [])], [...(made?.web.keys() ?? [])]]).toEqual([[...(old?.set.keys() ?? [])], [...(old?.web.keys() ?? [])]]);
   });
 
   it("names whole addresses to the main process alone, and hands out each store with its locks", async () => {
