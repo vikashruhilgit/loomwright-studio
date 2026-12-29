@@ -103,7 +103,12 @@ test("from the owner's yes to the running kernel, with everything breaking off o
 
   // And now the whole way.
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByTestId("sidebar")).toBeVisible({ timeout: 5 * 60_000 });
+  await expect(heading(page, "Wright's kernel is running")).toBeVisible({ timeout: 5 * 60_000 });
+  // The kernel in Studio's Linux answers the page: GitHub can be connected, and no key is there.
+  await expect(page.getByRole("button", { name: "Connect" })).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByLabel("API key")).toBeVisible();
+  await page.getByRole("button", { name: "Do this later" }).click();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
   await expect(page.getByTestId("windows-setup")).toHaveCount(0);
   expect(await linux()).toBe("whole");
   expect(await page.evaluate(() => (window as unknown as { api: { connection(): Promise<{ state: string }> } }).api.connection())).toMatchObject({ state: "connected" });

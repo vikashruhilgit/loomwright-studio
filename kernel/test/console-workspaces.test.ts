@@ -446,7 +446,7 @@ describe("only the owner writes the list (AC7)", () => {
     expect(workspacesPart.subcommands).toBeUndefined();
   });
 
-  it("(c) the three routes are console routes that need the bearer token: an unauthenticated POST /workspaces answers 401 and writes nothing", async () => {
+  it("(c) every route is a console route that needs the bearer token: an unauthenticated POST /workspaces answers 401 and writes nothing", async () => {
     // Its own step: a merge refusal (an unauthenticated non-GET) must not read as the 401 check.
     let merged: MergedContributions | undefined;
     expect(() => {
@@ -457,6 +457,9 @@ describe("only the owner writes the list (AC7)", () => {
       ["console", "GET", "/workspaces", undefined],
       ["console", "POST", "/workspaces", undefined],
       ["console", "POST", "/workspaces/:id/remove", undefined],
+      ["console", "GET", "/workspaces/copies", undefined],
+      ["console", "POST", "/workspaces/copies", undefined],
+      ["console", "POST", "/workspaces/copies/stop", undefined],
     ]);
     const server = await startApiServer(
       {
@@ -494,6 +497,11 @@ describe("only the owner writes the list (AC7)", () => {
     expect(rowCount()).toBe(1);
     expect((await post("/workspaces/1/remove", false)).status).toBe(401);
     expect(rowCount()).toBe(1);
+    for (const path of ["/workspaces/copies", "/workspaces/copies/stop"]) {
+      expect((await post(path, false)).status, path).toBe(401);
+      // With the token the route itself answers: no project is copied on this computer.
+      expect((await post(path, true)).status, path).toBe(409);
+    }
     // Not a phase 1 route: only the console contributes it.
     expect(PHASE1_ROUTES.filter((r) => r.path.startsWith("/workspaces"))).toEqual([]);
   });

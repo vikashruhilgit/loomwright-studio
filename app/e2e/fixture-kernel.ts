@@ -44,6 +44,7 @@ import type {
   ThreadStartFreshResponse,
   ThreadSummarizeResponse,
   TriggerFiresResponse,
+  ProjectCopiesResponse,
 } from "../src/api/contract";
 
 /** The fixture's token: the kernel's shape (64 lowercase hex characters), never a real one. */
@@ -168,6 +169,7 @@ const DEFAULT_ROUTES: Partial<Record<RouteKey, FixtureRoute>> = {
   "GET /status": () => ({ status: 200, body: cannedStatus() }),
   "GET /connectors": () => ({ status: 200, body: { connectors: [] } satisfies ConnectorsResponse }),
   "GET /connectors/github/repos": () => ({ status: 200, body: { repos: [], verified_at: null } satisfies ConnectorReposResponse }),
+  "GET /workspaces/copies": () => ({ status: 200, body: { connected: false, projects: [] } satisfies ProjectCopiesResponse }),
   "GET /drafts": () => ({ status: 200, body: { drafts: [] } satisfies DraftsResponse }),
   "GET /tasks": () => ({ status: 200, body: { groups: [], next_before: null, skipped: null } satisfies TasksResponse }),
   // The history of the item asked for: a bare card, nothing recorded against it.

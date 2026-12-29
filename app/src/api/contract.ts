@@ -32,6 +32,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
  */
 export type RouteOrigin =
   | "phase-1"
+  | "d267"
   | "brain"
   | "notifications"
   | "approvals"
@@ -281,6 +282,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces/:id/remove", origin: "p8-item-18" },
+  { method: "GET", path: "/workspaces/copies", origin: "d267" },
+  { method: "POST", path: "/workspaces/copies", origin: "d267" },
+  { method: "POST", path: "/workspaces/copies/stop", origin: "d267" },
   { method: "GET", path: "/automate/paused-runs", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/resume", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/reply", origin: "d42" },
@@ -2921,6 +2925,9 @@ export interface ContractRouteMap {
   "GET /workspaces": Route<SavedWorkspacesQuery, undefined, SavedWorkspacesResponse>;
   "POST /workspaces": Route<NoQuery, SaveWorkspaceBody, SaveWorkspaceResponse>;
   "POST /workspaces/:id/remove": Route<NoQuery, undefined, RemoveWorkspaceResponse>;
+  "GET /workspaces/copies": Route<NoQuery, undefined, ProjectCopiesResponse>;
+  "POST /workspaces/copies": Route<NoQuery, ProjectCopyBody, ProjectCopyResponse>;
+  "POST /workspaces/copies/stop": Route<NoQuery, ProjectCopyBody, ProjectCopyResponse>;
   "GET /automate/paused-runs": Route<NoQuery, undefined, PausedRunsResponse>;
   "POST /automate/paused-runs/:run_id/resume": Route<NoQuery, PausedRunResumeBody, PausedRunResumeResponse>;
   "POST /automate/paused-runs/:run_id/reply": Route<NoQuery, PausedRunReplyBody, PausedRunReplyResponse>;
@@ -4168,6 +4175,32 @@ export interface ThreadRenameResponse {
  * `EACCES`/`EPERM`). Only `ready` is a folder a crew member can use.
  */
 export type SavedWorkspaceState = "ready" | "missing" | "unreadable";
+
+/** Why a project isn't in Studio's Linux (D267). `taken`: something else is in its folder. `git`: git stopped. */
+export type ProjectCopyStop = "no_access" | "offline" | "space" | "taken" | "git";
+
+/** One project GitHub lets Studio see, on a Windows PC: whether Studio's own copy of it is here (D267). */
+export type ProjectCopy =
+  | { readonly repo: string; readonly state: "none" | "done" }
+  /** `percent`: git's own. `mb`: what has come so far. Nobody knows the whole before the end. */
+  | { readonly repo: string; readonly state: "copying"; readonly percent: number; readonly mb: number }
+  /** `said`: git's last words. Untrusted text. */
+  | { readonly repo: string; readonly state: "failed"; readonly why: ProjectCopyStop; readonly at: IsoTime; readonly said?: string };
+
+/** `GET /workspaces/copies`. On a Mac, and with no GitHub connection, `connected` is false and there are none. */
+export interface ProjectCopiesResponse {
+  readonly connected: boolean;
+  readonly projects: readonly ProjectCopy[];
+}
+
+/** `POST /workspaces/copies` (202; 409 `not_here`, `kill_switch_engaged`; 404 `repo_not_reached`) and `…/stop` (200). */
+export interface ProjectCopyBody {
+  readonly repo: string;
+}
+
+export interface ProjectCopyResponse {
+  readonly project: ProjectCopy;
+}
 
 /** One saved workspace. */
 export interface SavedWorkspace {
@@ -5473,15 +5506,17 @@ export type SetupState =
   | { readonly step: "restart"; readonly refused: boolean }
   | { readonly step: "linux"; readonly percent: number }
   | { readonly step: "kernel" }
+  /** The kernel runs: the Claude key, GitHub and the first project, each of which can wait (D267). */
+  | { readonly step: "accounts" }
   | { readonly step: "failed"; readonly failure: SetupFailure };
 
 /** What the owner can press. The main process does only what fits the step it is at. */
-export const SETUP_ACTIONS = ["go", "check", "restart", "later", "help"] as const;
+export const SETUP_ACTIONS = ["go", "check", "restart", "later", "help", "open"] as const;
 export type SetupAction = (typeof SETUP_ACTIONS)[number];
 
 export interface SetupBridge {
   get(): Promise<SetupState>;
-  /** `go`: the yes, or try again. `check`: read the PC again. `help`: open Windows' own page for the reason shown. */
+  /** `go`: the yes, or try again. `check`: read the PC again. `help`: open Windows' own page for the reason shown. `open`: from the accounts to Studio. */
   press(action: SetupAction): Promise<void>;
   onState(listener: (state: SetupState) => void): () => void;
 }

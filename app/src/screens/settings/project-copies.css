@@ -1,0 +1,80 @@
+/* The projects GitHub lets Studio see, each with Studio's own copy or a way to make one (D267). */
+.copies {
+  display: grid;
+  gap: var(--space-2);
+}
+/* The frame of the table above it in Settings. */
+.copies-card {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.copies-card .copies-none {
+  padding: var(--space-2) 0;
+}
+.copies-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.copies-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--row-height);
+  padding: var(--space-2) 0;
+}
+.copies-list li + li {
+  border-top: 1px solid var(--hairline);
+}
+.copies-list strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.copies small,
+.copies-here,
+.copies-none p,
+p.copies-failed {
+  display: block;
+  margin: 0;
+  color: var(--ink-secondary);
+  font: var(--type-caption-weight) var(--type-caption-size) / var(--type-caption-line) var(--type-caption-family);
+}
+.copies-list li[data-state="done"] .copies-here {
+  color: var(--ok);
+}
+.copies .copies-failed {
+  color: var(--danger);
+}
+.copies-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.copies-none p {
+  flex: 1 1 100%;
+}
+.copies-bar {
+  height: 6px;
+  margin-top: var(--space-2);
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+}
+.copies-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+@media (forced-colors: active) {
+  .copies-bar {
+    border: 1px solid CanvasText;
+  }
+  .copies-bar i {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
