@@ -7,7 +7,7 @@ Part of [the architecture](../ARCHITECTURE.md). One file installs Studio on a Wi
 - **One file for Intel and ARM.** It takes the part for the PC's chip.
 - **For this Windows user only,** in `%LOCALAPPDATA%\Programs\loomwright-studio-app`. It asks for no administrator.
 - **One double-click.** It shows the standard installer window and opens Studio. It makes a shortcut on the desktop and one in the Start menu.
-- **[Studio's Linux](studios-linux.md) comes with it,** as `resources\studio-linux.tar.gz`. The installer doesn't put it into WSL. That is the first start's part, which is a change of its own; without it the app opens but no kernel starts.
+- **[Studio's Linux](studios-linux.md) comes with it,** as `resources\studio-linux.tar.gz`. The installer doesn't put it into WSL. [The first start](windows-setup.md) does, after the owner's yes.
 
 **Windows will warn**, because the file isn't signed. It says "Windows protected your PC". "More info" and then "Run anyway" goes on. Where Smart App Control is on, Windows can refuse the file with no way around it.
 
@@ -30,6 +30,8 @@ First come the two standard boxes: "Are you sure?", and "Studio is running. Clic
 - **Two deliberate clicks delete.** Enter never does. Cancel, Escape and closing either box leave Studio installed.
 - **The second box names each project with work that is only on this PC:** changed files, commits on no remote, stashes, tags that may not be pushed, and files that git was told not to watch. A remote that is a folder on the same PC doesn't count. If Studio can't check, the box says so.
 - **Not named:** files that git ignores, files outside a git project, projects inside a `node_modules` folder, and commits left from a deleted branch.
+- **A Linux that a first start left unfinished** goes with "Delete for good" too, and stays otherwise. It can't be asked what is in it, and the second box says so. An unfinished one of the same name in another folder isn't Studio's and stays.
+- **It counts as deleted only when Windows lists it no more.** Otherwise a box says that it couldn't be deleted.
 - **A silent uninstall asks nothing and keeps everything**, unless someone adds the build tool's own `--delete-app-data`, which deletes the settings and saved keys. If the question fails, a plain box says that going on removes only the app.
 - **WSL stays,** because other programs may use it.
 
@@ -50,6 +52,6 @@ For the owner's own PC, the Linux file can be one built with `--own-use`, which 
 
 ## The check
 
-`app/scripts/windows-proof/installer.mjs` runs with each build, on the finished file. It installs as an ordinary user with no administrator rights, installs by double-click, updates, uninstalls silently, and uninstalls by pressing the real buttons. After each it looks at what is left, and that the project's changed file is still there. The pictures of the windows are kept with the run.
+`app/scripts/windows-proof/installer.mjs` runs with each build, on the finished file. It installs as an ordinary user with no administrator rights, installs by double-click, updates, uninstalls silently, and uninstalls by pressing the real buttons, the last time with a Linux that is only half in. After each it looks at what is left, and that the project's changed file is still there. The pictures of the windows are kept with the run.
 
 **Not tried there:** a real Windows 11 PC, its warnings, and the ARM half.

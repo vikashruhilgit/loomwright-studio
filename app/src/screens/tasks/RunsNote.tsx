@@ -1,4 +1,4 @@
-// What the Tasks board says about the Loomwright runs while they are not known (D196): the filter bar's line for an
+// What the Tasks board says about the Loomwright runs while they are not known (D196): the line under the field for an
 // earlier or a failed reading, and the columns' own words, so no empty column claims that nothing runs or waits.
 import type { ReactNode } from "react";
 import type { PausedRunUnreadable } from "../../api/contract";
@@ -9,6 +9,7 @@ import { timeText } from "../../components/format";
 import { LoadingLine } from "../../components/Loader/Loader";
 import { printable } from "../approvals/printable";
 import { lastPart } from "../../platform/paths";
+import type { ColumnId } from "./model";
 import type { RunsRead, RunsReader } from "./runs-read";
 
 const shows = (read: RunsRead): boolean => read.runs.length + read.unclosed.length > 0;
@@ -62,8 +63,10 @@ export function readingRuns(read: RunsRead): boolean {
   return read.state === "reading" && !shows(read);
 }
 
+export const unknownWords = (read: RunsRead): string => (read.state === "reading" ? "Not known until the Loomwright runs are read." : "Not known: the Loomwright runs couldn't be read.");
+
 /** An empty column's words while the runs are not known, in place of "Nothing is running.". */
-export function RunsUnknown({ read, column }: { readonly read: RunsReader; readonly column: "wait" | "work" | "park" }) {
+export function RunsUnknown({ read, column }: { readonly read: RunsReader; readonly column: ColumnId }) {
   if (column === "work" && readingRuns(read)) return <LoadingLine text="Reading the Loomwright runs…" onRetry={read.retry} testId="tasks-runs-reading" />;
-  return <span className="tasks-unknown">{read.state === "reading" ? "Not known until the Loomwright runs are read." : "Not known: the Loomwright runs couldn't be read."}</span>;
+  return <span className="tasks-unknown">{unknownWords(read)}</span>;
 }

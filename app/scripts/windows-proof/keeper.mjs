@@ -5,12 +5,12 @@
 // Nothing is stood in for but the owner's sign-in: the program that Windows' own list names is started instead.
 // No real key and no model.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, bringIn, endAll, expect, finish, step } from "../../../windows/linux/proof.mjs";
-import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, inLinux, keeper, kernelPid, powershell, running, studios, until } from "./studio.mjs";
+import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, kernelPid, powershell, running, saveKey, studios, until } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This brings a Linux into the computer and starts programs at sign-in, so it runs only on a Windows CI machine.");
@@ -78,7 +78,18 @@ async function check() {
   await bringIn(LINUX, linuxFile, mkdtempSync(join(tmpdir(), "studio-keeper-")));
 
   spawn(exe, [], { stdio: "ignore", detached: true }).unref();
-  const first = await step("opening Studio starts the kernel", 120, () => running());
+  // The keeper above ended by itself and so left its folder in order. On a new PC there is none.
+  rmSync(join(PROFILE, "keeper"), { recursive: true });
+  const fresh = await step("opening Studio starts the kernel", 120, () => running());
+  // A key that Studio has just called saved outlasts the hardest end, also in the first seconds of the very first start.
+  expect("a key is saved", await saveKey(fresh), true);
+  studios().keeper.forEach(endHard);
+  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) === ""));
+  spawn(exe, ["keeper"], { stdio: "ignore", detached: true }).unref();
+  const first = await step("the keeper is back", 120, () => running(fresh.pid));
+  expect("the key saved just before is there", await hasKey(first), true);
+  expect("with the same token", first.token === fresh.token, true);
+
   expect("one app and one keeper", JSON.stringify([studios().app.length, studios().keeper.length]), "[1,1]");
   expect("a wrong token is refused", await ask(first.port, "0".repeat(64)), 401);
 

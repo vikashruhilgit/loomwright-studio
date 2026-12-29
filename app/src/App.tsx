@@ -10,6 +10,7 @@ import { getBridge } from "./api/bridge";
 import { commandRegistry } from "./commands/registry";
 import type { CommandRegistry } from "./commands/registry";
 import type { ScreenDefinition, ScreenModule } from "./screens/types";
+import { WindowsSetup } from "./screens/windows-setup/WindowsSetup";
 import { KernelBand, NotInstalledState } from "./shell/KernelStates";
 import { KeyboardHost } from "./shell/KeyboardHost";
 import { useKernelReach } from "./shell/last-known";
@@ -105,6 +106,14 @@ const SIDEBAR_FOLDED = "loomwright-studio.sidebar-folded";
 
 export function App({ api, registry = commandRegistry }: AppProps) {
   const bridge = useMemo(() => api ?? getBridge(), [api]);
+  return (
+    <WindowsSetup api={bridge}>
+      <Studio bridge={bridge} registry={registry} />
+    </WindowsSetup>
+  );
+}
+
+function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly registry: CommandRegistry }) {
   const connection = useKernelConnection(bridge);
   const reach = useKernelReach(bridge);
   const current = useHashScreen();
