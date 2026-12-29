@@ -51,14 +51,16 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
     if (own === undefined || el === null) return undefined;
     let last: string | undefined;
     let over = false;
-    /** The owner pressed the page beside a message that lies over it: the page comes back up, until that message is gone. */
-    let pressed = false;
+    /** The owner pressed the page beside messages that lie over it: it comes back up, until they are gone or a new one comes. */
+    let pressed: ReadonlySet<Element> | undefined;
+    const messages = (): Element[] => [...document.querySelectorAll(".toast")];
     const look = (): void => {
       if (over) return;
       const place = placeOf(el);
       const found = place === null ? "none" : coverOf(el, place);
-      if (found !== "over") pressed = false;
-      const cover = pressed ? "none" : found;
+      // One that says something failed always stays in sight.
+      if (found !== "over" || messages().some((m) => pressed?.has(m) !== true || m.querySelector('[data-state="failed"]') !== null)) pressed = undefined;
+      const cover = pressed === undefined ? found : "none";
       const now = JSON.stringify([place, cover]);
       if (now === last) return;
       last = now;
@@ -69,11 +71,10 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
       );
     };
     const press = (): void => {
-      pressed = true;
+      pressed = new Set(messages());
       look();
     };
     el.addEventListener("pointerdown", press);
-    el.addEventListener("wheel", press, { passive: true });
     look();
     // The box can move without changing its size, which no single event says. What is laid over it is seen at once.
     const timer = setInterval(look, LOOK_EVERY_MS);
@@ -170,6 +171,8 @@ function RowButton({ icon, label, off = false, onPress }: { readonly icon: keyof
 function AddressField({ api, tab, field }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly field: Ref<HTMLInputElement> }) {
   /** What the owner types. Undefined while the field shows where the page is. */
   const [typed, setTyped] = useState<string | undefined>(undefined);
+  /** While the owner is in it, the field shows the whole address, as it would be copied. */
+  const [inside, setInside] = useState(false);
   const said = useId();
   return (
     <form
@@ -203,15 +206,17 @@ function AddressField({ api, tab, field }: { readonly api: StudioBridge; readonl
         aria-label="Address or search"
         aria-describedby={said}
         placeholder="Type an address, or words to search for"
-        value={typed ?? shownAddress(tab.address)}
+        value={typed ?? (inside ? tab.address : shownAddress(tab.address))}
         onFocus={(event) => {
-          // The whole address, as it would be copied.
-          setTyped(tab.address);
+          setInside(true);
           const input = event.currentTarget;
           requestAnimationFrame(() => input.select());
         }}
         onChange={(event) => setTyped(event.currentTarget.value)}
-        onBlur={() => setTyped(undefined)}
+        onBlur={() => {
+          setInside(false);
+          setTyped(undefined);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !event.nativeEvent.isComposing) event.currentTarget.blur();
         }}

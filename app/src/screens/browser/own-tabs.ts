@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import type { OwnTab, OwnTabReason, OwnTabsAction, OwnTabsState, StudioBridge } from "../../api/contract";
 import { WORDS } from "../../platform/words";
 
-const NONE: OwnTabsState = Object.freeze({ tabs: [], open: null });
+const NONE: OwnTabsState = Object.freeze({ tabs: [], open: null, keyboard: false });
 
 interface Copy {
   now: OwnTabsState;
@@ -68,8 +68,15 @@ export function goToWright(api: StudioBridge): void {
   window.location.hash = "#/browser";
 }
 
-/** The site first and without `https://`; anything else keeps what it starts with, so `http://` can be seen. */
-export const shownAddress = (address: string): string => address.replace(/^https:\/\//, "").replace(/^([^/?#]+)\/$/, "$1");
+/**
+ * The site first and without `https://`; anything else keeps what it starts with, so `http://` can be seen. Of a very long site the end
+ * is kept, because the end says whose it is.
+ */
+export const shownAddress = (address: string): string =>
+  address
+    .replace(/^https:\/\//, "")
+    .replace(/^([^/?#]+)\/$/, "$1")
+    .replace(/^(http:\/\/)?([^/?#]{61,})/, (_all, start: string | undefined, site: string) => `${start ?? ""}…${site.slice(-50)}`);
 export function siteOf(address: string): string {
   try {
     return new URL(address).hostname.replace(/^www\./, "");
@@ -88,6 +95,7 @@ const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: st
   "could-not-load": ["This page couldn't be loaded", "Check that you are online, then try again."],
   crashed: ["This page stopped working", "Your other tabs are not affected."],
   download: ["Studio can't download files yet", "Open the page in your other browser for that."],
+  "not-a-page": ["Studio can't show PDF files yet", "Open the address in your other browser for that."],
   "outside-app": ["The page wanted to open another app", "Studio doesn't let pages do that."],
   "too-many-tabs": ["Studio keeps up to 30 tabs open", "Close one first."],
 };

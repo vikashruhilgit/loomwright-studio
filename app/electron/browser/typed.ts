@@ -22,5 +22,7 @@ export function addressFor(typed: string): string | undefined {
   if (text === "") return undefined;
   // `about:`, `file:`, `javascript:` and the like are kept as they are: the check that follows refuses them.
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^(?:about|blob|data|file|javascript|view-source):/i.test(text)) return text;
+  // A name and password before a site, and a name in the owner's own network with its port: neither goes to a search engine.
+  if (/^[^\s/@]+:[^\s/@]*@[^\s@]+$/.test(text) || /^[a-z0-9-]+:\d{1,5}(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
   return namesPlace(text) ? `https://${text}` : searchFor(text);
 }

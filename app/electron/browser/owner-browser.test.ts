@@ -44,6 +44,7 @@ const electron = vi.hoisted(() => {
     focus(): void { this.did.push("focus"); this.emit("focus"); }
     reload(): void { this.did.push("reload"); }
     stop(): void { this.did.push("stop"); }
+    setAudioMuted(muted: boolean): void { this.did.push(muted ? "mute" : "unmute"); }
     close(): void { this.destroyed = true; }
   }
   class WebContentsView {
@@ -149,6 +150,7 @@ describe("tabs", () => {
     browser.put(PLACE, "none");
     const view = window.views[1] as View;
     expect(view.options.webPreferences).toMatchObject({ contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, webviewTag: false, plugins: false, devTools: false, disableDialogs: true });
+    expect(String(view.options.webPreferences.disableBlinkFeatures).split(",")).toEqual(expect.arrayContaining(["SpeculationRules", "FileSystemAccess", "FileSystemAccessLocal"]));
     expect(view.options.webPreferences).not.toHaveProperty("preload");
   });
 
@@ -160,7 +162,7 @@ describe("tabs", () => {
     browser.act({ do: "close", tab: 3 });
     expect(browser.state().open).toBe(1);
     browser.act({ do: "close", tab: 1 });
-    expect(browser.state()).toEqual({ tabs: [], open: null });
+    expect(browser.state()).toEqual({ tabs: [], open: null, keyboard: false });
   });
 
   it("a closed tab's page is ended, and one closed while it starts never gets one", async () => {
@@ -197,12 +199,62 @@ describe("tabs", () => {
     expect(oneLine("é".repeat(500))).toHaveLength(200);
   });
 
+  it("a page that closes itself takes its tab along, and nothing asks it for anything again", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    contents.destroyed = true;
+    contents.emit("destroyed");
+    expect(browser.state()).toEqual({ tabs: [], open: null, keyboard: false });
+    expect(window.views).toEqual(["studio"]);
+    window.emit("focus");
+    for (const what of ["back", "reload", "stop"]) browser.act({ do: what, tab: 1 });
+    expect(contents.did.filter((d) => ["back", "reload", "stop"].includes(d))).toEqual([]);
+  });
+
+  it("a flood of titles and addresses reaches the window seldom, and a huge address is cut there and nowhere else", async () => {
+    const contents = await opened();
+    await new Promise((done) => setTimeout(done, 150));
+    const before = told.length;
+    const long = `https://tidewater.example/?${"a".repeat(5_000)}`;
+    for (let i = 0; i < 1_000; i += 1) {
+      contents.emit("page-title-updated", {}, String(i));
+      contents.emit("did-navigate-in-page", {}, long, true);
+    }
+    await new Promise((done) => setTimeout(done, 150));
+    expect(told.length - before).toBeLessThanOrEqual(2);
+    expect(tab()?.title).toBe("999");
+    expect(tab()?.address).toHaveLength(2_048);
+    browser.act({ do: "open", tab: 1, words: tab()?.address });
+    await settled();
+    expect(contents.loads.at(-1)).toBe(long);
+  });
+
+  it("a first page that is stopped says so, and one that breaks off halfway stays", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    await settled();
+    const contents = electron.made[0] as (typeof electron.made)[number];
+    contents.emit("did-stop-loading");
+    expect(tab()?.trouble).toEqual({ reason: "could-not-load", instead: true });
+    contents.emit("did-navigate", {}, "https://tidewater.example/");
+    contents.emit("did-fail-load", {}, -101, "", "https://tidewater.example/", true);
+    expect(tab()).toMatchObject({ page: true, trouble: null });
+  });
+
+  it("pages are silent while Studio has no window", async () => {
+    const contents = await opened();
+    window.emit("close");
+    browser.attend(studio() as unknown as StudioWindow);
+    expect(contents.did.filter((d) => d.endsWith("mute"))).toEqual(["mute", "unmute"]);
+  });
+
   it("quitting ends every page and the proxy", async () => {
     const contents = await opened();
     browser.stop();
     expect(contents.destroyed).toBe(true);
     expect(proxy.closed).toBe(1);
-    expect(browser.state()).toEqual({ tabs: [], open: null });
+    expect(browser.state()).toEqual({ tabs: [], open: null, keyboard: false });
   });
 
   it("quitting while the first page starts leaves nothing behind", async () => {
@@ -226,8 +278,14 @@ describe("what a page may reach", () => {
     const preventDefault = vi.fn();
     contents.emit("will-navigate", { url: "http://[::1]/", preventDefault });
     contents.emit("will-redirect", { url: "http://localhost/", isMainFrame: true, preventDefault });
+    expect(tab()?.trouble?.reason).toBe("private-address");
+    // A page alone gets one notice; the next needs the owner's press.
+    browser.act({ do: "dismiss", tab: 1 });
+    contents.emit("will-navigate", { url: "http://localhost/", preventDefault });
+    expect(tab()?.trouble).toBeNull();
+    contents.emit("input-event", {}, { type: "mouseUp" });
     contents.emit("will-navigate", { url: "mailto:someone@tidewater.example", preventDefault });
-    expect(preventDefault).toHaveBeenCalledTimes(3);
+    expect(preventDefault).toHaveBeenCalledTimes(4);
     expect(tab()?.trouble).toEqual({ reason: "outside-app", instead: false });
   });
 
@@ -239,7 +297,7 @@ describe("what a page may reach", () => {
     expect(tab()).toMatchObject({ page: false, address: "https://inside.example/", trouble: { reason: "private-address", instead: true } });
     // The next page isn't judged by the last one's refusal.
     expect(await request(contents.id, "https://tidewater.example/")).toEqual({ cancel: false });
-    contents.emit("did-fail-load", {}, -105, "", "https://tidewater.example/", true);
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://tidewater.example/", true);
     expect(tab()?.trouble?.reason).toBe("not-found");
   });
 
@@ -265,9 +323,18 @@ describe("what a page may reach", () => {
   it("a download is stopped and said", async () => {
     const contents = await opened();
     const preventDefault = vi.fn();
-    electron.hooks.store.emit("will-download", { preventDefault }, {}, { id: contents.id });
+    electron.hooks.store.emit("will-download", { preventDefault }, {}, contents);
     expect(preventDefault).toHaveBeenCalled();
     expect(tab()?.trouble).toEqual({ reason: "download", instead: false });
+  });
+
+  it("a PDF is refused, in the page and in a frame of it", async () => {
+    const contents = await opened();
+    const answer = vi.fn();
+    for (const resourceType of ["subFrame", "mainFrame"]) (electron.hooks.store.web.get("onHeadersReceived") as Listener)({ resourceType, webContentsId: contents.id, responseHeaders: { "Content-Type": ["application/pdf; x"] } } as never, answer as never);
+    expect(answer.mock.calls).toEqual([[{ cancel: true }], [{ cancel: true }]]);
+    contents.emit("did-fail-provisional-load", {}, -20, "", "https://tidewater.example/a.pdf", true);
+    expect(tab()?.trouble).toEqual({ reason: "not-a-page", instead: true });
   });
 
   it("only the guard proxy gets its password, and no site a certificate", async () => {
@@ -296,6 +363,17 @@ describe("a window a page opens", () => {
     open(contents, "https://again.example/");
     expect(browser.state().tabs.map((t) => t.id)).toEqual([1, 3, 2]);
     expect(browser.state().open).toBe(3);
+  });
+
+  it("typing in the page isn't a press, Enter and the space bar are", async () => {
+    const contents = await opened();
+    for (const input of [{ key: "x" }, { key: "Enter", isAutoRepeat: true }]) press(contents, input);
+    contents.emit("input-event", {}, { type: "keyDown" });
+    open(contents, "https://weather.example/");
+    expect(browser.state().tabs).toHaveLength(1);
+    press(contents, { key: "Enter" });
+    open(contents, "https://weather.example/");
+    expect(browser.state().tabs).toHaveLength(2);
   });
 
   it("stays behind when the owner asked for that", async () => {
@@ -340,7 +418,7 @@ describe("the page's place", () => {
     expect((window.views[1] as View).webContents).not.toBe(first);
     browser.act({ do: "pick", tab: 1 });
     expect((window.views[1] as View).webContents).toBe(first);
-    first.emit("did-fail-load", {}, -106, "", "https://tidewater.example/", true);
+    first.emit("did-fail-provisional-load", {}, -106, "", "https://tidewater.example/", true);
     expect(window.views).toEqual(["studio"]);
     browser.act({ do: "pick", tab: 2 });
     expect(window.views).toHaveLength(2);
@@ -412,6 +490,48 @@ describe("the keyboard", () => {
     contents.focus();
     browser.act({ do: "close", tab: 1 });
     expect(window.webContents.focused).toBe(before + 2);
+  });
+
+  it("what was being typed in a page that goes away doesn't land in Studio, until the owner pauses or clicks", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const contents = await opened();
+      browser.put(PLACE, "none");
+      contents.focus();
+      const key = (input: Record<string, unknown>): boolean => {
+        let dropped = false;
+        window.webContents.emit("before-input-event", { preventDefault: () => (dropped = true) }, { type: "keyDown", meta: false, control: false, ...input });
+        return dropped;
+      };
+      expect(browser.state().keyboard).toBe(true);
+      contents.emit("render-process-gone");
+      expect(browser.state().keyboard).toBe(false);
+      expect(key({ key: "/" })).toBe(true);
+      vi.advanceTimersByTime(800);
+      expect(key({ key: "Enter" })).toBe(true);
+      expect(key({ key: "Enter", meta: true })).toBe(true);
+      expect(key({ key: "k", meta: true, shift: true })).toBe(false);
+      vi.advanceTimersByTime(950);
+      expect(key({ key: "a" })).toBe(false);
+      browser.act({ do: "reload", tab: 1 });
+      contents.focus();
+      browser.put(PLACE, "dialog");
+      expect(key({ key: "a" })).toBe(true);
+      window.webContents.emit("input-event", {}, { type: "mouseDown" });
+      expect(key({ key: "a" })).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a key of Studio's pressed in the page is followed by typing in Studio, with nothing dropped", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    press(contents, { key: "k", meta: true });
+    const preventDefault = vi.fn();
+    window.webContents.emit("before-input-event", { preventDefault }, { type: "keyDown", key: "b" });
+    expect(preventDefault).not.toHaveBeenCalled();
   });
 
   it("a swipe over the page is the page's, and Studio's anywhere else", async () => {

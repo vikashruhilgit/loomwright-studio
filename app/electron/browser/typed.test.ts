@@ -18,7 +18,7 @@ describe("what the owner typed", () => {
     expect(addressFor(typed)).toBe(`https://duckduckgo.com/?q=${encodeURIComponent(typed)}`),
   );
 
-  it.each(["localhost", "localhost:3000", "127.0.0.1:8080", "[::1]:3000", "192.168.1.1", "2130706433.localhost", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "about:blank", "ftp://tidewater.example"])(
+  it.each(["localhost", "localhost:3000", "127.0.0.1:8080", "[::1]:3000", "192.168.1.1", "2130706433.localhost", "file:///etc/passwd", "javascript:alert(1)", "me:secret@tidewater.example", "me:secret@tidewater.example/in", "data:text/html,x", "about:blank", "ftp://tidewater.example"])(
     "%s is never sent to a search engine, and is refused",
     (typed) => {
       const address = addressFor(typed) ?? "";
@@ -26,6 +26,8 @@ describe("what the owner typed", () => {
       expect(refuseAddress(address)).toBeDefined();
     },
   );
+
+  it("a name of the owner's own network with its port isn't searched for either", () => expect(addressFor("nas:5000/files")).toBe("https://nas:5000/files"));
 
   it("nothing opens nothing", () => expect(addressFor("  ")).toBeUndefined());
 });

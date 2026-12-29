@@ -32,7 +32,7 @@ test.beforeEach(async () => {
       "GET /agents/:id/edit": ({ params }) => ({ status: 200, body: scene.edit(params.id ?? "") }),
     },
   });
-  app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"));
+  app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
   app.process().stdout?.on("data", (chunk) => (output += String(chunk)));
   app.process().stderr?.on("data", (chunk) => (output += String(chunk)));
   page = await app.firstWindow();
@@ -119,6 +119,16 @@ test("this computer and its network can't be opened, however they are written or
   const here = `http://127.0.0.1:${pages.port}/secret`;
   expect(await inside(`fetch(${JSON.stringify(here)}, { mode: "no-cors" }).then(() => "reached", () => "refused")`)).toBe("refused");
   await inside(`{ const f = document.createElement("iframe"); f.src = ${JSON.stringify(here)}; document.body.append(f); } 1`);
+  // Pages fetched ahead of time could take another way than the session's.
+  await inside(`{
+    const s = document.createElement("script"); s.type = "speculationrules";
+    const urls = [${JSON.stringify(here)}, "http://one.test/ahead"];
+    s.textContent = JSON.stringify({ prefetch: [{ source: "list", urls, eagerness: "immediate" }], prerender: [{ source: "list", urls, eagerness: "immediate" }] });
+    document.head.append(s);
+    for (const rel of ["prefetch", "preload", "prerender", "preconnect", "dns-prefetch"]) { const l = document.createElement("link"); l.rel = rel; l.as = "fetch"; l.href = ${JSON.stringify(here)}; document.head.append(l); }
+  } 1`);
+  await page.waitForTimeout(1_500);
+  expect(pages.asked).not.toContain("GET one.test/ahead");
   await inside(`setTimeout(() => { location.href = ${JSON.stringify(here)} }, 0); 1`);
   await expect(page.getByTestId("own-note")).toContainText("or your own network");
   await expect(field()).toHaveValue("http://one.test/");
@@ -131,6 +141,8 @@ test("a page gets no permission, no window, no dialog, no download and no backgr
   await expect(box()).toHaveAttribute("data-there", "");
   expect(await inside("Notification.requestPermission()")).toBe("denied");
   expect(await inside("[typeof require, typeof window.api, window.open('http://two.test/') === null, (alert('x'), confirm('x'))]")).toEqual(["undefined", "undefined", true, false]);
+  expect(await inside("[typeof showOpenFilePicker, typeof showSaveFilePicker, typeof showDirectoryPicker]")).toEqual(["undefined", "undefined", "undefined"]);
+  expect(await inside("navigator.serviceWorker.register('/worker.js').then(() => 'there', () => 'refused')")).toBe("refused");
   await expect(list().getByRole("listitem")).toHaveCount(3);
   await inside("setTimeout(() => { location.href = '/file' }, 0); 1");
   await expect(page.getByTestId("own-note")).toContainText("can't download files");
@@ -141,11 +153,30 @@ test("a page gets no permission, no window, no dialog, no download and no backgr
   expect(pages.asked.filter((a) => a === "POST one.test/sent")).toHaveLength(1);
 });
 
+test("a page that closes itself takes its tab along, a PDF is refused, and the next tab works", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/");
+  await expect(box()).toHaveAttribute("data-there", "");
+  await inside("setTimeout(() => window.close(), 0); 1");
+  await expect(page.getByTestId("browser-row")).toBeVisible();
+  await expect.poll(order).toEqual(["studio"]);
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/pdf");
+  await expect(page.getByTestId("own-trouble")).toContainText("can't show PDF files");
+  await go("http://one.test/two");
+  await expect(box()).toHaveAttribute("data-there", "");
+});
+
 test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://two.test/private-marker-5d1c");
   await expect(box()).toHaveAttribute("data-there", "");
   await inside("document.cookie = 'marker-5d1c=1; max-age=9999'; localStorage.setItem('marker-5d1c', '1'); 1");
+  // A page and a frame that fail are what Electron itself writes about.
+  await inside("{ const f = document.createElement('iframe'); f.src = 'http://127.0.0.1:9/frame-5d1c'; document.body.append(f); } 1");
+  await go("http://inside.test/failed-5d1c");
+  await expect(page.getByTestId("own-trouble")).toBeVisible();
+  await page.waitForTimeout(500);
   expect(JSON.stringify(kernel.requests)).not.toContain("5d1c");
   await app.close();
   expect(output).not.toContain("5d1c");

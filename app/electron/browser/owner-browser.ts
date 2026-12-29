@@ -6,7 +6,7 @@
 // - A person reads here, so the site rules and the limits of Wright's browser don't apply. What stays: no address on this computer or
 //   its own network, no permission, no download, no other app, no dialog of a page's own, no background worker.
 // - The open tab's page lies above Studio's own drawing, in its rectangle only, because the owner's mouse and keys must reach it.
-//   While Studio draws something over that rectangle, the page lies below it and gets neither.
+//   While Studio draws something over that rectangle, the page lies below it and gets no click, and under a dialog no key.
 import { WebContentsView, session } from "electron";
 import type { BaseWindow, Input, Session, WebContents } from "electron";
 import { OWN_TAB_REASONS } from "../../src/api/contract";
@@ -32,7 +32,14 @@ const CSP = "content-security-policy";
 /** Added to every page. What it leaves out is the point: no `allow-modals`, so no page puts a dialog on the owner's screen. */
 const PAGE_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-top-navigation-by-user-activation";
 /** Studio's own keys, with the key that menus use. They work while the page has the keyboard: the kill switch above all. */
-const STUDIOS_KEYS = /^[1-9kltwr,]$/;
+const STUDIOS_KEYS = /^[1-9jkltwr,]$/;
+/** The window hears of a change at most this often: a page can change its title and address without end. */
+const TELL_EVERY_MS = 100;
+const LONGEST_ADDRESS = 2_048;
+/** When a page loses the keyboard without the owner's doing, what they were typing must not land in Studio: it is dropped until they pause. */
+const PAUSE_MS = 900;
+/** Parts of Chromium that no page gets: fetching pages ahead (it need not go through the session's proxy) and the windows that hand a site files or folders to read and write. */
+const NOT_FOR_PAGES = "SpeculationRules,Prerender2,FencedFrames,FileSystemAccess,FileSystemAccessLocal";
 
 export interface OwnerBrowser {
   readonly state: () => OwnTabsState;
@@ -61,11 +68,15 @@ export interface OwnerBrowserOptions {
 interface Page {
   readonly view: WebContentsView;
   readonly contents: WebContents;
+  /** Its number, which is still needed when it is gone. */
+  readonly id: number;
   /** Something has been loaded, so there is a page to look at. */
   there: boolean;
   /** The host it is on its way to, and why that was refused. */
   heading: string | undefined;
   refusal: BrowserReason | undefined;
+  /** A notice was shown since the owner last pressed something in it. */
+  noted: boolean;
   /** When the owner last clicked or typed in it. */
   pressed: number;
 }
@@ -80,7 +91,7 @@ interface Tab {
 }
 
 /** A site's own words, for one line of Studio's: no line breaks, nothing invisible, nothing that turns the direction of reading. */
-export const oneLine = (text: string): string => [...text.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, " ").trim()].slice(0, LONGEST_TITLE).join("");
+export const oneLine = (text: string): string => [...text.replace(/[\p{C}\p{Zl}\p{Zp}\s\u115f\u1160\u2800\u3164\uffa0]+/gu, " ").trim()].slice(0, LONGEST_TITLE).join("");
 /** A WebSocket goes where a web address goes, so it is judged as one. */
 const refuse = (address: string): BrowserReason | undefined => refuseAddress(address.replace(/^ws(s?):/i, "http$1:"));
 /** The window knows a sentence for each of its own reasons. Any other is said as a page that couldn't be loaded. */
@@ -104,19 +115,35 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   let keyboard: "page" | "studio" = "studio";
   /** The tab whose next page gets the keyboard: the owner just typed its address and has pressed nothing in Studio since. */
   let next: number | undefined;
+  let droppedUntil = 0;
+  let toldLast = "";
+  let toldAt = 0;
+  let telling: ReturnType<typeof setTimeout> | undefined;
 
   const byId = (id: unknown): Tab | undefined => tabs.find((tab) => tab.id === id);
-  const byContents = (contentsId: number | undefined): Tab | undefined => tabs.find((tab) => tab.page?.contents.id === contentsId);
+  const byContents = (contentsId: number | undefined): Tab | undefined => tabs.find((tab) => tab.page !== undefined && tab.page.id === contentsId);
   const state = (): OwnTabsState => ({
     open: open ?? null,
+    keyboard: keyboard === "page",
     tabs: tabs.map(({ id, page, address, title, loading, trouble }): OwnTab => {
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address, title, loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title, loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null };
     }),
   });
+  const tellSoon = (): void => {
+    telling ??= setTimeout(() => {
+      telling = undefined;
+      toldAt = Date.now();
+      const now = state();
+      const words = JSON.stringify(now);
+      if (words === toldLast) return;
+      toldLast = words;
+      tell(now);
+    }, Math.max(0, toldAt + TELL_EVERY_MS - Date.now()));
+  };
   const changed = (): void => {
     settle();
-    tell(state());
+    tellSoon();
   };
 
   // ---- the page's place ------------------------------------------------------------------------------------------------
@@ -126,10 +153,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     const { view, window } = shown;
     shown = undefined;
     if (!window.isDestroyed()) window.contentView.removeChildView(view);
-    if (keyboard === "page") giveKeyboardBack();
+    if (keyboard === "page") giveKeyboardBack(true);
   }
-  function giveKeyboardBack(): void {
+  /** `unasked`: the owner didn't do it, so they may be in the middle of a word. */
+  function giveKeyboardBack(unasked: boolean): void {
+    if (unasked) droppedUntil = Date.now() + PAUSE_MS;
     keyboard = "studio";
+    tellSoon();
     const window = studio();
     if (window !== undefined && !window.isDestroyed()) window.webContents.focus();
   }
@@ -164,6 +194,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   };
   /** A refusal that leaves the page as it is. */
   const note = (tab: Tab | undefined, reason: BrowserReason | OwnTabReason): void => trouble(tab, reason, tab?.page?.there !== true);
+  /** The same for what a page did by itself: once, until the owner presses something in it. */
+  const noteOfPage = (tab: Tab | undefined, reason: BrowserReason | OwnTabReason): void => {
+    if (tab?.page === undefined || tab.page.noted) return;
+    tab.page.noted = true;
+    note(tab, reason);
+  };
 
   function lockStore(): Session {
     const store = session.fromPartition(PARTITION, { cache: false });
@@ -173,7 +209,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     store.setSpellCheckerEnabled(false);
     store.on("will-download", (event, _item, contents) => {
       event.preventDefault();
-      note(byContents(contents?.id), "download");
+      noteOfPage(tabs.find((tab) => tab.page !== undefined && tab.page.contents === contents), "download");
     });
     store.webRequest.onBeforeRequest((details, answer) => {
       const tab = byContents(details.webContentsId);
@@ -195,6 +231,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       answer({ cancel: Object.keys(details.requestHeaders).some((name) => name.toLowerCase() === "service-worker") });
     });
     store.webRequest.onHeadersReceived((details, answer) => {
+      if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") return answer({});
+      // Electron would open it in Chromium's own viewer.
+      if (Object.entries(details.responseHeaders ?? {}).some(([name, values]) => name.toLowerCase() === "content-type" && values.some((value) => /^\s*application\/(?:x-)?pdf\b/i.test(value)))) {
+        const page = details.resourceType === "mainFrame" ? byContents(details.webContentsId)?.page : undefined;
+        if (page !== undefined) page.refusal = "not-a-page";
+        return answer({ cancel: true });
+      }
       if (details.resourceType !== "mainFrame") return answer({});
       const headers = Object.entries(details.responseHeaders ?? {});
       const own = headers.filter(([name]) => name.toLowerCase() === CSP).flatMap(([, values]) => values);
@@ -234,10 +277,17 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     const reason = /^https?:/i.test(event.url) ? refuse(event.url) : "outside-app";
     if (reason === undefined) return;
     event.preventDefault();
-    note(tab, reason);
+    noteOfPage(tab, reason);
+  }
+
+  function pressedIn(page: Page | undefined): void {
+    if (page === undefined) return;
+    page.pressed = Date.now();
+    page.noted = false;
   }
 
   function onKey(event: { preventDefault(): void }, input: Input, tab: Tab): void {
+    if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter" || input.key === " ")) pressedIn(tab.page);
     const held = platform === "win32" ? input.control && !input.meta : input.meta && !input.control;
     if (input.type !== "keyDown" || !held || input.alt) return;
     const key = input.key.toLowerCase();
@@ -249,7 +299,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     event.preventDefault();
     const window = studio();
     if (window === undefined || window.isDestroyed() || input.isAutoRepeat) return;
-    giveKeyboardBack();
+    giveKeyboardBack(false);
     window.webContents.sendInputEvent({ type: "keyDown", keyCode: key, modifiers: [platform === "win32" ? "control" : "meta", ...(input.shift ? (["shift"] as const) : [])] });
   }
 
@@ -271,11 +321,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
         disableDialogs: true,
         navigateOnDragDrop: false,
         focusOnNavigation: false,
+        disableBlinkFeatures: NOT_FOR_PAGES,
         autoplayPolicy: "document-user-activation-required",
       },
     });
     const contents = view.webContents;
-    const page: Page = { view, contents, there: false, heading: undefined, refusal: undefined, pressed: 0 };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: 0 };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -290,10 +341,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       return { action: "deny" };
     });
     contents.on("input-event", (_event, input) => {
-      if (input.type === "mouseDown" || input.type === "mouseUp" || input.type === "keyDown" || input.type === "rawKeyDown") page.pressed = Date.now();
+      if (input.type === "mouseUp") pressedIn(page);
     });
     contents.on("before-input-event", (event, input) => onKey(event, input, tab));
-    contents.on("focus", () => void (keyboard = "page"));
+    contents.on("focus", () => {
+      keyboard = "page";
+      tellSoon();
+    });
     contents.on("will-navigate", (event) => stays(tab, event));
     contents.on("will-redirect", (event) => event.isMainFrame && stays(tab, event));
     contents.on("will-frame-navigate", (event) => {
@@ -315,8 +369,19 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       answer("");
     });
     contents.on("did-start-loading", update(() => void (tab.loading = true)));
-    contents.on("did-stop-loading", update(() => void (tab.loading = false)));
-    contents.on("page-title-updated", (_event, title) => update(() => void (tab.title = oneLine(title)))());
+    contents.on(
+      "did-stop-loading",
+      update(() => {
+        tab.loading = false;
+        // Stopped, or answered with nothing, before there was a page.
+        if (!page.there && tab.address !== "") tab.trouble ??= { reason: "could-not-load", instead: true };
+      }),
+    );
+    contents.on("page-title-updated", (_event, title) => {
+      if (!live()) return;
+      tab.title = oneLine(title);
+      tellSoon();
+    });
     contents.on("did-navigate", (_event, address) => {
       update(() => {
         page.there = true;
@@ -329,7 +394,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       next = undefined;
       if (shown?.view === view && !shown.covered) contents.focus();
     });
-    contents.on("did-navigate-in-page", (_event, address, isMainFrame) => isMainFrame && update(() => void (tab.address = address))());
+    contents.on("did-navigate-in-page", (_event, address, isMainFrame) => {
+      if (!isMainFrame || !live()) return;
+      tab.address = address;
+      tellSoon();
+    });
     const failed = (_event: unknown, code: number, _text: string, address: string, isMainFrame: boolean): void => {
       if (!isMainFrame || code === ABORTED || !live()) return;
       // What the view holds now is Chromium's own error page.
@@ -340,8 +409,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       trouble(tab, page.refusal ?? (code <= -200 && code > -300 ? "bad-certificate" : code === -105 ? "not-found" : "could-not-load"), true);
     };
     contents.on("did-fail-provisional-load", failed);
-    contents.on("did-fail-load", failed);
+    // Alone, it tells of a page that broke off halfway: what came of it stays.
+    contents.on("did-fail-load", (event, code, text, address, isMainFrame) => void (page.there || failed(event, code, text, address, isMainFrame)));
     contents.on("render-process-gone", () => live() && trouble(tab, "crashed", true));
+    // A page may close itself. Then its tab closes, as in any browser.
+    contents.on("destroyed", () => live() && close(tab));
     menu(contents);
     return page;
   }
@@ -370,15 +442,21 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   }
 
   function newTab(address?: string, after?: Tab, show = true): void {
-    if (tabs.length >= MOST_TABS) return note(after ?? byId(open), "too-many-tabs");
+    if (tabs.length >= MOST_TABS) {
+      // It is said in a tab, so the owner's own press leads to one.
+      if (after === undefined) open ??= tabs.at(-1)?.id;
+      return after === undefined ? note(byId(open), "too-many-tabs") : noteOfPage(after, "too-many-tabs");
+    }
     const tab: Tab = { id: nextId, page: undefined, address: "", title: "", loading: false, trouble: undefined };
     nextId += 1;
     const at = after === undefined ? tabs.length : tabs.indexOf(after) + 1;
     // A window a page opens on an address that isn't the web says so where the owner is, and opens nothing.
     const reason = address === undefined ? undefined : refuse(address);
-    if (reason !== undefined) return note(after, reason);
+    if (reason !== undefined) return noteOfPage(after, reason);
     tabs = [...tabs.slice(0, at), tab, ...tabs.slice(at)];
     if (show) open = tab.id;
+    // Who was in the page that opened it is in the new one.
+    if (show && address !== undefined && keyboard === "page") next = tab.id;
     if (address === undefined) changed();
     else void load(tab, address);
   }
@@ -399,8 +477,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   }
 
   function go(tab: Tab, way: "back" | "forward"): void {
-    const history = tab.page?.contents.navigationHistory;
-    if (history === undefined || !(way === "back" ? history.canGoBack() : history.canGoForward())) return;
+    if (tab.page === undefined || tab.page.contents.isDestroyed()) return;
+    const history = tab.page.contents.navigationHistory;
+    if ( !(way === "back" ? history.canGoBack() : history.canGoForward())) return;
     if (way === "back") history.goBack();
     else history.goForward();
   }
@@ -421,12 +500,14 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     }
     if (what === "close") return close(tab);
     if (what === "open") {
-      const address = typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words) : undefined;
+      // The window shows a very long address cut; pressing Enter on it means the whole one.
+      const address = words === tab.address.slice(0, LONGEST_ADDRESS) && words !== "" ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words) : undefined;
       if (address === undefined) return;
       next = tab.id;
       return void load(tab, address);
     }
     if (what === "back" || what === "forward") return go(tab, what);
+    if (tab.page?.contents.isDestroyed() === true) return;
     if (what === "stop") return tab.page?.contents.stop();
     if (what === "dismiss" && tab.trouble?.instead === false) {
       tab.trouble = undefined;
@@ -441,6 +522,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     }
   }
 
+  const mute = (muted: boolean): void => {
+    for (const { page } of tabs) if (page !== undefined && !page.contents.isDestroyed()) page.contents.setAudioMuted(muted);
+  };
+
   return {
     state,
     act,
@@ -449,7 +534,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       // Anything but the one word that says it is free puts the page below.
       covered = cover !== "none";
       const there = settle();
-      if (cover === "dialog" && keyboard === "page") giveKeyboardBack();
+      if (cover === "dialog" && keyboard === "page") giveKeyboardBack(true);
       return there;
     },
     swipe: (way) => {
@@ -465,19 +550,36 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
         takeAway();
       };
       // `close`, not `closed`: by then the window has taken the page with it.
-      window.on("close", forget);
+      window.on("close", () => {
+        forget();
+        // Pages stay open without a window, but nobody could tell where a sound comes from.
+        mute(true);
+      });
+      mute(false);
       window.webContents.on("did-start-navigation", (details) => details.isMainFrame && !details.isSameDocument && forget());
       window.webContents.on("render-process-gone", forget);
-      window.webContents.on("before-input-event", (_event, input) => {
+      window.webContents.on("before-input-event", (event, input) => {
+        const menuKey = platform === "win32" ? input.control : input.meta;
+        if (Date.now() < droppedUntil && !(menuKey && input.key !== "Enter")) {
+          event.preventDefault();
+          if (input.type === "keyDown") droppedUntil = Date.now() + PAUSE_MS;
+          return;
+        }
         if (input.type === "keyDown") next = undefined;
       });
+      window.webContents.on("input-event", (_event, input) => {
+        if (input.type === "mouseDown") droppedUntil = 0;
+      });
       let held: typeof keyboard = "studio";
-      window.webContents.on("focus", () => void (keyboard = "studio"));
+      window.webContents.on("focus", () => {
+        keyboard = "studio";
+        tellSoon();
+      });
       window.on("blur", () => void (held = keyboard));
       // After `studio-window.ts`, which gives Studio the keyboard each time the window gets it.
       window.on("focus", () => {
         const page = byId(open)?.page;
-        if (held === "page" && shown?.covered === false && page?.view === shown.view) page.contents.focus();
+        if (held === "page" && shown?.covered === false && page?.view === shown.view && !page.contents.isDestroyed()) page.contents.focus();
       });
     },
     stop: () => {
@@ -486,6 +588,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       tabs = [];
       open = undefined;
       for (const tab of all) end(tab);
+      clearTimeout(telling);
+      telling = undefined;
       running?.close();
       running = undefined;
       started = undefined;

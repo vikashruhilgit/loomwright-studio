@@ -6,6 +6,7 @@
 // untrusted text (invariant 3).
 import "./closed-output"; // First: whatever comes after it may log.
 import "./start-options"; // Before anything else of Studio's: it ends a packaged start that was given a debug option.
+import "./quiet-failures";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -339,7 +340,7 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   // The owner's own tabs (D263). Addresses, titles and states go to Studio's window, never a page's content.
   ipcMain.handle(CHANNELS.ownTabsGet, async (event): Promise<OwnTabsState> => {
     if (!fromOwner(event)) throw new Error("refused");
-    return ownTabs?.state() ?? { tabs: [], open: null };
+    return ownTabs?.state() ?? { tabs: [], open: null, keyboard: false };
   });
   ipcMain.handle(CHANNELS.ownTabsAct, async (event, action: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");

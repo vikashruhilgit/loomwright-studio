@@ -19,7 +19,7 @@ let fake: FakeBridge;
 let api: StudioBridge;
 let did: unknown[];
 let places: unknown[];
-let tell: (state: OwnTabsState) => void;
+let tell: (state: Omit<OwnTabsState, "keyboard">) => void;
 beforeEach(() => {
   did = [];
   places = [];
@@ -29,11 +29,11 @@ beforeEach(() => {
   fake.route("GET /agents/:id/edit", () => ok({ values: { browser: { access: "public" } } }));
   api = fake.bridge;
   api.ownTabs = {
-    get: async () => ({ tabs: [], open: null }),
+    get: async () => ({ tabs: [], open: null, keyboard: false }),
     act: async (action) => void did.push(action),
     place: async (place, cover) => (places.push([place, cover]), place !== null),
     onState: (listener) => {
-      tell = listener;
+      tell = (state) => listener({ keyboard: false, ...state });
       return () => undefined;
     },
   };
@@ -46,7 +46,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function draw(state?: OwnTabsState) {
+type Given = Omit<OwnTabsState, "keyboard">;
+function draw(state?: Given) {
   const drawn = render(
     <>
       <TabList api={api} />
@@ -175,6 +176,34 @@ describe("the page's box", () => {
     expect(places.at(-1)).toEqual([null, "none"]);
   });
 
+  it("comes back up beside a message the owner pressed away, but not for a new one or one that says something failed", async () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(rect(240, 40, 700, 600));
+    const toast = (state: string): HTMLElement => {
+      const made = document.body.appendChild(document.createElement("div"));
+      made.className = "toast";
+      made.innerHTML = `<span class="status-dot" data-state="${state}"></span>`;
+      return made;
+    };
+    draw({ tabs: [BOATS], open: 1 });
+    const cover = (): unknown => (places.at(-1) as unknown[])[1];
+    await waitFor(() => expect(cover()).toBe("none"));
+    const first = toast("done");
+    document.elementFromPoint = () => first;
+    await waitFor(() => expect(cover()).toBe("over"));
+    fireEvent.wheel(page.getByTestId("own-page"));
+    await new Promise((done) => setTimeout(done, 150));
+    expect(cover()).toBe("over");
+    fireEvent.pointerDown(page.getByTestId("own-page"));
+    await waitFor(() => expect(cover()).toBe("none"));
+    const second = toast("failed");
+    await waitFor(() => expect(cover()).toBe("over"));
+    fireEvent.pointerDown(page.getByTestId("own-page"));
+    await new Promise((done) => setTimeout(done, 150));
+    expect(cover()).toBe("over");
+    first.remove();
+    second.remove();
+  });
+
   it("finds something small that lies over a corner", () => {
     const box = document.body.appendChild(document.createElement("div"));
     const toast = document.body.appendChild(document.createElement("div"));
@@ -212,4 +241,6 @@ describe("when there is no page", () => {
 it("names a tab by its title, else its site", () => {
   expect([BOATS, { ...BOATS, title: "" }, tab(3)].map(tabName)).toEqual(["Winter sailings", "tidewater.example", "New tab"]);
   expect(["https://a.example/", "http://a.example/", "https://a.example/b?c"].map(shownAddress)).toEqual(["a.example", "http://a.example/", "a.example/b?c"]);
+  // Whose site it is stands at the end of its name.
+  expect(shownAddress(`https://accounts.bank.example.${"a".repeat(60)}.evil.example/in`)).toMatch(/^…a+\.evil\.example\/in$/);
 });

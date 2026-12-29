@@ -5516,7 +5516,7 @@ export interface StudioBridge {
 }
 
 /** Why a page of the owner's isn't there, or why something it asked for didn't happen. Fixed words: never a site's. */
-export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "outside-app", "too-many-tabs"] as const;
+export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs"] as const;
 export type OwnTabReason = (typeof OWN_TAB_REASONS)[number];
 export interface OwnTabTrouble {
   readonly reason: OwnTabReason;
@@ -5524,7 +5524,7 @@ export interface OwnTabTrouble {
   readonly instead: boolean;
 }
 
-/** One of the owner's tabs. `address` and `title` are a site's own words: text only, and never on their way to the kernel or a log. */
+/** One of the owner's tabs. `address` (cut when it is very long) and `title` are a site's own words: text only, and never on their way to the kernel or a log. */
 export interface OwnTab {
   readonly id: number;
   readonly address: string;
@@ -5540,6 +5540,8 @@ export interface OwnTabsState {
   readonly tabs: readonly OwnTab[];
   /** The tab the owner has open, or null for Wright's. */
   readonly open: number | null;
+  /** The open tab's page has the keyboard, so the window sees none of what the owner types there. */
+  readonly keyboard: boolean;
 }
 export type OwnTabsAction =
   | { readonly do: "new" | "wright" }

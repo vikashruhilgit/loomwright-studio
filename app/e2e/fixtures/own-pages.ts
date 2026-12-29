@@ -18,6 +18,8 @@ export async function startOwnPages(pages: Readonly<Record<string, string>>, mor
     asked.push(`${req.method} ${req.headers.host}${path}`);
     const body = pages[path];
     if (path === "/file") return void res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment; filename=x.bin" }).end("x");
+    if (path === "/pdf") return void res.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4");
+    if (path === "/worker.js") return void res.writeHead(200, { "Content-Type": "text/javascript" }).end("");
     if (path === "/to-this-computer") return void res.writeHead(302, { Location: "http://127.0.0.1:9/" }).end();
     res.writeHead(body === undefined ? 404 : 200, { "Content-Type": "text/html" }).end(`<!doctype html><title>Page ${path}</title>${body ?? "missing"}`);
   });
