@@ -797,3 +797,12 @@ it("D230: says that a browser task started and how it ended, with counts only", 
   expect(auditSentence("browser_task_ended", { id: 1, status: "failed", outcome: "token_limit", pages: 3, tokens: 900 }, refs())).toBe("A task in Studio's browser ended without a report (token limit), after 3 pages and 900 tokens.");
   expect(auditSentence("browser_task_ended", {}, refs())).toBe("A task in Studio's browser ended without a report.");
 });
+
+it("D268: says that an answer started a new conversation, and why when the payload tells", () => {
+  const said = (payload: object): string => auditSentence("answer_new_conversation", payload, refs());
+  expect(said({ from: "mason", message_id: 4, why: "chat_not_continued" })).toBe("Mason's answer started a new conversation: the chat that asked is too long to read again.");
+  expect(said({ from: "mason", message_id: 4, why: "playbook_asked", playbook: "nightly" })).toBe("Mason's answer started a new conversation: it was asked by a run of the playbook nightly, not in a chat.");
+  expect(said({ from: "mason", message_id: 4, why: "playbook_asked" })).toBe("Mason's answer started a new conversation: it was asked by a run of a playbook, not in a chat.");
+  expect(said({ from: "mason", message_id: 4, why: "not_a_chat" })).toBe("Mason's answer started a new conversation: it was not asked in a chat.");
+  expect(said({})).toBe("An agent's answer started a new conversation.");
+});
