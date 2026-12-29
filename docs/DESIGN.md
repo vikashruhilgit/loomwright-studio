@@ -306,6 +306,7 @@ The mockup adds no route and no code. Item 17b (the kernel) supplies what it sho
 
 ### What the mockup commits items 17b, 17c and 16 to
 
+- **The message box (D279, later than the mockup):** one line at rest; with the cursor or text in it, Talk and Send stand in a row under the text, and Stop takes Send's place while an answer is being written.
 - **Reply (17b Part 1, 17c):**
   - Every agent message has Reply. Reply puts "Replying to: <first line>" above the composer with × and `Esc`, and `Esc` returns focus to that message's Reply.
   - A sent reply is drawn joined to the thread it continues, "Reply to <agent> · <time>", and the agent's answer reads "continued".

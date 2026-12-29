@@ -408,9 +408,8 @@
   display: none;
 }
 
-/* The New requirement / Discuss form and the reply box. */
-.lw-req-new,
-.lw-req-replybox {
+/* The New requirement / Discuss form. */
+.lw-req-new {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -419,7 +418,11 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
+/* The message box draws its own edge; this holds it, the other choices and a problem. */
 .lw-req-replybox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
   max-width: 760px;
 }
 .lw-req-new-label {
@@ -457,14 +460,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-.lw-req-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
 }
 
 /* A conversation. */

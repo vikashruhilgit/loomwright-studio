@@ -113,6 +113,7 @@ describe("composer", () => {
   it("blank text cannot send", async () => {
     const k = kit({ threads: { wright: thread([]) } });
     await renderChat(k);
+    await act(async () => composer().focus());
     await send();
     await type("   \n  ");
     await send();
@@ -515,5 +516,93 @@ describe("what the owner had open (D216)", () => {
     await renderChat(k);
     const lines = await screen.findAllByTestId("chat-sent-place");
     expect(lines.map((l) => l.textContent)).toEqual(["Wright was told you had open: Approval #12"]);
+  });
+});
+
+describe("Stop in the message box (D279)", () => {
+  const running = (id: number, over: Partial<ReturnType<typeof message>> = {}) => message(id, { status: "running", session_id: 40 + id, text: `Question ${id}`, reply_text: null, ...over });
+  const stopButton = (name = "Wright") => screen.queryByRole("button", { name: `Stop ${name}'s answer` });
+
+  it("ends the session of the newest answer to the owner, once; then the thread says so and the chat goes on", async () => {
+    const k = kit({ threads: { wright: thread([running(1), running(2)]) } });
+    k.state.posts["POST /sessions/:id/stop"] = () => {
+      k.state.threads.wright = thread([message(1, { reply_text: "One." }), running(2, { status: "failed", detail: "session_stopped: the session ended stopped without a reply" })]);
+      return ok({ id: 42, status: "stopped", reason: "owner_stop" });
+    };
+    await renderChat(k);
+    await waitFor(() => expect(stopButton()).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    const stop = stopButton() as HTMLElement;
+    await act(async () => {
+      fireEvent.click(stop);
+      fireEvent.click(stop);
+    });
+    expect(k.posted("POST /sessions/:id/stop").map((r) => r.params)).toEqual([{ id: 42 }]);
+    const line = await screen.findByText("Stopped before it finished.");
+    expect(line.className).toBe("chat-state");
+    await waitFor(() => expect(stopButton()).toBeNull());
+    await type("Something else");
+    await send();
+    await waitFor(() => expect(k.posted("POST /ask").map((r) => r.body)).toEqual([{ text: "Something else", agent: "wright" }]));
+  });
+
+  it("the next message can be typed while it works, and Enter still sends it", async () => {
+    const k = kit({ threads: { wright: thread([running(1)]) } });
+    await renderChat(k);
+    await waitFor(() => expect(composer().placeholder).toBe("Wright is working. Write your next message…"));
+    await type("And this too");
+    expect(screen.getByText("Enter sends this too, without stopping the answer.")).toBeTruthy();
+    await act(async () => void fireEvent.keyDown(composer(), { key: "Enter" }));
+    await waitFor(() => expect(k.posted("POST /ask").map((r) => r.body)).toEqual([{ text: "And this too", agent: "wright" }]));
+    expect(k.posted("POST /sessions/:id/stop")).toEqual([]);
+  });
+
+  it("stops a crew member's answer in its own chat", async () => {
+    const k = kit({ threads: { pim: thread([running(1, { agent: "pim" })]) } });
+    k.state.posts["POST /sessions/:id/stop"] = () => ok({ id: 41, status: "stopped", reason: "owner_stop" });
+    await renderChat(k, "#/chat/pim");
+    await waitFor(() => expect(stopButton("Pim")).toBeTruthy());
+    await act(async () => void fireEvent.click(stopButton("Pim") as HTMLElement));
+    expect(k.posted("POST /sessions/:id/stop").map((r) => r.params)).toEqual([{ id: 41 }]);
+  });
+
+  it.each([
+    ["waits in the queue", running(1, { status: "queued", session_id: null })],
+    ["works on another agent's question", running(1, { from_agent: "pim", source: "agent:pim" })],
+    ["works on a card's decision", running(1, { source: "approval:7" })],
+  ])("shows no Stop while it %s", async (_, row) => {
+    const k = kit({ threads: { wright: thread([row]) } });
+    await renderChat(k);
+    await screen.findByText("Wright is working on it");
+    expect(stopButton()).toBeNull();
+  });
+
+  it("a Stop that couldn't be delivered says so and can be pressed again; one that came too late says nothing", async () => {
+    const k = kit({ threads: { wright: thread([running(1)]) } });
+    k.state.posts["POST /sessions/:id/stop"] = () => ({ ok: false, connection: "disconnected", message: "gone" }) as never;
+    const view = await renderChat(k);
+    await waitFor(() => expect(stopButton()).toBeTruthy());
+    await act(async () => void fireEvent.click(stopButton() as HTMLElement));
+    await waitFor(() => expect(view.container.querySelector(".chat-composer .chat-card-refusal")).toBeTruthy());
+    expect(stopButton()?.getAttribute("aria-busy")).toBeNull();
+
+    k.state.posts["POST /sessions/:id/stop"] = () => {
+      k.state.threads.wright = thread([message(1, { reply_text: "Done after all." })]);
+      return { ok: false, status: 409, body: { error: "not_running", status: "completed" } };
+    };
+    resetChat();
+    const again = await renderChat(k);
+    await waitFor(() => expect(stopButton()).toBeTruthy());
+    await act(async () => void fireEvent.click(stopButton() as HTMLElement));
+    await screen.findByText("Done after all.");
+    expect(again.container.querySelector(".chat-composer .chat-card-refusal")).toBeNull();
+  });
+
+  it("shows no Talk where Studio can't talk", async () => {
+    const k = kit({ threads: { wright: thread([]) } });
+    await renderChat(k);
+    await act(async () => composer().focus());
+    expect(screen.queryByRole("button", { name: "Talk" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
   });
 });

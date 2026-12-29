@@ -26,6 +26,11 @@
   line-height: var(--type-caption-line);
   cursor: pointer;
 }
+/* In the message box the line itself is the edge. */
+.composer .suggested-use {
+  top: -1px;
+  right: 6px;
+}
 .suggested-use:hover {
   color: var(--ink);
 }

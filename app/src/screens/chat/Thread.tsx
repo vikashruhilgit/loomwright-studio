@@ -56,7 +56,7 @@ import {
   writeSeen,
 } from "./model";
 import type { MessagePart } from "./model";
-import { RowStateText } from "./RowState";
+import { RowStateText, isStopped } from "./RowState";
 import { useThreadContinuity } from "./ThreadControls";
 import "./chat.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
@@ -104,6 +104,15 @@ function LiveReply({ api, item, roster, onGrow }: { readonly api: StudioBridge; 
       avatar={<AgentAvatar agent={item.agent} roster={roster} />}
     />
   );
+}
+
+/**
+ * The session writing the newest answer to the owner's own message (`source` `ask`, as the kernel's `isOwnerSource`):
+ * what Stop in the message box ends. A playbook's, a card's or another agent's work is never stopped from here.
+ */
+export function answeringSession(items: readonly ThreadItem[]): number | undefined {
+  const row = items.findLast((i): i is MessageItem => i.type === "message" && i.source === "ask" && i.status === "running" && i.session_id !== null);
+  return row?.session_id ?? undefined;
 }
 
 interface MessageViewProps {
@@ -155,7 +164,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
     );
   } else if (item.status === "failed") {
     outcome = (
-      <p className="chat-state failed">
+      <p className={isStopped(item) ? "chat-state" : "chat-state failed"}>
         <RowStateText item={item} name={name} />
       </p>
     );
@@ -864,7 +873,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
         {body}
       </div>
       {continuity.overlay}
-      <ChatComposer api={api} agent={agent} agentName={name} text={text} onTextChange={setText} inputRef={inputRef} {...continuity.composer} />
+      <ChatComposer api={api} agent={agent} agentName={name} text={text} onTextChange={setText} inputRef={inputRef} answering={answeringSession(items)} {...continuity.composer} />
     </div>
   );
 }
