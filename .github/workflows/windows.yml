@@ -14,6 +14,8 @@ on:
       - app/e2e/smoke.spec.ts
       - app/e2e/studio-window.spec.ts
       - app/e2e/own-tabs-input.spec.ts
+      - app/e2e/browser-input.spec.ts
+      - app/e2e/fixtures/browser-page.ts
       - app/e2e/fixtures/own-pages.ts
       - app/e2e/real-input.ts
       - app/e2e/windows-input.ps1
@@ -82,11 +84,13 @@ jobs:
         working-directory: app
         run: npx playwright test e2e/smoke.spec.ts e2e/windows.spec.ts e2e/windows-setup.spec.ts --workers=1
 
-      - name: Studio's window and the owner's tabs, with a real mouse and keyboard
+      # Windows may show the page of a browser task only while its test passes (`PROVEN_ON` in
+      # app/electron/browser/hands-off.ts).
+      - name: Studio's window, the owner's tabs and a browser task's page, with a real mouse and keyboard
         working-directory: app
         env:
           STUDIO_E2E_REAL_INPUT: "1"
-        run: npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts --workers=1
+        run: npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/browser-input.spec.ts --workers=1
 
   linux-kernel:
     name: kernel in Linux on Windows

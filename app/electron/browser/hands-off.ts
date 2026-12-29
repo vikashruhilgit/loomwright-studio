@@ -4,7 +4,7 @@
 import type { WebContents } from "electron";
 
 /** Where a window test has shown, with real input, that all of this holds. Anywhere else the page is never put in Studio's window. */
-export const PROVEN_ON: readonly string[] = ["linux"];
+export const PROVEN_ON: readonly string[] = ["linux", "darwin", "win32"];
 
 /** True once the page takes no input. `lost` is called if that ever ends while the page is still there. */
 export async function handsOff(contents: Pick<WebContents, "debugger">, lost: () => void): Promise<boolean> {

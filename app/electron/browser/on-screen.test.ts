@@ -99,7 +99,7 @@ describe("the page in Studio's window", () => {
     opens();
     expect(browser.show).not.toHaveBeenCalled();
     // Taking a system off this list, or putting one on, goes with its window test (e2e/browser-input.spec.ts).
-    expect(PROVEN_ON).toEqual(["linux"]);
+    expect(PROVEN_ON).toEqual(["linux", "darwin", "win32"]);
   });
   it("goes to the background when the place makes no sense", () => {
     const { browser, onScreen, opens } = setUp();
