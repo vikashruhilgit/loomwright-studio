@@ -27,7 +27,7 @@ export type TabStore = "own" | "kept";
 /** No `persist:`: Chromium keeps them in memory and writes nothing. */
 const PARTITIONS: Readonly<Record<TabStore, string>> = { own: "studio-own-tabs", kept: "studio-kept-tabs" };
 /** A page can load from places without end, so past this many Studio no longer knows them all, and says so. */
-export const MOST_PLACES = 5_000;
+const MOST_PLACES = 5_000;
 export const MOST_TABS = 30;
 const LONGEST_TYPED = 8_192;
 const LONGEST_TITLE = 200;
@@ -100,6 +100,8 @@ export interface OwnerBrowserOptions {
    * it. One that isn't named, and any page in an ordinary tab, gets an ordinary tab without a question. Missing: everything is ordinary.
    */
   readonly storeFor?: (address: string, opener?: string) => TabStore;
+  /** For the tests. */
+  readonly mostPlaces?: number;
 }
 
 interface Store {
@@ -152,7 +154,7 @@ const refuse = (address: string): BrowserReason | undefined => refuseAddress(add
 const told = (reason: BrowserReason | OwnTabReason): OwnTabReason => OWN_TAB_REASONS.find((known) => known === reason) ?? "could-not-load";
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own" }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
@@ -332,11 +334,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     return store;
   }
 
-  const seen = (origins: Set<string>, address: string): void => void (origins.size <= MOST_PLACES && origins.add(new URL(address).origin));
+  const seen = (origins: Set<string>, address: string): void => void (origins.size <= mostPlaces && origins.add(new URL(address).origin));
   /** `turn`: when it set out, because a slow lookup can be told of late. */
   function visited(tab: Tab, host: string, turn: number): void {
     const known = tab.visits.get(host) ?? { first: turn, last: turn };
-    if (tab.visits.has(host) || tab.visits.size <= MOST_PLACES) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
+    if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
   }
 
   function start(of: Store): Promise<{ readonly store: Session; readonly proxy: GuardProxy }> {
@@ -767,10 +769,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     emptied: (name) => {
       if (!tabs.some((tab) => tab.store.name === name)) stores[name].origins.clear();
     },
-    origins: (store) => (stores[store].origins.size > MOST_PLACES ? undefined : [...stores[store].origins]),
+    origins: (store) => (stores[store].origins.size > mostPlaces ? undefined : [...stores[store].origins]),
     visits: (id) => {
       const visits = byId(id)?.visits;
-      return visits === undefined || visits.size > MOST_PLACES ? undefined : new Map(visits);
+      return visits === undefined || visits.size > mostPlaces ? undefined : new Map(visits);
     },
   };
 }

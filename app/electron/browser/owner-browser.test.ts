@@ -69,7 +69,7 @@ vi.mock("./guard-proxy", () => ({
     return { port: 4566 + proxy.all.length, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
   },
 }));
-const { createOwnerBrowser, MOST_PLACES, MOST_TABS, oneLine, titleIn } = await import("./owner-browser");
+const { createOwnerBrowser, MOST_TABS, oneLine, titleIn } = await import("./owner-browser");
 
 type View = InstanceType<typeof electron.WebContentsView>;
 function studio() {
@@ -773,6 +773,7 @@ describe("the two stores", () => {
       menu: () => undefined,
       platform: "darwin",
       lookup: async (host) => (await slow[host], [{ address: names[host] ?? "1.1.1.1", family: 4 }]),
+      mostPlaces: 10,
       storeFor: (address, opener) => {
         asked.push([address, opener]);
         const site = KEPT.exec(address)?.[0];
@@ -1027,10 +1028,10 @@ describe("the two stores", () => {
 
   it("says that it doesn't know when a page came from too many places", async () => {
     const shop = await opened("https://shop.example/");
-    for (let i = 0; i < MOST_PLACES + 5; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`, "subFrame");
+    for (let i = 0; i < 15; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`, "subFrame");
     expect(browser.origins("kept")).toBeUndefined();
     expect(browser.visits(1)?.size).toBe(1);
-    for (let i = 0; i < MOST_PLACES + 5; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`);
+    for (let i = 0; i < 15; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`);
     expect(browser.visits(1)).toBeUndefined();
   });
 });
