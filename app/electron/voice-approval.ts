@@ -281,6 +281,14 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       }
       return null;
     };
+    /** Somebody spoke over the sentence or the tone. "Hold on" comes a moment later; anything else is a stop. */
+    const spokenOver = async (): Promise<never> => {
+      for (const until = Date.now() + CUT_MS; Date.now() < until; ) {
+        const what = await next(until - Date.now());
+        if (what?.t === "turn" || what?.t === "quiet") break;
+      }
+      throw new Over("kept");
+    };
     parts.watch("watch", watch);
     parts.tell({ t: "card", s: "heard", id, says: HEARD });
     let line: number | undefined;
@@ -289,19 +297,14 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       line = parts.say([HEARD]);
       if (line === undefined) throw new Over("ended");
       const ended = await spoken(line, HEARD_MS);
-      if (ended === "cut") {
-        // Somebody spoke over it. "Hold on" comes a moment later; anything else is a stop.
-        for (const until = Date.now() + CUT_MS; Date.now() < until; ) {
-          const what = await next(until - Date.now());
-          if (what?.t === "turn" || what?.t === "quiet") break;
-        }
-        throw new Over("kept");
-      }
+      if (ended === "cut") await spokenOver();
       // A voice that doesn't work: the window has the words, and the tone still comes.
       if (ended === null) parts.hush(line);
       line = undefined;
       const tone = parts.ring();
-      if (tone === undefined || (await spoken(tone, TONE_MS)) !== "done") throw new Over("voice");
+      const rang = tone === undefined ? null : await spoken(tone, TONE_MS);
+      if (rang === "cut") await spokenOver();
+      if (rang !== "done") throw new Over("voice");
       const { stop_ms } = await ask<{ stop_ms: number }>(mine, `/voice-approval/${id}/toned`, { pass });
       const until = Date.now() + stop_ms;
       parts.tell({ t: "card", s: "stopping", id, until });

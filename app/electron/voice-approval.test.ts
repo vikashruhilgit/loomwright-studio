@@ -535,7 +535,7 @@ describe("the 5 seconds, as the Mac really hears them", () => {
     await t.listening();
     await t.say(PHRASE);
     await t.settle(STOP_MS + 5_000);
-    expect([t.calls.includes("finish"), t.states().at(-1)]).toEqual([false, "over voice"]);
+    expect([t.calls.includes("finish"), t.states().at(-1)]).toEqual([false, tone === "cut" ? "over kept" : "over voice"]);
   });
 
   it("somebody still speaking when the time is up keeps it back, while the kernel still waits", async () => {
@@ -618,6 +618,15 @@ describe("what Studio says after the phrase, before the tone", () => {
     await t.line({ t: "live", text: "No" });
     await t.settle(30_000);
     expect([t.states().at(-1), t.calls.includes("toned"), t.calls.includes("finish")]).toEqual(["over kept", false, false]);
+  });
+
+  it.each([["No.", "over kept"], ["Hold on.", "over hold"]])("%s, which cuts the tone off before its words are here, is what it says", async (text, end) => {
+    const t = await saying();
+    t.ears.tone = "cut";
+    await t.said();
+    await t.say(text);
+    await t.settle(30_000);
+    expect([t.states().at(-1), t.calls.includes("toned"), t.calls.includes("finish")]).toEqual([end, false, false]);
   });
 
   it.each(["failed", null, "on"] as const)("a voice that doesn't work (%s): the words are on screen, the tone sounds, and a no still stops it", async (line) => {

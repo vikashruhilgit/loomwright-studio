@@ -170,13 +170,33 @@ do {  // Studio's own sentence while the owner can stop an email: it is nobody, 
   let theirs = ["No.", "Stop.", "no no", "stop stop", "Wait", "Don't send it", "after the tone no", "I heard your approval no wait after the tone", "tone stop", "um", "purple garden window"]
   let wrong = own.filter { !CutIn.isAside($0, sentence) } + theirs.filter { CutIn.isAside($0, sentence) }
   test("its words are told from a no or a stop", wrong.isEmpty, "\(wrong)")
-  let stray = ["to...", "you", "to the"].filter { !CutIn.isStray($0, sentence) || CutIn.isStray($0, "") } + ["no", "stop", "wait", "no tone", "don't", "send it later"].filter { CutIn.isStray($0, sentence) }
+  let stray = ["to...", "you", "to the", "after the tomb", "brood say no", "I heard you were people after the turn, say no to"].filter { !CutIn.isStray($0, sentence) || CutIn.isStray($0, "") } + ["no", "stop", "wait", "no tone", "don't", "send it later", "val return stop", "Google no", "Cancel your approval", "Never say it", "I say cancel it", "to the tomb", "I heard no after", "never mind", "leave it", "hang on", "nah"].filter { CutIn.isStray($0, sentence) } + ["stop it", "say no"].filter { !CutIn.isStray($0, sentence) || CutIn.isStray($0, sentence, over: true) } + ["I after to", "tone say no to stop it"].filter { !CutIn.isStray($0, sentence, over: true) }
   test("what the reader makes of the little that comes back is nothing", stray.isEmpty, "\(stray)")
   test("without it every word is somebody's", CutIn.isAside("", "") && !CutIn.isAside("tone", "") && !CutIn.isAside("stop it", ""))
   func sounded(own: Float, _ x: [Float], after: [Float] = []) -> Bool {
     var h = Hearing(); h.likeOwn = { _ in own }
     h.hear(hum(1)); h.watch(); h.hear(hum(0.5), voice: -17); h.hear(x, voice: -17); h.hear(after + hum(0.5)); return h.somethingSounded
   }
+  // In its first moment a burst isn't known as the sentence yet. A word is still none a moment later.
+  func judged(_ others: Int) -> Bool {
+    var h = Hearing(), k = 0; let after = OSAllocatedUnfairLock(initialState: 0)
+    h.likeOwn = { _ in 0 }; h.likeOwnSmooth = { _ in after.withLock { $0 += 1; return $0 > others ? 0.8 : 0.1 } }
+    h.hear(hum(1)); h.watch(); h.hear(hum(0.5), voice: -17)
+    while k < 15 { h.hear(loud(0.02).map { $0 * 0.1 }, voice: -17); k += 1 }
+    h.hear(hum(0.5)); return h.somethingSounded
+  }
+  test("a burst that is known a moment later is its own, a word isn't", !judged(2) && judged(5), "\(judged(2)) \(judged(5))")
+  // The sentence goes on after a word or keys that aren't its own, and doesn't take them with it.
+  func followed(_ parts: [(own: Bool, seconds: Double)]) -> Bool {
+    var h = Hearing(); let own = OSAllocatedUnfairLock(initialState: false)
+    h.likeOwn = { _ in own.withLock { $0 } ? 0.8 : 0.1 }
+    h.hear(hum(1)); h.watch(); h.hear(hum(0.5), voice: -17)
+    for p in parts { own.withLock { $0 = p.own }; h.hear(p.seconds < 0 ? hum(-p.seconds) : loud(p.seconds).map { $0 * 0.1 }, voice: -17) }
+    h.hear(hum(0.5)); return h.somethingSounded
+  }
+  test("a short word before a burst of it counts with what follows", followed([(false, 0.1), (false, -0.3), (true, 0.2), (true, -0.2), (false, 0.04)]) && !followed([(false, 0.04), (false, -0.3), (true, 0.2)]))
+  test("a word that it goes on after at once counts", followed([(false, 0.2), (true, 0.3)]))
+  test("so do keys between its bursts", followed((0..<4).flatMap { _ in [(false, 0.04), (false, -0.1), (true, 0.14), (true, -0.1)] }))
   let word = Array(buzz(0.18, 0).prefix(2880)), click = [Float](repeating: 0.1, count: 640) + hum(0.1), levels: [Float] = [1, 0.3, 0.1, 0.05]
   test("what comes back of it is nothing, however loud", levels.allSatisfy { l in !sounded(own: 0.6, (word + hum(0.1) + word).map { $0 * l }) })
   test("a word over it is noticed, however soft beside the voice", levels.allSatisfy { l in sounded(own: 0.2, word.map { $0 * l }) })
@@ -193,7 +213,15 @@ do {  // Studio's own sentence while the owner can stop an email: it is nobody, 
   var h = Hearing(); h.hear(hum(1)); h.hear(hum(3), voice: -17); let quiet = h.echo
   h = Hearing(); h.hear(hum(1)); for _ in 0..<12 { h.hear(loud(0.1).map { $0 * 0.05 }, voice: -17); h.hear(hum(0.4), voice: -17) }
   test("bursts of it don't make it loud", quiet < -60 && h.echo < -60, "\(quiet) \(h.echo)")
-  h.hear(loud(1).map { $0 * 0.5 }, voice: -17); h.wasEcho(); test("but a voice that comes back whole does", h.echo > -35, "\(h.echo)")
+  h.hear(loud(1).map { $0 * 0.5 }, voice: -17); h.wasEcho(); test("nor does one that was taken for somebody", h.echo < -60, "\(h.echo)")
+  h.hear(loud(3).map { $0 * 0.5 }, voice: -17); test("but a voice that comes back whole does", h.echo > -35, "\(h.echo)")
+  // The tone comes when the voice is out of the room, so a soft word on it is measured by itself.
+  let v = Mouth { _ in }; v.use("Tessa", wordsPerMinute: 200); v.say(n: 1, i: 0, "Yes."); v.end(n: 1)
+  var clean = true, rang = false; let t0 = now()
+  while now() - t0 < 12, !rang { _ = draw(v, 0.01); if !v.speaking, v.answer == 1 { v.ring(n: 2) }; if v.ringing { rang = true; clean = v.loudness == nil }; usleep(10_000) }
+  let p = Mouth { _ in }; p.ring(n: 1); p.pause(); let tone = draw(p, 0.4)
+  test("nobody's voice softens it or makes it wait", (tone.map(abs).max() ?? 0) > 0.07, "\(tone.map(abs).max() ?? 0)")
+  test("the tone waits until the voice is out of the room", rang && clean, "rang \(rang)")
 }
 do {  // The tone: it is played though somebody speaks, and isn't taken for the voice.
   let got = OSAllocatedUnfairLock(initialState: [Voiced]()), m = Mouth { v in got.withLock { $0.append(v) } }

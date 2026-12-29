@@ -40,7 +40,7 @@ final class Mouth: @unchecked Sendable {
   private var even = Evenness(), over = Evenness(), nextSample = -1.0, askedAt = 0.0, toneAt = -100.0
   /// The last second it played, for `like`: kept in memory, written over all the time.
   private var played = [Float](repeating: 0, count: Int(rate)), playedAt = 0
-  private var step = 0, power: Float = 0, clock = 0.0, loud: [(at: Double, db: Float)] = []
+  private var step = 0, power: Float = 0, clock = 0.0, lastVoice = -100.0, loud: [(at: Double, db: Float)] = []
 
   init(tell: @escaping (Voiced) -> Void) { listener = tell }
   /// In order, and never on the sound engine's thread, which must not wait for a pipe.
@@ -61,8 +61,9 @@ final class Mouth: @unchecked Sendable {
     }
     if ok { making.async { [self] in make(n, i, text) } }
   }
-  /// A short tone of two notes, as answer `n`: Studio heard the owner's phrase (D243). It comes at once, also while somebody is
-  /// speaking, and it isn't counted as the voice, so nothing said beside it is taken for an echo.
+  /// A short tone of two notes, as answer `n`: Studio heard the owner's phrase (D243). It doesn't wait for somebody who is
+  /// speaking, and it isn't counted as the voice, so nothing said beside it is taken for an echo. For that it begins only when
+  /// the voice is out of the room (`tail`): before, a word on the tone would be compared with the voice, and with the tone (D269).
   func ring(n: Int) {
     lock.withLock {
       guard n > refused else { return }
@@ -131,6 +132,9 @@ final class Mouth: @unchecked Sendable {
   /// hardly ended when the answer begins.
   var words: String { lock.withLock { ((now() - earlier.at < 3 ? [earlier.words] : []) + lines.map(\.text)).joined(separator: " ") } }
 
+  /// The same of this answer alone, without the one before it.
+  var ownWords: String { lock.withLock { lines.map(\.text).joined(separator: " ") } }
+
   // MARK: the sound
 
   static let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
@@ -163,13 +167,15 @@ final class Mouth: @unchecked Sendable {
       let change = Float(1 / (fade * Self.rate))
       for k in 0..<count {
         var x: Float = 0, tone = false
+        // Nobody's voice lowers the tone or makes it wait: Studio's 5 seconds to stop it begin with it.
+        let rings = want != .cut && line < lines.count && lines[line].tone
         if gain != target { gain = target > gain ? min(target, gain + change) : max(target, gain - change) }
         if gain == 0, want == .cut { drop() }
-        if gain == 0, want == .paused { if at > 0 { even.restarted += 1 }; at = 0 }
+        if gain == 0, want == .paused, !rings { if at > 0 { even.restarted += 1 }; at = 0 }
         while line < lines.count, lines[line].made, at >= lines[line].sound.count { line += 1; at = 0 }
-        if line < lines.count, at < lines[line].sound.count, gain > 0, lines[line].tone || !(held && line == 0 && at == 0) {
+        if line < lines.count, at < lines[line].sound.count, gain > 0 || rings, lines[line].tone ? at > 0 || now() - lastVoice > Self.tail + 0.05 : !(held && line == 0 && at == 0) {
           if !lines[line].told { lines[line].told = true; news.append(.on(n: lines[line].n, i: lines[line].i)) }
-          x = lines[line].sound[at] * gain
+          x = lines[line].sound[at] * (rings ? 1 : gain)
           tone = lines[line].tone
           if tone { toneAt = now() }
           at += 1
@@ -193,12 +199,14 @@ final class Mouth: @unchecked Sendable {
     power += x * x; step += 1
     guard step == Int(Self.rate / 50) else { return }
     clock = now()
-    loud.append((clock, 10 * log10(max(power / Float(step), 1e-9))))
+    let db = 10 * log10(max(power / Float(step), 1e-9))
+    if db > -60 { lastVoice = clock }
+    loud.append((clock, db))
     if loud.count > 50 { loud.removeFirst() }
     step = 0; power = 0
   }
   /// How much `heard`, just now and at `Hearing.rate`, is this voice coming back, 0 to 1.
-  func like(_ heard: [Float]) -> Float {
+  func like(_ heard: [Float], smoothed: Bool = false) -> Float {
     let last = lock.withLock { Array(played[playedAt...] + played[..<playedAt]) }
     let step = Self.rate / Double(Hearing.rate), want = heard.count + Int(Self.tail * Double(Hearing.rate))
     let count = min(want, Int(Double(last.count - 1) / step)), from = Double(last.count - 1) - Double(count) * step
@@ -206,7 +214,7 @@ final class Mouth: @unchecked Sendable {
       let x = from + Double(k) * step, i = Int(x), part = Float(x - Double(i))
       return last[i] * (1 - part) + last[i + 1] * part
     }
-    return sameSound(heard, in: same)
+    return smoothed ? sameSound(smooth(heard), in: smooth(same)) : sameSound(heard, in: same)
   }
   /// The loudest 20 ms the room may be hearing of it now, in dB, or nil when it has been silent long enough.
   var loudness: Float? {
