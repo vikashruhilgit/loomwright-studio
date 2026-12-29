@@ -33,6 +33,7 @@ import {
   monthText,
   noRunsText,
   noTotalsText,
+  noVerdictReasons,
   problemsOf,
   projectNames,
   readText,
@@ -356,14 +357,21 @@ function Verdicts({ feature, names }: { readonly feature: LoomwrightDoingFeature
   const said = verdictsOf(feature);
   if (said.length === 0) return <span className="loomwright-quiet">Not given</span>;
   return (
-    <ul className="doing-verdicts">
-      {said.map((v) => (
-        <li key={v.key}>
-          <Badge tone={v.tone}>{v.text}</Badge>
-          {said.length === 1 ? null : <span className="loomwright-quiet">{v.projects.length === 1 ? nameIn(names, v.projects[0] as number) : `${v.projects.length} projects`}</span>}
-        </li>
+    <>
+      <ul className="doing-verdicts">
+        {said.map((v) => (
+          <li key={v.key}>
+            <Badge tone={v.tone}>{v.text}</Badge>
+            {said.length === 1 ? null : <span className="loomwright-quiet">{v.projects.length === 1 ? nameIn(names, v.projects[0] as number) : `${v.projects.length} projects`}</span>}
+          </li>
+        ))}
+      </ul>
+      {noVerdictReasons(feature).map((why) => (
+        <p key={why} className="loomwright-quiet doing-why" data-testid="doing-why">
+          {why}
+        </p>
       ))}
-    </ul>
+    </>
   );
 }
 

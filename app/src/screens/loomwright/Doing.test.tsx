@@ -185,6 +185,13 @@ describe("the feature scorecard", () => {
     expect(screen.getByTestId("doing-apart").textContent).toContain("could count a run twice");
   });
 
+  it("gives Loomwright's reason in the row of a feature it doesn't judge", async () => {
+    const reason = "It sorts changes by risk, and marking one is not catching a problem.";
+    const f = feature("risk_check");
+    await open(view({ features: [{ ...f, parts: f.parts.map((p) => ({ ...p, verdict: { value: null, runs: 9, caught: 3, reason } })) }] }));
+    expect(rowOf("risk_check").textContent).toContain(`No verdict${reason}`);
+  });
+
   it("shows an older Loomwright's counts with no verdict, and names the version", async () => {
     const f = feature("ground_truth", { parts: [part(1, { state: null, verdict: null, months: null })] });
     await open(view({ projects: [project(1, { plain_verdicts: false, plugin_version: "19.3.0", reports: project(1).reports.map((r) => ({ ...r, plugin_version: "19.3.0" })) })], features: [f] }));

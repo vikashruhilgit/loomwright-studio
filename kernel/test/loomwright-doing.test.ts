@@ -78,12 +78,19 @@ describe("one feature over the projects", () => {
   });
 
   it.each([
-    ["some runs in common", ["a", "b"], ["b", "c"], "acme/one", "runs_in_common"],
-    ["the same ids under another repo", ["a", "b"], ["a", "b"], "acme/two", "runs_in_common"],
+    ["one repo and some runs in common", ["a", "b"], ["b", "c"], "acme/one", "copies"],
+    ["one repo and no run in common", ["a", "b"], ["c"], "acme/one", "copies"],
+    ["an unknown repo and a run in common", ["a", "b"], ["b", "c"], null, "copies"],
     ["no ids", ["a"], null, "acme/one", "no_run_ids"],
   ])("shows them apart and adds nothing with %s", (_name, a, b, repo, apart) => {
     const f = only([project(1, scorecard([feature()], a), { repo: "acme/one" }), project(2, scorecard([feature()], b), { repo })]);
     expect(f).toMatchObject({ together: null, apart });
+  });
+
+  it("does not compare run ids between two repos: their counts add", () => {
+    const f = only([project(1, scorecard([feature({ ran: 10, caught: 2 })], ["a", "b"]), { repo: "acme/one" }), project(2, scorecard([feature({ ran: 5, caught: 1 })], ["a", "b"]), { repo: "acme/two" })]);
+    expect(f).toMatchObject({ apart: null, together: { ran: 15, caught: 3 } });
+    expect(f.parts.map((p) => p.counted_in)).toEqual([null, null]);
   });
 
   it("treats a list with fewer ids than runs as no ids", () => {

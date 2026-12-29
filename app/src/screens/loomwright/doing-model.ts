@@ -134,6 +134,11 @@ export function inOrder(features: readonly LoomwrightDoingFeature[]): readonly L
   return features.map((f) => ({ f, at: rank(f) })).sort((a, b) => a.at - b.at).map(({ f }) => f);
 }
 
+/** Why Loomwright gives a feature no verdict, one per wording; empty when it judges it. */
+export function noVerdictReasons(f: LoomwrightDoingFeature): readonly string[] {
+  return [...new Set(f.parts.flatMap((p) => (p.counted_in === null && p.verdict !== null && p.verdict.value === null && p.verdict.reason !== null && verdictOf(p)?.key === "none" ? [safe(p.verdict.reason)] : [])))];
+}
+
 /** "2 helping, 1 not helping, 1 off": how many features have each verdict. */
 export function summaryOf(features: readonly LoomwrightDoingFeature[]): string {
   const each = features.map(verdictsOf);
@@ -184,7 +189,7 @@ export function countsOnlyText(shown: readonly LoomwrightDoingProject[]): string
 export function apartText(features: readonly LoomwrightDoingFeature[]): string | null {
   const said: string[] = [];
   if (features.some((f) => f.apart === "no_run_ids")) said.push("Loomwright didn't say which runs these are, so projects are shown apart: adding them could count a run twice.");
-  if (features.some((f) => f.apart === "runs_in_common")) said.push("Some projects share runs, so they are shown apart: adding them would count those runs twice.");
+  if (features.some((f) => f.apart === "copies")) said.push("Some projects are copies of one repository with different runs, so they are shown apart.");
   return said.length === 0 ? null : said.join(" ");
 }
 

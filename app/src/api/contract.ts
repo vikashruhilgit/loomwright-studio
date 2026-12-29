@@ -5157,7 +5157,7 @@ export interface LoomwrightDoingFeature {
   readonly parts: readonly LoomwrightDoingFeaturePart[];
   /** The figures over every project with runs, each run once; null when they must stay apart (`apart`). */
   readonly together: { readonly activity: LoomwrightDoingActivity; readonly ran: number | null; readonly caught: number | null; readonly last_used: string | null } | null;
-  readonly apart: "no_run_ids" | "runs_in_common" | null;
+  readonly apart: "no_run_ids" | "copies" | null;
 }
 
 /** `GET /loomwright/doing` (`kernel/src/loomwright/doing.ts`): how Loomwright is doing, from its own stored reports. */

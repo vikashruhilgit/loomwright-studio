@@ -180,7 +180,7 @@ A marked session is refused both `POST`s before their body is read (`403 session
 `#/loomwright/doing[?project=<id>]`, opened from a button on the Loomwright page. The kernel makes the view (`kernel/src/loomwright/doing.ts`, pure); the app draws it (`Doing.tsx`, with its words in `doing-model.ts`). Neither scores anything.
 
 - **Reads.** Only stored results of the two reports in `DOING_REPORTS`. Refresh runs the same two through `POST /loomwright/workspaces/:id/refresh`, and only where the install declares them.
-- **Counts over projects.** `together` holds the sum when every project where a feature ran names its runs and no two share a part of them. A copy of the same repository whose runs are all in another copy has `counted_in`. Otherwise `together` is null and `apart` says why (`no_run_ids`, `runs_in_common`).
+- **Counts over projects.** `together` holds the sum when every project where a feature ran names its runs and no two of them may be copies of one repository. A copy of the same repository whose runs are all in another copy has `counted_in`. Otherwise `together` is null and `apart` says why (`no_run_ids`, `copies`).
 - **Results of runs** (`totals`) carry no run ids, so they stay one row per project.
 - **`plain_verdicts: false`** is a scorecard without Loomwright's plain verdict; the page shows counts and names the version.
 - **`new_reports`** are declared reports that neither this page nor another Studio page draws. The page names them and links to Insights.

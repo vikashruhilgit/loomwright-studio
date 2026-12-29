@@ -8,8 +8,9 @@
 // Adding across projects. Two checkouts of one repo hold the same runs, so a sum needs the scorecard's run ids
 // (`run_sets`, Loomwright's `build-feature-scorecard.sh --json`):
 //   - one checkout's ids all in another's, same repo: the smaller is a copy, and only the larger counts;
-//   - no id in common: the counts add;
-//   - anything else (ids missing or cut, some in common, a shared id between repos): shown apart, never added.
+//   - two of one repo where neither holds the other's: shown apart, never added, as the scorecard's contract says;
+//   - two repos: their ids are not compared (an id is only a run's place in its own repo), and the counts add;
+//   - ids missing or cut: shown apart. So is a project of an unknown repo that shares an id with another.
 // `loop-evidence` prints no run ids, so its figures are never added.
 //
 // Everything read here is untrusted report data: text is one line, cleaned and clipped, and never followed.
@@ -157,7 +158,7 @@ export interface DoingFeature {
   readonly parts: readonly DoingFeaturePart[];
   /** The figures over every project with runs, each run once; null when they must stay apart (`apart`). */
   readonly together: { readonly activity: DoingActivity; readonly ran: number | null; readonly caught: number | null; readonly last_used: string | null } | null;
-  readonly apart: "no_run_ids" | "runs_in_common" | null;
+  readonly apart: "no_run_ids" | "copies" | null;
 }
 
 export interface DoingView {
@@ -313,6 +314,9 @@ function inCommon(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   return n;
 }
 
+/** Two projects that may hold the same runs, once every whole copy is set aside. */
+const maybeCopies = (a: Held, b: Held): boolean => (a.repo !== null && b.repo !== null ? a.repo === b.repo : a.ids !== null && b.ids !== null && inCommon(a.ids, b.ids) > 0);
+
 /** The project whose runs hold all of `held`'s, same repo: the larger set, or with equal sets the first listed. */
 function copyOf(held: Held, index: number, all: readonly Held[]): Held | undefined {
   const { ids, repo } = held;
@@ -340,7 +344,7 @@ function overProjects(held: readonly Held[]): Pick<DoingFeature, "parts" | "toge
   const ran = holds.filter((h) => !copies.has(h.part) && h.part.activity === "ran");
   if (ran.length > 1) {
     if (ran.some((h) => h.ids === null)) return { parts, together: null, apart: "no_run_ids" };
-    if (ran.some((h, i) => ran.slice(i + 1).some((o) => inCommon(h.ids as ReadonlySet<string>, o.ids as ReadonlySet<string>) > 0))) return { parts, together: null, apart: "runs_in_common" };
+    if (ran.some((h, i) => ran.slice(i + 1).some((o) => maybeCopies(h, o)))) return { parts, together: null, apart: "copies" };
   }
   const activity = ORDER.find((a) => parts.some((p) => p.activity === a)) ?? "unknown";
   return {

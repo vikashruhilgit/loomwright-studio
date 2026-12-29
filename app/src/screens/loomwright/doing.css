@@ -283,6 +283,9 @@
   align-items: center;
   gap: 0 var(--space-2);
 }
+.doing .doing-why {
+  margin-top: var(--space-1);
+}
 .doing-rule {
   margin-top: var(--space-3) !important;
 }
