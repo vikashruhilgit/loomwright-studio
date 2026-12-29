@@ -5545,6 +5545,9 @@ export type SetupState =
 export const SETUP_ACTIONS = ["go", "check", "restart", "later", "help", "open"] as const;
 export type SetupAction = (typeof SETUP_ACTIONS)[number];
 
+/** D267: the page of Anthropic's Console that makes an API key. The first start opens it, and the main process allows it. */
+export const KEY_PAGE = "https://platform.claude.com/settings/keys";
+
 export interface SetupBridge {
   get(): Promise<SetupState>;
   /** `go`: the yes, or try again. `check`: read the PC again. `help`: open Windows' own page for the reason shown. `open`: from the accounts to Studio. */

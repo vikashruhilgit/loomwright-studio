@@ -2,6 +2,7 @@
 // talks to it like any screen. Each of the three can wait: Settings has them too.
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { KEY_PAGE } from "../../api/contract";
 import type { ConnectorsResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { FailureLine, FailureText } from "../../components/Failure/Failure";
@@ -18,7 +19,6 @@ import { choiceNote, keyNote } from "../settings/ProviderChoice";
 import { API_KEY_PROVIDER, parseSettings, providerReady } from "../settings/model";
 import { Heading, MarkSign } from "./parts";
 
-export const KEY_PAGE = "https://platform.claude.com/settings/keys";
 const AGAIN_MS = 1_000;
 
 /** Whether the sessions run on a saved API key. `undefined` until the kernel says. */
