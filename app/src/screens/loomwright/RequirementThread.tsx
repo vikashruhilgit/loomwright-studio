@@ -13,6 +13,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
 import { Icon } from "../../components/icons";
+import { Composer } from "../../components/Input/Input";
 import { choicesOf } from "../../components/SuggestedReply/choices";
 import { useSuggestedReply } from "../../components/SuggestedReply/SuggestedReply";
 import { ApprovalCard } from "../chat/cards";
@@ -112,14 +113,17 @@ function ThreadFile({ api, workspace, file }: { readonly api: StudioBridge; read
 }
 
 /**
- * The reply box: the owner's words, Send (⌘⏎), and Stop while a turn runs. D272: while it is empty, the choice the newest
+ * The reply box: the one message box (D279), with Stop while a turn runs. D272: while it is empty, the choice the newest
  * answer recommends waits in it in grey and the others stand under it; pressing one only fills the box.
  */
 function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonly api: StudioBridge; readonly thread: number; readonly last: RequirementTurn | undefined; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
   const [text, setText] = useDraft(`requirement-reply:${thread}`, "");
   const [busy, setBusy] = useState(false);
+  /** The session Stop was pressed for: pressed until its turn is over. */
+  const [stopping, setStopping] = useState<number | null>(null);
   const [problem, setProblem] = useState<Failure | null>(null);
-  const id = useId();
+  // A ref, not state: two presses in one tick must not both pass.
+  const inFlight = useRef(false);
   const box = useRef<HTMLTextAreaElement>(null);
   // The turn that was answered from here: until its next turn is read, the old answer is still the newest one on show.
   const [answered, setAnswered] = useState<number | null>(null);
@@ -128,10 +132,12 @@ function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonl
   const suggested = useSuggestedReply({ choices: running || busy || last?.id === answered ? undefined : choices, about: last?.id ?? 0, text, onFill: setText, box });
   const send = (): void => {
     const words = text.trim();
-    if (words === "" || busy || running) return;
+    if (words === "" || inFlight.current || running) return;
+    inFlight.current = true;
     setBusy(true);
     setProblem(null);
     void replyRequirementThread(api, thread, words).then((r) => {
+      inFlight.current = false;
       setBusy(false);
       if (r.kind === "ok") {
         // Only what was sent: words written meanwhile are the next message.
@@ -142,63 +148,41 @@ function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonl
     });
   };
   const stop = (): void => {
-    if (liveSession === null) return;
-    setBusy(true);
+    if (liveSession === null || inFlight.current) return;
+    inFlight.current = true;
+    setStopping(liveSession);
+    setProblem(null);
     void stopRequirementTurn(api, liveSession).then((r) => {
-      setBusy(false);
+      inFlight.current = false;
+      if (r.kind !== "ok") setStopping(null);
       if (r.kind !== "ok") setProblem(replyFailed(r, { action: "Stop a session", request: "POST /sessions/:id/stop", undone: "nothing was stopped", check: "Look at the session before you press it again." }));
       onSent();
     });
   };
   return (
-    <form
-      className="lw-req-replybox"
-      aria-label="Reply"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-    >
-      <label htmlFor={id} className="lw-req-hidden">
-        Your reply
-      </label>
-      <div className="suggested-box" data-suggested={suggested.grey !== undefined}>
-        <textarea
-          id={id}
-          ref={box}
-          className="field-control lw-req-textarea"
-          rows={3}
-          value={text}
-          maxLength={MAX_REQUIREMENT_TEXT}
-          placeholder={suggested.grey ?? (running ? "The product owner is working. You can write your next message now." : "Answer, push back, or ask for a change.")}
-          aria-describedby={suggested.describedBy}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (suggested.onKeyDown(e)) return;
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          disabled={busy}
-          data-testid="lw-req-reply-text"
-        />
-        {suggested.hint}
-      </div>
+    <div className="lw-req-replybox" role="group" aria-label="Reply">
+      <Composer
+        aria-label="Your reply"
+        ref={box}
+        value={text}
+        maxLength={MAX_REQUIREMENT_TEXT}
+        placeholder={suggested.grey ?? (running ? "The product owner is working. Write your next message…" : "Answer, push back, or ask for a change.")}
+        aria-describedby={suggested.describedBy}
+        onValueChange={setText}
+        onKeyDown={(e) => void suggested.onKeyDown(e)}
+        onSend={send}
+        sending={busy}
+        scrollsWithPage
+        send={{ testId: "lw-req-send" }}
+        // One turn at a time: the kernel takes the next message once this answer is there.
+        note="You can send this when the answer is there."
+        stop={running ? { onStop: stop, stopping: stopping !== null && stopping === liveSession, disabled: liveSession === null, label: "Stop the product owner's answer", testId: "lw-req-stop" } : undefined}
+        suggested={{ shown: suggested.grey !== undefined, hint: suggested.hint }}
+        data-testid="lw-req-reply-text"
+      />
       {suggested.others}
       <FailureText failure={problem} className="loomwright-problem" testId="lw-req-reply-problem" />
-      <div className="lw-req-new-actions">
-        {running ? (
-          <Button variant="secondary" onClick={stop} disabled={busy || liveSession === null} data-testid="lw-req-stop">
-            Stop
-          </Button>
-        ) : (
-          <Button type="submit" variant="primary" loading={busy} disabled={text.trim() === ""} kbd="⌘⏎" data-testid="lw-req-send">
-            Send
-          </Button>
-        )}
-      </div>
-    </form>
+    </div>
   );
 }
 

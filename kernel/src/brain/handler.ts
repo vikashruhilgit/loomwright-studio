@@ -120,7 +120,7 @@ import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, getBrainMessage, messageFie
 import type { BrainMessageRow } from "./messages.js";
 import { messagePlaceOf, placeSection } from "./place.js";
 import { voiceApprovalOn } from "../approvals/voice.js";
-import { SPOKEN_AGAIN, aroundLines, messageAroundOf, messageSpokenOf, spokenLines, talkPolicy, talkYesOf, yesLines } from "./spoken.js";
+import { SPOKEN_AGAIN, aroundLines, messageAroundOf, messageHumourOf, messageSpokenOf, spokenLines, talkPolicy, talkYesOf, yesLines } from "./spoken.js";
 import { readWrightSettings } from "./settings.js";
 import { createTalkContext, studioSince } from "./talk-context.js";
 import type { TalkSent } from "./talk-context.js";
@@ -512,7 +512,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const place = messagePlaceOf(store, row);
     const placeOf = place === null ? {} : { place: placeSection(store, place) };
     const around = spoken ? messageAroundOf(store, row) : undefined;
-    const lines = spokenLines(voiceApprovalOn(store.dataDir));
+    const lines = spokenLines(voiceApprovalOn(store.dataDir), messageHumourOf(store, row));
     // Only an answered message surely has its prompt in the conversation.
     const answered = thread?.continues != null && getBrainMessage(store, thread.continues)?.status === "replied";
     const known = spoken ? talk.known(store, answered ? plan?.resumeFrom : undefined, lines, now()) : undefined;

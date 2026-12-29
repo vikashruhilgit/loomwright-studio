@@ -1,7 +1,8 @@
 // A card approved by voice, from its first word to its last: what is said, what counts as the owner's phrase, and that anything
 // else leaves the card waiting. The kernel, the voice, the microphone and the phrase are made up.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiResult, TalkCard, TalkEvent } from "../src/api/contract";
+import { TALK_PHRASES } from "../src/api/contract";
+import type { ApiResult, TalkCard, TalkEvent, TalkPhrases } from "../src/api/contract";
 import { createTalk } from "./talk";
 import type { Ears } from "./talk";
 import { HEARD } from "./approval-phrase";
@@ -9,6 +10,8 @@ import type { PhraseRead } from "./approval-phrase";
 import { AFTER_MS, HEARD_MS, HUSH_MS, KEYCHAIN_MS, KEYCHAIN_SAY_MS, OWN_MS, SENT_MS, STILL_MS, TONE_MS, createVoiceApproval, linesOf } from "./voice-approval";
 
 const PHRASE = "purple kettle dancing";
+/** What the owner says to hold and end a talk: the first ones, and one more for each (D277). */
+const OWN: TalkPhrases = { hold: [...TALK_PHRASES.hold, { text: "hang on", heard: [] }], end: [...TALK_PHRASES.end, { text: "goodbye studio", heard: [] }] };
 const LISTEN_MS = 10_000;
 const STOP_MS = 5_000;
 beforeEach(() => void vi.useFakeTimers());
@@ -52,7 +55,7 @@ async function setup(cards: Record<number, Card> = { 7: { voice: true, email: tr
     if (step === "result") return ok({ email: cards[Number(id)]?.email === true, ...result });
     return ok({});
   };
-  const approval = createVoiceApproval({ kernel, phrase: async () => (typeof phrase === "function" ? phrase() : phrase), say: (l) => talk.say(l), hush: (n) => talk.hush(n), ring: () => talk.ring(), watch: (t, n) => talk.watch(t, n), tell: (e) => void told.push(e) });
+  const approval = createVoiceApproval({ kernel, phrase: async () => (typeof phrase === "function" ? phrase() : phrase), talkPhrases: async () => OWN, say: (l) => talk.say(l), hush: (n) => talk.hush(n), ring: () => talk.ring(), watch: (t, n) => talk.watch(t, n), tell: (e) => void told.push(e) });
   const talk = createTalk({ ears, gate: approval, microphone: async () => "allowed", voice: async () => ({ name: "Tessa", wordsPerMinute: 200 }), longest: async () => null, tell: (e) => void told.push(e) });
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
   const line = async (o: unknown): Promise<unknown> => (on?.line(JSON.stringify(o)), settle());
@@ -224,6 +227,8 @@ describe("stopping it", () => {
     ["no", (t) => t.say("No!"), "over kept"],
     ["Esc", (t) => (t.approval.cancel(), t.settle()), "over kept"],
     ["hold on", (t) => t.say("Hold on."), "over hold"],
+    ["the owner's own hold phrase", (t) => t.say("Hang on."), "over hold"],
+    ["the owner's own end phrase", (t) => t.say("Goodbye, studio."), "over end-talk"],
     ["a word nobody listed, still being said", (t) => t.line({ t: "live", text: "Um" }), "over kept"],
     ["End talk", (t) => (t.talk.stop("stopped"), t.settle()), "over ended"],
     ["the talk said to end", (t) => t.line({ t: "turn", text: "End the talk." }), "over end-talk"],

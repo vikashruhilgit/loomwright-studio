@@ -592,6 +592,16 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] “Hold on” and “end the talk” in the owner's own voice, also while Wright speaks.
 - [ ] A locked screen, a dark screen and sleep each hold the talk.
 - [ ] After more than 30 minutes of sleep, ⌘J starts a new talk.
+- [ ] A phrase of the owner's own (D277): the Mac writes it in a talk as it did in the three tries, and it isn't said by accident in a day of talks.
+
+### D278: humour in a talk (NEEDS VERIFICATION on the owner's next talks)
+
+Checked with stand-ins only. Not tried with the real model or a real voice. To check then:
+
+- [ ] On Light and Playful, Wright makes at most one remark in an answer, and it is true.
+- [ ] Errors, money, cards, read-backs and private messages stay plain.
+- [ ] "That one" is understood, or one short question names both.
+- [ ] Small talk in the room still gets no answer.
 
 ### D243: approving a card by voice (NEEDS VERIFICATION on the owner's first try)
 

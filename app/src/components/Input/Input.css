@@ -141,18 +141,65 @@ select.field-control {
   color: var(--danger);
 }
 
+/* One line at rest, its control at the right end; open, the text has the width and the row stands under it. */
 .composer {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  min-height: 42px;
+  padding: 6px 6px 6px var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-1);
+  cursor: text;
   transition:
     border-color var(--duration-instant) var(--ease-standard),
     box-shadow var(--duration-instant) var(--ease-standard);
+}
+.composer[data-open] {
+  flex-direction: column;
+  align-items: stretch;
+  padding-top: 9px;
+}
+.composer-text {
+  flex: 1;
+  min-width: 0;
+  /* The right edge of the text keeps the left edge's distance; the row's buttons stand closer. */
+  padding-right: 6px;
+}
+.composer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: default;
+}
+.composer-gap {
+  flex: 1;
+}
+.composer:not([data-open]) .composer-gap {
+  display: none;
+}
+.composer-note {
+  min-width: 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+/* At rest the control is its icon alone; its name stays for a screen reader and the tip. */
+.composer:not([data-open]) .composer-tool > :last-child {
+  display: none;
+}
+.composer:not([data-open]) .composer-tool {
+  width: var(--row-height);
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+}
+.composer:not([data-open]) .composer-tool:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
 }
 .composer:focus-within {
   border-color: var(--accent);
@@ -160,10 +207,11 @@ select.field-control {
 }
 /* Grows with its text to six chat lines, then scrolls. */
 .composer-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
+  box-sizing: border-box;
   field-sizing: content;
-  min-height: calc(var(--type-chat-line) * 2);
+  min-height: var(--type-chat-line);
   max-height: calc(var(--type-chat-line) * 6);
   overflow-y: auto;
   padding: 0;

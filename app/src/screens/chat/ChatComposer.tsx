@@ -29,19 +29,20 @@
 // text typed, a Reply opened or a reference pasted while it was in flight
 // stays for the next message. While a summary is being written, Send waits.
 //
-// It is built on the Composer's own markup and CSS (`.composer`, Input.css)
-// rather than the `Composer` component, so the send guard lives here, in the
-// one handler that calls the kernel.
+// The box itself is the shared `Composer` (D279); the send guard lives here, in
+// the one handler that calls the kernel. While an answer to the owner is being
+// written, Stop stands in Send's place and ends that answer's session
+// (`POST /sessions/:id/stop`). Messages queue in a chat, so Enter still sends.
 import { readFailureOf } from "../../components/Failure/failure-model";
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import type { KeyboardEvent, Ref } from "react";
+import type { Ref } from "react";
 import type { AgentDetailResponse, AskReference, AskResponse, ServedProject, StudioBridge } from "../../api/contract";
-import { Button } from "../../components/Button/Button";
-import { SelectField } from "../../components/Input/Input";
+import { Composer, SelectField } from "../../components/Input/Input";
 import { REFETCH_THROTTLE_MS } from "../../store/store";
 import { navigation, useDraft } from "../../shell/navigation";
 import { placeText } from "../../shell/place";
-import { useConnectionState, useRosterEventId } from "../../store/react";
+import { TalkInBox } from "../../shell/TalkInBox";
+import { liveStoreFor, useConnectionState, useRosterEventId } from "../../store/react";
 import { askBodyOf, parseReference, refusalWords } from "./continuity";
 import { type CardRefusal, Refusal } from "./cardActions";
 import type { ThreadRef } from "./continuity";
@@ -79,6 +80,8 @@ export interface ChatComposerProps {
   readonly onSent?: (sent: SentContext) => void;
   /** The id of the line saying why Send waits (a summary is being written); `undefined` when it does not. */
   readonly waitingOn?: string;
+  /** The session writing the newest answer to the owner; `undefined` while none is being written. */
+  readonly answering?: number | undefined;
 }
 
 /** The Reply strip and the chip a send carried, as they were when it started (`null`: none). */
@@ -271,6 +274,7 @@ export function ChatComposer({
   onPasteReference,
   onSent,
   waitingOn,
+  answering,
 }: ChatComposerProps) {
   const isWright = agent === WRIGHT;
   const workspaces = useWorkspaces(api, agent);
@@ -326,11 +330,20 @@ export function ChatComposer({
     }
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void send();
-    }
+  // The session Stop was pressed for: pressed until its answer has ended.
+  const [stopping, setStopping] = useState<number | null>(null);
+  const stopSent = useRef<number | null>(null);
+  const stop = async (session: number): Promise<void> => {
+    if (stopSent.current === session) return;
+    stopSent.current = session;
+    setStopping(session);
+    const outcome = await write(api, "/sessions/:id/stop", { id: session }, undefined, [`thread:${agent}`, "messages"]);
+    if (outcome.ok) return;
+    stopSent.current = null;
+    setStopping(null);
+    // It had ended by itself: the thread says how.
+    if (outcome.code === "not_running") liveStoreFor(api).refetch(`thread:${agent}`);
+    else setRefusal({ text: outcome.failure.text, report: outcome.failure.report });
   };
 
   return (
@@ -390,39 +403,29 @@ export function ChatComposer({
           <ServesLine agent={agent} agentName={agentName} serves={workspaces.serves} />
         </div>
       )}
-      <div className="composer">
-        <textarea
-          ref={inputRef}
-          rows={2}
-          className="composer-input"
-          aria-label={replyTo === null ? `Message ${agentName}` : `Reply to ${agentName}`}
-          placeholder={replyTo !== null ? `Reply to ${agentName}` : isWright ? "Ask Wright anything, or tell it a duty…" : `Message ${agentName}…`}
-          maxLength={MAX_ASK_LENGTH}
-          value={text}
-          onChange={(event) => onTextChange(event.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={(event) => {
-            if (onPasteReference === undefined) return;
-            // Only a whole pasted reference link becomes a chip; any other paste is the owner's text.
-            const ref = parseReference(event.clipboardData.getData("text/plain") || event.clipboardData.getData("text"));
-            if (ref === undefined) return;
-            event.preventDefault();
-            onPasteReference(ref);
-          }}
-        />
-        <Button
-          variant="primary"
-          size="row"
-          kbd="⏎"
-          loading={sending}
-          disabled={waitingOn !== undefined}
-          title={waitingOn === undefined ? undefined : "Waits for the summary"}
-          aria-describedby={waitingOn}
-          onClick={() => void send()}
-        >
-          Send
-        </Button>
-      </div>
+      <Composer
+        ref={inputRef}
+        aria-label={replyTo === null ? `Message ${agentName}` : `Reply to ${agentName}`}
+        placeholder={replyTo !== null ? `Reply to ${agentName}` : answering !== undefined ? `${agentName} is working. Write your next message…` : isWright ? "Ask Wright anything, or tell it a duty…" : `Message ${agentName}…`}
+        maxLength={MAX_ASK_LENGTH}
+        value={text}
+        onValueChange={onTextChange}
+        onSend={() => void send()}
+        sending={sending}
+        send={{ disabled: waitingOn !== undefined, title: waitingOn === undefined ? undefined : "Waits for the summary", describedBy: waitingOn }}
+        stop={answering === undefined ? undefined : { onStop: () => void stop(answering), stopping: stopping === answering, label: `Stop ${agentName}'s answer` }}
+        sendsMeanwhile
+        note={waitingOn === undefined ? "Enter sends this too, without stopping the answer." : undefined}
+        tool={isWright ? <TalkInBox api={api} /> : undefined}
+        onPaste={(event) => {
+          if (onPasteReference === undefined) return;
+          // Only a whole pasted reference link becomes a chip; any other paste is the owner's text.
+          const ref = parseReference(event.clipboardData.getData("text/plain") || event.clipboardData.getData("text"));
+          if (ref === undefined) return;
+          event.preventDefault();
+          onPasteReference(ref);
+        }}
+      />
       <Refusal refusal={refusal} />
     </div>
   );

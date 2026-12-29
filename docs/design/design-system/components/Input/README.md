@@ -4,7 +4,7 @@ Inputs sit on `surface` with a `border` edge at rest (at least 3:1 in both theme
 
 **Provide:** `id`, label text, placeholder (a hint of the expected value, never the label repeated), value, and for the composer an `aria-label` since it has no visible label.
 
-**Composer rules:** `chat` size text; `⏎` sends, `⇧⏎` inserts a newline; the field grows to six lines then scrolls; while Wright is streaming, Send becomes Stop.
+**Composer rules (D279):** `chat` size text; one line at rest with its tool (Talk) as an icon at the right; with the cursor or text in it, a row opens under the text with the tool left and Send right; `⏎` sends, `⇧⏎` inserts a newline; the field grows to six lines then scrolls and has no resize handle; while an answer is being written, Stop stands in Send's place and typing goes on.
 
 **Don't:** use a placeholder as the only label; leave a resting field without its `border` edge; use `field-control` outside a `.field` (it still draws an edge, but the guard test in `app/src/styles/affordances.test.ts` is the place to add a new text-entry class); make the error message an apology.
 

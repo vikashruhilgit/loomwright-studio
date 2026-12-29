@@ -10,7 +10,7 @@ import { WORDS } from "../../platform/words";
 /** The line for each state. `off` is why it can't be used, in the attention colour; `then` is what the owner can do. */
 export const MICROPHONE_LINES: Readonly<Record<MicrophoneState, { readonly off?: string; readonly then: string }>> = {
   ask: { then: `Not allowed yet. ${WORDS.system} asks you once.` },
-  allowed: { then: `Allowed in ${WORDS.system}. Studio uses it only during a talk you start, or while you try an approval phrase.` },
+  allowed: { then: `Allowed in ${WORDS.system}. Studio uses it only during a talk you start, or while you try a phrase on this page.` },
   refused: { off: `Off: ${WORDS.system} doesn't let Studio use the microphone.`, then: `Allow it in ${WORDS.settingsApp}, then quit Studio and open it again.` },
   blocked: { off: `Off: this ${WORDS.computer}'s settings block the microphone.`, then: `Studio can't ask for it. If someone else manages this ${WORDS.computer}, ask them.` },
   none: { off: `Studio found no microphone on this ${WORDS.computer}.`, then: "Connect one, then come back here." },

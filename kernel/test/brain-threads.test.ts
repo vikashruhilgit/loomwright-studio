@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { API_TOKEN_KEYCHAIN_SERVICE } from "../src/api/index.js";
 import { KeychainError } from "../src/auth/index.js";
 import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/index.js";
 import { ASK_HELP, ASK_THREAD_HELP, askSubcommand } from "../src/brain/cli.js";
@@ -444,6 +445,37 @@ describe("a reply resumes its thread's session (AC1)", () => {
 });
 
 // ---- AC9: admission parks a resume like a start ----------------------------------------
+
+describe("the owner's Stop in a chat (D279)", () => {
+  it("ends the answer that is being written, and the chat goes on: a waiting message is answered, and a reply to the stopped one keeps the thread", async () => {
+    setModel();
+    // The first answer has begun and never ends by itself; every later one ends at once.
+    const { kernel, fakes, keychain } = await startThreadKernel((call, n) => {
+      call.stream.push(fakeMsg.init(call.options.sessionId ?? call.options.resume ?? "unknown"));
+      if (n === 1) return;
+      call.stream.push(success(`ANSWER ${n}`));
+      call.stream.end();
+    });
+    const token = keychain.reader.read(API_TOKEN_KEYCHAIN_SERVICE) as string;
+    const row = (id: number) => kernel.store.prepare<[number], BrainMessageRow>("SELECT * FROM brain_messages WHERE id = ?").get(id);
+    const first = studio(keychain, ["ask", "Write me a long story about a lighthouse."]);
+    await vi.waitFor(() => expect(kernel.store.prepare("SELECT status FROM sessions WHERE id = 1").pluck().get()).toBe("running"));
+    expect(row(1)).toMatchObject({ status: "running", session_id: 1 });
+
+    const stopped = await fetch(`http://127.0.0.1:${kernel.api.port}/sessions/1/stop`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    expect([stopped.status, await stopped.json()]).toEqual([200, { id: 1, status: "stopped", reason: "owner_stop" }]);
+    await first;
+    await vi.waitFor(() => expect(row(1)).toMatchObject({ status: "failed", reply_text: null, detail: "session_stopped: the session ended stopped without a reply" }));
+
+    expect(await studio(keychain, ["ask", "Something else, please."])).toMatchObject({ code: 0, stdout: "ANSWER 2\n" });
+    const reply = await studio(keychain, ["ask", "--continues", "1", "A shorter one, please."]);
+    expect(reply, reply.stderr).toMatchObject({ code: 0, stdout: "ANSWER 3\n" });
+    expect(getMessageThread(kernel.store, 3)).toMatchObject({ thread_id: 1, continues: 1 });
+    // The stopped answer never ran again.
+    expect(fakes.calls).toHaveLength(3);
+    expect(row(1)?.status).toBe("failed");
+  });
+});
 
 describe("admission refuses a resume like a start (AC9)", () => {
   it("parks the row with the reason and retry time, parks the event, starts no replay, and never retries in a loop", async () => {

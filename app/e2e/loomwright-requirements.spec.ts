@@ -253,6 +253,9 @@ test("Requirements: a conversation shows the replies, its question and its publi
   await expect(draft).toHaveAttribute("data-published", "false");
   await draft.getByRole("button", { name: "Preview" }).click();
   await expect(draft.getByRole("heading", { name: "Acceptance criteria" })).toBeVisible();
+  // One line at rest; Send comes with the cursor.
+  await expect(page.getByTestId("lw-req-send")).toHaveCount(0);
+  await page.getByTestId("lw-req-reply-text").click();
   await expect(page.getByTestId("lw-req-send")).toBeVisible();
   await screenshots(page, "thread", testInfo);
 });
