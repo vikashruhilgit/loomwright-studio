@@ -1112,7 +1112,7 @@ export class SessionManager {
 
   constructor(options: SessionManagerOptions, deps: SessionManagerDeps = {}) {
     this.#fence = deps.fence ?? (deps.spawn === undefined ? platformFence() : undefined);
-    this.#runningPrograms = deps.runningPrograms ?? runningPrograms;
+    this.#runningPrograms = deps.runningPrograms ?? (() => runningPrograms(this.#store.dataDir));
     this.#apiPort = options.apiPort;
     this.#runNotes = options.runNotes;
     this.#store = options.store;

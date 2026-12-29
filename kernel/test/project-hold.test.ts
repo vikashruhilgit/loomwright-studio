@@ -147,6 +147,16 @@ describe("a box and a run in one project", () => {
     await t.manager.stopAll();
   });
 
+  it("a session that doesn't exist holds nothing, and one of another project only that project", async () => {
+    const t = setup();
+    const { id } = await t.run("two");
+    await t.manager.stopSession(id);
+    running = [{ root: 999_999_999_999_999, kind: "open" }, { root: 0, kind: "open" }, { root: id, kind: "open" }];
+    await t.crew("one");
+    await expect(t.crew("two")).rejects.toMatchObject(busy(/a program that session 1 started/));
+    await t.manager.stopAll();
+  });
+
   it("says why nothing can start by hand now, also for a box that a session left", async () => {
     const t = setup();
     const one = join(tmp, "one");
@@ -184,19 +194,54 @@ describe("a box and a run in one project", () => {
 });
 
 describe("what Linux says is running", () => {
-  it("is asked for a session's own folder and a lane's inside it, and nothing longer", () => {
-    let script = "";
-    runningPrograms(((_: string, args: string[]) => ((script = args[1] ?? ""), "looked\n")) as never);
-    const pattern = new RegExp(/-zoaHE '([^']+)'/.exec(script)?.[1] ?? "none");
-    for (const v of ["session-5", "session-5/lane-r1"]) expect(pattern.test(`/d/loomwright-state/${v}`)).toBe(true);
-    for (const v of ["session-x", "session-5x", "session-5/a/b"]) expect(pattern.test(`/d/loomwright-state/${v}`)).toBe(false);
+  /** Made-up programs: 1 looks, `out` is its numbering. `mounts`: null when they can't be read. */
+  interface Program { readonly ns: string; readonly bwrap?: true; readonly mounts?: readonly number[] | null; readonly says?: string }
+  const D = "/home/studio/.loomwright-studio";
+  const look = (programs: Record<number, Program>, asked: string[] = []) =>
+    runningPrograms(D, ((_: string, [, script, , pattern, ...pids]: string[]) => {
+      const all = Object.entries<Program>({ 1: { ns: "out" }, ...programs });
+      if (script?.includes("mountinfo") === true) {
+        return [
+          ...all.map(([pid, p]) => `/proc/${pid}/ns/pid:pid:[${p.ns}]`),
+          ...all.flatMap(([pid, p]) => (p.bwrap ? [`/proc/${pid}/exe:`] : [])),
+          ...all.flatMap(([pid, p]) => (p.mounts === null ? [] : ["/", ...(p.mounts ?? []).map((n) => `${D}/loomwright-state/session-${n}`)].map((m) => `/proc/${pid}/mountinfo: ${m} `))),
+          "looked 1",
+        ].join("\n");
+      }
+      asked.push(...pids);
+      const said = all.flatMap(([pid, p]) => (pids.includes(pid) && p.says !== undefined && new RegExp(pattern ?? "").test(p.says) ? [`/proc/${pid}/environ:${p.says.slice(p.says.indexOf("="))}`] : []));
+      return [...said, "looked 1"].join("\n");
+    }) as never);
+  const state = (of: string) => `HOST_STATE=${D}/loomwright-state/session-${of}`;
+
+  it("tells a box from what runs without one", () => {
+    expect(look({ 10: { ns: "out", says: state("5") }, 11: { ns: "out", says: state("5/lane-r1") }, 20: { ns: "out", bwrap: true, says: state("7") }, 21: { ns: "in", mounts: [7], says: state("7") } })).toEqual([{ kind: "box", root: 7 }, { kind: "open", root: 5 }]);
+    expect(look({})).toEqual([]);
   });
 
-  const says = (out: string) => () => runningPrograms((() => out) as never);
-  it("is read line by line, once each, and never guessed", () => {
-    expect(says("open 12\nbox 7\nopen 12\nlooked\n")()).toEqual([{ kind: "open", root: 12 }, { kind: "box", root: 7 }]);
-    expect(says("looked\n")()).toEqual([]);
-    expect(says("open 12\n")).toThrow(/didn't say/);
-    expect(says("")).toThrow(/didn't say/);
+  it("a program in a box can't speak for another session, whatever it says of itself, and isn't even asked", () => {
+    const asked: string[] = [];
+    const box = { 20: { ns: "out", bwrap: true, says: state("7") }, 21: { ns: "in", mounts: [7], says: state("7") } } as const;
+    const found = look({ ...box, 22: { ns: "in", mounts: [7], says: state("8") }, 23: { ns: "in", mounts: null, says: state("9/lane-r1") } }, asked);
+    expect(found).toEqual([{ kind: "box", root: 7 }]);
+    expect(asked).toEqual(["1", "20"]);
+  });
+
+  it("a box is seen when nothing in it says so, and when its own process is gone", () => {
+    expect(look({ 20: { ns: "out", bwrap: true, says: state("7") }, 21: { ns: "in", mounts: null } })).toEqual([{ kind: "box", root: 7 }]);
+    expect(look({ 21: { ns: "in", mounts: [7] } })).toEqual([{ kind: "box", root: 7 }]);
+  });
+
+  it("a run's program in a numbering of its own still counts as the run's", () => {
+    expect(look({ 30: { ns: "own", says: state("5/lane-r1") } })).toEqual([{ kind: "open", root: 5 }]);
+  });
+
+  it("a session's own folder and a lane's inside it count, and nothing longer or elsewhere", () => {
+    for (const [of, n] of [["5", 1], ["5/lane-r1", 1], ["x", 0], ["5x", 0], ["5/a/b", 0], ["9".repeat(16), 0]] as const) expect(look({ 10: { ns: "out", says: state(of) } })).toHaveLength(n);
+    expect(look({ 10: { ns: "out", says: "HOST_STATE=/x/loomwright-state/session-5" } })).toEqual([]);
+  });
+
+  it("is never guessed when Linux doesn't say, or doesn't name the one that looks", () => {
+    for (const out of ["", "/proc/1/ns/pid:pid:[out]\n/proc/1/mountinfo: / \n", "looked 1\n", "/proc/1/ns/pid:pid:[out]\nlooked 1\n"]) expect(() => runningPrograms(D, (() => out) as never)).toThrow(/didn't say/);
   });
 });

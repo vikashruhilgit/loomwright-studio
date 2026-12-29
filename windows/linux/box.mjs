@@ -48,7 +48,7 @@ function project() {
   open(`git init -q ${top} && cd ${top} && git commit -q --allow-empty -m one && git worktree add -q ${top}-wt`, home);
   return top;
 }
-const scope = (cwd) => ({ tag: "box", conversation: `box-${n}`, cwd, homeDir: "/home/studio-work", dataDir: DATA, tmpDir: mine.tmp, apiPort: undefined, readOnly: [mine.gh], readWrite: [mine.state] });
+const scope = (cwd, state = mine.state) => ({ tag: "box", conversation: `box-${n}`, cwd, homeDir: "/home/studio-work", dataDir: DATA, tmpDir: mine.tmp, apiPort: undefined, readOnly: [mine.gh], readWrite: [state] });
 const boxed = (script, cwd) => said(spawnSync(...start(fence.wrap(sh(script), scope(cwd)), cwd)));
 
 const checked = fence.check();
@@ -151,16 +151,34 @@ await killGroupUntilGone(plain.pid);
 say((await marks(3111)) === 1, "the try works without the box: a child that left its group outlives a stop");
 open("pkill -9 -f 'sleep 3111$'", home);
 // What the kernel asks before it lets a box and unboxed work into one project: each only as what it is.
-const marked = (id, command) => ({ command: "/usr/bin/env", args: [`HOST_STATE=${DATA}/loomwright-state/session-${id}`, command.command, ...command.args] });
+const stateOf = (id) => `${DATA}/loomwright-state/session-${id}`;
+const marked = (id, command) => ({ command: "/usr/bin/env", args: [`HOST_STATE=${stateOf(id)}`, command.command, ...command.args] });
+const seenNow = () => runningPrograms(DATA).filter((p) => p.root > 900000).map((p) => `${p.root} ${p.kind}`).sort().join(", ");
+mkdirSync(stateOf(900042));
+made.push(stateOf(900042));
 const lane = await up(marked("900041/lane-r1", leave(3333)), work);
 await killGroupUntilGone(lane.pid);
-const crew = await up(marked(900042, fence.wrap(leave(3444), scope(work))), work);
-const seen = runningPrograms().filter((p) => p.root > 900000).map((p) => `${p.root} ${p.kind}`).sort().join(", ");
-say(seen === "900041 open, 900042 box", "the kernel sees what a run left going, and a box only as a box", seen);
+// In the box: programs that name other sessions, and one that names none, from a path that looks like a line of the list.
+const ns = open("readlink /proc/self/ns/pid", home).trim();
+const others = sh(`d=$(printf '%s/x\n/proc/1/ns' "$TMP_OF"); mkdir -p "$d"; cp /usr/bin/sleep "$d/pid:${ns}"
+  for s in 900043 900044/lane-r1; do env HOST_STATE=${DATA}/loomwright-state/session-$s setsid -f sleep 3444; done
+  HOST_STATE=${stateOf(900045)} setsid -f "$d/pid:${ns}" 3444; env -i /usr/bin/setsid -f /usr/bin/sleep 3444; sleep 0.3; echo up; sleep 3444`);
+const inBox = fence.wrap(others, scope(work, stateOf(900042)));
+const crew = await up(marked(900042, { command: "/usr/bin/env", args: [`TMP_OF=${mine.tmp}`, inBox.command, ...inBox.args] }), work);
+say(Number(open("pgrep -fc ' 3444$'", home)) >= 8, "the box's programs that name other sessions run");
+const seen = seenNow();
+say(seen === "900041 open, 900042 box", "the kernel sees what a run left going, and a box only as itself, whatever its programs say", seen);
+// Its own process outside is ended by something else than the kernel, and what is in the box lives on.
+open(`kill -9 ${crew.pid}`, home);
+await new Promise((r) => setTimeout(r, 300));
+const orphan = open("pgrep -fc ' 3444$'", home).trim() !== "0";
+const seenThen = seenNow();
+say(seenThen === (orphan ? "900041 open, 900042 box" : "900041 open"), `a box without its outer process is still seen while it runs (${orphan ? "it does" : "it ended too"})`, seenThen);
 await killGroupUntilGone(crew.pid);
-open("pkill -9 -f 'sleep 3333$'", home);
-const later = runningPrograms().filter((p) => p.root > 900000);
-say(later.length === 0, "and neither once they have ended", JSON.stringify(later));
+open("pkill -9 -f ' 3444$'; pkill -9 -f 'sleep 3333$'", home);
+await new Promise((r) => setTimeout(r, 300));
+const later = seenNow();
+say(later === "", "and neither once they have ended", later);
 const box = await up(fence.wrap(leave(3222), scope(work)), work);
 const leader = readGroupLeader(box.pid);
 say(leader.status === "present" && leaderBasename(leader.command) === "bwrap", "the kernel's next start knows a box that is left", leader.command ?? leader.status);
