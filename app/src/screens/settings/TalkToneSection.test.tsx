@@ -17,7 +17,7 @@ const on = (): (string | null)[] => screen.getAllByRole("button").filter((b) => 
 it("shows the choice with its own fixed example, and changes it", async () => {
   await show();
   expect(on()).toEqual(["Light"]);
-  for (const [name, example] of [["Off", "Three cards are waiting for you."], ["Playful", "like it's a bank on Monday morning"], ["Light", "They've been very patient."]] as const) {
+  for (const [name, example] of [["Off", "Yes, all of them passed."], ["Playful", "I'd do a victory lap"], ["Light", "Enjoy it while it lasts."]] as const) {
     fireEvent.click(screen.getByRole("button", { name }));
     await screen.findByText(example, { exact: false });
     expect(on()).toEqual([name]);

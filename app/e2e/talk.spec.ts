@@ -346,7 +346,7 @@ test("the humour chosen in Settings goes with the next thing the owner says (D27
   const section = page.getByTestId("settings-talk-tone");
   await expect(section.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
   await section.getByRole("button", { name: "Playful" }).click();
-  await expect(section).toContainText("lined up like it's a bank on Monday morning.");
+  await expect(section).toContainText("I'd do a victory lap, but I have no legs.");
   await button(page, "Start talk").click();
   await expect(strip(page)).toContainText("Listening");
   hears({ t: "turn", text: "What is running in the harbour project?" });

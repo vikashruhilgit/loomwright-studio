@@ -1054,6 +1054,32 @@ describe("humour (D278)", () => {
     expect(t.asks()).toHaveLength(2);
   });
 
+  it("words of a talk that ends before they were sent are kept once", async () => {
+    const t = await talking();
+    (t.bridge.talk as { tone: () => Promise<TalkTone> }).tone = async () => (t.talk.stop(), "light");
+    await t.say("What is running in the harbour project?");
+    await t.settle();
+    expect([t.asks(), t.kept]).toEqual([[], ["What is running in the harbour project?"]]);
+  });
+
+  it("a question counts as one when a remark came after it", async () => {
+    const t = await talking();
+    const says = "Shall I open the harbour project? It misses you.";
+    await t.say("Where is Ana's branch?");
+    await t.write(1, says, true);
+    await t.reply(1, { status: "replied", reply_text: says });
+    await t.say("Okay, great.");
+    expect(t.asks().at(-1)).toMatchObject({ text: "Okay, great.", around: { asked: true } });
+  });
+
+  it("cards of the answer come before the last word", async () => {
+    const t = await answered("light");
+    await t.hear({ t: "live", text: "Thanks" });
+    await t.hear({ t: "voice", s: "done", n: t.n });
+    await t.say("Thanks, that's all.");
+    expect([t.cards, last(t)]).toEqual([[{ message: 1 }], ""]);
+  });
+
   it("words stopped before they were sent stay unsent", async () => {
     const t = await talking();
     let go: (tone: TalkTone) => void = () => undefined;

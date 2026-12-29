@@ -58,6 +58,9 @@ const MAX_ASK = 8_000;
 
 // ---- the talk -------------------------------------------------------------------------------------
 
+/** Whether the answer asked something, also when a sentence came after the question. */
+const asksIn = (answer: TalkAnswer | null): boolean => answer?.says.some((s) => s.endsWith("?")) === true;
+
 export const isNotForWright = (reply: string | null): boolean => reply?.trim() === NOT_FOR_WRIGHT;
 
 type HeldByMac = "locked" | "asleep" | "dark";
@@ -558,7 +561,7 @@ export class Talk {
     if (stopped && !this.#stoppedThisTurn) this.#halt();
     const { answer, waiting } = this.#state;
     // It asks nothing and answers nothing, so it isn't worth a session.
-    if (rest !== "" && (isNicety(rest) || isClosing(rest)) && answer?.says.at(-1)?.endsWith("?") !== true) {
+    if (rest !== "" && (isNicety(rest) || isClosing(rest)) && !asksIn(answer)) {
       this.#stoppedThisTurn = false;
       this.#change({ live: "", thinking: false });
       if (isClosing(rest) && !faint) void this.#anyTime();
@@ -589,7 +592,8 @@ export class Talk {
       const { phase, working, waiting, live, card, last, answer } = this.#state;
       return phase === "on" && working === null && waiting === "" && live === "" && card === null && (last?.kind === "answer" || last?.kind === "studio") && answer?.over === "done";
     };
-    if (!over() || this.#spokeAt === undefined || Date.now() - this.#spokeAt >= CARD_MS) return;
+    // Cards of the answer may still be read, and they go first.
+    if (!over() || this.#cardsOf !== this.#continues || this.#spokeAt === undefined || Date.now() - this.#spokeAt >= CARD_MS) return;
     const { answer } = this.#state;
     const text = ANY_TIME[await this.#tone()];
     if (over() && this.#state.answer === answer) this.#says(text);
@@ -791,7 +795,7 @@ export class Talk {
     }
     const now = Date.now();
     const around: AskAround = {
-      ...(answer?.says.at(-1)?.endsWith("?") === true ? { asked: true } : {}),
+      ...(asksIn(answer) ? { asked: true } : {}),
       ...(this.#spokeAt === undefined ? {} : { after_s: Math.min(3600, Math.round((now - this.#spokeAt) / 1000)) }),
       ...(this.#around?.faint === true ? { faint: true } : {}),
       ...(this.#around?.noise === true ? { noise: true } : {}),
@@ -819,8 +823,8 @@ export class Talk {
     const place = this.#parts.place();
     const tone = await this.#tone();
     if (!current()) {
-      // "Stop", or the end of the talk, came before it was sent. Only the end keeps the words.
-      if (!this.#stopped.delete(mine) && talk !== this.#talk) this.#parts.keep(text);
+      // "Stop", or the end of the talk, came before it was sent. The end has kept the words already.
+      this.#stopped.delete(mine);
       return;
     }
     let id: number | undefined;

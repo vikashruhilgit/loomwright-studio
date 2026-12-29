@@ -173,16 +173,16 @@ describe("what counts as spoken", () => {
     expect(queued()).toBe(0);
   });
 
-  it.each(["light", "playful"] as const)("Wright reads it after all the lines for a talk: %s", async (humour) => {
+  it.each(["light", "playful"] as const)("Wright reads it with the lines for a talk: %s", async (humour) => {
     await ask({ text: "what waits for me", spoken: true, humour });
     const prompt = (await started())[0]?.prompt ?? "";
     expect(prompt).toContain(`## Spoken\n\n${spokenLines(false, humour)}`);
-    expect(spokenLines(false, humour).startsWith(`${SPOKEN_LINES}\n`)).toBe(true);
+    expect(prompt).not.toContain("No humour");
   });
 
-  it("without it Wright is told nothing about humour", async () => {
+  it("without it Wright is told that there is none, since the talk may have had some before", async () => {
     await ask({ text: "what waits for me", spoken: true });
-    expect((await started())[0]?.prompt).not.toMatch(/humour|light remark/);
+    expect((await started())[0]?.prompt).toContain("No humour, whatever was said about it before.");
   });
 
   it("Wright is told what isn't for it, and to ask at most once", () => {
@@ -214,12 +214,15 @@ it("with approving by voice on, Wright files the card and leaves the reading to 
   for (const part of ["Don't read it out", "never answer a card", "a phrase that you never learn".replace("a phrase", "an approval phrase"), "say that you can't"]) expect(on).toContain(part);
 });
 
-it("humour never stands above what must stay plain, and changes no word about cards, a yes, or who is spoken to", () => {
+it("humour changes nothing else in the lines, comes before who is spoken to, and says what stays plain", () => {
   for (const byVoice of [false, true]) {
     for (const humour of ["light", "playful"] as const) {
-      const [rules, ...own] = [spokenLines(byVoice), spokenLines(byVoice, humour).slice(spokenLines(byVoice).length)];
-      expect(spokenLines(byVoice, humour).startsWith(rules)).toBe(true);
-      for (const part of ["At most one light remark", "never instead of it", "only true facts and numbers", "errors, lost work, money, cards, changes you read back and private messages", "hurried or annoyed"]) expect(own.join("")).toContain(part);
+      const [none, some] = [spokenLines(byVoice), spokenLines(byVoice, humour)];
+      const [before, after] = none.split("No humour, whatever was said about it before. ") as [string, string];
+      expect([some.startsWith(before), some.endsWith(after)]).toEqual([true, true]);
+      expect(after).toContain(NOT_FOR_WRIGHT);
+      const own = some.slice(before.length, some.length - after.length);
+      for (const part of ["in place of what was said about humour before", "At most one light remark", "never instead of the answer", "only true facts", "the question comes last", "errors, lost work, money, cards, changes you read back and private messages", "hurried or annoyed"]) expect(own).toContain(part);
     }
   }
 });

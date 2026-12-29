@@ -6,11 +6,11 @@ import type { StudioBridge, TalkTone } from "../../api/contract";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 
 const NAMES: Readonly<Record<TalkTone, string>> = { off: "Off", light: "Light", playful: "Playful" };
-/** The same answer in each, to "What's waiting for me?". */
+/** The same answer in each, to "Did the tests pass?". One that Wright answers: Studio itself says what waits, the same for every choice. */
 const EXAMPLES: Readonly<Record<TalkTone, string>> = {
-  off: "Three cards are waiting for you.",
-  light: "Three cards. They've been very patient.",
-  playful: "Three cards, lined up like it's a bank on Monday morning.",
+  off: "Yes, all of them passed.",
+  light: "All green. Enjoy it while it lasts.",
+  playful: "All green. I'd do a victory lap, but I have no legs.",
 };
 
 export function TalkToneSection({ api, active }: { readonly api: StudioBridge; readonly active: boolean }) {
@@ -56,7 +56,7 @@ export function TalkToneSection({ api, active }: { readonly api: StudioBridge; r
           <li>
             <span className="settings-ttext">
               <b id="settings-talk-tone">Humour</b>
-              <span className="settings-cap">“What's waiting for me?” “{EXAMPLES[tone]}”</span>
+              <span className="settings-cap">“Did the tests pass?” “{EXAMPLES[tone]}”</span>
             </span>
             <span className="settings-chips" role="group" aria-labelledby="settings-talk-tone">
               {TALK_TONES.map((one) => (
