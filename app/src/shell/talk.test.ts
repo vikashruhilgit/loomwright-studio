@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TALK_LIMITS, TALK_PHRASES } from "../api/contract";
 import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkCards, TalkEvent, TalkLimits, TalkPhrases, TalkSpeak, TalkStart, TalkTone } from "../api/contract";
+import { installFailureLog } from "../components/Failure/failure-log";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
 import { CHECKING, STILL_CHECKING, isFiller, isHalf, isNicety, plainlyAsks } from "./meant";
@@ -1586,7 +1587,9 @@ describe("words added to a request (D280)", () => {
     expect(t.asks()[2]?.around).not.toHaveProperty("added");
   });
 
-  it("a session that hasn't begun is asked again until it has", async () => {
+  it("a session that hasn't begun is asked again until it has, and none of it is a failure the owner reads about", async () => {
+    const kept = vi.fn();
+    installFailureLog({ keep: kept } as never);
     const t = await talking();
     t.joins.refuse = "not_started";
     await t.say("What is on Thursday?");
@@ -1595,6 +1598,8 @@ describe("words added to a request (D280)", () => {
     delete t.joins.refuse;
     await t.settle(300);
     expect(t.talk.snapshot()).toMatchObject({ working: { text: "What is on Thursday?\nI meant Friday." }, waiting: "" });
+    installFailureLog(undefined);
+    expect(kept).not.toHaveBeenCalled();
   });
 
   it("a lost answer from the kernel says nothing twice", async () => {

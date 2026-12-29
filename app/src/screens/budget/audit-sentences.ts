@@ -1713,6 +1713,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const open = placeHash(fields(p).place);
     return `Wright asked your window to open ${open === undefined ? "a screen" : placeText(open.place)}.`;
   },
+  // D280: `{message, restarts}`.
+  message_joined: (p) => {
+    const n = fields(p).restarts;
+    return `You added words to a request while Wright was on it, so Wright started again${typeof n === "number" && n > 1 ? `, for the ${n === 2 ? "second" : "third"} time` : ""}.`;
+  },
   // wa-c: the kernel brought an unedited proposed tool list up to its current proposal (`upgradeProposedTools`): `{file, backup, added}`.
   wright_tool_policy_upgraded: (p) => {
     const f = fields(p);

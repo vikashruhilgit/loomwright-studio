@@ -30,6 +30,7 @@ import type { AddResponse, AskAround, AskPlace, AskResponse, BrainMessage, Studi
 import type { Failure } from "../components/Failure/failure-model";
 import { askBodyOf } from "../screens/chat/continuity";
 import { WRIGHT, write } from "../screens/chat/model";
+import { liveStoreFor } from "../store/react";
 import { CHECKING, STILL_CHECKING, addsTo, isFiller, isHalf, isNicety, isReply, plainlyAsks } from "./meant";
 import { ANY_TIME, CARD_MS, CARD_STAYS, NOTHING_ASKED, YES_ISNT, asksRecords, cardWaits, fromRecords, isClosing } from "./own-answers";
 import { afterStop, isAllCards, isBare, isCardAgain, isEnd, isHold, isNo, isStop, isYes, wordsOf } from "./said";
@@ -645,9 +646,13 @@ export class Talk {
 
   /** The request's whole text once `text` is in it; null when it can't join, undefined when it may later. */
   async #add(id: number, before: string, text: string): Promise<string | null | undefined> {
-    const sent = await write<AddResponse>(this.#parts.api, "/messages/:id/add", { id }, { text }, [`thread:${WRIGHT}`, "messages"]);
-    if (sent.ok) return sent.body.text;
-    const why = (sent.body as { readonly error?: unknown } | undefined)?.error;
+    // Not `write`: that keeps each no as a failure in the audit log, and a no here is ordinary.
+    const sent = await this.#parts.api.request<AddResponse>({ method: "POST", path: "/messages/:id/add", params: { id }, body: { text } }).catch(() => undefined);
+    if (sent?.ok === true) {
+      for (const name of [`thread:${WRIGHT}`, "messages"] as const) liveStoreFor(this.#parts.api).refetch(name);
+      return sent.body.text;
+    }
+    const why = sent !== undefined && "body" in sent ? (sent.body as { readonly error?: unknown } | null | undefined)?.error : undefined;
     if (why === "not_started") return undefined;
     if (why !== undefined) return null;
     // The answer was lost, so the message itself says whether they are in it: nothing is said twice.
