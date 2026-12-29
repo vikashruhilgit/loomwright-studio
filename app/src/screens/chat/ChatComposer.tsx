@@ -34,14 +34,17 @@
 // written, Stop stands in Send's place and ends that answer's session
 // (`POST /sessions/:id/stop`). Messages queue in a chat, so Enter still sends.
 import { readFailureOf } from "../../components/Failure/failure-model";
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import type { Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { RefObject } from "react";
 import type { AgentDetailResponse, AskReference, AskResponse, ServedProject, StudioBridge } from "../../api/contract";
 import { Composer, SelectField } from "../../components/Input/Input";
+import { choicesOf } from "../../components/SuggestedReply/choices";
+import { useSuggestedReply } from "../../components/SuggestedReply/SuggestedReply";
 import { REFETCH_THROTTLE_MS } from "../../store/store";
 import { navigation, useDraft } from "../../shell/navigation";
 import { placeText } from "../../shell/place";
 import { TalkInBox } from "../../shell/TalkInBox";
+import { talkOf, useTalk } from "../../shell/TalkView";
 import { liveStoreFor, useConnectionState, useRosterEventId } from "../../store/react";
 import { askBodyOf, parseReference, refusalWords } from "./continuity";
 import { type CardRefusal, Refusal } from "./cardActions";
@@ -50,7 +53,7 @@ import { WRIGHT, write } from "./model";
 import { CloseIcon, ReferenceChip } from "./ReferenceChip";
 import type { ChipState } from "./ReferenceChip";
 import { lastPart } from "../../platform/paths";
-import type { ReplyTarget } from "./ThreadControls";
+import type { AnsweredMessage, ReplyTarget } from "./ThreadControls";
 
 export const MAX_ASK_LENGTH = 8000;
 
@@ -60,7 +63,7 @@ export interface ChatComposerProps {
   readonly agentName: string;
   readonly text: string;
   readonly onTextChange: (text: string) => void;
-  readonly inputRef: Ref<HTMLTextAreaElement>;
+  readonly inputRef: RefObject<HTMLTextAreaElement | null>;
   /** The agent message an open Reply continues; its strip shows above the field. */
   readonly replyTo?: ReplyTarget | null;
   readonly onCancelReply?: () => void;
@@ -82,6 +85,10 @@ export interface ChatComposerProps {
   readonly waitingOn?: string;
   /** The session writing the newest answer to the owner; `undefined` while none is being written. */
   readonly answering?: number | undefined;
+  /** The newest answer, when the box may suggest a reply to it. Only in Wright's chat: only Wright is asked to write choices so. */
+  readonly answered?: AnsweredMessage | undefined;
+  /** A card waits in this chat: its own buttons answer it, so the box suggests nothing. */
+  readonly cardWaits?: boolean;
 }
 
 /** The Reply strip and the chip a send carried, as they were when it started (`null`: none). */
@@ -275,6 +282,8 @@ export function ChatComposer({
   onSent,
   waitingOn,
   answering,
+  answered,
+  cardWaits = false,
 }: ChatComposerProps) {
   const isWright = agent === WRIGHT;
   const workspaces = useWorkspaces(api, agent);
@@ -300,6 +309,24 @@ export function ChatComposer({
     latest.current = text;
   }, [text]);
 
+  // D272: the choice the newest answer recommends, in grey. A press fills the box and opens the Reply to that answer, in
+  // sight above it, so that Wright knows what is chosen; the owner sends. Quiet during a talk, and once it was answered.
+  const talking = useTalk(talkOf(api), (s) => s.phase !== "off");
+  const [repliedTo, setRepliedTo] = useState<number | null>(null);
+  const offered = !isWright || talking || cardWaits || sending || answered?.message === repliedTo ? undefined : answered;
+  const offeredText = offered?.answer;
+  const choices = useMemo(() => (offeredText === undefined ? undefined : choicesOf(offeredText)), [offeredText]);
+  const suggested = useSuggestedReply({
+    choices,
+    about: offered?.message ?? 0,
+    text,
+    onFill: (words) => {
+      onTextChange(words);
+      offered?.reply();
+    },
+    box: inputRef,
+  });
+
   const send = async (): Promise<void> => {
     if (inFlight.current || waitingOn !== undefined) return;
     // Blank text never reaches the kernel (it would answer 400 invalid_body).
@@ -321,6 +348,7 @@ export function ChatComposer({
     }
     if (outcome.ok) {
       setRefusal("");
+      setRepliedTo(answered?.message ?? null);
       // Clear only what was sent: anything typed meanwhile is the owner's next message.
       if (latest.current === sent) onTextChange("");
       onSent?.(sentContext);
@@ -406,7 +434,10 @@ export function ChatComposer({
       <Composer
         ref={inputRef}
         aria-label={replyTo === null ? `Message ${agentName}` : `Reply to ${agentName}`}
-        placeholder={replyTo !== null ? `Reply to ${agentName}` : answering !== undefined ? `${agentName} is working. Write your next message…` : isWright ? "Ask Wright anything, or tell it a duty…" : `Message ${agentName}…`}
+        placeholder={suggested.grey !== undefined ? suggested.grey : replyTo !== null ? `Reply to ${agentName}` : answering !== undefined ? `${agentName} is working. Write your next message…` : isWright ? "Ask Wright anything, or tell it a duty…" : `Message ${agentName}…`}
+        aria-describedby={suggested.describedBy}
+        onKeyDown={(event) => void suggested.onKeyDown(event)}
+        suggested={{ shown: suggested.grey !== undefined, hint: suggested.hint }}
         maxLength={MAX_ASK_LENGTH}
         value={text}
         onValueChange={onTextChange}
@@ -426,6 +457,7 @@ export function ChatComposer({
           onPasteReference(ref);
         }}
       />
+      {suggested.others}
       <Refusal refusal={refusal} />
     </div>
   );
