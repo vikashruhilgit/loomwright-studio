@@ -173,7 +173,7 @@ describe("unlocking", () => {
     expect(await Promise.all([sites.unlock(), sites.unlock()])).toEqual([{ ok: true }, { ok: true }]);
     expect(wallet.open).toHaveBeenCalledTimes(1);
     expect(store()).toEqual(saved.filter((c) => c.name !== "bad"));
-    expect(sites.sites()).toEqual([{ name: "shop.test", since: SHOP.since }]);
+    expect(sites.sites()).toEqual([{ name: "shop.test", since: SHOP.since, saved: true, tabs: [] }]);
   });
   it("overwrites what it was given", async () => {
     const { sites, wallet } = setUp();
@@ -489,6 +489,24 @@ describe("I'm signed in", () => {
       expect(await it.sites.keep(1), said).toEqual(refused(said));
       expect([it.ownStore(), it.list()[0]?.store, it.sites.sites(), it.file(), it.store()], said).toEqual([before, "own", [], undefined, []]);
     }
+  });
+  it("is refused when the tab isn't on the site the owner was shown", async () => {
+    const { sites, visit, ownSite } = setUp();
+    visit(1, "https://www.shop.test/", "www.shop.test");
+    ownSite([cookie()]);
+    expect([await sites.keep(1, "mail.test"), await sites.keep(1, "shop.test")]).toEqual([refused("moved"), kept]);
+  });
+  it("is listed with its tabs, and with whether the file has it", async () => {
+    const { sites, visit, ownSite, wallet } = setUp();
+    visit(1, "https://shop.test/", "shop.test");
+    ownSite([cookie()]);
+    wallet.seal.mockResolvedValueOnce({ ok: false, why: "failed" });
+    await sites.keep(1, "shop.test");
+    expect(sites.sites()).toMatchObject([{ name: "shop.test", saved: false, tabs: [1] }]);
+    const told = vi.fn();
+    sites.onChange(told);
+    await sites.saveAgain("shop.test");
+    expect([sites.sites()[0]?.saved, told.mock.calls.length]).toEqual([true, 1]);
   });
   it("is refused for an empty tab, a kept one, and where this Studio doesn't offer it", async () => {
     const { sites, list } = setUp();

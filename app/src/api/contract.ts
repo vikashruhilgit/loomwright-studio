@@ -5606,8 +5606,8 @@ export type KeptTabsAction =
  * `KeepRefusal` in `electron/browser/signed-in.ts`.
  */
 export type KeptTabsWhy = "cancelled" | "refused" | "failed" | "no-room" | "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "off";
-/** `left`: after keeping, an ordinary tab may still be signed in there. */
-export type KeptTabsAnswer = { readonly ok: true; readonly left?: true } | { readonly ok: false; readonly why: KeptTabsWhy };
+/** After keeping. `left`: an ordinary tab may still be signed in there. `also`: kept sites that had signed in through this one. */
+export type KeptTabsAnswer = { readonly ok: true; readonly left?: true; readonly also?: readonly string[] } | { readonly ok: false; readonly why: KeptTabsWhy };
 
 /** `window.api.keptTabs`. */
 export interface KeptTabsBridge {

@@ -318,6 +318,8 @@ describe("the main window", () => {
       "studio:feed:subscribe",
       "studio:feed:unsubscribe",
       "studio:home-dir",
+      "studio:kept-tabs:act",
+      "studio:kept-tabs:get",
       "studio:kernel-update:get",
       "studio:kernel-update:start",
       "studio:kernel-update:stop",
@@ -803,7 +805,7 @@ describe("a talk's microphone", () => {
     expect(electron.talk.open).toBe(1);
     void end();
     expect(electron.talk.open).toBe(0);
-    if (why !== null) expect(electron.windows[0]?.sent.at(-1)).toEqual(["studio:talk:event", { t: "ended", why }]);
+    if (why !== null) expect(electron.windows[0]?.sent.filter(([channel]) => channel !== "studio:kept-tabs:changed").at(-1)).toEqual(["studio:talk:event", { t: "ended", why }]);
   });
 
   it("isn't closed by moving between Studio's own screens", async () => {

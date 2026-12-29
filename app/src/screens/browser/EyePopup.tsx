@@ -89,7 +89,8 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
   const [busy, setBusy] = useState<KeptTabsAction["do"]>();
   const [view, setView] = useState<"start" | "all" | "not-lasting">("start");
   const [failed, setFailed] = useState<string>();
-  const [left, setLeft] = useState(false);
+  /** What else there is to say after it worked. */
+  const [more, setMore] = useState<readonly string[]>([]);
   // While Studio works on it, the pop-up shows what the owner pressed on: tab and list change halfway.
   const before = useRef({ tab: now, kept: state });
   if (busy === undefined) before.current = { tab: now, kept: state };
@@ -111,11 +112,14 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
     if (busy !== undefined) return undefined;
     setBusy(action.do);
     setFailed(undefined);
-    setLeft(false);
+    setMore([]);
     const answer = await actKept(api, action);
     setBusy(undefined);
     if (answer.ok) {
-      setLeft(answer.left === true);
+      setMore([
+        ...(answer.left === true ? ["Another of your tabs may still be signed in there without the lock. Signing out of everything ends that too."] : []),
+        ...(answer.also === undefined ? [] : [`You had signed in to ${answer.also.join(", ")} through this site. If it asks again, it gets the sign-in from this tab.`]),
+      ]);
       return undefined;
     }
     setFailed(stay(answer.why));
@@ -192,7 +196,11 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
                 <p>Set it up in System Settings. Until then sites forget you when you quit Studio.</p>
               </>
             )}
-            {left ? <p className="eye-quiet">Another of your tabs may still be signed in there without the lock. Signing out of everything ends that too.</p> : null}
+            {more.map((said) => (
+              <p key={said} className="eye-quiet">
+                {said}
+              </p>
+            ))}
             {failed === undefined ? null : (
               <p className="eye-failed" role="alert">
                 {failed}

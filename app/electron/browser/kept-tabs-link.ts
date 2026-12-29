@@ -26,7 +26,7 @@ export async function keptTabsAct(sites: SignedInSites, action: KeptTabsAction):
   switch (action.do) {
     case "keep": {
       const answer = await sites.keep(action.tab, action.host);
-      return answer.kept ? { ok: true, ...(answer.left ? { left: true as const } : {}) } : { ok: false, why: answer.why };
+      return answer.kept ? { ok: true, ...(answer.left ? { left: true as const } : {}), ...(answer.also.length > 0 ? { also: answer.also } : {}) } : { ok: false, why: answer.why };
     }
     case "save": {
       const said = await sites.saveAgain(action.name);
