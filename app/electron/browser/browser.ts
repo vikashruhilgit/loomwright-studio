@@ -311,7 +311,8 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     });
     ses.webRequest.onHeadersReceived((details, answer) => {
       if (page?.move?.id === details.id && (details.statusCode < 300 || details.statusCode > 399)) page.move.answered = true;
-      if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") return answer({});
+      // `object`: a page put into the page by an `object` or an `embed`, which is a frame by another name.
+      if (!["mainFrame", "subFrame", "object"].includes(details.resourceType)) return answer({});
       // Electron would open a PDF in Chromium's own viewer, whose text can't be read here.
       const types = headerValues(details.responseHeaders, "content-type");
       if (isPacked(types) || types.some((type) => /^application\/pdf/i.test(type))) {
@@ -319,7 +320,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
         refused("not-a-page");
         return answer({ cancel: true });
       }
-      if (details.resourceType === "subFrame") return answer({});
+      if (details.resourceType !== "mainFrame") return answer({});
       const others = Object.entries(details.responseHeaders ?? {}).filter(([name]) => name.toLowerCase() !== CSP);
       answer({ responseHeaders: { ...Object.fromEntries(others), [CSP]: [...headerValues(details.responseHeaders, CSP), PAGE_SANDBOX] } });
     });
