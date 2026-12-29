@@ -27,7 +27,7 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-window-mouse-"));
-  pages = await startOwnPages({ "/": BAR });
+  pages = await startOwnPages({ "/": BAR, "/calm": "<p>Nothing here.</p>" });
   kernel = await startFixtureKernel();
   const setup: BrowserTestSetup = { hosts: { "one.test": pages.port }, allow: ["one.test"] };
   app = await launchApp({ ...kernel.env, [BROWSER_TEST_ENV]: JSON.stringify(setup) }, join(dir, "profile"));
@@ -92,8 +92,9 @@ test("beside the page of a browser task", async () => {
   const shown = await app.evaluate(async ({ BaseWindow }, handle) => {
     const browser = (globalThis as unknown as Record<string, StudioBrowser>)[handle];
     const window = BaseWindow.getAllWindows().find((one) => "webContents" in one);
-    if (browser === undefined || window === undefined || !(await browser.open("http://one.test/")).ok) return false;
-    return browser.show(window, { x: 300, y: 60, width: 600, height: 400 }).ok;
+    if (browser === undefined || window === undefined || !(await browser.open("http://one.test/calm")).ok) return false;
+    // It arrives while it is shown: a page tells of its places when it is drawn, and its hidden window has a frame.
+    return browser.show(window, { x: 300, y: 60, width: 600, height: 400 }).ok && (await browser.open("http://one.test/")).ok;
   }, BROWSER_TEST_HANDLE);
   expect(shown).toBe(true);
   await studio.waitForTimeout(1_000);
