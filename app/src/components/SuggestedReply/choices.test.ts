@@ -1,5 +1,7 @@
 // D272: the choices are read from an answer only in the one clear shape. The first two are the shapes of real
 // product-owner answers of 29 Dec 2026, shortened.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { choicesOf, replyText } from "./choices";
 
@@ -59,7 +61,19 @@ describe("choicesOf", () => {
     expect(choicesOf(asked("\n- **A**\n\n- **B**"))?.all).toEqual(["A", "B"]);
   });
 
+  it.each(["## Your decision", "### Your Decision ##", "## **Your decision:**", "## Your decision: which one?", "## Your decision\n\nWhich one?", "## Your decision\nWhich one?\n"])("reads a heading of just these words: %j", (heading) => {
+    expect(choicesOf(asked("- **A** (recommended): x\n- **B**: y", heading))).toEqual({ all: ["A", "B"], recommended: "A" });
+  });
+
   it.each([
+    // The shapes of two more real answers of that day, which hid a choice in prose.
+    ["a choice in one sentence", "Done: x\n\nYour decision: whether to mark it done, and whether to add a small follow-up story. I can write the follow-up if you want it."],
+    ["a heading with prose", "Done: x\n\n## Your decision\n\nI would mark it done. The follow-up can wait."],
+    ["a heading that says more", asked("- **A**\n- **B**", "## Your decision log")],
+    ["a list under the next heading", asked("- **A**\n- **B**", "## Your decision\n\nNothing now.\n\n## Findings")],
+    ["the next heading right after the line", asked("- **A**\n- **B**", "Your decision: soon\n## Findings")],
+    ["a heading and a label", asked("- **A**\n- **B**", "## Your decision\n\nYour decision: which?")],
+    ["a card's question under a heading", asked("- **Yes**\n- **No**", "## Your decision\n\nCard #12 waits.")],
     ["no decision line", "- **A**\n- **B**"],
     ["nothing to decide", "Done: x\nNot done: nothing\nYour decision: none"],
     ["choices only in words", asked("Either A or B.")],
@@ -75,6 +89,16 @@ describe("choicesOf", () => {
     ["words that would read differently than they are", asked("- **A\u202ex**\n- **B**")],
   ])("offers nothing for %s", (_, text) => {
     expect(choicesOf(text)).toBeUndefined();
+  });
+
+  it("reads the form Studio asks the product owner for", () => {
+    const kernel = readFileSync(join(import.meta.dirname, "../../../../kernel/src/loomwright/requirement-threads.ts"), "utf8");
+    const note = /CHOICES_NOTE = \[\n([\s\S]*?)\n\]\.join/.exec(kernel)?.[1] ?? "";
+    const lines = note.split("\n").map((l) => JSON.parse(l.trim().replace(/,$/, "")) as string);
+    expect(choicesOf(lines.slice(1, -1).join("\n"))).toEqual({
+      all: ["<two to six words the owner could send back as the reply>", "<the next choice, in the same way>"],
+      recommended: "<two to six words the owner could send back as the reply>",
+    });
   });
 
   it("ends a choice as a sentence", () => {

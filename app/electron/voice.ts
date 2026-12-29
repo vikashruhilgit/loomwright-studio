@@ -167,8 +167,8 @@ export function createVoice(options: { readonly dir: () => string; readonly spea
         const list = known.length > 0 ? known : await voices();
         const change = validVoicePatch(patch, list);
         if (change === undefined) return settings(now, list);
-        // What is being heard is no longer what is chosen.
-        stop();
+        // What is being heard is no longer what is chosen. A sample still getting ready takes the change instead.
+        if (playing !== undefined) stop();
         const next: Stored = { ...now, ...change };
         try {
           await mkdir(dir(), { recursive: true });
@@ -187,7 +187,10 @@ export function createVoice(options: { readonly dir: () => string; readonly spea
     async play() {
       stop();
       const mine = turn;
-      const { voice, wordsPerMinute } = settings(await read(), await voices());
+      const list = await voices();
+      // A change is shown at once and saved after that: the sample is of what is shown, so it waits for every change to be saved.
+      for (let last; last !== tail; ) await (last = tail);
+      const { voice, wordsPerMinute } = settings(await read(), list);
       if (mine !== turn) return "stopped";
       if (voice === null) return "failed";
       const sample = speaker.say(voice, wordsPerMinute, VOICE_SAMPLE);
