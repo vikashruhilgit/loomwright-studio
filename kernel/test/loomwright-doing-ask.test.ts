@@ -7,8 +7,10 @@ import { join } from "node:path";
 import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/settings.js";
+import { API_TOKEN_KEYCHAIN_SERVICE } from "../src/api/token.js";
 import { engageKillSwitch } from "../src/api/kill-switch.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
+import { SESSION_MARKER_HEADER } from "../src/console/away.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel } from "../src/kernel.js";
 import { ASK_LIMIT_MS, askState, askText, doingFigures, isDoingAskWrite, readAnswer, recoverAsks, startAsk, stopAsk } from "../src/loomwright/doing-ask.js";
@@ -84,6 +86,7 @@ describe("the answer", () => {
 describe("one press", () => {
   let tmp: string;
   let kernel: Kernel;
+  let keychain: Map<string, string>;
   let fakes: ReturnType<typeof fakeSessions>;
   let limit: (() => void) | undefined;
 
@@ -98,7 +101,7 @@ describe("one press", () => {
     makePluginDir(tmp);
     writeWright();
     fakes = fakeSessions();
-    const keychain = new Map<string, string>();
+    keychain = new Map();
     kernel = await startKernel(
       { dataDir: join(tmp, "data"), env: { PATH: "/usr/bin" }, sessions: { loomwrightPath: join(tmp, "plugin-cache", "15.115.0"), stopGraceMs: 10 }, contributions: stubNotifierContributions() },
       { keychain: { read: (s) => keychain.get(s) }, keychainWriter: { add: (s, _a, v) => void keychain.set(s, v) }, sessionDeps: { ...fakes.deps, homeDir: join(tmp, "home") }, selectAuthProvider: async () => stubProvider(), availableProviderIds: async () => ["api-key"], loopDeps: { tickMs: 3_600_000 } },
@@ -183,6 +186,21 @@ describe("one press", () => {
     writeWright();
     engageKillSwitch(kernel.store, new Date().toISOString());
     expect(await press()).toMatchObject({ ok: false, error: "kill_switch" });
+    expect(fakes.calls).toHaveLength(0);
+    expect(rows()).toBe(0);
+  });
+
+  it("is refused to a session over the kernel's API, where a look isn't", async () => {
+    const send = async (method: string, path: string, marked: boolean) => {
+      const headers = { Authorization: `Bearer ${keychain.get(API_TOKEN_KEYCHAIN_SERVICE)}`, "Content-Type": "application/json", ...(marked ? { [SESSION_MARKER_HEADER]: "1" } : {}) };
+      const reply = await fetch(`http://${kernel.api.host}:${kernel.api.port}${path}`, { method, headers, ...(method === "POST" ? { body: "{}" } : {}) });
+      return { status: reply.status, body: (await reply.json()) as { error?: string } };
+    };
+    for (const path of ["/loomwright/doing/ask", "/loomwright/doing/ask/stop"]) {
+      expect(await send("POST", path, true), path).toMatchObject({ status: 403, body: { error: "session_refused" } });
+      expect((await send("POST", path, false)).body.error, path).not.toBe("session_refused");
+    }
+    expect((await send("GET", "/loomwright/doing/ask", true)).body.error).not.toBe("session_refused");
     expect(fakes.calls).toHaveLength(0);
     expect(rows()).toBe(0);
   });

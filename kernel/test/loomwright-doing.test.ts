@@ -224,6 +224,13 @@ describe("GET /loomwright/doing", () => {
     expect(await ask({ workspace: String(id) })).toMatchObject({ status: 200, body: { workspace: id } });
     expect(await ask({ workspace: "99" })).toMatchObject({ status: 404 });
     expect(await ask({ workspace: "x" })).toMatchObject({ status: 404 });
+    // D287: a session's press is refused by the route itself too, before anything is read or asked.
+    for (const path of ["/loomwright/doing/ask", "/loomwright/doing/ask/stop"]) {
+      const press = loomwrightPart.routes.find((r) => r.method === "POST" && r.path === path)!.handler;
+      const by = async (client: string) => press({ params: {}, query: {}, body: {}, store: s, now: () => new Date(AT), caller: { client } } as unknown as ContributedRouteRequest);
+      expect(await by("session"), path).toMatchObject({ status: 403, body: { error: "session_refused" } });
+      expect((await by("app")).status, path).not.toBe(403);
+    }
     expect(reportRunner).not.toHaveBeenCalled();
   });
 });
