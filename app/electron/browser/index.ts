@@ -1,22 +1,20 @@
 // Where Studio's browsers join the app (D230): the main process makes them and ends them on quit. Making them starts nothing.
-import { app, session } from "electron";
+import { app } from "electron";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createWalletHelper, walletProgram } from "../wallet/helper";
 import type { StudioBrowser, StudioBrowserOptions } from "./browser";
 import { PARTITION, createStudioBrowser } from "./browser";
 import { createVet, systemLookup } from "./addresses";
+import { createCookieJar } from "./cookie-jar";
 import { createOwnerBrowser } from "./owner-browser";
 import type { OwnerBrowser, OwnerBrowserOptions } from "./owner-browser";
 import { createRobotsReader } from "./robots-read";
 import { createSignedInSites } from "./signed-in";
 import type { SignedInSites } from "./signed-in";
 import { createSiteRules } from "./site-rules";
-import { BROWSER_TEST_HANDLE, SIGNED_IN_TEST_HANDLE, browserTestSeam } from "./test-seam";
+import { BROWSER_TEST_HANDLE, OWN_TABS_TEST_HANDLE, SIGNED_IN_TEST_HANDLE, browserTestSeam } from "./test-seam";
 import type { BrowserSeam } from "./test-seam";
-
-/** No `persist:`: Chromium keeps it in memory and writes nothing. */
-const SIGNED_IN_PARTITION = "studio-signed-in";
 
 function optionsFor(seam: BrowserSeam | undefined): StudioBrowserOptions {
   // The site rules are part of the browser: whoever holds it can only ask it to open, and it asks them first.
@@ -37,10 +35,16 @@ export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, 
  */
 export const mayHaveOwnTabs = (isPackaged: boolean, platform: NodeJS.Platform): boolean => !isPackaged || platform === "darwin";
 
-/** The owner's tabs. Nothing starts until the owner opens an address. No one else gets hold of it. */
-export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, options: Pick<OwnerBrowserOptions, "window" | "tell" | "menu">): OwnerBrowser {
+/** Off in the installed app until the attack review of kept tabs has nothing serious open. The wallet's helper is the Mac's alone. */
+export const mayKeepSignIns = (isPackaged: boolean, platform: NodeJS.Platform): boolean => !isPackaged && platform !== "win32";
+
+/** The owner's tabs. Nothing starts until the owner opens an address. No one else gets hold of it. `signedIn` says which of them are kept. */
+export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, given: Pick<OwnerBrowserOptions, "window" | "tell" | "menu">, signedIn: () => SignedInSites | undefined): OwnerBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  return createOwnerBrowser(seam === undefined ? options : { ...options, lookup: seam.lookup, testPort: seam.testPort });
+  const options: OwnerBrowserOptions = { ...given, storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", used: () => signedIn()?.used() };
+  const tabs = createOwnerBrowser(seam === undefined ? options : { ...options, lookup: seam.lookup, testPort: seam.testPort });
+  if (seam !== undefined) (globalThis as Record<string, unknown>)[OWN_TABS_TEST_HANDLE] = tabs;
+  return tabs;
 }
 
 /**
@@ -69,17 +73,14 @@ function clearedFully(browser: StudioBrowser): Pick<StudioBrowser, "clearProfile
   };
 }
 
-/** The sites the owner is signed in to, and their lock. Call it once the app is ready, before any page is opened. */
-export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, publicBrowser: StudioBrowser): SignedInSites {
+/** The sites the owner stays signed in to, and their lock. Call it once the app is ready, before any page is opened. */
+export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, publicBrowser: StudioBrowser, tabs: OwnerBrowser): SignedInSites {
   const seam = browserTestSeam(env, isPackaged);
-  const store = () => session.fromPartition(SIGNED_IN_PARTITION, { cache: false });
   const sites = createSignedInSites({
-    browser: createStudioBrowser({ ...optionsFor(seam), partition: SIGNED_IN_PARTITION }),
+    tabs,
+    jars: { own: createCookieJar(() => tabs.session("own")), kept: createCookieJar(() => tabs.session("kept")) },
+    on: mayKeepSignIns(isPackaged, process.platform),
     publicBrowser: clearedFully(publicBrowser),
-    cookies: () => {
-      const { cookies } = store();
-      return { get: (filter) => cookies.get(filter), set: (cookie) => cookies.set(cookie), onChange: (listener) => void cookies.on("changed", listener) };
-    },
     wallet: createWalletHelper({
       program: seam?.wallet?.program ?? walletProgram(isPackaged, process.resourcesPath, app.getAppPath()),
       // A development build has a folder of its own: it runs a helper that a session may have changed.
@@ -87,12 +88,6 @@ export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>,
       ...(seam?.wallet === undefined ? {} : { env: { PATH: env.PATH } }),
     }),
     ...(seam?.wallet?.idleMs === undefined ? {} : { idleMs: seam.wallet.idleMs }),
-  });
-  // The owner's own mouse and keys in a page. What a page does itself makes no such event.
-  app.on("web-contents-created", (_event, contents) => {
-    // Asked first: naming the store would make it.
-    if (sites.locked() || contents.session !== store()) return;
-    contents.on("input-event", () => sites.used());
   });
   app.on("child-process-gone", (_event, gone) => {
     if (gone.serviceName === "network.mojom.NetworkService") sites.lost();

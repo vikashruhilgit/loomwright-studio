@@ -19,6 +19,7 @@ import { startAppHeartbeat } from "./app-heartbeat";
 import { createBrowserLink } from "./browser/kernel-link";
 import { mayHaveOwnTabs, setUpBrowser, setUpOwnerBrowser, setUpSignedIn } from "./browser";
 import type { OwnerBrowser } from "./browser/owner-browser";
+import type { SignedInSites } from "./browser/signed-in";
 import { CHANNELS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
@@ -444,8 +445,10 @@ async function main(): Promise<void> {
   // Studio's own browser (D230). Nothing starts until the kernel has a browser task and asks for a page.
   const browser = setUpBrowser(process.env, app.isPackaged);
   const browserLink = createBrowserLink({ kernel, browser });
+  /** Set once the app is ready. */
+  let signedIn: SignedInSites | undefined;
   const ownTabs = mayHaveOwnTabs(app.isPackaged, process.platform)
-    ? setUpOwnerBrowser(process.env, app.isPackaged, { window: () => window, tell: (state) => send(CHANNELS.ownTabsState, state), menu: (contents) => addContextMenu(contents, () => window) })
+    ? setUpOwnerBrowser(process.env, app.isPackaged, { window: () => window, tell: (state) => send(CHANNELS.ownTabsState, state), menu: (contents) => addContextMenu(contents, () => window) }, () => signedIn)
     : undefined;
   const talkLimits = createTalkLimits(voiceDir);
   const talkTone = createTalkTone(voiceDir);
@@ -566,9 +569,11 @@ async function main(): Promise<void> {
   powerMonitor.on("lock-screen", () => quiet("locked"));
   // A screen that turns off without locking. Electron has no event of its own for it.
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
-  // The sites the owner is signed in to lock with the screen (D247). Nothing in the app opens one yet.
-  const signedIn = setUpSignedIn(process.env, app.isPackaged, browser);
-  for (const away of ["suspend", "lock-screen", "user-did-resign-active"] as const) powerMonitor.on(away as "suspend", () => void signedIn.lock());
+  // The sites the owner stays signed in to lock with the screen (D247). No screen opens one yet.
+  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs);
+  for (const away of ["suspend", "lock-screen"] as const) powerMonitor.on(away as "suspend", () => void signedIn?.lock());
+  // Another person sits here now: the tabs don't come back by themselves either.
+  powerMonitor.on("user-did-resign-active", () => void signedIn?.lock(true));
   createTray({ kernel, showWindow, showBrowser: () => {
       // The menu bar's sign is a task's, so it leads to Wright's tab.
       ownTabs?.act({ do: "wright" });
@@ -579,7 +584,7 @@ async function main(): Promise<void> {
   app.on("before-quit", () => {
     browserLink.stop();
     ownTabs?.stop();
-    void signedIn.lock();
+    void signedIn?.lock(true);
     voice.stop();
     quiet("stopped");
     void heartbeat.closing();
