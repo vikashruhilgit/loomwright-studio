@@ -179,7 +179,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 **Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
 
-**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. No screen opens a kept tab yet, and the installed app can't (`mayKeepSignIns`), so every tab the owner opens is an ordinary one today. The rules:
+**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. A tab is kept only by the owner's word behind the eye ([the wallet](wallet.md#the-signed-in-sites)). In the installed app that is off (`mayKeepSignIns`), so there every tab is an ordinary one. The rules:
 
 - A page in an ordinary tab can't open a kept tab, whatever address it names.
 - What a kept page opens in a new tab stays kept only if `storeFor` says so. It is asked with the page or frame that opens it, as Chromium names it, so that a frame of another site can't pass for the page around it. Where Chromium names none, and for the rest, it is an ordinary tab without the kept cookies.
@@ -211,7 +211,7 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 **What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to DuckDuckGo.
 
-**Not built yet:** Ask Wright, the settings, the camera and microphone question, downloads, PDFs, full screen, the screens for kept sign-ins, and sign-in windows that must talk to the page that opened them.
+**Not built yet:** Ask Wright, the settings, the camera and microphone question, downloads, PDFs, full screen, and sign-in windows that must talk to the page that opened them.
 
 Tests: `owner-browser.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
 

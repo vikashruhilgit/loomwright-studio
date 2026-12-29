@@ -1,6 +1,6 @@
 // The sites the owner stays signed in to (D252, D263) in the real app: kept tabs, Chromium's real stores, made-up sites this file serves,
-// a made-up sign-in, and a stand-in for the wallet's helper, so nobody is asked. No real site is visited. No screen offers it yet, so
-// the tests hold it by the main process's own handles.
+// a made-up sign-in, and a stand-in for the wallet's helper, so nobody is asked. No real site is visited. Most tests
+// hold it by the main process's own handles; the first goes the owner's way, through the eye.
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
@@ -116,6 +116,36 @@ const plain = (): string[] => files().filter((entry) => readFileSync(join(entry.
 const lockedFile = (): boolean => files().some((entry) => entry.name === "signed-in.locked");
 /** Runs a script in the tab's page, as by the owner's hand. */
 const inPage = <T>(address: string, code: string): Promise<T> => studio().evaluate(({ webContents }, [at, script]) => webContents.getAllWebContents().find((c) => c.getURL() === at)?.executeJavaScript(script, true) as never, [address, code] as const);
+
+test("the owner's way: kept behind the eye, locked, unlocked in the sidebar, and signed out of everything", async () => {
+  await start();
+  const window = await studio().firstWindow();
+  await window.evaluate(() => void (location.hash = "#/browser"));
+  await go(`${SHOP}sign-in`);
+  const eye = window.getByRole("button", { name: /^Your page/ });
+  const popup = window.getByTestId("eye-popup");
+  await eye.click();
+  await expect(popup).toContainText("Studio can keep you signed in to shop.test");
+  await popup.getByRole("button", { name: "I'm signed in" }).click();
+  await expect(popup).toContainText("You stay signed in to shop.test");
+  await expect(popup).toContainText("open now");
+  expect(await shown()).toEqual([`${SHOP}sign-in kept`]);
+  await expect.poll(() => lockedFile()).toBe(true);
+
+  await popup.getByRole("button", { name: "Lock now" }).click();
+  await expect(popup).toHaveCount(0);
+  expect(await shown()).toEqual([]);
+  await window.getByRole("button", { name: /^1 locked tab/ }).click();
+  await expect.poll(shown).toEqual([`${SHOP}sign-in kept`]);
+  await expect(window.getByRole("button", { name: /^1 locked tab/ })).toHaveCount(0);
+
+  await go(MAIL);
+  await eye.click();
+  await popup.getByRole("button", { name: "Sign out of everything…" }).click();
+  await popup.getByRole("button", { name: "Sign out of everything", exact: true }).click();
+  await expect.poll(async () => [await shown(), await held(), await held("own"), lockedFile()]).toEqual([[], [], [], false]);
+  await expect(popup).toHaveCount(0);
+});
 
 test("a sign-in that is kept leaves the ordinary store, comes back after a lock and a restart, and is nowhere in plain sight", async () => {
   await start();

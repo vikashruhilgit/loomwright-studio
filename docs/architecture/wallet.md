@@ -2,7 +2,7 @@
 
 Part of [the architecture](../ARCHITECTURE.md). Decision: [D247](../decisions/D247.md). Code: `app/wallet/` (the Mac's helper, Swift) and `app/electron/wallet/helper.ts` (Studio's side).
 
-**Only the signed-in sites use this** ([below](#the-signed-in-sites)), and no screen offers them yet. Only the app's main process may. The window, the kernel and the sessions have no way to it.
+**Only the signed-in sites use this** ([below](#the-signed-in-sites)). Only the app's main process may. The kernel and the sessions have no way to it, and the window can only ask for what the owner can press there.
 
 ## The calls
 
@@ -30,7 +30,9 @@ An item that is being written has a second file, `<name>.locked.new`, until it i
 
 ## The signed-in sites
 
-Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it, over the kept tabs of [the owner's browser](browser.md#the-owners-own-tabs). It is off in the installed app (`mayKeepSignIns`), and no screen offers it yet.
+Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it, over the kept tabs of [the owner's browser](browser.md#the-owners-own-tabs). It is off in the installed app (`mayKeepSignIns`).
+
+**The screens** are behind the eye in the address field (`app/src/screens/browser/EyePopup.tsx`), with the locked tabs in the sidebar (`TabList.tsx`). They reach it through `window.api.keptTabs`, which exists only where it is on. `kept-tabs-link.ts` checks the window's words and cuts the answers down: names, whether something is locked, and how many tabs wait, never a cookie or a whole address. "I'm signed in" sends the name the owner saw, and is refused if the tab is on another site by then.
 
 | Call | Asks the owner | Does |
 |---|---|---|
