@@ -6,12 +6,14 @@
 //   with the phrase in it is dropped, and the window is told only that.
 // - Studio is silent while it listens, and begins `HUSH_MS` after its own last word. What was begun to be said before that
 //   doesn't count, so nothing it reads out can answer it. A card with the phrase in its text isn't read at all.
-// - An email goes out only after the listening helper says that it heard everything in the 5 seconds.
+// - After the phrase it says so, and what to do (`HEARD`), then sounds the tone. The 5 seconds to stop it begin after the tone,
+//   and what is said over that sentence or the tone stops it too.
+// - An email goes out only after the listening helper says that it heard everything from the phrase on.
 // - Nothing happens by itself: whatever ends a talk, or goes wrong, leaves the card waiting.
 import { randomUUID } from "node:crypto";
 import type { ApiResult, TalkCard, TalkCards, TalkEvent } from "../src/api/contract";
 import { isEnd, isHold, isNo, isStop } from "../src/shell/said";
-import { TONE, hasPhrase, isPhrase, isPiece, maskPhrase, phraseWords } from "./approval-phrase";
+import { HEARD, TONE, hasPhrase, isPhrase, isPiece, maskPhrase, phraseWords } from "./approval-phrase";
 import type { PhraseRead } from "./approval-phrase";
 
 /** Between Studio's own last word and listening. */
@@ -30,6 +32,11 @@ const SENT_LOOK_MS = 500;
 /** How long what the owner says is still written down after the 5 seconds, and how long somebody still speaking may go on. The kernel takes the end for 5 s more. */
 export const AFTER_MS = 1_500;
 const SPEAKING_MS = 4_000;
+/** After the phrase: how long the Mac may take to be done with it, how long saying `HEARD` may take before Studio goes on to the
+ * tone without it, and how long the tone may take. The kernel takes the end of the tone for 20 s. */
+export const OWN_MS = 1_500;
+export const HEARD_MS = 10_000;
+export const TONE_MS = 3_000;
 /** The helper is asked whether it heard everything this long before that is over. */
 const ASK_MS = 500;
 /** The phrase alone, unchanged for this long, counts though the Mac still waits for more words. */
@@ -234,11 +241,12 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
   };
 
   /**
-   * The time to stop it. Studio is silent in it but for the tone, so every word is somebody's, and any word stops it, also one
-   * that is still being said: a noise then costs an approval, never an email the owner didn't want. Hearing nothing isn't
-   * enough: the helper must say that it heard everything, or the card stays.
+   * From the phrase to the end of the time to stop it: `HEARD`, the tone, and the kernel's 5 seconds. No word that comes here is
+   * Studio's own, since the helper leaves those out, so any word stops it, also one that is still being said: a noise then costs
+   * an approval, never an email the owner didn't want. Hearing nothing isn't enough: the helper must say that it heard
+   * everything since the phrase, or the card stays.
    */
-  const stoppable = async (q: Queue, until: number, tone: number | undefined): Promise<void> => {
+  const stoppable = async (q: Queue, mine: Run, id: number, pass: string): Promise<void> => {
     // The phrase counted before the Mac was done with it, so it comes once more, as it is.
     let own = speaking;
     // In the quiet before it the Mac can make up a word, which then stands before the phrase.
@@ -247,25 +255,14 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       return isPhrase(text, spellings) || (MADE_UP.has(first) && isPhrase(rest.join(" "), spellings));
     };
     const watch = (watches += 1);
-    parts.watch("watch", watch);
-    let [asked, sure, rung, paused] = [false, false, false, false];
-    for (;;) {
-      const now = Date.now();
-      if (!asked && now >= until + AFTER_MS - ASK_MS) {
-        asked = true;
-        parts.watch("watched", watch);
-      }
-      if (now >= until + AFTER_MS && sure && rung && !paused && !speaking && q.idle()) return;
-      if (now >= until + SPEAKING_MS) throw new Over(paused ? "kept" : rung ? "deaf" : "voice");
-      const what = await q.next(Math.min(until + SPEAKING_MS - now, 100));
+    let [asked, sure, paused] = [false, false, false];
+    /** What comes next, unless it stops it. */
+    const next = async (ms: number): Promise<Heard | null> => {
+      const what = await q.next(ms);
       mind(what);
       if (what?.t === "watched" && what.n === watch) {
         if (!what.ok) throw new Over("deaf");
-        sure = true;
-      }
-      if (what?.t === "voice" && what.n === tone && what.s !== "on") {
-        if (what.s !== "done") throw new Over("voice");
-        rung = true;
+        sure = asked;
       }
       if (what?.t === "early") throw new Over("kept");
       // "Hold on" and "end the talk" do what they say, once they are said to their end.
@@ -274,6 +271,58 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
         if (phraseWords(what.text).length > 0 && !(own && same(what.text))) throw new Over("kept");
       }
       if (what?.t === "turn" || what?.t === "quiet") own = false;
+      return what;
+    };
+    /** Waits for voice `n`. `null`: it wasn't over in time. */
+    const spoken = async (n: number, ms: number): Promise<"done" | "cut" | "failed" | null> => {
+      for (const until = Date.now() + ms; Date.now() < until; ) {
+        const what = await next(until - Date.now());
+        if (what?.t === "voice" && what.n === n && what.s !== "on") return what.s;
+      }
+      return null;
+    };
+    /** Somebody spoke over the sentence or the tone. "Hold on" comes a moment later; anything else is a stop. */
+    const spokenOver = async (): Promise<never> => {
+      for (const until = Date.now() + CUT_MS; Date.now() < until; ) {
+        const what = await next(until - Date.now());
+        if (what?.t === "turn" || what?.t === "quiet") break;
+      }
+      throw new Over("kept");
+    };
+    parts.watch("watch", watch);
+    parts.tell({ t: "card", s: "heard", id, says: HEARD });
+    let line: number | undefined;
+    try {
+      for (const until = Date.now() + OWN_MS; speaking && Date.now() < until; ) await next(Math.min(until - Date.now(), 100));
+      line = parts.say([HEARD]);
+      if (line === undefined) throw new Over("ended");
+      const ended = await spoken(line, HEARD_MS);
+      if (ended === "cut") await spokenOver();
+      // A voice that doesn't work: the window has the words, and the tone still comes.
+      if (ended === null) parts.hush(line);
+      line = undefined;
+      const tone = parts.ring();
+      const rang = tone === undefined ? null : await spoken(tone, TONE_MS);
+      if (rang === "cut") await spokenOver();
+      if (rang !== "done") throw new Over("voice");
+      const { stop_ms } = await ask<{ stop_ms: number }>(mine, `/voice-approval/${id}/toned`, { pass });
+      const until = Date.now() + stop_ms;
+      parts.tell({ t: "card", s: "stopping", id, until });
+      for (;;) {
+        const now = Date.now();
+        if (!asked && now >= until + AFTER_MS - ASK_MS) {
+          asked = true;
+          parts.watch("watched", watch);
+        }
+        if (now >= until + AFTER_MS && sure && !paused && !speaking && q.idle()) return;
+        if (now >= until + SPEAKING_MS) throw new Over(paused ? "kept" : "deaf");
+        await next(Math.min(until + SPEAKING_MS - now, 100));
+      }
+    } catch (err) {
+      if (line !== undefined) parts.hush(line);
+      // The helper stops waiting, too. Its answer is for nobody.
+      if (!asked) parts.watch("watched", watch);
+      throw err;
     }
   };
 
@@ -288,11 +337,9 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     await read(q, mine, lines, (at) => parts.tell({ t: "card", s: "reading", id, now: lines[at] ?? "", rest: lines.slice(at + 1).join(" ") }));
     for (let again: "yes" | "wrong" | undefined; ; ) {
       const { heard, yes } = await answer(q, mine, id, card, own, again);
-      const next = await ask<{ next: "stopping"; stop_ms: number } | { next: "again" | "waiting" }>(mine, `/voice-approval/${id}/heard`, { pass: card.pass, heard });
-      if (next.next === "stopping") {
-        const until = Date.now() + next.stop_ms;
-        parts.tell({ t: "card", s: "stopping", id, until });
-        await stoppable(q, until, parts.ring());
+      const next = await ask<{ next: "tone" | "again" | "waiting" }>(mine, `/voice-approval/${id}/heard`, { pass: card.pass, heard });
+      if (next.next === "tone") {
+        await stoppable(q, mine, id, card.pass);
         // What came in the same moment.
         if (mine.ended) throw new Over("ended");
         if (!q.idle() || speaking) throw new Over("kept");
