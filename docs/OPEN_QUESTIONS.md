@@ -678,3 +678,10 @@ Built and tested with a stand-in for Claude only; no paid call was made.
 
 - [ ] **A real Wright uses the answer.** Ask Wright something it passes to a crew member. The answer should show in the same chat, and Wright's next words should connect it to the question.
 - [ ] **A real answer that arrives while Wright still writes** waits and is then read in the same conversation: its message shows "continued", not "Continuing from the saved conversation".
+
+### D273: a question in another agent's chat (NEEDS VERIFICATION on a real session)
+
+Built and tested with a stand-in for Claude only; no paid call was made.
+
+- [ ] **A real agent finds the right chat.** Let one crew member write in another's chats and ask it for something only that chat knows. It should list the chats, pick the right one, and end its turn after asking.
+- [ ] **The asked agent keeps to itself what it was told to.** Tell it something is private, then have the other one ask. This is guidance, so try it more than once.

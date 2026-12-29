@@ -86,6 +86,8 @@ import { getAgent, listAgents } from "./registry.js";
 import type { AgentRow } from "./registry.js";
 import { charterReach } from "./charter-reach.js";
 import { editForm, saveEdit } from "./edit.js";
+import { writesIn } from "./other-chats.js";
+import type { WritesIn } from "./other-chats.js";
 import { agentSettingsPath, mergeConnectorsGrant, parseConnectorsGrant, parseMcpGrantValue, readAgentSettings } from "./settings.js";
 import type { AgentSettings, ConnectorsGrantChange, ConnectorsObjectGrant, McpToolGrantSet } from "./settings.js";
 import { replaceSettingsFile } from "./settings-write.js";
@@ -156,6 +158,8 @@ export interface RosterEntry {
   readonly sessions_running: number;
   /** Null: no limit. */
   readonly sessions_at_once: number | null;
+  /** D273: in whose existing chats it may write (`writesIn`); null when the settings file does not read ok. */
+  readonly writes_in: WritesIn | null;
   /** The connectors the owner granted: the file's (`[]` when none), or null when the settings file does not read ok (Wright: or is absent). */
   readonly connectors: readonly ConnectorKind[] | null;
   /**
@@ -242,6 +246,7 @@ function wrightEntry(store: Store, now: Date, window: UsageWindow = readUsageWin
     tokens_per_day: wrightLimits?.tokens_per_day ?? null,
     sessions_running: sessionsRunning(store, WRIGHT_ID),
     sessions_at_once: wrightLimits?.sessions_at_once ?? null,
+    writes_in: read === undefined || read.ok ? writesIn(WRIGHT_ID, read?.settings.otherChats) : null,
     connectors: read?.ok === true ? (read.settings.connectors ?? []) : null,
     connector_grants: read === undefined ? {} : read.ok ? grantsOf(read.settings) : null,
     open_access: read === undefined ? [] : read.ok ? openAccessOf(read.settings.policy) : null,
@@ -268,6 +273,7 @@ function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string, wi
     tokens_per_day: read.ok ? (read.settings.limits?.tokens_per_day ?? null) : null,
     sessions_running: sessionsRunning(store, row.id),
     sessions_at_once: read.ok ? (read.settings.limits?.sessions_at_once ?? null) : null,
+    writes_in: read.ok ? writesIn(row.id, read.settings.otherChats) : null,
     connectors: read.ok ? (read.settings.connectors ?? []) : null,
     connector_grants: read.ok ? grantsOf(read.settings) : null,
     open_access: read.ok ? openAccessOf(read.settings.policy) : null,

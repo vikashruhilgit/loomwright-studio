@@ -237,7 +237,7 @@ describe("the held create's display (AC8)", () => {
       [
         'Create crew member reviewer ("Reviewer", crab crew-teal), proposed by Wright',
         ENFORCED,
-        "limits: tokens_per_day 200000 (proposed); sessions_at_once not set (no limit); delegation_depth not set (no limit)",
+        "limits: tokens_per_day 200000 (proposed); sessions_at_once not set (no limit); delegation_depth not set (Studio stops at 20)",
         `workspaces: ${join(tmp, "work")}`,
         "config/agents/reviewer.json:",
         renderAgentSettingsJson(none).trimEnd(),

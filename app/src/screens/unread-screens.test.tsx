@@ -64,7 +64,7 @@ const SCREENS: readonly (readonly [string, string, (api: StudioBridge) => ReactE
   ["Approvals", "GET /approvals", () => <ApprovalsScreen registry={registry} />],
   ["a skill's file", "GET /memory/file", (api) => <SkillProposalCard api={api} live proposal={{ name: "a", file: "wright/skills/a.md", path: "memory/wright/skills/a.md", body: "b", evidence: "c" }} />],
   ["Team", "GET /agents", (api) => <TeamView api={api} registry={registry} />],
-  ["a crew member's settings", "GET /agents/:id/edit", (api) => <EditCrewMember api={api} agent={MEMBER} onCancel={() => undefined} onSaved={() => undefined} />],
+  ["a crew member's settings", "GET /agents/:id/edit", (api) => <EditCrewMember api={api} agent={MEMBER} crew={[]} onCancel={() => undefined} onSaved={() => undefined} />],
   ["a thread", "GET /threads/:agent", (api) => <ChatScreen api={api} />],
   ["Memory", "GET /memory", (api) => <MemoryScreen api={api} registry={registry} />],
   ["Playbooks", "GET /playbooks", (api) => <PlaybooksScreen api={api} registry={registry} />],

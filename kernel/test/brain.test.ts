@@ -9,6 +9,7 @@
 // SDK, a model or a real process), stub auth and an in-memory Keychain, and
 // drive it through `runCli`. Handler-level cases run the event loop with a
 // stub `EventSessions` that records what it was asked to start.
+import { CHAT_TOOL_FULL_NAMES } from "../src/brain/chats.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -899,7 +900,7 @@ describe("routing a message (the handler)", () => {
       model: MODEL,
       permissionMode: "default",
       cwd: join(dataDir, "memory", "wright"),
-      policy: { allowedTools: [...PROPOSED_ALLOWED_TOOLS], allowedBashPrefixes: [], ownerGrants: true },
+      policy: { allowedTools: [...PROPOSED_ALLOWED_TOOLS, ...CHAT_TOOL_FULL_NAMES], allowedBashPrefixes: [], ownerGrants: true },
     });
     await vi.waitFor(() => expect(rows(store)[0]).toMatchObject({ status: "replied", session_id: 1, reply_text: "ok", source: "message" }));
   });

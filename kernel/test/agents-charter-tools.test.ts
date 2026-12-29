@@ -375,7 +375,7 @@ describe("kernel_agent_create (AC1, AC2)", () => {
       '    Create crew member mason ("Mason", crab crew-teal), proposed by Wright',
       ...READY.map((l) => `    ${l}`),
       `    ${ENFORCED}`,
-      "    limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (no limit)",
+      "    limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (Studio stops at 20)",
       `    workspaces: ${join(tmp, "work", "payments")}`,
       "    config/agents/mason.json:",
     ]);
@@ -533,7 +533,7 @@ describe("kernel_agent_create: refusals and the apply's edges (AC3)", () => {
       'Create crew member mason ("Mason", crab crew-teal), proposed by Wright',
       ...READY,
       `enforced: never: git_push; tools: ${longTools(64).join(", ")}; bash prefixes: "gh pr view"`,
-      "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (no limit)",
+      "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (Studio stops at 20)",
       `workspaces: ${join(tmp, "work", "payments")}`,
     ].join("\n").length;
     expect(refusedHold.permissionDecisionReason).toBe(
@@ -555,7 +555,7 @@ describe("kernel_agent_create: refusals and the apply's edges (AC3)", () => {
     const head = shown.split("\n").slice(0, 6);
     expect(head.slice(1, 3)).toEqual(READY);
     expect(head[3]).toBe(`enforced: never: git_push; tools: ${longTools(20).join(", ")}; bash prefixes: "gh pr view"`);
-    expect(head[4]).toBe("limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (no limit)");
+    expect(head[4]).toBe("limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (Studio stops at 20)");
     expect(head[5]).toBe(`workspaces: ${join(tmp, "work", "payments")}`);
     expect(shown).toContain("\nconfig/agents/mason.json:\n");
   });
@@ -1033,7 +1033,7 @@ describe("the display groups the granted kernel tools by job (phase 8 item 16: A
       "job: General",
       "  - List tasks in id order, filtered by state, assignee_agent or parent_task_id (limit 1-200, default 50).",
       `enforced: never: git_push; tools: ${granted.join(", ")}; bash prefixes: none; connectors: github`,
-      "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (no limit)",
+      "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (Studio stops at 20)",
       `workspaces: ${join(tmp, "work", "payments")}`,
     ]);
     // Every job line comes before the first raw kernel name.

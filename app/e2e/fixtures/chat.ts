@@ -164,7 +164,7 @@ const CHARTER_DISPLAY = [
   "  - Review PRs where the owner is requested; cites the line it means.",
   "  - Note: <img src=x onerror=alert(1)> stays text",
   "enforced: never: git_push; tools: Read, mcp__kernel__kernel_github_pr_get; bash prefixes: none",
-  "limits: tokens_per_day 150000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (no limit)",
+  "limits: tokens_per_day 150000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (Studio stops at 20)",
   "workspaces: none",
 ].join("\n");
 

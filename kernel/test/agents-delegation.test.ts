@@ -182,7 +182,7 @@ describe("kernel_agent_message: the caller's delegation_depth (AC2)", () => {
     const note = env.store.prepare<[string], { title: string; body: string }>("SELECT title, body FROM notifications WHERE source = ?").get(DELEGATION_DEPTH_SOURCE);
     expect(note?.body).toContain("wright");
     expect(note?.body).toContain("mason");
-    expect(note?.body).toContain("limits.delegation_depth of 1");
+    expect(note?.body).toContain("past the 1 you allow it");
     expect(count(env.store, `SELECT count(*) FROM work_steps WHERE key = 'kernel_agent_message:depth-notify:message-${row}' AND status = 'done'`)).toBe(1);
     // A refusal is not a step: no work step for the call's key.
     expect(count(env.store, `SELECT count(*) FROM work_steps WHERE key LIKE 'kernel_agent_message:session-${s}:%'`)).toBe(0);

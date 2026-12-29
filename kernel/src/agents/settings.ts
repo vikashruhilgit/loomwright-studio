@@ -46,6 +46,8 @@ import { z } from "zod";
 import { MAX_SETTINGS_BYTES, defaultWrightSettingsJson } from "../brain/settings.js";
 import { browserSettingsSchema } from "../browser/settings.js";
 import type { BrowserSettings } from "../browser/settings.js";
+import { otherChatsSchema } from "./other-chats.js";
+import type { OtherChats } from "./other-chats.js";
 import { CONNECTOR_KINDS } from "../integrations/types.js";
 import { upgradeProposedTools } from "./past-tool-lists.js";
 import type { ConnectorKind, MailboxGrants } from "../integrations/types.js";
@@ -98,6 +100,8 @@ const shape = {
   workspaces: z.array(z.string()).optional(),
   // D230: Studio's browser. Absent is Off. Written by the owner's Edit form only (`./edit.ts`).
   browser: browserSettingsSchema.optional(),
+  // D273: in whose existing chats it may write. Written by the owner's Edit form only, too.
+  other_chats: otherChatsSchema.optional(),
   // The owner's hint: the thread size (tokens) past which the app highlights Summarize. Unset by default; only the owner's edit of the file sets it (no route, verb or tool writes it, D34).
   thread_summarize_hint_tokens: limit.optional(),
   // The owner's rollover size (tokens of context): past it a chat thread rolls over to a fresh thread from its summary
@@ -388,6 +392,8 @@ export interface AgentSettings {
   readonly workspaces?: readonly string[];
   /** D230: Studio's browser, as the owner saved it. Absent: Off. */
   readonly browser?: BrowserSettings;
+  /** D273: in whose existing chats it may write, as the owner saved it (`writesIn`, `./other-chats.ts`). */
+  readonly otherChats?: OtherChats;
   /** The connectors the owner granted this agent: its sessions list the contributed tools that require one of them (an MCP kind's tools only as `mcpGrants` names them). */
   readonly connectors?: readonly ConnectorKind[];
   /**
@@ -581,6 +587,7 @@ export function readAgentSettings(dataDir: string, id: string, options: ReadAgen
       ...(s.limits !== undefined ? { limits: Object.freeze({ ...s.limits }) } : {}),
       ...(s.workspaces !== undefined ? { workspaces: Object.freeze([...s.workspaces]) } : {}),
       ...(s.browser !== undefined ? { browser: s.browser } : {}),
+      ...(s.other_chats !== undefined ? { otherChats: s.other_chats } : {}),
       ...(grant === undefined ? {} : { connectors: grant.connectors }),
       ...(grant?.githubWrite === true ? { githubWrite: true } : {}),
       ...(grant !== undefined && Object.keys(grant.mcp).length > 0 ? { mcpGrants: grant.mcp } : {}),

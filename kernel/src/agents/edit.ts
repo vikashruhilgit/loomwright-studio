@@ -14,6 +14,7 @@
 //   any other field leaves the file as it is.
 // - Studio's browser (D230) is saved here and nowhere else, for Wright too. It is no part of a charter, so a settings file
 //   re-created from one has it Off.
+// - In whose existing chats an agent may write (D273) is saved the same way: here and nowhere else.
 // - Wright takes only its settable fields; a project's Manager keeps that project's workspace and what its runs need.
 //
 // A saved edit also becomes the member's stored charter, so a file re-created later (`ensureAgentFiles`) is the edited
@@ -30,6 +31,8 @@ import { isInsidePath } from "../protected-paths.js";
 import { EFFORT_LEVELS } from "../sessions/effort.js";
 import { browserGains, browserSettingsSchema } from "../browser/settings.js";
 import type { BrowserSettings } from "../browser/settings.js";
+import { otherChatsGains, otherChatsSchema } from "./other-chats.js";
+import type { OtherChats } from "./other-chats.js";
 import type { Store } from "../store/store.js";
 import { CHARTER_LIMIT_KEYS, CREW_MEMORY_FILES, agentFilePaths, isRenderedRoleMd, modelSchema, renderRoleMd } from "./charter-files.js";
 import type { AgentAuditKind, Charter } from "./charter-files.js";
@@ -55,7 +58,7 @@ const editBodySchema = () =>
   z
     .object({
       version: z.string().max(64),
-      changes: changesSchema.extend({ persona: z.string().optional(), duties: z.array(z.string()).optional(), boundaries: z.array(z.string()).optional(), browser: browserSettingsSchema.optional() }).strict(),
+      changes: changesSchema.extend({ persona: z.string().optional(), duties: z.array(z.string()).optional(), boundaries: z.array(z.string()).optional(), browser: browserSettingsSchema.optional(), other_chats: otherChatsSchema.optional() }).strict(),
       confirm: z.string().max(64).optional(),
     })
     .strict();
@@ -68,12 +71,13 @@ const wrightChangesSchema = z
     effort: z.enum(EFFORT_LEVELS).nullable().optional(),
     limits: z.object({ tokens_per_day: limitValue, sessions_at_once: limitValue, delegation_depth: limitValue }).strict().optional(),
     browser: browserSettingsSchema.optional(),
+    other_chats: otherChatsSchema.optional(),
   })
   .strict();
 
 /** One thing a change lets the member do that it can't today. */
 export interface AccessGain {
-  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces" | "browser";
+  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces" | "browser" | "other_chats";
   readonly text: string;
 }
 
@@ -117,8 +121,8 @@ const MODE_GAIN: Readonly<Record<string, string>> = {
   auto: "Decides more on its own, asking you less",
 };
 
-/** What `next` lets a member do that `old` doesn't (both settings files, parsed). Less access, wording, a model or a limit is never a gain. */
-export function gainsOf(old: Body, next: Body): AccessGain[] {
+/** What `next` lets a member do that `old` doesn't (both settings files, parsed). Less access, wording, a model or a limit is never a gain. `whose`: the agent the files are, and names for the ids in them. */
+export function gainsOf(old: Body, next: Body, whose: { readonly id: string; readonly nameOf: (id: string) => string }): AccessGain[] {
   const gains: AccessGain[] = [];
   const mode = String(next.permission_mode);
   if ((MODE_RANK[mode] ?? 9) > (MODE_RANK[String(old.permission_mode)] ?? 0)) gains.push({ field: "permission_mode", text: MODE_GAIN[mode] ?? `Works in permission mode ${mode}` });
@@ -132,8 +136,11 @@ export function gainsOf(old: Body, next: Body): AccessGain[] {
   const folders = added(strings(next.workspaces), strings(old.workspaces));
   if (folders.length > 0) gains.push({ field: "workspaces", text: `Can work in ${folders.join(", ")}` });
   for (const text of browserGains(old.browser as BrowserSettings | undefined, next.browser as BrowserSettings | undefined)) gains.push({ field: "browser", text });
+  for (const text of otherChatsGains(whose.id, old.other_chats as OtherChats | undefined, next.other_chats as OtherChats | undefined, whose.nameOf)) gains.push({ field: "other_chats", text });
   return gains;
 }
+
+const whoseOf = (store: Store, id: string): Parameters<typeof gainsOf>[2] => ({ id, nameOf: (other) => (other === WRIGHT_ID ? "Wright" : (getAgent(store, other)?.display_name ?? other)) });
 
 /** A stored duty's text: an entry's, or the bare line. */
 const dutyText = (d: unknown): unknown => (isBody(d) && typeof d.text === "string" ? d.text : d);
@@ -213,7 +220,7 @@ export async function editForm(req: ContributedRouteRequest): Promise<Contribute
   const policy = isBody(s.tool_policy) ? s.tool_policy : {};
   const limits = isBody(s.limits) ? s.limits : {};
   const id = row?.id ?? WRIGHT_ID;
-  const settable = { model: s.model ?? null, effort: s.effort ?? null, limits: Object.fromEntries(CHARTER_LIMIT_KEYS.map((k) => [k, limits[k] ?? null])), browser: s.browser ?? null };
+  const settable = { model: s.model ?? null, effort: s.effort ?? null, limits: Object.fromEntries(CHARTER_LIMIT_KEYS.map((k) => [k, limits[k] ?? null])), browser: s.browser ?? null, other_chats: s.other_chats ?? null };
   return {
     status: 200,
     body: {
@@ -302,7 +309,7 @@ function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string |
   const parsed = wrightChangesSchema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    if (issue?.code === "unrecognized_keys") return refusal(409, "reserved", `only Wright's model, effort, limits and browser change here; edit ${issue.keys.join(", ")} in ${o.file}`, { field: issue.keys[0] ?? "" });
+    if (issue?.code === "unrecognized_keys") return refusal(409, "reserved", `only Wright's model, effort, limits, browser and other chats change here; edit ${issue.keys.join(", ")} in ${o.file}`, { field: issue.keys[0] ?? "" });
     const field = (issue?.path ?? []).join(".");
     return refusal(400, "invalid_input", `${field}: ${issue?.message ?? "invalid"}`, { field });
   }
@@ -331,13 +338,14 @@ function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string |
     next.limits = limits;
     fields.push(`limits.${key}`);
   }
-  if (changes.browser !== undefined && JSON.stringify(changes.browser) !== JSON.stringify(settings.browser)) {
-    next.browser = changes.browser;
-    fields.push("browser");
+  for (const key of ["browser", "other_chats"] as const) {
+    if (changes[key] === undefined || JSON.stringify(changes[key]) === JSON.stringify(settings[key])) continue;
+    next[key] = changes[key];
+    fields.push(key);
   }
   if (fields.length === 0) return done(fields);
   const text = `${JSON.stringify(next, null, 2)}\n`;
-  const gains = gainsOf(settings, next);
+  const gains = gainsOf(settings, next, whoseOf(store, WRIGHT_ID));
   const question = unconfirmed("Wright", gains, hashOf(o.version, text, JSON.stringify(gains)), confirm);
   if (question !== undefined) return question;
   if (bytes === null) {
@@ -352,7 +360,7 @@ function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string |
 
 function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChanges, confirm: string | undefined, at: string, done: Done): ContributedRouteResponse {
   const { row, charter } = o;
-  const { persona, duties, boundaries, browser, ...settingsChanges } = raw;
+  const { persona, duties, boundaries, browser, other_chats, ...settingsChanges } = raw;
   const prose = {
     persona: persona ?? charter.persona,
     duties: duties === undefined ? charter.duties : mergeDuties(Array.isArray(charter.duties) ? charter.duties : [], duties),
@@ -363,7 +371,7 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
     return refusal(409, "role_edited", `${row.display_name}'s role.md is not the text Studio wrote, so ${proseFields.join(", ")} can only change in that file; it was left as it is`, { field: proseFields[0], file: o.roleFile });
   }
   const bytes = o.bytes as Buffer;
-  const merged = mergeUpdate(store, row, o.file, bytes, settingsChanges, { ...prose, browser });
+  const merged = mergeUpdate(store, row, o.file, bytes, settingsChanges, { ...prose, browser, other_chats });
   if ("refused" in merged) {
     const field = /not be a valid charter: ([\w.]+):/.exec(merged.message)?.[1];
     return refusal(400, "invalid_input", merged.message, field === undefined ? {} : { field });
@@ -374,7 +382,7 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
   const held = managerRefusal(store, row, o.settings, next);
   if (held !== undefined) return held;
 
-  const gains = gainsOf(o.settings, next);
+  const gains = gainsOf(o.settings, next, whoseOf(store, row.id));
   // Bound to this state and this result: a yes to one change is never a yes to another.
   const token = hashOf(o.version, merged.text, JSON.stringify([merged.displayName, merged.avatar, prose, gains]));
   const question = unconfirmed(row.display_name, gains, token, confirm);

@@ -4,8 +4,8 @@
 // - The kernel holds the rules (`kernel/src/agents/edit.ts`): it names what a save gives the member and refuses it until
 //   the owner confirms exactly that; it refuses a save when anything changed since the form opened. This form only shows
 //   both, and keeps what was typed.
-// - Studio's browser (D230) is turned on here and nowhere else, for Wright too.
-// - Wright's form has its model, effort, limits and browser, and says why the rest is fixed.
+// - Studio's browser (D230) and writing in other chats (D273) are turned on here and nowhere else, for Wright too.
+// - Wright's form has its model, effort, limits, browser and other chats, and says why the rest is fixed.
 // - A `role.md` the owner edited by hand is theirs: its wording is not offered here.
 //
 // Every kernel string is a React text child (invariant 3).
@@ -22,6 +22,8 @@ import { type SaveOutcome, fetchAgentEdit, saveAgentEdit } from "./actions";
 import { LimitFields, ModelFields, ShapeDialog, ToolsDialog, hueWord } from "./charter-fields";
 import { BrowserFields } from "./BrowserFields";
 import { browserProblem } from "./browser";
+import { OtherChatsFields } from "./OtherChatsFields";
+import { otherChatsProblem } from "./other-chats";
 import { EDIT_LABELS, type EditChange, type EditForm, type EditKey, type Elsewhere, MANAGER_NEEDS, changesBetween, changesBody, fieldKey, formOf, limitProblem, rebase, startOf, undo, whenText, withFittingEffort } from "./edit";
 import { AVATAR_HUES, isWright, linesOf, toolsOf } from "./model";
 import { TextArea, WorkspacePicker, effortOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
@@ -31,6 +33,8 @@ import type { Failure } from "../../components/Failure/failure-model";
 export interface EditCrewMemberProps {
   readonly api: StudioBridge;
   readonly agent: RosterEntry;
+  /** The whole crew, Wright too, for whose chats it may write in. */
+  readonly crew: readonly RosterEntry[];
   /** Opened for its browser part (the Browser screen's "Let Wright use it"): the form starts there. */
   readonly atBrowser?: boolean;
   readonly onCancel: () => void;
@@ -49,7 +53,7 @@ interface EditDraft {
 
 type Ask = Extract<SaveOutcome, { kind: "confirm" }>;
 
-const GAIN_LABELS: Readonly<Record<string, string>> = { tools: EDIT_LABELS.allowedTools, bash: EDIT_LABELS.allowedBashPrefixes, never: EDIT_LABELS.never, permission_mode: EDIT_LABELS.permissionMode, workspaces: EDIT_LABELS.workspaces, browser: EDIT_LABELS.browserAccess };
+const GAIN_LABELS: Readonly<Record<string, string>> = { tools: EDIT_LABELS.allowedTools, bash: EDIT_LABELS.allowedBashPrefixes, never: EDIT_LABELS.never, permission_mode: EDIT_LABELS.permissionMode, workspaces: EDIT_LABELS.workspaces, browser: EDIT_LABELS.browserAccess, other_chats: EDIT_LABELS.otherChats };
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -131,7 +135,7 @@ const Unreadable = ({ latest, of }: { readonly latest: Unread; readonly of: stri
   </ReadSentence>
 );
 
-export function EditCrewMember({ api, agent, atBrowser = false, onCancel: leave, onSaved }: EditCrewMemberProps) {
+export function EditCrewMember({ api, agent, crew, atBrowser = false, onCancel: leave, onSaved }: EditCrewMemberProps) {
   const lead = isWright(agent);
   const headingId = useId();
   const formId = useId();
@@ -237,13 +241,13 @@ export function EditCrewMember({ api, agent, atBrowser = false, onCancel: leave,
   // What is shown, listed and sent: a level the picked model doesn't take reads as cleared. The picked one is kept, so
   // it is back with a model that takes it.
   const fitted = draft === null || models === undefined ? draft?.now : withFittingEffort(draft.was, draft.now, (model, effort) => effortOptions(models, model).some((o) => o.value === effort));
-  const changes = draft === null || fitted === undefined ? [] : changesBetween(draft.was, fitted, models);
+  const changes = draft === null || fitted === undefined ? [] : changesBetween(draft.was, fitted, models, (id) => crew.find((a) => a.id === id)?.display_name ?? id);
   const name = draft === null || lead ? agent.display_name : draft.was.displayName;
   const running = agent.sessions_running;
   const more = changes.some((c) => c.more);
   const badLimit = draft !== null && [draft.now.tokensPerDay, draft.now.sessionsAtOnce, draft.now.delegationDepth].some((t) => limitProblem(t) !== undefined);
-  const browserHeld = draft === null ? undefined : browserProblem(draft.now);
-  const canSave = changes.length > 0 && !badLimit && browserHeld === undefined && stale === undefined;
+  const partHeld = draft === null ? undefined : (browserProblem(draft.now) ?? otherChatsProblem(draft.now));
+  const canSave = changes.length > 0 && !badLimit && partHeld === undefined && stale === undefined;
 
   const save = async (confirm?: string): Promise<void> => {
     if (draft === null || fitted === undefined || busy || !canSave) return;
@@ -341,7 +345,7 @@ export function EditCrewMember({ api, agent, atBrowser = false, onCancel: leave,
         <div className="team-new">
           {heading}
           {lead ? (
-            <p className="team-new-note">Wright's model, effort, limits and browser change here.</p>
+            <p className="team-new-note">Wright's model, effort, limits, browser and other chats change here.</p>
           ) : (
             <p className="team-new-note">
               Id <code className="team-code">{agent.id}</code> never changes: it names this member's files and history.
@@ -428,6 +432,8 @@ export function EditCrewMember({ api, agent, atBrowser = false, onCancel: leave,
 
             <LimitFields form={now} set={patch} hints={hints} errors={errors} problem={limitProblem} />
 
+            <OtherChatsFields form={now} set={patch} name={name} others={crew.filter((a) => a.id !== agent.id)} error={errors.otherChats} />
+
             <BrowserFields id={`${formId}-browser`} form={now} was={was} set={patch} name={name} model={now.model} models={models ?? []} errors={errors} />
 
             {lead ? (
@@ -504,9 +510,9 @@ export function EditCrewMember({ api, agent, atBrowser = false, onCancel: leave,
               {done}
               {changes.length === 0 ? null : " What you changed since is not saved yet."}
             </p>
-          ) : browserHeld !== undefined ? (
+          ) : partHeld !== undefined ? (
             <p className="crew-err" role="alert" data-testid="team-browser-problem">
-              {browserHeld}
+              {partHeld}
             </p>
           ) : more ? (
             <p className="crew-side-note">You confirm what it gains before it saves.</p>

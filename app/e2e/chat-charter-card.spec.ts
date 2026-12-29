@@ -47,7 +47,7 @@ function display(opts: { readonly jobs: readonly string[]; readonly workspace?: 
     opts.workspace === undefined ? "  flagged: the code jobs: it has no copy of a repo to work in (no workspace is listed)" : `  ready: the code jobs: works in acme/widgets at ${opts.workspace}`,
     ...opts.jobs.flatMap((j) => [`job: ${j}`, `  - Used for ${j.toLowerCase()}.`]),
     `enforced: never: git_push; tools: Read, ${K}kernel_automate_prepare; bash prefixes: "gh pr"; connectors: github`,
-    "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (no limit)",
+    "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (Studio stops at 20)",
     `workspaces: ${opts.workspace ?? "none"}`,
     "config/agents/mason.json:",
     "{",
@@ -178,7 +178,7 @@ test("AC1 + AC2 + AC3: compact first; Show full details shows every character in
   const card = page.getByRole("region", { name: "Card 9 · Drafted crew member" });
   await expect(card).toBeVisible();
   await expect(card.getByTestId("charter-never")).toHaveText("Push to a git remote");
-  await expect(card.getByTestId("charter-limits")).toHaveText("200,000 tokens a day · 1 session at once · no delegation depth limit");
+  await expect(card.getByTestId("charter-limits")).toHaveText("200,000 tokens a day · 1 session at once · at most 20 requests in a row between agents (Studio's stop)");
   const compact = (await card.textContent()) ?? "";
   for (const hidden of [K, "config/agents/", "role.md", '"model"']) expect(compact).not.toContain(hidden);
 
