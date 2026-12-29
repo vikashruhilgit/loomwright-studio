@@ -355,6 +355,8 @@ export interface ApprovalView {
   readonly email_send?: EmailSendView;
   /** D251: on a pending card to send an email, what Google hasn't allowed yet, as the connection is now. Absent when a yes can send. */
   readonly email_needs?: SendPermissionNeed;
+  /** D226: on a pending email card, the row of the connection it is for. Absent when that account isn't connected any more. */
+  readonly email_account?: number;
 }
 
 /** Who may start a cockpit run (`../loomwright/actions.ts` `LOOMWRIGHT_ACTION_STARTERS`, read here as stored). */
@@ -724,6 +726,7 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const startedBy = cockpitStarterOf(store, row, payload);
   const emailSend = row.status !== "pending" && isEmailSendPayload(payload) ? emailSendOf(store, row.id) : undefined;
   const emailNeeds = row.status === "pending" && isEmailSendPayload(payload) ? emailNeedsOf(store, payload) : undefined;
+  const emailAccount = row.status === "pending" && isEmailSendPayload(payload) ? emailAccountOf(store, payload) : undefined;
   const delivery = row.requesting_session === null ? laneDeliveryOf(store, row.id) : undefined;
   const asksAgain = row.requesting_session === null ? lostAnswerBehind(store, row.id) : undefined;
   return {
@@ -735,6 +738,7 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
     ...(startedBy === undefined ? {} : { started_by: startedBy }),
     ...(emailSend === undefined ? {} : { email_send: emailSend }),
     ...(emailNeeds === undefined ? {} : { email_needs: emailNeeds }),
+    ...(emailAccount === undefined ? {} : { email_account: emailAccount }),
     ...(delivery === undefined ? {} : { lane_delivery: delivery }),
     ...(asksAgain === undefined ? {} : { asks_again: asksAgain }),
   };
@@ -748,10 +752,18 @@ function emailNeedsOf(store: Store, payload: unknown): SendPermissionNeed | unde
   return typeof own === "string" ? undefined : sendPermissionNeed(mcpRow(store, own)?.granted_tools ?? null);
 }
 
+/** The connection a waiting email card is for, so the card can link to it (D226). */
+function emailAccountOf(store: Store, payload: unknown): number | undefined {
+  const { account, mailbox } = payload as { account?: unknown; mailbox?: unknown };
+  if (typeof mailbox !== "string") return undefined;
+  const own = emailCardAccount(store, { account, mailbox });
+  return typeof own === "string" ? undefined : mcpRow(store, own)?.id;
+}
+
 /** An email card without its email, for a session (D220): the text is the owner's to read, not a member's who holds no mailbox tick, and no session's log keeps it. */
 export function withoutEmail(view: ApprovalView): ApprovalView {
   if (!isEmailSendPayload(view.payload)) return view;
-  const { gmail_always: _, ...rest } = view;
+  const { gmail_always: _, email_account: __, ...rest } = view;
   return { ...rest, payload: { source: EMAIL_SEND_CARD_SOURCE, draft_id: (view.payload as { draft_id?: unknown }).draft_id ?? null, note: "the email is shown to the owner only" } };
 }
 
@@ -941,7 +953,7 @@ function ownerGrantProblem(store: Store, decision: ApprovalDecision, tool: strin
   if (decision !== "once") return "an owner_grant goes only with a once approval";
   if (tool === undefined || !(OWNER_GRANT_ACTIONS as readonly string[]).includes(tool)) return "an owner_grant is only for the approval of a crew member's creation or update";
   if (applier === undefined) return "an owner_grant needs the kernel's applier, which this decision has none of";
-  if (!isMcpKind(grant.kind)) return "owner_grant.kind must be jira, clickup, slack or gmail";
+  if (!isMcpKind(grant.kind)) return "owner_grant.kind must be jira, clickup, slack, gmail or google_calendar";
   if (!Array.isArray(grant.tools) || grant.tools.length === 0 || grant.tools.some((t) => typeof t !== "string" || t === "")) return "owner_grant.tools must be a non-empty list of tool names";
   const listed = new Set(storedToolsOf(mcpRow(store, grant.kind)?.granted_tools ?? null).map((t) => t.name));
   const unlisted = grant.tools.filter((t) => !listed.has(t));

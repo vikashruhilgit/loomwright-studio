@@ -5,8 +5,9 @@
 // Electron in `app/e2e/chat-integrations.spec.ts`.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { actUntil } from "../../test-support/act-until";
 import { groupThreadRows, prUrlOf } from "./integrationCards";
-import { draft, eventFrame, eventItem, kit, playbook, renderChat, resetChat, thread } from "./testkit";
+import { draft, eventFrame, eventItem, kit, message, playbook, renderChat, resetChat, thread } from "./testkit";
 import type { Kit } from "./testkit";
 
 afterEach(resetChat);
@@ -535,6 +536,39 @@ describe("poll payload read limits and retries", () => {
 });
 
 describe("connector line", () => {
+  it("Google Calendar's links to its pane (D265)", async () => {
+    const k = kit({ threads: { wright: thread([eventItem(1, "connector_status", "Connector google_calendar: expired")]) }, events: [eventFrame(1, "connector_status", { connector_id: 50, kind: "google_calendar", status: "expired" })] });
+    await renderChat(k);
+    await actUntil(
+      () => fireEvent.click(screen.getByRole("button", { name: "Connector google_calendar: expired" })),
+      () => expect(window.location.hash).toBe("#/integrations/google-calendar"),
+    );
+  });
+
+  it("a Gmail one links to the account it is about (D226)", async () => {
+    const k = kit({ threads: { wright: thread([eventItem(1, "connector_status", "Connector gmail: expired")]) }, events: [eventFrame(1, "connector_status", { connector_id: 12, kind: "gmail", status: "expired" })] });
+    await renderChat(k);
+    // The account is in the event's payload, which is read after the line shows.
+    await actUntil(
+      () => fireEvent.click(screen.getByRole("button", { name: "Connector gmail: expired" })),
+      () => expect(window.location.hash).toBe("#/integrations/gmail/12"),
+    );
+  });
+
+  it("an address of the owner's own in a reply links to its account, and nothing is asked when no reply has one", async () => {
+    const connections = () => ({ ok: true as const, status: 200, body: { connectors: [], mcp_connections: [1, 2].map((id) => ({ id, kind: "gmail", server_url: null, status: "connected", granted_tools: [], token_expiry: null, account_address: `box${id}@example.test` })) } });
+    const plain = kit({ threads: { wright: thread([message(1, { reply_text: "Nothing new." })]) } });
+    plain.fake.route("GET /connectors", connections);
+    await renderChat(plain);
+    expect(plain.fake.requestsTo("GET /connectors")).toHaveLength(0);
+    resetChat();
+    const k = kit({ threads: { wright: thread([message(1, { reply_text: "In box2@example.test, from maya@example.test." })]) } });
+    k.fake.route("GET /connectors", connections);
+    await renderChat(k);
+    expect((await screen.findByRole("link", { name: "box2@example.test" })).getAttribute("href")).toBe("#/integrations/gmail/2");
+    expect(screen.queryByRole("link", { name: "maya@example.test" })).toBeNull();
+  });
+
   it("is one line from the kernel's summary, its subject linking to the Integrations screen", async () => {
     const k = kit({ threads: { wright: thread([eventItem(1, "connector_status", "Connector github: connected", { connector: "github" })]) } });
     await renderChat(k);

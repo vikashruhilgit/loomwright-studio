@@ -522,9 +522,9 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
   }
 
   function cancel(target: McpTarget): boolean {
-    const { kind, slot } = mcpAccount(target);
     const win = current;
-    if (win === undefined || win.kind !== kind || win.slot !== slot || win.committed) return false;
+    const its = typeof target === "string" ? win?.kind === target : win?.kind === target.kind && win.slot === target.slot;
+    if (win === undefined || !its || win.committed) return false;
     closeListener(win);
     settle(win, { ok: false, reason: "cancelled" });
     return true;

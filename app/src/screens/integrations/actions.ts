@@ -110,9 +110,9 @@ export function cancelMcp(api: StudioBridge, kind: McpConnectionKind): Promise<R
   return send<GitHubAppSetupCancelResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/connect/cancel", params: { kind } });
 }
 
-/** `POST /connectors/mcp/:kind/disconnect`: deletes the Keychain item and drops the grants; the row reads `disconnected`. */
-export function disconnectMcp(api: StudioBridge, kind: McpConnectionKind): Promise<Reply<ConnectorChangeResponse>> {
-  return send<ConnectorChangeResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/disconnect", params: { kind } });
+/** `POST /connectors/mcp/:kind/disconnect`: deletes the Keychain item and drops the grants; the row reads `disconnected`. `connection` is the account's row, when the service has several (D226). */
+export function disconnectMcp(api: StudioBridge, kind: McpConnectionKind, connection?: number): Promise<Reply<ConnectorChangeResponse>> {
+  return send<ConnectorChangeResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/disconnect", params: { kind }, ...(connection === undefined ? {} : { body: { connection } }) });
 }
 
 /** `GET /connectors/mcp/:kind/setup` (D226): the setup the owner has not finished, or `null`. */

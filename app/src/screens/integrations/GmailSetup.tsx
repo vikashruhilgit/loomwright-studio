@@ -8,11 +8,13 @@
 // connects with nothing typed again, also after a restart. The kernel says that such a setup exists (`useGmailKept`), and the
 // pane then shows it with its two ways on: continue, or remove it. A key kept before Studio asked has no address: it is asked for.
 //
+// Google Calendar's first connect without Gmail's key (D265, `./CalendarSetup.tsx`) is the same four steps, with the words of `WORDS_FOR`.
+//
 // The client secret field is UNCONTROLLED, as the token field is (`ConnectSheet.tsx`): it is read in the submit handler only
 // and leaves this module in one call. It is never state, never kept, never in a message. It stays in the field while a
 // connect is refused before Google's page opened, because Google shows a secret once.
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { McpSetup, StudioBridge } from "../../api/contract";
+import type { McpConnection, McpSetup, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { TextField } from "../../components/Input/Input";
@@ -20,7 +22,7 @@ import { useKept } from "../../shell/navigation";
 import { openExternalUrl, readMcpSetup, removeMcpSetup } from "./actions";
 import { closesAtText } from "./app-setup";
 import type { McpAttempt, McpController } from "./McpConnect";
-import { INTEGRATIONS_TEST_IDS as IDS, mcpRefusalCopy } from "./model";
+import { type GoogleKind, INTEGRATIONS_TEST_IDS as IDS, MCP_VENDORS, mcpRefusalCopy } from "./model";
 import { BoxGlyph, CheckGlyph, ChevronGlyph, ConnectFact, ExternalGlyph, LockGlyph, ServiceTile, WarnGlyph } from "./parts";
 import "./integrations.css";
 import { WORDS } from "../../platform/words";
@@ -36,6 +38,30 @@ export const GOOGLE_KEY_URL = "https://console.cloud.google.com/auth/overview/pe
 
 const CLIENT_ID_END = ".apps.googleusercontent.com";
 
+/** What the steps say for each service. */
+const WORDS_FOR: Readonly<Record<GoogleKind, { readonly which: string; readonly field: string; readonly hint: string; readonly gets: string; readonly allow: string; readonly nobody: string; readonly never: string; readonly later: string }>> = {
+  gmail: {
+    which: "Gmail",
+    field: "Gmail address",
+    hint: "The account you want Studio to use.",
+    gets: "the email permissions",
+    allow: "Google asks you to allow reading email and writing drafts. Leave both ticked. It isn't asked to let Studio send.",
+    nobody: "Nobody can read any email yet.",
+    never: "No sign-in was finished, so no email was ever read.",
+    later: "this Gmail",
+  },
+  google_calendar: {
+    which: "Google account",
+    field: "Google account",
+    hint: "The account whose calendar you want Studio to read.",
+    gets: "the calendar permission",
+    allow: "Google asks you to allow “View events on all your calendars”. Leave it ticked. Google words it that way for any reading. Studio reads only your main calendar.",
+    nobody: "Nobody can read the calendar yet.",
+    never: "No sign-in was finished, so the calendar was never read.",
+    later: "the calendar",
+  },
+};
+
 /** Where the owner is in the steps. Never the secret. */
 interface Steps {
   /** The steps are shown (else the start page). */
@@ -50,12 +76,14 @@ interface Steps {
   /** The kernel has the two values: a window opened with them. */
   readonly keyKept: boolean;
   readonly clientId: string;
+  /** D265: the key is Gmail's, which the kernel copies: it was never typed here. */
+  readonly borrowed: boolean;
 }
 
-const START: Steps = { open: false, address: "", said: false, visited: false, pasting: false, keyKept: false, clientId: "" };
+const START: Steps = { open: false, address: "", said: false, visited: false, pasting: false, keyKept: false, clientId: "", borrowed: false };
 
 /** The kernel's refusals that are about the two values: step 3 shows them, and the values are typed again. */
-const KEY_CODES: ReadonlySet<string> = new Set(["client_id_invalid", "client_secret_invalid", "client_rejected"]);
+export const KEY_CODES: ReadonlySet<string> = new Set(["client_id_invalid", "client_secret_invalid", "client_rejected"]);
 
 function refusedCode(attempt: McpAttempt | undefined): string | undefined {
   return attempt?.phase.kind === "refused" && attempt.phase.refusal.kind === "code" ? attempt.phase.refusal.code : undefined;
@@ -67,14 +95,14 @@ export function stepsAfter(before: Steps, attempt: McpAttempt | undefined, kept?
   if (attempt === undefined || attempt.phase.kind === "starting") return steps;
   if (attempt.phase.kind === "waiting") return steps.open && steps.keyKept ? steps : { ...steps, open: true, keyKept: true };
   const code = refusedCode(attempt);
-  if (code === "client_required") return { ...steps, open: true, keyKept: false };
+  if (code === "client_required") return { ...steps, open: true, keyKept: false, borrowed: false };
   if (code === "account_address_invalid") return { ...steps, open: true, said: false };
-  if (code !== undefined && KEY_CODES.has(code)) return { ...steps, open: true, pasting: true, keyKept: false };
+  if (code !== undefined && KEY_CODES.has(code)) return { ...steps, open: true, pasting: true, keyKept: false, borrowed: false };
   return steps.open ? steps : { ...steps, open: true };
 }
 
 export interface GmailKept {
-  /** The unfinished setup, `null` for none, `undefined` while unknown (not read yet, unreadable, or Gmail is connected). */
+  /** The unfinished setup, `null` for none, `undefined` while unknown (not read yet, or unreadable). */
   readonly setup: McpSetup | null | undefined;
   /** The first answer is still out: whether there is one can't be said yet. */
   readonly pending: boolean;
@@ -82,21 +110,21 @@ export interface GmailKept {
   readonly gone: () => void;
 }
 
-/** The setup the kernel keeps, read while Gmail is not connected and again whenever `at` changes (where an attempt is). */
-export function useGmailKept(api: StudioBridge, wanted: boolean, at: string): GmailKept {
+/** The setup the kernel keeps, read while `wanted` and again whenever `at` changes (where an attempt is). */
+export function useGmailKept(api: StudioBridge, wanted: boolean, at: string, kind: GoogleKind = "gmail"): GmailKept {
   const [read, setRead] = useState<{ readonly setup: McpSetup | null | undefined } | undefined>(undefined);
   const asked = useRef(0);
   useEffect(() => {
     if (!wanted) return setRead(undefined);
     const ask = ++asked.current;
-    void readMcpSetup(api, "gmail").then((reply) => {
+    void readMcpSetup(api, kind).then((reply) => {
       if (asked.current !== ask) return;
       setRead({ setup: reply.kind === "ok" ? reply.body.setup : undefined });
     });
     return () => {
       asked.current += 1;
     };
-  }, [api, wanted, at]);
+  }, [api, wanted, at, kind]);
   const gone = useCallback(() => {
     asked.current += 1;
     setRead({ setup: null });
@@ -105,19 +133,26 @@ export function useGmailKept(api: StudioBridge, wanted: boolean, at: string): Gm
 }
 
 export interface GmailSetup {
+  readonly kind: GoogleKind;
   readonly steps: Steps;
   readonly change: (next: Partial<Steps>) => void;
   readonly reset: () => void;
+  /** Start at step 1, with nothing kept from an earlier setup. */
+  readonly begin: () => void;
 }
 
-export function useGmailSetup(attempt: McpAttempt | undefined, unfinished?: McpSetup | null): GmailSetup {
-  const [kept, setKept] = useKept<Steps>("integrations:gmail-steps", START);
+/** No steps: every other service connects without them. */
+export const NO_SETUP: GmailSetup = Object.freeze({ kind: "gmail", steps: START, change: () => {}, reset: () => {}, begin: () => {} });
+
+/** The steps of one setup, kept under `key`: a new account's, or a connected account's whose key is made again. */
+export function useGmailSetup(key: "integrations:gmail-steps" | "integrations:gmail-key-again" | "integrations:calendar-steps", attempt: McpAttempt | undefined, unfinished?: McpSetup | null, kind: GoogleKind = "gmail"): GmailSetup {
+  const [kept, setKept] = useKept<Steps>(key, START);
   const steps = stepsAfter(kept, attempt, unfinished);
   useEffect(() => {
     setKept((before) => stepsAfter(before, attempt, unfinished));
   }, [attempt, unfinished, setKept]);
   const reset = useCallback(() => setKept(START), [setKept]);
-  return { steps, change: (next) => setKept((before) => ({ ...stepsAfter(before, attempt, unfinished), ...next })), reset };
+  return { kind, steps, change: (next) => setKept((before) => ({ ...stepsAfter(before, attempt, unfinished), ...next })), reset, begin: useCallback(() => setKept({ ...START, open: true }), [setKept]) };
 }
 
 /** Undoing a setup: the question first, or at once for "make a new key", whose button says so. */
@@ -137,6 +172,8 @@ export interface GmailSetupProps {
   /** The account a connection already has (its key is made again): it is not asked for. */
   readonly mailbox: string | undefined;
   readonly removal: GmailRemoval;
+  /** The addresses already connected: none of them is set up twice (D226). */
+  readonly taken: readonly string[];
 }
 
 /** The start page before the steps: what it gives and what to know. */
@@ -182,22 +219,37 @@ function Step({ number, current, title, done, children }: { readonly number: num
 /** What the owner typed as an address, checked as the kernel checks it (and for a dot, so a name cut short is caught). */
 const ADDRESS = /^[^\s@<>"',;\\]+@[^\s@<>"',;\\]+\.[^\s@<>"',;\\]+$/;
 
+/** The accounts that go on as they are, in the question before one is taken away. */
+export function Stay({ accounts }: { readonly accounts: readonly McpConnection[] }) {
+  const names = accounts.map((account) => account.account_address ?? "Your other account");
+  if (names.length === 0) return null;
+  return (
+    <p>
+      <b>{`${[names.slice(0, -1).join(", "), names.at(-1)].filter((part) => part !== "").join(" and ")} ${names.length > 1 ? "stay" : "stays"} connected,`}</b> with the same ticks.
+    </p>
+  );
+}
+
+const isTaken = (taken: readonly string[], address: string): boolean => taken.some((other) => other.toLowerCase() === address.toLowerCase());
+
 /** Which Gmail this is: step 1, and what is asked about a key kept before Studio asked. */
-function WhichAccount({ setup, attempt, blocked, onSaid, children }: Pick<GmailSetupProps, "setup" | "attempt" | "blocked"> & { readonly onSaid: (address: string) => void; readonly children?: ReactNode }) {
+function WhichAccount({ setup, attempt, blocked, taken, onSaid, children }: Pick<GmailSetupProps, "setup" | "attempt" | "blocked" | "taken"> & { readonly onSaid: (address: string) => void; readonly children?: ReactNode }) {
   const [problem, setProblem] = useState<string | undefined>(refusedCode(attempt) === "account_address_invalid" ? "That isn't an email address Studio can use." : undefined);
+  const words = WORDS_FOR[setup.kind];
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (blocked !== undefined) return;
     const address = setup.steps.address.trim();
-    if (!ADDRESS.test(address)) return setProblem(address === "" ? "Type the Gmail address first." : "Type the whole address, such as name@gmail.com.");
+    if (!ADDRESS.test(address)) return setProblem(address === "" ? `Type the ${words.field === "Gmail address" ? words.field : "account's address"} first.` : "Type the whole address, such as name@gmail.com.");
+    if (isTaken(taken, address)) return setProblem(`${address} is already connected. Open it to change who can use it.`);
     onSaid(address);
   };
   return (
     <form className="integrations-step-form" onSubmit={submit} noValidate>
       <TextField
         type="email"
-        label="Gmail address"
-        hint="The account you want Studio to use."
+        label={words.field}
+        hint={words.hint}
         error={problem}
         value={setup.steps.address}
         autoComplete="off"
@@ -252,7 +304,7 @@ function OpenPage({ api, setup, address }: Pick<GmailSetupProps, "api" | "setup"
           {visited || failed ? "I have both values" : "I already have both values"}
         </Button>
       </div>
-      <p className="integrations-cap">Google&apos;s page also switches on its other Workspace services for this key. Studio still gets only the email permissions you allow in step 4.</p>
+      <p className="integrations-cap">Google&apos;s page also switches on its other Workspace services for this key. Studio still gets only {WORDS_FOR[setup.kind].gets} you allow in step 4.</p>
     </>
   );
 }
@@ -272,7 +324,7 @@ function PasteKey({ setup, attempt, controller, blocked, address }: Pick<GmailSe
     if (!id.endsWith(CLIENT_ID_END)) return setProblem({ field: "id", text: id === "" ? "Paste the client ID here." : `A client ID ends in ${CLIENT_ID_END}` });
     if (value === "") return setProblem({ field: "secret", text: "Paste the client secret here." });
     setProblem(undefined);
-    controller.connect("gmail", { client_id: id, client_secret: value, ...(address === "" ? {} : { account_address: address }) });
+    controller.connect(setup.kind, { client_id: id, client_secret: value, ...(address === "" ? {} : { account_address: address }) });
   };
   const edited = () => {
     setProblem(undefined);
@@ -319,7 +371,7 @@ function PasteKey({ setup, attempt, controller, blocked, address }: Pick<GmailSe
 }
 
 /** Google's own error for a key used with another account than the one that made it, in plain words, beside the two ways out. */
-function Mismatch({ address, controller, removal }: { readonly address: string; readonly controller: McpController; readonly removal: GmailRemoval }) {
+export function Mismatch({ address, controller, removal }: { readonly address: string; readonly controller: McpController; readonly removal: GmailRemoval }) {
   return (
     <details className="integrations-more-fold" data-testid={IDS.gmailMismatch}>
       <summary>
@@ -353,9 +405,9 @@ function Allow({ setup, attempt, controller, blocked, address, removal }: Pick<G
   if (waiting === undefined) {
     return (
       <>
-        <p>Google asks you to allow reading email and writing drafts. Leave both ticked. It isn&apos;t asked to let Studio send.</p>
+        <p>{WORDS_FOR[setup.kind].allow}</p>
         <div className="integrations-actions" data-align="start">
-          <Button variant="primary" disabled={busy || blocked !== undefined} title={blocked} onClick={() => controller.connect("gmail")} data-testid={IDS.gmailContinue}>
+          <Button variant="primary" disabled={busy || blocked !== undefined} title={blocked} onClick={() => controller.connect(setup.kind)} data-testid={IDS.gmailContinue}>
             {busy ? "Opening Google…" : "Continue to Google"}
           </Button>
           <Button variant="ghost" disabled={busy} onClick={() => setup.change({ keyKept: false, pasting: true })} data-testid={IDS.gmailChangeKey}>
@@ -388,17 +440,18 @@ function Allow({ setup, attempt, controller, blocked, address, removal }: Pick<G
 }
 
 /** The band for a connect that ended refused; nothing for what a field says itself, or for a key that was never given. */
-function RefusedBand({ attempt }: Pick<GmailSetupProps, "attempt">) {
+export function RefusedBand({ attempt, also = "" }: Pick<GmailSetupProps, "attempt"> & { /** Said after the refusal's own words. */ readonly also?: string }) {
   const refused = attempt?.phase.kind === "refused" ? attempt.phase : undefined;
   const code = refusedCode(attempt);
-  const quiet = code === "client_required" || code === "client_id_invalid" || code === "client_secret_invalid" || code === "account_address_invalid";
-  if (refused === undefined || quiet) return null;
-  const copy = mcpRefusalCopy("gmail", refused.refusal, refused.missing);
+  const quiet = (code === "client_required" && attempt?.kind === "gmail") || code === "client_id_invalid" || code === "client_secret_invalid" || code === "account_address_invalid";
+  if (attempt === undefined || refused === undefined || quiet) return null;
+  const copy = mcpRefusalCopy(attempt.kind, refused.refusal, refused.missing);
   return (
     <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpRefused} data-refusal={code ?? refused.refusal.kind}>
       <WarnGlyph />
       <span>
         <b>{copy.title}.</b> {copy.text}
+        {also === "" ? null : ` ${also}`}
       </span>
       {refused.refusal.kind === "unanswered" ? <FailureInfo report={refused.refusal.failure.report} /> : null}
     </div>
@@ -413,10 +466,10 @@ function RemoveButton({ removal, size }: { readonly removal: GmailRemoval; reado
   );
 }
 
-function Head({ title, account, children }: { readonly title: string; readonly account?: string; readonly children?: ReactNode }) {
+function Head({ kind, title, account, children }: { readonly kind: GoogleKind; readonly title: string; readonly account?: string; readonly children?: ReactNode }) {
   return (
     <div className="integrations-dhead">
-      <ServiceTile service="gmail" size="big" />
+      <ServiceTile service={kind} size="big" />
       <h2>
         {title}
         {account === undefined ? null : <span className="integrations-account">{account}</span>}
@@ -428,26 +481,27 @@ function Head({ title, account, children }: { readonly title: string; readonly a
 }
 
 /** A setup the owner left at Google's page: what is kept, and the two ways on. */
-export function GmailUnfinished({ setup, attempt, controller, blocked, removal }: Omit<GmailSetupProps, "api" | "mailbox">) {
+export function GmailUnfinished({ setup, attempt, controller, blocked, removal, taken }: Omit<GmailSetupProps, "api" | "mailbox">) {
   const { address, said } = setup.steps;
   if (!said) {
     return (
       <div className="integrations-gmail-setup" data-testid={IDS.gmailUnfinished} data-said="false">
-        <Head title="Finish setting up Gmail" />
+        <Head kind={setup.kind} title={`Finish setting up ${MCP_VENDORS[setup.kind].name}`} />
         <RefusedBand attempt={attempt} />
         <div className="integrations-inband" data-tone="attention">
           <WarnGlyph />
           <span>
-            <b>Studio doesn&apos;t know which Gmail this key is for.</b> You saved it before Studio asked, and a Google key doesn&apos;t say. Type the account you made it with, or remove it and start again.
+            <b>Studio doesn&apos;t know which {WORDS_FOR[setup.kind].which} this key is for.</b> You saved it before Studio asked, and a Google key doesn&apos;t say. Type the account you made it with, or remove it and start again.
           </span>
         </div>
         <WhichAccount
           setup={setup}
           attempt={attempt}
           blocked={blocked}
+          taken={taken}
           onSaid={(typed) => {
             setup.change({ address: typed, said: true });
-            controller.connect("gmail", { account_address: typed });
+            controller.connect(setup.kind, { account_address: typed });
           }}
         >
           <RemoveButton removal={removal} />
@@ -457,16 +511,26 @@ export function GmailUnfinished({ setup, attempt, controller, blocked, removal }
   }
   return (
     <div className="integrations-gmail-setup" data-testid={IDS.gmailUnfinished} data-said="true">
-      <Head title="Gmail" account={`${address}, setup not finished`} />
+      <Head kind={setup.kind} title={MCP_VENDORS[setup.kind].name} account={`${address}, setup not finished`} />
+      <OneStepLeft setup={setup} controller={controller} blocked={blocked} removal={removal} />
+    </div>
+  );
+}
+
+/** What a setup left at Google's page keeps, and the two ways on. */
+export function OneStepLeft({ setup, controller, blocked, removal }: Pick<GmailSetupProps, "setup" | "controller" | "blocked" | "removal">) {
+  const { address } = setup.steps;
+  return (
+    <>
       <div className="integrations-say" data-tone="waiting">
         <h3>
           <WarnGlyph />
           One step left: allow Studio at Google
         </h3>
-        <p>Your key is saved on this {WORDS.computer}, so you don&apos;t need to paste it again. Nobody can read any email yet.</p>
+        <p>Your key is saved on this {WORDS.computer}, so you don&apos;t need to paste it again. {WORDS_FOR[setup.kind].nobody}</p>
       </div>
       <div className="integrations-actions" data-align="start">
-        <Button variant="primary" disabled={blocked !== undefined} title={blocked} onClick={() => controller.connect("gmail")} data-testid={IDS.gmailContinue}>
+        <Button variant="primary" disabled={blocked !== undefined} title={blocked} onClick={() => controller.connect(setup.kind)} data-testid={IDS.gmailContinue}>
           Continue to Google
         </Button>
         <RemoveButton removal={removal} />
@@ -477,16 +541,16 @@ export function GmailUnfinished({ setup, attempt, controller, blocked, removal }
         <dt>Key</dt>
         <dd>Saved in this {WORDS.computer}&apos;s {WORDS.keyStore}. Never shown.</dd>
       </dl>
-    </div>
+    </>
   );
 }
 
 /** The sign-in came back as another account than the one typed: nothing was connected, and the key is that account's. */
-export function GmailOtherAccount({ setup, controller, blocked, removal, other }: Pick<GmailSetupProps, "setup" | "controller" | "blocked" | "removal"> & { readonly other: string | undefined }) {
+export function GmailOtherAccount({ setup, controller, blocked, removal, other, taken }: Pick<GmailSetupProps, "setup" | "controller" | "blocked" | "removal" | "taken"> & { readonly other: string | undefined }) {
   const { address } = setup.steps;
   return (
     <div className="integrations-gmail-setup" data-testid={IDS.gmailOtherAccount}>
-      <Head title="That was a different account" />
+      <Head kind={setup.kind} title="That was a different account" />
       <div className="integrations-inband" data-tone="attention" role="alert">
         <WarnGlyph />
         <span>
@@ -495,14 +559,14 @@ export function GmailOtherAccount({ setup, controller, blocked, removal, other }
       </div>
       <p className="integrations-gmail-why">{`Google let ${other ?? "that account"} in, so that account made this key. The key can't be used for ${address === "" ? "another one" : address}.`}</p>
       <div className="integrations-actions" data-align="start">
-        {other === undefined ? null : (
+        {other === undefined || isTaken(taken, other) ? null : (
           <Button
             variant="primary"
             disabled={blocked !== undefined}
             title={blocked}
             onClick={() => {
               setup.change({ address: other, said: true });
-              controller.connect("gmail", { account_address: other });
+              controller.connect(setup.kind, { account_address: other });
             }}
             data-testid={IDS.gmailUseOther}
           >
@@ -520,19 +584,21 @@ export function GmailOtherAccount({ setup, controller, blocked, removal, other }
 }
 
 /** Removing a setup, its question included. `failed` gets the words when the kernel did not remove it. */
-export function useGmailRemoval({ api, setup, kept, controller, failed: said }: { readonly api: StudioBridge; readonly setup: GmailSetup; readonly kept: GmailKept; readonly controller: McpController; readonly failed: (failure: Failure | undefined) => void }): GmailRemoval & { readonly question: ReactNode } {
+export function useGmailRemoval({ api, setup, kept, controller, others, keyAt, failed: said }: { /** D265: the other service that has a key for this account too, which stays. */ readonly keyAt?: string | undefined; /** The accounts that are connected: the question says they stay. */ readonly others: readonly McpConnection[]; readonly api: StudioBridge; readonly setup: GmailSetup; readonly kept: GmailKept; readonly controller: McpController; readonly failed: (failure: Failure | undefined) => void }): GmailRemoval & { readonly question: ReactNode } {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  const { name } = MCP_VENDORS[setup.kind];
+  const words = WORDS_FOR[setup.kind];
   const remove = async (then: () => void) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
-    const reply = await removeMcpSetup(api, "gmail");
+    const reply = await removeMcpSetup(api, setup.kind);
     running.current = false;
     setBusy(false);
     setAsking(false);
-    if (reply.kind !== "ok") return said(replyFailed(reply, { action: "Remove the Gmail setup", request: "POST /connectors/mcp/:kind/setup/remove", undone: "nothing was removed", check: "Look at the setup here before you press it again." }));
+    if (reply.kind !== "ok") return said(replyFailed(reply, { action: `Remove the ${name} setup`, request: "POST /connectors/mcp/:kind/setup/remove", undone: "nothing was removed", check: "Look at the setup here before you press it again." }));
     said(undefined);
     controller.cancel();
     controller.dismiss();
@@ -540,6 +606,7 @@ export function useGmailRemoval({ api, setup, kept, controller, failed: said }: 
     then();
   };
   const { address } = setup.steps;
+  const alone = others.length === 0;
   return {
     ask: () => setAsking(true),
     newKey: () => void remove(() => setup.change({ ...START, open: true, address, said: address !== "" })),
@@ -549,19 +616,22 @@ export function useGmailRemoval({ api, setup, kept, controller, failed: said }: 
         kind="confirm"
         wide
         title={setup.steps.said ? `Remove the setup for ${address}?` : "Remove this setup?"}
-        description={`Studio deletes the saved key from this ${WORDS.computer}. Gmail is not connected, so nobody loses anything they could use.`}
+        description={`Studio deletes the saved key from this ${WORDS.computer}. ${alone ? `${name} is not connected, so nobody loses anything they could use.` : words.never}`}
         action={{ label: "Remove this setup", onAction: () => void remove(setup.reset) }}
         cancelLabel="Cancel"
         onCancel={() => setAsking(false)}
       >
-        <p className="integrations-flush">The key also stays at Google until you delete it there. To set this Gmail up later, you make a new key.</p>
+        <div className="integrations-confirm-more">
+          <Stay accounts={others} />
+          <p>{keyAt === undefined ? `The key also stays at Google until you delete it there. To set ${words.later} up later, you make a new key.` : `${keyAt} keeps its own key and stays connected.`}</p>
+        </div>
       </Dialog>
     ) : null,
   };
 }
 
 /** The four steps. */
-export function GmailSteps({ api, setup, attempt, controller, blocked, mailbox, removal }: GmailSetupProps) {
+export function GmailSteps({ api, setup, attempt, controller, blocked, mailbox, removal, taken }: GmailSetupProps) {
   const { steps } = setup;
   const said = mailbox !== undefined || steps.said;
   const address = mailbox ?? (steps.said ? steps.address.trim() : "");
@@ -576,7 +646,7 @@ export function GmailSteps({ api, setup, attempt, controller, blocked, mailbox, 
   }, [current]);
   return (
     <div className="integrations-gmail-setup" data-testid={IDS.gmailSetup} data-step={current}>
-      <Head title="Set up Gmail">
+      <Head kind={setup.kind} title={taken.length > 0 && mailbox === undefined ? "Add another account" : `Set up ${MCP_VENDORS[setup.kind].name}`}>
         {steps.keyKept && mailbox === undefined ? (
           <RemoveButton removal={removal} size="row" />
         ) : (
@@ -596,7 +666,9 @@ export function GmailSteps({ api, setup, attempt, controller, blocked, mailbox, 
       </Head>
       {address === "" ? (
         <p className="integrations-gmail-why">
-          Four short steps, done once. Google checks other apps every year so that one key can serve everyone. Studio isn&apos;t checked that way, so you make a key that works only for you, and only for the account you name here.
+          {taken.length > 0
+            ? "Each Gmail needs a key of its own, because Google makes the key work only for the account that made it. Four short steps, done once."
+            : "Four short steps, done once. Google checks other apps every year so that one key can serve everyone. Studio isn't checked that way, so you make a key that works only for you, and only for the account you name here."}
         </p>
       ) : (
         <div className="integrations-gmail-for" data-testid={IDS.gmailFor}>
@@ -612,11 +684,12 @@ export function GmailSteps({ api, setup, attempt, controller, blocked, mailbox, 
       )}
       <RefusedBand attempt={attempt} />
       <ol className="integrations-gmail-steps" ref={list}>
-        <Step number={1} current={current} title="Say which Gmail this is" done="Everything below is for this account.">
+        <Step number={1} current={current} title={`Say which ${WORDS_FOR[setup.kind].which} this is`} done="Everything below is for this account.">
           <WhichAccount
             setup={setup}
             attempt={attempt}
             blocked={undefined}
+            taken={taken}
             onSaid={(typed) => {
               setup.change({ address: typed, said: true });
               // The refusal was about the address before this one: kept, it would hold the steps here.

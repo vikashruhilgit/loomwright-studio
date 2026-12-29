@@ -15,7 +15,7 @@ import type { RosterEntry } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { MAILBOX, MCP_TOOLS, integrationsFixture, leaveFirstPage } from "./fixtures/integrations";
+import { GMAIL_ID, MAILBOX, MCP_TOOLS, integrationsFixture, leaveFirstPage } from "./fixtures/integrations";
 import type { IntegrationsFixture, IntegrationsFixtureOptions } from "./fixtures/integrations";
 import { ADA, MASON, WRIGHT } from "./fixtures/team";
 
@@ -237,7 +237,7 @@ test("Send email: the first tick asks at Google, and is set once Google allows i
   await shoot(page, "send-ask", testInfo);
   await page.getByRole("button", { name: "Continue to Google" }).click();
   await expect(id(page, "integrations-mcp-wait")).toContainText("This time Google also asks to manage drafts and send emails");
-  expect(fx.mcpConnectBodies.at(-1)).toEqual({ permissions: ["send"] });
+  expect(fx.mcpConnectBodies.at(-1)).toEqual({ connection: GMAIL_ID, permissions: ["send"] });
   await shoot(page, "send-waiting", testInfo);
   fx.refuseMcpEvent("gmail", "permission_missing", { missing: ["send"], status: "connected" });
   await expect(id(page, "integrations-mcp-refused")).toContainText("Sending email wasn't allowed");
@@ -263,9 +263,109 @@ test("a sign-in from before sending needed another permission: one more sign-in,
   await shoot(page, "send-google-warning", testInfo);
   await band.getByRole("button", { name: "Continue to Google" }).click();
   await expect(id(page, "integrations-mcp-wait")).toBeVisible();
-  expect(fx.mcpConnectBodies.at(-1)).toEqual({ permissions: ["send"] });
+  expect(fx.mcpConnectBodies.at(-1)).toEqual({ connection: GMAIL_ID, permissions: ["send"] });
   fx.changeMcp("gmail", "connected");
   await expect(band).toHaveCount(0);
   await expect(page.getByLabel("Wright: Send email")).toBeChecked();
   expect(fx.grantSets).toEqual([]);
+});
+
+// ---- several accounts (D226, part 5) ----------------------------------------------------------------------------
+
+const SECOND = "studio-second@example.test";
+const read = MCP_TOOLS.gmail.slice(0, 2);
+/** Wright holds both mailboxes, Ada the first one only. */
+const crewOfTwo = (second: readonly string[] = MCP_TOOLS.gmail): RosterEntry[] => [
+  { ...WRIGHT, connector_grants: { gmail: MCP_TOOLS.gmail, mailboxes: { [MAILBOX]: MCP_TOOLS.gmail, [SECOND]: second } }, open_access: [] },
+  { ...MASON, connector_grants: { github: "read" }, open_access: [] },
+  { ...ADA, connector_grants: { gmail: read, mailboxes: { [MAILBOX]: read } }, open_access: [] },
+];
+const two = (state: "connected" | "expired" = "connected"): IntegrationsFixtureOptions => ({ mcp: { gmail: "connected" }, gmailMore: [{ address: SECOND, state }], roster: crewOfTwo() });
+const accounts = (page: Page): Locator => id(page, "integrations-gmail-account-row");
+const account = (page: Page, address: string): Locator => accounts(page).filter({ hasText: address }).first();
+const openAccount = (page: Page, address: string): Promise<void> => page.getByRole("button", { name: address, exact: false }).and(page.locator("[aria-expanded]")).click();
+
+test("two accounts: one row in the list, each account's own ticks, and Disconnect takes one", async ({}, testInfo) => {
+  const { fx, page } = await launch(two());
+  await id(page, "integrations-row-gmail").click();
+  await expect(id(page, "integrations-row-gmail")).toContainText("2 accounts");
+  await expect(accounts(page)).toHaveCount(2);
+  await expect(account(page, MAILBOX)).toHaveAttribute("data-open", "true");
+  await shoot(page, "two-accounts", testInfo);
+
+  await openAccount(page, SECOND);
+  await expect(account(page, SECOND)).toHaveAttribute("data-open", "true");
+  // In a narrow pane each member folds.
+  await account(page, SECOND).locator("summary", { hasText: "Mason" }).click();
+  await page.getByLabel(`Mason: Search and read email in ${SECOND}`).click();
+  await expect(page.getByLabel(`Mason: Search and read email in ${SECOND}`)).toBeChecked();
+  expect(fx.grantSets).toEqual([{ id: "mason", body: { field: "connectors", value: `gmail/${SECOND}:email_search,email_read` } }]);
+  await openAccount(page, MAILBOX);
+  await expect(page.getByLabel(`Mason: Search and read email in ${MAILBOX}`)).not.toBeChecked();
+
+  await openAccount(page, SECOND);
+  await page.getByRole("button", { name: `Disconnect ${SECOND}` }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText(`${MAILBOX} stays connected`);
+  await shoot(page, "disconnect-one", testInfo);
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  // One is left: its own page again, with the line to add another.
+  await expect(id(page, "integrations-mcp-account")).toHaveText(MAILBOX);
+  await expect(id(page, "integrations-gmail-add")).toBeVisible();
+  await shoot(page, "one-account", testInfo);
+});
+
+test("one of two needs the owner: the row says so, and the page opens on it", async ({}, testInfo) => {
+  const { fx, page } = await launch(two("expired"));
+  await id(page, "integrations-row-gmail").click();
+  await expect(id(page, "integrations-row-gmail")).toContainText("2 accounts, 1 needs you");
+  await expect(account(page, SECOND)).toHaveAttribute("data-open", "true");
+  await shoot(page, "one-needs-you", testInfo);
+  await id(page, "integrations-mcp-reconnect").first().click();
+  await expect(id(page, "integrations-mcp-wait")).toContainText(`Choose ${SECOND}`);
+  expect(fx.mcpConnectBodies).toEqual([{ connection: GMAIL_ID + 1 }]);
+  fx.changeGmail(GMAIL_ID + 1, "connected");
+  await expect(id(page, "integrations-row-gmail")).toContainText("2 accounts");
+  await expect(account(page, SECOND)).toHaveAttribute("data-open", "true");
+});
+
+test("adding another account: its address first, one already connected is refused, and the new one starts with nobody ticked", async ({}, testInfo) => {
+  const { fx, page } = await launch({ mcp: { gmail: "connected" }, roster: crewOfTwo([]) });
+  await id(page, "integrations-row-gmail").click();
+  await id(page, "integrations-gmail-add").click();
+  await id(page, "integrations-gmail-address").fill(MAILBOX);
+  await id(page, "integrations-gmail-address-next").click();
+  await expect(id(page, "integrations-mcp")).toContainText(`${MAILBOX} is already connected.`);
+  await shoot(page, "add-already-connected", testInfo);
+  await id(page, "integrations-gmail-address").fill(SECOND);
+  await id(page, "integrations-gmail-address-next").click();
+  await id(page, "integrations-gmail-have-key").click();
+  await id(page, "integrations-gmail-client-id").fill(CLIENT_ID);
+  await id(page, "integrations-gmail-client-secret").fill(CLIENT_SECRET);
+  await id(page, "integrations-gmail-continue").click();
+  await expect(id(page, "integrations-mcp-wait")).toContainText(`Choose ${SECOND}`);
+  expect(fx.mcpConnectBodies).toEqual([{ another: true, client_id: CLIENT_ID, client_secret: CLIENT_SECRET, account_address: SECOND }]);
+  await shoot(page, "add-waiting", testInfo);
+
+  await id(page, "integrations-mcp-cancel").click();
+  await expect(id(page, "integrations-row-gmail")).toContainText("1 account, 1 setup not finished");
+  await expect(account(page, SECOND)).toContainText("Setup not finished");
+  await shoot(page, "add-unfinished", testInfo);
+  await id(page, "integrations-gmail-continue").click();
+  await expect(id(page, "integrations-mcp-wait")).toBeVisible();
+  fx.changeGmail(GMAIL_ID + 1, "connected");
+  await expect(account(page, SECOND)).toHaveAttribute("data-open", "true");
+  await expect(account(page, SECOND)).toContainText("Nobody can use it yet");
+  await shoot(page, "second-just-added", testInfo);
+});
+
+test("a link opens its account; one that was disconnected says so", async ({}, testInfo) => {
+  const { page } = await launch({ ...two(), gmailFormer: [{ id: 99, kind: "gmail", account_address: OTHER_MAILBOX }] });
+  const go = (n: number): Promise<void> => page.evaluate((hash) => void (window.location.hash = hash), `#/integrations/gmail/${n}`);
+  await go(GMAIL_ID + 1);
+  await expect(account(page, SECOND)).toHaveAttribute("data-open", "true");
+  await go(99);
+  await expect(id(page, "integrations-gmail-gone")).toContainText(`${OTHER_MAILBOX} isn't connected any more.`);
+  await expect(page.locator('[data-testid="integrations-gmail-account-row"][data-open="true"]')).toHaveCount(0);
+  await shoot(page, "account-gone", testInfo);
 });
