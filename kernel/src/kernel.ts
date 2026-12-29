@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { settleStranded } from "./brain/answers.js";
 import { LOOKING_TOOLS, countLooking, recoverLooking, stopLooking } from "./browser/looking.js";
+import { CHAT_TOOLS } from "./brain/chats.js";
 import { browserTaskTool } from "./browser/task-tool.js";
 import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
@@ -625,8 +626,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
           return {
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(
               { store, sessions: manager, sessionId, now, ...githubOf },
-              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them. D230: a browsing session's tools likewise, and the one that starts it only to a turn the message handler allows it.
-              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...LOOKING_TOOLS, browseTool])], connectors, writeGrantOf(dataDir, agent), grants),
+              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them. D230: a browsing session's tools likewise, and the one that starts it only to a turn the message handler allows it. D273: so with the tools that write in other agents' chats.
+              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...LOOKING_TOOLS, browseTool, ...CHAT_TOOLS])], connectors, writeGrantOf(dataDir, agent), grants),
               toolCatalogue,
               only,
             ),

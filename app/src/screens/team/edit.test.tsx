@@ -284,7 +284,7 @@ describe("the Edit form (D198)", () => {
       set("Effort", "high");
       fireEvent.click(button("Save"));
       cleanup();
-      render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} onCancel={vi.fn()} onSaved={vi.fn()} />);
+      render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} crew={[]} onCancel={vi.fn()} onSaved={vi.fn()} />);
       expect(rows()).toEqual(["EffortUndomedium → high"]);
       await answer();
       await waitFor(() => expect((screen.getByLabelText("Effort") as HTMLSelectElement).value).toBe("high"));
@@ -301,7 +301,7 @@ describe("the Edit form (D198)", () => {
       const answer = slowSave(s, { ...OPENED, version: "v2", values: { ...VALUES, persona: "Mine." } });
       set("Persona", "Mine.");
       fireEvent.click(button("Save"));
-      const again = () => render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} onCancel={vi.fn()} onSaved={vi.fn()} />);
+      const again = () => render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} crew={[]} onCancel={vi.fn()} onSaved={vi.fn()} />);
       cleanup();
       again();
       fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
@@ -322,7 +322,7 @@ describe("the Edit form (D198)", () => {
       set("Persona", "Mine.");
       cleanup();
       s.fake.route("GET /agents/:id/edit", () => refuse({ error: "settings_invalid", message: "not JSON" }));
-      render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} onCancel={vi.fn()} onSaved={vi.fn()} />);
+      render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} crew={[]} onCancel={vi.fn()} onSaved={vi.fn()} />);
       expect(await screen.findByText(/Not JSON/)).toBeTruthy();
       s.fake.route("POST /agents/:id/edit", () => refuse({ error: "invalid_input", message: "too long", field: "persona" }, 400));
       fireEvent.click(button("Save"));
@@ -371,7 +371,7 @@ describe("the Edit form (D198)", () => {
     for (const label of ["Name", "Hue", "Persona", "Permission mode"]) expect(screen.queryByLabelText(label)).toBeNull();
     expect(screen.queryByTestId("team-choose-tools")).toBeNull();
     expect(screen.getByTestId("team-edit-fixed").textContent).toContain("config/agents/wright.json");
-    set("Delegation depth", "3");
+    set("Requests in a row", "3");
     fireEvent.click(button("Save"));
     await waitFor(() => expect(s.fake.requestsTo("POST /agents/:id/edit")[0]?.req).toMatchObject({ params: { id: "wright" }, body: { version: "w1", changes: { limits: { delegation_depth: 3 } } } }));
   });
@@ -383,7 +383,7 @@ describe("the Edit form (D198)", () => {
         ? ok({ id: "mason", fields: ["browser"], changed: true })
         : refuse({ error: "confirm_required", message: "m", confirm: "c1", gains: [{ field: "browser", text: "Read any public page that allows it" }, { field: "browser", text: "Use up to 25 pages" }] }),
     );
-    expect((screen.getByRole("radio", { name: "Off" }) as HTMLInputElement).checked).toBe(true);
+    expect((within(screen.getByTestId("team-browser")).getByRole("radio", { name: "Off" }) as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByTestId("team-browser-limits")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Public pages" }));
     expect(screen.getByTestId("team-browser-limits").textContent).toContain("Suggested: 150,000, not saved");
@@ -398,6 +398,47 @@ describe("the Edit form (D198)", () => {
     fireEvent.click(button("Give and save"));
     await screen.findByTestId("team-inspector");
     expect(saves(s)[1]).toEqual({ version: "v1", confirm: "c1", changes: { browser: { access: "public", model: "same", limits: { pages: 20, tokens: 150_000, pause_seconds: 5, minutes: 30 } } } });
+  });
+
+  it("lets the owner pick in whose chats it may write, asks first, and says what it can't promise (D273)", async () => {
+    const s = await openEdit();
+    s.fake.route("POST /agents/:id/edit", (req) =>
+      (req.body as { confirm?: string }).confirm === "c1"
+        ? ok({ id: "mason", fields: ["other_chats"], changed: true })
+        : refuse({ error: "confirm_required", message: "m", confirm: "c1", gains: [{ field: "other_chats", text: "See the names of Wright's chats" }] }),
+    );
+    const part = within(screen.getByTestId("team-other-chats"));
+    const pick = (name: string): void => void fireEvent.click(part.getByRole("radio", { name }));
+    expect((part.getByRole("radio", { name: "Off" }) as HTMLInputElement).checked).toBe(true);
+    // Both limits are on the form before anything is turned on.
+    expect(screen.getByTestId("team-other-chats").textContent).toContain("sees the names of those chats, which are often the first line you wrote, but not what is in them. The answer it gets can hold private things from that chat.");
+    pick("Only in the chats of");
+    expect(screen.getByTestId("team-browser-problem").textContent).toBe("Tick at least one agent, or pick Off.");
+    expect(button("Save…").disabled).toBe(true);
+    // Itself is not offered.
+    expect(part.queryByRole("checkbox", { name: "Mason" })).toBeNull();
+    fireEvent.click(part.getByRole("checkbox", { name: "Wright" }));
+    expect(rows()).toEqual(["Writing in other chatsUndoOff → Only Wright'sGives Mason more"]);
+    // The ticks are kept behind Off, and Off again is no change.
+    pick("Off");
+    expect(rows()).toEqual([]);
+    pick("In every chat");
+    expect(rows()).toEqual(["Writing in other chatsUndoOff → In every chatGives Mason more"]);
+    pick("Only in the chats of");
+    fireEvent.click(button("Save…"));
+    expect((await screen.findByTestId("team-gains")).textContent).toBe("See the names of Wright's chatsWriting in other chats");
+    fireEvent.click(button("Give and save"));
+    await screen.findByTestId("team-inspector");
+    expect(saves(s)[1]).toEqual({ version: "v1", confirm: "c1", changes: { other_chats: { access: "only", agents: ["wright"] } } });
+  });
+
+  it("starts Wright at every chat, and less needs no second yes (D273)", async () => {
+    await openEdit("Wright", WRIGHT_OPENED);
+    const part = within(screen.getByTestId("team-other-chats"));
+    expect((part.getByRole("radio", { name: "In every chat" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(part.getByRole("radio", { name: "Off" }));
+    expect(rows()).toEqual(["Writing in other chatsUndoIn every chat → Off"]);
+    expect(button("Save").disabled).toBe(false);
   });
 
   it("takes sites as the owner types them, and won't save without one", async () => {

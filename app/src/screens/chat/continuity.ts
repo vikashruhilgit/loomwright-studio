@@ -39,6 +39,8 @@ export interface AskInput {
   readonly heard?: true;
   /** What the Mac noticed about how it was said (D236). Only with `spoken`. */
   readonly around?: AskAround;
+  /** How much humour the owner chose for a talk. Only with `spoken`. */
+  readonly humour?: "light" | "playful";
 }
 
 /**
@@ -57,6 +59,7 @@ export function askBodyOf(input: AskInput): AskBody {
     ...(input.spoken === undefined ? {} : { spoken: input.spoken }),
     ...(input.heard === undefined ? {} : { heard: input.heard }),
     ...(input.around === undefined ? {} : { around: input.around }),
+    ...(input.humour === undefined ? {} : { humour: input.humour }),
   };
 }
 
@@ -215,6 +218,18 @@ export function pastHint(figures: ThreadFigures | undefined, hint: number | null
 /** A message's thread: the kernel's `thread_id`, else its own id (a message before threads starts its own). */
 export function threadOf(item: MessageItem): number {
   return typeof item.thread_id === "number" && item.thread_id > 0 ? item.thread_id : item.id;
+}
+
+/** What `agent` asked another agent, as `agent`'s own chat shows it (D273). The message itself is in the other one's chat. */
+export const isAsked = (item: MessageItem, agent: string): boolean => item.agent !== agent && item.from_agent === agent && item.between !== undefined;
+
+/** The answer `agent` gave another agent: its own chat shows it where it was written, so not once more as the message it became. */
+export const isSentBack = (item: ThreadItem, agent: string): boolean => item.type === "message" && isAsked(item, agent) && item.reply_to !== null;
+
+/** The thread of `agent`'s chat that `item` is shown in: for what it asked, the one it asked in. */
+export function placeOf(item: MessageItem, agent: string): number | undefined {
+  if (!isAsked(item, agent)) return threadOf(item);
+  return item.between?.asked_in?.agent === agent ? item.between.asked_in.thread : undefined;
 }
 
 /**

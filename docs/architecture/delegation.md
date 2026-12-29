@@ -62,7 +62,7 @@ With Wright's `limits.delegation_depth: 1`, step 2 is queued (depth 1 does not e
 
 ### One notify per refused chain
 
-A `delegation_depth` refusal also records one notification through `recordNotification`, source `kernel:delegation_depth`. Its body names the caller, the target and the limit. The notification is a work step keyed on the caller's message row, `kernel_agent_message:depth-notify:message-<row id>`. Repeated refused attempts while handling that message (with any key) append one `agent_message_refused` event each, but notify only once. A different message row is a different chain and notifies once more. A `chain_too_long` refusal notifies the same way, in its own words. The fallback key, `kernel_agent_message:depth-notify:session-<id>` for a session with no message row, is never reached today: such a session's delegations are depth 1, and a limit is at least 1.
+A `delegation_depth` refusal also records one notification through `recordNotification`, source `kernel:delegation_depth`. Its body names the caller, the target and the limit. The notification is a work step keyed on the caller's message row, `kernel_agent_message:depth-notify:message-<row id>`. Repeated refused attempts while handling that message (with any key) append one `agent_message_refused` event each, but notify only once. A different message row is a different chain and notifies once more. A `chain_too_long` refusal notifies the same way, in its own words. The same step appends `agent_chain_stopped`, a line in the chat of the agent that was stopped (D273). On screen the limit is called "Requests in a row". The fallback key, `kernel_agent_message:depth-notify:session-<id>` for a session with no message row, is never reached today: such a session's delegations are depth 1, and a limit is at least 1.
 
 ## The answer comes back (D268)
 
@@ -90,6 +90,31 @@ A `delegation_depth` refusal also records one notification through `recordNotifi
 
 **After a stopped kernel.** A queued or waiting answer is delivered at the next start. A message between agents that was still being worked on is settled then (`settleStranded`, after the reap and before the loop): a finished session's recorded last words are the answer, and anything else is a failure that names the session. An answer that was being read is not read again. Its row says that Studio stopped.
 
+## Asking in an existing chat (D273)
+
+`kernel/src/brain/chats.ts`; tests: "asking in an existing chat" in `kernel/test/agent-answers.test.ts`. `kernel_agent_message` always starts a new conversation. Two more tools ask in a chat the other agent already has.
+
+**The setting.** `other_chats` in an agent's settings file: `{access: "off" | "only" | "every", agents?}` (`kernel/src/agents/other-chats.ts`). Absent is `off` for a crew member and `every` for Wright. Settings that don't read `ok` allow nothing. Only the Edit form writes it (`edit.ts`), and what it adds needs the owner's second yes. No session's tool knows the key. The roster sends what it comes to as `writes_in`.
+
+**The tools.** They are in no contribution, so in no list a charter can name. The message handler adds them, in memory only, to a turn of an agent whose setting allows any chat. Not in a spoken talk, a Manager's wake or a playbook's run.
+
+| Tool | What it does |
+|---|---|
+| `kernel_chat_list(search?)` | At most 20 chats it may write in, the last used first: number, name, agent, last used, at work. Names come wrapped as untrusted data. A Manager's wakes are left out, and a chat that was started fresh is listed as the one it became. |
+| `kernel_chat_message(chat, text, idempotency_key)` | Queues the question and its message row in one work step, and returns. The row joins the chat at once, so it is seen there while it waits. |
+
+**Refusals**, before anything is queued: those of `kernel_agent_message` that fit (`no_agent`, `agent_off`, `delegation_depth`, `chain_too_long`) and
+
+| Reason | When |
+|---|---|
+| `no_such_chat` | There is no such chat, or it may not write there. The words are the same, so a refusal doesn't tell which numbers exist. |
+| `still_open` | The chat that asks has a question in that chat with no answer yet. |
+| `chat_full` | 5 questions from other agents already wait there. |
+
+**When its turn comes** (`chatBusy`, `answers.ts`): no session is at work in the chat, and no message of the owner's, card's or earlier question waits there. The owner's choice is read once more; if it no longer allows the question, the row fails `not_allowed` and the asker is told. The question then continues the chat as an answer does, and the kernel's own lines say whose question it is and that it approves nothing. The reply goes back [as any answer does](#the-answer-comes-back-d268). A chat that is too long to read again is not started afresh: the row fails, and the asker is told.
+
+**In Chat** a message between agents carries `between`: the chat it was asked in, the existing chat it was asked in to, or for an answer whether the work was finished. The asker's chat shows one kernel line with the question folded away, and the asked one's chat shows the question with its sender.
+
 ## Wright's `delegation_depth`
 
 Wright's `wright.json` reads its `limits`: this tool applies `delegation_depth` to Wright's delegations, and the budget applies `tokens_per_day` and `sessions_at_once` at admission ([budget](budget.md)), so `{"limits": {"delegation_depth": 1}}` reads `ok`, alone or beside the other two. It still refuses `never` and `workspaces`, because nothing applies them to Wright's sessions yet (see [the brain](brain.md)). `readWrightSettings` still returns only its five settings.
@@ -98,9 +123,10 @@ Wright's `wright.json` reads its `limits`: this tool applies `delegation_depth` 
 
 | Event | Payload | When |
 |---|---|---|
-| `agent_message_queued` | `{from, to, depth, queue_id}` | A delegation was queued, in the same step as the queue row (with its own `event_enqueued`). |
+| `agent_message_queued` | `{from, to, depth, queue_id, chat?}` (`chat`: an existing one, D273) | A delegation was queued, in the same step as the queue row (with its own `event_enqueued`). |
 | `agent_message_refused` | `{from, to, depth, reason}` | Each refused call. `from` is null for `no_agent`, and `depth` is the depth the delegation would have had. |
 | `notification_created` | `{id, source: "kernel:delegation_depth"}` | The first `delegation_depth` or `chain_too_long` refusal of a chain. |
+| `agent_chain_stopped` | `{agent, limit, own}` | With that notification. `own`: the limit is the owner's number, not the fixed stop. A line in Chat (D273). |
 | `answer_new_conversation` | `{from, message_id, why, playbook?}` | An answer got a new conversation: `chat_not_continued`, `playbook_asked` or `not_a_chat`. A line in Chat ([threads](threads.md)). |
 
 Each event is linked to the calling session.
