@@ -166,6 +166,33 @@ describe("the sample", () => {
     expect(said.map((s) => s.stops)).toEqual([1, 1, 1]);
   });
 
+  it("waits for a change that is still being saved, so it is heard as Settings shows it, and Stop still ends it", async () => {
+    const { voice, said } = setup();
+    await voice.get();
+    const steps = [225, 250].map((wordsPerMinute) => voice.set({ wordsPerMinute }));
+    const play = voice.play();
+    await Promise.all(steps);
+    await sayings(said, 1);
+    expect(said[0]).toMatchObject({ speed: 250, stops: 0 });
+    said[0]?.end(true);
+    expect(await play).toBe("played");
+
+    // Changed right after Play, before there is a sound.
+    const next = voice.play();
+    await voice.set({ wordsPerMinute: 275 });
+    await sayings(said, 2);
+    expect(said[1]).toMatchObject({ speed: 275, stops: 0 });
+    voice.stop();
+    expect(await next).toBe("stopped");
+
+    const last = voice.set({ wordsPerMinute: 175 });
+    const never = voice.play();
+    voice.stop();
+    await last;
+    expect(await never).toBe("stopped");
+    expect(said).toHaveLength(2);
+  });
+
   it("never starts when Stop comes while it is getting ready", async () => {
     const { voice, said } = setup();
     const play = voice.play();

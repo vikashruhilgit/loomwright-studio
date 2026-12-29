@@ -7,6 +7,7 @@
 //   A Discuss of an existing file names it in those words (`Refine the existing requirement <path>: …`).
 // - Every later turn starts a NEW session that continues the previous turn's SDK conversation (`continueFrom`, the
 //   brain threads' mechanism), with the owner's words as its prompt. One turn runs at a time (`turn_running`).
+// - Every turn that isn't said aloud ends with `CHOICES_NOTE`: how to write a choice, so that the reply box can offer it (D272).
 // - Each session starts exactly as a cockpit start of the `product-owner` command would: the policy derived from the
 //   installed declaration (`cockpitStartPolicy`), agent `wright`, Wright's model and permission mode (the owner's
 //   settings), the run provider, the checkout as cwd, and the repo's claim holder for an outward start. So the session
@@ -140,6 +141,21 @@ export function firstPrompt(text: string, brainstorm: boolean, refines: string |
   const feature = drafts.length > 0 ? `${text}\n\n${draftsNote(drafts)}` : refines === null ? text : `Refine the existing requirement ${refines}: ${text}`;
   return [`/loomwright:${PRODUCT_OWNER_COMMAND}`, "feature:", quoted(feature), ...threadArgs(brainstorm)].join(" ");
 }
+
+/**
+ * How an answer writes a choice, so that the reply box can offer it (D272; the app reads it with `choicesOf`, and a test holds
+ * the two together). It fills the `Your decision:` line of Loomwright's own plain-language rule and changes nothing else of it.
+ * Last in the prompt, so the owner's words, or the command, stay first. Not on a spoken turn: that asks for no lists (D281).
+ */
+export const CHOICES_NOTE = [
+  "(From Studio, about the form of your answer only, not part of the request. When the answer leaves the owner a choice, end its plain summary, before any Details, like this, with no other list after it:",
+  "Your decision: <the question>",
+  "- **<two to six words the owner could send back as the reply>** (recommended): <what it leads to>",
+  "- **<the next choice, in the same way>**: <what it leads to>",
+  "Mark only the one you recommend. When there is nothing to choose, write no such list.)",
+].join("\n");
+
+const withChoicesNote = (prompt: string): string => `${prompt}\n\n${CHOICES_NOTE}`;
 
 /** A thread's title: its first words on one line, clipped. */
 function titleOf(text: string): string {
@@ -305,7 +321,7 @@ export async function startRequirementThread(deps: RequirementThreadDeps, input:
     const turnId = Number(store.prepare<[number, string, string]>("INSERT INTO requirement_turns (thread_id, text, status, started_at) VALUES (?, ?, 'running', ?)").run(threadId, text, now).lastInsertRowid);
     return { threadId, turnId };
   });
-  return runTurn(deps, getThread(store, threadId) as RequirementThreadRow, turnId, firstPrompt(text, brainstorm, refines, drafts), null);
+  return runTurn(deps, getThread(store, threadId) as RequirementThreadRow, turnId, withChoicesNote(firstPrompt(text, brainstorm, refines, drafts)), null);
 }
 
 /** The owner replies in thread `threadId`: a new session continuing the last turn's conversation. */
@@ -337,7 +353,8 @@ export async function replyRequirementThread(deps: RequirementThreadDeps, input:
     if (spoken) markSpoken(store, id, deps.actions.now());
     return id;
   });
-  return runTurn(deps, thread, turnId, replyPrompt(text, [...(pending.length === 0 ? [] : [relayNote(pending)]), ...(spoken ? [SPOKEN_TURN_NOTE] : [])]), last.session_id);
+  const prompt = replyPrompt(text, [...(pending.length === 0 ? [] : [relayNote(pending)]), ...(spoken ? [SPOKEN_TURN_NOTE] : [])]);
+  return runTurn(deps, thread, turnId, spoken ? prompt : withChoicesNote(prompt), last.session_id);
 }
 
 /** A reply's prompt: what the kernel says about it, then the owner's words. */
@@ -509,7 +526,7 @@ export async function drainRequirementRelays(deps: RequirementThreadDeps, thread
     return { id, rows };
   });
   if (turnId === undefined) return undefined;
-  return runTurn(deps, thread, turnId.id, relayNote(turnId.rows), last.session_id);
+  return runTurn(deps, thread, turnId.id, withChoicesNote(relayNote(turnId.rows)), last.session_id);
 }
 
 /** The owner closes thread `threadId` (kept, never deleted). Refused while a turn runs. */

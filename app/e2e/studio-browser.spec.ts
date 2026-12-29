@@ -445,6 +445,27 @@ async function framesThatMovePage(): Promise<string[]> {
   return moved;
 }
 
+test("what a frame may not hold, no other way of putting a page into a page may hold either", async () => {
+  PAGES["site.test/packed"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/signed-exchange;v=b3", "X-Content-Type-Options": "nosniff" }).end("x");
+  PAGES["site.test/paper"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4");
+  PAGES["site.test/"] = html("here");
+  await start();
+  const put = { iframe: "src", object: "data", embed: "src" };
+  const said: Record<string, unknown> = {};
+  for (const [tag, by] of Object.entries(put)) {
+    for (const what of ["packed", "paper"]) {
+      await call("open", "http://site.test/");
+      const before = (await refusals()).length;
+      await inPage(`{ const e = document.createElement("${tag}"); e.${by} = "/${what}"; document.body.append(e); } 1`);
+      await expect.poll(() => requests.at(-1)).toBe(`site.test/${what}`);
+      await new Promise((done) => setTimeout(done, 700));
+      said[`${tag} ${what}`] = (await refusals()).slice(before);
+    }
+  }
+  expect(said).toEqual(Object.fromEntries(Object.keys(said).map((key) => [key, ["not-a-page"]])));
+  expect(Object.keys(said)).toHaveLength(6);
+});
+
 test("a page is never fetched ahead of its opening", async () => {
   const purposes: (string | undefined)[] = [];
   PAGES["site.test/next"] = (req, res) => {
