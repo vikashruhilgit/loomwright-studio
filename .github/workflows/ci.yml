@@ -182,6 +182,13 @@ jobs:
         working-directory: app
         run: npm run test:wallet
 
+      # The app as macOS treats it: sizes, full screen, the keyboard, the menu's keys, closing and opening again.
+      - name: Studio's window, with a real mouse and keyboard
+        working-directory: app
+        env:
+          STUDIO_E2E_REAL_INPUT: "1"
+        run: npx playwright test e2e/studio-window.spec.ts --workers=1
+
   # The desktop app (app/): install, typecheck, unit tests, build, then the
   # Playwright Electron smoke under xvfb. A sibling of `ci`, not a step in it,
   # so the required check keeps its name. Most specs use the fixture kernel;
@@ -255,3 +262,13 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           if ! command -v xvfb-run >/dev/null; then sudo apt-get update && sudo apt-get install -y xvfb; fi
           xvfb-run --auto-servernum npm run e2e
+
+      # With a window manager, or no window ever has the keyboard.
+      - name: Studio's window, with a real mouse and keyboard
+        if: hashFiles('app/package.json') != ''
+        working-directory: app
+        env:
+          STUDIO_E2E_REAL_INPUT: "1"
+        run: |
+          sudo apt-get update && sudo apt-get install -y xdotool openbox
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; npx playwright test e2e/studio-window.spec.ts --workers=1'

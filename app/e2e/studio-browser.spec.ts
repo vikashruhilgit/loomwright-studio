@@ -113,9 +113,10 @@ const inPage = <T>(code: string): Promise<T> =>
       if (!contents.isDestroyed()) contents.off("destroyed", gone);
     }
   }, code);
+/** In Studio's own window: while a page is open there is a hidden one too. */
 const show = (): Promise<boolean> =>
-  (app as ElectronApplication).evaluate(({ BrowserWindow }, handle) => {
-    const window = BrowserWindow.getAllWindows()[0];
+  (app as ElectronApplication).evaluate(({ BaseWindow }, handle) => {
+    const window = BaseWindow.getAllWindows().find((one) => "webContents" in one);
     return window !== undefined && ((globalThis as unknown as Record<string, StudioBrowser>)[handle]?.show(window, { x: 200, y: 60, width: 800, height: 600 }).ok ?? false);
   }, BROWSER_TEST_HANDLE);
 /** The page's process, its windows and what they hold, as the main process sees them. */
@@ -178,7 +179,7 @@ test("moves into Studio's window and back without a reload, and survives that wi
   }
   expect(await call("state")).toEqual({ open: true, shown: false });
   await show();
-  await (app as ElectronApplication).evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  await (app as ElectronApplication).evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((one) => "webContents" in one)?.close());
   await expect.poll(async () => (await inside()).windows).toBe(1);
   expect(await call("state")).toEqual({ open: true, shown: false });
   const ticks = await inPage<number>("ticks");

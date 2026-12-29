@@ -133,7 +133,7 @@ test("a card opened by a notification has a way back to where the owner was", as
   await go(page, "#/memory");
   await expect(backOf(page)).toHaveText("Back to Chat");
   // What the main process sends when a notification for card #130 is clicked.
-  await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send("studio:navigate", "notification/5"));
+  await app?.evaluate(({ BaseWindow }) => (BaseWindow.getAllWindows()[0] as Electron.BrowserWindow | undefined)?.webContents.send("studio:navigate", "notification/5"));
   await expect.poll(() => hashOf(page)).toBe("#/approvals/130");
   await expect(backOf(page)).toHaveText("Back to Memory");
   await backOf(page).press("Enter");
@@ -195,9 +195,9 @@ test("a mouse's back button and a swipe are one step each, and never answer the 
   await expect.poll(() => hashOf(page)).toBe("#/approvals/130");
   await page.waitForTimeout(300);
   expect(await hashOf(page), "one press, one step").toBe("#/approvals/130");
-  await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.emit("swipe", {}, "left"));
+  await app?.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.emit("swipe", {}, "left"));
   await expect.poll(() => hashOf(page)).toBe(LANES);
-  await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.emit("swipe", {}, "right"));
+  await app?.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.emit("swipe", {}, "right"));
   await expect.poll(() => hashOf(page)).toBe("#/approvals/130");
   expectNothingChanged(state);
 });

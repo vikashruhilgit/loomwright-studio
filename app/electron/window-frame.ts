@@ -3,7 +3,7 @@
 // title bar (`titleBarOverlay`), and nothing is see-through: the window's ground is Studio's own, or Windows' own colours
 // while the owner uses a contrast theme.
 import { nativeTheme, systemPreferences } from "electron";
-import type { BrowserWindow, BrowserWindowConstructorOptions, TitleBarOverlayOptions } from "electron";
+import type { BaseWindow, BrowserWindowConstructorOptions, TitleBarOverlayOptions } from "electron";
 
 /** The title bar's height: `--titlebar-height` in `src/styles/tokens.css`. */
 export const TITLE_BAR_HEIGHT = 52;
@@ -63,7 +63,7 @@ export function onThemeChange(changed: () => void): () => void {
 }
 
 /** Keeps a Windows frame in the theme that is on now. Ends with the window. */
-export function followTheme(window: BrowserWindow): void {
+export function followTheme(window: BaseWindow): void {
   const paint = (): void => {
     if (window.isDestroyed()) return;
     const { ground, overlay } = windowsLook();

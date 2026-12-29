@@ -1229,7 +1229,7 @@ const ticketWritten: string[] = [];
 /** Both themes of one ticket view, to the committed phase 8 dir with `PHASE8_POLISH_EVIDENCE=1`, else to the per-test dir. */
 async function shootTicket(page: Page, shot: TicketShot, testInfo: TestInfo, height = 1100): Promise<void> {
   // Taller than the default window, so every card of the board is in one shot.
-  await app?.evaluate(({ BrowserWindow }, h) => BrowserWindow.getAllWindows()[0]?.setContentSize(1180, h), height);
+  await app?.evaluate(({ BaseWindow }, h) => BaseWindow.getAllWindows()[0]?.setContentSize(1180, h), height);
   await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeGreaterThanOrEqual(height - 40);
   const grounds: string[] = [];
   for (const theme of THEMES) {
@@ -1400,7 +1400,7 @@ test("in the narrowest window nothing on a card reaches past its edge: a state w
   const { fixture: started } = await startKernel({ items: populatedItems(), sessions: runningSessions() });
   const page = await openWith(started);
   for (const width of [900, 940, 1180]) {
-    await app?.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, 760), width);
+    await app?.evaluate(({ BaseWindow }, w) => BaseWindow.getAllWindows()[0]?.setContentSize(w, 760), width);
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
     const { cards, past } = await page.evaluate(() => {
       const all = [...document.querySelectorAll<HTMLElement>(".tasks-card")];
@@ -1482,7 +1482,7 @@ function quietItems(): TaskBoardItem[] {
 }
 
 async function resize(page: Page, width: number, height = 760): Promise<void> {
-  await app?.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), [width, height] as const);
+  await app?.evaluate(({ BaseWindow }, [w, h]) => BaseWindow.getAllWindows()[0]?.setContentSize(w, h), [width, height] as const);
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
 }
 

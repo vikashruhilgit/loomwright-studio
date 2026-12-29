@@ -71,6 +71,19 @@ export async function launchApp(env: Readonly<Record<string, string>>, profile?:
   return endWithRunner(await electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR, ...args, ...NO_REOPEN], cwd: APP_DIR, env: { ...env, ...hidden } }));
 }
 
+/**
+ * An ordinary `BrowserWindow` beside Studio's, with Studio's kind of title bar over a page that is one place to drag by. It shows, so
+ * only for the tests with a real mouse, which run on GitHub's machines. Answers its id.
+ */
+export function openPlainWindow(app: ElectronApplication): Promise<number> {
+  if (process.env.GITHUB_ACTIONS !== "true") throw new Error("only on GitHub's machines");
+  return app.evaluate(async ({ BrowserWindow }) => {
+    const window = new BrowserWindow({ titleBarStyle: process.platform === "win32" ? "hidden" : "hiddenInset", webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    await window.loadURL("data:text/html,<body style='-webkit-app-region:drag;margin:0;height:100vh'>");
+    return window.id;
+  });
+}
+
 export type GalleryTarget = { readonly url: string } | { readonly file: string };
 
 export interface Gallery {

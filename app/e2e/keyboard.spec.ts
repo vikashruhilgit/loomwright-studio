@@ -82,8 +82,8 @@ async function launch(): Promise<Page> {
 /** The Account pane fits the default window, so a shorter window is what makes `.content` overflow. */
 async function contentSize(width: number, height: number): Promise<void> {
   await app?.evaluate(
-    ({ BrowserWindow }, size) => {
-      for (const win of BrowserWindow.getAllWindows()) win.setContentSize(size.width, size.height);
+    ({ BaseWindow }, size) => {
+      for (const win of BaseWindow.getAllWindows()) win.setContentSize(size.width, size.height);
     },
     { width, height },
   );
@@ -643,8 +643,8 @@ test("AC8: the Keyboard map (from a scrolled Settings), Memory opened by the pal
   await page.keyboard.press("?");
   await expect(byId(page, KEYMAP.screen)).toBeVisible();
   await expect(byId(page, KEYMAP.screen)).toBeFocused();
-  await (app as ElectronApplication).evaluate(({ BrowserWindow }) => {
-    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(1180, 1500);
+  await (app as ElectronApplication).evaluate(({ BaseWindow }) => {
+    for (const win of BaseWindow.getAllWindows()) win.setContentSize(1180, 1500);
   });
   await settle(page);
   expect(await page.evaluate(() => (document.querySelector(".content") as HTMLElement).scrollTop), "the map is at its top").toBe(0);
