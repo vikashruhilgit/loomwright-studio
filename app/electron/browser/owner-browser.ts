@@ -268,8 +268,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       }
       if (details.resourceType !== "mainFrame") return answer({});
       const others = headers.filter(([name]) => name.toLowerCase() !== CSP && name.toLowerCase() !== PERMISSIONS);
-      // Studio's come last: of two that disagree on a permission, the last counts.
-      answer({ responseHeaders: { ...Object.fromEntries(others), [CSP]: [...valuesOf(CSP), PAGE_SANDBOX], [PERMISSIONS]: [...valuesOf(PERMISSIONS), NO_FLOATING] } });
+      // The site's own permissions are left out: a broken line of the site's could take Studio's with it, and every permission is refused anyway.
+      answer({ responseHeaders: { ...Object.fromEntries(others), [CSP]: [...valuesOf(CSP), PAGE_SANDBOX], [PERMISSIONS]: [NO_FLOATING] } });
     });
     return store;
   }

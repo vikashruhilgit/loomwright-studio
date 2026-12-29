@@ -22,7 +22,7 @@ export async function startOwnPages(pages: Readonly<Record<string, string>>, mor
     if (path === "/pdf") return void res.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4");
     if (path === "/worker.js") return void res.writeHead(200, { "Content-Type": "text/javascript" }).end("");
     if (path === "/to-this-computer") return void res.writeHead(302, { Location: "http://127.0.0.1:9/" }).end();
-    res.writeHead(body === undefined ? 404 : 200, { "Content-Type": "text/html" }).end(`<!doctype html><title>Page ${path}</title>${body ?? "missing"}`);
+    res.writeHead(body === undefined ? 404 : 200, { "Content-Type": "text/html", "Permissions-Policy": "picture-in-picture=(" }).end(`<!doctype html><title>Page ${path}</title>${body ?? "missing"}`);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const { port } = server.address() as AddressInfo;
