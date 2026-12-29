@@ -44,6 +44,7 @@ One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
 | `{type:"notice", id, title, body, link}` | show this |
 | `{type:"awake", id, on}` | keep the computer awake, or let it sleep |
 | `{type:"ready", port, pid}` | the kernel answers on `port` |
+| `{type:"resting", running}` | the answer to `rest`: how many sessions run now |
 
 | From the host | Meaning |
 |---|---|
@@ -51,7 +52,9 @@ One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
 | `{type:"done", id, ok}` | the answer to the message with that `id` |
 | `{type:"power", lid_closed, plugged_in, battery_percent, charging, minutes_left, asleep_ms, slept_at, woke_at}` | the power, the battery and the sleep |
 | `{type:"computer", cpu_percent, memory_total_mb, memory_free_mb, memory_low, disks:[{name, free_mb, total_mb}]}` | the whole computer's figures |
+| `{type:"rest", on}` | start no new session for 30 seconds, or start them again |
 
+- **`rest` is for an update of the kernel** ([updates on Windows](windows-updates.md)). New starts wait in the queue, as at a restart; running sessions go on. The host repeats it while it waits, so a host that is gone holds nothing back. A kernel from before there was a `rest` drops the line and doesn't answer.
 - **Keys are in the kernel's memory only.** They are never in a file, an argument, an environment or a log. A session still gets the one key it runs on, as on the Mac.
 - **A key change counts at once and is answered later.** The caller does not wait for `done`. If the host says no, the kernel goes back to the key the host holds and logs the key's name. So the owner can be told "saved" just before the host fails to save.
 - **When the pipe closes, the kernel stops** as on SIGTERM: running sessions end `interrupted` and can resume. This holds during the start too.

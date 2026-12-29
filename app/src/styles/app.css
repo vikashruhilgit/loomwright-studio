@@ -413,6 +413,10 @@ input[type="range"],
   background: var(--accent-soft);
   color: var(--ink);
 }
+.kernel-update > span {
+  flex: 1;
+  min-width: 0;
+}
 /* Two answers sit together at the end of the line. */
 .nav-notice > button + button {
   margin-left: var(--space-2);

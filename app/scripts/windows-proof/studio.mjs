@@ -26,8 +26,8 @@ export function studios() {
 }
 export const endHard = (pid) => execFileSync("taskkill.exe", ["/F", "/PID", String(pid)], { stdio: "ignore" });
 
-/** Asks the keeper as the app does (`electron/keeper/door.ts`). */
-export function keeper() {
+/** Asks the keeper as the app does (`electron/keeper/door.ts`): where the kernel is, or a word about its update. */
+export function keeper(word = "kernel") {
   return new Promise((done) => {
     let name;
     try {
@@ -36,7 +36,7 @@ export function keeper() {
       return done(undefined);
     }
     let got = "";
-    const socket = connect(name, () => socket.write("kernel\n"));
+    const socket = connect(name, () => socket.write(`${word}\n`));
     socket.setTimeout(5000, () => socket.destroy());
     socket.on("data", (part) => (got += part));
     socket.on("error", () => undefined);

@@ -12,6 +12,10 @@ export const READY_WITHIN_MS = 180_000;
 export const POWER_EVERY_MS = 15_000;
 export const COMPUTER_EVERY_MS = 10_000;
 const MAX_LINE_LENGTH = 1024 * 1024;
+/** How long the kernel's answer to "rest" is waited for. One from before there was a "rest" never answers. */
+export const REST_ANSWER_MS = 5_000;
+/** A kernel that is asked to end closes its database first. */
+export const END_WITHIN_MS = 60_000;
 
 /** The kernel's process: what `spawn` gives. */
 export interface KernelProcess {
@@ -48,6 +52,14 @@ export interface KernelRun {
   begin(): void;
   /** Sends the power again: something in it changed. */
   powerChanged(): void;
+  /** False once a kernel said that it speaks another version of the pipe. The next one that is started may fit. */
+  fits(): boolean;
+  /** Holds new sessions back for half a minute, or lets them start again. Answers how many still run, or undefined when the kernel doesn't say. */
+  rest(on: boolean): Promise<number | undefined>;
+  /** Ends the kernel in its own good time, and starts no other. */
+  stop(): Promise<void>;
+  /** Starts the kernel once, after `stop`. True when it runs; when it doesn't, no other is started. */
+  attempt(): Promise<boolean>;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -68,9 +80,17 @@ export function createKernelRun(deps: RunDeps): KernelRun {
   const now = deps.now ?? Date.now;
   let state: RunState = { state: "stopped" };
   let sendPower: () => void = () => undefined;
+  let fits = true;
+  let again: NodeJS.Timeout | undefined;
+  let endNow: (() => void) | undefined;
+  let whenEnded: (() => void) | undefined;
+  let tried: ((runs: boolean) => void) | undefined;
+  let sendRest: ((on: boolean) => void) | undefined;
+  let rested: ((running: number) => void) | undefined;
 
   const startOnce = (): void => {
     const startedAt = now();
+    again = undefined;
     state = { state: "starting" };
     let child: KernelProcess;
     let over = false;
@@ -81,7 +101,16 @@ export function createKernelRun(deps: RunDeps): KernelRun {
       over = true;
       timers.forEach(clearTimeout);
       sendPower = () => undefined;
+      sendRest = undefined;
+      endNow = undefined;
       deps.awake(false);
+      if (whenEnded !== undefined || tried !== undefined) {
+        state = { state: "stopped" };
+        whenEnded?.();
+        tried?.(false);
+        whenEnded = tried = undefined;
+        return;
+      }
       if (status === 0) {
         // The kernel's own word that starting it again can't help, or that it was asked to stop.
         state = { state: "stopped" };
@@ -91,7 +120,7 @@ export function createKernelRun(deps: RunDeps): KernelRun {
       state = { state: "starting" };
       const wait = Math.max(1000, startedAt + START_EVERY_MS - now());
       deps.log(`the kernel ended (${status ?? "no status"}); it is started again in ${Math.round(wait / 1000)} s`);
-      setTimeout(startOnce, wait);
+      again = setTimeout(startOnce, wait);
     };
     /** Ends a kernel that is no use. Its pipe closes with it, so in Linux it stops too. */
     const giveUp = (why: string): void => {
@@ -112,6 +141,10 @@ export function createKernelRun(deps: RunDeps): KernelRun {
     child.once("close", ended);
     child.stdin.on("error", () => undefined);
     child.stderr.on("data", deps.output);
+    endNow = () => {
+      child.stdin.end();
+      timers.push(setTimeout(() => giveUp("the kernel didn't end by itself"), END_WITHIN_MS));
+    };
     timers.push(setTimeout(() => giveUp("the kernel was not ready in time"), READY_WITHIN_MS));
 
     const send = (message: Readonly<Record<string, unknown>>): void => {
@@ -146,7 +179,8 @@ export function createKernelRun(deps: RunDeps): KernelRun {
       if (!isRecord(m)) return deps.log("a line from the kernel was dropped: it is not a message");
       if (m.type === "hello" && !greeted) {
         greeted = true;
-        if (m.version !== PIPE_VERSION) {
+        fits = m.version === PIPE_VERSION;
+        if (!fits) {
           giveUp("the kernel and this Studio don't fit together: one of them is too old");
           return;
         }
@@ -160,8 +194,13 @@ export function createKernelRun(deps: RunDeps): KernelRun {
           if (!yes) return giveUp("Windows can't reach the kernel on its port");
           clearTimeout(timers[0]);
           state = { state: "running", port };
+          sendRest = (on) => send({ type: "rest", on });
           deps.log("the kernel is running");
+          tried?.(true);
+          tried = undefined;
         });
+      } else if (m.type === "resting" && typeof m.running === "number") {
+        rested?.(m.running);
       } else if (typeof m.id === "number") {
         const { id } = m;
         void act(m).then((ok) => send({ type: "done", id, ok }), () => send({ type: "done", id, ok: false }));
@@ -180,5 +219,34 @@ export function createKernelRun(deps: RunDeps): KernelRun {
       if (state.state === "stopped") startOnce();
     },
     powerChanged: () => sendPower(),
+    fits: () => fits,
+    rest: (on) =>
+      new Promise((done) => {
+        sendRest?.(on);
+        if (!on || sendRest === undefined) return done(undefined);
+        const settle = (running?: number): void => {
+          clearTimeout(timer);
+          rested = undefined;
+          done(running);
+        };
+        const timer = setTimeout(settle, REST_ANSWER_MS);
+        rested = settle;
+      }),
+    stop: () =>
+      new Promise((done) => {
+        clearTimeout(again);
+        again = undefined;
+        if (endNow === undefined) {
+          state = { state: "stopped" };
+          return done();
+        }
+        whenEnded = done;
+        endNow();
+      }),
+    attempt: () =>
+      new Promise((done) => {
+        tried = done;
+        startOnce();
+      }),
   };
 }

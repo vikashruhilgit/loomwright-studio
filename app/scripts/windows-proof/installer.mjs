@@ -183,6 +183,7 @@ async function check() {
   expect("shortcuts", SHORTCUTS.filter((path) => existsSync(path)).length, 2);
   const linuxFile = join(HOME, "resources", "studio-linux.tar.gz");
   expect("Studio's Linux for this chip is inside", sha256(linuxFile), sha256(join(linuxFiles, "studio-linux-amd64.tar.gz")));
+  expect("and its checksum, for an update of the kernel", JSON.parse(readFileSync(join(HOME, "resources", "studio-linux.json"), "utf8")).sha256, sha256(linuxFile));
   await step("Studio's links open it", 30, () => until(() => query(LINKS, "/s").includes(EXE)));
 
   // What the first start does after its question. That has a check of its own.

@@ -663,6 +663,8 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] On a real PC, [the first start's last page](architecture/windows-setup.md#the-last-page): a real Claude key, a real GitHub connection through the browser, and a copy of a private project from GitHub, also of a large one and with the internet cut in the middle. No test may hold a secret, so none of the three was tried.
 - [x] A second, ordinary user of the PC can neither read the keeper's `door.json` nor get anything from [its pipe](architecture/keeper.md). Tried 2026-12-28 on GitHub's Windows Server 2025, and tried again by each run of `keeper.mjs`. An administrator of the PC can read everything there, as on any PC.
 - [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
+- [ ] **Owner: where an update of Studio on Windows comes from, and whether it is signed** ([D273](decisions/D273.md)). Until then the owner opens a newer installer file by hand. Looking for a newer version, fetching it and checking its signature are not built.
+- [ ] On a real PC, [the kernel's update](architecture/windows-updates.md): with real sessions running, and from one real build to a later one. GitHub's machine only tried one build under two names.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
 
 ### D266: a session cut short or silent (NEEDS VERIFICATION on a real session)
