@@ -380,6 +380,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/requirements/threads", origin: "d135" },
   { method: "GET", path: "/loomwright/requirement-threads/:id", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns", origin: "d135" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/add", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
@@ -3120,6 +3121,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/requirements/threads": Route<NoQuery, RequirementThreadStartBody, RequirementTurnResponse>;
   "GET /loomwright/requirement-threads/:id": Route<NoQuery, undefined, RequirementThreadResponse>;
   "POST /loomwright/requirement-threads/:id/turns": Route<NoQuery, RequirementTurnBody, RequirementTurnResponse>;
+  "POST /loomwright/requirement-threads/:id/add": Route<NoQuery, RequirementAddBody, RequirementAddResponse>;
   "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
   "POST /loomwright/requirement-threads/:id/close-drafts": Route<NoQuery, RequirementCloseDraftsBody, RequirementCloseDraftsResponse>;
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
@@ -7015,6 +7017,19 @@ export interface RequirementThreadStartBody {
 
 export interface RequirementTurnBody {
   readonly text: string;
+  /** D281: the owner said it aloud in a talk. */
+  readonly spoken?: true;
+}
+
+/** `POST /loomwright/requirement-threads/:id/add` (D281): words the owner said while spoken turn `turn` runs. */
+export interface RequirementAddBody {
+  readonly turn: number;
+  readonly text: string;
+}
+/** They joined it: its whole text, and how often it started again. */
+export interface RequirementAddResponse extends RequirementAddBody {
+  readonly thread: number;
+  readonly restarts: number;
 }
 
 export interface RequirementTurn {

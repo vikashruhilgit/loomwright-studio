@@ -7,7 +7,8 @@
 //   GET  /loomwright/workspaces/:id/requirements/file            one file's text for the preview (`?path=&place=meta|checkout`)
 //   POST /loomwright/workspaces/:id/requirements/threads         the owner starts a conversation ({text, brainstorm?, refines?, drafts?})
 //   GET  /loomwright/requirement-threads/:id                     one conversation: its turns, its files, its live session
-//   POST /loomwright/requirement-threads/:id/turns               the owner's reply ({text}): a session continuing the last one
+//   POST /loomwright/requirement-threads/:id/turns               the owner's reply ({text, spoken?}): a session continuing the last one
+//   POST /loomwright/requirement-threads/:id/add                 words the owner said while a spoken turn runs ({turn, text})
 //   POST /loomwright/requirement-threads/:id/close               the owner closes it (kept)
 //   POST /loomwright/requirement-threads/:id/close-drafts        D195: the owner closes the drafts its published requirements
 //                                                                cover ({drafts: [{path, became}]}); answers at once
@@ -19,7 +20,7 @@
 //
 // Imports no Agent SDK and no session manager (the `studio` CLI loads the console).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { closeRequirementThread, closeThreadDrafts, getThread, listRequirementThreads, replyRequirementThread, requirementThreadView, startRequirementThread } from "../loomwright/requirement-threads.js";
+import { addToRequirementTurn, closeRequirementThread, closeThreadDrafts, getThread, listRequirementThreads, replyRequirementThread, requirementThreadView, startRequirementThread } from "../loomwright/requirement-threads.js";
 import type { RequirementThreadDeps } from "../loomwright/requirement-threads.js";
 import { readRequirementFile, requirementsView } from "../loomwright/requirements.js";
 import { startOutlook } from "../loomwright/actions.js";
@@ -36,6 +37,7 @@ export const REQUIREMENTS_ROUTES: readonly { readonly method: ContributedRoute["
   { method: "POST", path: "/loomwright/workspaces/:id/requirements/threads" },
   { method: "GET", path: "/loomwright/requirement-threads/:id" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/add" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts" },
 ]);
@@ -68,7 +70,7 @@ const notFound = (what: string, raw: string | undefined): ContributedRouteRespon
 /** Whether `method path` starts or answers a requirements conversation: refused to a kernel-started session (D135). */
 export function isRequirementWrite(method: string | undefined, path: string): boolean {
   if (method !== "POST") return false;
-  return /^\/loomwright\/workspaces\/[^/]+\/requirements\/threads$/.test(path) || /^\/loomwright\/requirement-threads\/[^/]+\/(turns|close|close-drafts)$/.test(path);
+  return /^\/loomwright\/workspaces\/[^/]+\/requirements\/threads$/.test(path) || /^\/loomwright\/requirement-threads\/[^/]+\/(turns|add|close|close-drafts)$/.test(path);
 }
 
 type Handler = (deps: RequirementThreadDeps, req: ContributedRouteRequest) => Promise<ContributedRouteResponse> | ContributedRouteResponse;
@@ -129,9 +131,20 @@ const replyRoute = withDeps(async (deps, req) => {
   const id = idParam(req.params.id);
   if (id === undefined) return notFound("requirements conversation", req.params.id);
   const body = bodyOf(req);
-  if (body === undefined) return refusal("invalid_input", "the body must be a JSON object {text}");
-  const sent = await replyRequirementThread(deps, { threadId: id, text: body.text });
+  if (body === undefined) return refusal("invalid_input", "the body must be a JSON object {text, spoken?}");
+  const sent = await replyRequirementThread(deps, { threadId: id, text: body.text, spoken: body.spoken });
   return sent.ok ? { status: 200, body: { thread: sent.thread.id, turn: sent.turn } } : refusal(sent.error, sent.message);
+}, true);
+
+const addRoute = withDeps(async (deps, req) => {
+  const id = idParam(req.params.id);
+  if (id === undefined) return notFound("requirements conversation", req.params.id);
+  const { sessions, serialized } = req;
+  if (sessions === undefined || serialized === undefined) return UNAVAILABLE;
+  const body = bodyOf(req);
+  // Nothing is awaited in there: what is checked is still true when the session is stopped.
+  const added = await serialized(async () => addToRequirementTurn(deps, sessions, { threadId: id, turn: body?.turn, text: body?.text }));
+  return added.ok ? { status: 200, body: { thread: id, turn: body?.turn, text: added.text, restarts: added.restarts } } : refusal(added.error, added.message);
 }, true);
 
 const closeRoute = withDeps((deps, req) => {
@@ -156,6 +169,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = {
   "POST /loomwright/workspaces/:id/requirements/threads": startRoute,
   "GET /loomwright/requirement-threads/:id": threadRoute,
   "POST /loomwright/requirement-threads/:id/turns": replyRoute,
+  "POST /loomwright/requirement-threads/:id/add": addRoute,
   "POST /loomwright/requirement-threads/:id/close": closeRoute,
   "POST /loomwright/requirement-threads/:id/close-drafts": closeDraftsRoute,
 };

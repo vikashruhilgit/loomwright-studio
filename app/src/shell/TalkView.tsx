@@ -15,10 +15,14 @@ import { Glyph } from "../components/Glyph";
 import { Loader } from "../components/Loader/Loader";
 import { WRIGHT } from "../screens/chat/model";
 import { liveStoreFor, useLiveStore } from "../store/react";
+import { threadLink } from "../screens/loomwright/route";
 import { navigation, readDraft, writeDraft } from "./navigation";
-import { ASKS_YES } from "./spoken";
+import { ASKS_YES, IS_THAT_ALL } from "./spoken";
 import { Talk } from "./talk";
 import type { HeldWhy, TalkProblem, TalkState } from "./talk";
+import { CARD_PRESS } from "./meant";
+import { ON_SCREEN } from "./talk-with";
+import type { RequirementChat } from "./talk-with";
 import { WrightFigure, WrightMark } from "./WrightFigure";
 import type { WrightPose } from "./WrightFigure";
 import { ariaKeys, showKeys } from "../platform/keys";
@@ -26,6 +30,12 @@ import "./talk.css";
 import { WORDS } from "../platform/words";
 
 const DRAFT = `chat:${WRIGHT}`;
+/** The draft of a requirement chat's message box. */
+export const requirementDraft = (thread: number): string => `requirement-reply:${thread}`;
+const keepIn = (key: string, words: string): void => {
+  const draft = readDraft<string>(key) ?? "";
+  writeDraft(key, draft === "" ? words : `${draft}\n${words}`);
+};
 const talks = new WeakMap<StudioBridge, Talk>();
 
 /** The one talk of this window: it outlives every screen. */
@@ -38,10 +48,8 @@ export function talkOf(api: StudioBridge): Talk {
       reply: { text: (id) => store.replyText(id), whole: (id) => store.replyWhole(id), subscribe: (listener) => store.subscribeReplies(listener) },
       looking: (session) => store.getSnapshot().eventLog.some((e) => "session_id" in e && e.session_id === session && e.kind === "tool_decision" && (e.payload as { readonly decision?: unknown } | null)?.decision === "allow"),
       place: () => navigation.openNow()?.place,
-      keep: (words) => {
-        const draft = readDraft<string>(DRAFT) ?? "";
-        writeDraft(DRAFT, draft === "" ? words : `${draft}\n${words}`);
-      },
+      keep: (words) => keepIn(DRAFT, words),
+      keepIn: (chat, words) => keepIn(requirementDraft(chat.thread), words),
       show: (card) => void (window.location.hash = `#/approvals/${card}`),
     });
     talks.set(api, talk);
@@ -49,7 +57,7 @@ export function talkOf(api: StudioBridge): Talk {
   return talk;
 }
 
-function useTalk<T>(talk: Talk, read: (state: TalkState) => T): T {
+export function useTalk<T>(talk: Talk, read: (state: TalkState) => T): T {
   return useSyncExternalStore(talk.subscribe, () => read(talk.snapshot()));
 }
 
@@ -61,6 +69,10 @@ export function useTalking(api: StudioBridge): boolean {
 export function useTrying(api: StudioBridge): boolean {
   return useTalk(talkOf(api), (s) => s.trying);
 }
+
+/** Studio's own words about a talk with Wright, for one with the product owner. */
+const named = (text: string, chat: RequirementChat | null): string =>
+  chat === null ? text : text.replace(/\bWright\b/g, (_, at: number) => (at === 0 || /[.!?] $/.test(text.slice(0, at)) ? "The product owner" : "the product owner"));
 
 function VoiceIcon() {
   return (
@@ -91,23 +103,28 @@ function MicIcon({ off = false }: { readonly off?: boolean }) {
 // ---- before macOS's question ----------------------------------------------------------------------
 
 /** What a talk does with the microphone, before macOS's one question. Settings shows the same panel. */
-export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: () => void; readonly onCancel: () => void }) {
+export function TalkFirstUse({ chat = null, onContinue, onCancel }: { readonly chat?: RequirementChat | null; readonly onContinue: () => void; readonly onCancel: () => void }) {
   return (
     <Dialog
       kind="decision"
-      title="Talk to Wright"
+      title={named("Talk to Wright", chat)}
       description={
         <ul className="talk-first-use">
           <li>
             <b>The microphone is on only during a talk</b>, or while you try a phrase in Settings. You start it and you end it, and {WORDS.system} shows its own light.
           </li>
-          <li>Just talk. Wright answers aloud and in Chat. Say “stop” to stop it, or talk over it. Say “hold on”, or your own phrase for it, to pause the talk.</li>
+          <li>Just talk. {chat === null ? "Wright answers aloud and in Chat." : "The product owner answers aloud and in this chat."} Say “stop” to stop it, or talk over it. Say “hold on”, or your own phrase for it, to pause the talk.</li>
           <li>
             Your {WORDS.computer} turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
           </li>
-          <li>Wright has the same access as in Chat, and sees which screen is open. What it reads out, others nearby can hear.</li>
+          {chat === null ? null : (
+            <li>
+              <b>Explain it in pieces.</b> The product owner asks “{IS_THAT_ALL}” when it seems complete, and writes the requirement once you say yes or “that's all”. Studio can't tell whose voice says it. No card here can be approved by voice.
+            </li>
+          )}
+          <li>{chat === null ? "Wright" : "You can talk to Wright too. It"} has the same access as in Chat, and sees which screen is open. What it reads out, others nearby can hear.</li>
           <li>
-            <b>It reads a change back first</b> and makes it only after your yes. Studio can't tell whose voice says it.
+            <b>{chat === null ? "It" : "Wright"} reads a change back first</b> and makes it only after your yes. Studio can't tell whose voice says it.
           </li>
           <li>Merging, deleting, spending and giving access always need your own press. Sending does too, unless you turn on approving by voice.</li>
           <li>Next, {WORDS.system} asks for the microphone.</li>
@@ -130,16 +147,17 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   const asking = useTalk(talk, (s) => s.asking);
   const trying = useTalk(talk, (s) => s.trying);
   const keychain = useTalk(talk, (s) => s.keychain);
+  const chat = useTalk(talk, (s) => s.chat);
   const killed = useLiveStore(api).status?.kill_switch.engaged === true;
 
   useEffect(
     () =>
       registry.register("talk", [
-        { id: "talk.toggle", title: phase === "off" ? "Start talk with Wright" : held ? "Carry on talking with Wright" : "End talk with Wright", group: "Wright", shortcut: "⌘J", keywords: ["voice", "speak", "microphone"], run: () => talk.toggle() },
+        { id: "talk.toggle", title: phase === "off" ? "Start talk with Wright" : named(held ? "Carry on talking with Wright" : "End talk with Wright", chat), group: "Wright", shortcut: "⌘J", keywords: ["voice", "speak", "microphone"], run: () => talk.toggle() },
         ...(phase === "on" ? [{ id: "talk.hold", title: "Put the talk on hold", group: "Wright", keywords: ["pause", "mute", "microphone"], run: () => talk.hold() }] : []),
-        ...(held ? [{ id: "talk.end", title: "End talk with Wright", group: "Wright", keywords: ["voice", "stop"], run: () => talk.stop() }] : []),
+        ...(held ? [{ id: "talk.end", title: named("End talk with Wright", chat), group: "Wright", keywords: ["voice", "stop"], run: () => talk.stop() }] : []),
       ]),
-    [registry, talk, phase, held],
+    [registry, talk, phase, held, chat],
   );
   // The kill switch stops everything, this too.
   useEffect(() => {
@@ -156,7 +174,7 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
       <Button size="row" variant={held ? "primary" : "secondary"} icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
         {on ? "End talk" : held ? "Carry on" : "Start talk"}
       </Button>
-      {asking ? <TalkFirstUse onContinue={() => void talk.allow()} onCancel={() => talk.dismiss()} /> : null}
+      {asking ? <TalkFirstUse chat={chat} onContinue={() => void talk.allow()} onCancel={() => talk.dismiss()} /> : null}
     </div>
   );
 }
@@ -203,12 +221,12 @@ export const TALK_LINES: Readonly<Record<TalkProblem, Line>> = {
   queued: { title: "Wright can't talk now", text: "Your message waits its turn in Chat. Typing works, and it waits too.", offers: TYPE },
 };
 
-/** Opens Chat with the cursor in Wright's message box. */
-function typeInstead(): void {
-  window.location.hash = "#/chat";
+/** Opens the chat of the talk with the cursor in its message box. */
+function typeInstead(chat: RequirementChat | null): void {
+  window.location.hash = chat === null ? "#/chat" : threadLink(chat.workspace, chat.thread);
   let frames = 30;
   const focus = (): void => {
-    const box = document.querySelector<HTMLTextAreaElement>(".chat-composer textarea");
+    const box = document.querySelector<HTMLTextAreaElement>(chat === null ? ".chat-composer textarea" : ".lw-req-replybox textarea");
     if (box !== null) box.focus();
     else if ((frames -= 1) > 0) requestAnimationFrame(focus);
   };
@@ -219,6 +237,7 @@ export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
   const talk = talkOf(api);
   const problem = useTalk(talk, (s) => s.problem);
   const failure = useTalk(talk, (s) => s.failure);
+  const chat = useTalk(talk, (s) => s.chat);
   const [unopened, setUnopened] = useState(false);
   useEffect(() => setUnopened(false), [problem]);
   if (problem === null) return null;
@@ -231,9 +250,9 @@ export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
   return (
     <section className="talk-problem" aria-label="Talk" data-testid="talk-problem" data-problem={problem}>
       <div role="alert">
-        <h2>{failure?.report.happened === "unknown" ? "That may not have reached Wright" : title}</h2>
+        <h2>{failure?.report.happened === "unknown" ? named("That may not have reached Wright", chat) : named(title, chat)}</h2>
         <FailureLine report={failure?.report}>
-          <p>{failure === null ? text : `${failure.text} ${text}`}</p>
+          <p>{failure === null ? named(text, chat) : `${failure.text} ${named(text, chat)}`}</p>
         </FailureLine>
         {unopened ? <p>Studio couldn't open {WORDS.settingsApp}. Open it yourself, then go to Privacy & Security, Microphone.</p> : null}
       </div>
@@ -261,7 +280,7 @@ export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
             variant="ghost"
             onClick={() => {
               talk.dismiss();
-              typeInstead();
+              typeInstead(chat);
             }}
           >
             Type instead
@@ -278,7 +297,7 @@ export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
 // ---- the strip ------------------------------------------------------------------------------------
 
 /** Five bars that follow the sound: the owner sees that Studio hears them. */
-function Level({ talk }: { readonly talk: Talk }) {
+export function Level({ talk }: { readonly talk: Talk }) {
   const level = useTalk(talk, (s) => s.level);
   return (
     <span className="talk-level" data-level={level} aria-hidden="true">
@@ -291,7 +310,7 @@ function Level({ talk }: { readonly talk: Talk }) {
   );
 }
 
-interface Shown {
+export interface Shown {
   readonly pose: WrightPose;
   readonly icon: ReactNode;
   readonly state: string;
@@ -376,13 +395,30 @@ const CARD_ENDS: Readonly<Record<Extract<TalkState["last"], { readonly kind: "ca
   ended: { text: "The card waits in Approvals." },
 };
 
-function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
+/**
+ * What the product owner answered, under its name: whatever it claims is its own claim. Studio's own lines stand apart. In its
+ * own chat (`boxed`) the whole answer is right above, so its last sentence is enough.
+ */
+function Answered({ says, boxed }: { readonly says: readonly string[]; readonly boxed: boolean }) {
+  const its = says.filter((t) => t !== CARD_PRESS && t !== ON_SCREEN);
+  return (
+    <>
+      {its.length === 0 ? null : <><span className="talk-quiet">Product owner:</span> {boxed ? its.at(-1) : its.join(" ")} </>}
+      {says.includes(CARD_PRESS) ? <span className="talk-quiet">{CARD_PRESS}</span> : null}
+    </>
+  );
+}
+
+export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
   const busy = <Loader />;
+  const { chat } = s;
+  const of = (text: string): string => named(text, chat);
+  const there = chat === null ? "in Chat" : "in the chat";
   if (s.keychain) return { pose: "idle", icon: busy, state: `${WORDS.system} is asking`, hint: "Microphone off", words: `It asks if Studio may use the ${WORDS.keyStore}, where the key to your approval phrase is. The talk starts once you answer. End talk stops waiting.`, tone: "soon" };
   if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
   if (s.phase === "hold") {
-    const went = s.working !== null ? "Wright finishes its answer meanwhile, and tells you when you carry on." : "Wright kept its place.";
-    return { pose: "muted", icon: <PauseIcon />, state: "On hold", hint: s.trying ? "Microphone on, only for your phrase" : "Microphone off", words: <span className="talk-quiet">{HELD[s.held ?? "asked"]}{went} {s.trying ? "Wright hears nothing you say." : "Nothing you say is heard."}</span>, tone: "held" };
+    const went = s.working !== null ? of("Wright finishes its answer meanwhile, and tells you when you carry on.") : of("Wright kept its place.");
+    return { pose: "muted", icon: <PauseIcon />, state: "On hold", hint: s.trying ? "Microphone on, only for your phrase" : "Microphone off", words: <span className="talk-quiet">{HELD[s.held ?? "asked"]}{went} {s.trying ? of("Wright hears nothing you say.") : "Nothing you say is heard."}</span>, tone: "held" };
   }
   if (s.card !== null) return shownCard(s.card, level);
   if (s.holdsAt !== null) return { pose: "listen", icon: level, state: "Quiet", hint: "Say anything to go on", words: <>On hold in <Countdown until={s.holdsAt} /></>, tone: "soon" };
@@ -392,17 +428,18 @@ function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
   if (answer !== null && answer.at !== null && answer.over === null) {
     // The sentence being said is brighter than the ones still to come.
     const [now, ...rest] = answer.says.slice(answer.at);
-    return { pose: "speak", icon: <VoiceIcon />, state: "Speaking", hint: s.waiting === "" ? "Say “stop”, or just talk" : `Next: ${s.waiting}`, words: <>{now} <span className="talk-quiet">{rest.join(" ")}</span></> };
+    return { pose: "speak", icon: <VoiceIcon />, state: "Speaking", hint: s.waiting === "" ? "Say “stop”, or just talk" : `Next: ${s.waiting}`, words: <>{chat === null || now === CARD_PRESS || now === ON_SCREEN ? null : <span className="talk-quiet">Product owner: </span>}{now} <span className="talk-quiet">{rest.join(" ")}</span></> };
   }
-  const mute = answer?.over === "failed" ? `This ${WORDS.computer}'s voice didn't work. The answer is in Chat` : undefined;
-  if (s.working !== null && s.waiting === "" && answer !== null) return { pose: "work", icon: busy, state: "Answering", hint: mute ?? (answer.over === "cut" ? "The rest is in Chat" : "Say “stop” to stop it"), words: answer.says.join(" ") };
+  const mute = answer?.over === "failed" ? `This ${WORDS.computer}'s voice didn't work. The answer is ${there}` : undefined;
+  if (s.working !== null && s.waiting === "" && answer !== null) return { pose: "work", icon: busy, state: "Answering", hint: mute ?? (answer.over === "cut" ? `The rest is ${there}` : "Say “stop” to stop it"), words: answer.says.join(" ") };
   if (s.working !== null) {
     const you = <span className="talk-quiet">You: {s.working.text}</span>;
-    if (s.retrying) return { pose: "work", icon: busy, state: "That didn't reach Wright", hint: "Trying again", words: you, tone: "danger" };
-    return { pose: "work", icon: busy, state: "Working", hint: s.waiting === "" ? "Say “stop” to stop it" : `Next: ${s.waiting}`, words: you };
+    if (s.retrying) return { pose: "work", icon: busy, state: of("That didn't reach Wright"), hint: "Trying again", words: you, tone: "danger" };
+    return { pose: "work", icon: busy, state: "Working", hint: s.waiting !== "" ? `Next: ${s.waiting}` : chat === null ? "Say “stop” to stop it" : "Say more any time, or “stop”", words: you };
   }
   switch (s.last?.kind) {
     case "answer":
+      if (chat !== null) return { ...listening, hint: mute ?? (answer?.says.some((t) => t.includes(IS_THAT_ALL)) === true ? "Say “yes” to have it written, or add more" : "Say more, or “that's all” when you're done"), words: <Answered says={answer?.says ?? []} boxed={s.boxed} /> };
       return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : answer?.over === "done" && answer.says.at(-1) === ASKS_YES ? "Say “yes” to go ahead" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
     case "not-for-wright":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.{s.last.dropped ? " The change it read out was dropped. Ask again if you still want it." : ""}</span> };
@@ -411,26 +448,26 @@ function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
     case "left-out":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” asked nothing, so Studio left it out.</span> };
     case "failed":
-      return { ...listening, words: <span className="talk-quiet">Wright couldn't answer that. Chat says why.</span> };
+      return { ...listening, words: <span className="talk-quiet">{chat === null ? "Wright couldn't answer that. Chat says why." : "The product owner couldn't answer that. The chat says why."}</span> };
     case "card": {
       const end = CARD_ENDS[s.last.how];
       return end.state === undefined ? { ...listening, words: end.text } : { pose: "listen", icon: level, state: end.state, words: s.last.text ?? end.text, tone: "soon" };
     }
     case "kept-back":
-      return { pose: "listen", icon: level, state: "Not sent to Wright", words: "That sounded like your approval phrase, or a part of it. Studio dropped those words.", tone: "soon" };
+      return { pose: "listen", icon: level, state: of("Not sent to Wright"), words: "That sounded like your approval phrase, or a part of it. Studio dropped those words.", tone: "soon" };
     case "dropped":
       return { ...listening, words: <span className="talk-quiet">The change Wright read out was dropped. Ask again if you still want it.</span> };
     case "stopped":
       return { ...listening, hint: "Stopped", words: <span className="talk-quiet">Studio does nothing until you speak again.</span> };
     default:
-      return { ...listening, words: <span className="talk-quiet">Go ahead. Ask about what's on your screen.</span> };
+      return { ...listening, words: <span className="talk-quiet">{chat === null ? "Go ahead. Ask about what's on your screen." : "Go ahead. Explain it in pieces, and say “that's all” when you're done."}</span> };
   }
 }
 
 const withoutLevel = new WeakMap<TalkState, TalkState>();
 let steady: TalkState | undefined;
 /** The state without the level, the same object while nothing else changed: the strip isn't redrawn for each sound. */
-function steadyOf(state: TalkState): TalkState {
+export function steadyOf(state: TalkState): TalkState {
   const known = withoutLevel.get(state);
   if (known !== undefined) return known;
   const last = steady;
@@ -456,11 +493,13 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [api, card]);
-  if (state.phase === "off") return null;
+  // The chat's own message box shows it.
+  if (state.phase === "off" || state.boxed) return null;
+  const { chat } = state;
   const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />, talk.holdPhrase);
   const held = state.phase === "hold";
   return (
-    <section className="talk-strip" aria-label="Talk with Wright" data-testid="talk-strip" data-tone={tone}>
+    <section className="talk-strip" aria-label={named("Talk with Wright", chat)} data-testid="talk-strip" data-tone={tone}>
       {/* Hold replaces mute (D221): one click on Wright, and the next carries on. */}
       {state.phase === "starting" ? (
         <WrightFigure pose={pose} />
@@ -476,6 +515,11 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
           <b role="status">{says}</b>
           {hint === undefined ? null : <span className="talk-hint">{hint}</span>}
         </p>
+        {chat === null ? null : (
+          <p className="talk-with">
+            With the product owner. <a href={threadLink(chat.workspace, chat.thread)}>Open the chat</a>
+          </p>
+        )}
         <p className="talk-words">{words}</p>
       </div>
       {held ? (

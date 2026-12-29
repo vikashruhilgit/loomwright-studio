@@ -317,6 +317,7 @@ const WRITES: Readonly<Partial<Record<RoutePath, string>>> = Object.freeze({
   "/approvals/:id/approve": "Allow a card",
   "/approvals/:id/deny": "Deny a card",
   "/ask": "Send a message",
+  "/loomwright/requirement-threads/:id/turns": "Send a reply in a requirement chat",
   "/playbooks/:id/archive": "Archive a playbook",
   "/playbooks/:id/off": "Turn a playbook off",
   "/playbooks/:id/restore": "Restore a playbook",
@@ -330,6 +331,9 @@ const WRITES: Readonly<Partial<Record<RoutePath, string>>> = Object.freeze({
   "/triggers/:id/on": "Turn a schedule on",
   "/workspaces": "Use a folder",
 });
+
+/** Writes that send the owner's words. */
+const SENDS: ReadonlySet<RoutePath> = new Set(["/ask", "/loomwright/requirement-threads/:id/turns"]);
 
 /** Refusals the caller answers with a next step, so nothing failed: a confirm, or the summary that is already there. */
 const NEXT_STEPS: ReadonlySet<string> = new Set(["needs_confirmation", "summary_exists"]);
@@ -361,8 +365,8 @@ export async function write<R = unknown>(
   const failure = failureOf(result, {
     action: WRITES[path] ?? "Change something in Studio",
     request: `POST ${path}`,
-    undone: path === "/ask" ? "nothing was sent" : "nothing was changed",
-    check: path === "/ask" ? "Look in the thread before you send it again." : "Look at where it stands before you try again.",
+    undone: SENDS.has(path) ? "nothing was sent" : "nothing was changed",
+    check: SENDS.has(path) ? "Look in the thread before you send it again." : "Look at where it stands before you try again.",
     // A question, not a failure: the kernel's words alone, with no "Nothing was changed." after them.
     refused: (code) => (NEXT_STEPS.has(code) && typeof message === "string" ? message : undefined),
   });
