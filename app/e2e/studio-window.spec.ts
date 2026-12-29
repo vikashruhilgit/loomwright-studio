@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { TRAY_SEAM_ENV, TRAY_SEAM_GLOBAL } from "../src/screens/menubar/state";
-import { launchApp } from "./electron-harness";
+import { launchApp, openPlainWindow } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
 import { menubarKernel, menubarRoutes } from "./fixtures/menubar";
@@ -144,10 +144,35 @@ test("the title bar moves the window, and its buttons can still be pressed", asy
   await expect(messageBox(page)).toBeVisible();
   // On Linux the window has the system's title bar, above Studio.
   if (process.platform === "linux") return;
-  const before = await bounds();
-  // Sideways only: how far down a window may go is the system's.
-  await input.drag(await at(100, 10), await at(160, 10));
-  await expect.poll(async () => (await bounds()).x).toBeGreaterThan(before.x + 20);
+  // How far a drag of 60 and 40 points moves a window of this height. Beside Studio's window an ordinary one, so that a limit
+  // of the system isn't taken for one of ours.
+  const studio = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.id ?? 0);
+  const plain = await openPlainWindow(app);
+  const moved = async (id: number, height: number): Promise<readonly [x: number, y: number]> => {
+    const place = () => app.evaluate(({ BaseWindow }, which) => BaseWindow.fromId(which)?.getBounds() ?? { x: 0, y: 0, width: 0, height: 0 }, id);
+    await app.evaluate(({ app: electron, BaseWindow }, [which, high]) => {
+      for (const other of BaseWindow.getAllWindows()) if (other.id !== which) other.hide();
+      const window = BaseWindow.fromId(which);
+      window?.setMinimumSize(200, 200);
+      window?.setBounds({ x: 40, y: 60, width: 1000, height: high });
+      window?.show();
+      electron.focus({ steal: true });
+      window?.focus();
+    }, [id, height] as const);
+    await expect.poll(async () => { const { x, y, height: now } = await place(); return [x, y, now]; }).toEqual([40, 60, height]);
+    await page.waitForTimeout(500);
+    await input.drag([140, 70], [200, 110]);
+    await page.waitForTimeout(1_000);
+    const { x, y } = await place();
+    return [x - 40, y - 60];
+  };
+  const low = { studio: await moved(studio, 360), plain: await moved(plain, 360) };
+  const high = { studio: await moved(studio, 640), plain: await moved(plain, 640) };
+  const screen = await app.evaluate(({ screen: screens }) => screens.getPrimaryDisplay().workArea);
+  console.log(`moved by a drag of 60, 40: ${JSON.stringify({ low, high, screen })}`);
+  for (const both of [low, high]) for (const way of [0, 1] as const) expect(Math.abs(both.studio[way] - both.plain[way]), JSON.stringify({ low, high, screen })).toBeLessThanOrEqual(3);
+  expect(low.studio[0]).toBeGreaterThan(40);
+  expect(low.studio[1]).toBeGreaterThan(25);
 });
 
 test("closing the window ends what it held, and the next one works like the first", async () => {
