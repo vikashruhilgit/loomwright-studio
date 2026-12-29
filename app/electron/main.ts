@@ -152,6 +152,10 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     quitting.answer(answer);
   });
+  ipcMain.handle(CHANNELS.quitWaits, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return quitting.waits();
+  });
   // The one way out to the system browser. It answers `false` (never throws) for anything off the
   // allowlist, and for a kernel that is not connected, because the kernel's start page is only valid
   // on the port the kernel has now. The address is re-checked here and never trusted from the renderer.
@@ -435,7 +439,7 @@ async function main(): Promise<void> {
   const place = kept ? windowsKernelPlace(keeperDir()) : macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) });
   const kernel = createKernelConnection({ place, log });
   let window: StudioWindow | undefined;
-  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState | boolean): void => {
+  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState | string | null): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   // It starts the keeper once Studio's Linux is there. The keeper goes on when Studio is quit, and with it the kernel.
@@ -468,17 +472,13 @@ async function main(): Promise<void> {
   const ears = usesFakeOs(process.env, app.isPackaged)
     ? fakeEars(voiceDir)
     : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) });
-  const onScreen = createBrowserOnScreen({ can: mayShowPage(process.env, app.isPackaged, process.platform), browser, window: () => window, tell: (shown) => send(CHANNELS.browserShown, shown) });
+  const onScreen = createBrowserOnScreen({ can: mayShowPage(process.env, app.isPackaged, process.platform), browser, window: () => window, tell: (address) => send(CHANNELS.browserShown, address) });
   const quitting = createQuitQuestion({
     busy: browserLink.busy,
-    // A window that is still loading gets it once it can draw it.
+    // A window that is still loading doesn't hear this, and asks by itself once it can draw the question (`quitWaits`).
     ask: () => {
       showWindow();
-      const contents = window?.webContents;
-      if (contents === undefined) return;
-      const send = (): void => contents.send(CHANNELS.quitAsked);
-      if (contents.isLoading()) contents.once("did-finish-load", send);
-      else send();
+      send(CHANNELS.quitAsked, null);
     },
     close: () => window?.close(),
     quit: () => app.quit(),

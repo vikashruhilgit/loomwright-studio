@@ -23,7 +23,7 @@ function setUp(can = true) {
   let open = false;
   let shown = false;
   const listeners: ((event: BrowserEvent) => void)[] = [];
-  const emit = (kind: BrowserEvent["kind"]): void => listeners.forEach((listener) => listener({ at: "", kind }));
+  const emit = (kind: BrowserEvent["kind"], address?: string): void => listeners.forEach((listener) => listener({ at: "", kind, ...(address === undefined ? {} : { address }) }));
   const done: BrowserResult<undefined> = { ok: true, value: undefined };
   const browser = {
     show: vi.fn((_window: unknown, _bounds: unknown): BrowserResult<undefined> => {
@@ -45,13 +45,14 @@ function setUp(can = true) {
     onEvent: (listener: (event: BrowserEvent) => void) => (listeners.push(listener), () => undefined),
   };
   const window = { webContents: { getZoomFactor: () => 1 }, getContentBounds: () => ({ x: 9, y: 9, ...WINDOW }), isDestroyed: () => false };
-  const told: boolean[] = [];
+  const told: (string | null)[] = [];
   const onScreen = createBrowserOnScreen({ can, browser, window: () => window as never, tell: (is) => void told.push(is) });
   return {
     browser,
     onScreen,
     told,
-    opens: () => ((open = true), emit("opened")),
+    opens: () => ((open = true), emit("opened", "https://one.example/")),
+    moves: () => emit("moved", "https://two.example/"),
     ends: () => ((open = false), (shown = false), emit("ended")),
   };
 }
@@ -65,7 +66,7 @@ describe("the page in Studio's window", () => {
     expect(onScreen.put({ ...PLACE, width: 500 })).toBe(true);
     expect(browser.show.mock.calls.map(([, bounds]) => bounds)).toEqual([PLACE, { ...PLACE, width: 500 }]);
     expect(onScreen.put(null)).toBe(false);
-    expect(told).toEqual([true, false]);
+    expect(told).toEqual(["https://one.example/", null]);
   });
   it("comes back by itself when the task's next page opens, but not once the owner has sent it to the background", () => {
     const { browser, onScreen, opens, ends, told } = setUp();
@@ -74,12 +75,22 @@ describe("the page in Studio's window", () => {
     opens();
     ends();
     opens();
-    expect(told).toEqual([true, false, true]);
+    expect(told).toEqual(["https://one.example/", null, "https://one.example/"]);
     onScreen.put(null);
     ends();
     browser.show.mockClear();
     opens();
     expect(browser.show).not.toHaveBeenCalled();
+  });
+  it("says where the page is when it moves itself, but not in the background", () => {
+    const { onScreen, opens, moves, told } = setUp();
+    opens();
+    moves();
+    expect(told).toEqual([]);
+    onScreen.put(PLACE);
+    opens();
+    moves();
+    expect(told).toEqual(["https://two.example/", "https://one.example/", "https://two.example/"]);
   });
   it("goes when the window's own page starts afresh, and stays away", () => {
     const { browser, onScreen, opens } = setUp();

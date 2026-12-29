@@ -333,6 +333,7 @@ describe("the main window", () => {
       "studio:prefs:get",
       "studio:prefs:set",
       "studio:quit:answer",
+      "studio:quit:waits",
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",

@@ -159,9 +159,10 @@ const api: StudioBridge = {
   browser: {
     can: () => ipcRenderer.invoke(CHANNELS.browserCan) as Promise<boolean>,
     place: (place: WindowPlace | null) => ipcRenderer.invoke(CHANNELS.browserPlace, place) as Promise<boolean>,
-    onShown: (listener: (shown: boolean) => void) => listen(CHANNELS.browserShown, listener),
+    onShown: (listener: (address: string | null) => void) => listen(CHANNELS.browserShown, listener),
   },
   quit: {
+    waits: () => ipcRenderer.invoke(CHANNELS.quitWaits) as Promise<boolean>,
     onAsked: (listener: () => void) => listen(CHANNELS.quitAsked, () => listener()),
     answer: (how: "close" | "quit" | "cancel") => ipcRenderer.invoke(CHANNELS.quitAnswer, how) as Promise<void>,
   },

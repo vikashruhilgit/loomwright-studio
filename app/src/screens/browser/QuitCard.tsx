@@ -11,7 +11,16 @@ export function QuitCard({ api, name }: { readonly api: StudioBridge; readonly n
   const [asked, setAsked] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const quit = api.quit;
-  useEffect(() => quit?.onAsked(() => setAsked(true)), [quit]);
+  useEffect(() => {
+    if (quit === undefined) return undefined;
+    const off = quit.onAsked(() => setAsked(true));
+    // Quit pressed with no window open: this one opened for the question.
+    quit.waits().then(
+      (waits) => waits && setAsked(true),
+      () => undefined,
+    );
+    return off;
+  }, [quit]);
   const answer = (how: "close" | "quit" | "cancel"): void => {
     setAsked(false);
     void quit?.answer(how).catch(() => undefined);

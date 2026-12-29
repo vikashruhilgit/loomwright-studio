@@ -5577,17 +5577,20 @@ export interface OwnTabsBridge {
 
 /** `window.api.quit`: the main process asks, the window draws the question and answers. */
 export interface QuitBridge {
+  /** Whether the question is waiting: for a window that opened after it was asked. */
+  waits(): Promise<boolean>;
   onAsked(listener: () => void): () => void;
   answer(how: "close" | "quit" | "cancel"): Promise<void>;
 }
 
-/** `window.api.browser`. The window names a place and learns whether the page is there; never its address or its content. */
+/** `window.api.browser`. The window names a place and learns which page is there; never its content. */
 export interface BrowserPageBridge {
   /** Whether this Studio may show the page at all: not on a system where keeping the owner's input off it is unproven. */
   can(): Promise<boolean>;
   /** Puts the page there and keeps it there, also when the task's next page opens; null puts it in the background. Answers whether it is shown now. */
   place(place: WindowPlace | null): Promise<boolean>;
-  onShown(listener: (shown: boolean) => void): () => void;
+  /** The address of the page while it is in the window, also after it moved itself; null once it isn't. Text from a page. */
+  onShown(listener: (address: string | null) => void): () => void;
 }
 
 /** What Studio needs of a Windows PC. Chosen, not measured. */

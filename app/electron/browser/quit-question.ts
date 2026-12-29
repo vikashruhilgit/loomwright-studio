@@ -8,6 +8,8 @@ export type QuitAnswer = "close" | "quit" | "cancel";
 export interface QuitQuestion {
   /** Called when something asks Studio to quit. True: not now, the owner is being asked. */
   readonly hold: () => boolean;
+  /** Whether the owner is being asked: a window that has just opened wasn't there to be told. */
+  readonly waits: () => boolean;
   /** `answer` is the window's own word, so anything unknown counts as Cancel. */
   readonly answer: (answer: unknown) => void;
   /** From now on Studio quits without asking: the computer shuts down, or no window is left to ask in. */
@@ -26,6 +28,7 @@ export function createQuitQuestion({ busy, ask, close, quit }: { readonly busy: 
       ask();
       return true;
     },
+    waits: () => asking,
     answer: (answer) => {
       if (!asking) return;
       asking = false;

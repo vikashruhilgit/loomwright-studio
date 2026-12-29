@@ -13,6 +13,8 @@ let can = false;
 /** Show it was pressed before the window knew which task runs. */
 let asked = false;
 let choice: { readonly task: number; readonly view: PageView } | undefined;
+/** The page that is in the window now. */
+let onScreen: string | null = null;
 const listeners = new Set<() => void>();
 const tell = (): void => {
   for (const listener of [...listeners]) listener();
@@ -26,6 +28,15 @@ export function setPageView(task: number, view: PageView): void {
   choice = { task, view };
   tell();
 }
+
+/** `address` is null once no page is there. */
+export function setOnScreen(address: string | null): void {
+  onScreen = address;
+  tell();
+}
+
+/** The address of the page in the window: what is really there, also after a page moved itself. */
+export const useOnScreen = (): string | null => useSyncExternalStore(subscribe, () => onScreen);
 
 /** What the owner sees of task `id`. Undefined where this Studio can't show the page at all: then no control for it is drawn. */
 export const usePageView = (id: number | undefined): PageView | undefined => useSyncExternalStore(subscribe, () => (!can || id === undefined ? undefined : choice?.task === id ? choice.view : "background"));

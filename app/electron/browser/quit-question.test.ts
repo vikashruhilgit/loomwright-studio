@@ -14,8 +14,11 @@ describe("the question on quit", () => {
   });
   it("holds the quit until the owner answers, and Quit anyway goes through without a second question", () => {
     const { question, ask, quit } = setUp();
+    expect(question.waits()).toBe(false);
     expect(question.hold()).toBe(true);
+    expect(question.waits()).toBe(true);
     question.answer("quit");
+    expect(question.waits()).toBe(false);
     expect(quit).toHaveBeenCalledOnce();
     expect(question.hold()).toBe(false);
     expect(ask).toHaveBeenCalledOnce();

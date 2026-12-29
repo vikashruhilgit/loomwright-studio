@@ -111,7 +111,9 @@ export const CHANNELS = Object.freeze({
   quitAnswer: "studio:quit:answer",
   /** Main -> renderer: a browser task works, so ask before quitting. Carries nothing. */
   quitAsked: "studio:quit:asked",
-  /** Main -> renderer: whether that page is in the window now. Never its address or its content. */
+  /** Renderer -> main: whether that question is waiting, for a window that has just opened. Carries no argument. */
+  quitWaits: "studio:quit:waits",
+  /** Main -> renderer: the address of that page while it is in the window, or null. Never its content. */
   browserShown: "studio:browser:shown",
   /** Main -> renderer: one `TalkEvent`: words and states, never sound. */
   talkEvent: "studio:talk:event",
@@ -169,6 +171,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.browserPlace,
   CHANNELS.browserCan,
   CHANNELS.quitAnswer,
+  CHANNELS.quitWaits,
   CHANNELS.setupGet,
   CHANNELS.setupPress,
   CHANNELS.kernelUpdateGet,

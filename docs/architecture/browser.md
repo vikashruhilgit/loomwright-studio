@@ -1,6 +1,6 @@
 # Studio's browser
 
-D230: the browser itself, the site rules it asks before it opens anything, the [looking session](#the-looking-session) that reads pages with it, [who may use it](#who-may-use-it) and [how a task starts](#starting-a-task-from-chat). The window can only say where a task's page sits in it, and learns whether the page is there. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
+D230: the browser itself, the site rules it asks before it opens anything, the [looking session](#the-looking-session) that reads pages with it, [who may use it](#who-may-use-it) and [how a task starts](#starting-a-task-from-chat). The window can only say where a task's page sits in it, and learns which page is there. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
 
 **This is Wright's browser,** and that of the crew members the owner allows. The owner's own ([D263](../decisions/D263.md)) is a second one beside it: [the owner's own tabs](#the-owners-own-tabs).
 
@@ -35,9 +35,9 @@ If the page changes while it is being read, `read` answers `page-changed` instea
 
 **The owner watches and doesn't touch** (`hands-off.ts`). Chromium is told to ignore all input for the page: mouse, wheel and keys, in its frames too, on every page the task goes to. The task's own scrolling and links don't go that way, so they work. If that can't be set, or ends, the page is not shown. With Studio above the page as well, there are two locks, and neither leans on the other. This is shown to hold, with a real mouse and keyboard, by `e2e/browser-input.spec.ts` on GitHub's machines: a Mac, Windows and Linux (`PROVEN_ON`). On a system that isn't on that list the page is never shown: no Show it, and no choice in Settings.
 
-**Showing it** (`src/screens/browser/`). A task starts in the background, or in Studio's window if Settings says so (`browserTasks`): then the window goes to the page by itself, only from Chat and only when the owner isn't typing. The row has Show it, or What it did and Move to background. `LivePage.tsx` draws an empty box and tells the main process where it is. The page stays where it is while something of Studio's lies over it.
+**Showing it** (`src/screens/browser/`). A task starts in the background, or in Studio's window if Settings says so (`browserTasks`): then the window goes to the page by itself, only from Chat and only when the owner isn't typing. The row has Show it, or What it did and Move to background. `LivePage.tsx` draws an empty box and tells the main process where it is. The page stays where it is while something of Studio's lies over it. While it is shown, the row names the page that is really there, also when it moved itself.
 
-**Quitting** ends the task (D263), so while one is on, Studio asks first (`quit-question.ts`, `QuitCard.tsx`). A second quit goes through, and so does the computer shutting down.
+**Quitting** ends the task (D263), so while one is on, Studio asks first (`quit-question.ts`, `QuitCard.tsx`). A second quit goes through, and so does the computer shutting down. A window that opens for the question asks for it itself (`quitWaits`).
 
 Pressing anything other than a link is not offered. A refusal is `{ ok: false, reason, message }`; the reasons and their sentences are in `types.ts`.
 

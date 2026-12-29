@@ -83,7 +83,7 @@ describe("the preload bridge", () => {
     expect(Object.keys(api.feed as object).sort()).toEqual(["onFrame", "subscribe", "unsubscribe"]);
     expect(Object.keys(api.prefs as object).sort()).toEqual(["get", "revealDataDir", "set"]);
     expect(Object.keys(api.browser as object).sort()).toEqual(["can", "onShown", "place"]);
-    expect(Object.keys(api.quit as object).sort()).toEqual(["answer", "onAsked"]);
+    expect(Object.keys(api.quit as object).sort()).toEqual(["answer", "onAsked", "waits"]);
     const parts = [api.browser, api.quit, api.feed, api.prefs, api.voice, api.microphone, api.talk, api.voiceApproval, api.talkPhrases];
     for (const value of [...Object.values(api), ...parts.flatMap((part) => Object.values(part as object))]) {
       if (!parts.includes(value) && value !== api.platform) expect(typeof value).toBe("function");

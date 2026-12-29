@@ -248,9 +248,9 @@ describe("the words", () => {
 describe("the page in the window", () => {
   const RUN = [task()];
   /** A main process that shows the page wherever it is told to, once `opened`. */
-  function shows(fake: FakeBridge, { can = true, start }: { can?: boolean; start?: "window" } = {}) {
+  function shows(fake: FakeBridge, { can = true, waits = false, start }: { can?: boolean; waits?: boolean; start?: "window" } = {}) {
     const placed: (WindowPlace | null)[] = [];
-    const listeners = new Set<(shown: boolean) => void>();
+    const listeners = new Set<(address: string | null) => void>();
     const answers: string[] = [];
     let ask = (): void => undefined;
     fake.bridge.browser = {
@@ -258,9 +258,9 @@ describe("the page in the window", () => {
       place: async (place) => (placed.push(place), place !== null),
       onShown: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
     };
-    fake.bridge.quit = { onAsked: (listener) => ((ask = listener), () => undefined), answer: async (how) => void answers.push(how) };
+    fake.bridge.quit = { waits: async () => waits, onAsked: (listener) => ((ask = listener), () => undefined), answer: async (how) => void answers.push(how) };
     if (start !== undefined) fake.prefsState = { ...fake.prefsState, browserTasks: start };
-    return { placed, answers, quit: () => act(() => ask()) };
+    return { placed, answers, shown: (address: string | null) => act(() => listeners.forEach((listener) => listener(address))), quit: () => act(() => ask()) };
   }
   function Everything({ api }: { readonly api: FakeBridge["bridge"] }) {
     return (
@@ -323,6 +323,25 @@ describe("the page in the window", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
     expect(answers).toEqual(["cancel"]);
     expect(page.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("names the page that is really there, also when it moved itself", async () => {
+    const fake = kernel(RUN);
+    const { shown } = shows(fake);
+    render(<Everything api={fake.bridge} />);
+    fireEvent.click(await row().findByRole("button", { name: "Show it" }));
+    await page.findByTestId("browser-live");
+    shown("https://elsewhere.example/in");
+    expect(row().getByText("elsewhere.example/in")).toBeTruthy();
+    fireEvent.click(row().getByRole("button", { name: "Move to background" }));
+    expect(row().queryByText("elsewhere.example/in")).toBeNull();
+  });
+
+  it("asks about quitting in a window that opened after the question", async () => {
+    const fake = kernel(RUN);
+    shows(fake, { waits: true });
+    render(<Everything api={fake.bridge} />);
+    expect(await page.findByRole("alertdialog", { name: "A browser task is still working" })).toBeTruthy();
   });
 
   it("has no control where the page can't be shown, and never asks for it", async () => {

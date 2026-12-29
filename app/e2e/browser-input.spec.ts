@@ -65,7 +65,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
       },
     },
   });
-  const setup: BrowserTestSetup = { hosts: { "site.test": port }, allow: ["site.test"], showAnywhere: true };
+  const setup: BrowserTestSetup = { hosts: { "site.test": port, "other.test": port }, allow: ["site.test", "other.test"], showAnywhere: true };
   app = await launchApp({ ...kernel.env, [BROWSER_TEST_ENV]: JSON.stringify(setup) }, join(dir, "profile"));
   const launched = app;
   const studio: Page = await launched.firstWindow();
@@ -86,7 +86,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   const browser = <T,>(method: Method, ...args: string[]): Promise<T> =>
     launched.evaluate((_electron, [handle, name, rest]) => (globalThis as unknown as Record<string, Record<string, (...a: string[]) => unknown>>)[handle]?.[name]?.(...rest) as never, [BROWSER_TEST_HANDLE, method, args] as const);
   const inPage = <T,>(code: string): Promise<T> =>
-    launched.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().includes("site.test"))?.executeJavaScript(script) as never, code);
+    launched.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().includes(".test/"))?.executeJavaScript(script) as never, code);
   const shown = async (): Promise<boolean> => (await browser<ReturnType<StudioBrowser["state"]>>("state")).shown;
   const spotOf = async (what: Locator): Promise<Spot> => {
     const box = await what.boundingBox();
@@ -97,7 +97,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   const row = studio.getByTestId("browser-row");
   const place = studio.getByTestId("browser-live");
   const ignore = (on: boolean): Promise<void> =>
-    launched.evaluate(async ({ webContents }, flag) => void (await webContents.getAllWebContents().find((c) => c.getURL().includes("site.test"))?.debugger.sendCommand("Input.setIgnoreInputEvents", { ignore: flag })), on);
+    launched.evaluate(async ({ webContents }, flag) => void (await webContents.getAllWebContents().find((c) => c.getURL().includes(".test/"))?.debugger.sendCommand("Input.setIgnoreInputEvents", { ignore: flag })), on);
   /** Wheel, click, a key and a right-click over the page. Answers what the page noticed. */
   const poke = async (): Promise<{ noticed: Record<string, number>; top: number }> => {
     await inPage("scrollTo(0, 0); 0");
@@ -128,6 +128,19 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   await browser("read");
   expect(await browser("follow", "link-1")).toMatchObject({ ok: true });
   expect(await poke()).toEqual({ noticed: {}, top: 0 });
+  // Nor on another site's, which is in a process of its own, with a frame of the first site over all of it.
+  expect(await browser("open", "http://other.test/")).toMatchObject({ ok: true });
+  await expect.poll(shown).toBe(true);
+  expect(await poke()).toEqual({ noticed: {}, top: 0 });
+  await inPage(`{ const f = document.createElement("iframe"); f.src = "http://site.test/"; f.style = "position:fixed;inset:0;width:100%;height:100%;border:0"; document.body.append(f); } 0`);
+  const inFrame = (code: string): Promise<unknown> =>
+    launched.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().includes("other.test"))?.mainFrame.frames.find((f) => f.url.includes("site.test"))?.executeJavaScript(script), code);
+  await expect.poll(() => inFrame("typeof n")).toBe("object");
+  await inFrame("n = {}; 0");
+  expect(await poke()).toEqual({ noticed: {}, top: 0 });
+  expect(await inFrame("n")).toEqual({});
+  expect(await browser("open", "http://site.test/")).toMatchObject({ ok: true });
+  await expect.poll(shown).toBe(true);
   // The task's own scrolling does.
   expect(await browser("scroll", "down")).toMatchObject({ ok: true });
   expect(await inPage<number>("scrollY")).toBeGreaterThan(0);

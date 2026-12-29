@@ -15,10 +15,10 @@ import { WrightMark } from "../../shell/WrightFigure";
 import { clock, requestComposerFocus, threadHash as chatHash } from "../chat/model";
 import { memberBrowserHash } from "../team/model";
 import { LivePage } from "./LivePage";
-import { setPageView, usePageView } from "./page-view";
+import { setPageView, useOnScreen, usePageView } from "./page-view";
 import type { BrowserPart } from "./part";
 import { act } from "./own-tabs";
-import { endedText, pageNow, pagesText, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
+import { endedText, pageNow, pagesText, shortAddress, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
 
 const go = (hash: string): void => {
   window.location.hash = hash;
@@ -28,7 +28,8 @@ export function BrowserRow({ api, talk }: { readonly api: StudioBridge; readonly
   const { running, name } = useBrowserNow(api);
   const { seen } = useSteps(api, running);
   const stopping = useStopping(running?.id);
-  const page = pageNow(seen?.steps);
+  const onScreen = useOnScreen();
+  const page = onScreen === null ? pageNow(seen?.steps) : shortAddress(onScreen);
   const view = usePageView(running?.id);
   return (
     <header className="browser-row" data-working={running === undefined ? undefined : ""} data-testid="browser-row">

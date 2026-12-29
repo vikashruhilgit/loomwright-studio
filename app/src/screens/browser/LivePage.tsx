@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { StudioBridge, WindowPlace } from "../../api/contract";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { placeOf } from "./OwnPage";
+import { setOnScreen } from "./page-view";
 
 const LOOK_EVERY_MS = 100;
 
@@ -27,7 +28,10 @@ export function LivePage({ api }: { readonly api: StudioBridge }) {
       );
     };
     const look = (): void => send(placeOf(el));
-    const off = bridge.onShown(setThere);
+    const off = bridge.onShown((address) => {
+      setThere(address !== null);
+      setOnScreen(address);
+    });
     look();
     // The box can move without changing its size, which no single event says.
     const timer = setInterval(look, LOOK_EVERY_MS);
@@ -36,6 +40,7 @@ export function LivePage({ api }: { readonly api: StudioBridge }) {
       clearInterval(timer);
       window.removeEventListener("resize", look);
       off();
+      setOnScreen(null);
       void bridge.place(null).catch(() => undefined);
     };
   }, [api]);
