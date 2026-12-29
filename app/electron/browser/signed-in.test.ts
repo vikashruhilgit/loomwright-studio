@@ -498,6 +498,11 @@ describe("I'm signed in", () => {
     // Pressed twice: the first press has moved it.
     expect(await sites.keep(1, "shop.test")).toEqual(refused("already"));
   });
+  it("doesn't call a tab that was closed meanwhile one that moved", async () => {
+    const { sites, wallet, list } = atShop();
+    wallet.open.mockImplementation(async () => (list().splice(0), { ok: false, why: "missing" }));
+    expect(await sites.keep(1, "shop.test")).toEqual(refused("failed"));
+  });
   it("knows a site by the name the owner was shown, also where that is short", async () => {
     const { sites, visit, ownSite } = setUp();
     visit(1, "https://www.gov.uk/", "www.gov.uk");

@@ -2,22 +2,19 @@
 // (D283). Where that is off, the eye is only a sign.
 //
 // Nothing here is a page's: a site's name is the host of its address, never its title.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { BrowserTasksResponse, KeptSite, KeptTabsAction, OwnTab, StudioBridge } from "../../api/contract";
+import type { KeptSite, KeptTabsAction, OwnTab, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { WORDS } from "../../platform/words";
-import { LOCK, lookAgain, popupOpen, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
+import { LOCK, lookAgain, popupAt, popupGone, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
 import { siteOf, useOwnTabs } from "./own-tabs";
-import { stopTask } from "./task";
 
 const HIDDEN = <path d="m2 2 20 20M6.7 6.7C4 8.4 2 12 2 12s3.5 7 10 7c2 0 3.8-.7 5.3-1.7M10 5.2c.6-.1 1.3-.2 2-.2 6.5 0 10 7 10 7s-.7 1.5-2.2 3.1M14.1 14.1a3 3 0 0 1-4.2-4.2" />;
 const YOURS = "Your page. Wright can't see it.";
 /** After the page went to another site, the button waits this long, so that the owner sees the new name first. */
 const NEW_NAME_MS = 1_000;
-/** Signing out goes on after this, whether the kernel has answered or not. */
-const STOP_MS = 3_000;
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -77,34 +74,31 @@ interface PopupProps {
   readonly onClose: (back: boolean) => void;
 }
 
-/** Ends what Wright is reading. Asks the kernel itself: the window may not have heard of a task that has just begun. */
-async function stopReading(api: StudioBridge): Promise<void> {
-  const stop = async (): Promise<void> => {
-    const now = await api.request<BrowserTasksResponse>({ method: "GET", path: "/browser/tasks" });
-    if (now.ok && now.body.running !== null) await stopTask(api, now.body.running);
-  };
-  await Promise.race([stop().catch(() => undefined), new Promise((done) => setTimeout(done, STOP_MS))]);
-}
-
 /** The last two names of a host. Near enough to say "your tabs" where there is more than one. */
 const endOf = (host: string): string => host.split(".").slice(-2).join(".");
 const hostOf = (tab: OwnTab): string => (tab.page && tab.trouble?.instead !== true && /^https?:/.test(tab.address) ? siteOf(tab.address) : "");
 
-function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
+function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
   const box = useRef<HTMLDivElement>(null);
   const state = useKeptTabs(api);
   const work = useKeptWork(api);
   const { tabs } = useOwnTabs(api);
   const [asking, setAsking] = useState(false);
-  const [stopping, setStopping] = useState(false);
+  /** The owner closed it themself, so what it said is read. */
+  const closed = useRef(false);
+  const onClose = useCallback((back: boolean): void => {
+    closed.current = true;
+    close(back);
+  }, [close]);
   // While Studio works on it, the pop-up shows what the owner pressed on: tab and list change halfway.
-  const mine = work.busy?.tab.id === now.id ? work.busy : undefined;
+  const mine = work.busy?.from?.tab.id === now.id ? work.busy : undefined;
   // But never a name once it is locked.
-  const tab = mine?.tab ?? now;
-  const kept = mine === undefined || state.locked ? state : mine.kept;
+  const tab = mine?.from?.tab ?? now;
+  const kept = state.locked ? state : (mine?.from?.kept ?? state);
   const busy = mine?.action.do;
   /** Something is under way, here or for another tab. */
-  const any = work.busy !== undefined || stopping;
+  const leaving = work.leaving === true;
+  const any = work.busy !== undefined || leaving;
   const host = hostOf(tab);
   const site = tab.kept === true ? kept.sites.find((one) => one.tabs.includes(tab.id)) : undefined;
   const said = work.said?.tab === now.id && work.said.host === host ? work.said.words : undefined;
@@ -119,29 +113,36 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
     return () => clearTimeout(timer);
   }, [name, unread]);
 
-  useEffect(() => popupOpen(api, now.id), [api, now.id]);
+  const at = hostOf(now);
+  useEffect(() => popupAt(api, now.id, at), [api, now.id, at]);
+  useEffect(() => () => popupGone(api, now.id, closed.current), [api, now.id]);
   useEffect(() => void lookAgain(api), [api, now.address]);
   useEffect(() => box.current?.focus(), [asking]);
+  // Signed out of everything, or not: a message has said so if not.
+  const left = useRef(false);
+  useEffect(() => {
+    if (left.current && !leaving) onClose(false);
+    left.current = leaving;
+  }, [leaving, onClose]);
   // The pressed button may be gone with the answer, and the keyboard with it.
   useEffect(() => {
     if (!any && document.activeElement === document.body) box.current?.focus();
-  }, [any, said]);
+  }, [any, said, unread]);
   useEffect(() => {
     const away = (event: Event): void => {
-      if (event.target instanceof Node && !box.current?.contains(event.target) && !eye.current?.contains(event.target)) onClose(false);
+      if (!(event.target instanceof Node) || box.current?.contains(event.target)) return;
+      // The eye closes it by its own press.
+      if (eye.current?.contains(event.target)) closed.current = true;
+      else onClose(false);
     };
     document.addEventListener("pointerdown", away, true);
     return () => document.removeEventListener("pointerdown", away, true);
   }, [eye, onClose]);
 
-  const press = (action: KeptTabsAction): void => void pressKept(api, action, tab, kept, host);
-  const signOutOfEverything = async (): Promise<void> => {
-    if (any) return;
-    setStopping(true);
-    await stopReading(api);
-    // Its tab goes now, and this pop-up with it.
-    await pressKept(api, { do: "sign-out-of-everything" }, tab, kept, host);
-    onClose(false);
+  const press = (action: KeptTabsAction): void => {
+    // The pressed button is about to be disabled, and would take the keyboard with it.
+    box.current?.focus();
+    void pressKept(api, action, { tab, kept, host });
   };
   const others = tabs.some((one) => one.id !== tab.id && one.kept !== true && host !== "" && endOf(hostOf(one)) === endOf(host));
 
@@ -150,7 +151,7 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
       ref={box}
       className="eye-popup"
       role="dialog"
-      aria-label={asking ? "Sign out of everything" : "Your page"}
+      aria-label={asking || leaving ? "Sign out of everything" : "Your page"}
       aria-busy={any}
       tabIndex={-1}
       data-testid="eye-popup"
@@ -160,15 +161,15 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
         onClose(true);
       }}
     >
-      {asking ? (
+      {asking || leaving ? (
         <div className="eye-part">
           <h2>Sign out of everything?</h2>
           <p>All your tabs close, and what Wright is reading stops. Every site forgets you. Files you saved stay.</p>
           <div className="eye-acts">
-            <Button size="row" variant="danger" loading={any} onClick={() => void signOutOfEverything()}>
+            <Button size="row" variant="danger" loading={leaving} onClick={() => press({ do: "sign-out-of-everything" })}>
               Sign out of everything
             </Button>
-            <Button size="row" disabled={any} onClick={() => setAsking(false)}>
+            <Button size="row" disabled={leaving} onClick={() => setAsking(false)}>
               Cancel
             </Button>
           </div>
@@ -191,7 +192,7 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
                 </div>
               </>
             ) : tab.kept === true ? (
-              <KeptTab site={site} busy={busy} off={any || unread} press={press} />
+              <KeptTab site={site} busy={busy} any={any} unread={unread} press={press} />
             ) : host === "" ? null : kept.ready ? (
               <>
                 <h2>Signed in on this page?</h2>
@@ -211,6 +212,7 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
                 <p>Set it up in {WORDS.settingsApp}. Until then sites forget you when you quit Studio.</p>
               </>
             )}
+            {any && mine === undefined ? <p className="eye-quiet">Studio is still working on what you pressed before.</p> : null}
             {said === undefined || said.kind === "not-lasting" ? null : (
               <p className={said.kind === "failed" ? "eye-failed" : "eye-quiet"} role={said.kind === "failed" ? "alert" : "status"}>
                 {said.body}
@@ -244,7 +246,7 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
                   ))}
                 </ul>
               )}
-              <button type="button" className="eye-all" disabled={any} onClick={() => setAsking(true)}>
+              <button type="button" className="eye-all" onClick={() => setAsking(true)}>
                 Sign out of everything…
               </button>
             </div>
@@ -255,10 +257,11 @@ function EyePopup({ api, tab: now, eye, onClose }: PopupProps) {
   );
 }
 
-function KeptTab({ site, busy, off, press }: { readonly site: KeptSite | undefined; readonly busy: string | undefined; readonly off: boolean; readonly press: (action: KeptTabsAction) => void }): ReactNode {
+function KeptTab({ site, busy, any, unread, press }: { readonly site: KeptSite | undefined; readonly busy: string | undefined; readonly any: boolean; readonly unread: boolean; readonly press: (action: KeptTabsAction) => void }): ReactNode {
   // A kept tab can go on to a site that isn't one of them. Then there is nothing to say about that site.
   if (site === undefined) return null;
   const { name } = site;
+  const off = any || unread;
   if (!site.saved)
     return (
       <>
@@ -276,7 +279,7 @@ function KeptTab({ site, busy, off, press }: { readonly site: KeptSite | undefin
       <h2>You stay signed in to {name}</h2>
       <p>Its tabs lock five minutes after you last used one, and with the screen.</p>
       <div className="eye-acts">
-        <Button size="row" disabled={off} onClick={() => press({ do: "lock" })}>
+        <Button size="row" disabled={unread} onClick={() => press({ do: "lock" })}>
           Lock now
         </Button>
         <Button size="row" variant="danger" loading={busy === "sign-out"} disabled={off && busy !== "sign-out"} onClick={() => press({ do: "sign-out", name })}>

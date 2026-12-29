@@ -25,7 +25,7 @@ describe("the answers", () => {
     keep.mockResolvedValue({ kept: true, saved: true, left: false, also: [] });
     expect(await act()).toEqual({ ok: true });
     keep.mockResolvedValue({ kept: true, saved: false, left: true, also: ["mail.test"] });
-    expect(await act()).toEqual({ ok: true, left: true, also: ["mail.test"] });
+    expect(await act()).toEqual({ ok: true, left: true, unsaved: true, also: ["mail.test"] });
   });
   it("tell a no of the owner's from a failure, and nothing finer", async () => {
     for (const [why, said] of [["cancelled", "cancelled"], ["refused", "refused"], ["locked_out", "failed"], ["unavailable", "failed"]] as const) {
@@ -33,8 +33,10 @@ describe("the answers", () => {
       expect(await keptTabsAct(sites, { do: "unlock" })).toEqual({ ok: false, why: said });
       expect(await keptTabsAct(sites, { do: "sign-out-of-everything" })).toEqual({ ok: false, why: said });
     }
-    expect(await keptTabsAct(sitesOf({ open: () => false, locked: () => false }), { do: "open", name: "shop.test" })).toEqual({ ok: false, why: "no-room" });
-    expect(await keptTabsAct(sitesOf({ open: () => false, locked: () => true }), { do: "open", name: "shop.test" })).toEqual({ ok: false, why: "locked" });
+    const listed = [{ name: "shop.test", since: "", saved: true, tabs: [] }];
+    for (const [locked, sites, why] of [[false, listed, "no-room"], [false, [], "failed"], [true, [], "locked"]] as const) {
+      expect(await keptTabsAct(sitesOf({ open: () => false, locked: () => locked, sites: () => sites }), { do: "open", name: "shop.test" })).toEqual({ ok: false, why });
+    }
     expect(await keptTabsAct(sitesOf({ saveAgain: async () => "not-saved" }), { do: "save", name: "shop.test" })).toEqual({ ok: false, why: "failed" });
   });
   it("while locked there is a number and no name", async () => {

@@ -484,14 +484,15 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     if (site === undefined) return refused(tabs.tabs("kept").some((tab) => tab.id === id) ? "already" : "failed");
     // The whole name: two that share an ending can be two people's.
     const still = (): boolean => siteAt(addressOf(id) ?? "") === site && (host === undefined || nameAt(addressOf(id) ?? "") === host);
-    if (!still()) return refused("moved");
+    const gone = (): KeepRefusal => (addressOf(id) === undefined ? "failed" : "moved");
+    if (!still()) return refused(gone());
     const { ready } = await look();
     if (round !== mine) return refused("locked");
     if (!ready) return refused("no-finger");
     if (!(await unlock()).ok || round !== mine) return refused("locked");
     if (listed.some((one) => one.site === site)) return refused("already");
     const visits = tabs.visits(id);
-    if (!still()) return refused("moved");
+    if (!still()) return refused(gone());
     if (visits === undefined) return refused("failed");
     const been = [...visits].filter(([, visit]) => visit.before !== true).map(([host, turns]) => ({ site: siteOf(host), ...turns }));
     const since = Math.min(...been.filter((one) => one.site === site).map((one) => one.first));
@@ -532,7 +533,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
           if (why !== undefined) break;
           const now = await here();
           if (round !== mine) why = "locked";
-          else if (!still()) why = "moved";
+          else if (!still()) why = gone();
           else if (!lasts(now)) why = "not-lasting";
           if (why !== undefined || copies === COPIES || values(now) === values(cookies)) break;
           cookies = now;
@@ -543,7 +544,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       const address = addressOf(id);
       if (why !== undefined || address === undefined) {
         await putBack();
-        return why ?? "moved";
+        return why ?? "failed";
       }
       // From here to the last tab nothing else can come in between.
       const one: KeptSite = { name: new URL(address).hostname.replace(/^www\./, ""), site, through, since: new Date().toISOString(), address: plain(address) };

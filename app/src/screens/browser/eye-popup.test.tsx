@@ -30,7 +30,7 @@ beforeEach(() => {
   kept = OPEN;
   answer = () => ({ ok: true });
   fake = fakeBridge();
-  vi.spyOn(menubarActions, "toast").mockImplementation(() => undefined);
+  vi.spyOn(menubarActions, "toast");
   fake.route("GET /browser/tasks", () => ok({ running: null, tasks: [] }));
   fake.route("GET /agents", () => ok({ agents: [] }));
   api = fake.bridge;
@@ -51,6 +51,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  for (const { id } of menubarActions.getSnapshot().toasts) menubarActions.dismiss(id);
 });
 
 const settle = () => acts(async () => void (await new Promise((done) => setTimeout(done, 0))));
@@ -226,7 +227,93 @@ describe("when things cross", () => {
     kept = LOCKED;
     acts(() => (tell({ tabs: [BOOKS], open: 1 }), changed()));
     await done({ ok: false, why: "failed" });
-    expect(toasts()).toEqual(["You are still signed in to fernhill.example."]);
+    expect(toasts()).toEqual(["You are still signed in to a site."]);
+  });
+  it("signing out of everything goes ahead of a press that waits for a finger, and that one says nothing more", async () => {
+    await look(BOOKS);
+    const done = later();
+    await press("I'm signed in");
+    answer = () => ({ ok: true });
+    await press("Sign out of everything…");
+    await press("Sign out of everything");
+    await settle();
+    expect(did.map((one) => one.do)).toEqual(["keep", "sign-out-of-everything"]);
+    await done({ ok: false, why: "locked" });
+    expect(toasts()).toEqual([]);
+  });
+  it("signing out of everything isn't lost while Wright's reading is being stopped", async () => {
+    await look(BOOKS);
+    let stopped = (): void => undefined;
+    fake.route("GET /browser/tasks", () => new Promise((resolve) => (stopped = () => resolve(ok({ running: null, tasks: [] })))));
+    await press("Sign out of everything…");
+    await press("Sign out of everything");
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(eye());
+    expect(within(popup()).queryByRole("button", { name: "I'm signed in" })).toBeNull();
+    await acts(async () => stopped());
+    await settle();
+    expect(did).toEqual([{ do: "sign-out-of-everything" }]);
+  });
+  it("locks at once while another tab waits for a finger, and says why the rest waits", async () => {
+    await look(BOOKS);
+    later();
+    await press("I'm signed in");
+    acts(() => tell({ tabs: [BOOKS, FERN], open: 2 }));
+    fireEvent.click(eye());
+    await settle();
+    expect(said()).toContain("still working on what you pressed before");
+    expect(within(popup()).getByRole<HTMLButtonElement>("button", { name: "Sign out" }).disabled).toBe(true);
+    await acts(async () => void (await new Promise((done) => setTimeout(done, 1_050))));
+    await press("Lock now");
+    expect(did.map((one) => one.do)).toEqual(["keep", "lock"]);
+  });
+  it("what came of it is said in a message when the page is elsewhere by then, before or after the answer", async () => {
+    const away = () => acts(() => tell({ tabs: [{ ...BOOKS, address: "https://bank.example/" }], open: 1 }));
+    await look(BOOKS);
+    const done = later();
+    await press("I'm signed in");
+    away();
+    await done({ ok: false, why: "moved" });
+    expect(toasts()).toEqual(["Your sign-in to harbourbooks.example isn't kept."]);
+    acts(() => tell({ tabs: [BOOKS], open: 1 }));
+    await acts(async () => void (await new Promise((after) => setTimeout(after, 1_050))));
+    const again = later();
+    await press("I'm signed in");
+    await again({ ok: false, why: "moved" });
+    expect(toasts()).toHaveLength(1);
+    away();
+    expect(toasts()).toHaveLength(2);
+  });
+  it("a sign-in that is kept but not saved is said when the pop-up is closed", async () => {
+    await look(BOOKS);
+    const done = later();
+    await press("I'm signed in");
+    fireEvent.pointerDown(document.body);
+    await done({ ok: true, unsaved: true });
+    expect(toasts()).toEqual(["Your sign-in to harbourbooks.example isn't saved."]);
+  });
+  it("a lock takes the names out of the messages too, and while another screen is open", async () => {
+    await look(BOOKS);
+    const done = later();
+    await press("Open fernhill.example");
+    fireEvent.pointerDown(document.body);
+    await done({ ok: false, why: "no-room" });
+    cleanup();
+    kept = LOCKED;
+    changed();
+    expect(menubarActions.getSnapshot().toasts.map(({ title }) => title)).toEqual(["The site didn't open."]);
+    (api.keptTabs as { get: unknown }).get = () => new Promise(() => undefined);
+    await look(BOOKS, LOCKED);
+    expect(said()).not.toContain("fernhill.example");
+  });
+  it("an unlock pressed twice is asked and answered once", async () => {
+    await look(BOOKS, LOCKED);
+    const done = later();
+    await press("Unlock");
+    fireEvent.click(page.getByRole("button", { name: /locked tab/ }));
+    await done({ ok: false, why: "failed" });
+    expect([did, toasts()]).toEqual([[{ do: "unlock" }], []]);
+    expect(within(popup()).getByRole("alert")).toBeTruthy();
   });
   it("a lock takes the names away before anybody has asked again", async () => {
     await look(BOOKS);

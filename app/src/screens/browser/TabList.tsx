@@ -7,7 +7,7 @@ import { GLOBE } from "../../components/icons/globe";
 import { showKeys } from "../../platform/keys";
 import { WrightMark } from "../../shell/WrightFigure";
 import { act, goToWright, tabName, useOwnTabs } from "./own-tabs";
-import { LOCK, unlock, useKeptTabs } from "./kept-tabs";
+import { LOCK, pressKept, useKeptTabs } from "./kept-tabs";
 import { useBrowserNow } from "./task";
 
 /** ↑ and ↓ move through the list, whatever each entry is. */
@@ -95,7 +95,7 @@ export function TabList({ api }: { readonly api: StudioBridge }) {
       ))}
       {locked && waiting > 0 ? (
         <li>
-          <button type="button" className="tab-entry tab-locked" data-tip={`${lockedTabs(waiting)}. Unlock`} onClick={() => void unlock(api)}>
+          <button type="button" className="tab-entry tab-locked" data-tip={`${lockedTabs(waiting)}. Unlock`} onClick={() => void pressKept(api, { do: "unlock" })}>
             <Glyph className="tab-glyph">{LOCK}</Glyph>
             <span className="nav-text">{lockedTabs(waiting)}</span>
             <span className="tab-unlock">Unlock</span>

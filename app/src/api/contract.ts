@@ -5609,7 +5609,8 @@ export type KeptTabsAction =
  */
 export type KeptTabsWhy = "cancelled" | "refused" | "failed" | "no-room" | "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "off";
 /** After keeping. `left`: an ordinary tab may still be signed in there. `also`: kept sites that had signed in through this one. */
-export type KeptTabsAnswer = { readonly ok: true; readonly left?: true; readonly also?: readonly string[] } | { readonly ok: false; readonly why: KeptTabsWhy };
+/** `unsaved`: kept, but the file couldn't be written. */
+export type KeptTabsAnswer = { readonly ok: true; readonly left?: true; readonly unsaved?: true; readonly also?: readonly string[] } | { readonly ok: false; readonly why: KeptTabsWhy };
 
 /** `window.api.keptTabs`. */
 export interface KeptTabsBridge {
