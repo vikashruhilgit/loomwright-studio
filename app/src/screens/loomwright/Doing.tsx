@@ -5,7 +5,7 @@
 //
 // The parts Loomwright has no report for yet (steps, trials, reviewers) keep their place and say so.
 import { Fragment, type ReactNode, type RefObject, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
-import type { LoomwrightDoingFeature, LoomwrightDoingFeaturePart, LoomwrightDoingProject, LoomwrightDoingResponse, LoomwrightDoingShare, LoomwrightDoingTotals, StudioBridge } from "../../api/contract";
+import type { LoomwrightDoingAskResponse, LoomwrightDoingFeature, LoomwrightDoingFeaturePart, LoomwrightDoingProject, LoomwrightDoingResponse, LoomwrightDoingShare, LoomwrightDoingTotals, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { FailureLine } from "../../components/Failure/Failure";
@@ -15,7 +15,8 @@ import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
 import { replyFailed } from "../schedules/model";
 import { safe } from "../settings/model";
-import { readDoing, refreshWorkspace, usePolledRead } from "./cockpit-api";
+import { type PolledRead, readDoing, readDoingAsk, refreshWorkspace, usePolledRead } from "./cockpit-api";
+import { DoingAsk, SendToProductOwner, featureText, loomwrightProject } from "./DoingAsk";
 import {
   type Catches,
   DOING_REPORTS,
@@ -67,6 +68,8 @@ export interface DoingProps {
 
 export function Doing({ api, project, pollMs, onProject, refreshRef, onOffline }: DoingProps) {
   const { read, reload } = usePolledRead<LoomwrightDoingResponse>(`doing:${project ?? "all"}`, () => readDoing(api, project), anyReading, pollMs);
+  // Read again with the figures, so what is shown as sent is made from the ones on the page.
+  const ask = usePolledRead<LoomwrightDoingAskResponse>(`doing-ask:${project ?? "all"}`, () => readDoingAsk(api, project), (a) => a.running !== null, pollMs);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState<Told | undefined>(undefined);
   const mounted = useRef(true);
@@ -78,6 +81,15 @@ export function Doing({ api, project, pollMs, onProject, refreshRef, onOffline }
   }, []);
   const view = read.lastOk;
   const { latest } = read;
+  // When a report was read again, what the ask box would send is read again too.
+  const readAt = view === undefined ? "" : view.projects.map((p) => p.reports.map((r) => `${r.read_at}${r.result}`).join()).join();
+  const askAgain = useRef(ask.reload);
+  askAgain.current = ask.reload;
+  const seen = useRef("");
+  useEffect(() => {
+    if (seen.current !== "" && seen.current !== readAt) askAgain.current();
+    if (readAt !== "") seen.current = readAt;
+  }, [readAt]);
   const gone = latest?.kind === "refused" && latest.status === 404;
   const offline = latest?.kind === "unreachable";
   useEffect(() => {
@@ -98,6 +110,7 @@ export function Doing({ api, project, pollMs, onProject, refreshRef, onOffline }
     const first = told[0];
     setFailed(first === undefined || told.length === 1 ? first : { text: `For ${told.length} projects: ${first.text}`, report: first.report });
     reload();
+    ask.reload();
   };
   useImperativeHandle(refreshRef, () => () => void refresh());
 
@@ -124,7 +137,7 @@ export function Doing({ api, project, pollMs, onProject, refreshRef, onOffline }
   } else if (view.projects.length === 0) {
     body = <Note testId="doing-empty">No saved projects yet, so there is nothing to show.</Note>;
   } else {
-    body = <Results view={view} names={names} />;
+    body = <Results api={api} view={view} names={names} ask={ask} />;
   }
 
   return (
@@ -164,8 +177,14 @@ export function Doing({ api, project, pollMs, onProject, refreshRef, onOffline }
   );
 }
 
-function Results({ view, names }: { readonly view: LoomwrightDoingResponse; readonly names: Names }) {
+function Results({ api, view, names, ask }: { readonly api: StudioBridge; readonly view: LoomwrightDoingResponse; readonly names: Names; readonly ask: PolledRead<LoomwrightDoingAskResponse> }) {
   const shown = shownProjects(view);
+  const figures = ask.read.lastOk?.sends?.figures ?? [];
+  const to = loomwrightProject(view.projects, view.workspace);
+  const send: SendFeature = (f) => {
+    const own = figures.filter((line) => line.feature === f.id).map((line) => line.text);
+    return own.length === 0 ? null : <SendToProductOwner to={to} finding={`feature-${f.id}`} text={featureText(f, own)} about={featureName(f)} />;
+  };
   return (
     <>
       <Problems shown={shown} names={names} />
@@ -173,11 +192,12 @@ function Results({ view, names }: { readonly view: LoomwrightDoingResponse; read
       <Steps />
       <div className="doing-main">
         <div className="doing-left">
-          <Scorecard view={view} shown={shown} names={names} />
+          <Scorecard view={view} shown={shown} names={names} send={send} />
           <NotMeasured shown={shown} />
         </div>
-        <aside className="doing-side" aria-label="Trials and reviewers">
+        <aside className="doing-side" aria-label="Trials, a model's view and reviewers">
           <Trials />
+          <DoingAsk api={api} project={view.workspace} projects={view.projects} ask={ask} />
           <Reviewers />
         </aside>
       </div>
@@ -375,7 +395,10 @@ function Verdicts({ feature, names }: { readonly feature: LoomwrightDoingFeature
   );
 }
 
-function Scorecard({ view, shown, names }: { readonly view: LoomwrightDoingResponse; readonly shown: readonly LoomwrightDoingProject[]; readonly names: Names }) {
+/** The "Send to product owner" of one feature, or nothing to send. */
+type SendFeature = (feature: LoomwrightDoingFeature) => ReactNode;
+
+function Scorecard({ view, shown, names, send }: { readonly send: SendFeature; readonly view: LoomwrightDoingResponse; readonly shown: readonly LoomwrightDoingProject[]; readonly names: Names }) {
   const id = useId();
   const features = inOrder(view.features);
   const older = countsOnlyText(shown);
@@ -410,7 +433,7 @@ function Scorecard({ view, shown, names }: { readonly view: LoomwrightDoingRespo
           </thead>
           <tbody>
             {features.map((f) => (
-              <FeatureRows key={f.id} feature={f} names={names} />
+              <FeatureRows key={f.id} feature={f} names={names} send={send} />
             ))}
           </tbody>
         </table>
@@ -424,7 +447,7 @@ function Scorecard({ view, shown, names }: { readonly view: LoomwrightDoingRespo
   );
 }
 
-function FeatureRows({ feature, names }: { readonly feature: LoomwrightDoingFeature; readonly names: Names }) {
+function FeatureRows({ feature, names, send }: { readonly send: SendFeature; readonly feature: LoomwrightDoingFeature; readonly names: Names }) {
   const [open, setOpen] = useKept(`doing:feature:${feature.id}`, false);
   const id = useId();
   const now = new Date();
@@ -481,7 +504,12 @@ function FeatureRows({ feature, names }: { readonly feature: LoomwrightDoingFeat
               </tr>
             ))}
       <tr id={id} className="doing-more" hidden={!open}>
-        <td colSpan={5}>{open ? <FeatureMore feature={feature} names={names} /> : null}</td>
+        <td colSpan={5}>{open ? (
+          <>
+            <FeatureMore feature={feature} names={names} />
+            <p className="doing-feature-send">{send(feature)}</p>
+          </>
+        ) : null}</td>
       </tr>
     </>
   );

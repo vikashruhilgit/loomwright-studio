@@ -14,6 +14,8 @@
 // `loop-evidence` prints no run ids, so its figures are never added.
 //
 // Everything read here is untrusted report data: text is one line, cleaned and clipped, and never followed.
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { oneLine } from "../automate/text-rules.js";
 
 export const SCORECARD_REPORT = "feature-scorecard";
@@ -28,6 +30,18 @@ const TEXT_MAX = 400;
 const FEATURES_MAX = 200;
 const MONTHS_MAX = 240;
 const NOTES_MAX = 20;
+
+/** Whether `path` holds Loomwright's own source: its plugin folder names itself so. Reads one small file. */
+export function isLoomwrightSource(path: string): boolean {
+  try {
+    const manifest = join(path, "loomwright", ".claude-plugin", "plugin.json");
+    const at = lstatSync(manifest);
+    if (!at.isFile() || at.size > 64 * 1024) return false;
+    return (JSON.parse(readFileSync(manifest, "utf8")) as { name?: unknown } | null)?.name === "loomwright";
+  } catch {
+    return false;
+  }
+}
 
 // ---- What the view is made from ---------------------------------------------------------------------------------
 
@@ -53,6 +67,8 @@ export interface DoingProjectInput {
   /** The installed Loomwright's version, or null when none resolves. */
   readonly plugin_version: string | null;
   readonly problem: "workspace_unavailable" | "loomwright_unavailable" | null;
+  /** The project is Loomwright's own source (`isLoomwrightSource`). */
+  readonly is_loomwright: boolean;
   readonly reports: readonly DoingReportInput[];
 }
 
@@ -78,6 +94,8 @@ export interface DoingProject {
   readonly repo: string | null;
   readonly plugin_version: string | null;
   readonly problem: "workspace_unavailable" | "loomwright_unavailable" | null;
+  /** Loomwright's own source: where a finding about Loomwright becomes a requirement (D287). */
+  readonly is_loomwright: boolean;
   readonly reports: readonly DoingReport[];
   /** Whether its scorecard carries Loomwright's plain verdicts; null when it has no scorecard. */
   readonly plain_verdicts: boolean | null;
@@ -390,6 +408,7 @@ export function doingView(inputs: readonly DoingProjectInput[], workspace: numbe
       repo: input.repo,
       plugin_version: input.plugin_version,
       problem: input.problem,
+      is_loomwright: input.is_loomwright,
       reports: [reportOf(scorecardIn, scorecard !== null), reportOf(loopIn, loop !== null)],
       plain_verdicts: scorecard === null ? null : scorecard.plain,
       new_reports: input.reports.filter((r) => r.declared && !SHOWN_ELSEWHERE.has(r.report) && !(DOING_REPORTS as readonly string[]).includes(r.report)).map((r) => r.report),

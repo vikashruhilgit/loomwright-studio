@@ -18,6 +18,7 @@ const project = (id: number, over: Partial<LoomwrightDoingProject> = {}): Loomwr
   repo: `acme/p${id}`,
   plugin_version: "19.4.0",
   problem: null,
+  is_loomwright: false,
   reports: ["feature-scorecard", "loop-evidence"].map((report) => ({ report, declared: true, running: false, read_at: AT, result: "ok" as const, reason: null, stale: false, plugin_version: "19.4.0" })),
   plain_verdicts: true,
   new_reports: [],
@@ -67,6 +68,7 @@ function kernel(answer: LoomwrightDoingResponse | (() => ReturnType<typeof refus
   const fake = fakeBridge();
   fake.route("GET /loomwright/overview", () => ok({ workspaces: [row(1)] }));
   fake.route("GET /loomwright/doing", () => (typeof answer === "function" ? answer() : ok(answer)));
+  fake.route("GET /loomwright/doing/ask", () => ok({ sends: null, running: null, opinion: null, failed: null }));
   fake.route("POST /loomwright/workspaces/:id/refresh", (req) => ok({ workspace_id: Number(req.params?.id), started: [], joined: [], skipped: [] }));
   return fake;
 }

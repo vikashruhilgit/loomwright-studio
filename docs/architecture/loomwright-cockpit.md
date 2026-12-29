@@ -48,6 +48,9 @@ Every route is an owner route behind the API's bearer token, which no session ho
 <br>- **Search (lc-8).** `?q=` (at most 200 characters, else `400 invalid_input`) keeps only the runs that hold every space-separated term, case-insensitive. The text searched is each run's id, title, status, pause reason, source and origin, and each item's path, check-off, reason, branch, status and PR numbers (`#348`). The search covers every run before the page is cut, `total` counts the matches, and the text is matched as plain text, never run. In the app, one search box above the tab panel filters every tab by the same rule (Requirements, Runs, Cleanup, Setup, Insights, Actions), and the overview has its own. Runs sends the text to the kernel 250 ms after typing pauses; the others filter what they hold.
 <br>- **Cost.** The meta reads are one `ls-tree` per listing and one `cat-file --batch` per set of objects, and parsed files are cached by blob id (by path, mtime and size for checkout files). |
 | `GET /loomwright/doing` | D286, read only: "How Loomwright is doing". One view over the stored `feature-scorecard` and `loop-evidence` of every saved project, or of one (`?workspace=<id>`, `404` when it isn't saved). It starts no report ([below](#how-loomwright-is-doing-d286)). |
+| `GET /loomwright/doing/ask` | D287, read only: the text a press would send for the same `?workspace=`, with its digest and figures (`sends`, null with no figure), the ask that is running, the newest opinion, and the newest ask that ended without one. |
+| `POST /loomwright/doing/ask` | D287, the owner's press: `{workspace, model, digest}`. Refused with nothing sent or kept when the figures changed (`409 figures_changed`), one is running, the kill switch is on, or admission says no. A session gets 403. |
+| `POST /loomwright/doing/ask/stop` | D287: stops the running one. A session gets 403. |
 
 A workspace id that is not a positive integer, or that names no saved workspace, is `404 not_found`.
 
@@ -184,3 +187,7 @@ A marked session is refused both `POST`s before their body is read (`403 session
 - **Results of runs** (`totals`) carry no run ids, so they stay one row per project.
 - **`plain_verdicts: false`** is a scorecard without Loomwright's plain verdict; the page shows counts and names the version.
 - **`new_reports`** are declared reports that neither this page nor another Studio page draws. The page names them and links to Insights.
+
+### Asking a model (D287)
+
+`kernel/src/loomwright/doing-ask.ts` turns the view into numbered figures and one prompt, starts one session with no tools, and reads its last words as JSON findings. Each is stored in `doing_asks` (migration 61) with the words of the figures it named; an unknown number is dropped, and a finding with none is a guess. `is_loomwright` on a project says its folder holds Loomwright's own source. `DoingAsk.tsx` draws the box; "Send to product owner" puts the words in a draft and opens `#/loomwright/<id>/requirements?finding=<name>`, whose form reads that draft.

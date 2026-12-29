@@ -416,3 +416,61 @@
     width: 8.5rem;
   }
 }
+
+/* Ask a model for its view (D287) */
+.doing-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.doing-ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.doing-ask-row > :first-child {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+.doing-ask-text {
+  max-height: 20rem;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--type-caption-size);
+}
+.doing-opinion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+.doing-opinion > ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.doing-opinion > ul > li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.doing-based-on {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.doing-feature-send {
+  padding: var(--space-2) var(--space-4);
+}
+.doing-feature-send:empty {
+  display: none;
+}

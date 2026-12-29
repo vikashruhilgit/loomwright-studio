@@ -25,6 +25,7 @@ const project = (id: number, scorecard: unknown, over: Partial<DoingProjectInput
   repo: `acme/p${id}`,
   plugin_version: "19.4.0",
   problem: null,
+  is_loomwright: false,
   reports: [report("feature-scorecard", scorecard), report("loop-evidence", loop)],
   ...over,
 });

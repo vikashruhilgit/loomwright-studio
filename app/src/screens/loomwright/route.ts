@@ -132,6 +132,11 @@ export function threadLink(workspace: number, thread: number): string {
   return `${workspaceLink(workspace, "requirements")}?thread=${thread}`;
 }
 
+/** D287: the Requirements tab's new-requirement form, filled in with a finding: `#/loomwright/<id>/requirements?finding=<name>`. */
+export function findingLink(workspace: number, finding: string): string {
+  return `${workspaceLink(workspace, "requirements")}?finding=${encodeURIComponent(finding)}`;
+}
+
 /** D193: the Requirements tab's To do list, at `folder`'s items: `#/loomwright/<id>/requirements?folder=<name>`. */
 export function requirementsFolderLink(workspace: number, folder: string): string {
   return `${workspaceLink(workspace, "requirements")}?${folder === "" ? "show=todo" : `folder=${encodeURIComponent(folder)}`}`;

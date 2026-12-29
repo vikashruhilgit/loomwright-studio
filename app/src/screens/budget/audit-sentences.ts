@@ -1620,6 +1620,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const step = `The requirements step you approved${withText(reader(p)("approval_id"), " on card ")}`;
     return fields(p).waits === true ? `${step} waits for other work in the project to finish, then starts by itself.` : `${step} no longer starts by itself: it goes on with your next message there.`;
   },
+  // D287: your press for a model's view of how Loomwright is doing: `{id, model, by}`, then `{id, status, outcome}`.
+  doing_ask_started: (p) => `You asked ${reader(p)("model") ?? "a model"} for its view of how Loomwright is doing.`,
+  doing_ask_ended: (p) => {
+    const status = reader(p)("status");
+    if (status === "done") return "A model gave its view of how Loomwright is doing.";
+    return status === "stopped" ? "You stopped a model that was looking at how Loomwright is doing." : "A model's view of how Loomwright is doing ended without an answer.";
+  },
   auth_provider_chosen: (p) => {
     const g = reader(p);
     return `You chose ${g("to") ?? "an auth provider"} for every session${withText(g("from"), " (was ")}${g("from") === undefined ? "" : ")"}.`;

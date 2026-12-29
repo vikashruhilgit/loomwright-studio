@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286"
+  | "d286" | "d287"
   | "brain"
   | "notifications"
   | "approvals"
@@ -388,6 +388,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
   { method: "GET", path: "/loomwright/doing", origin: "d286" },
+  { method: "GET", path: "/loomwright/doing/ask", origin: "d287" },
+  { method: "POST", path: "/loomwright/doing/ask", origin: "d287" },
+  { method: "POST", path: "/loomwright/doing/ask/stop", origin: "d287" },
   { method: "GET", path: "/loomwright/setup-review", origin: "d225" },
   { method: "POST", path: "/loomwright/setup-review/read", origin: "d225" },
   { method: "POST", path: "/loomwright/setup-review/lines", origin: "d225" },
@@ -2421,7 +2424,7 @@ export interface BudgetCapWindowReading {
  * session); the kernel never backfills one. `lane_builds` (D189) is not a start reason: it is the use of a parallel
  * run's lanes, which their coordinator records, so it is work and never counts as the coordinator's.
  */
-export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "owner_help" | "other" | "unknown";
+export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "owner_help" | "owner_ask" | "other" | "unknown";
 
 /** D160: one start reason's use over a window. `cost_estimate_usd` is an "≈ at API rates" estimate only (D24). */
 export interface BudgetStartReasonRow {
@@ -3020,6 +3023,9 @@ export interface ContractRouteMap {
   "POST /away/keep": Route<NoQuery, undefined, AwayResponse>;
   "GET /loomwright/overview": Route<NoQuery, undefined, LoomwrightOverviewResponse>;
   "GET /loomwright/doing": Route<LoomwrightDoingQuery, undefined, LoomwrightDoingResponse>;
+  "GET /loomwright/doing/ask": Route<LoomwrightDoingQuery, undefined, LoomwrightDoingAskResponse>;
+  "POST /loomwright/doing/ask": Route<undefined, LoomwrightDoingAskBody, LoomwrightDoingAskStarted>;
+  "POST /loomwright/doing/ask/stop": Route<undefined, undefined, LoomwrightDoingAskStarted>;
   "GET /loomwright/workspaces/:id": Route<NoQuery, undefined, LoomwrightWorkspaceResponse>;
   "POST /loomwright/workspaces/:id/refresh": Route<NoQuery, LoomwrightRefreshBody, LoomwrightRefreshResponse>;
   "GET /loomwright/workspaces/:id/modes": Route<NoQuery, undefined, LoomwrightModesResponse>;
@@ -5077,6 +5083,8 @@ export interface LoomwrightDoingProject {
   readonly repo: string | null;
   readonly plugin_version: string | null;
   readonly problem: "workspace_unavailable" | "loomwright_unavailable" | null;
+  /** Loomwright's own source, where a finding about it becomes a requirement (D287). */
+  readonly is_loomwright: boolean;
   readonly reports: readonly LoomwrightDoingReport[];
   /** Whether its scorecard carries Loomwright's plain verdicts; null when it has no scorecard. */
   readonly plain_verdicts: boolean | null;
@@ -5170,6 +5178,52 @@ export interface LoomwrightDoingResponse {
   readonly features: readonly LoomwrightDoingFeature[];
   /** Loomwright's verdict rule in its own words; one per wording. */
   readonly rules: readonly string[];
+}
+
+/** `POST /loomwright/doing/ask` (D287): `digest` is that of the text the owner was shown (`sends.digest`). */
+export interface LoomwrightDoingAskBody {
+  readonly workspace: number | null;
+  readonly model: string;
+  readonly digest: string;
+}
+export interface LoomwrightDoingAskStarted {
+  readonly id: number;
+}
+
+export interface LoomwrightDoingFinding {
+  readonly finding: string;
+  readonly why: string;
+  /** The page's figures it rests on, in the kernel's words. Empty: a guess. */
+  readonly figures: readonly string[];
+}
+
+export interface LoomwrightDoingAsk {
+  readonly id: number;
+  readonly model: string;
+  readonly status: "running" | "done" | "failed" | "stopped" | "lost";
+  readonly outcome: string | null;
+  readonly started_at: string;
+  readonly ended_at: string | null;
+  readonly findings: readonly LoomwrightDoingFinding[];
+  /** null: not measured. */
+  readonly tokens: number | null;
+  /** The page's figures are no longer the ones it was sent. */
+  readonly figures_changed: boolean;
+}
+
+/** One line of the page's figures, in the kernel's words; `feature` null for the results of runs. */
+export interface LoomwrightDoingFigure {
+  readonly id: string;
+  readonly feature: string | null;
+  readonly text: string;
+}
+
+/** `GET /loomwright/doing/ask` (`kernel/src/loomwright/doing-ask.ts`): what a press would send, and the last answer. */
+export interface LoomwrightDoingAskResponse {
+  readonly sends: { readonly text: string; readonly digest: string; readonly figures: readonly LoomwrightDoingFigure[] } | null;
+  readonly running: { readonly id: number; readonly model: string; readonly started_at: string; readonly here: boolean } | null;
+  readonly opinion: LoomwrightDoingAsk | null;
+  readonly failed: LoomwrightDoingAsk | null;
 }
 
 /** `POST /loomwright/workspaces/:id/refresh`: the reports to run (absent: every resolved report). */

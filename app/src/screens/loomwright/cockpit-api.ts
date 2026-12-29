@@ -19,6 +19,9 @@ import type {
   LoomwrightRunDetailResponse,
   LoomwrightRunMetricsResponse,
   LoomwrightModesResponse,
+  LoomwrightDoingAskBody,
+  LoomwrightDoingAskResponse,
+  LoomwrightDoingAskStarted,
   LoomwrightDoingResponse,
   LoomwrightOverviewResponse,
   LoomwrightCatchUpResponse,
@@ -114,6 +117,12 @@ export const readOverview = (api: StudioBridge): Promise<Reply<LoomwrightOvervie
 /** D286: how Loomwright is doing, over every saved project or one, from its stored reports. */
 export const readDoing = (api: StudioBridge, project: number | null): Promise<Reply<LoomwrightDoingResponse>> =>
   send(api, { method: "GET", path: "/loomwright/doing", ...(project === null ? {} : { query: { workspace: String(project) } }) });
+
+/** D287: what a press would send, the ask that is running, and the last answer. */
+export const readDoingAsk = (api: StudioBridge, project: number | null): Promise<Reply<LoomwrightDoingAskResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/doing/ask", ...(project === null ? {} : { query: { workspace: String(project) } }) });
+export const startDoingAsk = (api: StudioBridge, body: LoomwrightDoingAskBody): Promise<Reply<LoomwrightDoingAskStarted>> => send(api, { method: "POST", path: "/loomwright/doing/ask", body });
+export const stopDoingAsk = (api: StudioBridge): Promise<Reply<LoomwrightDoingAskStarted>> => send(api, { method: "POST", path: "/loomwright/doing/ask/stop" });
 
 export const readWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightWorkspaceResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id", params: { id } });
