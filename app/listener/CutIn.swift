@@ -11,6 +11,9 @@ enum CutIn {
   /// These end the voice by themselves; any other word needs a second one beside it.
   private static let alone = Set(["wait", "no", "hold", "sorry", "wright"])
 
+  /// Words somebody refuses with, beside those.
+  private static let refusing = Set("stop dont not nope nah never cancel leave hang wrong moment end finish".split(separator: " ").map(String.init))
+
   static func tokens(_ s: String) -> [String] {
     s.lowercased().replacingOccurrences(of: "['’]", with: "", options: .regularExpression).split { !$0.isLetter && !$0.isNumber }.map(String.init)
   }
@@ -47,6 +50,33 @@ enum CutIn {
     // Its own words coming back can be misheard, a few of them. What the owner says is mostly new.
     if new.count * 2 < all.count { return listening.contains(all[all.count - 1]) ? .listening : .own }
     return said.count >= 2 || said.contains(where: alone.contains) ? .words : .word
+  }
+  /// Whether `heard` is Studio's own sentence coming back while the owner can stop an email (D243), or nothing. That sentence has
+  /// "no" and "stop" in it, so its words count as its own only as a piece of it: two or more in its order. Some may be misheard.
+  static func isAside(_ heard: String, _ sentence: String) -> Bool { isPiece(heard, sentence) { all, wrong in all >= 4 ? wrong * 3 <= all : all == 3 && wrong == 0 } }
+  private static func isPiece(_ heard: String, _ sentence: String, _ enough: (_ all: Int, _ wrong: Int) -> Bool) -> Bool {
+    let all = tokens(heard), own = tokens(sentence)
+    if all.isEmpty { return true }
+    if all.count == 1 { return own.contains(all[0]) && !alone.contains(all[0]) && all[0] != "stop" }
+    if " \(own.joined(separator: " ")) ".contains(" \(all.joined(separator: " ")) ") { return true }
+    // The rest in the sentence's order, with a few of them misheard. A word somebody refuses with has to follow the
+    // word before it there.
+    var at = 0, wrong = 0
+    for word in all {
+      let ends = alone.contains(word) || refusing.contains(word)
+      if ends, at == 0 || at == own.count || own[at] != word { return false }
+      if let k = own[at...].firstIndex(of: word) { at = k + 1 } else { wrong += 1 }
+    }
+    return enough(all.count, wrong)
+  }
+  /// Whether words that no sound went with may be left alone while Studio says that sentence: a piece of it, or one or two that the
+  /// reader made of the little that comes back. Never one that somebody stops it with. `over`: the sentence is, so its own "no" and
+  /// "stop" are, too, but for a longer piece of it that is written late.
+  static func isStray(_ heard: String, _ sentence: String, over: Bool = false) -> Bool {
+    let all = tokens(heard), refuses = all.contains { alone.contains($0) || refusing.contains($0) }
+    if over, refuses, all.count <= 3 { return false }
+    // No sound but its own went with these, so more of them may be misheard.
+    return isPiece(heard, sentence) { all, wrong in all >= 3 && wrong * 5 <= all * 2 } || (!sentence.isEmpty && all.count <= 2 && !refuses)
   }
   /// `heard` without the answer's own words at its start: three or more in the answer's order, or fewer that
   /// end a sentence, with something after them.

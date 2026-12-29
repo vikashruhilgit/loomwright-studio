@@ -205,7 +205,7 @@ export function countsAsOwnerSeen(method: string, path: string, client: SeenClie
   // D112: the app's heartbeat comes from a timer, never from the owner, so it would hold "seen" forever.
   if (method === "POST" && (path === APP_HEARTBEAT_PATH || path === APP_FAILURES_PATH || path.startsWith("/browser/asks/"))) return false;
   // D243: Studio reads a card to an empty room too. The owner's yes, `finish`, and their switch count.
-  if (method === "POST" && /^\/voice-approval\/[^/]+\/(?:read|listen|heard|stop)$/.test(path)) return false;
+  if (method === "POST" && /^\/voice-approval\/[^/]+\/(?:read|listen|heard|toned|stop)$/.test(path)) return false;
   if (client === "app") return true;
   return CLI_SEEN_ROUTES.some((route) => route.test(`${method} ${path}`));
 }

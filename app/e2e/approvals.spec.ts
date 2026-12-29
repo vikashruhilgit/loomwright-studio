@@ -65,7 +65,7 @@ type Theme = (typeof THEMES)[number];
 const STATES = ["empty", "loading", "error", "waiting", "populated", "decided"] as const;
 type State = (typeof STATES)[number];
 
-const ALWAYS_SENTENCE = "always needs an approval the rail held from a playbook session; approve it once";
+const ALWAYS_SENTENCE = "Always works only for a card a playbook asked for, so there is no standing allowance for this one. Nothing was sent; allow it once or deny it.";
 const APPLIED = "The kernel created crew member Sable (version 1).";
 const AGENT_MESSAGE = "The owner allowed kernel_agent_create once. The kernel created crew member Sable; don't call it again.";
 
@@ -271,7 +271,7 @@ test("item 21b: approving the same held create without a tick posts {decision: o
   expect(JSON.stringify(approves[0]?.body)).toBe('{"decision":"once"}');
 });
 
-test("AC3: ⇧A with no playbook is disabled with the kernel's reason and sends nothing; a 409 shows the kernel's message and stays pending", async () => {
+test("AC3: with no playbook there is no Always, and ⇧A says why and sends nothing; a 409 shows the kernel's message and stays pending", async () => {
   const { kernel, fixture: started } = await startKernel({ approvals: [charterApproval(1), requestApproval(3)] });
   kernel.alwaysRefused.set(1, alwaysHeldMessage(KERNEL_AGENT_CREATE));
   const page = await openWith(started);
@@ -279,10 +279,9 @@ test("AC3: ⇧A with no playbook is disabled with the kernel's reason and sends 
   await page.keyboard.press("j");
   await expect(selectedRow(page)).toHaveAttribute("data-key", "3");
   const always = page.getByRole("button", { name: /^Always for this playbook/ });
-  await expect(always).toBeDisabled();
-  await expect(page.getByTestId("always-reason")).toHaveText(ALWAYS_SENTENCE);
+  await expect(always).toHaveCount(0);
   await page.keyboard.press("Shift+A");
-  await page.waitForTimeout(300);
+  await expect(page.getByTestId("approval-notice")).toHaveText(ALWAYS_SENTENCE);
   expect(kernel.posts).toHaveLength(0);
 
   await page.keyboard.press("k");

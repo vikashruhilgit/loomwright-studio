@@ -1,22 +1,15 @@
-// Studio's window. Where the page of a browser task may be shown (D230), what Studio draws lies above that page: dialogs, the
-// command palette, messages and tooltips over a page that stays in sight. Where the page is, Studio draws nothing and it shows
-// through (`src/screens/browser/browser.css`). Everywhere else the window is a plain `BrowserWindow`.
+// Studio's window: a `BaseWindow` that holds everything Studio draws in one see-through view, so that a web page can lie below
+// it and dialogs, the command palette, messages and tooltips lie over that page (D230). A `BrowserWindow` can't do that: its own
+// drawing always stays below a view that is added, also after being moved.
 //
-// A `BrowserWindow` can't do both: its own drawing always stays below a view that is added, also after being moved. So the other
-// kind is a `BaseWindow` that holds Studio in a view and has the few things a `BrowserWindow` does by itself.
-import { BaseWindow, BrowserWindow, WebContentsView } from "electron";
+// `webContents` is here as on a `BrowserWindow`, and so are the few things that kind does by itself.
+import { BaseWindow, WebContentsView } from "electron";
 import type { BrowserWindowConstructorOptions, WebContents } from "electron";
 
 export type StudioWindow = BaseWindow & { readonly webContents: WebContents };
 
 /** `drawn` is called once, when the window has something to show. */
-export function createStudioWindow(options: BrowserWindowConstructorOptions, abovePage: boolean, drawn: () => void): StudioWindow {
-  if (!abovePage) {
-    const plain = new BrowserWindow(options);
-    plain.once("ready-to-show", drawn);
-    return plain;
-  }
-  const { webPreferences, ...frame } = options;
+export function createStudioWindow({ webPreferences, ...frame }: BrowserWindowConstructorOptions, drawn: () => void): StudioWindow {
   const window = new BaseWindow(frame);
   const view = new WebContentsView({ webPreferences });
   const { webContents } = view;
@@ -28,10 +21,11 @@ export function createStudioWindow(options: BrowserWindowConstructorOptions, abo
   };
   fit();
   window.on("resize", fit);
-  // The keyboard belongs to what Studio draws whenever the window has it.
+  // The keyboard is Studio's whenever the window has it.
   window.on("focus", () => webContents.focus());
-  // Its contents would otherwise go on without a window.
+  // Neither stays without the other: no contents that nobody sees, and no empty window.
   window.once("closed", () => webContents.close());
+  webContents.once("destroyed", () => (window.isDestroyed() ? undefined : window.close()));
   webContents.once("did-finish-load", () => (window.isDestroyed() ? undefined : drawn()));
   return Object.assign(window, { webContents });
 }

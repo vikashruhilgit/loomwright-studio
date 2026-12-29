@@ -857,8 +857,8 @@ test("AC10: every switch, button, group and status has an accessible name, the s
   for (const dot of await root.locator(".settings-dot").all()) await expect(dot).toHaveAttribute("aria-hidden", "true");
   expect(await textOf(page, IDS.health)).toMatch(/\S/);
 
-  // No place to type a secret and no sign-in: no input, no textarea, no control or link named sign in / log in / claude.ai, no "Claude Code".
-  await expect(root.locator("input, textarea, select, [contenteditable]:not([contenteditable='false'])")).toHaveCount(0);
+  // No place to type a secret and no sign-in: no input but a choice between two, no textarea, no control or link named sign in / log in / claude.ai, no "Claude Code".
+  await expect(root.locator("input:not([type='radio']), textarea, select, [contenteditable]:not([contenteditable='false'])")).toHaveCount(0);
   const controls = await root.locator("button, a, [role='button'], [role='link'], [role='switch']").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? ""));
   expect(controls.filter((name) => /(sign|log)[\s-]*in\b|claude\.ai/i.test(name) && !/^Launch at login is (on|off)$/.test(name))).toEqual([]);
   expect(await page.evaluate(() => document.body.innerText)).not.toMatch(/claude code/i);

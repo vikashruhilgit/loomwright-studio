@@ -3,7 +3,6 @@
 // (`PROVEN_ON` in electron/browser/hands-off.ts).
 //
 // It moves the pointer and brings the window to the front, so it runs only on GitHub's machines, in a step of its own.
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
@@ -15,15 +14,15 @@ import type { ElectronApplication, Locator, Page } from "@playwright/test";
 import type { StudioBrowser } from "../electron/browser/browser";
 import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE } from "../electron/browser/test-seam";
 import type { BrowserTestSetup } from "../electron/browser/test-seam";
-import { REAL_INPUT_ENV } from "../electron/hidden-window";
-import { APP_DIR, launchApp } from "./electron-harness";
+import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
 import { browserScene } from "./fixtures/browser-page";
 import type { BrowserScene } from "./fixtures/browser-page";
+import { hasRealInput, realInput } from "./real-input";
+import type { RealInput, Spot } from "./real-input";
 
-const MAC = process.platform === "darwin";
-test.skip(process.env[REAL_INPUT_ENV] !== "1" || process.env.GITHUB_ACTIONS !== "true", "It uses the real mouse and keyboard, so only GitHub's machines run it.");
+test.skip(!hasRealInput, "It uses the real mouse and keyboard, so only GitHub's machines run it.");
 
 const PAGE = `<!doctype html><title>A page</title><body style="margin:0;height:6000px"><a href="/next">Next</a>
 <input id="q" style="position:fixed;left:0;top:0;width:100%;height:100%;opacity:0.1"><script>window.n = {};
@@ -33,12 +32,13 @@ let server: Server;
 let app: ElectronApplication | undefined;
 let kernel: FixtureKernel | undefined;
 let dir = "";
+let input: RealInput;
 let scene: BrowserScene = "working";
 const stopped: string[] = [];
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-real-input-"));
-  if (MAC) execFileSync("swiftc", [join(APP_DIR, "e2e", "mac-input.swift"), "-o", join(dir, "input")]);
+  input = realInput();
   server = createServer((_req, res) => res.writeHead(200, { "Content-Type": "text/html" }).end(PAGE));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 });
@@ -48,15 +48,6 @@ test.afterAll(async () => {
   server?.close();
   if (dir !== "") rmSync(dir, { recursive: true, force: true });
 });
-
-type Spot = readonly [x: number, y: number];
-const run = (...args: (string | number)[]): void => void execFileSync(MAC ? join(dir, "input") : "xdotool", args.map(String), { stdio: ["ignore", "ignore", "inherit"] });
-const input = {
-  click: ([x, y]: Spot): void => (MAC ? run("click", x, y) : run("mousemove", x, y, "click", 1)),
-  right: ([x, y]: Spot): void => (MAC ? run("right", x, y) : run("mousemove", x, y, "click", 3)),
-  wheel: ([x, y]: Spot): void => (MAC ? run("wheel", x, y) : run("mousemove", x, y, "click", "--repeat", 5, "--delay", 40, 5)),
-  letterA: (): void => (MAC ? run("key", 0) : run("key", "a")),
-};
 
 test("the owner's hands never reach the page, and Studio keeps the keyboard", async () => {
   test.setTimeout(120_000);
@@ -100,7 +91,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   const spotOf = async (what: Locator): Promise<Spot> => {
     const box = await what.boundingBox();
     if (box === null) throw new Error("not on screen");
-    const at = await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getContentBounds());
+    const at = await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((one) => "webContents" in one)?.getContentBounds());
     return [Math.round((at?.x ?? 0) + box.x + box.width / 2), Math.round((at?.y ?? 0) + box.y + box.height / 2)];
   };
   const row = studio.getByTestId("browser-row");
@@ -113,20 +104,20 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
     await studio.waitForTimeout(300);
     await inPage("n = {}; 0");
     const spot = await spotOf(place);
-    input.wheel(spot);
+    await input.wheel(spot);
     await studio.waitForTimeout(500);
     const top = await inPage<number>("scrollY");
-    input.click(spot);
+    await input.click(spot);
     await studio.waitForTimeout(300);
-    input.letterA();
-    input.right(spot);
+    await input.key("a");
+    await input.right(spot);
     await studio.waitForTimeout(500);
     return { noticed: await inPage("n"), top };
   };
 
   expect(await browser("open", "http://site.test/")).toMatchObject({ ok: true });
   expect(await shown()).toBe(false);
-  input.click(await spotOf(row.getByRole("button", { name: "Show it" })));
+  await input.click(await spotOf(row.getByRole("button", { name: "Show it" })));
   await expect.poll(shown).toBe(true);
 
   // Nothing arrives, on this page and on the next one.
@@ -145,8 +136,8 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
     for (const kind of ["wheel", "mousedown", "keydown"]) window.addEventListener(kind, () => (got[kind] = (got[kind] ?? 0) + 1), true);
   });
   for (let tries = 1; tries <= 5; tries += 1) {
-    input.click(await spotOf(place));
-    input.letterA();
+    await input.click(await spotOf(place));
+    await input.key("a");
     await expect.poll(async () => (await inStudio()).keydown).toBe(tries);
   }
 
@@ -161,23 +152,23 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   const palette = studio.getByRole("dialog");
   await expect(palette).toBeVisible();
   expect(await shown()).toBe(true);
-  input.click(await spotOf(palette.getByRole("option", { name: /^Team/ })));
+  await input.click(await spotOf(palette.getByRole("option", { name: /^Team/ })));
   await expect(studio.getByTestId("screen-team")).toBeVisible();
   await expect.poll(shown).toBe(false);
   await studio.evaluate(() => void (window.location.hash = "#/browser"));
   await expect.poll(shown).toBe(true);
 
   // Studio's row takes real clicks while the page is there.
-  input.click(await spotOf(row.getByRole("button", { name: "What it did" })));
+  await input.click(await spotOf(row.getByRole("button", { name: "What it did" })));
   await expect.poll(shown).toBe(false);
   await expect(studio.getByRole("region", { name: "What it did" })).toBeVisible();
-  input.click(await spotOf(row.getByRole("button", { name: "What it did" })));
+  await input.click(await spotOf(row.getByRole("button", { name: "What it did" })));
   await expect.poll(shown).toBe(true);
-  input.click(await spotOf(row.getByRole("button", { name: "Move to background" })));
+  await input.click(await spotOf(row.getByRole("button", { name: "Move to background" })));
   await expect.poll(shown).toBe(false);
-  input.click(await spotOf(row.getByRole("button", { name: "Show it" })));
+  await input.click(await spotOf(row.getByRole("button", { name: "Show it" })));
   await expect.poll(shown).toBe(true);
-  input.click(await spotOf(row.getByRole("button", { name: "Stop" })));
+  await input.click(await spotOf(row.getByRole("button", { name: "Stop" })));
   await expect.poll(() => stopped).toEqual(["7"]);
   await expect.poll(shown).toBe(false);
 });

@@ -452,7 +452,7 @@ async function main(): Promise<void> {
     // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
     // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
     const drawn = (): void => (shows ? created.show() : undefined);
-    const created = createStudioWindow(played ? { ...options, webPreferences: { ...options.webPreferences, additionalArguments: [PLAYS_WINDOWS] } } : options, onScreen.can, drawn);
+    const created = createStudioWindow(played ? { ...options, webPreferences: { ...options.webPreferences, additionalArguments: [PLAYS_WINDOWS] } } : options, drawn);
     if (!shows) created.webContents.setBackgroundThrottling(false);
     if (WINDOWS) followTheme(created);
     lockDown(created);

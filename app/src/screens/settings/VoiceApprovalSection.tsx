@@ -12,6 +12,7 @@ import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { Skeleton, Switch } from "./parts";
 
 const WHICH = "Emails to people you've written to before, and “wake it” cards. Merging, deleting, money and access always need your press.";
+const THEN = "After your phrase, Studio says that it heard you and sounds a tone. Say no to stop it, until 5 seconds after the tone.";
 const WEAK: Readonly<Record<PhraseWeakness, string>> = {
   short: "Too short. Use three words or more.",
   long: "Too long. Use eight words or fewer.",
@@ -142,7 +143,7 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
             <span className="settings-ttext">
               <b>Approve cards by voice</b>
               <span className="settings-cap" data-tone={state.on === null ? "attention" : undefined}>
-                {state.on === null ? "Studio can't tell if this is on: the kernel isn't answering." : `${on ? "On." : "Off."} ${WHICH}`}
+                {state.on === null ? "Studio can't tell if this is on: the kernel isn't answering." : `${on ? "On." : "Off."} ${WHICH} ${THEN}`}
               </span>
             </span>
             <Switch checked={on} label={`Approve cards by voice is ${on ? "on" : "off"}`} busy={busy} disabled={busy || state.on === null || panel !== undefined} testId={IDS.voiceApprovalToggle} onToggle={() => void toggle()} />
