@@ -8,10 +8,10 @@ const searchFor = (words: string): string => `https://duckduckgo.com/?q=${encode
 /** Written like a place: `name.example`, `localhost`, a number address, each with or without a port. */
 function namesPlace(text: string): boolean {
   if (/[\s@]/.test(text)) return false;
-  // `42`, `3.5` and `16:9` are numbers, though a browser could read each as an address.
-  if (/^\d+(?:\.\d+){0,2}(?::\d+)?$/.test(text)) return false;
   try {
     const host = bareHost(new URL(`https://${text}`).hostname);
+    // `42`, `16:9` and `4.5/10` are numbers, though a browser reads each as an address. Only the short forms of this computer's own are taken for one.
+    if (/^\d+(?:\.\d+){0,2}(?:[:/?#]|$)/.test(text)) return host.startsWith("127.") && /[.:]/.test(text);
     return host === "localhost" || isIP(host) !== 0 || /\.(?:xn--[a-z0-9-]+|[a-z]{2,})$/.test(host);
   } catch {
     return false;
@@ -25,6 +25,6 @@ export function addressFor(typed: string): string | undefined {
   // `about:`, `file:`, `javascript:` and the like are kept as they are: the check that follows refuses them.
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^(?:about|blob|data|file|javascript|view-source):/i.test(text)) return text;
   // A name and password before a site, and a name in the owner's own network with its port: neither goes to a search engine.
-  if (/^[^\s/@]+:[^\s/@]*@[^\s@]+$/.test(text) || /^(?=[^:]*[a-z])[a-z0-9-]+:\d{1,5}(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
+  if (/^[^\s/:@]+:\S*@\S+$/.test(text) || /^(?=[^:]*[a-z])[a-z0-9-]+:\d{1,5}(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
   return namesPlace(text) ? `https://${text}` : searchFor(text);
 }

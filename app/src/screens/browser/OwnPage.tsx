@@ -26,15 +26,15 @@ export function placeOf(box: Element): WindowPlace | null {
   return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
-/** What Studio draws over the page's place. */
-export function coverOf(box: Element, { x, y, width, height }: WindowPlace): PageCover {
+/** What Studio draws over the page's place. `messages`: whether one of its messages counts. */
+export function coverOf(box: Element, { x, y, width, height }: WindowPlace, messages = true): PageCover {
   if (modalOpen() || document.querySelector(".cp-overlay") !== null) return "dialog";
   if (document.querySelector(`${TIPS}:hover`) !== null || (document.hasFocus() && document.querySelector(`${TIPS}:focus-visible`) !== null)) return "over";
   const last = { x: x + width - 2, y: y + height - 2 };
   for (let down = y + 2; ; down = Math.min(down + STEP.y, last.y)) {
     for (let right = x + 2; ; right = Math.min(right + STEP.x, last.x)) {
       const top = document.elementFromPoint(right, down);
-      if (top !== null && !box.contains(top) && !top.contains(box)) return "over";
+      if (top !== null && !box.contains(top) && !top.contains(box) && (messages || top.closest(".toast-stack") === null)) return "over";
       if (right >= last.x) break;
     }
     if (down >= last.y) return "none";
@@ -61,7 +61,7 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
       // One that says something failed always stays in sight.
       const said = messages();
       if (found !== "over" || said.length === 0 || said.some((m) => pressed?.has(m) !== true || m.querySelector('[data-state="failed"]') !== null)) pressed = undefined;
-      const cover = pressed === undefined ? found : "none";
+      const cover = pressed === undefined || place === null ? found : coverOf(el, place, false);
       const now = JSON.stringify([place, cover]);
       if (now === last) return;
       last = now;

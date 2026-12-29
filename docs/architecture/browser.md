@@ -190,9 +190,9 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 Wright's closed list, `robots.txt` and limits of size and time don't apply here: they are about software that reads.
 
-**Where the page lies.** Above Studio's own drawing, inside its rectangle only, because the mouse and the keys have to reach it. While Studio draws something over that rectangle, the window says so (`coverOf` in `OwnPage.tsx`) and the page goes below, seen through its empty box. A dialog also takes the keyboard from it. A press on the page brings it back above messages, except one that says something failed. Wright's page always stays below.
+**Where the page lies.** Above Studio's own drawing, inside its rectangle only, because the mouse and the keys have to reach it. While Studio draws something over that rectangle, the window says so (`coverOf` in `OwnPage.tsx`) and the page goes below, seen through its empty box. A dialog also takes the keyboard from it. A press on the page brings it back above messages, except one that says something failed; for anything else it stays below. Wright's page always stays below.
 
-**Typing never lands in Studio by surprise.** When a page loses the keyboard without the owner's doing (it closed, failed, crashed, opened a tab, or a dialog came), keys are dropped until the owner pauses for 0.9 seconds or clicks in Studio; keys with the menu key still work, and end the pause. Wright can't move the window to another screen while a page has the keyboard: it is offered in one line (D219).
+**Typing never lands in Studio by surprise.** When a page loses the keyboard without the owner's doing (it closed, failed, crashed, opened a tab, or a dialog came), keys are dropped until the owner pauses for 0.9 seconds or clicks in Studio; the menus' own keys still work, but not pasting and the like, and one of Studio's own keys ends the pause. After the page in sight closed itself, nothing takes a click for half a second. Wright can't move the window to another screen while a page has the keyboard: it is offered in one line (D219).
 
 **A page can't flood the window:** changes are told at most ten times a second, and only what changed. Pages are silent while Studio has no window; they end when Studio quits.
 

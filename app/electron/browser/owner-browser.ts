@@ -33,6 +33,8 @@ const CSP = "content-security-policy";
 const PAGE_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-top-navigation-by-user-activation";
 /** Studio's own keys, with the key that menus use. They work while the page has the keyboard: the kill switch above all. */
 const STUDIOS_KEYS = /^[1-9jkltwr,]$/;
+/** Pressed with the menus' key while typing. */
+const EDITS = /^(?:[acvxyz]|enter|backspace|delete|arrow.*)$/;
 /** The window hears of a change at most this often: a page can change its title and address without end. */
 const TELL_EVERY_MS = 100;
 const LONGEST_ADDRESS = 2_048;
@@ -114,7 +116,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   /** Who had the keyboard last. */
   let keyboard: "page" | "studio" = "studio";
   /** The tab whose next page gets the keyboard: the owner just typed its address and has pressed nothing in Studio since. */
-  let next: { readonly tab: number; arrived: boolean } | undefined;
+  let next: { readonly tab: number; readonly ofPage: boolean; arrived: boolean } | undefined;
+  /** The page that had the keyboard when the window lost it. */
+  let held: Page | undefined;
   /** After a page closed itself, no page takes a click for a moment: the owner may be in the middle of a double click. */
   let noClicksUntil = 0;
   let droppedUntil = 0;
@@ -160,10 +164,14 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   /** `unasked`: the owner didn't do it, so they may be in the middle of a word. */
   function giveKeyboardBack(unasked: boolean): void {
     droppedUntil = unasked ? performance.now() + PAUSE_MS : 0;
+    // Only the page's own new tab may take the keyboard after this.
+    if (next?.ofPage !== true) next = undefined;
     keyboard = "studio";
+    held = undefined;
     tellSoon();
     const window = studio();
-    if (window !== undefined && !window.isDestroyed()) window.webContents.focus();
+    // Giving a part of the window the keyboard would bring the whole window before the app the owner is in.
+    if (window !== undefined && !window.isDestroyed() && window.isFocused()) window.webContents.focus();
   }
 
   /** Puts the open tab's page where the window wants it, or away. Safe to call at any time. */
@@ -187,7 +195,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     view.setBounds(place);
     if (!below && next?.arrived === true && next.tab === open) {
       next = undefined;
-      page?.contents.focus();
+      if (window.isFocused()) page?.contents.focus();
+      else held = page;
     }
     return true;
   }
@@ -293,10 +302,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     page.noted = false;
   }
 
+  /** Held with the key that menus use, and nothing that makes it a letter. */
+  const menuChord = (input: Input): boolean => (platform === "win32" ? input.control && !input.meta : input.meta && !input.control) && !input.alt;
+
   function onKey(event: { preventDefault(): void }, input: Input, tab: Tab): void {
     if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter")) pressedIn(tab.page);
-    const held = platform === "win32" ? input.control && !input.meta : input.meta && !input.control;
-    if (input.type !== "keyDown" || !held || input.alt) return;
+    if (input.type !== "keyDown" || !menuChord(input)) return;
     const key = input.key.toLowerCase();
     if (key === "[" || key === "]") {
       event.preventDefault();
@@ -390,7 +401,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       tellSoon();
     });
     contents.on("did-navigate", (_event, address) => {
-      if (live() && next?.tab === tab.id) next.arrived = true;
+      if (live() && next?.tab === tab.id) {
+        if (open === tab.id) next.arrived = true;
+        else next = undefined;
+      }
       update(() => {
         page.there = true;
         tab.address = address;
@@ -420,8 +434,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     // A page may close itself. Then its tab closes, as in any browser.
     contents.on("destroyed", () => {
       if (!live()) return;
-      noClicksUntil = performance.now() + 500;
-      setTimeout(settle, 510);
+      // Not for a page out of sight: it could keep the owner from clicking.
+      if (shown?.view === view && !shown.covered) {
+        noClicksUntil = performance.now() + 500;
+        setTimeout(settle, 510);
+        next = undefined;
+      }
       close(tab);
     });
     menu(contents);
@@ -467,7 +485,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     tabs = [...tabs.slice(0, at), tab, ...tabs.slice(at)];
     if (show) open = tab.id;
     // Who was in the page that opened it is in the new one.
-    if (show && address !== undefined && keyboard === "page") next = { tab: tab.id, arrived: false };
+    if (show && address !== undefined && keyboard === "page") next = { tab: tab.id, ofPage: true, arrived: false };
     if (address === undefined) changed();
     else void load(tab, address);
   }
@@ -499,6 +517,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   function act(raw: unknown): void {
     if (typeof raw !== "object" || raw === null) return;
     const { do: what, tab: id, words } = raw as Record<string, unknown>;
+    if (what === "new" || what === "wright" || what === "pick") next = undefined;
     if (what === "new") return newTab();
     if (what === "wright") {
       open = undefined;
@@ -515,7 +534,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       // The window shows a very long address cut; pressing Enter on it means the whole one.
       const address = words === tab.address.slice(0, LONGEST_ADDRESS) && words !== "" ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words) : undefined;
       if (address === undefined) return;
-      next = { tab: tab.id, arrived: false };
+      next = { tab: tab.id, ofPage: false, arrived: false };
       return void load(tab, address);
     }
     if (what === "back" || what === "forward") return go(tab, what);
@@ -572,30 +591,39 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       window.webContents.on("did-start-navigation", (details) => details.isMainFrame && !details.isSameDocument && forget());
       window.webContents.on("render-process-gone", forget);
       window.webContents.on("before-input-event", (event, input) => {
-        const menuKey = platform === "win32" ? input.control : input.meta;
-        if (performance.now() < droppedUntil && !(menuKey && input.key !== "Enter")) {
+        const key = input.key.toLowerCase();
+        const chord = menuChord(input);
+        // Pasting and the like belong to what was being typed in the page.
+        if (performance.now() < droppedUntil && (!chord || EDITS.test(key))) {
           event.preventDefault();
-          if (input.type === "keyDown") droppedUntil = performance.now() + PAUSE_MS;
+          if (input.type !== "keyDown") return;
+          droppedUntil = performance.now() + PAUSE_MS;
+          if (next?.ofPage !== true) next = undefined;
           return;
         }
         if (input.type !== "keyDown") return;
         next = undefined;
         // One of Studio's own keys: what follows is meant for Studio.
-        if (menuKey && !/^(?:meta|control|shift|alt)$/i.test(input.key)) droppedUntil = 0;
+        if (chord && STUDIOS_KEYS.test(key)) droppedUntil = 0;
+      });
+      // The second click of two that a page asked for, after it closed itself at the first.
+      window.webContents.on("before-mouse-event", (event, mouse) => {
+        if (performance.now() < noClicksUntil && (mouse.type === "mouseDown" || mouse.type === "mouseUp")) event.preventDefault();
       });
       window.webContents.on("input-event", (_event, input) => {
-        if (input.type === "mouseDown") droppedUntil = 0;
+        if (input.type !== "mouseDown" || performance.now() < noClicksUntil) return;
+        droppedUntil = 0;
+        next = undefined;
       });
-      let held: typeof keyboard = "studio";
       window.webContents.on("focus", () => {
         keyboard = "studio";
         tellSoon();
       });
-      window.on("blur", () => void (held = keyboard));
+      window.on("blur", () => void (held = keyboard === "page" ? byId(open)?.page : undefined));
       // After `studio-window.ts`, which gives Studio the keyboard each time the window gets it.
       window.on("focus", () => {
         const page = byId(open)?.page;
-        if (held === "page" && shown?.covered === false && page?.view === shown.view && !page.contents.isDestroyed()) page.contents.focus();
+        if (page !== undefined && page === held && shown?.covered === false && page.view === shown.view && !page.contents.isDestroyed()) page.contents.focus();
       });
     },
     stop: () => {

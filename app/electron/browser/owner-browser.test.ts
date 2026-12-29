@@ -75,6 +75,8 @@ function studio() {
   const window = Object.assign(new electron.Emitter(), {
     webContents: contents,
     views,
+    front: true,
+    isFocused: () => window.front,
     isDestroyed: () => false,
     getContentBounds: () => ({ x: 0, y: 0, width: 1000, height: 700 }),
     contentView: {
@@ -219,9 +221,46 @@ describe("tabs", () => {
     second.destroyed = true;
     second.emit("destroyed");
     expect(window.views.at(-1)).toBe("studio");
+    // What lies there now is Studio's own, and it takes none either.
+    const clicked = (type: string): boolean => {
+      let stopped = false;
+      window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type });
+      return !stopped;
+    };
+    expect([clicked("mouseDown"), clicked("mouseUp"), clicked("mouseMove")]).toEqual([false, false, true]);
     await new Promise((done) => setTimeout(done, 550));
+    expect(clicked("mouseDown")).toBe(true);
     expect(window.views[0]).toBe("studio");
     expect(window.views).toHaveLength(2);
+    // One out of sight that closes itself holds nothing up.
+    const third = await opened("https://ferry.example/");
+    browser.act({ do: "pick", tab: 1 });
+    third.destroyed = true;
+    third.emit("destroyed");
+    expect(clicked("mouseDown")).toBe(true);
+    expect(window.views[0]).toBe("studio");
+  });
+
+  it("a page's notices are limited to one until the owner does something with it", async () => {
+    const contents = await opened();
+    const refusedMove = (): string | undefined => {
+      browser.act({ do: "dismiss", tab: 1 });
+      contents.emit("will-navigate", { preventDefault: () => undefined, url: "http://127.0.0.1/", isMainFrame: true });
+      return tab()?.trouble?.reason;
+    };
+    contents.can = { back: true, forward: true };
+    const own: [string, () => void][] = [
+      ["reload", () => browser.act({ do: "reload", tab: 1 })],
+      ["back", () => browser.act({ do: "back", tab: 1 })],
+      ["another address", () => browser.act({ do: "open", tab: 1, words: "weather.example" })],
+    ];
+    expect(refusedMove()).toBeDefined();
+    for (const [name, does] of own) {
+      expect(refusedMove(), name).toBeUndefined();
+      does();
+      expect(refusedMove(), name).toBeDefined();
+    }
+    await settled();
   });
 
   it("a flood of titles and addresses reaches the window seldom, and a huge address is cut there and nowhere else", async () => {
@@ -467,9 +506,82 @@ describe("the keyboard", () => {
     browser.put(PLACE, "none");
     expect(focuses(contents)).toBe(1);
     browser.act({ do: "open", tab: 1, words: "weather.example" });
-    window.webContents.emit("before-input-event", {}, { type: "keyDown" });
+    window.webContents.emit("before-input-event", {}, { type: "keyDown", key: "a" });
     contents.emit("did-navigate", {}, "https://weather.example/");
     expect(focuses(contents)).toBe(1);
+  });
+
+  it("stays where the owner took it while a typed address still loads", async () => {
+    const first = await opened();
+    const second = await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    const had = (): number => focuses(first);
+    const before = had();
+    const arrive = (): void => first.emit("did-navigate", {}, "https://ferry.example/");
+    const ask = (): void => {
+      browser.act({ do: "pick", tab: 1 });
+      browser.act({ do: "open", tab: 1, words: "ferry.example" });
+    };
+    // They went on in another tab, and that one then closes itself.
+    ask();
+    browser.act({ do: "pick", tab: 2 });
+    second.focus();
+    arrive();
+    second.destroyed = true;
+    second.emit("destroyed");
+    await new Promise((done) => setTimeout(done, 550));
+    expect(window.views).toHaveLength(2);
+    expect(had()).toBe(before);
+    // They clicked into something of Studio's while a message lay over the page.
+    ask();
+    browser.put(PLACE, "over");
+    arrive();
+    window.webContents.emit("input-event", {}, { type: "mouseDown" });
+    browser.put(PLACE, "none");
+    expect(had()).toBe(before);
+    // They went to another app: it has the keyboard when they come back.
+    ask();
+    window.front = false;
+    const studioHad = window.webContents.focused;
+    arrive();
+    expect(had()).toBe(before);
+    window.front = true;
+    window.emit("focus");
+    expect(had()).toBe(before + 1);
+    // And nothing brings Studio's window before the app they are in.
+    window.emit("blur");
+    window.front = false;
+    first.emit("render-process-gone");
+    expect(window.webContents.focused).toBe(studioHad);
+  });
+
+  it("a page that had it and closed itself while the owner was in another app leaves it to nobody else", async () => {
+    const first = await opened();
+    const second = await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    second.focus();
+    window.emit("blur");
+    window.front = false;
+    second.destroyed = true;
+    second.emit("destroyed");
+    await new Promise((done) => setTimeout(done, 550));
+    window.front = true;
+    window.emit("focus");
+    expect(window.views).toHaveLength(2);
+    expect(focuses(first)).toBe(0);
+  });
+
+  it("goes along into a tab the page itself opened, also with keys pressed meanwhile", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    contents.emit("input-event", {}, { type: "mouseUp" });
+    contents.openHandler({ url: "https://weather.example/", disposition: "foreground-tab" } as never);
+    await settled();
+    window.webContents.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+    const opened2 = electron.made[1] as (typeof electron.made)[number];
+    opened2.emit("did-navigate", {}, "https://weather.example/");
+    expect(focuses(opened2)).toBe(1);
   });
 
   it("Studio's own keys reach Studio, the page keeps the others, and the brackets go back and forward", async () => {
@@ -525,7 +637,10 @@ describe("the keyboard", () => {
       vi.advanceTimersByTime(800);
       expect(key({ key: "Enter" })).toBe(true);
       expect(key({ key: "Enter", meta: true })).toBe(true);
-      expect(key({ key: "k", meta: true, shift: true })).toBe(false);
+      // A paste was meant for the page, and lets nothing after it through.
+      expect(key({ key: "v", meta: true })).toBe(true);
+      expect(key({ key: "h", meta: true })).toBe(false);
+      expect(key({ key: "Enter" })).toBe(true);
       vi.advanceTimersByTime(950);
       expect(key({ key: "a" })).toBe(false);
       browser.act({ do: "reload", tab: 1 });
@@ -534,7 +649,7 @@ describe("the keyboard", () => {
       expect(key({ key: "a" })).toBe(true);
       expect(key({ key: "Meta", meta: true })).toBe(false);
       expect(key({ key: "a" })).toBe(true);
-      // The kill switch, then Enter to confirm it.
+      // The kill switch, and the keys for the question it asks.
       expect(key({ key: "k", meta: true, shift: true })).toBe(false);
       expect(key({ key: "Enter" })).toBe(false);
       contents.focus();

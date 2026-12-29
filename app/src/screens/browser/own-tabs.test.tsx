@@ -179,7 +179,9 @@ describe("the page's box", () => {
   it("comes back up beside a message the owner pressed away, but not for a new one or one that says something failed", async () => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(rect(240, 40, 700, 600));
     const toast = (state: string): HTMLElement => {
-      const made = document.body.appendChild(document.createElement("div"));
+      const stack = document.querySelector(".toast-stack") ?? document.body.appendChild(document.createElement("div"));
+      stack.className = "toast-stack";
+      const made = stack.appendChild(document.createElement("div"));
       made.className = "toast";
       made.innerHTML = `<span class="status-dot" data-state="${state}"></span>`;
       return made;
@@ -195,13 +197,27 @@ describe("the page's box", () => {
     expect(cover()).toBe("over");
     fireEvent.pointerDown(page.getByTestId("own-page"));
     await waitFor(() => expect(cover()).toBe("none"));
+    // Only the message was pressed away, not a menu that opens meanwhile.
+    const menu = document.body.appendChild(document.createElement("div"));
+    document.elementFromPoint = (x) => (x > 600 ? menu : first);
+    await waitFor(() => expect(cover()).toBe("over"));
+    menu.remove();
+    document.elementFromPoint = () => first;
+    await waitFor(() => expect(cover()).toBe("none"));
     const second = toast("failed");
     await waitFor(() => expect(cover()).toBe("over"));
     fireEvent.pointerDown(page.getByTestId("own-page"));
     await new Promise((done) => setTimeout(done, 150));
     expect(cover()).toBe("over");
-    first.remove();
-    second.remove();
+    document.querySelector(".toast-stack")?.remove();
+    // A press with no message there excuses nothing that comes later.
+    document.elementFromPoint = () => page.getByTestId("own-page");
+    await waitFor(() => expect(cover()).toBe("none"));
+    fireEvent.pointerDown(page.getByTestId("own-page"));
+    const later = document.body.appendChild(document.createElement("div"));
+    document.elementFromPoint = () => later;
+    await waitFor(() => expect(cover()).toBe("over"));
+    later.remove();
     const palette = document.body.appendChild(document.createElement("div"));
     palette.className = "cp-overlay";
     await waitFor(() => expect(cover()).toBe("dialog"));
