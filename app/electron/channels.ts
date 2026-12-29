@@ -65,6 +65,12 @@ export const CHANNELS = Object.freeze({
   chooseFolder: "studio:choose-folder",
   /** Renderer -> main: where the page of a browser task goes in the window, or null for the background; the main process validates it. */
   browserPlace: "studio:browser:place",
+  /** Renderer -> main: where the first start on Windows is (`setup/`). Carries no argument. */
+  setupGet: "studio:setup:get",
+  /** Renderer -> main: one of `SETUP_ACTIONS`; the main process validates it. */
+  setupPress: "studio:setup:press",
+  /** Main -> renderer: one `SetupState`. */
+  setupState: "studio:setup:state",
   /** Main -> renderer: one `FeedRelayFrame`. */
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
@@ -122,4 +128,9 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.browserPlace,
   CHANNELS.browserCan,
   CHANNELS.quitAnswer,
+  CHANNELS.setupGet,
+  CHANNELS.setupPress,
 ];
+
+/** A word the main process gives its own window in a test, so that the preload shows a Windows PC on any computer. */
+export const PLAYS_WINDOWS = "--studio-plays-windows";

@@ -463,7 +463,8 @@ export interface SessionHandle {
   /**
    * Settles when `done` settles. Never rejects. The `result` text of the
    * session's last successful `result` message (`subtype` `success`, not
-   * `is_error`) from its last attempt, when the session ended `completed`;
+   * `is_error`, not cut short, D266) from its last attempt, when the session ended `completed`;
+   * empty only when none of them had words.
    * `null` for any other terminal status (failed, stopped, interrupted, …) or
    * when no successful result came. Held in memory only: nothing is persisted.
    */

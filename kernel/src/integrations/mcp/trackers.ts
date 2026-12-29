@@ -35,6 +35,7 @@ import type { McpHttpOptions } from "./client.js";
 import { readMcpCredential } from "./credential.js";
 import { isUsableMcpStatus, mcpRow, storedToolsOf } from "./rows.js";
 import type { McpKind, TrackerKind } from "./rows.js";
+import { CALENDAR_CAPABILITIES, GOOGLE_CALENDAR_MCP_URL } from "./google-calendar.js";
 import { EMAIL_CAPABILITIES, GMAIL_MCP_URL } from "./gmail.js";
 import { SLACK_CAPABILITIES, SLACK_MCP_URL } from "./slack.js";
 
@@ -67,9 +68,10 @@ export const MCP_TRACKERS: Readonly<Record<TrackerKind, McpTrackerDefinition>> =
   clickup: Object.freeze({ url: "https://mcp.clickup.com/mcp", tool: "clickup_filter_tasks", label: "ClickUp", lookup: Object.freeze({ list: "clickup_get_list" }) }),
 });
 
-/** The hosted server's address of any MCP kind: a tracker's from `MCP_TRACKERS`, Slack's from `slack.ts` (D75), Gmail's from `gmail.ts` (D214). */
+/** The hosted server's address of any MCP kind: a tracker's from `MCP_TRACKERS`, Slack's from `slack.ts` (D75), Gmail's from `gmail.ts` (D214), Google Calendar's from `google-calendar.ts` (D265). */
 export function mcpServerUrl(kind: McpKind): string {
   if (kind === "gmail") return GMAIL_MCP_URL;
+  if (kind === "google_calendar") return GOOGLE_CALENDAR_MCP_URL;
   return kind === "slack" ? SLACK_MCP_URL : MCP_TRACKERS[kind].url;
 }
 
@@ -172,6 +174,8 @@ export const MCP_TRACKER_CAPABILITIES: Readonly<Record<McpKind, readonly McpCapa
   slack: SLACK_CAPABILITIES,
   // The kernel's own email actions, which is what a Gmail connection lists (D214).
   gmail: EMAIL_CAPABILITIES,
+  // The kernel's own calendar actions (D265).
+  google_calendar: CALENDAR_CAPABILITIES,
 });
 
 /** One capability as `GET /connectors` shows it: its listed tools only (`McpCapability` in `app/src/api/contract.ts`). */

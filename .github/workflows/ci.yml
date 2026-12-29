@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Docs are the product until phase 1 lands. This gate is deterministic and
       # dependency-free: links resolve, decision numbers are unique, CLAUDE.md's
@@ -32,13 +32,21 @@ jobs:
       - name: Test the decision scripts
         run: bash scripts/test-decisions.sh
 
+      # Every action these workflows run is pinned to a commit, with its release
+      # beside it: a tag can be moved to other code, a commit can't. The check's
+      # own test runs first.
+      - name: Check that actions are pinned to a commit
+        run: |
+          bash scripts/test-check-workflow-pins.sh
+          bash scripts/check-workflow-pins.sh
+
       # Root TypeScript steps: dormant. They activate only if a package.json is
       # ever added at the repo root; there is none (the kernel lives in kernel/),
       # so they are skipped. The kernel steps further down key on
       # kernel/package.json instead.
       - name: Set up Node
         if: hashFiles('package.json') != ''
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -62,7 +70,7 @@ jobs:
       # Agent SDK or a model, so CI needs no token.
       - name: Set up Node (kernel)
         if: hashFiles('kernel/package.json') != ''
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -117,10 +125,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -144,10 +152,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -192,11 +200,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node (app)
         if: hashFiles('app/package.json') != ''
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm

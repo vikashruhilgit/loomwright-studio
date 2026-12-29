@@ -1,6 +1,6 @@
 // The Playwright Electron smoke (phase 5 foundation, Criterion 6): the built
 // app opens its window against the fixture kernel and shows the sidebar's
-// twelve entries (Integrations on ⌘5 since the phase 6 foundation, then phase
+// thirteen entries (Browser; Integrations on ⌘5 since the phase 6 foundation, then phase
 // 7's Tasks, lc-1's Loomwright, then Playbooks, Schedules, Memory, Budget &
 // audit and Settings); with no
 // kernel answering it shows the "kernel unreachable" band; with no api.json
@@ -29,14 +29,14 @@ test.afterEach(async () => {
   fixture = undefined;
 });
 
-test("against the fixture kernel, the window shows the sidebar's twelve entries, Settings on ⌘, and no band", async () => {
+test("against the fixture kernel, the window shows the sidebar's thirteen entries, Settings on ⌘, and no band", async () => {
   fixture = await startFixtureKernel();
   const page = await launch(fixture.env);
   const sidebar = page.getByTestId("sidebar");
   for (const entry of ["Chat", "Browser", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Playbooks", "Schedules & triggers", "Memory", "Budget & audit", "Settings"]) {
     await expect(sidebar.getByRole("button", { name: new RegExp(`^${entry}`) })).toBeVisible();
   }
-  // The screen entries in order, each with its shortcut: Integrations is the fifth, on ⌘5; Loomwright, the seventh, and Budget & audit, the eleventh, have none.
+  // The screen entries in order, each with its shortcut: Browser, the second, has none; Integrations is the sixth, on ⌘5; Loomwright, the eighth, and Budget & audit, the twelfth, have none.
   await expect(sidebar.getByRole("navigation", { name: "Screens" }).getByRole("button")).toHaveText([
     "Chat⌘1",
     "Browser",
@@ -64,9 +64,9 @@ test("against the fixture kernel, the window shows the sidebar's twelve entries,
     require: typeof (window as unknown as { require?: unknown }).require,
     process: typeof (window as unknown as { process?: unknown }).process,
   }));
-  // Windows has no talk yet.
+  // Windows has no talk yet, and a first start of its own.
   const api = ["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "voice", "voiceApproval"];
-  expect(exposed).toEqual({ api: WINDOWS ? api.filter((part) => !["microphone", "talk", "voice", "voiceApproval"].includes(part)) : api, require: "undefined", process: "undefined" });
+  expect(exposed).toEqual({ api: WINDOWS ? [...api.filter((part) => !["microphone", "talk", "voice", "voiceApproval"].includes(part)), "setup"].sort() : api, require: "undefined", process: "undefined" });
 });
 
 test("with no kernel answering, the window shows the kernel unreachable band", async () => {

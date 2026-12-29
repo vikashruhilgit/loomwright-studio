@@ -174,6 +174,9 @@ it.each([
   vi.spyOn(Date, "now").mockImplementation(() => now() + 10 * 60_000);
   const kept = siblings(answer);
   await allSaid();
+  // The words show a moment before the record is written; the empty act lets a second record show up too, if there is one.
+  await waitFor(() => expect(kept).not.toHaveLength(0));
+  await act(async () => undefined);
   expect(kept).toEqual([expect.objectContaining({ code, request: METRICS })]);
 });
 

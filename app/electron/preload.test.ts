@@ -81,6 +81,8 @@ describe("the preload bridge", () => {
         expect(api.platform).toBe(name);
         // Windows has no talk yet, so its window is given nothing to start one with.
         expect(["voice", "microphone", "talk", "voiceApproval"].filter((part) => part in api)).toEqual(name === "windows" ? [] : ["voice", "microphone", "talk", "voiceApproval"]);
+        // The first start is Windows' alone, and gives the page three calls.
+        expect(Object.keys((api.setup as object | undefined) ?? {})).toEqual(name === "windows" ? ["get", "press", "onState"] : []);
       }
     } finally {
       Object.defineProperty(process, "platform", real);

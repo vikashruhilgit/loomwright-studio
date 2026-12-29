@@ -6,8 +6,8 @@
 // word) is untrusted and passes through `./model.ts`'s escaping.
 import { ReadFailure, type Unread, isDown } from "../../components/Failure/ReadFailure";
 import { type ReadStep, asSentence } from "../../components/Failure/failure-model";
-import { memo, useCallback, useId } from "react";
-import type { ReactNode, Ref } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode, Ref, RefObject } from "react";
 import type { ApiResult, Approval, PausedRunRetireResponse, PausedRunView, RosterEntry, TaskBoardItem, UnclosedRunView } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarAgent, AvatarState } from "../../components/Avatar/Avatar";
@@ -16,11 +16,12 @@ import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
 import type { IconName } from "../../components/icons";
 import { printable } from "../approvals/printable";
-import { KIND_LABEL, NO_AGENT, cardAgent, cardLabel, cardOrder, cardTitle, metaText, pausedRunColumn, reasonText, stateText, toneOf } from "./model";
-import type { Board, BoardCard, ColumnId, SessionTitles } from "./model";
+import { KIND_LABEL, NO_AGENT, cardAgent, cardLabel, cardTitle, metaText, reasonText, stateText, toneOf } from "./model";
+import type { BoardCard, ColumnId, SessionTitles } from "./model";
 import type { DiscardCalls } from "./DiscardAttempt";
-import { trustedCount } from "./filter";
-import type { CountTrust } from "./filter";
+import { ColumnName, HeadCount, PressSign } from "./ColumnHeads";
+import { emptyWords, shareOf } from "./columns";
+import type { ColumnView } from "./columns";
 import { RunsUnknown, readingRuns } from "./RunsNote";
 import type { RunsReader } from "./runs-read";
 import { ParkedRunCard, UnclosedRunCard, parkedRunKey } from "./ParkedRunCard";
@@ -274,8 +275,29 @@ function CardViewInner({ card, day, agent, approvals, titles, offline, tabbable,
   );
 }
 
+/** The board's inner width, before the first paint and on every change of it. */
+function useRoom(ref: RefObject<HTMLDivElement | null>): number | undefined {
+  const [room, setRoom] = useState<number | undefined>();
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el === null || typeof ResizeObserver === "undefined") return undefined;
+    const measure = (): void => {
+      const style = getComputedStyle(el);
+      setRoom(el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return room;
+}
+
 interface BoardViewProps {
-  readonly board: Board;
+  /** Every column with what it shows (`columnsOf`); the closed ones are headings beside the field, not drawn here. */
+  readonly columns: readonly ColumnView[];
+  /** A press on a column's heading. */
+  readonly onPress: (id: ColumnId) => void;
   /** Local midnight today (`startOfDay`), for the cards' times. */
   readonly day: number;
   readonly roster: readonly RosterEntry[] | undefined;
@@ -283,16 +305,8 @@ interface BoardViewProps {
   readonly approvals: readonly Approval[] | undefined;
   /** The kernel's session titles by id (`GET /sessions`, `sessionTitles`): a session card's title, else `Session #<id>`. */
   readonly titles: SessionTitles;
-  /**
-   * The kernel's listed Loomwright runs (`GET /automate/paused-runs`): each a run card after its column's cards, in the
-   * column the kernel put it in (`board_column`, D129): Working for a run whose lanes work on, else Parked.
-   */
-  readonly pausedRuns?: readonly PausedRunView[];
-  /** Retired runs Loomwright did not close (`GET /automate/paused-runs`'s `unclosed`): each a Retired run card in the Parked column. */
-  readonly unclosedRuns?: readonly UnclosedRunView[];
-  /** How the reading of those runs stands (D196). Absent: the runs handed in are all there are. */
-  readonly runsRead?: RunsReader;
-  readonly trust?: CountTrust;
+  /** How the reading of the Loomwright runs stands (D196). */
+  readonly runsRead: RunsReader;
   /** A Retired run card's "Try closing again" (`TasksScreen.tsx` sends it and reads the board again). Absent: no such card. */
   readonly onCloseAgain?: (run: UnclosedRunView) => Promise<ApiResult<PausedRunRetireResponse>>;
   /** D128: an interrupted session card's Dismiss (`TasksScreen.tsx` sends it and reads the board again). Absent: none drawn. */
@@ -318,35 +332,37 @@ interface BoardViewProps {
 
 const NO_RESUME = async (): Promise<ApiResult<unknown>> => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } });
 
-export function BoardView({ board, day, roster, approvals, titles, pausedRuns = [], unclosedRuns = [], runsRead, trust = "known", onCloseAgain, onDismissSession, onResume = NO_RESUME, onReply, onRetire, onDiscard, parkNote, onDismissParkNote, offline, activeKey, onOpen, onFocused, onFocusLost }: BoardViewProps) {
+export function BoardView({ columns, onPress, day, roster, approvals, titles, runsRead, onCloseAgain, onDismissSession, onResume = NO_RESUME, onReply, onRetire, onDiscard, parkNote, onDismissParkNote, offline, activeKey, onOpen, onFocused, onFocusLost }: BoardViewProps) {
   const idBase = useId();
-  const order = cardOrder(board);
+  const open = columns.filter((c) => c.open);
+  const order = open.flatMap((c) => c.cards);
   const tabKey = order.some((c) => c.key === activeKey) ? activeKey : (order[0]?.key ?? null);
+  const board = useRef<HTMLDivElement>(null);
+  const room = useRoom(board);
   return (
     <div className="tasks-scroll">
-      <div className="tasks-board" data-testid="tasks-board">
-        {board.columns.map(({ column, cards }) => {
+      <div className="tasks-board" data-testid="tasks-board" ref={board}>
+        {open.map((view) => {
+          const { column, cards, runs, count } = view;
           const labelId = `${idBase}-${column.id}`;
-          // D129: each run in the column the kernel put it in: Working while its lanes work on, else Parked.
-          const runs = column.id === "work" || column.id === "park" ? pausedRuns.filter((r) => pausedRunColumn(r) === column.id) : [];
-          const unclosed = column.id === "park" && onCloseAgain !== undefined ? unclosedRuns : [];
-          const count = cards.length + runs.length + unclosed.length;
-          // While the runs are not known, an empty column one could be in says that, never that nothing is there (D196).
-          const unknown = runsRead !== undefined && runsRead.state !== "known" && (column.id === "wait" || column.id === "work" || column.id === "park") ? <RunsUnknown read={runsRead} column={column.id} /> : null;
+          const unclosed = onCloseAgain === undefined ? [] : view.unclosed;
+          const { grow, maxWidth } = shareOf(view, open, room);
           return (
             <section
               key={column.id}
               className={column.id === "wait" && cards.length > 0 ? "tasks-col tasks-col-wait" : "tasks-col"}
+              style={{ flexGrow: grow, maxWidth }}
               aria-labelledby={labelId}
               data-column={column.id}
               data-testid={`tasks-col-${column.id}`}
             >
-              <div className="tasks-col-head">
+              <div className="tasks-col-head" data-pressable={view.press ? "" : undefined}>
                 <span className="tasks-dot" data-column={column.id} aria-hidden="true" />
                 <h2 className="tasks-col-label" id={labelId}>
-                  {column.label}
+                  <ColumnName view={view} onPress={onPress} />
                 </h2>
-                <Badge>{column.id === "done" || column.id === "other" ? String(count) : trustedCount(count, trust)}</Badge>
+                <HeadCount view={view} />
+                <PressSign view={view} />
               </div>
               {column.id !== "park" || parkNote === undefined ? null : (
                 <p className="tasks-park-note" role="status" data-tone="warn" data-testid="parked-run-retire-note">
@@ -359,7 +375,7 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
                 </p>
               )}
               {count === 0 ? (
-                <p className="tasks-none">{unknown ?? column.none}</p>
+                <p className="tasks-none">{emptyWords(view, <RunsUnknown read={runsRead} column={column.id} />)}</p>
               ) : (
                 <>
                 <ul className="tasks-cards">
@@ -386,7 +402,11 @@ export function BoardView({ board, day, roster, approvals, titles, pausedRuns = 
                     ? null
                     : unclosed.map((run) => <UnclosedRunCard key={`unclosed:${parkedRunKey(run)}`} run={run} offline={offline} onCloseAgain={onCloseAgain} />)}
                 </ul>
-                {unknown === null || runsRead === undefined || column.id !== "work" || !readingRuns(runsRead) ? null : <p className="tasks-none">{unknown}</p>}
+                {column.id !== "work" || view.trust === "known" || !readingRuns(runsRead) ? null : (
+                  <p className="tasks-none">
+                    <RunsUnknown read={runsRead} column={column.id} />
+                  </p>
+                )}
                 </>
               )}
             </section>

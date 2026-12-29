@@ -256,6 +256,21 @@ describe("thread", () => {
     expect(within(charter).getByTestId("charter-job").textContent).toBe(`${XSS_LINK}Used for:${XSS_IMG}`);
   });
 
+  it("a reply that never came, or was cut short, reads in plain words, without the kernel's code (D266)", async () => {
+    const k = kit({
+      threads: {
+        wright: thread([
+          message(1, { status: "failed", detail: "session_completed_without_reply: the session ended without saying anything", reply_text: null }),
+          message(2, { status: "failed", detail: "session_cut_short: the answer was cut off at the model's length limit; what it wrote is in session #7", reply_text: null }),
+        ]),
+      },
+    });
+    const view = await renderChat(k);
+    expect(await screen.findByText("the session ended without saying anything")).toBeTruthy();
+    expect(view.container.querySelector('[data-message="1"] .chat-state')?.textContent).toBe("Failed: the session ended without saying anything");
+    expect(view.container.querySelector('[data-message="2"] .chat-state')?.textContent).toBe("Failed: the answer was cut off at the model's length limit; what it wrote is in session #7");
+  });
+
   it("failed shows the kernel's reason; parked row shows retry time", async () => {
     const k = kit({
       threads: {

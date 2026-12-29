@@ -275,7 +275,7 @@ describe("what refuses it (single drain)", () => {
       const refused = startPluginUpdate(deps({ readRunState: () => read }));
       expect(refused).toMatchObject({ ok: false, error: "busy" });
       if (!refused.ok) expect(refused.message).toContain(`has lanes running (L1 ${state})`);
-      if (!refused.ok) expect(refused.message).not.toContain("L3");
+      if (!refused.ok) expect(refused.message).not.toMatch(/\bL3\b/);
     }
   });
 

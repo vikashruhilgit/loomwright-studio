@@ -121,7 +121,7 @@ const crewSchema = z.object({ ...shape, tool_policy: z.object(toolPolicyShape).s
 /** The MCP connector kinds (D38): the kinds whose grant names server tools. Every `ConnectorKind` but `github`. */
 export type McpGrantKind = Exclude<ConnectorKind, "github">;
 
-const MCP_GRANT_KINDS: readonly McpGrantKind[] = Object.freeze(CONNECTOR_KINDS.filter((kind): kind is McpGrantKind => kind !== "github"));
+const MCP_GRANT_KINDS: readonly McpGrantKind[] = Object.freeze((CONNECTOR_KINDS as readonly ConnectorKind[]).filter((kind): kind is McpGrantKind => kind !== "github"));
 
 /** The first MCP connector kind (`jira`, `clickup`) in `kinds`, or undefined. The one check the settings reader and the charter validator share. */
 export function mcpGrantKindOf(kinds: Iterable<string>): McpGrantKind | undefined {
@@ -143,6 +143,8 @@ export interface ConnectorsObjectGrant {
   readonly slack?: readonly string[];
   /** The kernel's email actions (D214), not Google's tool names: the first Gmail's, or each mailbox's by its address (D226). */
   readonly gmail?: readonly string[] | MailboxGrants;
+  /** The kernel's calendar actions (D265), not Google's tool names. */
+  readonly google_calendar?: readonly string[];
 }
 
 /** What a `connectors` value grants, read. `connectors` lists the kinds (github first, then jira, clickup); `githubWrite` is true only for `github: "write"`. */
@@ -328,7 +330,7 @@ export function dropMailboxGrant(current: unknown, isFirst: boolean, others: rea
 function canonicalGrant(level: "read" | "write" | undefined, mcp: McpToolGrantSet): ConnectorsObjectGrant | readonly ["github"] | null {
   const kinds = MCP_GRANT_KINDS.filter((kind) => (mcp[kind]?.length ?? 0) > 0);
   if (kinds.length === 0) return level === undefined ? null : level === "read" ? ["github"] : { github: "write" };
-  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[]; gmail?: readonly string[] | MailboxGrants } = {};
+  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[]; gmail?: readonly string[] | MailboxGrants; google_calendar?: readonly string[] } = {};
   if (level !== undefined) object.github = level;
   for (const kind of kinds) object[kind] = mcp[kind];
   if (mcp.mailboxes !== undefined) object.gmail = mcp.mailboxes;

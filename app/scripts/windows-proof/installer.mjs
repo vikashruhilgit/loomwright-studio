@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bringIn, endAll, expect, finish, step } from "../../../windows/linux/proof.mjs";
-import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, inLinux, keeper, powershell, running, studios, until } from "./studio.mjs";
+import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, powershell, running, saveKey, studios, until } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This installs and uninstalls Studio, so it runs only on a Windows CI machine.");
@@ -35,6 +35,9 @@ const query = (...args) => spawnSync("reg.exe", ["query", ...args], { encoding: 
 const startsAtSignIn = () => query(RUN_LIST).includes("dev.loomwright.studio");
 const linuxes = async () => (await finish("wsl.exe", ["--list", "--quiet"], { fine: [0, 1, -1, 4294967295] })).replaceAll("\0", "").split(/\r?\n/).map((l) => l.trim());
 
+/** Every Linux as Windows has it written down. `wsl --list` leaves unfinished ones out. */
+const listed = () => query("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", "/s");
+
 /** Studio's entry in Windows' list of apps, if it is there. */
 function entry(hive = "HKCU") {
   const text = query(`${hive}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`, "/s", "/f", "Loomwright Studio", "/d");
@@ -53,7 +56,7 @@ async function left() {
   if (query(RUN_ONCE).includes("dev.loomwright.studio")) there.push("first start after a restart");
   if (query(LINKS) !== "") there.push("links");
   if (SHORTCUTS.some((path) => existsSync(path))) there.push("shortcuts");
-  if ((await linuxes()).includes(LINUX)) there.push("Studio's Linux");
+  if ((await linuxes()).includes(LINUX) || listed().includes(LINUX)) there.push("Studio's Linux");
   if (studios().lines.length > 0) there.push("a running program");
   return there;
 }
@@ -182,7 +185,7 @@ async function check() {
   expect("Studio's Linux for this chip is inside", sha256(linuxFile), sha256(join(linuxFiles, "studio-linux-amd64.tar.gz")));
   await step("Studio's links open it", 30, () => until(() => query(LINKS, "/s").includes(EXE)));
 
-  // What the first start does later (job 13).
+  // What the first start does after its question. That has a check of its own.
   studios().app.forEach(endHard);
   mkdirSync(DISK, { recursive: true });
   await bringIn(LINUX, linuxFile, DISK);
@@ -191,8 +194,11 @@ async function check() {
   await asStudio(PROJECTS);
   writeFileSync(SETTINGS, "made up");
 
+  // The update starts straight after Studio says that a key is saved.
+  expect("a key is saved", await saveKey(first), true);
   await silent(["--force-run"]);
   const updated = await step("an update brings the kernel back", 150, () => running(first.pid));
+  expect("the key saved just before is there", await hasKey(updated), true);
   expect("with the same saved keys", updated.token === first.token, true);
   expect("the settings are there", existsSync(SETTINGS), true);
   expect("the project is there", await projectIsThere(), "changed");
@@ -250,6 +256,24 @@ async function check() {
   expect("nothing is left", (await left()).join(", "), "");
   expect("the folder where Linux was is gone too", existsSync(PLACE), false);
   expect("Studio's home folder is gone too", existsSync(DATA), false);
+
+  // A first start that broke off because WSL itself was ended: WSL then leaves the unfinished one behind.
+  await silent();
+  mkdirSync(DISK, { recursive: true });
+  const cut = finish("wsl.exe", ["--import", LINUX, DISK, linuxFile, "--version", "2"]).then(() => "whole", () => "cut off");
+  await step("Linux is half in", 60, () => until(() => listed().includes("LoomwrightStudio") && existsSync(join(DISK, "ext4.vhdx"))));
+  spawnSync("taskkill.exe", ["/F", "/IM", "wslservice.exe"], { stdio: "ignore" });
+  expect("its copy", await cut, "cut off");
+  expect("Windows still lists it as unfinished", /State\s+REG_DWORD\s+0x3/.test(listed()), true);
+  start(entry().usual);
+  await press("OK", "9-windows-asks");
+  await press("Delete them…", "10-delete");
+  const half = await press("Delete for good", "11-for-good-half");
+  expect("it says that Linux isn't complete", half.includes("which isn't complete"), true);
+  await step("the app is uninstalled", 150, appIsGone);
+  await sleep(3000);
+  expect("nothing is left", (await left()).join(", "), "");
+  expect("Windows lists it no more", listed().includes("LoomwrightStudio"), false);
 }
 
 let status = 0;

@@ -533,7 +533,8 @@ const CASES = {
       init: {},
       check: async (page) => {
         await expect(byId(page, "screen-tasks")).toHaveAttribute("data-state", "populated");
-        await expect(byId(page, "tasks-board").getByRole("heading", { level: 2 })).toHaveText(["Waiting on you", "Working", "Parked", "Done today"]);
+        await expect(byId(page, "tasks-board").getByRole("heading", { level: 2 })).toHaveText(["Working", "Parked", "Done today"]);
+        await expect(byId(page, "tasks-head-wait")).toContainText("Nothing waits on you."); // D264: empty, so only a heading
         await expect(byId(page, "tasks-attention-band")).toHaveCount(0);
       },
     },

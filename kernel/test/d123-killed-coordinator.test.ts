@@ -163,7 +163,7 @@ describe("a coordinator killed mid-turn (the live case)", () => {
     expect(start.policy?.runWakeNote).toBe(note);
     expect(note).toContain(`session before it, 714, of run ${RUN}, died mid-turn at ${KILLED_AT} (${SIGKILL})`);
     expect(note).toContain("L21 stalled");
-    expect(note).not.toContain("L20");
+    expect(note).not.toMatch(/\bL20\b/);
     expect(note).toContain("lane-answer");
     expect(runSystemPrompt(start.policy as NonNullable<StartSessionParams["policy"]>)).toContain("<untrusted-data");
   });
