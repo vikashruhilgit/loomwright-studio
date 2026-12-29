@@ -312,6 +312,8 @@ describe("a card in a talk (D243)", () => {
     expect(strip()?.textContent).toContain("Waiting for your phrase");
     await t.hear({ t: "card", s: "again", id: 7, why: "yes" });
     expect(strip()?.textContent).toContain("“Yes” isn't enough");
+    await t.hear({ t: "card", s: "heard", id: 7, says: "I heard your approval. After the tone, say no to stop it." });
+    expect(strip()?.textContent).toMatch(/That's your phrase.*Say anything to keep it back.*After the tone, say no to stop it\./);
     await t.hear({ t: "card", s: "stopping", id: 7, until: Date.now() + 5_000 });
     expect(strip()?.textContent).toContain("Say anything to keep it back");
     await t.press("Cancel");
