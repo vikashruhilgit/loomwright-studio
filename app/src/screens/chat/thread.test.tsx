@@ -11,6 +11,7 @@ import { ALWAYS_INELIGIBLE } from "./cards";
 import { GO_TO_REPLY, WRIGHT_ANSWERED, WorkspaceQuestion, askText, rememberSentReply, sentReplyFor } from "./CharterAsk";
 import { messageUnfound, playbookCardHash, playbookFromHash } from "./model";
 import { WRIGHT_EMPTY } from "./Thread";
+import type { ThreadItem } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
 import { agent, approval, eventItem, kit, message, playbook, renderChat, resetChat, thread, trigger, go } from "./testkit";
 import type { Kit } from "./testkit";
@@ -81,8 +82,57 @@ describe("thread", () => {
     const view = await renderChat(k, "#/chat/pim");
     await screen.findByText("Check PR 12");
     const quote = view.container.querySelector("blockquote.chat-quote");
-    expect(quote?.textContent).toContain("From Wright · agent:wright");
+    expect(quote?.textContent).toContain("From Wright, not from you");
     expect(view.container.querySelector('[data-from="user"]')).toBeNull();
+  });
+
+  describe("a question between two agents' chats (D273)", () => {
+    const IVYS = { agent: "ivy", thread: 1, title: "Release notes" };
+    const PIMS = { agent: "pim", thread: 2, title: "Nightly build" };
+    const figures = (c: typeof IVYS) => ({ id: c.thread, agent: c.agent, title: c.title, renamed: false, messages: 2, latest_reply_tokens: null, summary_estimated_tokens: null });
+    const ask = message(1, { agent: "ivy", text: "Write the notes", reply_text: "I'll ask Pim." });
+    const question = { ...message(3, { agent: "pim", from_agent: "ivy", source: "agent:ivy", text: "Which fixes?", reply_text: "Two of them.", depth: 1 }), thread_id: 2, between: { asked_in: IVYS, into: PIMS, finished: null } };
+    const answer = { ...message(4, { agent: "ivy", from_agent: "pim", source: "agent:pim", text: "Two of them.", reply_text: "The notes are ready.", reply_to: 3, depth: 1 }), thread_id: 1, between: { asked_in: null, into: null, finished: true } };
+    const roster = [agent("wright"), agent("pim"), agent("ivy")];
+    const open = async (who: string, items: readonly ThreadItem[], threads: ReturnType<typeof figures>[]) => {
+      const view = await renderChat(kit({ roster, threads: { [who]: thread(items, { threads }) } }), `#/chat/${who}`);
+      await waitFor(() => expect(view.container.querySelector("ol.chat-items")).not.toBeNull());
+      return [...view.container.querySelectorAll<HTMLElement>("ol.chat-items > li")];
+    };
+
+    it("the asker's chat has one line saying where, with the question folded, and then the answer with who sent it", async () => {
+      const li = await open("ivy", [{ ...ask, thread_id: 1 }, question, answer], [figures(IVYS)]);
+      expect(li).toHaveLength(3);
+      const line = li[1] as HTMLElement;
+      expect(line.textContent).toMatch(/^Kernel · .*ivy asked pim in Nightly buildWhat ivy asked · answered /i);
+      expect(line.querySelector("a")?.getAttribute("href")).toBe("#/chat/pim?reply=3");
+      expect(line.querySelector("details")?.open).toBe(false);
+      // It is on the asking thread's rail, and what the other one wrote can't be replied to from here.
+      expect(line.className).toContain("chat-thread-joined");
+      expect(within(line).queryByRole("button")).toBeNull();
+      expect(li[2]?.querySelector("blockquote")?.textContent).toMatch(/^From pim, not from you · .*Two of them\.$/i);
+      expect(li[2]?.querySelector('[data-from="user"]')).toBeNull();
+    });
+
+    it("the asked one's chat has the question with who asked and from where, and the reply says it went back", async () => {
+      const li = await open("pim", [message(2, { agent: "pim", text: "Watch the build" }), question, answer].map((m) => ({ ...m, thread_id: m.id === 3 ? 2 : m.thread_id ?? m.id })), [figures(PIMS)]);
+      // The answer is not shown a second time.
+      expect(li).toHaveLength(2);
+      const asked = li[1] as HTMLElement;
+      expect(asked.querySelector("blockquote")?.textContent).toMatch(/^From ivy, not from you · .*Which fixes\?Asked in ivy's chat Release notes$/i);
+      expect(asked.querySelector("blockquote a")?.getAttribute("href")).toBe("#/chat/ivy?reply=3");
+      expect(asked.textContent).toMatch(/sent back to ivy/i);
+    });
+
+    it("says that a question waits, that work was not finished, and that Studio stopped them", async () => {
+      const waiting = { ...question, status: "queued" as const, reply_text: null };
+      const failed = { ...answer, text: "stopped", between: { ...answer.between, finished: false } };
+      const li = await open("ivy", [waiting, failed, eventItem(9, "agent_chain_stopped", "Studio stopped ivy: 20 requests between agents in a row, with no word from you", { agent_id: "ivy" })], [figures(IVYS)]);
+      const text = li.map((l) => l.textContent).join("\n");
+      expect(text).toContain("Waiting for its turn: after what");
+      expect(text).toMatch(/did not finish this:stopped.*is told that it isn't done\./i);
+      expect(screen.getByTestId("chat-chain-stopped").textContent).toMatch(/20 requests between agents in a row, with no word from you\.Write here and .* can go on\./);
+    });
   });
 
   it("pending approval inline at the end, Allow once approves once", async () => {

@@ -20,6 +20,7 @@ const T0 = "2026-12-24T10:00:00.000Z";
 const TOKEN = "0123456789abcdef".repeat(4);
 type Body = Record<string, any>;
 
+const WHOSE = { id: "ivy", nameOf: (id: string): string => id };
 let env: LoopEnv;
 let sandbox: string;
 let other: string;
@@ -188,8 +189,8 @@ describe("more access needs the confirm, in the kernel", () => {
 
   it("ranks every permission mode against every other, and an unknown old one as narrower", () => {
     const order = ["plan", "dontAsk", "default", "acceptEdits", "auto"];
-    for (const [a, from] of order.entries()) for (const [b, to] of order.entries()) expect(gainsOf({ permission_mode: from }, { permission_mode: to }).length, `${from} to ${to}`).toBe(b > a ? 1 : 0);
-    expect(gainsOf({ permission_mode: "odd" }, { permission_mode: "plan" })).toHaveLength(1);
+    for (const [a, from] of order.entries()) for (const [b, to] of order.entries()) expect(gainsOf({ permission_mode: from }, { permission_mode: to }, WHOSE).length, `${from} to ${to}`).toBe(b > a ? 1 : 0);
+    expect(gainsOf({ permission_mode: "odd" }, { permission_mode: "plan" }, WHOSE)).toHaveLength(1);
   });
 });
 
@@ -310,7 +311,7 @@ describe("what stays fixed", () => {
     const f = await form("wright");
     expect(existsSync(settingsFile("wright"))).toBe(false);
     expect(f).toMatchObject({ id: "wright", role: null, manages: [] });
-    expect(Object.keys(f.values).sort()).toEqual(["browser", "effort", "limits", "model"]);
+    expect(Object.keys(f.values).sort()).toEqual(["browser", "effort", "limits", "model", "other_chats"]);
     expect(await save({ version: f.version, changes: { effort: "low" } }, "wright")).toMatchObject({ status: 409, body: { error: "model_unset" } });
     const set = await save({ version: f.version, changes: { model: "claude-opus-5-6", effort: "low", limits: { delegation_depth: 3 } } }, "wright");
     expect(set, JSON.stringify(set.body)).toMatchObject({ status: 200, body: { fields: ["model", "effort", "limits.delegation_depth"] } });
@@ -357,7 +358,7 @@ describe("Studio's browser (D230)", () => {
 
   it("asks again for a wider reach, and not for less, a model or a limit", () => {
     const on = (access: string, sites?: string[]) => ({ browser: { ...PUBLIC, access, ...(sites === undefined ? {} : { sites }) } });
-    const texts = (a: Body, b: Body): string[] => gainsOf(a, b).filter((g) => g.field === "browser").map((g) => g.text);
+    const texts = (a: Body, b: Body): string[] => gainsOf(a, b, WHOSE).filter((g) => g.field === "browser").map((g) => g.text);
     expect(texts(on("off", ["a.test"]), on("sites", ["a.test"]))[0]).toBe("Read pages on a.test");
     expect(texts(on("sites", ["a.test"]), on("sites", ["a.test", "b.test"]))[0]).toBe("Read pages on b.test");
     expect(texts(on("sites", ["a.test"]), on("public"))[0]).toBe("Read any public page that allows it");
@@ -394,4 +395,43 @@ it("a duty line keeps its entry when it is kept or reworded in place, never when
   expect(mergeDuties([a, b], ["A", "B", "C"])).toEqual([a, b, "C"]);
   expect(mergeDuties([a, b], ["C"])).toEqual(["C"]);
   expect(mergeDuties([a, b], ["B", "C"])).toEqual([b, "C"]);
+});
+
+describe("in whose existing chats it may write (D273)", () => {
+  const only = (...agents: string[]) => ({ access: "only", agents });
+
+  it("is saved only after a second yes that says what it gives, and turned off without one", async () => {
+    const f = await form();
+    expect(f.values.other_chats).toBeNull();
+    const changes = { other_chats: only("wright") };
+    const asked = await save({ version: f.version, changes });
+    expect(asked.body).toMatchObject({ error: "confirm_required", gains: [{ field: "other_chats", text: "See the names of Wright's chats" }, { text: "Ask Wright something in one of them, without asking you" }, { text: "Read Wright's answer, which can hold things from that chat" }] });
+    expect(settings().other_chats).toBeUndefined();
+    // A yes to one is no yes to more.
+    expect((await save({ version: f.version, changes: { other_chats: { access: "every" } }, confirm: asked.body.confirm })).body.error).toBe("confirm_required");
+    expect(await save({ version: f.version, changes, confirm: asked.body.confirm })).toMatchObject({ status: 200, body: { fields: ["other_chats"] } });
+    expect(settings().other_chats).toEqual(only("wright"));
+    const on = await form();
+    expect(await save({ version: on.version, changes: { other_chats: { access: "off", agents: ["wright"] } } })).toMatchObject({ status: 200 });
+  });
+
+  it("refuses a list with nobody on it and a value it doesn't know", async () => {
+    const { version } = await form();
+    for (const other_chats of [{ access: "only", agents: [] }, { access: "only" }, { access: "all" }, { access: "off", more: 1 }, { access: "only", agents: ["../x"] }]) {
+      expect(await save({ version, changes: { other_chats } }), JSON.stringify(other_chats)).toMatchObject({ status: 400 });
+    }
+  });
+
+  it("asks again only for more", () => {
+    const texts = (id: string, a: unknown, b: unknown): number => gainsOf({ other_chats: a }, { other_chats: b }, { ...WHOSE, id }).filter((g) => g.field === "other_chats").length;
+    expect(texts("ivy", undefined, only("mason"))).toBe(3);
+    expect(texts("ivy", only("mason"), only("mason", "ada"))).toBe(3);
+    expect(texts("ivy", only("mason"), { access: "every" })).toBe(3);
+    expect(texts("ivy", only("mason", "ada"), only("ada"))).toBe(0);
+    expect(texts("ivy", { access: "every" }, only("ada"))).toBe(0);
+    // Wright starts at every chat, a member at none.
+    expect(texts("wright", undefined, { access: "every" })).toBe(0);
+    expect(texts("wright", undefined, { access: "off" })).toBe(0);
+    expect(texts("wright", { access: "off" }, { access: "every" })).toBe(3);
+  });
 });
