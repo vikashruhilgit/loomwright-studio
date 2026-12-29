@@ -153,10 +153,11 @@ const chatMessage = defineTool({
     const caller = callerOf(ctx) ?? null;
     const own = callerMessage(ctx);
     const base = { from: caller, depth: (own?.depth ?? 0) + 1 };
+    if (caller === null) return refuse(ctx, { ...base, to: `chat ${a.chat}`, reason: "no_agent", detail: `session ${ctx.sessionId} has no agent to ask as` });
     // A chat it may not write in reads the same as none: the refusal doesn't tell which numbers exist.
     const place = getBrainMessage(store, a.chat) !== undefined && threadIdOf(store, a.chat) === a.chat ? chatAsNow(store, a.chat, undefined) : undefined;
     const chat = place === undefined ? undefined : chats(store, place.threadId)[0];
-    if (place === undefined || chat === undefined || caller === null || !mayWriteTo(store.dataDir, caller, chat.agent)) {
+    if (place === undefined || chat === undefined || !mayWriteTo(store.dataDir, caller, chat.agent)) {
       return refuse(ctx, { ...base, to: `chat ${a.chat}`, reason: "no_such_chat", detail: `there is no chat ${a.chat} that you may write in` });
     }
     const admitted = admit(ctx, { agent: chat.agent });

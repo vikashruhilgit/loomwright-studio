@@ -671,6 +671,14 @@ describe("asking in an existing chat", () => {
     expect((await list(last().id)).rows).toEqual([]);
   });
 
+  it("a session with no agent is no_agent, whatever the chat, and sees no names", async () => {
+    const { masons, ivy } = await twoChats();
+    store.prepare("UPDATE sessions SET agent = NULL WHERE id = ?").run(ivy.id);
+    for (const chat of [masons, 9_999]) expect((await askIn(ivy.id, chat, "hello")).text).toMatch(/^no_agent: /);
+    expect((await list(ivy.id)).rows).toEqual([]);
+    expect(questions()).toEqual([]);
+  });
+
   it("reads the owner's choice again at the call, and when a waiting question's turn comes", async () => {
     const { masons, ivy } = await twoChats();
     expect(ivy.params.policy.allowedTools).toEqual(expect.arrayContaining([...CHAT_TOOL_FULL_NAMES]));
