@@ -163,6 +163,8 @@ describe("D150: an approved card continues its command run", () => {
   it("starts one new run of the action, continuing the asking session under the command's policy, to run the approved command", async () => {
     const { deps, fake, checkout, policy } = cockpitEnv();
     const { runId, sessionId, approvalId } = relayedCard(fake);
+    // D259: a box in the project only holds it back; the approval isn't used up.
+    expect(continueRelayedCockpitRuns({ ...deps, runWaits: () => "Not now." })).toEqual([]);
     const [run] = continueRelayedCockpitRuns(deps);
     expect(run).toMatchObject({ action: ACTION, status: "running", started_by: "owner", mode_at_start: "manual", approval_id: approvalId });
     expect(run!.id).not.toBe(runId);

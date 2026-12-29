@@ -29,7 +29,6 @@
 // script line it reads is untrusted data (invariant 3): clipped to one line, never run or followed. Value imports are
 // CLI-safe leaves (`node:*`, the Loomwright adapter, `../automate/checkout.js`, `../protected-paths.js`, the kill
 // switch reader): never the Agent SDK, the session manager or `kernel.ts`.
-import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -41,6 +40,7 @@ import type { WorkspaceRepos } from "../automate/checkout.js";
 import type { LoomwrightInstallSettings } from "../loop/types.js";
 import { isInsideResolved, isProtectedPath, protectsFolders } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
+import { execWork } from "../sessions/work-user.js";
 import { resolveLoomwrightInstall } from "./active-install.js";
 import { resolveInstallCockpit } from "./pin-adoption.js";
 import type { ResolvedCockpitContract } from "./cockpit-contract.js";
@@ -113,7 +113,7 @@ export type GhRunner = (args: readonly string[], cwd: string, env: NodeJS.Proces
 /** The real `gh`. */
 export const runGh: GhRunner = (args, cwd, env, timeoutMs) =>
   new Promise((done, fail) => {
-    execFile("gh", [...args], { cwd, env, encoding: "utf8", timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) =>
+    execWork("gh", [...args], { cwd, env, encoding: "utf8", timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) =>
       err === null ? done(stdout) : fail(Object.assign(err, { stderr })),
     );
   });

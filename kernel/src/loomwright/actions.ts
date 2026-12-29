@@ -74,7 +74,6 @@
 // Mechanism only (invariant 1): every mode is the owner's; this module ships none. It imports no Agent SDK and no
 // session manager (the start function is injected, `deps.sessions`), so the CLI-safe console part may import it.
 import { lstatSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
@@ -106,6 +105,7 @@ import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_coc
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
+import { workHome } from "../sessions/work-user.js";
 import { cockpitBlockedScripts, neverAdmittedWhy, cockpitStartPolicy, startEffect } from "./action-policy.js";
 import type { CommandDeclaration } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
@@ -493,6 +493,8 @@ export interface CockpitActionDeps {
   readonly targetOf: (workspaceId: number) => CockpitTarget | { readonly error: string; readonly message: string };
   /** The session manager's start and read (type only: never imported here). */
   readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
+  /** D259: why nothing without a box may start in this checkout now, or `undefined`. Absent: nothing waits. */
+  readonly runWaits?: (checkout: string) => string | undefined;
   /** Wright's model and permission mode, read at each command start (the owner's settings); `undefined` starts nothing. */
   readonly wrightSettings: () => { readonly model: string; readonly effort?: string | null; readonly permissionMode: AllowedPermissionMode } | undefined;
   /** Loomwright's run state in a checkout. Default: `readActiveRunState` (retired runs left out). */
@@ -681,7 +683,7 @@ function fixedException(store: Store, args: readonly string[], cwd: string): { e
   for (const word of args) {
     for (const p of [word, ...word.split("=").slice(1)]) {
       if (!(p.includes("/") || p.startsWith("~"))) continue;
-      const path = p.startsWith("~") ? join(homedir(), p.slice(1)) : isAbsolute(p) ? p : resolve(cwd, p);
+      const path = p.startsWith("~") ? join(workHome(), p.slice(1)) : isAbsolute(p) ? p : resolve(cwd, p);
       if (isInsidePath(path, dataDir)) return { error: "protected_kernel_path", message: "a cockpit action never names a file in the kernel's data folder" };
     }
   }
@@ -732,6 +734,9 @@ function runRefusal(
     seenPlan?.(plan);
     return undefined;
   }
+  // D259: a page `/automate` start above has a queue to wait in. An approved step waits too; nothing starts others again.
+  const waits = action.kind === "command" ? deps.runWaits?.(target.workspace.path) : undefined;
+  if (waits !== undefined) return { error: "project_busy", message: waits };
   if (action.exclusive) return singleDrainRefusal(deps, target, selfRun);
   return undefined;
 }
@@ -1096,12 +1101,18 @@ export async function settleCockpitApproval(deps: CockpitActionDeps, runId: numb
   const claimed = store.transaction((): { error: string; message: string } | "claimed" | "gone" => {
     const refused = runRefusal(deps, target, action, envelope.args, runId, envelope.picked);
     if (refused !== undefined) return refused;
-    const changed = store.prepare("UPDATE loomwright_action_runs SET status = 'running' WHERE id = ? AND status = 'awaiting_approval'").run(runId).changes;
+    const changed = store.prepare("UPDATE loomwright_action_runs SET status = 'running', outcome = NULL WHERE id = ? AND status = 'awaiting_approval'").run(runId).changes;
     return changed === 1 ? "claimed" : "gone";
   });
   if (claimed === "gone") {
     const now = getCockpitRun(store, runId) as LoomwrightActionRunRow;
     return { row: now, done: settled(now) };
+  }
+  if (claimed !== "claimed" && claimed.error === "project_busy") {
+    // Approved already: the due work tries again until the project is free.
+    store.prepare("UPDATE loomwright_action_runs SET outcome = ? WHERE id = ? AND status = 'awaiting_approval'").run("Approved. Waits for the work in this project to finish, then starts by itself.", runId);
+    const waiting = getCockpitRun(store, runId) as LoomwrightActionRunRow;
+    return { row: waiting, done: settled(waiting) };
   }
   if (claimed !== "claimed") {
     const changed = store
@@ -1338,6 +1349,7 @@ function continueChain(deps: CockpitActionDeps, tip: LoomwrightActionRunRow, app
   const action = cockpitActionsOf(target.contract).find((a) => a.name === tip.action);
   if (action === undefined || action.kind !== "command" || envelope.kind !== "command") return closed("inert", "action_unknown: the installed Loomwright no longer lists this command; the approved step did not run");
   const refused = runRefusal(deps, target, action, envelope.args);
+  if (refused?.error === "project_busy") return undefined;
   if (refused !== undefined) return closed("refused", `${refused.error}: ${refused.message}`);
   const id = begin("running");
   if (id === undefined) return undefined;

@@ -32,9 +32,11 @@
 // launchd job's group, and launchd kills every process left in that group when the job exits (`launchd.plist(5)`
 // `AbandonProcessGroup`), so a kernel restart or reinstall would kill a lane the owner had just answered.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { execWorkSync, signalWork, spawnWork } from "../sessions/work-user.js";
 
 /** Loomwright's lane script under an install. */
 export function laneScriptOf(installPath: string): string {
@@ -77,7 +79,7 @@ export const runScript: ScriptRun = (script, args, opts) =>
       clearTimeout(timer);
       done({ code: ended ? null : code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
     };
-    const child = spawn("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawnWork<ChildProcessWithoutNullStreams>("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
     // Ended: answer at once with what was read. A process the script left behind can hold its pipes open, so waiting
     // for them to close could wait as long as that process runs.
     const end = (): void => {
@@ -131,7 +133,7 @@ export function parseInitCheck(out: string): InitCheck {
  */
 export function initCheck(installPath: string, checkout: string, n: number): InitCheck {
   try {
-    const out = execFileSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)], {
+    const out = execWorkSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)], {
       cwd: checkout,
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 15_000,
@@ -189,7 +191,7 @@ export function hasParallelResolve(installPath: string): boolean {
  */
 export function parallelResolve(installPath: string, checkout: string, flag?: number): ParallelResolve {
   try {
-    const out = execFileSync("/bin/bash", [laneScriptOf(installPath), "parallel-resolve", ...(flag === undefined ? [] : ["--flag", String(flag)])], {
+    const out = execWorkSync("/bin/bash", [laneScriptOf(installPath), "parallel-resolve", ...(flag === undefined ? [] : ["--flag", String(flag)])], {
       cwd: checkout,
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 15_000,
@@ -921,7 +923,7 @@ export interface StopLaneDeps {
 export const realStopDeps: StopLaneDeps = {
   run: runScript,
   ps: psRead,
-  signal: (pid, signal) => process.kill(pid, signal),
+  signal: (pid, signal) => signalWork(pid, signal),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 

@@ -13,6 +13,7 @@ import type {
   FeedRelayFrame,
   KernelConnectionState,
   KernelLogReveal,
+  KernelUpdate,
   MicrophoneState,
   SetupAction,
   SetupState,
@@ -102,12 +103,17 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
 /** The main process adds the second one, and only when it plays a Windows PC for a test (`setup/stand-in.ts`). */
 const WINDOWS = process.platform === "win32" || process.argv.includes(PLAYS_WINDOWS);
 
-/** The first start on a Windows PC. An action is a word from a fixed list, never a command or a path. */
-const setup: Pick<StudioBridge, "setup"> = {
+/** The first start on a Windows PC, and the kernel's update there. An action is a word from a fixed list, never a command or a path. */
+const windows: Pick<StudioBridge, "setup" | "kernelUpdate"> = {
   setup: {
     get: () => ipcRenderer.invoke(CHANNELS.setupGet) as Promise<SetupState>,
     press: (action: SetupAction) => ipcRenderer.invoke(CHANNELS.setupPress, action) as Promise<void>,
     onState: (listener: (state: SetupState) => void) => listen(CHANNELS.setupState, listener),
+  },
+  kernelUpdate: {
+    get: () => ipcRenderer.invoke(CHANNELS.kernelUpdateGet) as Promise<KernelUpdate>,
+    start: () => ipcRenderer.invoke(CHANNELS.kernelUpdateStart) as Promise<KernelUpdate>,
+    stop: () => ipcRenderer.invoke(CHANNELS.kernelUpdateStop) as Promise<KernelUpdate>,
   },
 };
 
@@ -136,7 +142,7 @@ const api: StudioBridge = {
     // No argument: the main process opens its own data dir, never a path from here.
     revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
   },
-  ...(WINDOWS ? setup : talking),
+  ...(WINDOWS ? windows : talking),
 };
 
 contextBridge.exposeInMainWorld("api", api);

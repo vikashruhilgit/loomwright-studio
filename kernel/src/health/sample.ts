@@ -6,10 +6,12 @@
 // timeout, and never a shell. A tool that fails leaves its field null and says so; a reading never throws.
 // Deterministic and token-free (no model is involved).
 import { spawn } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cpus, freemem, homedir, loadavg, platform, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { host } from "../host/current.js";
+import { signalWork, spawnWork, workHome, workStarter } from "../sessions/work-user.js";
 import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } from "./attribute.js";
 import { parseAdmission, readLoomwrightMachine } from "./loomwright-sample.js";
 import { PS_ARGS, parseDf, parseDfUsed, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "./parse.js";
@@ -44,6 +46,10 @@ export interface ExecOptions {
   readonly timeoutMs?: number;
   /** Variables added to the inherited environment (a cleanup's PATH, so `npm`'s `#!/usr/bin/env node` finds node). */
   readonly env?: Readonly<Record<string, string>>;
+  /** Look as the sessions' user, where there is one: Linux shows a user little of another's programs. */
+  readonly asSessions?: boolean;
+  /** Where it starts when the sessions' user runs it; default that user's home. */
+  readonly cwd?: string;
 }
 
 /** Runs one program with arguments (never a shell). Resolves always; a failure is `ok: false`. */
@@ -54,7 +60,15 @@ export type ExecFn = (file: string, args: readonly string[], options?: ExecOptio
  * subshells (`$(…)`, each its own `bash machine-health.sh` process) and its `ps`/`lsof` die with it, rather than
  * outliving a killed `bash` and holding its output open (`execFile` kills only the one pid it started).
  */
-export const realExec: ExecFn = (file, args, options) =>
+export const realExec: ExecFn = (file, args, options) => execWith(file, args, options, workStarter());
+
+/**
+ * What the kernel runs as itself: programs of the system that only look, and start nothing. Everything else goes to the
+ * sessions' user, whose files decide what git and the scripts do (`sessions/work-user.ts`).
+ */
+export const KERNEL_LOOKS: ReadonlySet<string> = new Set(["/bin/df", "/bin/ps", "/usr/bin/du", "/usr/bin/lsof", "/usr/bin/top", "/usr/bin/vm_stat", "/usr/sbin/lsof", "/usr/sbin/sysctl"]);
+
+export const execWith = (file: string, args: readonly string[], options: ExecOptions | undefined, starter: string | undefined): Promise<ExecResult> =>
   new Promise((done) => {
     const timeoutMs = options?.timeoutMs ?? TOOL_TIMEOUT_MS;
     let stdout = "";
@@ -70,7 +84,9 @@ export const realExec: ExecFn = (file, args, options) =>
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(file, [...args], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...options?.env, LC_ALL: "C", TZ: "UTC" } });
+      const how: SpawnOptions = { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...options?.env, LC_ALL: "C", TZ: "UTC" } };
+      // The other user doesn't have the folder that the kernel itself is in.
+      child = starter === undefined || (KERNEL_LOOKS.has(file) && options?.asSessions !== true) ? spawn(file, [...args], how) : spawnWork(file, args, { ...how, cwd: options?.cwd ?? workHome() }, starter);
     } catch (e) {
       done({ ok: false, stdout: "", message: e instanceof Error ? e.message : String(e) });
       return;
@@ -78,7 +94,7 @@ export const realExec: ExecFn = (file, args, options) =>
     const killGroup = (reason: string): void => {
       why ??= reason;
       try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        if (child.pid !== undefined) signalWork(-child.pid, "SIGKILL");
       } catch {
         // Already gone.
       }

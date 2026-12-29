@@ -54,6 +54,7 @@ import {
   newestSettingsEventId,
   themeDescription,
 } from "./model";
+import { KernelUpdateRow } from "../../shell/KernelUpdate";
 import { PowerSection } from "../power/PowerSection";
 import { FenceSection } from "./FenceSection";
 import { LookSection } from "./LookSection";
@@ -348,6 +349,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
                 ))}
               </span>
             </li>
+            <KernelUpdateRow api={api} />
           </ul>
         </section>
         <PowerSection api={api} offline={offline} active={show("mac")} />

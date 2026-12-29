@@ -214,7 +214,10 @@ describe("startKernel", () => {
     // The production entry point is the one composition no other test starts: pin that it wires the client and the minter.
     const daemonSource = readFileSync(fileURLToPath(new URL("../src/daemon.ts", import.meta.url)), "utf8");
     // The start options, D42's restart included, are daemon-exit.ts's `daemonStartOptions`, tested by what it does there.
-    expect(daemonSource).toContain("startKernel(daemonStartOptions(args, () => kernel, exitWith), daemonKernelDeps())");
+    // The one thing daemon.ts adds to them is the host's rest (D276, `host-pipe.test.ts`), and only with a host's pipe.
+    expect(daemonSource).toContain(
+      "startKernel({ ...daemonStartOptions(args, () => kernel, exitWith), ...(restingUntil === undefined ? {} : { restingUntil }) }, daemonKernelDeps())",
+    );
     const reads: string[] = [];
     const requests: string[] = [];
     const d = daemonKernelDeps({

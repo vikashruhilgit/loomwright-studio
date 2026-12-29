@@ -10,6 +10,8 @@ export interface GitDirs {
   readonly top: string;
   /** The folder with the history, hooks and settings, shared by every worktree. */
   readonly common: string;
+  /** A linked worktree's own part of it, with its branch and index. */
+  readonly own?: string;
 }
 
 export function gitDirsOf(cwd: string): GitDirs | undefined {
@@ -34,7 +36,7 @@ function linkedWorktree(top: string, dotGit: string): GitDirs | undefined {
     const common = dirname(dirname(own));
     if (basename(dirname(own)) !== "worktrees" || basename(common) !== ".git") return undefined;
     if (resolvedPath(resolve(own, readFileSync(join(own, "gitdir"), "utf8").trim())) !== resolvedPath(dotGit)) return undefined;
-    return { top, common };
+    return { top, common, own };
   } catch {
     return undefined;
   }

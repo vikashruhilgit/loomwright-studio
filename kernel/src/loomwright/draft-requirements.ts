@@ -16,10 +16,10 @@
 // The drafts' states are read from their files each time; only the last press's problems are kept, in memory.
 // Imports no Agent SDK and no session manager.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { itemStatusOf } from "../automate/run-history.js";
+import { sharedTmp } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
 import type { CockpitActionDeps } from "./actions.js";
 import { oneReason } from "./attempt-branch.js";
@@ -243,7 +243,7 @@ export function closeCoveredDrafts(
     if (killed()) return "the kill switch was engaged before this one";
     try {
       if (d.state === "open") return publishProblem(await run(scripts.helpers, ["backlog-stamp", d.path, "abandoned", "--reason", `Became ${d.became}`, "--root", root, "--confirm"], root));
-      const dir = mkdtempSync(join(tmpdir(), "studio-drafts-"));
+      const dir = mkdtempSync(join(sharedTmp(deps.store.dataDir), "studio-drafts-"));
       try {
         const list = join(dir, "paths");
         writeFileSync(list, `${d.path}\n`);

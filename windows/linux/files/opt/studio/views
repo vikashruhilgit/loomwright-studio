@@ -1,0 +1,61 @@
+#!/bin/bash
+# views <command...>: as root. Runs the command as the kernel, with the two views of the files:
+# - the kernel sees the sessions' files as its own, and what it writes there is theirs; links there lead nowhere;
+# - the sessions (through as-work) don't have the kernel's folder at all, only the parts that are for them.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [ "${1-}" != --inside ]; then
+  # Linux keeps the sessions' view (below) only when its number is higher than this one's, and each processor hands out
+  # numbers of its own. So both are made on one processor.
+  all=$(taskset -cp $$) all=${all##*: }
+  exec taskset -c "${all%%[-,]*}" unshare --mount --propagation private "$0" --inside "$all" "$@"
+fi
+processors=$2
+shift 2
+# Before anything is changed: an update replaces only /opt/studio, so a Linux from before the box doesn't have it. The
+# kernel would start there and no session could. This way it doesn't start, and the update goes back.
+[ -x /usr/bin/bwrap ] || { echo "views: this Linux has no bubblewrap" >&2; exit 1; }
+H=/home/studio W=/home/studio-work D=/home/studio/.loomwright-studio
+# The parts of the kernel's folder that sessions work with. `kernel/src/sessions/work-user.ts` says what each is for.
+SHARED="loomwright-state session-github run-steps lane-notes memory session-tmp"
+k=$(id -u studio) w=$(id -u studio-work)
+# Each home belongs to its user, who can put a link anywhere in it. So root makes and changes nothing there by name: the
+# user makes the folders, and what is in the way of one is taken away.
+folders() {
+  setpriv --reuid "$1" --regid "$1" --clear-groups bash -c \
+    'umask 077; for p; do if [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; then rm -f "$p"; fi; mkdir -p "$p"; done' folders "${@:2}"
+}
+folders "$k" $D $H/.claude $H/.claude/plugins $(for s in $SHARED; do echo $D/$s; done)
+folders "$w" $W/.claude $W/.claude/plugins || echo "views: the sessions' home isn't as it should be" >&2
+for s in $SHARED; do chown -h studio-work:studio-work $D/$s; done
+mkdir -p /run/studio; mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run/studio
+: > /run/studio/work-view
+sessions() {
+  set -eu
+  mkdir /run/studio/real; mount --bind $H /run/studio/real
+  mount -t tmpfs -o mode=755,nosuid,nodev tmpfs $H
+  local r=/run/studio/real
+  for s in $SHARED; do mkdir -p $D/$s; mount --bind $r/.loomwright-studio/$s $D/$s; done
+  mkdir -p $H/.claude/plugins /run/studio/plugins
+  mount --bind $r/.claude/plugins /run/studio/plugins
+  mount -o remount,bind,ro,nosuid,nodev /run/studio/plugins
+  for p in $H/.claude/plugins $W/.claude/plugins; do
+    # Opened first, so that it is the very folder that was looked at. A session's own link gets nothing.
+    # The older call is the one that takes an open folder by its number.
+    if exec 9<$p && [ "$(readlink /proc/self/fd/9)" = $p ]; then LIBMOUNT_FORCE_MOUNT2=always mount --no-canonicalize --bind /run/studio/plugins /proc/$$/fd/9; fi
+    exec 9<&-
+  done
+  umount /run/studio/plugins
+  mount -o remount,ro,nosuid,nodev $H
+  umount $r; umount /run/studio
+}
+export H W D SHARED; export -f sessions
+unshare --mount=/run/studio/work-view --propagation private bash -c sessions
+map="u:$w:$k:1 g:$w:$k:1"
+for p in $W $(for s in $SHARED; do echo $D/$s; done); do
+  mount --bind -o X-mount.idmap="$map" $p $p
+  mount -o remount,bind,nosymfollow,nosuid,nodev $p
+done
+mount -o remount,ro /run/studio
+taskset -cp "$processors" $$ >/dev/null
+exec /opt/studio/closed studio "$@"

@@ -24,10 +24,23 @@ export function studios() {
   const isKeeper = (p) => /\skeeper\s*$/.test(p.CommandLine);
   return { app: mains.filter((p) => !isKeeper(p)).map((p) => p.ProcessId), keeper: mains.filter(isKeeper).map((p) => p.ProcessId), lines: found.map((p) => p.CommandLine) };
 }
+/** What a check that failed says about Windows' side: which of Studio's and WSL's programs run and since when, and what WSL answers. */
+export function whatRuns() {
+  const ask = (what) => {
+    try {
+      return what();
+    } catch (err) {
+      return `no answer (${err.code ?? err.message})`;
+    }
+  };
+  const programs = ask(() => powershell("Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'wsl*' -or ($_.Name -eq 'Loomwright Studio.exe' -and $_.CommandLine -notlike '*--type=*') } | ForEach-Object { \"$($_.CreationDate.ToString('HH:mm:ss')) $($_.ProcessId) $($_.CommandLine)\" }"));
+  const linuxes = ask(() => execFileSync("wsl.exe", ["-l", "-v"], { encoding: "utf8", timeout: 15_000 }).trim());
+  return `it is ${new Date().toISOString()}, and these run:\n${programs}\nWSL lists:\n${linuxes}`;
+}
 export const endHard = (pid) => execFileSync("taskkill.exe", ["/F", "/PID", String(pid)], { stdio: "ignore" });
 
-/** Asks the keeper as the app does (`electron/keeper/door.ts`). */
-export function keeper() {
+/** Asks the keeper as the app does (`electron/keeper/door.ts`): where the kernel is, or a word about its update. */
+export function keeper(word = "kernel") {
   return new Promise((done) => {
     let name;
     try {
@@ -36,7 +49,7 @@ export function keeper() {
       return done(undefined);
     }
     let got = "";
-    const socket = connect(name, () => socket.write("kernel\n"));
+    const socket = connect(name, () => socket.write(`${word}\n`));
     socket.setTimeout(5000, () => socket.destroy());
     socket.on("data", (part) => (got += part));
     socket.on("error", () => undefined);

@@ -13,11 +13,13 @@
 // session that asks Studio learns only whether a change waits (`setupChangeWaits`).
 //
 // Imports only `node:*` and CLI-safe leaves: the `studio` CLI loads the console part that uses it.
-import { spawn } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { Readable } from "node:stream";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import type { BaseEnv } from "../auth/types.js";
+import { signalWork, spawnWork } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
 import { noReview, parseSetupReview } from "./setup-review-parse.js";
 import type { SetupReview, SetupReviewProblem, SetupReviewRead } from "./setup-review-parse.js";
@@ -58,10 +60,10 @@ export const runReview: ReviewRunner = (script, args, options) =>
     let size = 0;
     let problem: SetupReviewProblem | undefined;
     let settled = false;
-    const child = spawn("/bin/bash", [script, ...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"], detached: true });
+    const child = spawnWork<ChildProcessByStdio<null, Readable, null>>("/bin/bash", [script, ...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"], detached: true });
     const kill = (signal: NodeJS.Signals): void => {
       try {
-        if (child.pid !== undefined) process.kill(-child.pid, signal);
+        if (child.pid !== undefined) signalWork(-child.pid, signal);
       } catch {
         // The group is already gone.
       }
