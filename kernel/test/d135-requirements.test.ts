@@ -29,6 +29,7 @@ import {
   closeRequirementThread,
   drainRequirementRelays,
   drainWaitingRelays,
+  CHOICES_NOTE,
   firstPrompt,
   publishHeld,
   relayRequirementDecision,
@@ -266,7 +267,7 @@ describe("starting a conversation", () => {
     const started = await startRequirementThread(deps, { workspaceId: ws, text: 'Let staff "swap" shifts' });
     expect(started.ok).toBe(true);
     const params = fake.started[0]!;
-    expect(params.prompt).toBe('/loomwright:product-owner feature: "Let staff \\"swap\\" shifts" --brainstorm');
+    expect(params.prompt).toBe(`/loomwright:product-owner feature: "Let staff \\"swap\\" shifts" --brainstorm\n\n${CHOICES_NOTE}`);
     const decl = cockpitActionsOf(contract()).find((a) => a.name === "product-owner")!.declaration!;
     expect(params.policy).toEqual(publishHeld(cockpitStartPolicy(decl, [BRAINSTORM_FLAG]).policy));
     expect(params).toMatchObject({ agent: "wright", model: "claude-test-model", effort: "medium", permissionMode: "default", cwd: checkout, authUse: "run" });
@@ -278,7 +279,7 @@ describe("starting a conversation", () => {
   it("the owner's switch drops --brainstorm, and a Discuss names the file it refines", async () => {
     const { deps, fake, ws } = env();
     await startRequirementThread(deps, { workspaceId: ws, text: "smaller", brainstorm: false, refines: `${R}/a.md` });
-    expect(fake.started[0]!.prompt).toBe(`/loomwright:product-owner feature: "Refine the existing requirement ${R}/a.md: smaller"`);
+    expect(fake.started[0]!.prompt).toBe(`/loomwright:product-owner feature: "Refine the existing requirement ${R}/a.md: smaller"\n\n${CHOICES_NOTE}`);
     expect(firstPrompt("x", true, null)).toBe('/loomwright:product-owner feature: "x" --brainstorm');
   });
 
@@ -321,7 +322,7 @@ describe("a turn's end and the owner's reply", () => {
     expect(fetched).toEqual([ws]);
     const replied = await replyRequirementThread(deps, { threadId: thread, text: "Yes, publish it" });
     expect(replied.ok).toBe(true);
-    expect(fake.started[1]).toMatchObject({ prompt: "Yes, publish it", continueFrom: 300, agent: "wright", cwd: checkout });
+    expect(fake.started[1]).toMatchObject({ prompt: `Yes, publish it\n\n${CHOICES_NOTE}`, continueFrom: 300, agent: "wright", cwd: checkout });
     expect(fake.started[1]!.policy).toEqual(fake.started[0]!.policy);
     const list = listRequirementThreads(deps, ws);
     expect(list).toHaveLength(1);
@@ -450,7 +451,7 @@ describe("said aloud in a talk (D281)", () => {
     expect(t.turn()?.text).toBe("Staff swap shifts");
     await t.end(301);
     expect((await replyRequirementThread(t.deps, { threadId: t.thread, text: "typed" })).ok).toBe(true);
-    expect(t.fake.started[2]!.prompt).toBe("typed");
+    expect(t.fake.started[2]!.prompt).toBe(`typed\n\n${CHOICES_NOTE}`);
     expect(await replyRequirementThread(t.deps, { threadId: t.thread, text: "x", spoken: "yes" })).toMatchObject({ ok: false, error: "invalid_input" });
   });
 
@@ -561,7 +562,7 @@ describe("the routes", () => {
     const start = await handler("POST", "/loomwright/workspaces/:id/requirements/threads")(req("POST", "", { id: String(ws) }, { text: "A new idea", brainstorm: true }));
     expect(start.status).toBe(200);
     const threadId = (start.body as { thread: number }).thread;
-    expect(fake.started[0]?.prompt).toBe('/loomwright:product-owner feature: "A new idea" --brainstorm');
+    expect(fake.started[0]?.prompt).toBe(`/loomwright:product-owner feature: "A new idea" --brainstorm\n\n${CHOICES_NOTE}`);
     const view = await handler("GET", "/loomwright/requirement-threads/:id")(req("GET", "", { id: String(threadId) }));
     expect(view).toMatchObject({ status: 200, body: { thread: { id: threadId, workspace_id: ws, turns_list: [{ text: "A new idea", status: "running", session_id: 700 }] } } });
     expect((await handler("POST", "/loomwright/requirement-threads/:id/turns")(req("POST", "", { id: String(threadId) }, { text: "more" }))).status).toBe(409);
@@ -570,7 +571,7 @@ describe("the routes", () => {
     await flush();
     const reply = await handler("POST", "/loomwright/requirement-threads/:id/turns")(req("POST", "", { id: String(threadId) }, { text: "more" }));
     expect(reply.status).toBe(200);
-    expect(fake.started[1]).toMatchObject({ prompt: "more", continueFrom: 700 });
+    expect(fake.started[1]).toMatchObject({ prompt: `more\n\n${CHOICES_NOTE}`, continueFrom: 700 });
     fake.end(701, "completed");
     await flush();
     await flush();
@@ -706,7 +707,7 @@ describe("an owner decision on a conversation's card", () => {
     await flush();
     expect(fake.started).toHaveLength(1);
     expect((await replyRequirementThread(deps, { threadId: thread, text: "Keep it local for now" })).ok).toBe(true);
-    expect(fake.started[1]!.prompt).toBe("The owner declined this held step in Studio: loomwright_step automate-helpers.sh meta-publish: publishes. Don't run it; say what that leaves undone.\n\nThe owner's message:\nKeep it local for now");
+    expect(fake.started[1]!.prompt).toBe(`The owner declined this held step in Studio: loomwright_step automate-helpers.sh meta-publish: publishes. Don't run it; say what that leaves undone.\n\nThe owner's message:\nKeep it local for now\n\n${CHOICES_NOTE}`);
     expect(threadTurns(store, thread)[1]?.text).toBe("Keep it local for now");
   });
 
@@ -727,6 +728,7 @@ describe("an owner decision on a conversation's card", () => {
     expect(fake.started).toHaveLength(1);
     expect(fake.started[0]).toMatchObject({ continueFrom: 900 });
     expect(fake.started[0]!.prompt).toContain("The owner approved this held step in Studio");
+    expect(fake.started[0]!.prompt.endsWith(`\n\n${CHOICES_NOTE}`)).toBe(true);
   });
 
   it("is not the conversation's for another session, a pending card, or another source", async () => {

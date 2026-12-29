@@ -1,7 +1,7 @@
 // Who a talk is with: Wright (D216), or the product owner in one requirement chat (D281). `talk.ts` has the microphone, the
 // words and the voice; this says where the words go and where the answer comes from. No React.
 import type { AddResponse, ApiResult, AskBody, AskResponse, BrainMessage, RequirementAddResponse, RequirementThreadResponse, RequirementTurn, RequirementTurnResponse, StudioBridge } from "../api/contract";
-import { choicesOf } from "../components/SuggestedReply/choices";
+import { choicesOf, isDecisionLine } from "../components/SuggestedReply/choices";
 import { WRIGHT, write } from "../screens/chat/model";
 import type { WriteOutcome } from "../screens/chat/model";
 import { liveStoreFor } from "../store/react";
@@ -73,16 +73,22 @@ export const ON_SCREEN = "The rest is on the screen.";
 /** More than this is read, not listened to. */
 const MOST_SAID = 5;
 const DETAILS = /^#{1,6}\s+Details\s*#*\s*$/m;
-const DECISION = /^(?:\*\*)?Your decision:/m;
-const NO_DECISION = /^(?:\*\*)?Your decision:(?:\*\*)?\s*none\.?\s*$/im;
+const NO_DECISION = /^(?:#{1,6}\s+)?(?:\*\*)?Your decision:?(?:\*\*)?\s*none\.?\s*$/im;
 const FIRST_ITEM = /^(?:[-*+]|\d{1,2}[.)])\s/m;
+
+/** Where the first line that `is` one begins in `text`, or -1. */
+function startOf(text: string, is: (line: string) => boolean): number {
+  const lines = text.split("\n");
+  const at = lines.findIndex((line) => is(line.replace(/\r$/, "")));
+  return at === -1 ? -1 : lines.slice(0, at).join("\n").length + (at === 0 ? 0 : 1);
+}
 
 /** What is said of the product owner's answer: its short part, and the choices it offers. By rule, without a model. */
 export function aloudOf(reply: string): string[] {
   const at = reply.search(DETAILS);
   const short = (at === -1 ? reply : reply.slice(0, at)).replace(NO_DECISION, "");
   const choices = choicesOf(reply)?.all;
-  const decision = choices === undefined ? -1 : short.search(DECISION);
+  const decision = choices === undefined ? -1 : startOf(short, isDecisionLine);
   const all = sentencesOf(decision === -1 ? short : short.slice(0, decision), true);
   const said = all.filter((s) => s !== IN_CHAT);
   const cut = said.length > MOST_SAID;
