@@ -4,7 +4,8 @@
 //
 //   readCard     the card's words to read aloud, and a pass: one at a time, for this card as it is now
 //   listen       the reading ended: LISTEN_MS to answer
-//   heard        matched: STOP_MS to stop it. Anything else leaves the card waiting
+//   heard        matched: the app says so, and what the tone means. Anything else leaves the card waiting
+//   toned        the tone has sounded: STOP_MS to stop it
 //   finish       the owner's yes, recorded as said by voice
 //   stop         the pass is void, the card waits
 //
@@ -55,7 +56,9 @@ export const VOICE_CARDS: Readonly<Record<CardKind, "voice" | "press">> = Object
 export const LISTEN_MS = 10_000;
 /** What the Mac may take to hand over the last words, after `LISTEN_MS`. */
 const HEAR_MS = 3_000;
-/** To stop it, from the match. */
+/** What the app may take to say that it heard the phrase, and to sound the tone. */
+export const SAY_MS = 20_000;
+/** To stop it, from the tone. */
 export const STOP_MS = 5_000;
 /** How long after `STOP_MS` the app may still finish. */
 const FINISH_MS = 5_000;
@@ -90,7 +93,7 @@ interface Pass {
   readonly card: number;
   readonly fingerprint: string;
   readonly talk: string;
-  step: "reading" | "listening" | "stopping";
+  step: "reading" | "listening" | "matched" | "stopping";
   /** When this step began. */
   since: number;
 }
@@ -389,11 +392,11 @@ export function listen(store: Store, id: number, token: string, killed: boolean,
 export type Heard = "matched" | "not_matched" | "none";
 
 /** What the app made of the words. Only `matched` goes on; after `not_matched` it may listen once more. */
-export function heard(store: Store, id: number, token: string, what: Heard, killed: boolean, now: Date): { readonly next: "stopping"; readonly stop_ms: number } | { readonly next: "again" | "waiting" } {
+export function heard(store: Store, id: number, token: string, what: Heard, killed: boolean, now: Date): { readonly next: "tone" | "again" | "waiting" } {
   const pass = held(store, id, token, "listening", LISTEN_MS + HEAR_MS, killed, now);
   if (what === "matched") {
-    passes.set(store, { ...pass, step: "stopping", since: now.getTime() });
-    return { next: "stopping", stop_ms: STOP_MS };
+    passes.set(store, { ...pass, step: "matched", since: now.getTime() });
+    return { next: "tone" };
   }
   if (what === "none") return { next: "waiting" };
   appendEvent(store, WRONG, NO_REF, { id, talk: pass.talk }, now.toISOString());
@@ -401,6 +404,13 @@ export function heard(store: Store, id: number, token: string, what: Heard, kill
   // As if just read: the app says "one more try", then listens.
   passes.set(store, { ...pass, step: "reading", since: now.getTime() });
   return { next: "again" };
+}
+
+/** The tone after the match has sounded, so the time to stop it begins. */
+export function toned(store: Store, id: number, token: string, killed: boolean, now: Date): { readonly stop_ms: number } {
+  const pass = held(store, id, token, "matched", SAY_MS, killed, now);
+  passes.set(store, { ...pass, step: "stopping", since: now.getTime() });
+  return { stop_ms: STOP_MS };
 }
 
 /** Nobody stopped it in time: the owner's yes. */

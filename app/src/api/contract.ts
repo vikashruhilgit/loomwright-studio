@@ -5720,6 +5720,8 @@ export type TalkCard = { readonly t: "card" } & (
   | { readonly s: "reading"; readonly id: number; readonly now: string; readonly rest: string }
   | { readonly s: "listening"; readonly id: number; readonly ask: string; readonly until: number; readonly again?: "yes" | "wrong" | "early" }
   | { readonly s: "again"; readonly id: number; readonly why: "yes" | "wrong" }
+  /** The phrase was heard. Studio says so, and then sounds the tone. */
+  | { readonly s: "heard"; readonly id: number; readonly says: string }
   | { readonly s: "stopping"; readonly id: number; readonly until: number }
   | { readonly s: "sending"; readonly id: number }
   | {

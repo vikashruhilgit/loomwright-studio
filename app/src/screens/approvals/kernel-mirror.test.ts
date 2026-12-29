@@ -2,7 +2,7 @@
 // from the kernel's own source, so a kernel change that the app does not
 // follow fails here instead of showing the owner a stale line:
 //
-// - `KERNEL_APPLIED_ACTIONS` and `ALWAYS_REFUSED` in `kernel/src/approvals/store.ts`;
+// - `KERNEL_APPLIED_ACTIONS` and `ALWAYS_REFUSED` (which the app words itself, `ALWAYS_INELIGIBLE`) in `kernel/src/approvals/store.ts`;
 // - the character classes of `printable` in `kernel/src/notifications/cli.ts`;
 // - the skill rules (D52): `SKILL_NAME_PATTERN` and `MAX_SKILL_NAME_CHARS` in `kernel/src/brain/skills.ts`,
 //   `SKILL_PROPOSE_TOOL_NAME` and `writtenBody` in `kernel/src/brain/skill-propose.ts`, `SKILLS_DIR` in
@@ -11,7 +11,7 @@
 //   `introducedLines` in `kernel/src/loomwright/dismiss-introduced.ts`.
 import { describe, expect, it } from "vitest";
 import {
-  ALWAYS_REFUSED,
+  ALWAYS_INELIGIBLE,
   KERNEL_APPLIED_ACTIONS,
   MAX_SKILL_NAME_CHARS,
   SKILLS_DIR,
@@ -126,10 +126,9 @@ describe("the kernel mirror", () => {
     expect(Object.keys(KERNEL_APPLIED_ACTIONS).sort()).toEqual([...kernelNames].sort());
   });
 
-  it("ALWAYS_REFUSED is the kernel's sentence, word for word", () => {
+  it("the kernel still refuses Always for the reason the app gives", () => {
     const kernel = /export const ALWAYS_REFUSED = "([^"]*)";/.exec(approvalsStore)?.[1];
     expect(kernel).toBe("always needs an approval the rail held from a playbook session");
-    expect(ALWAYS_REFUSED).toBe(kernel);
   });
 
   it("printable's character classes are the kernel's", () => {
@@ -173,8 +172,8 @@ describe("what the screen derives from it", () => {
     expect(kernelWillLine(approval({ payload: null }))).toBeUndefined();
   });
 
-  it("refuses always before asking only when there is no playbook, with the kernel's sentence", () => {
-    expect(alwaysRefusalFor(approval({ playbook: null }))).toBe("always needs an approval the rail held from a playbook session; approve it once");
+  it("refuses always before asking only when there is no playbook", () => {
+    expect(alwaysRefusalFor(approval({ playbook: null }))).toBe(ALWAYS_INELIGIBLE);
     expect(alwaysRefusalFor(approval())).toBeUndefined();
   });
 

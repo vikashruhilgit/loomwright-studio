@@ -4,7 +4,7 @@
 // approval (`attention` edge, its number in Approvals, summary, the playbook's reason, Allow once `A`,
 // Always `⇧A`, Deny `D`, Full payload). An approval requested by another agent
 // renders nothing in this thread. Every kernel string is a React text child.
-import type { KeyboardEvent, ReactElement } from "react";
+import type { KeyboardEvent, ReactElement, ReactNode } from "react";
 import { showKeys } from "../../platform/keys";
 import { CardHeader, cardTitle } from "./CardHeader";
 import "./EventCard.css";
@@ -37,8 +37,8 @@ export interface InlineApproval {
   readonly requestingAgent: string;
   /** What the action is, shown in the header after the card's number. */
   readonly title?: string;
-  /** A one-line summary of the payload. */
-  readonly summary: string;
+  /** A one-line summary of the payload. Absent when the title already says all there is. */
+  readonly summary?: string;
   /** The playbook's reason for asking. */
   readonly reason: string;
 }
@@ -64,6 +64,8 @@ export interface EventCardApprovalProps {
   readonly allowLabel?: string;
   /** D107: the deny button's words, likewise (Leave it, Don't kill, ...). Default "Deny". */
   readonly denyLabel?: string;
+  /** The card was answered before this press ("Already approved."): shown in place of the decision buttons, and no key decides. */
+  readonly settled?: ReactNode;
   /** Opens the Approvals inbox on the exact payload. */
   readonly onFullPayload: (id: string) => void;
 }
@@ -126,12 +128,12 @@ function EventLineView({ event, onOpen }: { readonly event: EventLine; readonly 
 }
 
 function InlineApprovalView(props: EventCardApprovalProps) {
-  const { approval, onAllowOnce, onAlways, offerAlways = true, onDeny, onFullPayload, allowLabel = "Allow once", denyLabel = "Deny" } = props;
+  const { approval, onAllowOnce, onAlways, offerAlways = true, onDeny, onFullPayload, allowLabel = "Allow once", denyLabel = "Deny", settled } = props;
   const number = /^[1-9][0-9]*$/.test(approval.id) ? approval.id : undefined;
 
   // Shortcuts work only while focus is inside the card; the global keymap is not this component's.
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (settled !== undefined || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     const key = e.key.toLowerCase();
     if (key === "a") {
       e.preventDefault();
@@ -144,33 +146,39 @@ function InlineApprovalView(props: EventCardApprovalProps) {
   }
 
   return (
-    <div className="eventcard-approval" role="group" aria-label={cardTitle(number, `Approval: ${approval.title ? approval.title : approval.summary}`)} onKeyDown={onKeyDown}>
-      <CardHeader id={number} title={approval.title === "" ? undefined : approval.title} icon={<Icon kind="approval" />} />
+    <div className="eventcard-approval" role="group" aria-label={cardTitle(number, `Approval: ${approval.title ? approval.title : (approval.summary ?? "")}`)} onKeyDown={onKeyDown}>
+      <CardHeader id={number} title={approval.title === "" ? undefined : approval.title} icon={<Icon kind="approval" />} settled={settled !== undefined} />
       <div className="eventcard-approval-body">
-        <p className="eventcard-approval-summary">{approval.summary}</p>
+        {approval.summary === undefined ? null : <p className="eventcard-approval-summary">{approval.summary}</p>}
         <p className="eventcard-approval-reason">{approval.reason}</p>
       </div>
       <div className="eventcard-approval-actions">
-        <button type="button" className="eventcard-btn eventcard-btn-primary" aria-keyshortcuts="A" onClick={() => onAllowOnce(approval.id)}>
-          {allowLabel}
-          <kbd className="eventcard-kbd" aria-hidden="true">
-            A
-          </kbd>
-        </button>
-        {offerAlways ? (
-          <button type="button" className="eventcard-btn eventcard-btn-secondary" aria-keyshortcuts="Shift+A" onClick={() => onAlways(approval.id)}>
-            Always
-            <kbd className="eventcard-kbd" aria-hidden="true">
-              {showKeys("⇧A")}
-            </kbd>
-          </button>
-        ) : null}
-        <button type="button" className="eventcard-btn eventcard-btn-danger" aria-keyshortcuts="D" onClick={() => onDeny(approval.id)}>
-          {denyLabel}
-          <kbd className="eventcard-kbd" aria-hidden="true">
-            D
-          </kbd>
-        </button>
+        {settled !== undefined ? (
+          settled
+        ) : (
+          <>
+            <button type="button" className="eventcard-btn eventcard-btn-primary" aria-keyshortcuts="A" onClick={() => onAllowOnce(approval.id)}>
+              {allowLabel}
+              <kbd className="eventcard-kbd" aria-hidden="true">
+                A
+              </kbd>
+            </button>
+            {offerAlways ? (
+              <button type="button" className="eventcard-btn eventcard-btn-secondary" aria-keyshortcuts="Shift+A" onClick={() => onAlways(approval.id)}>
+                Always
+                <kbd className="eventcard-kbd" aria-hidden="true">
+                  {showKeys("⇧A")}
+                </kbd>
+              </button>
+            ) : null}
+            <button type="button" className="eventcard-btn eventcard-btn-danger" aria-keyshortcuts="D" onClick={() => onDeny(approval.id)}>
+              {denyLabel}
+              <kbd className="eventcard-kbd" aria-hidden="true">
+                D
+              </kbd>
+            </button>
+          </>
+        )}
         <button type="button" className="eventcard-btn eventcard-btn-ghost" onClick={() => onFullPayload(approval.id)}>
           Full payload
         </button>

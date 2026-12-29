@@ -182,11 +182,12 @@ describe("thread", () => {
     expect(screen.queryByTestId("chat-pending-approval")).toBeNull();
   });
 
-  it("ineligible Always calls no route", async () => {
+  it("a card no playbook asked for has no Always; ⇧A says why and calls no route", async () => {
     const k = kit({ threads: { wright: thread([], { pending_approvals: [approval(7, { playbook: null })] }) } });
     await renderChat(k);
     await screen.findByText("Post a comment (approval 7)");
-    await click(/^Always/);
+    expect(screen.queryByRole("button", { name: /^Always/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Allow once/ }), { key: "A", shiftKey: true });
     expect((await screen.findByRole("alert")).textContent).toBe(ALWAYS_INELIGIBLE);
     expect(k.posted("POST /approvals/:id/approve")).toHaveLength(0);
   });
