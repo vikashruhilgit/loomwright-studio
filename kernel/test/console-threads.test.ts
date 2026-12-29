@@ -158,11 +158,13 @@ describe("the threads part against the app contract", () => {
     expect(Object.keys(body)).toEqual(["items", "next_before", "pending_approvals", "thread_summarize_hint_tokens", "threads"]);
     const [message, event] = body.items as [Item, Item];
     const fields = ["type", ...contractInterfaceFields("BrainMessage"), ...contractInterfaceFields("ThreadMessageFields")];
-    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title", "place", "spoken"]);
-    // `spoken` is only on a message the owner said out loud (D216); every other field is always there.
-    expect(Object.keys(message)).toEqual(fields.filter((f) => f !== "spoken"));
+    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title", "place", "spoken", "between"]);
+    // `spoken` is only on a message the owner said out loud (D216), `between` on one from another agent (D273).
+    expect(contractInterfaceFields("BetweenAgents")).toEqual(["asked_in", "into", "finished"]);
+    expect(contractInterfaceFields("ChatName")).toEqual(["agent", "thread", "title"]);
+    expect(Object.keys(message)).toEqual(fields.filter((f) => f !== "spoken" && f !== "between"));
     store.prepare("UPDATE event_queue SET payload_json = '{\"spoken\":true}'").run();
-    expect(Object.keys((await page(store, "/threads/wright")).items[0] ?? {})).toEqual(fields);
+    expect(Object.keys((await page(store, "/threads/wright")).items[0] ?? {})).toEqual(fields.filter((f) => f !== "between"));
     const [figures] = (body as unknown as { threads: object[] }).threads;
     expect(Object.keys(figures ?? {})).toEqual(contractInterfaceFields("ThreadFigures"));
     expect(Object.keys(event)).toEqual(["type", "id", "at", "kind", "summary", "ref"]);

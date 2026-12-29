@@ -793,6 +793,19 @@ describe("asking in an existing chat", () => {
     expect(r.content[0]?.text).toContain("owner_did_not_ask");
   });
 
+  it("does not start afresh in a chat that is too long to read again: the asker is told instead", async () => {
+    const { masons, mason, ivy } = await twoChats();
+    store.prepare("UPDATE sessions SET sdk_session_id = NULL WHERE id = ?").run(mason.id);
+    store.prepare("UPDATE brain_messages SET reply_text = ? WHERE id = ?").run("x".repeat(20_000), masons);
+    await askIn(ivy.id, masons, "Which fixes?");
+    await ivy.end("completed", "Asked.");
+    await tick();
+    expect(startsOf("mason")).toHaveLength(1);
+    expect(questions()[0]?.status).toBe("failed");
+    await tick();
+    expect(messagePart(last())).toContain("mason did not finish what you asked it");
+  });
+
   it("tells the asker when the other agent did not finish", async () => {
     const { masons, ivy } = await twoChats();
     await askIn(ivy.id, masons, "Which fixes?");
