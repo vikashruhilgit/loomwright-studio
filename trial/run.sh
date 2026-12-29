@@ -5,7 +5,7 @@ set -uo pipefail
 export TRIAL_OUT="$PWD/trial-out" TRIAL_INPUT="$PWD/trial/out/input"
 electron=$(node -p 'require("./app/node_modules/electron")' | tail -1)
 failed=0
-for layout in today top; do
+for layout in ${TRIAL_LAYOUTS:-today kept}; do
   echo "===== $layout"
   TRIAL_LAYOUT=$layout "$electron" trial/out/main.cjs &
   child=$!

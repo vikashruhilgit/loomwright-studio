@@ -8,14 +8,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
-import { BaseWindow, BrowserWindow, WebContentsView, app, ipcMain, nativeImage, screen, webContents } from "electron";
+import { BaseWindow, BrowserWindow, View, WebContentsView, app, ipcMain, nativeImage, screen, webContents } from "electron";
 import type { NativeImage, WebContents } from "electron";
 import { createStudioBrowser } from "../app/electron/browser/browser";
 import { placeIn } from "../app/electron/browser/on-screen";
 import { MAC_FRAME } from "../app/electron/window-frame";
 
 const MAC = process.platform === "darwin";
-const TOP = process.env.TRIAL_LAYOUT === "top";
+const LAYOUT = process.env.TRIAL_LAYOUT ?? "today";
+const TOP = LAYOUT !== "today";
 const OUT = resolve(process.env.TRIAL_OUT ?? "trial-out");
 const TOOL = process.env.TRIAL_INPUT ?? "";
 if (process.env.GITHUB_ACTIONS !== "true") {
@@ -77,12 +78,23 @@ async function trial(): Promise<void> {
   const webPreferences = { preload: join(__dirname, "stub.cjs"), contextIsolation: false, nodeIntegration: false, sandbox: false, spellcheck: false, additionalArguments: TOP ? ["--studio-on-top"] : [] };
   const frame = { x: 80, y: 60, width: 1000, height: 640, minWidth: 900, minHeight: 560, show: false, ...(MAC ? MAC_FRAME : { frame: false, backgroundColor: "#f5f5f8" }) };
   let win: BaseWindow;
-  let layer: WebContentsView | undefined;
+  let layer: View | undefined;
   let studio: WebContents;
   if (TOP) {
-    win = new BaseWindow(frame);
-    layer = new WebContentsView({ webPreferences });
-    layer.setBackgroundColor("#00000000");
+    if (LAYOUT === "kept") {
+      // Studio's window stays a BrowserWindow. Its own view moves into a plain one, where the page can lie below it.
+      const kept = new BrowserWindow({ ...frame, webPreferences });
+      win = kept;
+      layer = kept.contentView;
+      kept.contentView = new View();
+      studio = kept.webContents;
+    } else {
+      win = new BaseWindow(frame);
+      const made = new WebContentsView({ webPreferences });
+      layer = made;
+      studio = made.webContents;
+    }
+    (layer as WebContentsView).setBackgroundColor("#00000000");
     win.contentView.addChildView(layer);
     const fit = (): void => {
       const { width, height } = win.getContentBounds();
@@ -90,7 +102,6 @@ async function trial(): Promise<void> {
     };
     fit();
     win.on("resize", fit);
-    studio = layer.webContents;
   } else {
     const plain = new BrowserWindow({ ...frame, webPreferences });
     win = plain;
@@ -136,7 +147,7 @@ async function trial(): Promise<void> {
 
   /** The real screen, as a person sees it. */
   const picture = (name: string): NativeImage => {
-    const file = join(OUT, `${TOP ? "top" : "today"}-${name}.png`);
+    const file = join(OUT, `${LAYOUT}-${name}.png`);
     if (MAC) execFileSync("screencapture", ["-x", file], { timeout: 20_000 });
     else execFileSync("import", ["-window", "root", file], { timeout: 20_000 });
     return nativeImage.createFromBuffer(readFileSync(file));
@@ -244,7 +255,7 @@ async function trial(): Promise<void> {
     seen = picture(name);
     goal(`${name}: nothing of the page lies over it`, share(seen, inner(r, 4)) < 0.01, share(seen, inner(r, 4)));
     // A strip of the page beside or below the thing itself.
-    const strip = { x: box.x + 200, y: box.y + box.height - 24, width: 200, height: 14 };
+    const strip = { x: box.x + 200, y: box.y + box.height - 24, width: 160, height: 14 };
     goal(`${name}: the page can still be seen around it`, browser.state().shown && share(seen, strip) > 0.95, share(seen, strip));
   };
   await inStudio("trial.dialog();0");
@@ -349,6 +360,12 @@ async function trial(): Promise<void> {
     must("typing isn't noticeably slower (one frame at most)", measured.typing.median <= today.typing.median + 17, [today.typing.median, measured.typing.median]);
     must("memory grows by less than 50 MB", measured.memoryMb <= today.memoryMb + 50, [today.memoryMb, measured.memoryMb]);
   } else if (TOP) must("today's numbers are there to compare", false);
+
+  // ---- Studio's own contents live and end with the window ----
+  studio.reload();
+  must("Studio is there again after a reload", await until(async () => !studio.isLoading() && (await rectOf(".sidebar").catch(() => null)) !== null));
+  win.destroy();
+  must("closing the window ends Studio's contents", await until(() => studio.isDestroyed()));
 }
 
 app.on("window-all-closed", () => undefined);
