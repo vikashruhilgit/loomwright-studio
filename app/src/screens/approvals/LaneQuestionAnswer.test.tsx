@@ -73,18 +73,18 @@ describe("LaneQuestionAnswer", () => {
     expect(screen.getByTestId("lane-question-answer-card").getAttribute("href")).toBe("#/approvals/130");
   });
 
-  it("a multi-select question sends every pick; a card decided elsewhere shows the kernel's words", async () => {
+  it("a multi-select question sends every pick; a card decided elsewhere says it already has its answer", async () => {
     const fake = fakeBridge();
     const bodies: unknown[] = [];
     fake.route("POST /approvals/:id/approve", (req) => {
       bodies.push(req.body);
-      return { ok: false, status: 409, body: { error: "approval_not_pending", message: "Approval 130 was already decided." } };
+      return { ok: false, status: 409, body: { error: "approval_not_pending", status: "approved" } };
     });
     render(<LaneQuestionAnswer api={fake.bridge} approval={laneCard(130, "L8", {}, true)} />);
     fireEvent.click(screen.getByRole("checkbox", { name: /Discard/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Save and exit/ }));
     fireEvent.click(screen.getByTestId("lane-question-answer-send"));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Approval 130 was already decided. Nothing was sent."));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Already answered."));
     expect(bodies).toEqual([{ decision: "once", answers: { [Q]: ["Save and exit", "Discard"] } }]);
   });
 });

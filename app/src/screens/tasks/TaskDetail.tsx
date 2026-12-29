@@ -24,6 +24,7 @@ import { Button } from "../../components/Button/Button";
 import { FailureLine } from "../../components/Failure/Failure";
 import { StreamingLog } from "../../components/StreamingLog/StreamingLog";
 import { Crumb } from "../../shell/Crumb";
+import { actionTitle } from "../approvals/loomwright-step";
 import { printable } from "../approvals/printable";
 import { runDeferredText } from "../playbooks/model";
 import { elapsedText, statusLine, statusView } from "../sessions/model";
@@ -94,7 +95,7 @@ function ApprovalRow({ approval, link }: { readonly approval: Approval; readonly
   return (
     <li className="tasks-side-row">
       <span>
-        Approval #{approval.id} · {printable(approval.action)}
+        Approval #{approval.id} · {actionTitle(approval)}
       </span>
       <Badge tone={approval.status === "pending" ? "attention" : "neutral"}>{printable(approval.status)}</Badge>
       {link}

@@ -267,6 +267,19 @@ describe("in the thread", () => {
     await waitFor(() => expect(posts).toEqual([{ decision: "once", gmail_always: true }]));
   });
 
+  it.each([
+    ["Send", "POST /approvals/:id/approve", "approved", "Already approved."],
+    ["Don't send", "POST /approvals/:id/deny", "denied", "Already denied."],
+  ])("a second %s says what became of the card, in place of its buttons", async (button, route, status, words) => {
+    const fake = fakeBridge();
+    fake.route(route, () => ({ ok: false, status: 409, body: { error: "approval_not_pending", status } }));
+    render(<ApprovalCard api={fake.bridge} approval={emailApproval()} agent="wright" playbooks={[]} />);
+    fireEvent.click(screen.getByText(button));
+    expect((await screen.findByTestId("card-settled")).textContent).toBe(words);
+    expect(screen.queryByText("Don't send")).toBeNull();
+    expect(screen.queryByText(/nothing was changed/)).toBeNull();
+  });
+
   it("another agent's email is not in this thread", () => {
     render(<ApprovalCard api={fakeBridge().bridge} approval={emailApproval()} agent="mason" playbooks={[]} />);
     expect(screen.queryByTestId("email-card")).toBeNull();

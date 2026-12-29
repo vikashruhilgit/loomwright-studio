@@ -233,7 +233,9 @@ test("Requirements: a conversation shows the replies, its question and its publi
   await expect(page.getByTestId("lw-req-reply").first().locator("strong")).toHaveText("free-form tags with a filter bar");
   const cards = page.getByTestId("lw-req-cards");
   await expect(cards).toContainText("Should a note's tags have a limit?");
-  await expect(cards).toContainText("meta-publish");
+  await expect(cards).toContainText("Publish requirement files to the shared requirements branch");
+  await expect(cards).toContainText("it sends data off this Mac");
+  await expect(cards.getByRole("button", { name: /^Always/ })).toHaveCount(0);
   const draft = page.getByTestId("lw-req-thread-file");
   await expect(draft).toHaveAttribute("data-published", "false");
   await draft.getByRole("button", { name: "Preview" }).click();

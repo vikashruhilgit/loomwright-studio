@@ -181,8 +181,10 @@ function parseLines(lines: readonly string[]): Block[] {
   return out;
 }
 
+// An underscore inside a word (`claim_lost, claim_unreadable`) is part of the word: `_` marks emphasis only where no
+// letter, digit or underscore touches its outer side.
 const INLINE =
-  /(``[^\n]+?``|`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(!?\[[^\]\n]*\]\([^)\n]*\))|(\*[^*\s][^*\n]*\*)|(_[^_\s][^_\n]*_)/g;
+  /(``[^\n]+?``|`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(!?\[[^\]\n]*\]\([^)\n]*\))|(\*[^*\s][^*\n]*\*)|((?<![\p{L}\p{N}_])_[^_\s][^_\n]*_(?![\p{L}\p{N}_]))/gu;
 
 /** `text`'s inline marks as React nodes: code, bold, emphasis; a link or image as its words, its target as text. */
 export function renderInline(text: string, key: string): ReactNode[] {

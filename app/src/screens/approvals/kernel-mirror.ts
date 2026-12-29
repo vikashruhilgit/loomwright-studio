@@ -23,12 +23,11 @@ export const KERNEL_APPLIED_ACTIONS = {
 } as const satisfies Readonly<Record<string, string>>;
 
 /**
- * The kernel's general `always` refusal (`ALWAYS_REFUSED`). For an approval
- * with no playbook it is true for both refusals the kernel can give (asked
- * for by its agent, or held from a session with no playbook), which the
- * contract's `Approval` cannot tell apart: it has no `source` field.
+ * What ⇧A says on a card no playbook asked for, on every surface: such a card has no Always button. It is true for both
+ * refusals the kernel can give (`ALWAYS_REFUSED`: asked for by its agent, or held from a session with no playbook), which
+ * the contract's `Approval` cannot tell apart: it has no `source` field.
  */
-export const ALWAYS_REFUSED = "always needs an approval the rail held from a playbook session";
+export const ALWAYS_INELIGIBLE = "Always works only for a card a playbook asked for, so there is no standing allowance for this one. Nothing was sent; allow it once or deny it.";
 
 /** The action the rail files a skill proposal under (the kernel's `SKILL_PROPOSE_TOOL_NAME`, `skill-propose.ts`). */
 export const SKILL_PROPOSAL_ACTION = "kernel_skill_propose";
@@ -74,13 +73,12 @@ export function kernelWillLine(approval: Approval): string | undefined {
 }
 
 /**
- * Why "Always for this playbook" cannot be sent, when the app can tell before
+ * Why "Always for this playbook" is not offered, when the app can tell before
  * asking: only `playbook === null` (the contract has no eligibility field).
  * Every other refusal is the kernel's `409 always_not_supported` answer.
  */
 export function alwaysRefusalFor(approval: Approval): string | undefined {
-  if (approval.playbook === null) return `${ALWAYS_REFUSED}; approve it once`;
-  return undefined;
+  return approval.playbook === null ? ALWAYS_INELIGIBLE : undefined;
 }
 
 /** `playbook <slug> v<n>`, escaped: its id when the slug is unknown, no version when none was recorded (the CLI's `playbookText`). */

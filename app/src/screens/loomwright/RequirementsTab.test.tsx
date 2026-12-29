@@ -9,10 +9,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it } from "vitest";
 import type { Approval, LoomwrightWorkspaceResponse, RequirementFacts, RequirementFile, RequirementThreadDraft, RequirementThreadResponse, RequirementThreadSummary, RequirementTurn, RequirementsResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
+import { liveStoreFor } from "../../store/react";
 import { ITEMS_PAGE } from "./RequirementItems";
 import { EarlierReading, LastReadsProvider } from "./last-reads";
 import { RequirementsTab, planWords, threadState, waitingSessions } from "./RequirementsTab";
-import { threadApprovals, turnEndWords } from "./RequirementThread";
+import { turnEndWords } from "./RequirementThread";
+import { threadApprovals } from "./waiting-cards";
 import { localWords } from "./requirement-items";
 import type { ItemGroup } from "./requirement-groups";
 import { AT, refused, report, workspace } from "./test-fixtures";
@@ -89,6 +91,13 @@ const question = (id: number, session: number | null): Approval => ({
   decided_by: null,
   decided_at: null,
   playbook: null,
+});
+
+/** A held Loomwright step, as a live run holds one (docs/evidence/requirements-tab/live.md): no display, no playbook. */
+const step = (id: number, session: number, command = "meta-publish --paths-from /tmp/list"): Approval => ({
+  ...question(id, session),
+  action: `loomwright_step automate-helpers.sh ${command.split(" ")[0] ?? ""}: it sends data off this Mac; it writes to the project's memory branch`,
+  payload: { tool: "Bash", input: { command: `bash /opt/loomwright/scripts/automate-helpers.sh ${command}` } },
 });
 
 function kernel(body: RequirementsResponse = view(), approvals: Approval[] = []): FakeBridge & { sent: unknown[] } {
@@ -639,6 +648,165 @@ describe("a conversation", () => {
     fireEvent.click(screen.getByTestId("lw-req-send"));
     await waitFor(() => expect(fake.sent).toEqual([{ text: "Owners only. Publish it." }]));
     await waitFor(() => expect((screen.getByTestId("lw-req-reply-text") as HTMLTextAreaElement).value).toBe(""));
+  });
+
+  /** A held publish of session 41 on an ended turn; Allow starts the next turn only at the second read after it, as the kernel does. */
+  function heldConvo(over: { readonly deny?: boolean } = {}) {
+    let decided = false;
+    let readsAfter = 0;
+    const fake = kernel(view());
+    fake.route("GET /approvals", () => ok({ approvals: decided ? [] : [step(395, 41)] }));
+    fake.route("GET /loomwright/requirement-threads/:id", () => {
+      if (decided) readsAfter += 1;
+      const running = over.deny !== true && readsAfter >= 2;
+      return ok(threadBody(running ? { turns_list: [turn(1), turn(2, { status: "running", reply: null, ended_at: null })] } : { turns_list: [turn(1)], live_session: null, last_turn: "done" }));
+    });
+    const decide = () => {
+      decided = true;
+      return ok({ approval: { ...step(395, 41), status: over.deny === true ? "denied" : "approved" } });
+    };
+    fake.route("POST /approvals/:id/approve", decide);
+    fake.route("POST /approvals/:id/deny", decide);
+    return { fake, decideElsewhere: decide };
+  }
+  const mountConvo = (fake: FakeBridge) => render(<RequirementsTab api={fake.bridge} workspace={5} data={project([])} reload={() => undefined} action={null} args={{ thread: "1" }} pollMs={20} />);
+
+  it("an allowed card leaves at once, and the step it started shows without the 15 s wait", async () => {
+    const { fake } = heldConvo();
+    mountConvo(fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Allow once" }));
+    await waitFor(() => expect(screen.queryByTestId("lw-req-cards")).toBeNull());
+    expect((await screen.findByTestId("lw-req-working")).textContent).toBe("The product owner is working on it.");
+    expect(fake.requestsTo("POST /approvals/:id/approve")).toHaveLength(1);
+  });
+
+  it("a denied card leaves at once, and the conversation is read again", async () => {
+    const { fake } = heldConvo({ deny: true });
+    mountConvo(fake);
+    const deny = await screen.findByRole("button", { name: "Deny" });
+    const before = fake.requestsTo("GET /loomwright/requirement-threads/:id").length;
+    fireEvent.click(deny);
+    await waitFor(() => expect(screen.queryByTestId("lw-req-cards")).toBeNull());
+    await waitFor(() => expect(fake.requestsTo("GET /loomwright/requirement-threads/:id").length).toBeGreaterThan(before));
+  });
+
+  it("a card answered on another screen leaves here too", async () => {
+    const { fake, decideElsewhere } = heldConvo();
+    mountConvo(fake);
+    await screen.findByRole("button", { name: "Allow once" });
+    decideElsewhere();
+    act(() => liveStoreFor(fake.bridge).refetch("approvals"));
+    await waitFor(() => expect(screen.queryByTestId("lw-req-cards")).toBeNull());
+    expect(await screen.findByTestId("lw-req-working")).toBeTruthy();
+  });
+
+  it("a second answer to a card says what became of it, in place of its buttons, and sends no more", async () => {
+    const fake = convo(threadBody({ turns_list: [turn(1)], live_session: null, last_turn: "done" }), [step(395, 41)]);
+    fake.route("POST /approvals/:id/approve", () => ({ ok: false, status: 409, body: { error: "approval_not_pending", status: "approved" } }));
+    mount(fake, { thread: "1" });
+    const allow = await screen.findByRole("button", { name: "Allow once" });
+    allow.focus();
+    fireEvent.click(allow);
+    const line = await screen.findByTestId("card-settled");
+    expect(line.textContent).toBe("Already approved.");
+    expect(document.activeElement).toBe(line);
+    const cards = screen.getByTestId("lw-req-cards");
+    expect(cards.textContent).not.toMatch(/nothing was changed|Waiting on you/i);
+    expect(within(cards).queryByRole("button", { name: /Allow|Deny|Always/ })).toBeNull();
+    fireEvent.keyDown(line, { key: "a" });
+    expect(fake.requestsTo("POST /approvals/:id/approve")).toHaveLength(1);
+  });
+
+  it("a held step says once, in plain words, what it does and that it leaves this Mac", async () => {
+    mount(convo(threadBody({ turns_list: [turn(1)], live_session: null }), [step(395, 41, "backlog-stamp .supervisor/requirements/41-retry.md done --pr https://github.com/owner/notes/pull/1258 --confirm")]), { thread: "1" });
+    const card = await screen.findByTestId("lw-req-cards");
+    expect(within(card).getAllByText(/Mark requirement 41 as done with PR 1258, and publish that to the shared requirements branch/)).toHaveLength(1);
+    expect(card.textContent).toContain("it sends data off this Mac");
+    expect(card.textContent).not.toContain("loomwright_step");
+    expect(within(card).queryByRole("button", { name: "Always" })).toBeNull();
+  });
+
+  describe("a suggested reply (D272)", () => {
+    const ANSWER = "Done: it is built.\nNot done: one test\nYour decision: what to do with requirement 41.\n- **Mark it done** (my recommendation): it stops showing as open work.\n- **Write a small follow-up** for the missing test.\n- **Leave it as it is.**\n\n## Details\nx";
+    const answered = (reply = ANSWER, over: Partial<RequirementThreadResponse["thread"]> = {}) => threadBody({ turns_list: [turn(1, { reply })], live_session: null, last_turn: "done", ...over });
+    const open = async (body: RequirementThreadResponse): Promise<{ fake: ReturnType<typeof convo>; box: HTMLTextAreaElement }> => {
+      const fake = convo(body);
+      fake.route("POST /loomwright/requirement-threads/:id/turns", (req) => {
+        fake.sent.push(req.body);
+        return ok({ thread: 1, turn: 2, session: 43 });
+      });
+      mount(fake, { thread: "1" });
+      return { fake, box: (await screen.findByTestId("lw-req-reply-text")) as HTMLTextAreaElement };
+    };
+    const others = (): (string | null)[] => screen.queryAllByTestId("suggested-others").flatMap((g) => within(g).getAllByRole("button").map((b) => b.textContent));
+    /** Presses Tab; true when the browser would move the focus. */
+    const tab = (box: HTMLElement, init: object = {}): boolean => fireEvent.keyDown(box, { key: "Tab", ...init });
+
+    it("shows the recommended choice in grey, and Tab only fills it in; Send sends it", async () => {
+      const { fake, box } = await open(answered());
+      expect(box.value).toBe("");
+      expect(box.placeholder).toBe("Mark it done.");
+      expect(document.getElementById(box.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Suggested reply: Mark it done. Press Tab to put it in the box, or Escape to leave it and move on. Nothing is sent until you press Send.");
+      expect(others()).toEqual(["Write a small follow-up", "Leave it as it is"]);
+      expect(tab(box)).toBe(false);
+      expect(box.value).toBe("Mark it done.");
+      expect(others()).toEqual([]);
+      expect(fake.sent).toEqual([]);
+      expect(tab(box)).toBe(true);
+      fireEvent.click(screen.getByTestId("lw-req-send"));
+      await waitFor(() => expect(box.value).toBe(""));
+      expect(fake.sent).toEqual([{ text: "Mark it done." }]);
+      // The old answer is still the newest one read: its choices don't come back.
+      expect(box.placeholder).toBe("Answer, push back, or ask for a change.");
+      expect(others()).toEqual([]);
+    });
+
+    it("another choice's button fills the box and takes the caret there", async () => {
+      const { fake, box } = await open(answered());
+      fireEvent.click(screen.getByRole("button", { name: "Leave it as it is" }));
+      expect(box.value).toBe("Leave it as it is.");
+      expect(document.activeElement).toBe(box);
+      expect(fake.sent).toEqual([]);
+    });
+
+    it("never traps the keyboard: Shift+Tab moves, and after Escape so does Tab, with the choice still a button", async () => {
+      const { box } = await open(answered());
+      expect(tab(box, { shiftKey: true })).toBe(true);
+      expect(fireEvent.keyDown(box, { key: "Escape" })).toBe(false);
+      expect(box.placeholder).toBe("Answer, push back, or ask for a change.");
+      expect(box.getAttribute("aria-describedby")).toBeNull();
+      expect(others()).toEqual(["Mark it done", "Write a small follow-up", "Leave it as it is"]);
+      expect(tab(box)).toBe(true);
+      expect(box.value).toBe("");
+      expect(fireEvent.keyDown(box, { key: "Escape" })).toBe(true);
+    });
+
+    it("steps aside for the owner's own words, and Tab moves on from them", async () => {
+      const { box } = await open(answered());
+      fireEvent.change(box, { target: { value: "First check requirement 26 too" } });
+      expect(others()).toEqual([]);
+      expect(screen.queryByTestId("suggested-use")).toBeNull();
+      expect(tab(box)).toBe(true);
+      expect(box.value).toBe("First check requirement 26 too");
+    });
+
+    it("shows buttons only when nothing is recommended, and Tab moves on", async () => {
+      const { box } = await open(answered(ANSWER.replace(" (my recommendation)", "")));
+      expect(others()).toEqual(["Mark it done", "Write a small follow-up", "Leave it as it is"]);
+      expect(tab(box)).toBe(true);
+      expect(box.value).toBe("");
+    });
+
+    it.each([
+      ["the answer offers no clear choice", answered("Done: x\nYour decision: none")],
+      ["a turn runs", threadBody({ turns_list: [turn(1, { reply: ANSWER }), turn(2, { status: "running", reply: null, ended_at: null })] })],
+      ["the newest turn has no answer", answered(ANSWER, { turns_list: [turn(1, { reply: ANSWER }), turn(2, { status: "failed", reply: null })], last_turn: "failed" })],
+    ])("suggests nothing when %s", async (_, body) => {
+      const { box } = await open(body);
+      expect(others()).toEqual([]);
+      expect(tab(box)).toBe(true);
+      expect(box.value).toBe("");
+    });
   });
 
   it("a closed conversation has no reply box", async () => {

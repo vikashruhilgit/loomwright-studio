@@ -16,7 +16,7 @@ import type { FakeBridge } from "../../store/fake-bridge";
 import { actUntil } from "../../test-support/act-until";
 import { APPROVAL_COMMANDS, ApprovalsScreen, EMPTY_TITLE, MERGE_ALWAYS_REFUSED } from "./ApprovalsScreen";
 import { screen as approvalsScreen } from "./index";
-import { alwaysRefusalFor } from "./kernel-mirror";
+import { ALWAYS_INELIGIBLE, alwaysRefusalFor } from "./kernel-mirror";
 import { NOT_LOADED_HERE, READ_FAILED } from "../chat/CharterAsk";
 import { CHOOSE_ACCESS, RETRY_TRACKER_READ } from "../chat/CharterCard";
 import { NOT_IN_REQUEST } from "./MergeApprovalCard";
@@ -25,7 +25,6 @@ import { HELD_ALWAYS_REFUSED, MERGE_APPROVAL_ACTION, mergeApprovalOf } from "./s
 
 const ESC = "\u001b";
 const RLO = "\u202e";
-const ALWAYS_SENTENCE = "always needs an approval the rail held from a playbook session; approve it once";
 
 function approval(id: number, overrides: Partial<Approval> = {}): Approval {
   return {
@@ -260,7 +259,7 @@ describe("the inbox", () => {
     const { fake, kernel } = await mount({ approvals: [approval(1)] });
     fake.route("POST /approvals/:id/deny", () => {
       kernel.approvals = [];
-      return { ok: false, status: 409, body: { error: "approval_not_pending", message: "approval 1 is not pending" } };
+      return { ok: false, status: 409, body: { error: "approval_not_pending", status: "approved" } };
     });
     press("d");
     await waitFor(() => expect(screen.getByTestId("screen-approvals").dataset.state).toBe("empty"));
@@ -268,7 +267,7 @@ describe("the inbox", () => {
     act(() => fake.emit(event("approval_requested")));
     await waitFor(() => expect(rowIds()).toEqual([2]));
     expect(screen.getByTestId("approval-gone").dataset.approvalId).toBe("1");
-    expect(screen.getByTestId("approval-notice").textContent).toBe("approval 1 is not pending. This answer changed nothing.");
+    expect(screen.getByTestId("approval-notice").textContent).toBe("Already approved.");
     press("a");
     expect(fake.requests.filter((r) => r.req.method === "POST" && r.req.path === "/approvals/:id/approve")).toHaveLength(0);
   });
@@ -280,7 +279,7 @@ describe("the inbox", () => {
       "POST /approvals/:id/approve",
       () =>
         new Promise((resolve) => {
-          release = () => resolve({ ok: false, status: 409, body: { error: "approval_not_pending", message: "approval 1 is not pending" } });
+          release = () => resolve({ ok: false, status: 409, body: { error: "approval_not_pending", status: "approved" } });
         }),
     );
     press("a");
@@ -291,7 +290,7 @@ describe("the inbox", () => {
     expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("1");
     await act(async () => release?.());
     await waitFor(() => expect(screen.getByTestId("screen-approvals").dataset.state).toBe("empty"));
-    expect(screen.getByTestId("approval-notice").textContent).toBe("approval 1 is not pending. This answer changed nothing.");
+    expect(screen.getByTestId("approval-notice").textContent).toBe("Already approved.");
   });
 
   it("the empty state, with its words, when nothing waits", async () => {
@@ -543,17 +542,25 @@ describe("decisions", () => {
     expect(posts(fake, "POST /approvals/:id/deny")[0]?.body).toBeUndefined();
   });
 
-  it("AC3: with no playbook, Always is disabled with the kernel's reason, and ⇧A sends nothing", async () => {
+  it("AC3: with no playbook there is no Always, as in Chat; ⇧A says why and sends nothing", async () => {
     const { fake, registry } = await mount({ approvals: [approval(1, { playbook: null })] });
-    const always = screen.getByRole("button", { name: /^Always for this playbook/ });
-    expect((always as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("always-reason").textContent).toBe(ALWAYS_SENTENCE);
-    expect(always.getAttribute("aria-describedby")).toBe(screen.getByTestId("always-reason").id);
+    expect(screen.queryByRole("button", { name: /^Always/ })).toBeNull();
     press("A", { shiftKey: true });
-    fireEvent.click(always);
+    await waitFor(() => expect(screen.getByTestId("approval-notice").textContent).toBe(ALWAYS_INELIGIBLE));
     await act(async () => registry.get(APPROVAL_COMMANDS.approveAlways)?.run());
     expect(registry.get(APPROVAL_COMMANDS.approveAlways)?.enabled?.()).toBe(false);
     expect(fake.requests.filter((r) => r.req.method === "POST")).toHaveLength(0);
+  });
+
+  it("a held Loomwright step reads in plain words in the list and on the card; its exact action stays in the payload", async () => {
+    const command = "bash /opt/loomwright/scripts/automate-helpers.sh backlog-stamp .supervisor/requirements/41-retry.md done --pr https://github.com/owner/notes/pull/1258 --confirm";
+    await mount({ approvals: [approval(1, { playbook: null, action: "loomwright_step automate-helpers.sh backlog-stamp: it sends data off this Mac", payload: { tool: "Bash", input: { command } } })] });
+    const title = "Mark requirement 41 as done with PR 1258, and publish that to the shared requirements branch";
+    expect(screen.getByTestId("approval-action").textContent).toBe(title);
+    expect(screen.getAllByText(new RegExp(title)).length).toBeGreaterThan(1);
+    expect(screen.queryByText(/loomwright_step/)).toBeNull();
+    expect(screen.getByTestId("approval-step").textContent).toContain("Why it asks: it sends data off this Mac");
+    expect(screen.getByTestId("approval-payload").textContent).toContain(command);
   });
 
   it("AC3: a 409 always_not_supported shows the kernel's message, escaped, and the approval stays pending", async () => {

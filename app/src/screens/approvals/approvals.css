@@ -169,6 +169,17 @@
   color: var(--accent);
 }
 
+/* A held Loomwright step in plain words: what the title leaves out, and why it is held. */
+.approvals-step {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
 /* The payload well: a header strip over the exact text. */
 .approvals-well {
   border: 1px solid var(--hairline);
