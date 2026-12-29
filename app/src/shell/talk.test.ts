@@ -52,13 +52,27 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
       onEvent: (listener) => ((hear = listener), () => undefined),
     },
   };
-  fake.route("POST /ask", () => {
+  fake.route("POST /ask", (req) => {
     const refused = refusals.shift();
     if (refused !== undefined) return refused;
     const id = rows.size + 1;
+    asked.set(id, (req.body as AskBody).text);
     rows.set(id, { id, status: "running", session_id: 100 + id, reply_text: null });
     return ok({ message_id: id, queue_id: id });
   });
+  /** What the kernel says to words that would join a request; unset: it takes them. */
+  const joins: { refuse?: string; lost?: boolean; before?: () => Promise<void> } = {};
+  fake.route("POST /messages/:id/add", async (req) => {
+    await joins.before?.();
+    if (joins.refuse !== undefined) return { ok: false, status: 409, body: { error: joins.refuse } };
+    const id = Number(req.params?.id);
+    const before = rows.get(id);
+    const text = `${before?.text ?? asked.get(id) ?? ""}\n${(req.body as { text: string }).text}`;
+    rows.set(id, { ...before, text, status: "running", session_id: (before?.session_id ?? 100) + 100 });
+    if (joins.lost === true) return { ok: false, status: 0, body: undefined } as never;
+    return ok({ message_id: id, text, restarts: 1 });
+  });
+  const asked = new Map<number, string>();
   fake.route("GET /messages/:id", (req) => ok(rows.get(Number(req.params?.id))));
   fake.route("POST /sessions/:id/stop", () => ok({ id: 1, status: "stopped", reason: "owner_stop" }));
   /** Studio's own records. Unset: they can't be read, so Wright answers. */
@@ -98,6 +112,8 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
     say: async (text: string) => (hear({ t: "live", text }), hear({ t: "turn", text }), settle()),
     reply: async (id: number, part: Partial<BrainMessage>) => (rows.set(id, { ...rows.get(id), ...part }), settle(800)),
     rows,
+    joins,
+    added: () => fake.requestsTo("POST /messages/:id/add").map((r) => `${r.req.params?.id} ${(r.req.body as { text: string }).text}`),
     asks: () => fake.requestsTo("POST /ask").map((r) => r.req.body as AskBody),
     stops: () => fake.requestsTo("POST /sessions/:id/stop").map((r) => r.req.params?.id),
   };
@@ -145,6 +161,7 @@ describe("stop", () => {
 
   it("drops what waited, and reaches an answer whose session hadn't begun", async () => {
     const t = await talking();
+    t.joins.refuse = "acted";
     await t.say("What is running?");
     t.rows.set(1, { id: 1, status: "queued", session_id: null });
     await t.say("And the budget?");
@@ -185,8 +202,9 @@ describe("what is sent", () => {
     expect(t.asks()).toEqual([]);
   });
 
-  it("what is said while Wright works goes as one message when the answer is in", async () => {
+  it("what can't join goes as one message when the answer is in", async () => {
     const t = await talking();
+    t.joins.refuse = "acted";
     await t.say("What is running?");
     await t.say("In the garden project.");
     await t.say("Only lanes.");
@@ -575,6 +593,7 @@ describe("hold", () => {
     expect(t.said()).toEqual(["2.0 Two lanes."]);
 
     const next = await talking();
+    next.joins.refuse = "acted";
     await next.say("What is running?");
     await next.say("And the budget?");
     await next.say("Hold on.");
@@ -639,6 +658,7 @@ describe("hold", () => {
 
   it("it ends after 30 minutes on hold, and the words that waited go to the message box", async () => {
     const t = await talking();
+    t.joins.refuse = "acted";
     await t.say("What is running?");
     await t.say("And the budget?");
     t.talk.hold();
@@ -908,6 +928,7 @@ describe("words that weren't for Wright leave no trace", () => {
 
   it("also one that hadn't begun, and after more such words", async () => {
     const t = await talking();
+    t.joins.refuse = "acted";
     await t.say("What is running?");
     await t.say("Not in your mouth!");
     await t.reply(1, { status: "replied", reply_text: "Two lanes." });
@@ -1386,6 +1407,7 @@ describe("nothing said is lost (D262)", () => {
 
   it.each(["How do I stop lane 34?", "Don't stop.", "Stop lane 34"])("%j while Wright works stops nothing and goes after what waits", async (text) => {
     const t = await talking();
+    t.joins.refuse = "acted";
     await t.say("Mail Ana that Saturday works");
     await t.write(1, "I look.", false);
     await t.say("And tell Bob too");
@@ -1462,5 +1484,177 @@ describe("nothing said is lost (D262)", () => {
     await h.talk.carryOn();
     await h.hear({ t: "ready" });
     expect(h.asks().map((a) => a.text)).toEqual(["What is waiting for me?"]);
+  });
+});
+
+describe("words added to a request (D280)", () => {
+  /** Wright's answer to the first question, begun and heard up to its first sentence. */
+  const begun = async (text = "What is on Thursday?") => {
+    const t = await talking();
+    await t.say(text);
+    await t.write(1, "Thursday has two meetings. The first");
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    return t;
+  };
+
+  it("before the answer begins, whatever is said joins: one message, one answer to all of it", async () => {
+    const t = await talking();
+    await t.say("What is on Thursday?");
+    await t.say("And who comes?");
+    expect(t.added()).toEqual(["1 And who comes?"]);
+    expect(t.talk.snapshot()).toMatchObject({ working: { id: 1, text: "What is on Thursday?\nAnd who comes?" }, waiting: "", answer: null });
+    await t.reply(1, { status: "replied", reply_text: "Two meetings, with Ana." });
+    expect(t.asks()).toHaveLength(1);
+    expect(t.said()).toEqual(["2.0 Two meetings, with Ana."]);
+  });
+
+  it("nobody counts down: they go at once", async () => {
+    const t = await talking();
+    await t.say("What is on Thursday?");
+    await t.say("I meant Friday.");
+    expect(t.added()).toHaveLength(1);
+  });
+
+  it.each(["No, I meant Friday.", "Sorry, I meant Friday, not Thursday.", "Also the ones from Ana.", "Actually only the morning", "Make that Friday"])("%j stops the voice, and all of it is answered again", async (text) => {
+    const t = await begun();
+    await t.hear({ t: "voice", s: "cut", n: 1 });
+    await t.say(text);
+    expect(t.added()).toEqual([`1 ${text}`]);
+    expect(t.spoken.at(-1)).toEqual({ t: "hush", n: 1 });
+    // The old text, still in the window, is never said as the new answer.
+    await t.write(1, "Thursday has two meetings. The first");
+    expect(t.said()).toEqual(["1.0 Thursday has two meetings."]);
+    await t.write(1, "");
+    await t.write(1, "Friday is free. ");
+    expect(t.said().at(-1)).toBe("2.0 Friday is free.");
+  });
+
+  it.each(["What is running?", "And tomorrow?", "Also, what is running?", "Yes.", "No.", "No, thanks.", "Go ahead.", "Never mind, I meant nothing.", "Put your shoes on, sweetie."])("%j restarts nothing once the answer has begun", async (text) => {
+    const t = await begun();
+    await t.say(text);
+    expect(t.added()).toEqual([]);
+    expect(t.talk.snapshot().working).toEqual({ id: 1, text: "What is on Thursday?" });
+  });
+
+  it.each(["Yes.", "No.", "Okay, go ahead.", "Thank you."])("%j joins nothing before it either", async (text) => {
+    const t = await talking();
+    await t.say("What is on Thursday?");
+    await t.say(text);
+    expect(t.added()).toEqual([]);
+  });
+
+  it("nor do faint words, nor what follows a question of Wright's", async () => {
+    const t = await talking();
+    await t.say("What is on Thursday?");
+    await t.hear({ t: "about", faint: true, noise: false });
+    await t.say("I meant Friday.");
+    expect(t.added()).toEqual([]);
+    const asked = await talking();
+    await asked.say("Mail Ana");
+    await asked.write(1, "Which Ana do you mean? There are");
+    await asked.say("I meant Ana from the garden.");
+    expect(asked.added()).toEqual([]);
+  });
+
+  it("words begun before the answer count as before it", async () => {
+    const t = await talking();
+    await t.say("What is on Thursday?");
+    await t.hear({ t: "live", text: "And who" });
+    await t.write(1, "Thursday has two meetings. The first");
+    await t.hear({ t: "turn", text: "And who comes?" });
+    expect(t.added()).toEqual(["1 And who comes?"]);
+  });
+
+  it("the kernel's no leaves them a message of their own, with a hint that they add to the last one", async () => {
+    const t = await begun();
+    t.joins.refuse = "acted";
+    await t.say("No, I meant Friday.");
+    expect(t.talk.snapshot()).toMatchObject({ working: { id: 1 }, waiting: "No, I meant Friday." });
+    await t.reply(1, { status: "replied", reply_text: "Thursday has two meetings. The first is at nine." });
+    expect(t.asks()[1]).toMatchObject({ text: "No, I meant Friday.", around: { added: true } });
+    expect(t.added()).toHaveLength(1);
+  });
+
+  it("an answer that is whole and only read out isn't opened again: they go as the next message", async () => {
+    const t = await begun();
+    await t.reply(1, { status: "replied", reply_text: "Thursday has two meetings. The first is at nine." });
+    await t.say("No, I meant Friday.");
+    expect(t.added()).toEqual([]);
+    expect(t.asks()[1]).toMatchObject({ text: "No, I meant Friday.", around: { added: true } });
+    await t.reply(2, { status: "replied", reply_text: "Friday is free." });
+    await t.say("What is running?");
+    expect(t.asks()[2]?.around).not.toHaveProperty("added");
+  });
+
+  it("a session that hasn't begun is asked again until it has", async () => {
+    const t = await talking();
+    t.joins.refuse = "not_started";
+    await t.say("What is on Thursday?");
+    await t.say("I meant Friday.");
+    expect(t.talk.snapshot().waiting).toBe("I meant Friday.");
+    delete t.joins.refuse;
+    await t.settle(300);
+    expect(t.talk.snapshot()).toMatchObject({ working: { text: "What is on Thursday?\nI meant Friday." }, waiting: "" });
+  });
+
+  it("a lost answer from the kernel says nothing twice", async () => {
+    const t = await talking();
+    await t.say("What is on Thursday?");
+    t.joins.lost = true;
+    await t.say("I meant Friday.");
+    await t.reply(1, { status: "replied", reply_text: "Friday is free." });
+    expect([t.added().length, t.asks().length, t.talk.snapshot().waiting]).toEqual([1, 1, ""]);
+  });
+
+  describe("while they are on their way", () => {
+    const slow = async () => {
+      const t = await talking();
+      await t.say("What is on Thursday?");
+      let arrive = (): void => undefined;
+      t.joins.before = () => new Promise((done) => (arrive = done));
+      await t.say("I meant Friday.");
+      return { t, arrive: async () => (delete t.joins.before, arrive(), t.settle(300)) };
+    };
+
+    it("more words join after them, and a yes doesn't", async () => {
+      const { t, arrive } = await slow();
+      await t.say("Only the morning.");
+      await arrive();
+      expect(t.added()).toEqual(["1 I meant Friday.", "1 Only the morning."]);
+      const other = await slow();
+      await other.t.say("Yes.");
+      await other.arrive();
+      expect(other.t.added()).toEqual(["1 I meant Friday."]);
+      expect(other.t.talk.snapshot().waiting).toBe("Yes.");
+    });
+
+    it("the end of the talk keeps them only when they didn't arrive", async () => {
+      const { t, arrive } = await slow();
+      t.talk.stop();
+      await arrive();
+      expect(t.kept).toEqual([]);
+      const refused = await slow();
+      refused.t.talk.stop();
+      refused.t.joins.refuse = "acted";
+      await refused.arrive();
+      expect(refused.t.kept).toEqual(["I meant Friday."]);
+    });
+
+    it("\"stop\" stops the answer that starts again too", async () => {
+      const { t, arrive } = await slow();
+      await t.say("Stop.");
+      await arrive();
+      expect(t.stops().at(-1)).toBe(201);
+      expect(t.talk.snapshot()).toMatchObject({ working: null, waiting: "", last: { kind: "stopped" } });
+    });
+
+    it("an answer that comes in first sends nothing twice", async () => {
+      const { t, arrive } = await slow();
+      await t.reply(1, { status: "replied", reply_text: "Two meetings." });
+      expect(t.asks()).toHaveLength(1);
+      t.joins.refuse = "answered";
+      await arrive();
+      expect(t.asks().map((a) => a.text)).toEqual(["What is on Thursday?", "I meant Friday."]);
+    });
   });
 });
