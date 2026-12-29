@@ -21,6 +21,7 @@ import type { BrowserEvent } from "../electron/browser/types";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
+import { fetchAhead } from "./fixtures/fetch-ahead";
 
 /** Stands for what a page says: it must turn up nowhere but in answers and the browser's own profile. */
 const MARKER = "marker-7f3a-only-in-the-page";
@@ -450,25 +451,20 @@ test("a page is never fetched ahead of its opening", async () => {
     purposes.push(req.headers["sec-purpose"] as string | undefined);
     html("Second page")(req, res);
   };
+  PAGES["site.test/third"] = PAGES["site.test/next"];
   PAGES["site.test/"] = html("here");
   await start();
   await call("open", "http://site.test/");
   // Chromium fetches ahead only for a page in sight.
   expect(await show()).toBe(true);
-  await (app as ElectronApplication).evaluate(({ webContents }) => {
-    const said: string[] = ((globalThis as unknown as { said: string[] }).said = []);
-    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"));
-    contents?.debugger.attach("1.3");
-    contents?.debugger.on("message", (_event, method, params: { prefetchStatus?: string }) => void (method === "Preload.prefetchStatusUpdated" && said.push(params.prefetchStatus ?? "")));
-    return contents?.debugger.sendCommand("Preload.enable");
-  });
-  await inPage(`{ const s = document.createElement("script"); s.type = "speculationrules"; s.textContent = '{"prefetch":[{"urls":["/next"],"eagerness":"immediate"}]}'; document.head.append(s); } 1`);
-  // It was asked for, and came to nothing.
-  await expect.poll(() => (app as ElectronApplication).evaluate(() => (globalThis as unknown as { said: string[] }).said.at(-1))).toBe("PrefetchFailedNetError");
+  expect(await fetchAhead(app as ElectronApplication, "/next", { blocked: true })).toBe("PrefetchFailedNetError");
   expect(purposes).toEqual([]);
   await inPage("setTimeout(() => { location = '/next' }, 0); 1");
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "moved", address: "http://site.test/next" });
   expect(purposes).toEqual([undefined]);
+  // The attempt is a real one: without Studio's block the page is fetched.
+  expect(await fetchAhead(app as ElectronApplication, "/third", { blocked: false })).toBe("PrefetchSuccessfulButNotUsed");
+  expect(purposes).toEqual([undefined, "prefetch"]);
 });
 
 test("no frame inside a page can move the page, by script, by a real click or by a link", async () => {

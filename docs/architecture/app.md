@@ -260,6 +260,7 @@ Without Apple's paid certificate macOS can't tell that Electron's framework belo
 ## When nobody reads its output, and test windows
 
 - **Output that is gone** (`app/electron/closed-output.ts`): started from a terminal that is closed later, or by a program that has ended, the app can't write its few log lines any more. It drops them. Without this Electron showed a box for each one, or the app hung on its first line. Every other uncaught error still shows.
+- **No page addresses in the output** (`app/electron/quiet-failures.ts`): Electron writes a line with the full address when a page fails to load. Studio leaves that line out, for every page.
 - **Test windows end with their runner** (`app/e2e/electron-harness.ts`): a small process beside the test runner ends every test app that is left when the runner is gone, killed or crashed, also one that is stuck.
 
 **Tests:** `app/electron/closed-output.test.ts` and `app/e2e/left-over.spec.ts`, which kills a runner.

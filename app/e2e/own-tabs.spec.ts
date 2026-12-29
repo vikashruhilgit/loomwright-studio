@@ -11,6 +11,7 @@ import type { FixtureKernel } from "./fixture-kernel";
 import { browserScene } from "./fixtures/browser-page";
 import { startOwnPages } from "./fixtures/own-pages";
 import type { OwnPages } from "./fixtures/own-pages";
+import { fetchAhead } from "./fixtures/fetch-ahead";
 
 const FORM = `<form method="post" action="/sent"><input name="q" value="1"></form>`;
 let app: ElectronApplication;
@@ -128,12 +129,16 @@ test("this computer and its network can't be opened, however they are written or
     document.head.append(s);
     for (const rel of ["prefetch", "preload", "prerender", "preconnect", "dns-prefetch"]) { const l = document.createElement("link"); l.rel = rel; l.as = "fetch"; l.href = ${JSON.stringify(here)}; document.head.append(l); }
   } 1`);
+  expect(await fetchAhead(app, "/ahead-again", { blocked: true })).toBe("PrefetchFailedNetError");
   await page.waitForTimeout(1_500);
   expect(pages.asked.filter((a) => a.includes("127.0.0.1") || a.includes("secret") || a.includes("ahead"))).toEqual([]);
   await inside(`setTimeout(() => { location.href = ${JSON.stringify(here)} }, 0); 1`);
   await expect(page.getByTestId("own-note")).toContainText("or your own network");
   await expect(field()).toHaveValue("http://one.test/");
   expect(pages.asked.filter((a) => a.includes("127.0.0.1") || a.includes("secret") || a.includes("localhost"))).toEqual([]);
+  // The attempt is a real one: without Studio's block the page is fetched.
+  expect(await fetchAhead(app, "/two", { blocked: false })).toBe("PrefetchSuccessfulButNotUsed");
+  expect(pages.asked.filter((a) => a.includes("/two"))).toEqual(["GET one.test/two"]);
 });
 
 test("a page gets no permission, no window, no dialog, no download and no background worker; a form is not sent twice", async () => {
