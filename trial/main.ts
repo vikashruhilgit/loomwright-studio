@@ -3,7 +3,7 @@
 // It runs twice, with the real window of Studio and a made-up page of one loud colour: as it is built now ("today": the page lies
 // above the window) and as proposed ("top": Studio lies above the page). The mouse, wheel and keys are real ones, and what lies
 // above what is read from pictures of the real screen.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -54,7 +54,8 @@ const input = {
   wheel: ([x, y]: Point): void => (MAC ? run("wheel", x, y) : run("mousemove", x, y, "click", "--repeat", 5, "--delay", 40, 5)),
   key: (key: "a" | "Escape"): void => (MAC ? run("key", key === "a" ? 0 : 53) : run("key", key)),
   drag: async ([x, y]: Point, [toX, toY]: Point): Promise<void> => {
-    if (MAC) return run("drag", x, y, toX, toY);
+    // Not `run`: macOS moves the window from this very process, which must not stand still meanwhile.
+    if (MAC) return new Promise((done) => execFile(TOOL, ["drag", x, y, toX, toY].map(String), { timeout: 10_000 }, () => done()));
     run("mousemove", x, y, "mousedown", 1);
     for (let part = 1; part <= 10; part += 1) {
       await wait(30);
@@ -243,7 +244,7 @@ async function trial(): Promise<void> {
     seen = picture(name);
     goal(`${name}: nothing of the page lies over it`, share(seen, inner(r, 4)) < 0.01, share(seen, inner(r, 4)));
     // A strip of the page beside or below the thing itself.
-    const strip = { x: box.x + 6, y: box.y + box.height - 40, width: 60, height: 30 };
+    const strip = { x: box.x + 200, y: box.y + box.height - 24, width: 200, height: 14 };
     goal(`${name}: the page can still be seen around it`, browser.state().shown && share(seen, strip) > 0.95, share(seen, strip));
   };
   await inStudio("trial.dialog();0");
@@ -330,7 +331,7 @@ async function trial(): Promise<void> {
   await inStudio(`(()=>{const b=[...document.querySelectorAll(".nav-item")].find(b=>b.textContent.includes("Team"));b.dataset.trial="team"})();0`);
   input.click(await middle('[data-trial="team"]'));
   must("a real press in the sidebar opens another screen, and the page goes", await until(async () => (await inStudio<string>("location.hash")) === "#/team" && !browser.state().shown));
-  await inStudio(`(()=>{const d=document.createElement("div");d.id="long";d.style.cssText="position:absolute;inset:0;overflow:auto;background:#fff;z-index:20";d.innerHTML='<div style="height:4000px">long</div><button>x</button>';document.querySelector(".content").append(d)})();0`);
+  await inStudio(`(()=>{const d=document.createElement("div");d.id="long";d.style.cssText="position:absolute;inset:0;overflow:auto;background:#fff;z-index:20";const e=document.createElement("div");e.style.cssText="height:4000px";d.append(e);document.querySelector(".content").append(d)})();0`);
   input.wheel(at(560, 300));
   must("the wheel works where the page was", await until(() => inStudio<boolean>("document.getElementById('long').scrollTop>0")));
   must("nothing of the page is left on another screen", share(picture("team"), { x: 240, y: 60, width: 640, height: 400 }) < 0.01);

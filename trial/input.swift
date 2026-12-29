@@ -38,10 +38,13 @@ case "wheel":
 case "drag":
     mouse(.mouseMoved, number(1), number(2))
     mouse(.leftMouseDown, number(1), number(2))
+    usleep(300_000)
     for part in 1...10 {
+        usleep(30_000)
         let done = Double(part) / 10
         mouse(.leftMouseDragged, number(1) + (number(3) - number(1)) * done, number(2) + (number(4) - number(2)) * done)
     }
+    usleep(300_000)
     mouse(.leftMouseUp, number(3), number(4))
 case "key":
     let code = CGKeyCode(number(1))
