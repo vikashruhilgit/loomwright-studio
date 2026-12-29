@@ -145,12 +145,9 @@ vi.mock("electron", () => {
     setBackgroundColor(): void {}
   }
   class BaseWindow {
-    readonly contentView = { addChildView: (): void => undefined };
+    readonly contentView = { addChildView: (): void => undefined, on: (): void => undefined, getBounds: () => ({ x: 0, y: 0, width: 1180, height: 760 }) };
     constructor() {
       electron.frames.push(this);
-    }
-    getContentBounds(): object {
-      return { x: 0, y: 0, width: 1180, height: 760 };
     }
     once(): void {}
     isDestroyed(): boolean {

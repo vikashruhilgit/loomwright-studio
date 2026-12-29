@@ -161,6 +161,15 @@ function answeredByClause(value: unknown): string | undefined {
   }
 }
 
+/** Why a message between agents was refused, where the reason's own word doesn't say it (D273). */
+const REQUEST_REFUSED: Readonly<Record<string, string>> = {
+  delegation_depth: "more requests in a row than you allow",
+  chain_too_long: "more requests in a row than Studio allows",
+  no_such_chat: "there is no such chat that it may write in",
+  still_open: "its last question there has no answer yet",
+  chat_full: "too many questions already wait in that chat",
+};
+
 export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   admission_refused: (p, r) => {
     const g = reader(p);
@@ -180,13 +189,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${agentOf(r, g("id"), "An agent")} was created${withText(g("by"), " by ")}.`;
   },
+  // D273: `{agent, limit, own}`; the same words as its line in Chat.
+  agent_chain_stopped: (p, r) => {
+    const g = reader(p);
+    const n = g("limit");
+    return `Studio stopped ${agentOf(r, g("agent"), "an agent")}: ${n === undefined ? "too many requests" : `${n} ${n === "1" ? "request" : "requests"}`} between agents in a row${fields(p).own === true ? ", the most you allow," : ","} with no word from you.`;
+  },
   agent_message_queued: (p, r) => {
     const g = reader(p);
-    return `${agentOf(r, g("from"), "An agent")} sent a message to ${agentOf(r, g("to"), "another agent")}.`;
+    return `${agentOf(r, g("from"), "An agent")} sent a message to ${agentOf(r, g("to"), "another agent")}${g("chat") === undefined ? "" : ", in a chat it already has"}.`;
   },
   agent_message_refused: (p, r) => {
     const g = reader(p);
-    return `${agentOf(r, g("from"), "An agent")}'s message to ${agentOf(r, g("to"), "another agent")} was refused: ${words(g("reason")) ?? "no reason recorded"}.`;
+    return `${agentOf(r, g("from"), "An agent")}'s message to ${agentOf(r, g("to"), "another agent")} was refused: ${REQUEST_REFUSED[g("reason") ?? ""] ?? words(g("reason")) ?? "no reason recorded"}.`;
   },
   agent_renamed: (p, r) => {
     const g = reader(p);

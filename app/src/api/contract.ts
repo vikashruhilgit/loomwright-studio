@@ -1259,6 +1259,8 @@ export interface RosterEntry {
   readonly tokens_per_day: number | null;
   readonly sessions_running: number;
   readonly sessions_at_once: number | null;
+  /** D273: in whose existing chats it may write; null when its settings file does not read ok. Optional: an older kernel sends none. */
+  readonly writes_in?: readonly string[] | "every" | null;
   /**
    * Phase 6 item 08: the connectors the owner granted this agent (`["github"]`),
    * `[]` for none, `null` when its settings file does not read ok (for Wright,
@@ -1442,6 +1444,8 @@ export interface AgentEditValues {
   readonly workspaces?: readonly string[];
   /** D230: null until the owner first saves it, which is Off. */
   readonly browser: BrowserSettings | null;
+  /** D273: in whose existing chats it may write; null until the owner first saves it (Off for a member, every chat for Wright). Optional: an older kernel sends none. */
+  readonly other_chats?: { readonly access: "off" | "only" | "every"; readonly agents?: readonly string[] } | null;
 }
 
 /** D230: Studio's browser for one agent (`kernel/src/browser/settings.ts`, mirrored). On needs a model and every limit. */
@@ -1479,7 +1483,7 @@ export interface AgentEditSaved {
 
 /** D198: what a save would let the member do that it can't today, in the kernel's words (`409 confirm_required`). */
 export interface AgentAccessGain {
-  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces" | "browser";
+  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces" | "browser" | "other_chats";
   readonly text: string;
 }
 
@@ -1732,6 +1736,25 @@ export interface ThreadMessageFields {
   readonly place?: AskPlace | null;
   /** D216: the owner said it out loud. The one field sent only when it is so. */
   readonly spoken?: true;
+  /** D273: what passed between two agents; absent for a message no agent sent, and from an older kernel. */
+  readonly between?: BetweenAgents;
+}
+
+/** D273: one chat, as a line in another names it. The title is untrusted text. */
+export interface ChatName {
+  readonly agent: string;
+  readonly thread: number;
+  readonly title: string;
+}
+
+/** D273: mirrors `BetweenAgents` in `kernel/src/console/threads.ts`. */
+export interface BetweenAgents {
+  /** The chat it was asked in; null for an answer, and when it was not asked in a chat. */
+  readonly asked_in: ChatName | null;
+  /** The chat that existed already and that it was asked in; null for one that started a new chat, and for an answer. */
+  readonly into: ChatName | null;
+  /** An answer: whether the other agent finished what it was asked. Null for a request. */
+  readonly finished: boolean | null;
 }
 
 /** Phase 8 item 17: one thread's figures, in tokens only (D24). */

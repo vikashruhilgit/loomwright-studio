@@ -32,7 +32,8 @@ interface OptionProps {
   readonly children: ReactNode;
 }
 
-function Option({ group, value, checked, onPick, title, children }: OptionProps) {
+/** One choice of a group, with its sentence. */
+export function Option({ group, value, checked, onPick, title, children }: OptionProps) {
   const id = useId();
   return (
     <label className="crew-opt">

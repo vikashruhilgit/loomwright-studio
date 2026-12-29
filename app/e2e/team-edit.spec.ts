@@ -127,7 +127,7 @@ test("Wright: model, effort and limits, with the reason the rest is fixed", asyn
   const { page } = await openEdit("Wright");
   await expect(page.getByTestId("team-edit-fixed")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveCount(0);
-  await page.getByRole("textbox", { name: "Delegation depth" }).fill("3");
+  await page.getByRole("textbox", { name: "Requests in a row" }).fill("3");
   await shots(page, "wright", testInfo);
 });
 

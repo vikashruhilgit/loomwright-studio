@@ -148,7 +148,7 @@ export function trackerCharterApproval(id = 8): Approval {
       "job: Hand tickets to /automate",
       "  - Hand tickets to Loomwright's /automate.",
       "enforced: never: git_push; tools: Read; bash prefixes: none",
-      "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (no limit)",
+      "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (Studio stops at 20)",
       "workspaces: none",
     ].join("\n"),
   });
