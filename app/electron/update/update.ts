@@ -66,8 +66,8 @@ export function createUpdate(deps: UpdateDeps): Update {
   const changing = (): boolean => busy?.state === "changing";
 
   /**
-   * Sees which build is in Linux, once the kernel has come up or can't. Never while it starts: Linux may only be coming
-   * up then, and two programs that start it at the same moment can both hang in WSL.
+   * Sees which build is in Linux, once the kernel has come up or can't. Not while it starts: the question would
+   * start Linux a second time while the kernel's own start is still bringing it up.
    */
   const look = async (): Promise<void> => {
     if (offered === undefined || looking) return;

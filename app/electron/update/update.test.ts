@@ -83,7 +83,7 @@ describe("the order of an update", () => {
     expect(p.did).toEqual(["begin"]);
   });
 
-  it("Linux is asked nothing while the kernel starts: two programs that start Linux at once can hang", async () => {
+  it("Linux is asked nothing while the kernel starts", async () => {
     let starting = 3;
     const asked: number[] = [];
     const p = play({ run: { state: () => (starting > 0 ? { state: "starting" } : { state: "running", port: 1 }) }, folder: { build: async () => { asked.push(starting); return "old"; } }, deps: { sleep: async () => void starting-- } });
