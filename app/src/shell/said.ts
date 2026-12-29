@@ -43,6 +43,15 @@ function isOnly(phrases: ReadonlySet<string>, text: string): boolean {
 export const isHold = (text: string): boolean => isOnly(HOLD_PHRASES, text);
 export const isEnd = (text: string): boolean => isOnly(END_PHRASES, text);
 
+// ---- a plain no or yes (D262) ----------------------------------------------------------------------
+
+const NO_PHRASES: ReadonlySet<string> = new Set(["no", "nope", "no thanks", "no thank you", "not now", "no not now", "dont send it", "do not send it", "no dont", "no dont send it", "no do not send it", "leave it", "no leave it"]);
+const YES_PHRASES: ReadonlySet<string> = new Set(["yes", "yep", "yeah", "yup"]);
+export const isNo = (text: string): boolean => isOnly(NO_PHRASES, text) && !text.includes("?");
+/** Only the word. "Don't send it" also says what not to do. */
+export const isBare = (text: string): boolean => isOnly(new Set(["no", "nope", ...YES_PHRASES]), text);
+export const isYes = (text: string): boolean => isOnly(YES_PHRASES, text) && !text.includes("?");
+
 // ---- cards (D243) --------------------------------------------------------------------------------
 
 const ALL_CARDS: ReadonlySet<string> = new Set(["go through my cards", "go through the cards", "read my cards", "read me my cards", "lets go through my cards"]);

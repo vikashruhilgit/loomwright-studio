@@ -3,8 +3,8 @@
 // what GitHub reports for it: the row reads `needs_permissions` until that is
 // the whole `GITHUB_APP_PERMISSIONS`), and removes the App. The setup flow
 // (GitHub App 3) calls it with what GitHub's manifest conversion returned.
-// `mintSessionToken` is the one other export: a down-scoped, one-hour token for a
-// session, never held, stored or logged here.
+// `mintSessionToken` is a down-scoped, one-hour token for a session, and `mintCopyToken` one that can only read one repo,
+// for the kernel's own copy of a project (D267). Neither is held, stored or logged here.
 // Never throws or rejects, whatever it is given: every method resolves a typed result.
 //
 // Where each secret lives (`app-token.ts` has the full account):
@@ -396,6 +396,34 @@ const NO_APP: GitHubSessionTokenResult = Object.freeze({ ok: false, error: "no_c
  * row. Runs on the shared credential lock. Never throws or rejects.
  */
 export function mintSessionToken(store: Store, repos: readonly string[], deps: GitHubAppPortDeps = {}): Promise<GitHubSessionTokenResult> {
+  return mintFor(store, repos, SESSION_TOKEN_PERMISSIONS, deps);
+}
+
+/** What a copy of a project needs: to read its files. */
+const COPY_TOKEN_PERMISSIONS: Readonly<Record<string, string>> = Object.freeze({ contents: "read" });
+
+/**
+ * The token that one `git clone` of `repo` by the kernel uses: for a GitHub App one made for this repo that can only read
+ * it, else the owner's own token as it is. A secret, as `mintSessionToken`'s. Never throws or rejects.
+ */
+export async function mintCopyToken(store: Store, repo: string, deps: GitHubAppPortDeps = {}): Promise<GitHubCopyTokenResult> {
+  try {
+    const row = githubConnectorRow(store);
+    if (row === undefined || row.method === "app" || !isCredentialInUse(row.status)) return await mintFor(store, [repo], COPY_TOKEN_PERMISSIONS, deps);
+    const reach = connectorView(row).reachable_repos ?? [];
+    if (!reach.some((full) => full.toLowerCase() === repo.toLowerCase())) return { ok: false, error: "repo_not_reached" };
+    const token = (deps.keychain ?? host().secrets).read(GITHUB_KEYCHAIN_SERVICE);
+    return token === undefined ? { ok: false, error: "no_credentials" } : { ok: true, token };
+  } catch {
+    return { ok: false, error: "keychain_failed" };
+  }
+}
+
+/** `mintCopyToken`'s answer. */
+export type GitHubCopyTokenResult = { readonly ok: true; readonly token: string } | { readonly ok: false; readonly error: GitHubSessionTokenError; readonly status?: number };
+
+/** One token for `repos`, which must share an owner, with exactly `permissions`. */
+function mintFor(store: Store, repos: readonly string[], permissions: Readonly<Record<string, string>>, deps: GitHubAppPortDeps): Promise<GitHubSessionTokenResult> {
   const lock = deps.lock ?? githubCredentialLock;
   const unreachable: GitHubSessionTokenResult = { ok: false, error: "unreachable" };
   const guarded = async (): Promise<GitHubSessionTokenResult> => {
@@ -423,8 +451,8 @@ export function mintSessionToken(store: Store, repos: readonly string[], deps: G
         const name = canonical.slice(canonical.indexOf("/") + 1);
         if (!names.includes(name)) names.push(name);
       }
-      if (view.permissions === null || !holdsPermissions(view.permissions, SESSION_TOKEN_PERMISSIONS)) return NEEDS_PERMISSIONS;
-      const res = await holderOf(deps).mintScoped({ repositories: names, permissions: SESSION_TOKEN_PERMISSIONS }, first);
+      if (view.permissions === null || !holdsPermissions(view.permissions, permissions)) return NEEDS_PERMISSIONS;
+      const res = await holderOf(deps).mintScoped({ repositories: names, permissions }, first);
       return res.ok ? { ok: true, token: res.token, expires_at: res.expires_at } : res.status === undefined ? { ok: false, error: res.error } : { ok: false, error: res.error, status: res.status };
     } catch {
       // Whatever threw, its message is dropped: it may carry a secret.

@@ -1,6 +1,6 @@
 // The talk with Wright, on every screen (D216, D221; the approved mockup is `docs/design/mockups/voice-mode.html`): the one
 // control in the title bar with the microphone's state beside it (⌘J), the strip under the screen while a talk is on,
-// Wright at the foot of the sidebar while none is, and a panel when a talk can't start. The rules are `talk.ts`'s.
+// Wright's icon for the bottom bar, and a panel when a talk can't start. The rules are `talk.ts`'s.
 //
 // The strip's only button during a talk is Wright, who puts it on hold: Start, Carry on and End are one control in one place. Each part reads only what it draws,
 // so the level, which changes several times a second, redraws five small bars and nothing else.
@@ -19,9 +19,9 @@ import { navigation, readDraft, writeDraft } from "./navigation";
 import { ASKS_YES } from "./spoken";
 import { Talk } from "./talk";
 import type { HeldWhy, TalkProblem, TalkState } from "./talk";
-import { WrightFigure } from "./WrightFigure";
+import { WrightFigure, WrightMark } from "./WrightFigure";
 import type { WrightPose } from "./WrightFigure";
-import { ariaKeys } from "../platform/keys";
+import { ariaKeys, showKeys } from "../platform/keys";
 import "./talk.css";
 import { WORDS } from "../platform/words";
 
@@ -143,10 +143,11 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   }, [killed, phase, talk]);
 
   const on = phase === "starting" || phase === "on";
+  const line = keychain ? "Waiting for your answer: microphone off" : on ? "Talking: microphone on" : trying ? "Trying your phrase: microphone on" : held ? "On hold: microphone off" : "Off: microphone off";
   return (
     <div className="talk-control" data-testid="talk-control">
-      <span className="talk-mic" data-on={(on && !keychain) || trying ? "" : undefined} data-testid="talk-mic">
-        {keychain ? "Waiting for your answer: microphone off" : on ? "Talking: microphone on" : trying ? "Trying your phrase: microphone on" : held ? "On hold: microphone off" : "Off: microphone off"}
+      <span className="talk-mic" data-on={(on && !keychain) || trying ? "" : undefined} title={line} data-testid="talk-mic">
+        {line}
       </span>
       <Button size="row" variant={held ? "primary" : "secondary"} icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
         {on ? "End talk" : held ? "Carry on" : "Start talk"}
@@ -399,6 +400,10 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
       return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : answer?.over === "done" && answer.says.at(-1) === ASKS_YES ? "Say “yes” to go ahead" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
     case "not-for-wright":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.{s.last.dropped ? " The change it read out was dropped. Ask again if you still want it." : ""}</span> };
+    case "studio":
+      return { ...listening, hint: mute ?? "Studio answered from its own records", words: answer?.says.join(" ") ?? s.last.text };
+    case "left-out":
+      return { ...listening, words: <span className="talk-quiet">“{s.last.text}” asked nothing, so Studio left it out.</span> };
     case "failed":
       return { ...listening, words: <span className="talk-quiet">Wright couldn't answer that. Chat says why.</span> };
     case "card": {
@@ -482,18 +487,36 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
   );
 }
 
-// ---- Wright at the foot of the sidebar ------------------------------------------------------------
+// ---- Wright in the bottom bar ----------------------------------------------------------------------
 
-export function WrightHome({ api }: { readonly api: StudioBridge }) {
+/**
+ * Wright's icon in the bottom bar (`Dock.tsx`), in its place whatever the talk does. With no talk a press starts one. During
+ * one it is lit, and a press is the press on Wright in the strip: hold, and carry on. While one starts a press does nothing.
+ */
+export function WrightButton({ api }: { readonly api: StudioBridge }) {
   const talk = talkOf(api);
-  const off = useTalk(talk, (s) => s.phase === "off");
-  if (!off) return null;
+  const phase = useTalk(talk, (s) => s.phase);
+  const words = { off: "Talk to Wright", starting: "The talk is starting", on: "Put the talk on hold", hold: "Carry on talking" }[phase];
+  // ⌘J starts a talk and carries it on. During one it ends it, which this press doesn't.
+  const key = phase === "off" || phase === "hold";
+  const press = (): void => {
+    if (phase === "on") talk.hold();
+    else if (phase === "hold") void talk.carryOn();
+    else if (phase === "off") void talk.start();
+  };
   return (
-    <button type="button" className="wright-home" aria-label="Talk to Wright" onClick={() => talk.toggle()}>
-      <WrightFigure pose="idle" />
-      <span className="wright-home-name">
-        <b>Wright</b> press to talk
-      </span>
+    <button
+      type="button"
+      className="dock-btn dock-wright"
+      data-lit={phase === "off" ? undefined : ""}
+      // Not `disabled`: that would take the focus from the owner who just pressed it.
+      aria-disabled={phase === "starting" ? true : undefined}
+      aria-label={words}
+      aria-keyshortcuts={key ? ariaKeys("Meta+J") : undefined}
+      data-tip={key ? `${words}  ${showKeys("⌘J")}` : words}
+      onClick={press}
+    >
+      <WrightMark />
     </button>
   );
 }

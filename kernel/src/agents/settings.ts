@@ -35,7 +35,7 @@
 //
 // Imports only zod, `node:*`, `../protected-paths.ts`, the leaf
 // `../sessions/policy.ts` (for `NEVER_CATEGORIES`), the types-and-lists
-// `../integrations/types.ts` (for `CONNECTOR_KINDS`), `./past-tool-lists.ts`, plus `../brain/settings.ts`
+// `../integrations/types.ts` (for `CONNECTOR_KINDS`), the leaf `../browser/settings.ts`, `./past-tool-lists.ts`, plus `../brain/settings.ts`
 // for Wright's first-run text and the size limit (a cycle used only at call
 // time: neither module reads the other's bindings at load). Never the Agent SDK, the session
 // manager or `kernel.ts` (the `studio` CLI loads this module).
@@ -44,6 +44,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { MAX_SETTINGS_BYTES, defaultWrightSettingsJson } from "../brain/settings.js";
+import { browserSettingsSchema } from "../browser/settings.js";
+import type { BrowserSettings } from "../browser/settings.js";
 import { CONNECTOR_KINDS } from "../integrations/types.js";
 import { upgradeProposedTools } from "./past-tool-lists.js";
 import type { ConnectorKind, MailboxGrants } from "../integrations/types.js";
@@ -94,6 +96,8 @@ const shape = {
   // Strict: a misspelt limit is refused, never silently unenforced.
   limits: z.object({ tokens_per_day: limit.optional(), sessions_at_once: limit.optional(), delegation_depth: limit.optional() }).strict().optional(),
   workspaces: z.array(z.string()).optional(),
+  // D230: Studio's browser. Absent is Off. Written by the owner's Edit form only (`./edit.ts`).
+  browser: browserSettingsSchema.optional(),
   // The owner's hint: the thread size (tokens) past which the app highlights Summarize. Unset by default; only the owner's edit of the file sets it (no route, verb or tool writes it, D34).
   thread_summarize_hint_tokens: limit.optional(),
   // The owner's rollover size (tokens of context): past it a chat thread rolls over to a fresh thread from its summary
@@ -139,6 +143,8 @@ export interface ConnectorsObjectGrant {
   readonly slack?: readonly string[];
   /** The kernel's email actions (D214), not Google's tool names: the first Gmail's, or each mailbox's by its address (D226). */
   readonly gmail?: readonly string[] | MailboxGrants;
+  /** The kernel's calendar actions (D265), not Google's tool names. */
+  readonly google_calendar?: readonly string[];
 }
 
 /** What a `connectors` value grants, read. `connectors` lists the kinds (github first, then jira, clickup); `githubWrite` is true only for `github: "write"`. */
@@ -156,7 +162,7 @@ const MAX_GRANTED_TOOL_NAME = 200;
 // eslint-disable-next-line no-control-regex
 const NO_CONTROL_OR_BIDI = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/;
 
-const GRANT_FORMS = 'an array of connector kinds, or an object with "github" ("read" or "write") and "jira" / "clickup" / "slack" / "gmail" (each a non-empty array of tool names; "gmail" may name them for each address)';
+const GRANT_FORMS = 'an array of connector kinds, or an object with "github" ("read" or "write") and "jira" / "clickup" / "slack" / "gmail" / "google_calendar" (each a non-empty array of tool names; "gmail" may name them for each address)';
 
 /** The most mailboxes one grant names, and an address as a grant names it. */
 const MAX_GRANTED_MAILBOXES = 20;
@@ -324,7 +330,7 @@ export function dropMailboxGrant(current: unknown, isFirst: boolean, others: rea
 function canonicalGrant(level: "read" | "write" | undefined, mcp: McpToolGrantSet): ConnectorsObjectGrant | readonly ["github"] | null {
   const kinds = MCP_GRANT_KINDS.filter((kind) => (mcp[kind]?.length ?? 0) > 0);
   if (kinds.length === 0) return level === undefined ? null : level === "read" ? ["github"] : { github: "write" };
-  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[]; gmail?: readonly string[] | MailboxGrants } = {};
+  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[]; gmail?: readonly string[] | MailboxGrants; google_calendar?: readonly string[] } = {};
   if (level !== undefined) object.github = level;
   for (const kind of kinds) object[kind] = mcp[kind];
   if (mcp.mailboxes !== undefined) object.gmail = mcp.mailboxes;
@@ -380,6 +386,8 @@ export interface AgentSettings {
   readonly limits?: AgentLimits;
   /** Absolute folders, none inside a macOS-protected folder, the data dir or inside it, or containing it. */
   readonly workspaces?: readonly string[];
+  /** D230: Studio's browser, as the owner saved it. Absent: Off. */
+  readonly browser?: BrowserSettings;
   /** The connectors the owner granted this agent: its sessions list the contributed tools that require one of them (an MCP kind's tools only as `mcpGrants` names them). */
   readonly connectors?: readonly ConnectorKind[];
   /**
@@ -572,6 +580,7 @@ export function readAgentSettings(dataDir: string, id: string, options: ReadAgen
       ...(s.never !== undefined ? { never: Object.freeze([...s.never]) } : {}),
       ...(s.limits !== undefined ? { limits: Object.freeze({ ...s.limits }) } : {}),
       ...(s.workspaces !== undefined ? { workspaces: Object.freeze([...s.workspaces]) } : {}),
+      ...(s.browser !== undefined ? { browser: s.browser } : {}),
       ...(grant === undefined ? {} : { connectors: grant.connectors }),
       ...(grant?.githubWrite === true ? { githubWrite: true } : {}),
       ...(grant !== undefined && Object.keys(grant.mcp).length > 0 ? { mcpGrants: grant.mcp } : {}),

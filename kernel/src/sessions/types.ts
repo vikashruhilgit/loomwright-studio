@@ -464,7 +464,8 @@ export interface SessionHandle {
   /**
    * Settles when `done` settles. Never rejects. The `result` text of the
    * session's last successful `result` message (`subtype` `success`, not
-   * `is_error`) from its last attempt, when the session ended `completed`;
+   * `is_error`, not cut short, D266) from its last attempt, when the session ended `completed`;
+   * empty only when none of them had words.
    * `null` for any other terminal status (failed, stopped, interrupted, …) or
    * when no successful result came. Held in memory only: nothing is persisted.
    */
@@ -660,6 +661,8 @@ export type AdmissionRefusalReason =
   | "mac_short_wake"
   /** 28m: the launch's playbook is a draft waiting for the owner's review; the enable wakes it (`playbooks/store.ts`). */
   | "playbook_draft"
+  /** D268: the message's chat has a session at work, and a chat an answer came back to has one at a time (`brain/answers.ts`). */
+  | "chat_busy"
   /** lq1 (D55): the run launch waits in the kernel's run queue (its checkout busy, or not its turn); `automate/run-queue.ts`. */
   | "run_queued"
   /** D259: on a PC, other work has the project (`project-hold.ts`). */

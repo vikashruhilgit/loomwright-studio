@@ -103,6 +103,10 @@ export interface TextFieldProps extends FieldTextProps, Omit<ComponentPropsWithR
   readonly icon?: ReactNode;
   /** Search only: the trailing shortcut hint, for example "/". */
   readonly kbd?: string;
+  /** Search only: a tag that stands in the field before what is typed (a picked filter). */
+  readonly tag?: ReactNode;
+  /** Search only: the field opens a list. Draws the select's chevron at its end; the caller owns the list. */
+  readonly opens?: boolean;
 }
 
 export function TextField({
@@ -115,6 +119,8 @@ export function TextField({
   type = "text",
   icon,
   kbd,
+  tag,
+  opens = false,
   className,
   "aria-describedby": ariaDescribedBy,
   ...rest
@@ -128,6 +134,7 @@ export function TextField({
           {icon ?? <SearchGlyph />}
         </span>
       ) : null}
+      {search ? tag : null}
       <input
         {...rest}
         id={id}
@@ -140,6 +147,11 @@ export function TextField({
         <kbd className="field-kbd" aria-hidden="true">
           {showKeys(kbd)}
         </kbd>
+      ) : null}
+      {search && opens ? (
+        <span className="field-icon" aria-hidden="true">
+          <ChevronGlyph />
+        </span>
       ) : null}
     </FieldFrame>
   );

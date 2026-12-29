@@ -1,0 +1,173 @@
+// The public browser's part (D230, D263): the row above the page, and what a task did. Four states: nobody may browse yet, nothing
+// to do, at work, finished. The page itself isn't shown yet.
+//
+// Every address here came from a web page: text children only, never a link.
+import type { ReactNode } from "react";
+import type { BrowserStep, BrowserTask, StudioBridge } from "../../api/contract";
+import { Button } from "../../components/Button/Button";
+import { ReadSentence } from "../../components/Failure/ReadFailure";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
+import { countText } from "../../components/format";
+import { readDraft, writeDraft } from "../../shell/navigation";
+import { WrightMark } from "../../shell/WrightFigure";
+import { clock, requestComposerFocus, threadHash as chatHash } from "../chat/model";
+import { memberBrowserHash } from "../team/model";
+import type { BrowserPart } from "./part";
+import { endedText, pageNow, pagesText, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
+
+const go = (hash: string): void => {
+  window.location.hash = hash;
+};
+
+export function BrowserRow({ api, talk }: { readonly api: StudioBridge; readonly talk?: ReactNode }) {
+  const { running, name } = useBrowserNow(api);
+  const { seen } = useSteps(api, running);
+  const stopping = useStopping(running?.id);
+  const page = pageNow(seen?.steps);
+  return (
+    <header className="browser-row" data-working={running === undefined ? undefined : ""} data-testid="browser-row">
+      <h1 className="vh">Browser</h1>
+      <WrightMark />
+      <b>{running === undefined ? "Wright" : page === undefined ? `${name} is starting` : `${name} is reading`}</b>
+      <span className="browser-row-address">{running === undefined ? "Not working in the browser" : page}</span>
+      {talk}
+      {running === undefined ? null : (
+        <button type="button" className="browser-row-stop" aria-disabled={stopping ? true : undefined} onClick={() => void stopTask(api, running.id)}>
+          {stopping ? "Stopping…" : "Stop"}
+        </button>
+      )}
+    </header>
+  );
+}
+
+function Steps({ steps, task }: { readonly steps: readonly BrowserStep[]; readonly task: BrowserTask }) {
+  return (
+    <section className="browser-steps" aria-label="What it did">
+      <h2>What it did</h2>
+      {steps.length === 0 ? <p className="browser-quiet">{task.status === "running" ? "Nothing yet." : "It opened no page."}</p> : null}
+      <ol>
+        {steps.map((step, index) => (
+          <li key={index} data-did={step.did}>
+            <time dateTime={step.at}>{clock(step.at)}</time>
+            <span>{stepText(step)}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="browser-quiet">
+        {task.status === "running" ? `${pagesText(task.pages)} of ${countText(task.limits.pages)} allowed for this task` : `${pagesText(task.pages)} read, ${countText(task.tokens)} tokens used`}
+      </p>
+    </section>
+  );
+}
+
+/** For a message the window may not send by itself: its words go back in the message box, and the owner reads and sends them. */
+function backInTheBox(agent: string, words: string): void {
+  const key = `chat:${agent}`;
+  const held = readDraft<string>(key) ?? "";
+  if (!held.includes(words)) writeDraft(key, held === "" ? words : `${held}\n${words}`);
+  go(chatHash(agent));
+  requestComposerFocus(agent);
+}
+
+function Task({ api, task, name }: { readonly api: StudioBridge; readonly task: BrowserTask; readonly name: string }) {
+  const { seen, failure } = useSteps(api, task);
+  const asked = task.status === "running" || task.status === "done" ? null : (seen?.asked ?? null);
+  const again = useAgain(task.id);
+  // The list knows first that it ended; the counts of a running one are in the newer read.
+  const shown = seen !== undefined && task.status === "running" ? { ...task, pages: seen.task.pages, tokens: seen.task.tokens } : task;
+  return (
+    <article className="browser-task" data-testid="browser-task" data-status={task.status}>
+      <h2>{task.status === "running" ? `${name} is working on this` : `${endedText(task)} at ${clock(task.ended_at)}`}</h2>
+      <p className="browser-task-words">{task.task}</p>
+      {task.status === "done" ? <p className="browser-quiet">The answer is in Chat.</p> : null}
+      <p className={again === "sent" ? "browser-quiet" : "vh"} role="status">
+        {again === "sent" ? `Your message was sent to ${name} again. The answer comes in Chat.` : ""}
+      </p>
+      <div className="browser-acts">
+        {asked === null || again === "sent" ? null : (
+          <Button size="row" variant="primary" aria-disabled={again === "sending" ? true : undefined} onClick={() => (asked.typed ? void startAgain(api, task, asked) : backInTheBox(task.agent, asked.text))}>
+            {again === "sending" ? "Sending…" : "Start again"}
+          </Button>
+        )}
+        <Button size="row" onClick={() => go(chatHash(task.agent))}>
+          {task.status === "done" ? "See the answer" : "Back to Chat"}
+        </Button>
+      </div>
+      {seen !== undefined ? (
+        <Steps steps={seen.steps} task={shown} />
+      ) : failure !== undefined ? (
+        <ReadSentence latest={failure} step={{ action: "Read what the browser did", request: "GET /browser/tasks/:id" }} down="What it did shows here once the kernel is back.">
+          {(sentence) => <p className="browser-quiet">What it did can&apos;t be shown. {sentence}</p>}
+        </ReadSentence>
+      ) : (
+        <Loading text="Reading what it did…">
+          <SkeletonLines count={3} />
+        </Loading>
+      )}
+    </article>
+  );
+}
+
+function NobodyMay() {
+  return (
+    <section className="browser-card" data-testid="browser-off">
+      <h2>Nobody may use the browser for a task yet</h2>
+      <p>You choose who may, and on which sites. It is set for each member in Team, under Edit.</p>
+      <div className="browser-acts">
+        <Button variant="primary" onClick={() => go(memberBrowserHash("wright"))}>
+          Let Wright use it
+        </Button>
+        <Button onClick={() => go("#/team")}>Choose in Team</Button>
+      </div>
+    </section>
+  );
+}
+
+function Idle() {
+  return (
+    <section className="browser-card" data-testid="browser-idle">
+      <h2>Nothing to do right now</h2>
+      <p>Ask in Chat for something on the web. What the browser does shows here.</p>
+      <div className="browser-acts">
+        <Button
+          variant="primary"
+          onClick={() => {
+            go("#/chat");
+            requestComposerFocus("wright");
+          }}
+        >
+          Ask in Chat
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+export function TaskBody({ api }: { readonly api: StudioBridge }) {
+  const { known, running, newest, name, error } = useBrowserNow(api);
+  const may = useAnyoneMay(api);
+  if (!known) {
+    return error === undefined ? (
+      <Loading text="Reading the browser's tasks…">
+        <SkeletonLines count={3} />
+      </Loading>
+    ) : (
+      <ReadSentence latest={error} step={{ action: "Read the browser's tasks", request: "GET /browser/tasks" }} down="The browser's tasks show here once the kernel is back.">
+        {(sentence) => <p className="browser-quiet">The browser&apos;s tasks can&apos;t be shown. {sentence}</p>}
+      </ReadSentence>
+    );
+  }
+  return (
+    <>
+      {running === undefined && may === false ? <NobodyMay /> : null}
+      {newest === undefined && may === undefined ? (
+        <Loading text="Reading who may browse…">
+          <SkeletonLines count={3} />
+        </Loading>
+      ) : null}
+      {newest === undefined ? may === undefined || may === false ? null : <Idle /> : <Task key={newest.id} api={api} task={newest} name={name} />}
+    </>
+  );
+}
+
+export const taskPart: BrowserPart = { shows: () => true, Component: TaskBody };

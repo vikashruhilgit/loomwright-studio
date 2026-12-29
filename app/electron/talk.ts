@@ -199,12 +199,14 @@ export interface TalkGate {
   voiced(event: { readonly s: "on"; readonly n: number; readonly i: number } | { readonly s: "done" | "cut" | "failed"; readonly n: number }): void;
   /** Whether everything since `watch` was heard. */
   watched(answer: { readonly n: number; readonly ok: boolean }): void;
+  /** A sentence of the window's, as it may be said. */
+  aloud(text: string): string;
   /** The microphone closed. */
   end(): void;
   /** The window's voice waits. */
   busy(): boolean;
 }
-const OPEN: TalkGate = { begin: async () => null, hears: (event) => event, voiced: () => undefined, watched: () => undefined, end: () => undefined, busy: () => false };
+const OPEN: TalkGate = { begin: async () => null, hears: (event) => event, voiced: () => undefined, watched: () => undefined, aloud: (text) => text, end: () => undefined, busy: () => false };
 
 /** What puts a talk on hold instead of ending it (D221). */
 const HOLDS: ReadonlySet<string> = new Set(["locked", "asleep", "dark"] satisfies TalkEnd[]);
@@ -251,7 +253,7 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       const n = checked.n + shift;
       top = Math.max(top, n);
       whose.set(n, checked.n);
-      now.speak({ ...checked, n });
+      now.speak(checked.t === "say" ? { ...checked, n, text: gate.aloud(checked.text) } : { ...checked, n });
     },
     say(lines) {
       if (now === undefined) return undefined;

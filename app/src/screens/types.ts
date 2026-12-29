@@ -1,7 +1,7 @@
 // What a screen module exports. The shell discovers every
 // `src/screens/<id>/index.tsx` on its own (`import.meta.glob` in App.tsx), so
 // a screen item edits only its own directory, never a shared list.
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 export interface ScreenDefinition {
   /** The route: `#/<id>`. Matches the directory name. */
@@ -15,6 +15,10 @@ export interface ScreenDefinition {
   readonly SidebarSection?: ComponentType;
   /** A count line the title bar shows beside the title ("12 tasks"); a screen without one shows the title alone. */
   readonly Subtitle?: ComponentType;
+  /** One low row of its own instead of the title bar (Browser). It holds the screen's `<h1>`, and `talk` must be drawn in it. */
+  readonly Row?: ComponentType<{ readonly talk?: ReactNode }>;
+  /** A list right under the screen's sidebar entry, while the screen is open. */
+  readonly NavList?: ComponentType;
 }
 
 /** A screen module: `export const screen: ScreenDefinition`. */

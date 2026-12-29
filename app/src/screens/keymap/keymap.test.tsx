@@ -215,8 +215,7 @@ describe("the screen the map was opened from (openerScreenId)", () => {
 
 describe("the sidebar while the map is open", () => {
   const marked = async (currentId: string): Promise<string[]> => {
-    const fake = fakeBridge();
-    render(<Sidebar api={fake.bridge} screens={SCREENS} currentId={currentId} onGo={() => undefined} />);
+    render(<Sidebar screens={SCREENS} currentId={currentId} onGo={() => undefined} />);
     await act(async () => undefined);
     const nav = screen.getByRole("navigation", { name: "Screens" });
     const current = [...nav.querySelectorAll('[aria-current="page"]')].map((b) => b.querySelector(".nav-text")?.textContent ?? "");

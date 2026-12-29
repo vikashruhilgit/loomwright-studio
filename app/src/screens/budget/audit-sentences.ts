@@ -207,6 +207,21 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const change = `${agentOf(r, g("id"), "An agent")} was updated${g("by") === "owner" ? " by the owner" : ""}${withText(listed(fields(p).fields), ": ")}${approval === undefined ? "" : ` (approval ${approval})`}.`;
     return confirmed === undefined ? change : `${change} The owner confirmed what it gains: ${confirmed}.`;
   },
+  // D268: `{from, message_id, why, playbook?}`; the same words as its line in Chat (`kernel/src/console/threads.ts`).
+  answer_new_conversation: (p, r) => {
+    const g = reader(p);
+    const why = g("why");
+    const playbook = playbookOf(p, r);
+    const because =
+      why === "chat_not_continued"
+        ? "the chat that asked is too long to read again"
+        : why === "playbook_asked"
+          ? `it was asked by a run of ${playbook === undefined ? "a playbook" : `the playbook ${playbook}`}, not in a chat`
+          : why === "not_a_chat"
+            ? "it was not asked in a chat"
+            : undefined;
+    return `${agentOf(r, g("from"), "An agent")}'s answer started a new conversation${withText(because, ": ")}.`;
+  },
   api_key_ceiling_reached: (p, r) => `Playbook ${playbookOf(p, r) ?? "unknown"} reached its API-key fallback ceiling.`,
   api_key_fallback_admitted: (p, r) => {
     const g = reader(p);
@@ -250,7 +265,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (fields(p).settled_elsewhere === true) return `The kernel withdrew ${g("id") === undefined ? "a card" : `approval ${g("id")}`}: you settled what it asked in Settings.`;
     const chose = answeredByClause(fields(p).answered_by);
     const by = chose !== undefined && !chose.startsWith("by you") ? ` ${chose}` : withText(g("by"), " by ");
-    return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${by}${g("via") === "voice" ? ", by voice," : ""}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
+    return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${by}${g("via") === "voice" ? ", by voice," : ""}${fields(p).gmail_always === true ? ", with a lasting yes for Gmail to its recipients," : ""}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
   },
   // D140: a question card held for the Manager in auto mode, still pending after its deferral (`kernel/src/approvals/store.ts`).
   approval_notice_released: (p) => {
@@ -436,13 +451,21 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       replaced: "a newer card took its place; nothing was sent",
       owner_says_sent: "you said the email was sent",
     };
+    // D257: what became of the owner's "always" for Gmail, when they gave it.
+    const lasting: Readonly<Record<string, string>> = {
+      taken: " Gmail also took your lasting yes: it needn't ask about its recipients for 90 days. Studio still asks before every email.",
+      unsure: " Studio can't tell whether Gmail saved your lasting yes for its recipients.",
+      not_given: " Gmail didn't get your lasting yes, so it will ask again.",
+    };
+    const always = g("gmail_always") ?? "";
     const outcome = g("outcome") ?? "";
     const reason = reader(fields(p).reason);
     const status = reason("http_status");
     const error = reason("case") === undefined ? "" : ` The error: ${words(reason("case"))}${status === undefined ? "" : `, status ${status}`}.`;
-    return `Email, ${card}: ${Object.hasOwn(became, outcome) ? became[outcome] : "it ended in a way this page doesn't know"}.${error}`;
+    return `Email, ${card}: ${Object.hasOwn(became, outcome) ? became[outcome] : "it ended in a way this page doesn't know"}.${Object.hasOwn(lasting, always) ? lasting[always] : ""}${error}`;
   },
-  email_send_started: (p) => `On your yes to card #${reader(p)("approval_id") ?? "?"}, the kernel asked Gmail to send the email.`,
+  email_send_started: (p) =>
+    `On your yes to card #${reader(p)("approval_id") ?? "?"}, the kernel asked Gmail to send the email.${fields(p).gmail_always === true ? " It carried your lasting yes for its recipients." : ""}`,
   draft_output_recorded: (p) => {
     const g = reader(p);
     const tool = g("tool");

@@ -32,6 +32,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
  */
 export type RouteOrigin =
   | "phase-1"
+  | "d267"
   | "brain"
   | "notifications"
   | "approvals"
@@ -72,7 +73,7 @@ export type RouteOrigin =
   | "lq2"
   | "lq3"
   | "lq8"
-  | "d61"
+  | "d61" | "d262"
   | "d72"
   | "d62"
   | "d66"
@@ -281,6 +282,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces/:id/remove", origin: "p8-item-18" },
+  { method: "GET", path: "/workspaces/copies", origin: "d267" },
+  { method: "POST", path: "/workspaces/copies", origin: "d267" },
+  { method: "POST", path: "/workspaces/copies/stop", origin: "d267" },
   { method: "GET", path: "/automate/paused-runs", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/resume", origin: "p8-item-23" },
   { method: "POST", path: "/automate/paused-runs/:run_id/reply", origin: "d42" },
@@ -301,6 +305,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/away/off", origin: "d51" },
   { method: "POST", path: "/away/keep", origin: "d51" },
   { method: "GET", path: "/loomwright/overview", origin: "lc-1" },
+  { method: "GET", path: "/voice-approval/names", origin: "d262" },
   { method: "GET", path: "/loomwright/workspaces/:id", origin: "lc-1" },
   { method: "POST", path: "/loomwright/workspaces/:id/refresh", origin: "lc-1" },
   { method: "GET", path: "/loomwright/workspaces/:id/modes", origin: "lc-1" },
@@ -395,6 +400,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/app/failures", origin: "d240" },
   { method: "GET", path: "/browser/asks", origin: "d230" },
   { method: "POST", path: "/browser/asks/:id", origin: "d230" },
+  { method: "GET", path: "/browser/tasks", origin: "d230" },
+  { method: "GET", path: "/browser/tasks/:id", origin: "d230" },
+  { method: "POST", path: "/browser/tasks/:id/stop", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
   { method: "PUT", path: "/power/keep-awake", origin: "d222" },
@@ -610,7 +618,7 @@ export interface BrainMessage {
   readonly id: number;
   readonly queue_id: number;
   readonly agent: string;
-  /** `ask`, `trigger:<id>`, `approval:<id>`, `agent:<id>` or `message`. */
+  /** `ask`, `trigger:<id>`, `approval:<id>`, `agent:<id>`, `browser:<id>` or `message`. */
   readonly source: string;
   readonly text: string;
   readonly status: BrainMessageStatus;
@@ -667,7 +675,10 @@ export interface AskAround {
   readonly faint?: true;
   /** There were other sounds. */
   readonly noise?: true;
+  /** D262: what Studio itself answered them since Wright's last answer. */
+  readonly told?: TalkTold;
 }
+export type TalkTold = "waiting" | "running" | "card" | "nothing";
 
 /**
  * D216: what the owner had open when they wrote to Wright (`MessagePlace` in `kernel/src/brain/place.ts`): the screen
@@ -829,6 +840,8 @@ export interface Approval {
    * (`permission_changed`), or the first "Send email" tick (`permission_needed`). Absent when a yes can send.
    */
   readonly email_needs?: "permission_needed" | "permission_changed";
+  /** D226: on a pending email card, the row of the connection it is for (`McpConnection.id`). Absent when that account isn't connected any more. */
+  readonly email_account?: number;
   /** 28o: an answered owner question's answers, question text to the chosen option(s). Untrusted text: render escaped. */
   readonly answers?: Readonly<Record<string, string>>;
   /** 28o: the owner's notes on those answers, by question text. */
@@ -879,6 +892,8 @@ export interface Approval {
    * `deny` one denies, and the card takes no Always. Absent on every other approval, which keeps Allow once / Deny.
    */
   readonly choices?: readonly ApprovalChoice[];
+  /** D257: on Gmail's own question about an email, its lasting answer for the email's recipients, in Gmail's words. Absent when Gmail didn't offer it. */
+  readonly gmail_always?: { readonly label: string };
   /**
    * D169: on a question card held for the owner, the advice it carries: the Manager's plain summary, a plain line per
    * option, the recommended option and whether it may be taken in one click (`one_click`); or only Loomwright's own
@@ -1036,6 +1051,8 @@ export interface ApproveBody {
    * refused `invalid_approval`.
    */
   readonly findings?: Readonly<Record<string, readonly number[]>>;
+  /** D257: with `once`, on a card that has `gmail_always`: the owner pressed that answer. Anywhere else it is refused `invalid_approval`. */
+  readonly gmail_always?: true;
 }
 
 /** The tracker tools the owner ticks on a held card: one MCP kind and the server's own tool names its connection lists. */
@@ -1221,6 +1238,8 @@ export interface ConnectorGrants {
   readonly slack?: readonly string[];
   /** D214: Studio's own email actions, never Google's tools. */
   readonly gmail?: readonly string[];
+  /** D265: Studio's own calendar actions, never Google's tools. */
+  readonly google_calendar?: readonly string[];
   /** D226: `gmail` for each mailbox, by its address in lower case; `gmail` is then all of them together. Absent while only the first Gmail is ticked. */
   readonly mailboxes?: Readonly<Record<string, readonly string[]>>;
 }
@@ -1421,6 +1440,16 @@ export interface AgentEditValues {
   readonly tool_policy?: { readonly allowedTools: readonly string[]; readonly allowedBashPrefixes: readonly string[] };
   readonly never?: readonly string[];
   readonly workspaces?: readonly string[];
+  /** D230: null until the owner first saves it, which is Off. */
+  readonly browser: BrowserSettings | null;
+}
+
+/** D230: Studio's browser for one agent (`kernel/src/browser/settings.ts`, mirrored). On needs a model and every limit. */
+export interface BrowserSettings {
+  readonly access: "off" | "public" | "sites";
+  readonly sites?: readonly string[];
+  readonly model?: "same" | "ask" | { readonly use: string };
+  readonly limits?: { readonly pages: number; readonly tokens: number; readonly pause_seconds: number; readonly minutes: number };
 }
 
 /** D198: `GET /agents/:id/edit`. */
@@ -1450,7 +1479,7 @@ export interface AgentEditSaved {
 
 /** D198: what a save would let the member do that it can't today, in the kernel's words (`409 confirm_required`). */
 export interface AgentAccessGain {
-  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces";
+  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces" | "browser";
   readonly text: string;
 }
 
@@ -1752,8 +1781,8 @@ export interface ThreadResponse {
 
 // ---- Phase 6 item 03: GET /connectors, POST /connectors/github/token, POST /connectors/github/disconnect, GET /connectors/github/repos ----
 
-/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, `slack` the phase 9 one, D75/D76, and `gmail` D212's, each with an owner-only per-tool grant in an agent's settings). */
-export type ConnectorKind = "github" | "jira" | "clickup" | "slack" | "gmail";
+/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, `slack` the phase 9 one, D75/D76, `gmail` D212's, and `google_calendar` D265's, each with an owner-only per-tool grant in an agent's settings). */
+export type ConnectorKind = "github" | "jira" | "clickup" | "slack" | "gmail" | "google_calendar";
 
 /** A connector's status, as the kernel sets it (item 03): a token is checked, refused, removed, close to its expiry or past it. */
 export type ConnectorStatus = "connected" | "rejected" | "disconnected" | "expiring" | "expired" | "needs_permissions";
@@ -1820,6 +1849,16 @@ export interface ConnectorsResponse {
    * alone, still typecheck; the kernel always sends it (`[]` when none).
    */
   readonly mcp_connections?: readonly McpConnection[];
+  /** D226: the accounts the owner disconnected, so an old link can say which one is gone. Absent from an older kernel. */
+  readonly mcp_former?: readonly McpFormerAccount[];
+}
+
+/** An account that was connected and isn't any more. Its number is never given to another account. */
+export interface McpFormerAccount {
+  readonly id: number;
+  readonly kind: McpConnectionKind;
+  /** Untrusted text. */
+  readonly account_address: string;
 }
 
 /**
@@ -1843,8 +1882,10 @@ export interface ConnectorChangeResponse {
   readonly connector: Connector;
   /** D205, a disconnect only: the agents whose grant of this kind was removed, and those whose settings file could not be changed. */
   readonly grants?: { readonly cleared: readonly string[]; readonly not_cleared: readonly string[] };
-  /** D218, a disconnect of a service Studio asks to end the sign-in (Gmail): whether it did. Absent for the others. */
+  /** D218, a disconnect of a service Studio asks to end the sign-in (Gmail, Google Calendar): whether it did. Absent for the others. */
   readonly service_told?: boolean;
+  /** D265, in place of `service_told`: the service was not told, because that would also end this other connection's sign-in. */
+  readonly still_used_by?: McpConnectionKind;
 }
 
 export interface ConnectorReposQuery {
@@ -2591,6 +2632,8 @@ export type McpConnectionKind = Exclude<ConnectorKind, "github">;
  * untrusted text from the server.
  */
 export interface McpConnection {
+  /** The row's number (D226): how a link or a request names one of several accounts. Absent from an older kernel. */
+  readonly id?: number;
   readonly kind: McpConnectionKind;
   readonly server_url: string | null;
   readonly status: ConnectorStatus;
@@ -2607,6 +2650,8 @@ export interface McpConnection {
   readonly token_expiry: IsoTime | null;
   /** D212: the account the sign-in is for, when the service names one (the mailbox, for Gmail); untrusted text. Absent from an older kernel. */
   readonly account_address?: string | null;
+  /** D226: the service's first account, which an agent's plain ticks (no address with them) are for. Absent from an older kernel, which has only that one. */
+  readonly first?: boolean;
   /** D220: what the service has not been asked to allow yet (Gmail: `send`), in the words of its tick. A connect naming the id asks for it too. Absent from an older kernel. */
   readonly can_ask?: readonly McpAskable[];
 }
@@ -2638,13 +2683,24 @@ export interface McpOwnerClient {
 }
 
 /**
- * A connect's body: the owner's client when it was just typed, the account they say it is for (D226: kept with the client, and
- * a first sign-in as another one is `account_not_expected`), and the ids of further permissions to ask for (D220, `McpConnection.can_ask`).
+ * Which account a request is about (D226): `connection` is a row's number, `another` one more beside those connected (or
+ * the one being set up). Neither: the only account there is, or the first.
  */
-export type McpConnectBody = Partial<McpOwnerClient> & { readonly account_address?: string; readonly permissions?: readonly string[] };
+export interface McpTarget {
+  readonly connection?: number;
+  readonly another?: true;
+}
+
+/**
+ * A connect's body: the owner's client when it was just typed, the account they say it is for (D226: kept with the client, and
+ * a first sign-in as another one is `account_not_expected`), or whose kept client to copy (D265: `client_from`, for that `account_address`), and the ids of further permissions to ask for (D220, `McpConnection.can_ask`).
+ */
+export type McpConnectBody = Partial<McpOwnerClient> & McpTarget & { readonly client_from?: "gmail"; readonly account_address?: string; readonly permissions?: readonly string[] };
 
 /** A setup the owner has not finished (D226): the kernel keeps their client, and no sign-in was made with it. */
 export interface McpSetup {
+  /** The row it is for; `null` for a service's first account. Absent from an older kernel. */
+  readonly connection?: number | null;
   /** The account the owner typed; `null` for a client kept before Studio asked. Untrusted text. */
   readonly account_address: string | null;
   /** The other account the last sign-in was made with, until the kernel restarts; `null` when there was none. Untrusted text. */
@@ -2887,7 +2943,7 @@ export interface ContractRouteMap {
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, McpConnectBody | undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
-  "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, undefined, ConnectorChangeResponse>;
+  "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, { readonly connection: number } | undefined, ConnectorChangeResponse>;
   "GET /connectors/mcp/:kind/setup": Route<NoQuery, undefined, McpSetupResponse>;
   "POST /connectors/mcp/:kind/setup/remove": Route<NoQuery, undefined, McpSetupResponse>;
   "GET /repos/policy": Route<NoQuery, undefined, RepoPoliciesResponse>;
@@ -2900,6 +2956,9 @@ export interface ContractRouteMap {
   "GET /workspaces": Route<SavedWorkspacesQuery, undefined, SavedWorkspacesResponse>;
   "POST /workspaces": Route<NoQuery, SaveWorkspaceBody, SaveWorkspaceResponse>;
   "POST /workspaces/:id/remove": Route<NoQuery, undefined, RemoveWorkspaceResponse>;
+  "GET /workspaces/copies": Route<NoQuery, undefined, ProjectCopiesResponse>;
+  "POST /workspaces/copies": Route<NoQuery, ProjectCopyBody, ProjectCopyResponse>;
+  "POST /workspaces/copies/stop": Route<NoQuery, ProjectCopyBody, ProjectCopyResponse>;
   "GET /automate/paused-runs": Route<NoQuery, undefined, PausedRunsResponse>;
   "POST /automate/paused-runs/:run_id/resume": Route<NoQuery, PausedRunResumeBody, PausedRunResumeResponse>;
   "POST /automate/paused-runs/:run_id/reply": Route<NoQuery, PausedRunReplyBody, PausedRunReplyResponse>;
@@ -2915,6 +2974,8 @@ export interface ContractRouteMap {
   "GET /automate/lane-limit": Route<NoQuery, undefined, LaneLimitResponse>;
   "PUT /automate/lane-limit": Route<NoQuery, LaneLimitBody, LaneLimitResponse>;
   "POST /automate/run-queue/:queue_id/remove": Route<NoQuery, Record<string, never>, RunQueueWriteResponse>;
+  /** D262: how many cards wait, and the oldest three by number and what they are for. */
+  "GET /voice-approval/names": Route<NoQuery, undefined, { readonly count: number; readonly names: readonly string[] }>;
   "GET /away": Route<NoQuery, undefined, AwayResponse>;
   "PUT /away": Route<NoQuery, AwaySetting, AwayResponse>;
   "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
@@ -2986,6 +3047,9 @@ export interface ContractRouteMap {
   "POST /app/failures": Route<NoQuery, AppFailureBody, AppHeartbeatResponse>;
   "GET /browser/asks": Route<NoQuery, undefined, BrowserAskResponse>;
   "POST /browser/asks/:id": Route<NoQuery, BrowserAnswerBody, { readonly ok: boolean }>;
+  "GET /browser/tasks": Route<NoQuery, undefined, BrowserTasksResponse>;
+  "GET /browser/tasks/:id": Route<NoQuery, undefined, BrowserTaskResponse>;
+  "POST /browser/tasks/:id/stop": Route<NoQuery, undefined, { readonly stopped: boolean }>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
   "GET /approvals/:id/standing-answer": Route<NoQuery, undefined, CardStandingResponse>;
@@ -4142,6 +4206,32 @@ export interface ThreadRenameResponse {
  * `EACCES`/`EPERM`). Only `ready` is a folder a crew member can use.
  */
 export type SavedWorkspaceState = "ready" | "missing" | "unreadable";
+
+/** Why a project isn't in Studio's Linux (D267). `taken`: something else is in its folder. `git`: git stopped. */
+export type ProjectCopyStop = "no_access" | "offline" | "space" | "taken" | "git";
+
+/** One project GitHub lets Studio see, on a Windows PC: whether Studio's own copy of it is here (D267). */
+export type ProjectCopy =
+  | { readonly repo: string; readonly state: "none" | "done" }
+  /** `percent`: git's own. `mb`: what has come so far. Nobody knows the whole before the end. */
+  | { readonly repo: string; readonly state: "copying"; readonly percent: number; readonly mb: number }
+  /** `said`: git's last words. Untrusted text. */
+  | { readonly repo: string; readonly state: "failed"; readonly why: ProjectCopyStop; readonly at: IsoTime; readonly said?: string };
+
+/** `GET /workspaces/copies`. On a Mac, and with no GitHub connection, `connected` is false and there are none. */
+export interface ProjectCopiesResponse {
+  readonly connected: boolean;
+  readonly projects: readonly ProjectCopy[];
+}
+
+/** `POST /workspaces/copies` (202; 409 `not_here`, `kill_switch_engaged`; 404 `repo_not_reached`) and `…/stop` (200). */
+export interface ProjectCopyBody {
+  readonly repo: string;
+}
+
+export interface ProjectCopyResponse {
+  readonly project: ProjectCopy;
+}
 
 /** One saved workspace. */
 export interface SavedWorkspace {
@@ -5380,6 +5470,89 @@ export interface StudioBridge {
   talk?: TalkBridge;
   /** Approving a card by voice (D243): the switch and the phrase. Optional, as `prefs`. */
   voiceApproval?: VoiceApprovalBridge;
+  /** The first start on a Windows PC (D238). Only there. */
+  setup?: SetupBridge;
+}
+
+/** What Studio needs of a Windows PC. Chosen, not measured. */
+export const PC_NEEDS = Object.freeze({ build: 22_000, memory_gb: 8, free_gb: 10 });
+
+/** What the main process read of the PC. `null` and `unknown` are "Windows didn't say", never a no. */
+export interface WindowsPc {
+  /** Windows' own build number: 22000 and up is Windows 11. */
+  readonly build: number;
+  /** Whether this copy of Studio is made for the PC's processor. */
+  readonly chip_fits: boolean;
+  readonly memory_gb: number | null;
+  /** The drive that would hold Studio's Linux ("C:"), and its free space. */
+  readonly drive: string;
+  readonly free_gb: number | null;
+  readonly virtualization: "on" | "off" | "unknown";
+  /** Linux on Windows (WSL). `off` also while Windows waits for a restart. */
+  readonly linux: "on" | "off" | "old" | "not_allowed";
+}
+
+/** Why this PC can't run Studio yet. `unknown`: Windows didn't answer. */
+export type SetupBlock = "windows_old" | "chip" | "memory" | "space" | "virtualization" | "not_allowed" | "unknown";
+
+/** Why a step stopped. */
+export type SetupStop =
+  | "space"
+  /** Windows couldn't start Linux at all. */
+  | "virtualization"
+  /** This copy of Studio has no Linux in it. */
+  | "no_file"
+  /** Another, unfinished Linux has Studio's name. */
+  | "name_taken"
+  /** A Linux's disk is in Studio's folder and Windows doesn't know it. */
+  | "unknown_disk"
+  /** Windows holds on to a half-copied Linux. */
+  | "busy"
+  | "no_answer"
+  | "windows"
+  | "kernel";
+
+export interface SetupFailure {
+  readonly at: "turn_on" | "linux" | "kernel";
+  readonly why: SetupStop;
+  /** When, as ISO time. */
+  readonly when: string;
+  /** Windows' own code or Studio's word for it. */
+  readonly code: string;
+  /** What Windows said, without the owner's folder. */
+  readonly said?: string;
+}
+
+/** Where the first start is. Nothing on the PC has changed before `turning_on` or `linux`. */
+export type SetupState =
+  /** Nothing to set up: Studio opens as always. */
+  | { readonly step: "none" }
+  | { readonly step: "checking" }
+  /** Waits for the owner's one yes. `refused`: Windows' question was answered with no. */
+  | { readonly step: "ready"; readonly pc: WindowsPc; readonly refused: boolean }
+  | { readonly step: "blocked"; readonly pc: WindowsPc | null; readonly why: SetupBlock }
+  /** `asking`: Windows' question for an administrator is still open. */
+  | { readonly step: "turning_on"; readonly asking: boolean; readonly update: boolean }
+  /** `refused`: Windows didn't restart when asked. */
+  | { readonly step: "restart"; readonly refused: boolean }
+  | { readonly step: "linux"; readonly percent: number }
+  | { readonly step: "kernel" }
+  /** The kernel runs: the Claude key, GitHub and the first project, each of which can wait (D267). */
+  | { readonly step: "accounts" }
+  | { readonly step: "failed"; readonly failure: SetupFailure };
+
+/** What the owner can press. The main process does only what fits the step it is at. */
+export const SETUP_ACTIONS = ["go", "check", "restart", "later", "help", "open"] as const;
+export type SetupAction = (typeof SETUP_ACTIONS)[number];
+
+/** D267: the page of Anthropic's Console that makes an API key. The first start opens it, and the main process allows it. */
+export const KEY_PAGE = "https://platform.claude.com/settings/keys";
+
+export interface SetupBridge {
+  get(): Promise<SetupState>;
+  /** `go`: the yes, or try again. `check`: read the PC again. `help`: open Windows' own page for the reason shown. `open`: from the accounts to Studio. */
+  press(action: SetupAction): Promise<void>;
+  onState(listener: (state: SetupState) => void): () => void;
 }
 
 /**
@@ -6435,12 +6608,69 @@ export type BrowserAction =
  */
 export interface BrowserAskResponse {
   readonly on: boolean;
-  readonly ask?: { readonly id: number; readonly action: BrowserAction };
+  /** `sites`: the only ones the browser may open for this task (the owner's "Only these sites"); null for any public page. */
+  readonly ask?: { readonly id: number; readonly action: BrowserAction; readonly sites: readonly string[] | null };
 }
 
 /** D230: `POST /browser/asks/:id`, what came of it: the browser's own result. The kernel treats all of it as untrusted. */
 export interface BrowserAnswerBody {
   readonly result: unknown;
+}
+
+/** D230: one task in Studio's browser (`kernel/src/browser/task-routes.ts`, mirrored). */
+export interface BrowserTask {
+  readonly id: number;
+  readonly agent: string;
+  /** All the reading session was told. */
+  readonly task: string;
+  readonly model: string;
+  /** Who chose that model; null on a task from before. */
+  readonly model_by: "owner" | "session" | "setting" | "member" | null;
+  /** The only sites it could open; null for any public page. */
+  readonly sites: readonly string[] | null;
+  readonly limits: { readonly pages: number; readonly tokens: number; readonly pause_seconds: number; readonly minutes: number | null };
+  readonly status: "running" | "done" | "failed" | "stopped" | "lost";
+  /** Why it ended: `reported`, `owner`, `token_limit` and so on; null while it runs. */
+  readonly outcome: string | null;
+  readonly pages: number;
+  readonly tokens: number;
+  readonly started_at: string;
+  readonly ended_at: string | null;
+  /** The chat message it was asked for in, where its report goes. */
+  readonly asked_message: number | null;
+}
+
+/** One step of a task. The address is without its query. */
+export interface BrowserStep {
+  readonly at: string;
+  readonly did: "opened" | "read" | "scrolled" | "refused";
+  readonly site: string | null;
+  readonly address: string | null;
+  /** Why it was refused, as a code. */
+  readonly refused: string | null;
+}
+
+/** D230: `GET /browser/tasks`: the running task's id, and the newest 50, newest first. The owner's only, as the two below. */
+export interface BrowserTasksResponse {
+  readonly running: number | null;
+  readonly tasks: readonly BrowserTask[];
+}
+
+/** The owner's message a task came from. `continues` and `workspace` go with it when it is sent again. */
+export interface BrowserTaskAsked {
+  readonly text: string;
+  /** Typed in this window. Only such a message may be sent again by a press: what the window sends counts as typed (D255). */
+  readonly typed: boolean;
+  readonly continues: number | null;
+  readonly workspace: string | null;
+}
+
+/** D230: `GET /browser/tasks/:id`. The report and the addresses come from web pages: shown as plain text only. */
+export interface BrowserTaskResponse {
+  readonly task: BrowserTask & { readonly report: string | null };
+  readonly steps: readonly BrowserStep[];
+  /** The owner's message it came from; null when there is none to show. */
+  readonly asked: BrowserTaskAsked | null;
 }
 
 /**

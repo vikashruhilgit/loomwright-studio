@@ -33,6 +33,10 @@ const DOWNLOAD_WORD_MS = 250;
 /** How often, and how far apart, the page being left is cut off: at most a second in all. */
 const CUT_TRIES = 50;
 const CUT_WAIT_MS = 20;
+const CLEAR_TRIES = 20;
+/** A new network process answered within 40 ms on a Mac. Five seconds in all, less than a turn at the signed-in store takes. */
+const CONNECTION_TRIES = 50;
+const CONNECTION_WAIT_MS = 100;
 
 export interface StudioBrowser {
   /** Opens an address in the one page, replacing what was there. */
@@ -46,6 +50,8 @@ export interface StudioBrowser {
   /** Moves the live page into `window`, at `bounds`. Call again to move or resize it. It goes back by itself when the window closes. */
   show(window: BaseWindow, bounds: Rectangle): BrowserResult<undefined>;
   hide(): BrowserResult<undefined>;
+  /** From now on only these sites open, `www.` or not, also by a redirect or when a page moves itself. Null: any the site rules allow. */
+  onlySites(sites: readonly string[] | null): void;
   /** Ends the page at once, also one stuck in a loop. Safe to call at any time. */
   stop(): void;
   /** Ends the page and removes everything sites have stored: sign-ins, cookies, site storage. */
@@ -60,6 +66,8 @@ export interface StudioBrowserOptions {
   readonly lookup?: Lookup;
   readonly testPort?: (host: string) => number | undefined;
   readonly limits?: BrowserLimits;
+  /** Where sites store things. Without `persist:` in front it is in memory only. */
+  readonly partition?: string;
 }
 
 /** The page on its way in: from its main request until Chromium says that it has replaced the one before. */
@@ -112,9 +120,11 @@ function shortAddress(address: string): string | undefined {
   }
 }
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
+/** `www.nodejs.org` and `nodejs.org` are one site to the owner. Any other name under it is not. */
+const plainHost = (host: string): string => host.replace(/^www\./, "");
 const withoutFragment = (address: string): string => address.split("#", 1)[0] ?? "";
 
-export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS }: StudioBrowserOptions): StudioBrowser {
+export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS, partition = PARTITION }: StudioBrowserOptions): StudioBrowser {
   const vet: Vet = createVet(lookup, testPort);
   const listeners = new Set<(event: BrowserEvent) => void>();
   let page: Page | undefined;
@@ -122,6 +132,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
   /** Every wait in progress. Ending the page settles them all, so no caller is left hanging on a dead page. */
   const waits = new Set<(reason: BrowserReason) => void>();
   let opening = false;
+  let only: ReadonlySet<string> | undefined;
   /** Bumped by every end, so an `open` that was stopped before its page existed doesn't go on to make one. */
   let ends = 0;
 
@@ -175,11 +186,12 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     emit("ended", { reason });
   }
 
-  /** May this address be opened? Address first, then what its name resolves to, then the site rules. */
+  /** May this address be opened? Address first, then the owner's own list, then what its name resolves to, then the site rules. */
   async function gate(address: string): Promise<BrowserFailure | undefined> {
     const refusal = refuseAddress(address);
     if (refusal !== undefined) return failure(refusal);
     const url = new URL(address);
+    if (only !== undefined && !only.has(plainHost(url.hostname))) return failure("site-not-listed");
     const judged = await vet(url.hostname, Number(url.port || (url.protocol === "https:" ? 443 : 80)));
     if (!judged.ok) return failure(judged.reason);
     try {
@@ -214,7 +226,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
   /** The profile's locks. Set once; they read `page`, so with no page open everything is refused. */
   function lockProfile(): Session {
     // No disk cache: what the profile keeps is what sites store on purpose, not the pages that were read.
-    const ses = session.fromPartition(PARTITION, { cache: false });
+    const ses = session.fromPartition(partition, { cache: false });
     ses.setPermissionRequestHandler((_contents, permission, decide) => {
       refused(permission === "openExternal" ? "outside-app" : "permission");
       decide(false);
@@ -617,12 +629,20 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       return { ok: true, value: undefined };
     },
     hide,
+    onlySites: (sites) => void (only = sites === null ? undefined : new Set(sites.map(plainHost))),
     stop: () => end("stopped"),
     async clearProfile() {
       end("stopped");
       profile ??= lockProfile();
+      await closeConnections(profile);
       await profile.clearData();
       await profile.clearAuthCache();
+      // A cookie from an answer that was already in can still be written after the clearing.
+      for (let tries = 0; (await profile.cookies.get({})).length > 0; tries += 1) {
+        if (tries === CLEAR_TRIES) throw new Error("not cleared");
+        await new Promise((done) => setTimeout(done, CUT_WAIT_MS));
+        await profile.clearData();
+      }
     },
     onEvent(listener) {
       listeners.add(listener);
@@ -630,6 +650,28 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     },
     state: () => ({ open: page !== undefined, shown: page?.shownIn !== undefined }),
   };
+}
+
+/**
+ * Right after Chromium's network process has ended, a call can still go to the one that is gone, and is then never answered.
+ * So it is asked again until one is: the new process is there within a moment.
+ */
+async function closeConnections(profile: Session): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((done, failed) => {
+      let tries = 0;
+      const ask = (): void => {
+        if (tries === CONNECTION_TRIES) return failed(new Error("no answer"));
+        tries += 1;
+        timer = setTimeout(ask, CONNECTION_WAIT_MS);
+        profile.closeAllConnections().then(done, failed);
+      };
+      ask();
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** A header's values, whichever way the site spelled its name. */

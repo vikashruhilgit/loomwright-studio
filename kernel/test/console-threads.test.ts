@@ -187,7 +187,7 @@ describe("GET /threads/:agent", () => {
     expect(eventsOf(body).map((e) => [e.kind, e.summary, e.ref])).toEqual([
       ["session_status", `Session ${session} started`, { session_id: session }],
       ["playbook_created", "Playbook daily-digest created (version 1)", { playbook_id: playbook }],
-      ["approval_requested", `Approval ${approval} requested: open_pr`, { approval_id: approval }],
+      ["approval_requested", `Card ${approval} requested: open_pr`, { approval_id: approval }],
     ]);
     for (const e of eventsOf(body)) expect(e.summary).not.toMatch(/[\n\r]/);
     expect(body.next_before).toBeNull();
@@ -375,6 +375,9 @@ describe("GET /threads/:agent", () => {
     addEvent(store, "poll_item_queued", 19, { playbook_id: playbook, item_ref: "github:o/r#8\u001b" });
     addEvent(store, "draft_output_recorded", 20, { tool: 9 }, session);
     addEvent(store, "poll_item_queued", 21, { playbook_id: playbook });
+    // D268: an answer to a delegation that no conversation could take.
+    addEvent(store, "answer_new_conversation", 21, { from: "ivy\u001b", message_id: 4, why: "chat_not_continued" }, session);
+    addEvent(store, "answer_new_conversation", 21, { from: 3 }, session);
     addEvent(store, "connector_status", 22, { connector_id: 1, kind: "github", status: "connected" });
     addEvent(store, "connector_status", 23, { kind: ["github"] });
 
@@ -385,8 +388,8 @@ describe("GET /threads/:agent", () => {
       ["playbook_updated", "Playbook triage updated (version 2)", { playbook_id: playbook }],
       ["playbook_enabled", "Playbook triage enabled (version 2)", { playbook_id: playbook }],
       ["playbook_disabled", "Playbook triage disabled", { playbook_id: playbook }],
-      ["approval_requested", `Approval ${approval} requested: push\\x1b`, { approval_id: approval }],
-      ["approval_decided", `Approval ${approval} denied: push\\x1b`, { approval_id: approval }],
+      ["approval_requested", `Card ${approval} requested: push\\x1b`, { approval_id: approval }],
+      ["approval_decided", `Card ${approval} denied: push\\x1b`, { approval_id: approval }],
       ["agent_created", "Agent mason created", { agent_id: "mason" }],
       ["agent_renamed", "Agent mason renamed from Mason to Stone\\u202e", { agent_id: "mason" }],
       ["agent_settings_set", "Agent mason setting model set", { agent_id: "mason" }],
@@ -402,9 +405,11 @@ describe("GET /threads/:agent", () => {
       ["poll_item_queued", "Playbook triage queued item github:o/r#8\\x1b", { playbook_id: playbook }],
       ["draft_output_recorded", `Session ${session} recorded a draft`, { session_id: session, draft_output_id: null }],
       ["poll_item_queued", "Playbook triage queued an item", { playbook_id: playbook }],
+      ["answer_new_conversation", "ivy\\x1b's answer started a new conversation: the chat that asked is too long to read again", { session_id: session }],
+      ["answer_new_conversation", "An answer started a new conversation: it was not asked in a chat", { session_id: session }],
     ]);
     // The non-JSON payload has no `to`, so it is neither a start nor an end: not a card.
-    expect(eventsOf(body)).toHaveLength(22);
+    expect(eventsOf(body)).toHaveLength(24);
     // The owner's kind is in Wright's thread, never a crew member's.
     const wright = await page(store, "/threads/wright");
     expect(eventsOf(wright).map((e) => [e.kind, e.summary, e.ref])).toEqual([
@@ -459,11 +464,11 @@ describe("GET /threads/:agent", () => {
     addEvent(store, "agent_status_changed", 7, { id: "mason" });
     const body = await page(store, "/threads/mason");
     expect(eventsOf(body).map((e) => e.summary)).toEqual([
-      `Approval ${approval} requested: open_pr`,
-      `Approval ${approval} approved once: open_pr`,
-      `Approval ${approval} approved always: open_pr`,
-      `Approval ${approval} decided maybe\\x1b`,
-      `Approval ${approval} decided`,
+      `Card ${approval} requested: open_pr`,
+      `Card ${approval} approved once: open_pr`,
+      `Card ${approval} approved always: open_pr`,
+      `Card ${approval} decided maybe\\x1b`,
+      `Card ${approval} decided`,
       "Agent mason settings set",
       "Agent mason status changed",
     ]);

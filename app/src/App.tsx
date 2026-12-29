@@ -10,6 +10,7 @@ import { getBridge } from "./api/bridge";
 import { commandRegistry } from "./commands/registry";
 import type { CommandRegistry } from "./commands/registry";
 import type { ScreenDefinition, ScreenModule } from "./screens/types";
+import { WindowsSetup } from "./screens/windows-setup/WindowsSetup";
 import { KernelBand, NotInstalledState } from "./shell/KernelStates";
 import { KeyboardHost } from "./shell/KeyboardHost";
 import { useKernelReach } from "./shell/last-known";
@@ -105,6 +106,14 @@ const SIDEBAR_FOLDED = "loomwright-studio.sidebar-folded";
 
 export function App({ api, registry = commandRegistry }: AppProps) {
   const bridge = useMemo(() => api ?? getBridge(), [api]);
+  return (
+    <WindowsSetup api={bridge}>
+      <Studio bridge={bridge} registry={registry} />
+    </WindowsSetup>
+  );
+}
+
+function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly registry: CommandRegistry }) {
   const connection = useKernelConnection(bridge);
   const reach = useKernelReach(bridge);
   const current = useHashScreen();
@@ -113,7 +122,8 @@ export function App({ api, registry = commandRegistry }: AppProps) {
   const starting = useStarting(bridge, connection.state === "connecting");
   useLayoutEffect(() => navigation.install(), []);
   useNavigationInputs(bridge, registry);
-  const Screen = current.Component;
+  const { Component: Screen, Row } = current;
+  const talk = bridge.talk === undefined ? undefined : <TalkControl api={bridge} registry={registry} />;
   const toggleFold = (): void => {
     const next = !folded;
     window.localStorage.setItem(SIDEBAR_FOLDED, next ? "1" : "0");
@@ -123,9 +133,9 @@ export function App({ api, registry = commandRegistry }: AppProps) {
   return (
     <ScreensContext.Provider value={SCREENS}>
       <div className={folded ? "window folded" : "window"}>
-        <Sidebar api={bridge} screens={SCREENS} currentId={current.id} onGo={go} folded={folded} onToggleFold={toggleFold} />
-        <main className="main">
-          <Titlebar screen={current} talk={bridge.talk === undefined ? undefined : <TalkControl api={bridge} registry={registry} />} />
+        <Sidebar screens={SCREENS} currentId={current.id} onGo={go} />
+        <main className={Row === undefined ? "main" : "main with-row"}>
+          {Row === undefined ? <Titlebar screen={current} talk={talk} /> : <Row talk={talk} />}
           <NavStatus />
           <div className="content" data-starting={starting.on ? "" : undefined}>
             {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}
@@ -141,7 +151,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
             </>
           )}
         </main>
-        <Dock api={bridge} onGo={go} />
+        <Dock api={bridge} onGo={go} folded={folded} onToggleFold={toggleFold} />
       </div>
       <KeyboardHost registry={registry} onGo={go} />
     </ScreensContext.Provider>

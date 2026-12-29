@@ -138,7 +138,7 @@ function stubSessions(): Stub {
           .run(params.agent, params.model, params.playbook ?? null, params.playbookVersion ?? null).lastInsertRowid,
       );
       const done = new Promise<SessionStatus>((resolve) => enders.set(id, resolve));
-      return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then(() => null) };
+      return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then((s) => (s === "completed" ? "All done." : null)) };
     },
     resumeSession: async () => {
       throw new Error("a playbook run never resumes");

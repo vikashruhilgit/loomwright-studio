@@ -32,6 +32,7 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { host } from "../host/current.js";
 import { errorMessage } from "../loop/internal.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
+import { cutShortWords, isSilent } from "../sessions/ending.js";
 import { hasEnded } from "../sessions/types.js";
 import type { HeldLoomwrightStep, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
@@ -251,7 +252,9 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
   void handle.done
     .then(async (status) => {
       const reply = status === "completed" ? await handle.result.catch(() => null) : null;
-      closeTurn(store, turnId, SESSION_TURN[status] ?? "failed", `the session ended ${status}`, reply, at());
+      // D266: a turn that ended without words has no reply to show, so it is never done. The owner can reply again.
+      if (status === "completed" && isSilent(reply)) closeTurn(store, turnId, "failed", "no reply came: the session ended without saying anything", null, at());
+      else closeTurn(store, turnId, SESSION_TURN[status] ?? "failed", cutShortWords(store, handle.id) ?? `the session ended ${status}`, reply, at());
     })
     .catch((err: unknown) => closeTurn(store, turnId, "failed", `session_error: ${errorMessage(err)}`, null, at()))
     .finally(() => {

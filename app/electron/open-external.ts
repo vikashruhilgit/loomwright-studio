@@ -23,6 +23,7 @@
 // the parser would write back: a spelling the parser would rewrite (a case
 // change, a stripped default port, a resolved `..`, a dropped tab) is refused,
 // never normalised into an allowed address.
+import { KEY_PAGE } from "../src/api/contract";
 import { API_HOST } from "./kernel-connection";
 
 /** The kernel's setup start page: the only kernel address the channel opens. */
@@ -41,7 +42,7 @@ const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 /** `github.com/settings/...` is GitHub's own account area, never an owner. */
 const RESERVED_OWNER = "settings";
 /** The MCP kinds whose connect window the kernel opens (`McpConnectionKind`); the app does not import the kernel. */
-const MCP_KINDS: ReadonlySet<string> = new Set(["jira", "clickup", "slack", "gmail"]);
+const MCP_KINDS: ReadonlySet<string> = new Set(["jira", "clickup", "slack", "gmail", "google_calendar"]);
 const MCP_CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const MCP_CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const MCP_DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";
@@ -56,11 +57,13 @@ export const BOTFATHER_URL = "https://t.me/BotFather";
 
 /**
  * D212: Google's page that makes the owner's own key (`GOOGLE_KEY_URL` in `src/screens/integrations/GmailSetup.tsx`), and the
- * page where the owner removes an app from their Google account. Fixed addresses, matched whole.
+ * page where the owner removes an app from their Google account. D257: the page that lists what they allowed for good
+ * (`GMAIL_ALWAYS_URL` in `src/screens/approvals/EmailCard.tsx`). Fixed addresses, matched whole.
  */
 const GOOGLE_PAGES: ReadonlySet<string> = new Set([
   "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
   "https://myaccount.google.com/connections",
+  "https://studio.workspace.google.com/settings",
 ]);
 
 /** D220: a page of the owner's Gmail (a draft, a sent email, the Sent folder). The one address with a fragment: Gmail names its pages there. */
@@ -178,7 +181,7 @@ export function isAllowedExternal(url: unknown, kernelPort: number, kernel: Kern
   if (parsed.href !== url) return false;
 
   if (parsed.protocol === "http:") return isKernelStart(parsed, kernelPort);
-  if (parsed.protocol === "https:") return url === BOTFATHER_URL || GOOGLE_PAGES.has(url) || isGitHubPage(parsed) || isKernelAnswered(url, kernel, now);
+  if (parsed.protocol === "https:") return url === BOTFATHER_URL || url === KEY_PAGE || GOOGLE_PAGES.has(url) || isGitHubPage(parsed) || isKernelAnswered(url, kernel, now);
   return false;
 }
 

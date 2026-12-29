@@ -149,7 +149,7 @@ export function noticeRunLoginFailures(store: Store, now: Date): RunLoginNotice[
             {
               source: RUN_LOGIN_SOURCE,
               title: "Loomwright runs' sign-in on this Mac has expired",
-              body: `${runId === null ? `Session ${id}` : `Run ${runId}'s session ${id}`} couldn't sign in with this Mac's Claude login. Open Terminal, run claude and sign in again if it asks, then press Retry on the card in Approvals. Until then the kernel holds Loomwright runs on that login.`,
+              body: `${runId === null ? `Session ${id}` : `Run ${runId}'s session ${id}`} couldn't sign in with this Mac's Claude login. Open Terminal, run claude and sign in again if it asks, then press Retry on card ${card.id} in Approvals. Until then the kernel holds Loomwright runs on that login.`,
               sessionId: id,
             },
             now,

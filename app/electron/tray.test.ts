@@ -20,7 +20,7 @@ interface TemplateItem {
 
 const electron = vi.hoisted(() => {
   const theme = { shouldUseDarkColorsForSystemIntegratedUI: true, listeners: new Set<() => void>() };
-  const trays: { onClick?: () => void; image: unknown; setImages: number; title?: string; tooltip?: string; tooltips: string[]; menu?: { template: TemplateItem[] } }[] = [];
+  const trays: { onClick?: () => void; image: unknown; setImages: number; title?: string; tooltip?: string; tooltips: string[]; menu?: { template: TemplateItem[] }; gone?: boolean }[] = [];
   return {
     trays,
     theme,
@@ -54,6 +54,9 @@ vi.mock("electron", () => {
     }
     setContextMenu(menu: { template: TemplateItem[] }): void {
       this.record.menu = menu;
+    }
+    destroy(): void {
+      this.record.gone = true;
     }
   }
   return {
@@ -185,12 +188,13 @@ const lastTray = () => electron.trays.at(-1);
 const menuItem = (id: string) => lastTray()?.menu?.template.find((i) => i.id === id);
 
 const showWindow = vi.fn();
+const showBrowser = vi.fn();
 let warn: MockInstance<typeof console.warn>;
 /** Every tray a test started. Each is stopped after the test, so no poll or feed outlives it. */
 const stops: (() => void)[] = [];
 
 async function start(kernel: KernelConnection): Promise<void> {
-  stops.push(createTray({ kernel, showWindow }));
+  stops.push(createTray({ kernel, showWindow, showBrowser }));
   await settle();
 }
 
@@ -203,6 +207,7 @@ beforeEach(() => {
   electron.app.quit = vi.fn();
   electron.dialog.showMessageBox = vi.fn(async () => ({ response: 0 }));
   showWindow.mockReset();
+  showBrowser.mockReset();
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 
@@ -708,7 +713,7 @@ describe("the feed", () => {
     await settle();
     calls.length = 0;
     await seam().click("pause-all");
-    expect(calls).toEqual(["POST /pause", "GET /status", "GET /approvals"]);
+    expect(calls).toEqual(["POST /pause", "GET /status", "GET /approvals", "GET /browser/tasks"]);
     expect(model().state).toBe("paused");
   });
 
@@ -761,7 +766,7 @@ describe("the tray on Windows", () => {
   it("draws the picture in white on a dark taskbar and black on a light one, at every size Windows asks for", async () => {
     electron.theme.shouldUseDarkColorsForSystemIntegratedUI = true;
     const { kernel } = fakeKernel();
-    const stop = createTray({ kernel, showWindow, windows: true });
+    const stop = createTray({ kernel, showWindow, showBrowser, windows: true });
     await settle();
     expect(electron.trays).toHaveLength(1);
     expect((electron.trays[0]?.image as Drawn).sizes.map((one) => [one.scaleFactor, one.width, one.buffer.length / one.width / 4])).toEqual([[1, 16, 16], [1.25, 20, 20], [1.5, 24, 24], [2, 32, 32], [3, 48, 48]]);
@@ -776,7 +781,7 @@ describe("the tray on Windows", () => {
 
   it("opens Studio on a plain click, and says how many wait in its tip", async () => {
     const { kernel } = fakeKernel({ pending: 2 });
-    stops.push(createTray({ kernel, showWindow, windows: true }));
+    stops.push(createTray({ kernel, showWindow, showBrowser, windows: true }));
     await settle();
     expect(electron.trays[0]?.tooltip).toBe("Loomwright Studio: 2 waiting on you");
     expect(showWindow).not.toHaveBeenCalled();
@@ -791,6 +796,76 @@ describe("the tray on Windows", () => {
     expect((electron.trays[0]?.image as { template: boolean }).template).toBe(true);
     expect(electron.trays[0]?.tooltip).toBe("Loomwright Studio: waiting on you");
     expect(electron.theme.listeners.size).toBe(0);
+  });
+});
+
+describe("the browser's globe", () => {
+  const task = (id: number, agent = "wright") => ({ id, agent });
+  /** A kernel whose browser task the test sets; Stop ends it. */
+  function browsing(running: { id: number; agent: string } | undefined, agents: unknown[] = [{ id: "wright", display_name: "Wright" }, { id: "scout", display_name: "Scout" }]) {
+    const now = { running, down: false, refuses: false };
+    const fake = fakeKernel({}, {
+      override: (method, path) => {
+        if (path === "/agents") return { ok: true, status: 200, body: { agents } };
+        if (path === "/browser/tasks") return now.down ? { ok: false, status: 500, body: { error: "internal" } } : { ok: true, status: 200, body: { running: now.running?.id ?? null, tasks: now.running === undefined ? [] : [now.running] } };
+        if (method === "POST" && path === "/browser/tasks/:id/stop") {
+          if (now.refuses) return { ok: false, status: 500, body: { error: "internal" } };
+          now.running = undefined;
+          return { ok: true, status: 200, body: { stopped: true } };
+        }
+        return undefined;
+      },
+    });
+    return { ...fake, now };
+  }
+  const reread = async (): Promise<void> => {
+    await seam().click("resume");
+    await seam().click("pause-all");
+    await seam().click("unpause");
+    await settle();
+  };
+
+  it("is not there while nothing works in the browser", async () => {
+    await start(browsing(undefined).kernel);
+    expect(electron.trays).toHaveLength(1);
+    expect(seam().browser()).toBeUndefined();
+  });
+
+  it("says who works, shows the browser, and stops that task by its number; then it is gone", async () => {
+    const { kernel, calls } = browsing(task(7, "scout"));
+    const asked = vi.spyOn(kernel, "request");
+    await start(kernel);
+    expect(electron.trays).toHaveLength(2);
+    expect(lastTray()?.tooltip).toBe("Scout is using Studio's browser");
+    expect(lastTray()?.menu?.template.map((i) => [i.label, i.enabled])).toEqual([["Scout is using Studio's browser", false], ["Show it", true], ["Stop", true]]);
+    menuItem("show")?.click?.();
+    expect(showBrowser).toHaveBeenCalledOnce();
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+    await seam().clickBrowser("stop");
+    await settle();
+    expect(asked).toHaveBeenCalledWith({ method: "POST", path: "/browser/tasks/:id/stop", params: { id: 7 } });
+    expect(lastTray()?.gone).toBe(true);
+    expect(seam().browser()).toBeUndefined();
+  });
+
+  it("is made once for a task, however often the kernel is read, and its picture never changes (D112)", async () => {
+    await start(browsing(task(7)).kernel);
+    await reread();
+    expect(electron.trays).toHaveLength(2);
+    expect(lastTray()).toMatchObject({ setImages: 0, image: { template: true } });
+  });
+
+  it("stays when a read fails, and when Stop fails, and says so", async () => {
+    const { kernel, now } = browsing(task(7));
+    await start(kernel);
+    now.down = true;
+    await reread();
+    expect(seam().browser()?.task).toBe(7);
+    now.refuses = true;
+    await seam().clickBrowser("stop");
+    await settle();
+    expect(electron.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Stop the browser task") as unknown }));
+    expect(seam().browser()?.items.find((i) => i.id === "stop")).toMatchObject({ label: "Stop", enabled: true });
   });
 });
 

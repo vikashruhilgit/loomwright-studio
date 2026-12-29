@@ -5,12 +5,12 @@
 // Nothing is stood in for but the owner's sign-in: the program that Windows' own list names is started instead.
 // No real key and no model.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, bringIn, endAll, expect, finish, step } from "../../../windows/linux/proof.mjs";
+import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, kernelPid, powershell, running, saveKey, studios, until } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This brings a Linux into the computer and starts programs at sign-in, so it runs only on a Windows CI machine.");
@@ -18,47 +18,6 @@ if (process.platform !== "win32" || process.env.CI === undefined) {
 }
 
 const [exe, linuxFile] = process.argv.slice(2).map((path) => resolve(path));
-const LINUX = "LoomwrightStudio";
-const PROFILE = join(process.env.APPDATA, "Loomwright Studio");
-const DATA = join(homedir(), ".loomwright-studio");
-const LOG = join(DATA, "logs", "kernel.err.log");
-const RUN_LIST = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-
-// Without the newer PowerShell's own module list, which the one that is part of Windows can't use.
-const { PSModulePath: _newer, ...env } = process.env;
-const powershell = (script) => execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8", timeout: 60_000, env }).trim();
-/** Studio's main processes (not Electron's helpers): the app, and the keeper. */
-function studios() {
-  const found = JSON.parse(powershell(`ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Filter "Name='Loomwright Studio.exe'" | Select-Object ProcessId, CommandLine)`) || "[]");
-  const mains = found.filter((p) => !p.CommandLine?.includes("--type="));
-  const isKeeper = (p) => /\skeeper\s*$/.test(p.CommandLine);
-  return { app: mains.filter((p) => !isKeeper(p)).map((p) => p.ProcessId), keeper: mains.filter(isKeeper).map((p) => p.ProcessId), lines: found.map((p) => p.CommandLine) };
-}
-const endHard = (pid) => execFileSync("taskkill.exe", ["/F", "/PID", String(pid)], { stdio: "ignore" });
-
-/** Asks the keeper as the app does (`electron/keeper/door.ts`). */
-function keeper() {
-  return new Promise((done) => {
-    let name;
-    try {
-      ({ name } = JSON.parse(readFileSync(join(PROFILE, "keeper", "door.json"), "utf8")));
-    } catch {
-      return done(undefined);
-    }
-    let got = "";
-    const socket = connect(name, () => socket.write("kernel\n"));
-    socket.setTimeout(5000, () => socket.destroy());
-    socket.on("data", (part) => (got += part));
-    socket.on("error", () => undefined);
-    socket.on("close", () => {
-      try {
-        done(JSON.parse(got));
-      } catch {
-        done(undefined);
-      }
-    });
-  });
-}
 
 /**
  * What a second, ordinary user of this PC gets from the keeper. The user is made for this, with a password that only
@@ -96,26 +55,6 @@ function secondUser() {
   return JSON.parse(readFileSync(out, "utf8"));
 }
 
-/** Waits until `look` gives something. */
-async function until(look, every = 1000) {
-  for (;;) {
-    const seen = await look();
-    if (seen !== undefined && seen !== false) return seen;
-    await sleep(every);
-  }
-}
-
-const inLinux = (command, options) => finish("wsl.exe", ["-d", LINUX, "-u", "root", "--cd", "/", "--exec", ...command], options);
-const kernelPid = () => inLinux(["pgrep", "-u", "studio", "-f", "dist/daemon.js"], { fine: [0, 1] });
-/** The kernel answers with the keeper's token, and is another one than `before`. */
-const running = (before) =>
-  until(async () => {
-    const now = await keeper();
-    if (now?.state !== "running" || (await ask(now.port, now.token)) !== 200) return undefined;
-    const pid = await kernelPid();
-    return pid !== "" && pid !== before && { ...now, pid };
-  });
-
 function filesWith(text, folder) {
   if (!existsSync(folder)) return [];
   return readdirSync(folder, { recursive: true })
@@ -139,7 +78,18 @@ async function check() {
   await bringIn(LINUX, linuxFile, mkdtempSync(join(tmpdir(), "studio-keeper-")));
 
   spawn(exe, [], { stdio: "ignore", detached: true }).unref();
-  const first = await step("opening Studio starts the kernel", 120, () => running());
+  // The keeper above ended by itself and so left its folder in order. On a new PC there is none.
+  rmSync(join(PROFILE, "keeper"), { recursive: true });
+  const fresh = await step("opening Studio starts the kernel", 120, () => running());
+  // A key that Studio has just called saved outlasts the hardest end, also in the first seconds of the very first start.
+  expect("a key is saved", await saveKey(fresh), true);
+  studios().keeper.forEach(endHard);
+  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) === ""));
+  spawn(exe, ["keeper"], { stdio: "ignore", detached: true }).unref();
+  const first = await step("the keeper is back", 120, () => running(fresh.pid));
+  expect("the key saved just before is there", await hasKey(first), true);
+  expect("with the same token", first.token === fresh.token, true);
+
   expect("one app and one keeper", JSON.stringify([studios().app.length, studios().keeper.length]), "[1,1]");
   expect("a wrong token is refused", await ask(first.port, "0".repeat(64)), 401);
 

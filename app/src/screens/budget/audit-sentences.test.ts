@@ -123,6 +123,11 @@ describe("the machine watch's lines claim a wake only when the event records one
 describe("an email's send lines (D220)", () => {
   it("claims a sent email only for outcome sent or the owner's word", () => {
     expect(auditSentence("email_send_started", { approval_id: 12 }, refs())).toBe("On your yes to card #12, the kernel asked Gmail to send the email.");
+    expect(auditSentence("email_send_started", { approval_id: 12, gmail_always: true }, refs())).toBe("On your yes to card #12, the kernel asked Gmail to send the email. It carried your lasting yes for its recipients.");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "sent", gmail_always: "taken" }, refs())).toBe("Email, card #12: the email was sent. Gmail also took your lasting yes: it needn't ask about its recipients for 90 days. Studio still asks before every email.");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "unknown", gmail_always: "unsure" }, refs())).toContain("Studio can't tell whether Gmail saved your lasting yes");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "changed", gmail_always: "not_given" }, refs())).toContain("Gmail didn't get your lasting yes");
+    expect(auditSentence("approval_decided", { id: 12, decision: "once", by: "owner", client: "app", gmail_always: true }, refs())).toContain("with a lasting yes for Gmail to its recipients");
     expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "sent" }, refs())).toBe("Email, card #12: the email was sent.");
     for (const outcome of ["service_asks", "unknown", "changed", "not_reached", "asked_again", "refused", "denied", "withdrawn", "replaced", "later", undefined]) {
       const line = auditSentence("email_send_settled", { approval_id: 12, outcome }, refs());
@@ -791,4 +796,13 @@ it("D230: says that a browser task started and how it ended, with counts only", 
   expect(auditSentence("browser_task_ended", { id: 1, status: "done", outcome: "reported", pages: 1, tokens: 12_345 }, refs())).toBe("A task in Studio's browser finished with a report, after 1 page and 12,345 tokens.");
   expect(auditSentence("browser_task_ended", { id: 1, status: "failed", outcome: "token_limit", pages: 3, tokens: 900 }, refs())).toBe("A task in Studio's browser ended without a report (token limit), after 3 pages and 900 tokens.");
   expect(auditSentence("browser_task_ended", {}, refs())).toBe("A task in Studio's browser ended without a report.");
+});
+
+it("D268: says that an answer started a new conversation, and why when the payload tells", () => {
+  const said = (payload: object): string => auditSentence("answer_new_conversation", payload, refs());
+  expect(said({ from: "mason", message_id: 4, why: "chat_not_continued" })).toBe("Mason's answer started a new conversation: the chat that asked is too long to read again.");
+  expect(said({ from: "mason", message_id: 4, why: "playbook_asked", playbook: "nightly" })).toBe("Mason's answer started a new conversation: it was asked by a run of the playbook nightly, not in a chat.");
+  expect(said({ from: "mason", message_id: 4, why: "playbook_asked" })).toBe("Mason's answer started a new conversation: it was asked by a run of a playbook, not in a chat.");
+  expect(said({ from: "mason", message_id: 4, why: "not_a_chat" })).toBe("Mason's answer started a new conversation: it was not asked in a chat.");
+  expect(said({})).toBe("An agent's answer started a new conversation.");
 });

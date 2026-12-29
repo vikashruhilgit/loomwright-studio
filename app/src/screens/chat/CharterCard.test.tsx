@@ -74,7 +74,7 @@ function savedRow(id: number, path: string, state: SavedWorkspace["state"] = "re
 }
 
 async function card(id = 9): Promise<HTMLElement> {
-  return screen.findByRole("region", { name: `Drafted crew member, approval ${id}` });
+  return screen.findByRole("region", { name: `Card ${id} · Drafted crew member` });
 }
 
 async function press(scope: HTMLElement, name: string | RegExp): Promise<void> {
@@ -214,10 +214,10 @@ describe("Chat's charter card", () => {
     k.state.approvals = [v1, v2];
     await renderChat(k);
     const old = await screen.findByTestId("charter-old");
-    expect(old.querySelector("summary")?.textContent).toBe(`mason · v1 · ${REPLACED_BY} v2 · adds Triage PR comments; workspace set`);
+    expect(old.querySelector("summary")?.textContent).toBe(`Card 8 · mason · v1 · ${REPLACED_BY} v2 · adds Triage PR comments; workspace set`);
     expect((old as HTMLDetailsElement).open).toBe(false);
     const live = await card();
-    expect(live.querySelector(".chat-card-meta")?.textContent).toContain("mason · v2 · approval 9");
+    expect(live.querySelector(".chat-card-meta")?.textContent).toContain("mason · v2 · proposed by Wright");
     // The older version comes first, above the live card.
     expect(old.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await act(async () => {

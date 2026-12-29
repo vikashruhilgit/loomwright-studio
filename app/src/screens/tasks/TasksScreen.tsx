@@ -33,9 +33,10 @@
 //   group with its own word; it is never guessed into a column.
 // - The keys: J / K and the arrows move between cards across the columns, Enter
 //   opens one, Esc (or Back) returns with focus on the card that opened it.
-// - Search and quick filters (D126, `./filter.ts`, `./TasksFilterBar.tsx`): one `TaskFilter` the screen keeps while
-//   it is mounted, so opening a card and coming back keeps it. ⌘F focuses the search box. Client-side over the cards
-//   already read; the attention band and the count line still count the whole board.
+// - One field searches and picks a kind (D126, D264, `./TasksField.tsx`, `./filter.ts`); an empty column is only a
+//   heading beside it, and a press on a heading shows that column alone (`./columns.ts`, `./ColumnHeads.tsx`). One
+//   `TaskFilter` the screen keeps while it is mounted, so opening a card and coming back keeps it. ⌘F focuses the
+//   field. Client-side over the cards already read; the attention band still counts the whole board.
 // - ⌘K: `tasks.stop` and `tasks.kill`, registered only while a card with a live
 //   session is open (the Open Tasks command is the shell's `screens.tasks`).
 //
@@ -59,16 +60,19 @@ import type { DiscardCalls } from "./DiscardAttempt";
 import { closeRetiredRun, replyToRun, resumePausedRun, retirePausedRun } from "./ParkedRunCard";
 import { ticketColumnOf, waitingApprovalOf } from "./TicketPrCard";
 import { KIND_LABEL, agentText, buildBoard, cardAgent, cardOrder, refetchMark, sessionTitles, skippedText, startOfDay, startOfToday } from "./model";
-import type { Board, BoardCard } from "./model";
+import type { Board, BoardCard, ColumnId } from "./model";
 import { getLastBoard, setLastBoard } from "./lastKnown";
 import { useRunsRead } from "./runs-read";
 import { setSubtitleLine } from "./subtitle";
 import { useOpenCard } from "./useOpenCard";
-import { NO_FILTER, boardTally, filterBoard, hasOther, kindCounts, mayHoldRuns, stateCounts, trustedCount } from "./filter";
+import { NO_FILTER, boardTally, filterBoard, isFiltering, mayHoldRuns, picksOf, trustedCount } from "./filter";
 import type { BoardTally, CountTrust } from "./filter";
 import type { FilterSource, TaskFilter } from "./filter";
-import { TasksFilterBar, TasksNoMatch } from "./TasksFilterBar";
-import { RunsNote } from "./RunsNote";
+import { TasksNoMatch } from "./TasksFilterBar";
+import { TasksField } from "./TasksField";
+import { ClosedHeads } from "./ColumnHeads";
+import { columnsOf } from "./columns";
+import { RunsNote, unknownWords } from "./RunsNote";
 import type { OpenTarget } from "./useOpenCard";
 import { BoardView, READ_TASKS, TasksEmpty, TasksFailure, TasksFrame, TasksLoading, avatarAgent, avatarState } from "./TasksViews";
 import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
@@ -130,16 +134,24 @@ interface SubtitleInput {
   /** The open card (or, before its row is known, its target). */
   readonly open: { readonly kind: keyof typeof KIND_LABEL; readonly id: number } | undefined;
   readonly board: Board | undefined;
-  /** The board's counts with its run cards (`boardTally`): the same numbers the chips show unnarrowed. */
+  /** The board's counts with its run cards (`boardTally`): what the headings count, unnarrowed. */
   readonly tally: BoardTally | undefined;
   /** How sure the counts are of the Loomwright runs (D196). */
   readonly trust: CountTrust;
+  /** How many cards show while something narrows the board, already in words (`shownOf`). */
+  readonly narrowed: string | undefined;
+}
+
+/** "4 of 23 cards": what a search, a pick or a pressed heading leaves. A count that isn't known says so (D196). */
+function shownOf(shown: number, total: number, sure: CountTrust, trust: CountTrust): string {
+  return `${shown === 0 && sure !== "known" ? "none yet" : trustedCount(shown, sure)} of ${trustedCount(total, trust)} ${total === 1 && trust !== "partial" ? "card" : "cards"}`;
 }
 
 /** The line the title bar shows: the mockup's count line, or the open card's name; " · last known" while the kernel is away. */
-function subtitleOf({ loaded, failed, offline, open, board, tally, trust }: SubtitleInput): string {
+function subtitleOf({ loaded, failed, offline, open, board, tally, trust, narrowed }: SubtitleInput): string {
   if (!loaded || board === undefined || tally === undefined) return failed ? "tasks" : "";
   if (open !== undefined) return withLastKnown(`${KIND_LABEL[open.kind]} #${open.id}`, offline);
+  if (narrowed !== undefined) return withLastKnown(narrowed, offline);
   if (tally.total === 0) return trust === "known" ? "0 tasks" : "runs not known yet";
   const working = tally.working === 0 && trust !== "known" ? "runs not known yet" : `${trustedCount(tally.working, trust)} working`;
   return withLastKnown(`${trustedCount(tally.total, trust)} ${tally.total === 1 && trust !== "partial" ? "card" : "cards"} · ${working}`, offline);
@@ -185,6 +197,12 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const [confirmKill, setConfirmKill] = useState(false);
   const [filter, setFilter] = useKept<TaskFilter>("tasks:filter", NO_FILTER);
   const searchRef = useRef<HTMLInputElement>(null);
+  /** Focus the screen hands to the field itself opens no list. */
+  const quiet = useRef(false);
+  /** The columns that held a card since the owner came to the page: they stay open when it leaves. */
+  const held = useRef(new Set<ColumnId>());
+  /** The heading focus goes to once its column has moved between the row and the board. */
+  const pendingHead = useRef<ColumnId | null>(null);
   const mounted = useRef(true);
   const seq = useRef(0);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -224,9 +242,9 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const offline = reach.offline || isDown(readError);
   const filterSource = useMemo((): FilterSource | undefined => (board === undefined ? undefined : { board, pausedRuns, unclosedRuns, titles, roster }), [board, pausedRuns, unclosedRuns, titles, roster]);
   const filtered = useMemo(() => (filterSource === undefined ? undefined : filterBoard(filterSource, filter)), [filterSource, filter]);
-  // One tally for the title bar's line and the attention band, from the same card sets the chips count (`boardTally`).
+  // One tally for the title bar's line and the attention band, from the same card sets the headings count (`boardTally`).
   const tally = useMemo(() => (filterSource === undefined ? undefined : boardTally(filterSource)), [filterSource]);
-  const chipCounts = useMemo(() => (filterSource === undefined ? undefined : { state: stateCounts(filterSource, filter), kind: kindCounts(filterSource, filter) }), [filterSource, filter]);
+  const picks = useMemo(() => (filterSource === undefined ? [] : picksOf(filterSource, filter.query, trust)), [filterSource, filter.query, trust]);
   const boardItem = open === null ? undefined : board === undefined ? undefined : cardOrder(board).find((c) => c.item.kind === open.kind && c.item.id === open.id)?.item;
   const card = useOpenCard(api, open, boardItem, eventLog, feedMark, refetch);
   const openItem = card.history?.item ?? boardItem;
@@ -339,6 +357,35 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
     el?.focus();
   });
 
+  // ---- the field and the headings --------------------------------------------------------------------
+
+  const focusField = useCallback((): void => {
+    quiet.current = true;
+    searchRef.current?.focus();
+    quiet.current = false;
+  }, []);
+  /** Takes out everything that narrows the board; focus goes to the field, since the button pressed is gone. */
+  const clearFilter = useCallback((): void => {
+    setFilter(NO_FILTER);
+    focusField();
+  }, [setFilter, focusField]);
+  const pressHead = useCallback(
+    (id: ColumnId): void => {
+      pendingHead.current = id;
+      setFilter((last) => ({ ...last, only: last.only === id ? undefined : id }));
+    },
+    [setFilter],
+  );
+  // A pressed heading's button moves between the row and the board, so the new one takes the focus.
+  useLayoutEffect(() => {
+    const id = pendingHead.current;
+    if (id === null || open !== null) return;
+    pendingHead.current = null;
+    const head = rootRef.current?.querySelector<HTMLElement>(`[data-head="${id}"]`);
+    if (head === null || head === undefined) focusField();
+    else head.focus();
+  });
+
   // ---- Stop and Kill ------------------------------------------------------------------------------
 
   const stopApplies = card.live && !offline && !card.pending;
@@ -387,13 +434,14 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
       if (event.defaultPrevented || isComposingKey(event)) return;
       // Nothing runs behind an open dialog (the kill confirm, the kill switch: both `aria-modal`) or the ⌘K palette.
       const blocked = (): boolean => document.querySelector('[aria-modal="true"], [data-testid="command-palette"]') !== null;
-      // ⌘F: the board's search box, from anywhere on the board (never from an open card, which has none).
+      // ⌘F: the board's field with its short list, from anywhere on the board (never from an open card, which has none).
       if (matches("⌘F", event)) {
         const search = searchRef.current;
         if (open$.current !== null || search === null || blocked()) return;
         event.preventDefault();
         search.focus();
         search.select();
+        search.click();
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -434,10 +482,19 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   // ---- the title bar's count line -------------------------------------------------------------------------
 
-  const subtitle = subtitleOf({ loaded: data !== undefined && board !== undefined, failed: readError !== undefined, offline, open: open === null ? undefined : (openItem ?? open), board, tally, trust });
+  const view = filtered;
+  const columns = filterSource === undefined || view === undefined ? [] : columnsOf({ source: filterSource, view, filter, runs: runsRead, trust, held: held.current, parkNote: retireNote !== undefined });
+  const alone = columns.find((c) => c.pressed);
+  const shown = alone === undefined ? (view?.shown ?? 0) : alone.count;
+  const sure = mayHoldRuns({ ...filter, only: alone?.column.id }) ? trust : "known";
+  const narrowed = view !== undefined && isFiltering({ ...filter, only: alone?.column.id }) ? shownOf(shown, view.total, sure, trust) : undefined;
+  const noMatch = view !== undefined && narrowed !== undefined && view.shown === 0 && (trust === "known" || !mayHoldRuns({ ...filter, only: undefined }));
+  const subtitle = subtitleOf({ loaded: data !== undefined && board !== undefined, failed: readError !== undefined, offline, open: open === null ? undefined : (openItem ?? open), board, tally, trust, narrowed });
+  // With no match the board's own Clear is there, so the title bar's goes.
+  const clear = open === null && narrowed !== undefined && !noMatch ? clearFilter : undefined;
   useLayoutEffect(() => {
-    setSubtitleLine(subtitle);
-  }, [subtitle]);
+    setSubtitleLine(subtitle, clear);
+  }, [subtitle, clear]);
   // The line belongs to this screen: it goes with it.
   useLayoutEffect(() => () => setSubtitleLine(""), []);
 
@@ -526,9 +583,8 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   const skipped = skippedText(data.skipped);
   if (trust === "known" && board.total === 0 && pausedRuns.length === 0 && unclosedRuns.length === 0) return <TasksEmpty />;
+  const failed = picks.find((p) => p.id === "failed");
   const capped = data.next_before !== null && board.total >= Number(TASKS_LIMIT);
-  // `filtered` is set whenever `board` is; the fallback (the whole board) only satisfies the type.
-  const view = filtered ?? filterBoard({ board, pausedRuns, unclosedRuns, titles, roster }, NO_FILTER);
 
   return (
     <TasksFrame state="populated" rootRef={rootRef}>
@@ -550,25 +606,34 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
           {skipped}
         </p>
       )}
-      {chipCounts === undefined ? null : (
-        <TasksFilterBar
-          filter={filter}
-          onFilter={setFilter}
-          stateCounts={chipCounts.state}
-          kindCounts={chipCounts.kind}
-          showOther={hasOther(board)}
-          shown={view.shown}
-          total={view.total}
-          trust={trust}
-          note={offline && runsRead.at !== undefined ? null : <RunsNote read={runsRead} />}
-          searchRef={searchRef}
-          onLeave={() => rootRef.current?.querySelector<HTMLElement>("[data-card-key]")?.focus()}
-        />
-      )}
-      {view.shown === 0 && (trust === "known" || !mayHoldRuns(filter)) ? (
-        <TasksNoMatch filter={filter} capped={capped} onClear={() => setFilter(NO_FILTER)} />
+      <div className="tasks-find" data-testid="tasks-filter">
+        <TasksField filter={filter} onFilter={setFilter} picks={picks} filtering={narrowed !== undefined} onClear={clearFilter} inputRef={searchRef} quiet={quiet} onLeave={() => rootRef.current?.querySelector<HTMLElement>("[data-card-key]")?.focus()} />
+        {noMatch ? null : (
+          <ClosedHeads columns={columns} unknown={unknownWords(runsRead)} onPress={pressHead}>
+            {failed === undefined || filter.kind !== "all" || filter.state !== "all" || alone !== undefined ? null : (
+              <button
+                type="button"
+                className="tasks-failed"
+                data-testid="tasks-failed"
+                onClick={() => {
+                  setFilter({ ...filter, ...failed.filter });
+                  focusField();
+                }}
+              >
+                {failed.count} failed
+              </button>
+            )}
+          </ClosedHeads>
+        )}
+        <span className="tasks-vh" role="status" data-testid="tasks-filter-status">
+          {narrowed === undefined ? "" : `Showing ${narrowed}.`}
+        </span>
+      </div>
+      <div className="tasks-runs-line">{offline && runsRead.at !== undefined ? null : <RunsNote read={runsRead} />}</div>
+      {noMatch ? (
+        <TasksNoMatch filter={filter} capped={capped} onClear={clearFilter} />
       ) : (
-        <BoardView board={view.board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={view.pausedRuns} unclosedRuns={view.unclosedRuns} runsRead={runsRead} trust={trust} onCloseAgain={closeAgain} onDismissSession={dismissInterrupted} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
+        <BoardView columns={columns} onPress={pressHead} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} runsRead={runsRead} onCloseAgain={closeAgain} onDismissSession={dismissInterrupted} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
       )}
     </TasksFrame>
   );

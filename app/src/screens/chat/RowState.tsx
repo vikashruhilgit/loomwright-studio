@@ -7,13 +7,16 @@ import { parseRetryAt, when } from "./model";
 
 type MessageItem = Extract<ThreadItem, { readonly type: "message" }>;
 
+/** The failures whose own words say it all: shown without the kernel's code in front (D266). */
+const PLAIN_FAILURE = /^(?:session_completed_without_reply|session_cut_short): (?=\S)/;
+
 /** The words for `item`'s state while it has no reply (`name` is the agent working on it); `null` when replied or unknown. */
 export function RowStateText({ item, name }: { readonly item: Pick<MessageItem, "status" | "detail">; readonly name: string }): ReactNode {
   if (item.status === "queued" || item.status === "running") return <>{name} is working on it</>;
   if (item.status === "failed") {
     return (
       <>
-        Failed: <span className="chat-detail">{item.detail ?? "the kernel gave no reason"}</span>
+        Failed: <span className="chat-detail">{item.detail?.replace(PLAIN_FAILURE, "") ?? "the kernel gave no reason"}</span>
       </>
     );
   }

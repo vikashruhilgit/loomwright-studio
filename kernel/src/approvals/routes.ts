@@ -84,7 +84,7 @@ function ownerModeOf(body: unknown): { readonly mode?: OwnerMode } | { readonly 
 function ownerGrantOf(body: unknown): { readonly grant?: OwnerGrant } | { readonly message: string } {
   const raw = (body as { owner_grant?: unknown } | undefined)?.owner_grant;
   if (raw === undefined) return {};
-  const bad = (why: string): { readonly message: string } => ({ message: `owner_grant must be {"kind": "jira" | "clickup" | "slack" | "gmail", "tools": ["<tool>", ...]}: ${why}` });
+  const bad = (why: string): { readonly message: string } => ({ message: `owner_grant must be {"kind": "jira" | "clickup" | "slack" | "gmail" | "google_calendar", "tools": ["<tool>", ...]}: ${why}` });
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return bad("it is not an object");
   const keys = Object.keys(raw);
   if (keys.length !== 2 || !keys.includes("kind") || !keys.includes("tools")) return bad("it takes exactly kind and tools");
@@ -158,6 +158,9 @@ function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<Con
     // Likewise only an approve reads the owner's mode (D50); a deny reads none.
     const chosen = approve ? ownerModeOf(req.body) : {};
     if ("message" in chosen) return { status: 400, body: { error: "invalid_body", message: chosen.message } };
+    // D257: Gmail's own lasting answer, checked against the card by `decideApproval`.
+    const always = approve ? (req.body as { gmail_always?: unknown } | undefined)?.gmail_always : undefined;
+    if (always !== undefined && always !== true) return { status: 400, body: { error: "invalid_body", message: "gmail_always must be true" } };
     // D169: "Use recommended" is the owner's own answer, taken only when it is exactly the card's one-click recommendation
     // and that still passes D105 and D120's words now (`recommendedClickProblem`); otherwise nothing is decided.
     const recommended = approve && (req.body as { recommended?: unknown } | undefined)?.recommended === true;
@@ -175,6 +178,7 @@ function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<Con
         ...(req.caller === undefined ? {} : { client: req.caller.client }),
         ...(owner.grant === undefined ? {} : { ownerGrant: owner.grant }),
         ...(chosen.mode === undefined ? {} : { ownerMode: chosen.mode }),
+        ...(always === undefined ? {} : { gmailAlways: true as const }),
         // 28o: the owner's answers to a question card, checked by `decideApproval` against the card's own options.
         ...(approve ? answersOf(req.body) : {}),
       };

@@ -1169,6 +1169,10 @@ export const EMAIL_SEND_TOOL = `${EMAIL_PREFIX}send`;
 const EMAIL_DRAFT_ACTION = "email_draft";
 const EMAIL_SEND_ACTION = "email_send";
 
+/** The kernel's calendar tools (D265), which only read. Any other name under the prefix is an outward write (it fails closed). */
+const CALENDAR_PREFIX = `${KERNEL_TOOL_PREFIX}kernel_calendar_`;
+export const CALENDAR_READ_TOOLS: readonly string[] = Object.freeze([`${CALENDAR_PREFIX}list`, `${CALENDAR_PREFIX}read`]);
+
 /** The `outward` action of a non-read-only MCP proxy tool call (the `mcp_write` category). */
 const MCP_WRITE_ACTION = "mcp_write";
 
@@ -1516,7 +1520,7 @@ function classifyAsWritten(toolName: string, toolInput: unknown, ctx: RailContex
   if (toolName === EMAIL_SEND_TOOL) {
     return { kind: "outward", action: EMAIL_SEND_ACTION, payload: { tool: toolName, input: toolInput, cwd: payloadCwd }, unheld: "own_card" };
   }
-  if (toolName.startsWith(EMAIL_PREFIX) && !EMAIL_READ_TOOLS.includes(toolName)) {
+  if ((toolName.startsWith(EMAIL_PREFIX) && !EMAIL_READ_TOOLS.includes(toolName)) || (toolName.startsWith(CALENDAR_PREFIX) && !CALENDAR_READ_TOOLS.includes(toolName))) {
     return { kind: "outward", action: MCP_WRITE_ACTION, payload: { tool: toolName, input: toolInput, cwd: payloadCwd } };
   }
 

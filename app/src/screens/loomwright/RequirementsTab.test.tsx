@@ -669,6 +669,8 @@ describe("the words", () => {
 
   it("says why a turn ended without a reply", () => {
     expect(turnEndWords(turn(1, { status: "failed", outcome: "budget" }))).toBe("It stopped with a problem: budget.");
+    // D266: a turn that ended without words.
+    expect(turnEndWords(turn(1, { status: "failed", outcome: "no reply came: the session ended without saying anything" }))).toBe("It stopped with a problem: no reply came: the session ended without saying anything.");
     expect(turnEndWords(turn(1, { status: "stopped" }))).toBe("Stopped before it answered.");
     expect(turnEndWords(turn(1))).toBeNull();
   });

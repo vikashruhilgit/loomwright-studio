@@ -212,11 +212,11 @@ describe("connecting (AC1, AC5)", () => {
 
     // The row has the address, the status, the tools and only the expiry of the token.
     const row = mcpRow(env.store, "jira");
-    expect(row).toMatchObject({ kind: "jira", server_url: r.f.mcpUrl, status: "connected", token_expiry: new Date(T0_MS + 3600 * 1000).toISOString() });
+    expect(row).toMatchObject({ id: 1, kind: "jira", server_url: r.f.mcpUrl, status: "connected", token_expiry: new Date(T0_MS + 3600 * 1000).toISOString() });
     expect(storedToolsOf(row?.granted_tools ?? null).map((t) => t.name)).toEqual(["search_issues", "create_issue"]);
     expect(listMcpConnections(env.store)).toEqual([
       // The fake server's tool names are in no capability, so they are all `other_tools` (named, never hidden).
-      { kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], can_ask: [], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null },
+      { id: 1, kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], can_ask: [], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null, first: true },
     ]);
 
     // One event, with the counts and no secret.
@@ -331,10 +331,11 @@ describe("connecting (AC1, AC5)", () => {
   });
 
   it("ships exactly the Jira and ClickUp addresses; a kind with no address is refused, and the row's address is used once there is one (no case reaches a vendor)", async () => {
-    const { slack, gmail, ...trackers } = MCP_SERVERS;
+    const { slack, gmail, google_calendar: calendar, ...trackers } = MCP_SERVERS;
     expect(trackers).toEqual({ jira: { url: "https://mcp.atlassian.com/v1/mcp" }, clickup: { url: "https://mcp.clickup.com/mcp" } });
     expect(slack?.url).toBe("https://mcp.slack.com/mcp");
     expect(gmail?.url).toBe("https://gmailmcp.googleapis.com/mcp/v1");
+    expect(calendar?.url).toBe("https://calendarmcp.googleapis.com/mcp/v1");
     const f = await startFakeMcp();
     const kc = fakeKeychain();
     cleanups.push(() => f.close());
@@ -687,7 +688,7 @@ describe("the refresh (AC4, AC7)", () => {
     expect(mcpRow(env.store, "jira")?.status).toBe("expired");
     expect(notifications()).toEqual([
       {
-        source: mcpExpiredSource("jira"),
+        source: "kernel:mcp_connector_expired_jira",
         title: "The jira connection needs you",
         body: expect.stringContaining("reconnect it in Integrations") as unknown as string,
       },
@@ -800,7 +801,7 @@ describe("the refresh (AC4, AC7)", () => {
     nearExpiry();
     await gone.connector.refreshDue(env.store, env.now());
     expect(mcpRow(env.store, "clickup")?.status).toBe("expired");
-    expect(notifications().map((n) => n.source)).toEqual([mcpExpiredSource("jira"), mcpExpiredSource("clickup")]);
+    expect(notifications().map((n) => n.source)).toEqual(["kernel:mcp_connector_expired_jira", "kernel:mcp_connector_expired_clickup"]);
   });
 
   it("a sign-in with no refresh token is looked at once per back-off inside the window, not on every tick, and still expires at its time", async () => {
@@ -1097,7 +1098,7 @@ describe("GET /connectors carries mcp_connections (AC11)", () => {
 
   it("keeps the connectors key and adds one McpConnection per row, with the server's tool names only and no token field", async () => {
     const empty = await getConnectors();
-    expect(empty).toEqual({ status: 200, body: { connectors: [], mcp_connections: [] } });
+    expect(empty).toEqual({ status: 200, body: { connectors: [], mcp_connections: [], mcp_former: [] } });
 
     const r = await rig();
     await connectKind(r);
@@ -1107,12 +1108,12 @@ describe("GET /connectors carries mcp_connections (AC11)", () => {
     const body = res.body as { connectors: unknown[]; mcp_connections: Record<string, unknown>[] };
     expect(body.connectors).toEqual([]);
     expect(body.mcp_connections).toEqual([
-      { kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], can_ask: [], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null },
+      { id: 1, kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], can_ask: [], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null, first: true },
       // No tool list was ever stored: the plain list cannot be built (null, never an empty one), so the app falls back to the raw list.
-      { kind: "clickup", server_url: null, status: "disconnected", granted_tools: [], capabilities: null, other_tools: null, can_ask: [], token_expiry: null, account_address: null },
+      { id: 2, kind: "clickup", server_url: null, status: "disconnected", granted_tools: [], capabilities: null, other_tools: null, can_ask: [], token_expiry: null, account_address: null, first: true },
     ]);
-    // Exactly the contract's fields: no id, no proxy names, no read-only flags, no token.
-    for (const row of body.mcp_connections) expect(Object.keys(row).sort()).toEqual(["account_address", "can_ask", "capabilities", "granted_tools", "kind", "other_tools", "server_url", "status", "token_expiry"]);
+    // Exactly the contract's fields: no proxy names, no read-only flags, no token.
+    for (const row of body.mcp_connections) expect(Object.keys(row).sort()).toEqual(["account_address", "can_ask", "capabilities", "first", "granted_tools", "id", "kind", "other_tools", "server_url", "status", "token_expiry"]);
     const text = JSON.stringify(res.body);
     for (const leak of ["kernel_mcp_", "read_only", "proxy", "access_token", "refresh_token", ...r.f.secrets()]) expect(text, leak).not.toContain(leak);
   });
@@ -1215,6 +1216,7 @@ describe("the three owner routes (AC1, AC6, AC7, AC11)", () => {
 
   it("an unexpected throw is a fixed connector_failed answer with no message kept", async () => {
     const throwing: McpConnector = {
+      target: (_store, kind) => ({ kind, slot: "" }),
       connect: () => Promise.reject(new Error(`leak ${API_TOKEN}`)),
       cancel: () => {
         throw new Error("leak");
@@ -1263,7 +1265,7 @@ describe("the mcp part", () => {
   });
 
   it("covers exactly the kinds that are not GitHub", () => {
-    expect([...MCP_KINDS]).toEqual(["jira", "clickup", "slack", "gmail"]);
+    expect([...MCP_KINDS]).toEqual(["jira", "clickup", "slack", "gmail", "google_calendar"]);
   });
 });
 

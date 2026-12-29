@@ -2169,6 +2169,24 @@ describe("owner_grant on approve (item 21b)", () => {
   const written = () => [count(env.store, "SELECT count(*) FROM events"), count(env.store, "SELECT count(*) FROM event_queue")];
   const GRANT = { kind: "clickup", tools: ["clickup_filter_tasks", "clickup_get_task"] };
 
+  it("Gmail's lasting answer comes in as `gmail_always`, only from the app and only where Gmail offered it (D257)", async () => {
+    const gmail = (question: object) => requestApproval(env.store, { agent: "wright", sessionId: null, action: "send an email", payload: { source: "email-send", stage: "service", mailbox: "o@example.test", draft_id: "d", asked_session: 1, email: {}, question }, source: "tool" }, env.now()).id;
+    const words = { title: "t", message: "m", allow: "Allow once", deny: "Don't allow" };
+    const plain = gmail(words);
+    const offered = gmail({ ...words, always: "Always allow for this recipient" });
+    const before = written();
+    expect((await approve(plain, { decision: "once", gmail_always: true })).body).toMatchObject({ error: "invalid_approval" });
+    for (const bad of [false, "true", 1, null]) expect((await approve(offered, { decision: "once", gmail_always: bad })).body).toMatchObject({ error: "invalid_body" });
+    expect((await approve(offered, { decision: "always", gmail_always: true })).status).toBe(400);
+    const headers = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", "x-studio-client": "cli" };
+    const cli = await fetch(`http://127.0.0.1:${server.port}/approvals/${offered}/approve`, { method: "POST", headers, body: '{"decision":"once","gmail_always":true}' });
+    expect(cli.status).toBe(400);
+    expect(written()).toEqual(before);
+    expect((await approve(offered, { decision: "once", gmail_always: true })).status).toBe(200);
+    const last = env.store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' ORDER BY id DESC LIMIT 1").pluck().get();
+    expect(JSON.parse(last ?? "{}")).toMatchObject({ id: offered, client: "app", gmail_always: true });
+  });
+
   it.each([CREATE_TOOL, UPDATE_TOOL])("a once on a held %s carries the owner's grant to the kernel's applier, deduplicated, and records it on the decision", async (tool) => {
     const id = held(tool);
     const res = await approve(id, { decision: "once", owner_grant: { kind: "clickup", tools: [...GRANT.tools, GRANT.tools[0]] } });

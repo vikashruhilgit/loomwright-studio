@@ -1,11 +1,13 @@
 // The window's bottom bar, from the cockpit mockup: icons only, each one's words on hover.
-// The first icon is System health (D70): a button that opens its page, whose words are the kernel word and the
+// First the sidebar's fold button and Wright, who starts a talk and holds it (`TalkView.tsx`), then a divider.
+// Next is System health (D70): a button that opens its page, whose words are the kernel word and the
 // machine's numbers ("System health · working · load 44/12, swap 2.8 GB"). No threshold ships, so its colour is the
 // kernel word's only, never a judgement of the numbers. The kernel word stays a status ("Kernel: idle") beside it.
 // The kernel word stays the status name ("Kernel: idle"). Dollars, when a usage read has them,
 // are today's estimate and this calendar month so far, always "at API rates" (D24), never a limit; D143 puts both on
 // one icon. The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
 // screen keeps its own 7-day read. D143: each budget icon opens its own section of the budget page.
+// D230: while a task works in Studio's browser, a globe says so in words, with Stop.
 // D222: the cup beside Pause all is keep awake (`screens/power/KeepAwakeCup.tsx`).
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -19,6 +21,7 @@ import { prefFailureToast } from "../screens/settings/prefs-failure";
 import { usePreferences } from "../screens/settings/useSettings";
 import { useFeedRefetch, useUsageRead } from "../screens/budget/useUsage";
 import { useLiveStore, useResource } from "../store/react";
+import { DockSign } from "../screens/browser/DockSign";
 import { KeepAwakeCup } from "../screens/power/KeepAwakeCup";
 import { newestKeepAwakeEventId } from "../screens/power/model";
 import { dockHealthTip } from "../screens/health/model";
@@ -26,6 +29,7 @@ import { useHealthSummary } from "../screens/health/useHealthSummary";
 import { requestPalette } from "./palette-event";
 import { kernelWord } from "./Sidebar";
 import type { KernelWord } from "./Sidebar";
+import { WrightButton } from "./TalkView";
 import { reportMachineLoad } from "../components/Loader/motion";
 import { showKeys } from "../platform/keys";
 
@@ -141,9 +145,12 @@ const UNUSUAL_ICON = (
 export interface DockProps {
   readonly api: StudioBridge;
   readonly onGo: (id: string) => void;
+  /** The sidebar is an icon rail. */
+  readonly folded?: boolean;
+  readonly onToggleFold?: () => void;
 }
 
-export function Dock({ api, onGo }: DockProps) {
+export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
   const { connection, eventLog, status } = useLiveStore(api);
   const approvals = useResource("approvals", api);
   const now = new Date();
@@ -182,6 +189,8 @@ export function Dock({ api, onGo }: DockProps) {
   // The one machine reading the shell already makes also stills the loaders while this Mac is overloaded.
   useEffect(() => reportMachineLoad(health), [health]);
 
+  const foldWords = folded ? "Expand sidebar" : "Collapse sidebar";
+
   const nextTheme = (): void => {
     if (preferences.prefs === undefined) return;
     const index = THEME_ORDER.indexOf(preferences.prefs.theme);
@@ -193,6 +202,15 @@ export function Dock({ api, onGo }: DockProps) {
 
   return (
     <footer className="dock" aria-label="Status, budget and account" data-testid="dock">
+      <div className="dock-start">
+        <button type="button" className="dock-btn dock-fold" aria-expanded={!folded} aria-label={foldWords} data-tip={foldWords} onClick={onToggleFold}>
+          <Glyph className="dock-glyph">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M9 3v18M15 9l-3 3 3 3" />
+          </Glyph>
+        </button>
+        {api.talk === undefined ? null : <WrightButton api={api} />}
+      </div>
       <button type="button" className="dock-health" aria-label="System health" data-state={HEALTH_STATE[word]} data-tip={dockHealthTip(word, health)} onClick={() => onGo("health")}>
         <Glyph className="dock-glyph">
           <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
@@ -219,6 +237,7 @@ export function Dock({ api, onGo }: DockProps) {
         <DockButton tip={costTip} label="Spend at API rates" onClick={goBudget("spend")} icon={API_RATES_ICON} />
         <DockButton tip={unusual?.tip ?? (usage.read.lastOk === undefined ? "Unusual use · not read yet" : "Unusual use · nothing open")} label={unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`} onClick={goBudget("unusual")} badge={unusual?.count} badgeTone={unusual?.tone} icon={UNUSUAL_ICON} />
       </div>
+      <DockSign api={api} />
       <div className="dock-end">
         <DockButton tip={`Theme · ${themeLabel(theme)}`} label={`Theme · ${themeLabel(theme)}`} disabled={preferences.prefs === undefined} onClick={nextTheme} icon={themeIcon(theme)} />
         <DockButton tip="API key" label="API key" onClick={() => { window.location.hash = "#/settings/ai-providers"; }} icon={API_KEY_ICON} />

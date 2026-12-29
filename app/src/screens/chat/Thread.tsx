@@ -19,6 +19,7 @@ import type { Approval, DraftOutput, RosterEntry, StudioBridge, ThreadItem, Thre
 import { Avatar } from "../../components/Avatar/Avatar";
 import { Button } from "../../components/Button/Button";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
+import { cardName, cardTitle } from "../../components/EventCard/CardHeader";
 import { EventCard } from "../../components/EventCard/EventCard";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { isEditableTarget, listMove } from "../../commands/keyboard";
@@ -32,6 +33,7 @@ import { ChatComposer } from "./ChatComposer";
 import { useHash } from "./CrewSection";
 import { joinThreads } from "./continuity";
 import { takeComposerHandoff } from "./handoff";
+import { AccountLinks } from "./AccountLinks";
 import { ConnectorLine, DraftCard, PollQueuedLine, SkipGroupCard, groupThreadRows, useDraftList } from "./integrationCards";
 import type { ThreadRow } from "./integrationCards";
 import {
@@ -119,10 +121,12 @@ interface MessageViewProps {
   readonly actions?: ReactNode;
   /** The part a `#/chat?reply=<id>` / `?answer=<id>` route just scrolled to: lit briefly (chat.css). */
   readonly lit?: MessagePart | undefined;
+  /** Where the owner's own mailbox addresses in a reply link to (D226). */
+  readonly links: ReadonlyMap<string, string>;
 }
 
 /** One message row: the owner's turn (or a quoted delegation), then the agent's reply or the row's state. */
-function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit }: MessageViewProps) {
+function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit, links }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   let outcome: ReactNode = null;
   if (item.status === "replied" && item.spoken === true && isNotForWright(item.reply_text)) {
@@ -134,6 +138,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
         from={item.agent === WRIGHT ? "wright" : "specialist"}
         time={clock(item.updated_at)}
         body={item.reply_text ?? ""}
+        links={links}
         avatar={<AgentAvatar agent={item.agent} roster={roster} />}
       />
     );
@@ -167,12 +172,29 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
   // A kernel approval decision is queued with `source` `approval:<id>` (kernel/src/approvals/store.ts): the
   // kernel's words, never the owner's. Decided by `source` alone, never by the text.
   const decision = item.from_agent === null && item.source.startsWith("approval:") ? item.source.slice("approval:".length) : null;
+  // What came of a browser task (D230, `tellMember` in kernel/src/browser/looking.ts): the kernel's line, then the report,
+  // whose words may be a web page's. Plain text, closed until the owner opens it, and never the owner's bubble either.
+  const browsed = item.from_agent === null && item.source.startsWith("browser:");
+  const [line = "", ...report] = browsed ? item.text.split("\n\n") : [];
   return (
     <div className="chat-message" data-message={item.id} data-status={item.status} data-highlight={lit}>
-      {decision !== null ? (
-        <section className="chat-kernel" aria-label={`Kernel decision, approval ${decision}`} data-source={item.source}>
+      {browsed ? (
+        <section className="chat-kernel" aria-label="Browser task" data-source={item.source}>
           <p className="chat-kernel-label">
-            Kernel · approval {decision} · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
+            Kernel · Browser task · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
+          </p>
+          <p className="chat-kernel-text">{report.length === 0 ? line : line.replace(/ Its report:$/, "")}</p>
+          {report.length === 0 ? null : (
+            <details className="chat-kernel-report">
+              <summary>What {name} was told</summary>
+              <p className="chat-kernel-text">{report.join("\n\n")}</p>
+            </details>
+          )}
+        </section>
+      ) : decision !== null ? (
+        <section className="chat-kernel" aria-label={cardTitle(decision, "Kernel decision")} data-source={item.source}>
+          <p className="chat-kernel-label">
+            Kernel · {cardName(decision)} · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
           </p>
           <p className="chat-kernel-text">{item.text}</p>
         </section>
@@ -221,7 +243,7 @@ function IntegrationEvent({ api, item, drafts }: { readonly api: StudioBridge; r
   } else if (item.kind === "poll_item_queued") {
     return <PollQueuedLine api={api} item={item} />;
   } else if (item.kind === "connector_status") {
-    return <ConnectorLine item={item} />;
+    return <ConnectorLine api={api} item={item} />;
   }
   return <EventView item={item} />;
 }
@@ -273,6 +295,8 @@ function Skeleton() {
     </Loading>
   );
 }
+
+const NO_LINKS: ReadonlyMap<string, string> = new Map();
 
 interface AgentThreadProps {
   readonly api: StudioBridge;
@@ -355,6 +379,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
+  const [links, setLinks] = useState<ReadonlyMap<string, string>>(NO_LINKS);
   const isWright = agent === WRIGHT;
   const name = nameOf(roster, agent);
   usePlaceName(isWright ? undefined : `Chat with ${name}`);
@@ -365,6 +390,8 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   const idShown = sharedNames(roster ?? []).has(agent);
   const data: ThreadResponse | undefined = thread?.data;
   const items = useMemo(() => mergeItems(older?.items ?? [], data?.items ?? []), [older, data]);
+  // Only a reply with an address in it needs to know which are the owner's.
+  const addressed = useMemo(() => items.some((item) => item.type === "message" && item.reply_text?.includes("@") === true), [items]);
   const cursor = older === null ? (data?.next_before ?? null) : older.next;
   const pending = (data?.pending_approvals ?? []).filter((a) => a.requesting_agent === agent);
   const continuity = useThreadContinuity({ api, agent, nameOf: (id) => nameOf(roster, id), data, items, focusComposer: () => inputRef.current?.focus() });
@@ -676,6 +703,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
             note={continuity.note(row)}
             actions={continuity.actions(row)}
             lit={lit?.id === row.id ? lit.part : undefined}
+            links={links}
           />
         </>
       );
@@ -784,6 +812,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
       }}
       onKeyDown={continuity.onKeyDown}
     >
+      {addressed ? <AccountLinks api={api} onLinks={setLinks} /> : null}
       <div className="chat-titlerow">
         <span className="chat-with" title={agent}>
           with {name}

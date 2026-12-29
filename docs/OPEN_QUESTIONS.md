@@ -508,17 +508,31 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] Search, reading a conversation, reading one email and saving a draft answer in the shapes Google's pages show (`kernel/src/integrations/email/gmail.ts` reads them).
 - [ ] Changing a draft works, and is refused after a file is attached to it in Gmail. That rests on `get_draft` refusing the `RAW` form of such a draft.
 - [ ] The largest read (48,000 bytes) reaches the agent whole, not as a file.
-- [ ] With two mailboxes, Wright asks which one a new email goes from when the owner didn't say, and keeps a reply where the email came in. Studio refuses a call that names none, but can't see a wrong pick. To check in real chats before the last part of D226 lands.
+- [ ] With two mailboxes, Wright asks which one a new email goes from when the owner didn't say, and keeps a reply where the email came in. Studio refuses a call that names none, but can't see a wrong pick. To check in real chats right after the last part of D226 is installed, before relying on a second account (the owner, 2026-12-28): a second one can't be connected before that.
+- [ ] "Open the draft in Gmail" and "Open Sent in Gmail" open the account named on the card, in a browser signed in to two. Google doesn't document `authuser` for Gmail's pages.
 
 **Sending (D220)**, settled by the second check in the same steps:
 
 - [ ] Google's page adds `gmail.compose` (D251) for the owner's own key, and the connection keeps reading and drafting.
 - [ ] An email to yourself is sent on one yes, and is in Sent once.
-- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26; no real answer has been seen.
+- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26. Seen for real on 2026-12-28: the title is "Allow (the owner's key) to use send_message for this recipient?", the message holds the address, the subject and the whole text, and the address has a full-width at sign and a hidden sign in it.
+- [ ] Google offers "Always allow for this recipient" to the owner's personal account (D257). The next real send answers it: the kernel's log says "offered: yes" or "no". If yes, after a press the next email to that address goes out on Studio's card alone, and Google's Workspace Studio settings list it and can remove it.
 - [ ] After a send the draft is gone, so asking to send it again is refused. Google's tool pages don't say so.
 - **2026-12-28:** the first real send ended as unknown, because Studio's call lacked two headers and Google turned it down ([finding 12](design/evidence/email-connections/README.md#findings-a-builder-needs)). Fixed; the send itself is still unproven.
 - **2026-12-28:** the next real send reached Gmail's tool, which reported an error. Its words weren't kept; they are from now on (D250). The likely cause is the permission `gmail.send`, not proven ([finding 13](design/evidence/email-connections/README.md#findings-a-builder-needs)).
-- [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.31.0). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
+- [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.32.3; no change from 1.31.0 here, read in its source on 2026-12-28). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
+
+### D265: Google's side of the calendar (NEEDS VERIFICATION on the owner's own calendar)
+
+Read from Google's pages on 2026-12-28 and tested only against the fake server. The owner's first sign-in and read, in the installed Studio, settle these:
+
+- [ ] The key made for Gmail already has Calendar switched on. Google's setup link is the same for both. If not, Google answers 403 and the owner switches on the Google Calendar API and the Calendar MCP API.
+- [ ] Gmail's sign-in still works after the calendar's, with the same key.
+- [ ] `list_events` gives a repeating event once for each time it happens (`recurringEventId`), not once with its rule.
+- [ ] Times come with an offset, and an all-day event as `date` with the day after as its end.
+- [ ] An empty span answers with `timeZone` or `accessRole` and no `events`. Studio calls nothing else empty.
+- [ ] Without `calendarId`, the main calendar is read.
+- [ ] The owner's own line among the guests is marked `self`, or has the address they signed in with.
 
 ### D213: a note to a working lane (NEEDS VERIFICATION on a real run)
 
@@ -584,7 +598,7 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To check then:
 
 - [ ] The Mac writes the owner's phrase the same way in a talk as in the three tries. If not, picking another phrase helps.
-- [ ] 10 seconds are enough, the tone is heard and understood, and a "no" after it stops the email. The real listening part was tried with computer voices in memory, never with a microphone.
+- [ ] 10 seconds are enough, the tone is heard and understood, and a "no" after it stops the email. When the 5 seconds ran to their end, the log says what was heard: `log show --last 1h --predicate 'subsystem == "wright-listener"' | grep "time to stop"` (D260). The real listening part was tried with computer voices in memory, never with a microphone.
 - [ ] A quiet room isn't refused. If the Mac's echo removal gives exact zeros while nobody speaks, every card ends with "Studio couldn't hear well enough", and the limit in `Watch` has to change.
 - [ ] An address read out sign by sign can be followed.
 - [ ] Studio's own voice is never taken for the owner, on the Mac's speakers.
@@ -606,7 +620,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [x] **A refused download: the build has its own test (2026-12-27).** `app/e2e/studio-browser.spec.ts`, "gives a page no permission, window, download, …", covers a download by a page's own click and one opened by its address. The careful probe refused 12 of 12. Why three earlier probe runs recorded no refusal was never found.
 - [ ] Whether the CLI scans the results of Studio's own tools for planted instructions. Assume it doesn't.
 - [x] **Claude keeps no file of a browsing session (2026-12-28).** It doesn't need deleting: with the SDK's `persistSession: false`, Agent SDK 0.3.284 wrote no transcript, and nothing in its config folder held the prompt or the answer. The same run with it on wrote one that held both. Run against a stand-in API on this Mac with a made-up key.
-- [ ] The starting limits and the model of a browsing session: the owner's choice, in the form of a later step. The kernel starts none without them.
+- [x] **The limits and the model of a browsing session (2026-12-28):** the owner sets them for each agent in the Edit form, which only suggests values ([D255](decisions/D255.md)). Whether the suggested limits fit a real task is for the owner's trial.
 - [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
 - [ ] A task across a real sleep, a locked screen and an app update.
 - [ ] Whether to obey `Content-Signal: ai-input=no` in a `robots.txt`. It isn't part of the standard, and [the site rules](architecture/browser.md#site-rules) don't read it.
@@ -626,10 +640,11 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Checked 2026-12-28:** Apple's pages that could be read say nothing of options macOS adds when it opens an app; four newer ones came back empty. Chromium's own code says macOS "sometimes" adds `-psn_…`. On this Mac (26.6.2) none of the 19 apps still running from the first five minutes after a login had an option, except Apple's own AirPlay helper. Three of them were not Apple's.
 - [ ] **Owner, once after installing: open Studio at login, and restart with "Reopen windows when logging back in" ticked.** Studio should open both times. If it says "Studio didn't start", the box names the option, and that name is what has to be allowed.
 
-### D247: the wallet's locked files (NEEDS VERIFICATION with a real finger)
+### D247, D252: the wallet's locked files and the signed-in sites (NEEDS VERIFICATION of the real screen lock and sleep)
 
 - **Checked 2026-12-28** on macOS 26.6.2: the chip locks a file without asking and refuses to open it without a finger.
-- [ ] **Owner, once, from `app/`:** `node scripts/build-wallet.mjs && node scripts/wallet-check.mjs`. It uses a made-up login. To see: one touch opens two files, the question names the site and offers no password, Cancel opens nothing, and a question goes away when Studio locks.
+- [x] **The owner's finger, 2026-12-28,** with `app/scripts/wallet-check.mjs` and a made-up login: one touch opened two files, Cancel opened nothing, and the question left the screen by itself when the helper was ended, as Studio's lock does.
+- [ ] The real screen lock and real sleep: the tests only send Studio the same signals. Check with step 5, once there is a page to look at.
 - **Not tried:** what happens after a finger is added or removed, with the lid closed, or after several wrong fingers. Apple's documentation says the first makes the files useless for good.
 
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
@@ -646,4 +661,22 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] Whether Studio's Linux is as closed on Windows 11 as on GitHub's Windows Server ([D245](decisions/D245.md)). `windows/linux/ways-out.py` can be run there.
 - [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.
 - [ ] On a real PC, [the keeper](architecture/keeper.md): that Windows starts it after a real sign-in and how soon, whether Windows tells it of every sleep, the battery's figures, and that it keeps the PC awake.
+- [ ] On a real PC, [the first start](architecture/windows-setup.md), because GitHub's machine has no administrator's question, can't be restarted, and always has virtualization on: that question and a no to it, also from an ordinary user who types an administrator's password; the restart, and Studio opening by itself after it; a PC with virtualization off; Windows 11 itself, and one with an ARM processor.
+- [ ] On a real PC, [the first start's last page](architecture/windows-setup.md#the-last-page): a real Claude key, a real GitHub connection through the browser, and a copy of a private project from GitHub, also of a large one and with the internet cut in the middle. No test may hold a secret, so none of the three was tried.
 - [x] A second, ordinary user of the PC can neither read the keeper's `door.json` nor get anything from [its pipe](architecture/keeper.md). Tried 2026-12-28 on GitHub's Windows Server 2025, and tried again by each run of `keeper.mjs`. An administrator of the PC can read everything there, as on any PC.
+- [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
+- [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
+
+### D266: a session cut short or silent (NEEDS VERIFICATION on a real session)
+
+Built and tested on a fake CLI only ([evidence](evidence/failed-turn-audit.md)); no paid call was made.
+
+- [ ] **The CLI ends a cut-short answer as `success` with `stop_reason` `max_tokens` or `refusal`.** The Agent SDK's docs imply it. If it ends such an answer as an error, the session was `failed` already and nothing changes. Look for a session whose last `session_status` event has reason `result_cut_short`, and check that its own output does break off. The probe is one small paid call with a low output limit, if the owner wants it sooner.
+- [ ] **No session that did its work is failed by this.** For any run, command or turn that failed as silent or cut short, read the session's output. One that did what was asked means the rule is wrong for that reader.
+
+### D268: an answer from another agent, in the chat that asked (NEEDS VERIFICATION on a real session)
+
+Built and tested with a stand-in for Claude only; no paid call was made.
+
+- [ ] **A real Wright uses the answer.** Ask Wright something it passes to a crew member. The answer should show in the same chat, and Wright's next words should connect it to the question.
+- [ ] **A real answer that arrives while Wright still writes** waits and is then read in the same conversation: its message shows "continued", not "Continuing from the saved conversation".

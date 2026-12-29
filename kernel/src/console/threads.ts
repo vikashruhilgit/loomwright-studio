@@ -107,7 +107,7 @@ import type { BrainMessageRow } from "../brain/messages.js";
 import { messagePlaceOf } from "../brain/place.js";
 import type { MessagePlace } from "../brain/place.js";
 import { messageSpokenOf } from "../brain/spoken.js";
-import { ASK_AGENT, askTextProblem, continuationWorkspace, continuationWorkspaces } from "../brain/routes.js";
+import { ASK_AGENT, askTextProblem, continuationWorkspace, continuationWorkspaces, typedMark } from "../brain/routes.js";
 import { ownerTitle, renameThread, renameTitleOf, sessionTitle, threadTitle } from "../brain/titles.js";
 import {
   MAX_THREAD_SUMMARY_CHARS,
@@ -177,6 +177,8 @@ export const THREAD_EVENT_KINDS: Readonly<Record<string, ThreadEventTie>> = Obje
   poll_item_skipped: "playbook",
   poll_item_queued: "playbook",
   connector_status: "owner",
+  // D268: an answer to a delegation that no conversation could take (`../brain/answers.ts`), said in the chat that got it.
+  answer_new_conversation: "session",
 });
 
 /** The `session_status` targets a thread shows: the start and every end. */
@@ -388,6 +390,16 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
         const draft = isId(p.draft_output_id) ? p.draft_output_id : null;
         return card(isText(p.tool) ? `${session} recorded a draft: ${shown(p.tool)}` : `${session} recorded a draft`, { session_id: row.session_id, draft_output_id: draft });
       }
+      if (row.kind === "answer_new_conversation") {
+        const whose = isText(p.from) ? `${shown(p.from)}'s answer` : "An answer";
+        const why =
+          p.why === "chat_not_continued"
+            ? "the chat that asked is too long to read again"
+            : isText(p.playbook)
+              ? `it was asked by a run of the playbook ${shown(p.playbook)}, not in a chat`
+              : "it was not asked in a chat";
+        return card(`${whose} started a new conversation: ${why}`, { session_id: row.session_id });
+      }
       const to = isText(p.to) ? p.to : "";
       if (to === "running") return card(`${session} started`, { session_id: row.session_id });
       const reason = isText(p.reason) ? ` (${shown(p.reason)})` : "";
@@ -403,7 +415,7 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
     }
     case "approval": {
       const id = isId(p.id) ? p.id : null;
-      const name = id !== null ? `Approval ${id}` : "An approval";
+      const name = id !== null ? `Card ${id}` : "A card";
       const action = isText(p.action) ? `: ${shown(p.action)}` : "";
       if (row.kind === "approval_requested") return card(`${name} requested${action}`, { approval_id: id });
       // Item 11: a lane question answered without its card is not a denial: say where it was answered, and with what.
@@ -617,9 +629,9 @@ function threadWorkspace(req: ContributedRouteRequest, agent: string, from: Brai
   return continuationWorkspace(settings.workspaces, undefined, inherited);
 }
 
-/** Queue one owner message for `agent` and write its row (source `ask`, in `workspace` when not null), the queue row first. Call inside a transaction. */
-function queueOwnerMessage(req: ContributedRouteRequest, agent: string, text: string, workspace: string | null, at: Date): { readonly messageId: number; readonly queueId: number } {
-  const queued = enqueueEvent(req.store, { kind: "message", payload: { text, agent, ...(workspace === null ? {} : { workspace }) } }, at);
+/** Queue one owner message for `agent` and write its row (source `ask`, in `workspace` when not null), the queue row first. `mark`: `typedMark`, for text the caller sent; none for the kernel's own. Call inside a transaction. */
+function queueOwnerMessage(req: ContributedRouteRequest, agent: string, text: string, workspace: string | null, at: Date, mark: ReturnType<typeof typedMark> = {}): { readonly messageId: number; readonly queueId: number } {
+  const queued = enqueueEvent(req.store, { kind: "message", payload: { text, agent, ...(workspace === null ? {} : { workspace }), ...mark } }, at);
   const row = ensureBrainMessage(req.store, { queueId: queued.id, agent, source: "ask", text, fromAgent: null, depth: 0, workspace }, at);
   return { messageId: row.id, queueId: queued.id };
 }
@@ -708,7 +720,7 @@ const startFreshRoute: ContributedRoute = {
     let queued: { readonly messageId: number; readonly queueId: number };
     try {
       queued = req.store.transaction(() => {
-        const q = queueOwnerMessage(req, agent, typeof text === "string" ? text : startFreshText(thread), ws.workspace, at);
+        const q = typeof text === "string" ? queueOwnerMessage(req, agent, text, ws.workspace, at, typedMark(req.caller)) : queueOwnerMessage(req, agent, startFreshText(thread), ws.workspace, at);
         // Another start-fresh of this thread won: roll back (the row and its queue row with it).
         if (!recordStartFresh(req.store, { messageId: q.messageId, from: thread, agent }, at)) throw new StartedFreshRace();
         return q;

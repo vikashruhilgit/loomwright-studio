@@ -28,7 +28,7 @@ import {
   encodeAppKey,
 } from "../src/integrations/github/app-token.js";
 import type { GitHubAppTokens } from "../src/integrations/github/app-token.js";
-import { createGitHubAppPort, githubAppPort, mintSessionToken } from "../src/integrations/github/app-port.js";
+import { createGitHubAppPort, githubAppPort, mintCopyToken, mintSessionToken } from "../src/integrations/github/app-port.js";
 import { GITHUB_KEYCHAIN_SERVICE, createGitHubClient } from "../src/integrations/github/client.js";
 import {
   GITHUB_APP_REJECTED_SOURCE,
@@ -835,6 +835,22 @@ describe("mintSessionToken (D39)", () => {
     expect(result).toEqual({ ok: true, token: w.issued.at(-1), expires_at: new Date(w.env.now().getTime() + HOUR).toISOString() });
     // The bearer was the App's JWT, not a held installation token.
     expect(w.calls[0]?.bearer).toBe(w.jwts.at(-1));
+  });
+
+  it("a copy's token names the one repo and can only read it; a token connection uses the owner's own (D267)", async () => {
+    await installForSandbox();
+    expect(await mintCopyToken(store(), REPO.toUpperCase(), { tokens: w.tokens })).toMatchObject({ ok: true, token: w.issued.at(-1) });
+    expect(JSON.parse(w.mintRequests[0]?.body ?? "null")).toEqual({ permissions: { contents: "read" }, repositories: ["studio-sandbox"] });
+    expect(await mintCopyToken(store(), "someone/else", { tokens: w.tokens })).toEqual({ ok: false, error: "repo_not_reached" });
+
+    store().prepare("UPDATE connectors SET method = 'token'").run();
+    const own = { tokens: w.tokens, keychain: { read: (service: string) => (service === GITHUB_KEYCHAIN_SERVICE ? "made_up_token" : undefined) } };
+    expect(await mintCopyToken(store(), REPO, own)).toEqual({ ok: true, token: "made_up_token" });
+    expect(await mintCopyToken(store(), "someone/else", own)).toEqual({ ok: false, error: "repo_not_reached" });
+    expect(await mintCopyToken(store(), REPO, { keychain: { read: () => undefined } })).toEqual({ ok: false, error: "no_credentials" });
+    store().prepare("UPDATE connectors SET status = 'disconnected'").run();
+    expect(await mintCopyToken(store(), REPO, own)).toEqual({ ok: false, error: "no_credentials" });
+    expect(w.mintRequests).toHaveLength(1);
   });
 
   it("the token is in no events, connectors or notifications row, in no console output, and is never held by the holder", async () => {

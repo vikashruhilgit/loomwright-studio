@@ -93,6 +93,9 @@ vi.mock("./kernel-connection", () => ({
 /** Tests never start a keeper: on Windows it would be a program of its own that outlives them. */
 vi.mock("./keeper", () => ({ isKeeperStart: () => false, keeperDir: () => "", runKeeper: async () => undefined, startKeeper: () => undefined }));
 
+// Only Windows has one, and it would look at the computer that runs the tests.
+vi.mock("./setup", () => ({ isSetupAction: () => false, playedPcFile: () => undefined, setUpWindows: () => ({ begin: async () => undefined, get: async () => ({ step: "none" }), press: async () => undefined }) }));
+
 vi.mock("./kernel-place", async (original) => ({
   ...(await original<typeof import("./kernel-place")>()),
   resolveDataDir: () => electron.dataDir,
@@ -320,6 +323,8 @@ describe("the main window", () => {
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",
+      "studio:setup:get",
+      "studio:setup:press",
       "studio:talk:cards",
       "studio:talk:hold",
       "studio:talk:limits:get",

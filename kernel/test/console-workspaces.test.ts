@@ -106,13 +106,13 @@ describe("migration 24: saved_workspaces", () => {
   const cols = (s: Store): unknown[] => s.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info('saved_workspaces')").all();
 
   it("is version 24, named saved_workspaces, directly below 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration); creates the table with exactly its columns, path UNIQUE, and no SQL trigger", () => {
-    expect(migrations.at(-34)).toBe(savedWorkspaces);
-    expect(migrations.at(-33)).toBe(playbookTargetRepo);
-    expect(migrations.at(-32)).toBe(authProviderRejection);
-    expect(migrations.at(-31)).toBe(loomwrightCockpit);
-    expect(migrations.at(-30)).toBe(loomwrightModeReset);
+    expect(migrations.at(-37)).toBe(savedWorkspaces);
+    expect(migrations.at(-36)).toBe(playbookTargetRepo);
+    expect(migrations.at(-35)).toBe(authProviderRejection);
+    expect(migrations.at(-34)).toBe(loomwrightCockpit);
+    expect(migrations.at(-33)).toBe(loomwrightModeReset);
     expect([savedWorkspaces.version, savedWorkspaces.name]).toEqual([24, "saved_workspaces"]);
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([57, "browser_tasks"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([60, "mcp_former_address"]);
     expect(cols(store)).toEqual([
       { name: "id", type: "INTEGER", notnull: 0, pk: 1 },
       { name: "path", type: "TEXT", notnull: 1, pk: 0 },
@@ -136,7 +136,7 @@ describe("migration 24: saved_workspaces", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 24");
     db.close();
     store = new Store({ dataDir });
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([57, "browser_tasks"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([60, "mcp_former_address"]);
     expect(tableRows()).toEqual(before);
   });
 });
@@ -446,7 +446,7 @@ describe("only the owner writes the list (AC7)", () => {
     expect(workspacesPart.subcommands).toBeUndefined();
   });
 
-  it("(c) the three routes are console routes that need the bearer token: an unauthenticated POST /workspaces answers 401 and writes nothing", async () => {
+  it("(c) every route is a console route that needs the bearer token: an unauthenticated POST /workspaces answers 401 and writes nothing", async () => {
     // Its own step: a merge refusal (an unauthenticated non-GET) must not read as the 401 check.
     let merged: MergedContributions | undefined;
     expect(() => {
@@ -457,6 +457,9 @@ describe("only the owner writes the list (AC7)", () => {
       ["console", "GET", "/workspaces", undefined],
       ["console", "POST", "/workspaces", undefined],
       ["console", "POST", "/workspaces/:id/remove", undefined],
+      ["console", "GET", "/workspaces/copies", undefined],
+      ["console", "POST", "/workspaces/copies", undefined],
+      ["console", "POST", "/workspaces/copies/stop", undefined],
     ]);
     const server = await startApiServer(
       {
@@ -494,6 +497,11 @@ describe("only the owner writes the list (AC7)", () => {
     expect(rowCount()).toBe(1);
     expect((await post("/workspaces/1/remove", false)).status).toBe(401);
     expect(rowCount()).toBe(1);
+    for (const path of ["/workspaces/copies", "/workspaces/copies/stop"]) {
+      expect((await post(path, false)).status, path).toBe(401);
+      // With the token the route itself answers: no project is copied on this computer.
+      expect((await post(path, true)).status, path).toBe(409);
+    }
     // Not a phase 1 route: only the console contributes it.
     expect(PHASE1_ROUTES.filter((r) => r.path.startsWith("/workspaces"))).toEqual([]);
   });

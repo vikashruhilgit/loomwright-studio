@@ -2,7 +2,7 @@
 // encryption, with a key in the Mac's chip that only the owner's finger opens. Nothing outside the helper knows of the
 // chip, the finger or how a file looks, so another system can bring a helper that answers the same calls.
 //
-// - Nothing in Studio uses this yet. Only the main process may, never the window, the kernel or a session: there is no
+// - Only the main process may use it (`browser/signed-in.ts` does), never the window, the kernel or a session: there is no
 //   channel and no API route to it.
 // - One process for each call, and it ends with the answer. `lock` takes back an `open` that is running and drops those that wait.
 // - Calls run one after another, so two never ask the owner at once.

@@ -9,7 +9,9 @@ import { withdrawOwnerQuestions } from "./approvals/replace.js";
 import { readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { settleStranded } from "./brain/answers.js";
 import { LOOKING_TOOLS, countLooking, recoverLooking, stopLooking } from "./browser/looking.js";
+import { browserTaskTool } from "./browser/task-tool.js";
 import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
 import { WRIGHT_ID, readAgentSettings } from "./agents/settings.js";
@@ -48,6 +50,7 @@ import { PHASE1_RESERVED, mergeContributions } from "./features/contribution.js"
 import type { ContributedTool, FeatureContribution, MergedContributions } from "./features/contribution.js";
 import { SHIPPED_CONTRIBUTIONS } from "./features/index.js";
 import { loadCommandNeeds } from "./features/job-needs.js";
+import { calendarTools } from "./integrations/calendar/tools.js";
 import { emailTools } from "./integrations/email/tools.js";
 import { mcpProxyTools } from "./integrations/mcp/tools.js";
 import type { McpToolGrants } from "./integrations/mcp/tools.js";
@@ -346,13 +349,13 @@ export function mcpToolGrantsFor(dataDir: string): (agent: string | null) => Mcp
 
 /**
  * The MCP connector proxy tools `grants` names, built from `store`'s connector
- * rows (`mcpProxyTools`), and its email tools (`emailTools`): the one proxy-list path, shared by the session's
+ * rows (`mcpProxyTools`), its email tools (`emailTools`) and its calendar tools (`calendarTools`): the one proxy-list path, shared by the session's
  * listing (the `mcpServers` factory) and its policy (`mcpProxyToolsFor`).
  */
 function proxyToolsOf(store: Store, grants: McpToolGrants): readonly ContributedTool[] {
   // A proxy tool that can't be built (a name clash, a broken row) is not listed: a session lists fewer tools, never more.
   try {
-    return [...mcpProxyTools(store, grants), ...emailTools(store, grants)];
+    return [...mcpProxyTools(store, grants), ...emailTools(store, grants), ...calendarTools(grants)];
   } catch {
     return [];
   }
@@ -575,6 +578,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     // The session token minter, built over the open store; absent stays absent (no minter ⇒ a live, write-granted session is refused `no_minter`).
     const mintOf = deps.sessionTokenMintFor === undefined ? {} : { sessionTokenMint: deps.sessionTokenMintFor(store) };
     const mcpGrantsOf = mcpToolGrantsFor(dataDir);
+    // D230: the models a browser task may be given. A list that can't be read is an empty one: the owner's saved choice still holds.
+    const browseTool = browserTaskTool(async () => detector.modelsOf?.(authProvider.id) ?? (await detector.read().catch(() => undefined))?.models[authProvider.id]?.rows ?? []);
     // D235: Loomwright runs are only noted yet. Not with a stand-in for the CLI, whose tests start nothing real.
     if (deps.sessionDeps?.spawn === undefined) runNotes = new RunNotes({ store, fence: deps.sessionDeps?.fence ?? platformFence(), homeDir: deps.sessionDeps?.homeDir ?? homedir(), apiPort: () => api?.port, now });
     const manager = new SessionManager(
@@ -620,8 +625,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
           return {
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(
               { store, sessions: manager, sessionId, now, ...githubOf },
-              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them. D230: a browsing session's tools likewise.
-              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...LOOKING_TOOLS])], connectors, writeGrantOf(dataDir, agent), grants),
+              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them. D230: a browsing session's tools likewise, and the one that starts it only to a turn the message handler allows it.
+              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...LOOKING_TOOLS, browseTool])], connectors, writeGrantOf(dataDir, agent), grants),
               toolCatalogue,
               only,
             ),
@@ -652,6 +657,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     recoverCardChecks(store, now());
     // D230: the same for a task in Studio's browser.
     recoverLooking(store, now());
+    // D268: an agent that asked another one gets its answer, or that it was cut off, also when the kernel stopped meanwhile.
+    settleStranded(store, now());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:
     // it runs Loomwright's lane commands, and never throws).
     void recoverCardDeliveries(store, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now });

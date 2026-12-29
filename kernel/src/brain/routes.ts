@@ -32,14 +32,14 @@
 // count: `400` without `spoken` and `continues`. `around` is what the Mac noticed about how it was said (`parseAround`). A kernel-started session sends neither (`403 session_refused`). `agent` absent is Wright,
 // answered exactly as before crew members existed. Otherwise it queues the
 // message for the agent (payload `{text, agent}`, plus `workspace`, `place`, `spoken`, `heard` and `around` when
-// given) and writes its row (`queued`, source `ask`, `from_agent` null, depth
+// given, and `typed` when the owner typed it in the app: `typedMark`) and writes its row (`queued`, source `ask`, `from_agent` null, depth
 // 0) in ONE transaction, the queue row first (the row's `queue_id` references
 // it), with its thread data (`./threads.ts`) when it carries `continues` or
 // `references`. A body with neither writes exactly what it did before threads.
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
-import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
+import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, RouteCaller } from "../features/contribution.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { MAX_MESSAGE_CHARS } from "./context.js";
 import { listedWorkspace } from "./handler.js";
@@ -67,6 +67,15 @@ export function askTextProblem(text: unknown): string | undefined {
   if (text.trim() === "") return "text must not be blank";
   if (text.length > MAX_MESSAGE_CHARS) return `text must be at most ${MAX_MESSAGE_CHARS} characters`;
   return undefined;
+}
+
+/**
+ * The payload's mark on text the owner typed in Studio's window: only that can change a browser task's model (D255).
+ * Absent for a session, the CLI, a caller nobody named and spoken words, so a message without it never counts. It rests
+ * on the caller's label, which is not a credential (`ContributedRouteRequest.caller`).
+ */
+export function typedMark(caller: RouteCaller | undefined, spoken = false): { readonly typed?: true } {
+  return caller?.client === "app" && !spoken ? { typed: true } : {};
 }
 
 /** The settings a message for `agent` would run with: its `workspaces`, or the refusal `POST /ask` answers. Reads only (Wright's file excepted: created when absent). */
@@ -177,7 +186,7 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
 
   const at = req.now();
   const { messageId, queueId } = req.store.transaction(() => {
-    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }), ...(spoken === true ? { spoken } : {}), ...(heard === true ? { heard } : {}), ...(around === undefined ? {} : { around }) };
+    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }), ...(spoken === true ? { spoken } : {}), ...(heard === true ? { heard } : {}), ...(around === undefined ? {} : { around }), ...typedMark(req.caller, spoken === true) };
     const queued = enqueueEvent(req.store, { kind: "message", payload }, at);
     const row = ensureBrainMessage(
       req.store,

@@ -442,7 +442,7 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
         },
         now,
       );
-      recordNotification(store, { source: LANE_WATCHDOG_SOURCE, title: `Lane ${lane} is stuck: ${state} for ${minutes} min`.slice(0, 200), body: `${question}\nApprove the card in Approvals to wake it; deny to leave it.`, sessionId: run.coordinator_session }, now);
+      recordNotification(store, { source: LANE_WATCHDOG_SOURCE, title: `Lane ${lane} is stuck: ${state} for ${minutes} min`.slice(0, 200), body: `${question}\nApprove card ${card.id} in Approvals to wake it; deny to leave it.`, sessionId: run.coordinator_session }, now);
       record("card", `no card and no wake for ${lane} (${state}) for ${minutes} min; no wake: ${reason}`, { approval_id: card.id });
     }
     return out;

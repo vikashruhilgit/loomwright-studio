@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import type { Approval } from "../src/api/contract";
-import { EMAIL, QUESTION, decidedEmail, emailApproval } from "../src/screens/approvals/email-fixture";
+import { EMAIL, decidedEmail, emailApproval, gmailAsks } from "../src/screens/approvals/email-fixture";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
@@ -95,20 +95,27 @@ async function shoot(page: Page, state: string, testInfo: TestInfo): Promise<voi
 const button = (page: Page, name: string) => page.getByTestId("approval-detail").getByRole("button", { name, exact: false });
 
 test("send, changed, Gmail's own question, unknown, and how each ends", async ({}, testInfo) => {
-  const { kernel, page, show } = await launch(emailApproval());
+  const { kernel, page, show } = await launch(emailApproval(412, {}, { email_account: 5 }));
+  await expect(page.getByTestId("email-account")).toHaveAttribute("href", "#/integrations/gmail/5");
   await expect(page.getByTestId("approval-action")).toHaveText("Send this email?");
   await expect(page.getByTestId("email-text")).toHaveText(EMAIL.body);
   await expect(page.getByRole("button", { name: "Always for this playbook" })).toHaveCount(0);
   await shoot(page, "send", testInfo);
   await button(page, "Open the draft in Gmail").click();
-  await expect.poll(() => (app as ElectronApplication).evaluate(() => (globalThis as unknown as { openedUrls: string[] }).openedUrls)).toEqual([EMAIL.url]);
+  await expect.poll(() => (app as ElectronApplication).evaluate(() => (globalThis as unknown as { openedUrls: string[] }).openedUrls)).toEqual(["https://mail.google.com/mail/?authuser=owner%40example.test#drafts/r-812"]);
 
   await show(emailApproval(413, { note: "changed", email: { ...EMAIL, bcc: ["archive@example.org"], html: "<b>x</b>" } }));
   await shoot(page, "changed", testInfo);
 
-  await show(emailApproval(414, { stage: "service", question: QUESTION }));
-  await expect(page.getByTestId("email-question")).toContainText("wants to send an email to");
+  await show(gmailAsks(414));
+  await expect(page.getByTestId("email-question")).toContainText("to use send_message for this recipient?");
   await shoot(page, "gmail-asks", testInfo);
+
+  // D257: the same with Gmail's lasting answer, when it offered it.
+  await show(gmailAsks(417, true));
+  await expect(button(page, "Always allow for this recipient")).toBeVisible();
+  await expect(page.getByTestId("email-always")).toBeInViewport();
+  await shoot(page, "gmail-asks-always", testInfo);
 
   await show(emailApproval(415, { stage: "unknown", unknown_why: "dropped" }));
   await expect(button(page, "Open Sent in Gmail")).toBeVisible();
@@ -131,7 +138,7 @@ test("send, changed, Gmail's own question, unknown, and how each ends", async ({
   await shoot(page, "sending", testInfo);
   kernel.approvals = [decidedEmail("sent", "Gmail confirmed it. It is in your Sent folder.", { decided_at: new Date().toISOString() }), requestApproval(3)];
   kernel.onChange("email_send_settled");
-  await expect(page.getByTestId("approval-action")).toHaveText("Email sent");
+  await expect(page.getByTestId("approval-action")).toHaveText("Email sent from owner@example.test");
   await shoot(page, "sent", testInfo);
 });
 
@@ -140,7 +147,7 @@ test("Don't send", async ({}, testInfo) => {
   await button(page, "Don't send").click();
   kernel.approvals = [decidedEmail("denied", "You said no. The draft is still in your Drafts folder."), requestApproval(3)];
   kernel.onChange("email_send_settled");
-  await expect(page.getByTestId("approval-action")).toHaveText("Not sent");
+  await expect(page.getByTestId("approval-action")).toHaveText("Not sent from owner@example.test");
   expect(kernel.posts.map((p) => p.path)).toEqual(["/approvals/412/deny"]);
   await shoot(page, "not-sent", testInfo);
 });

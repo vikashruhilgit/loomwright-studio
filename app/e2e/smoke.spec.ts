@@ -33,12 +33,13 @@ test("against the fixture kernel, the window shows the sidebar's twelve entries,
   fixture = await startFixtureKernel();
   const page = await launch(fixture.env);
   const sidebar = page.getByTestId("sidebar");
-  for (const entry of ["Chat", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Playbooks", "Schedules & triggers", "Memory", "Budget & audit", "Settings"]) {
+  for (const entry of ["Chat", "Browser", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Playbooks", "Schedules & triggers", "Memory", "Budget & audit", "Settings"]) {
     await expect(sidebar.getByRole("button", { name: new RegExp(`^${entry}`) })).toBeVisible();
   }
   // The screen entries in order, each with its shortcut: Integrations is the fifth, on ⌘5; Loomwright, the seventh, and Budget & audit, the eleventh, have none.
   await expect(sidebar.getByRole("navigation", { name: "Screens" }).getByRole("button")).toHaveText([
     "Chat⌘1",
+    "Browser",
     "Team⌘2",
     "Approvals⌘3",
     "Sessions⌘4",
@@ -63,9 +64,9 @@ test("against the fixture kernel, the window shows the sidebar's twelve entries,
     require: typeof (window as unknown as { require?: unknown }).require,
     process: typeof (window as unknown as { process?: unknown }).process,
   }));
-  // Windows has no talk yet.
+  // Windows has no talk yet, and a first start of its own.
   const api = ["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "voice", "voiceApproval"];
-  expect(exposed).toEqual({ api: WINDOWS ? api.filter((part) => !["microphone", "talk", "voice", "voiceApproval"].includes(part)) : api, require: "undefined", process: "undefined" });
+  expect(exposed).toEqual({ api: WINDOWS ? [...api.filter((part) => !["microphone", "talk", "voice", "voiceApproval"].includes(part)), "setup"].sort() : api, require: "undefined", process: "undefined" });
 });
 
 test("with no kernel answering, the window shows the kernel unreachable band", async () => {

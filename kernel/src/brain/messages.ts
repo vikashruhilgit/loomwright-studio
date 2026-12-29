@@ -26,7 +26,7 @@ export interface BrainMessageRow {
   readonly id: number;
   readonly queue_id: number;
   readonly agent: string;
-  /** `ask`, `trigger:<id>`, `approval:<id>`, `agent:<id>` or `message`. */
+  /** `ask`, `trigger:<id>`, `approval:<id>`, `agent:<id>`, `browser:<id>` or `message`. */
   readonly source: string;
   readonly text: string;
   readonly status: BrainMessageStatus;
@@ -67,7 +67,8 @@ function fromAgentOf(value: unknown): string | null {
  * The source of a `message` payload that has no row yet: `agent:<id>` when
  * an agent sent it (a valid `from_agent`, checked first), `trigger:<id>` when
  * a trigger queued it (`trigger_id`), `approval:<id>` for an approval
- * (`approval_id`), else `message`. `ask` is never derived: `POST /ask` writes
+ * (`approval_id`), `browser:<id>` for what came of a browser task
+ * (`browser_task`, D230), else `message`. `ask` is never derived: `POST /ask` writes
  * its row in the same transaction as the event.
  */
 export function messageSourceOf(payload: Readonly<Record<string, unknown>>): string {
@@ -77,6 +78,8 @@ export function messageSourceOf(payload: Readonly<Record<string, unknown>>): str
   if (trigger !== undefined) return `trigger:${trigger}`;
   const approval = idOf(payload.approval_id);
   if (approval !== undefined) return `approval:${approval}`;
+  const browsed = idOf(payload.browser_task);
+  if (browsed !== undefined) return `browser:${browsed}`;
   return "message";
 }
 

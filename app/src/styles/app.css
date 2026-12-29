@@ -141,10 +141,6 @@ input[type="range"],
   color: var(--ink-tertiary);
 }
 
-.sidebar-fold {
-  margin-top: auto;
-  flex: none;
-}
 .window.folded .sidebar {
   overflow: visible;
   align-items: stretch;
@@ -164,7 +160,7 @@ input[type="range"],
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.window.folded .sidebar-fold svg {
+.window.folded .dock-fold svg {
   transform: scaleX(-1);
 }
 .window.folded .nav-item:hover::after,
@@ -207,6 +203,7 @@ input[type="range"],
   background: var(--surface);
   min-width: 0;
 }
+.dock-start,
 .dock-health,
 .dock-group,
 .dock-end {
@@ -271,6 +268,8 @@ input[type="range"],
   transform: translate(-50%, 0);
 }
 /* These sit near the window's left edge: their words open rightwards, so a long tip is never cut off. */
+.dock-start > .dock-btn:hover::after,
+.dock-start > .dock-btn:focus-visible::after,
 .cup > .dock-btn:hover::after,
 .cup > .dock-btn:focus-visible::after,
 .dock-health:hover::after,
@@ -299,6 +298,12 @@ input[type="range"],
 .dock-end {
   margin-left: auto;
 }
+/* The sidebar's fold and Wright, apart from what the bar says. */
+.dock-start {
+  gap: var(--space-1);
+  padding-right: var(--space-1);
+  border-right: 1px solid var(--hairline);
+}
 .dock-group + .dock-group {
   margin-left: var(--space-1);
   padding-left: var(--space-1);
@@ -314,6 +319,8 @@ input[type="range"],
   background: var(--ground);
 }
 .titlebar {
+  /* Never wider than the window: what is in it gives way instead. */
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -323,7 +330,8 @@ input[type="range"],
 }
 /* The one Back control (D191), first in the bar on every screen; its name gives way before the title does. */
 .nav-back {
-  flex: 0 1 auto;
+  /* It and the count line give way long before the talk's line does (`talk.css`). */
+  flex: 0 100 auto;
   min-width: 0;
   max-width: 45%;
   margin-left: calc(var(--space-2) * -1);
@@ -360,6 +368,7 @@ input[type="range"],
   letter-spacing: var(--type-title-1-tracking);
 }
 .titlebar-subtitle {
+  flex: 0 100 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

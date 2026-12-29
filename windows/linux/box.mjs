@@ -116,6 +116,26 @@ say(!boxed(`echo x > ${mine.gh}/token && echo wrote`, work).includes("wrote"), "
 say(!boxed("bwrap --unshare-user --ro-bind / / echo inner", work).includes("inner"), "no second box inside");
 say(!boxed("/opt/studio/as-work id 2>&1 | grep uid", work).includes("uid"), "the kernel's starter doesn't start there");
 
+// A project that the owner picks: copied into the sessions' home, as theirs. GitHub is a folder here.
+const { projectCopies } = await import(`${from}/console/project-copies.js`);
+const { Store } = await import(`${from}/store/store.js`);
+const hub = project();
+const data = mkdtempSync(join(DATA, "box-copy-"));
+made.push(data, "/home/studio-work/projects/box");
+const store = new Store({ dataDir: data });
+store.prepare("INSERT INTO connectors (kind, status, account_login, reachable_repos_json, method, updated_at) VALUES ('github', 'connected', 'box', ?, 'app', '2026-12-28T00:00:00.000Z')").run('["box/shop"]');
+const copies = projectCopies({ here: () => true, token: async () => ({ ok: true, token: "made-up" }), settings: ["-c", `url.file://${hub}.insteadOf=https://github.com/box/shop.git`, "-c", "protocol.file.allow=always"] });
+const ask = (method, path, body) => copies.routes.find((r) => r.method === method && r.path === path).handler({ params: {}, query: {}, body, store, now: () => new Date() });
+await ask("POST", "/workspaces/copies", { repo: "box/shop" });
+await copies.idle();
+const copied = JSON.stringify((await ask("GET", "/workspaces/copies")).body.projects);
+const shop = "/home/studio-work/projects/box/shop";
+say(copied.includes('"done"'), "a project is copied", copied);
+say(open(`stat -c %U ${shop} ${shop}/.git/HEAD | sort -u`, home).trim() === "studio-work", "the copy is the sessions' own");
+const inCopy = boxed("echo c > c && git add c && git commit -q -m four && git log -1 --format=%s", shop);
+say(inCopy.trim() === "four", "a session in a box works in the copy", inCopy);
+store.close();
+
 // Stopping, also a child that left its group and hides from its parent.
 const marks = async (mark) => {
   await new Promise((r) => setTimeout(r, 700));

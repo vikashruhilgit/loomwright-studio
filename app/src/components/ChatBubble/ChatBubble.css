@@ -71,6 +71,16 @@
   border-radius: var(--radius-xs);
   background: var(--surface-sunken);
 }
+.chat-bubble__link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.chat-bubble__link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .chat-bubble__bubble strong {
   font-weight: 600;
 }

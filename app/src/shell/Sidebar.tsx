@@ -1,15 +1,16 @@
 // The window's sidebar, from the approved mockup (docs/design/mockups/gui-v2.html): one glyph beside each
 // entry, a divider after Integrations (`NAV_ORDER`'s `'|'`), a screen-owned group after the entries (Chat's Crew),
-// and a control that folds the rail to icons. The kernel word and ⌘K live on the bottom bar (`Dock.tsx`).
+// and nothing under them: the control that folds the rail to icons, Wright, the kernel word and ⌘K are on the bottom bar
+// (`Dock.tsx`).
 // The shell owns the sidebar, so the glyph per screen is a map here, keyed by screen id; no screen folder changes for glyphs.
 import type { ReactNode } from "react";
-import type { StatusBody, StudioBridge } from "../api/contract";
+import type { StatusBody } from "../api/contract";
 import { Glyph } from "../components/Glyph";
+import { GLOBE } from "../components/icons/globe";
 import { openerScreen } from "../screens/keymap/opener";
 import type { ScreenDefinition } from "../screens/types";
 import type { LiveConnection } from "../store/store";
 import { KEYMAP_SCREEN } from "./KeyboardHost";
-import { WrightHome } from "./TalkView";
 import { showKeys } from "../platform/keys";
 
 /** The divider sits after this entry, as the mockup's `NAV_ORDER` has it (Chat … Integrations, then Tasks … Settings). */
@@ -18,6 +19,7 @@ export const NAV_GROUP_END = "integrations";
 /** The mockup's glyph per screen (its `I.chat`, `I.team`, `I.list`, …): the paths inside a 24px line-icon frame. */
 export const NAV_GLYPHS: Readonly<Record<string, ReactNode>> = {
   chat: <path d="M21 12a8 8 0 0 1-8 8H8l-5 3 1.5-4.5A8 8 0 1 1 21 12Z" />,
+  browser: GLOBE,
   team: (
     <>
       <circle cx="9" cy="8" r="3" />
@@ -95,18 +97,14 @@ export function kernelWord(connection: LiveConnection, status: StatusBody | unde
 }
 
 export interface SidebarProps {
-  readonly api: StudioBridge;
   /** Every screen, in sidebar order. */
   readonly screens: readonly ScreenDefinition[];
   /** The screen on show. */
   readonly currentId: string;
   readonly onGo: (id: string) => void;
-  /** Icon rail. Labels stay in the accessible name; hover shows them. */
-  readonly folded?: boolean;
-  readonly onToggleFold?: () => void;
 }
 
-export function Sidebar({ api, screens, currentId, onGo, folded = false, onToggleFold }: SidebarProps) {
+export function Sidebar({ screens, currentId, onGo }: SidebarProps) {
   const entries = screens.filter((s) => s.nav !== undefined);
   const dividerAfter = entries.findIndex((s) => s.id === NAV_GROUP_END);
   // The Keyboard map has no entry of its own: while it is open the entry of the screen it was opened from is marked,
@@ -121,13 +119,6 @@ export function Sidebar({ api, screens, currentId, onGo, folded = false, onToggl
         ))}
       </nav>
       {screens.map((s) => (s.SidebarSection === undefined ? null : <s.SidebarSection key={s.id} />))}
-      {api.talk === undefined ? null : <WrightHome api={api} />}
-      <button type="button" className="nav-item sidebar-fold" aria-expanded={folded ? "false" : "true"} aria-label={folded ? "Expand sidebar" : "Collapse sidebar"} data-tip={folded ? "Expand sidebar" : "Collapse sidebar"} onClick={onToggleFold}>
-        <Glyph className="nav-glyph">
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <path d="M9 3v18M15 9l-3 3 3 3" />
-        </Glyph>
-      </button>
     </aside>
   );
 }
@@ -153,6 +144,7 @@ function NavEntry({ screen, selected, divider, onGo }: { readonly screen: Screen
           </span>
         )}
       </button>
+      {selected && screen.NavList !== undefined ? <screen.NavList /> : null}
       {divider ? <hr className="nav-divider" /> : null}
     </>
   );

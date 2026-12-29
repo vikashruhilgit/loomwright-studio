@@ -7,6 +7,7 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { Approval, PlaybookListing, RoutePath, StudioBridge, Trigger } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { CardHeader, cardTitle } from "../../components/EventCard/CardHeader";
 import { EventCard } from "../../components/EventCard/EventCard";
 import { POLICY_FIELDS, PolicyEditor, modePolicyRow, policyRows, provenance } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import type { PolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
@@ -19,6 +20,7 @@ import { EMPTY_DRAFT, incompleteText, waiverNoteMissing, QuestionCard, laneQuest
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
 import { CardAdvicePanel } from "../approvals/CardAdvice";
 import { HelpHoldLine, useCardHelp } from "../approvals/HelpMeDecide";
+import { printable } from "../approvals/printable";
 import { HELD_ALWAYS_REFUSED, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, heldChoiceLabels, isMergeApproval } from "../approvals/subject";
 import { type CardRefusal, Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
@@ -90,10 +92,8 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
     });
   return (
     <div className="chat-approval" data-approval={approval.id}>
-      <div className="eventcard-approval" role="group" aria-label={`Question: ${approval.action}`}>
-        <div className="eventcard-approval-header">
-          <span>{`Waiting on you · ${approval.action}`}</span>
-        </div>
+      <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, /^Question:/.test(approval.action) ? approval.action : `Question: ${approval.action}`)}>
+        <CardHeader id={approval.id} title={approval.action} />
         <div className="eventcard-approval-body">
           <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} draft={draft} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null} help={help}>
             <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} verb="Submit" />
@@ -119,30 +119,33 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
   );
 }
 
-/** An email to send (D220): the whole email, as on the Approvals screen, with the kernel's two answers. */
+/** An email to send (D220): the whole email, as on the Approvals screen, with the kernel's answers. */
 function EmailApprovalCard({ api, approval, agent, email }: ApprovalCardProps & { readonly email: EmailApproval }) {
   const [refusal, setRefusal] = useState<CardRefusal>("");
   const { busy, act } = useCardAction();
   const held = heldChoiceLabels(approval);
-  const answer = (path: "/approvals/:id/approve" | "/approvals/:id/deny"): void =>
+  const answer = (path: "/approvals/:id/approve" | "/approvals/:id/deny", gmailAlways = false): void =>
     act(path, async () => {
-      const outcome = await write(api, path, { id: approval.id }, path === "/approvals/:id/approve" ? { decision: "once" } : undefined, approvalChanges(agent));
+      const outcome = await write(api, path, { id: approval.id }, path === "/approvals/:id/approve" ? { decision: "once", ...(gmailAlways ? { gmail_always: true } : {}) } : undefined, approvalChanges(agent));
       setRefusal(outcome.ok ? "" : outcome.failure);
     });
   const title = emailTitle(approval, email);
   return (
     <div className="chat-approval" data-approval={approval.id}>
-      <div className="eventcard-approval" role="group" aria-label={title}>
-        <div className="eventcard-approval-header">
-          <span>{`Waiting on you · ${title}`}</span>
-        </div>
+      <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, title)}>
+        <CardHeader id={approval.id} title={title} />
         <div className="eventcard-approval-body">
-          <EmailCard approval={approval} email={email} />
+          <EmailCard api={api} approval={approval} email={email} />
         </div>
         <div className="eventcard-approval-actions">
           <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null || held === undefined} onClick={() => answer("/approvals/:id/approve")}>
             {held?.once ?? "Send"}
           </button>
+          {approval.gmail_always === undefined || approval.email_needs !== undefined ? null : (
+            <button type="button" className="eventcard-btn eventcard-btn-secondary" disabled={busy !== null} onClick={() => answer("/approvals/:id/approve", true)}>
+              {printable(approval.gmail_always.label)}
+            </button>
+          )}
           <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={() => answer("/approvals/:id/deny")}>
             {held?.deny ?? "Don't send"}
           </button>
