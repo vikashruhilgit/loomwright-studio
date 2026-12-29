@@ -46,6 +46,21 @@ describe("the sentence", () => {
   });
 });
 
+describe("a card that had its answer already", () => {
+  const card = (status: unknown) => failureOf({ ok: false, status: 409, body: { error: "approval_not_pending", status } as { error: string } }, STEP);
+
+  it.each([
+    ["approved", "Already approved."],
+    ["denied", "Already denied."],
+    [null, "This card no longer waits for an answer."],
+  ])("%s: says so, and never that nothing was done", (status, words) => {
+    const { text, report } = card(status);
+    expect(text).toBe(words);
+    expect(reportText(report)).toContain("Result: The card had its answer before this press");
+    expect(reportText(report)).not.toMatch(/nothing/i);
+  });
+});
+
 describe("a read that failed", () => {
   const step = { action: "Read System health", request: "GET /health" };
   const no = (status: number, body: object): ApiResult<unknown> => ({ ok: false, status, body }) as ApiResult<unknown>;

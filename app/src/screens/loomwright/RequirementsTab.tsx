@@ -28,7 +28,8 @@ import { RequirementThread } from "./RequirementThread";
 import { useOpenedByLink } from "./RunCard";
 import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, builtQuestion, byFolder, doneOrder, draftCount, draftGroups, folderWords, itemCount, itemMatches, noteKind, placed, runItemOrder, sendable, sharedItems, tickedWithFolder } from "./requirement-groups";
 import { NO_FILES } from "./requirement-items";
-import { readPendingApprovals, readRequirements, startRequirementThread } from "./requirements-api";
+import { readRequirements, startRequirementThread } from "./requirements-api";
+import { useReadSoon, useWaitingCards } from "./waiting-cards";
 import { automateRunLink, workspaceLink } from "./route";
 import { RunReadsProblem, useRunReads } from "./run-reads";
 import { type Run, itemsDone, runName } from "./runs-model";
@@ -446,8 +447,12 @@ function AboutList({ project, view }: { readonly project: TabProps["data"]; read
 }
 
 function RequirementsList({ api, workspace, data: project, args, pollMs, reload, query = "" }: TabProps) {
-  const polled = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), (b) => b.threads.some((t) => t.last_turn === "running"), pollMs);
-  const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => polled.read.lastOk?.threads.some((t) => t.last_turn === "running") === true, pollMs);
+  const soon = useReadSoon();
+  const polled = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), (b) => b.threads.some((t) => t.last_turn === "running") || soon.due(), pollMs);
+  const cards = useWaitingCards(api, (polled.read.lastOk?.threads ?? []).flatMap((t) => t.session_ids), polled.lastOkSeq, () => {
+    soon.start();
+    polled.reload();
+  });
   const runReads = useRunReads(api, workspace, project.path, pollMs);
   const runsRead = usePolledRead(`requirements-runs:${workspace}`, () => readAutomateRuns(api, workspace, 0, RUN_NAMES), () => runReads.reads.lanes.some((l) => !l.settled), pollMs);
   const startBase = useStartContext(api, workspace, project, pollMs);
@@ -481,7 +486,7 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   }
   const filesProblem = data === undefined && latest !== undefined && latest.kind !== "ok" ? latest : null;
 
-  const waiting = waitingSessions(approvals.read.lastOk?.approvals);
+  const waiting = waitingSessions(cards.cards);
   const terms = searchTerms(query);
   const searching = terms.length > 0;
   const matching = shared.all.filter((i) => itemMatches(terms, i));
