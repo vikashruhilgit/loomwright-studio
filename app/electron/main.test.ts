@@ -17,6 +17,8 @@ const electron = vi.hoisted(() => {
     /** `nativeTheme.themeSource` at the moment this window was constructed. */
     themeAtCreation?: string;
   }[] = [];
+  /** The windows themselves; `windows` has what each one holds. */
+  const frames: unknown[] = [];
   const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
   // The app's own preferences live in a throwaway dir (the unpackaged-run seam), seeded with a dark theme.
   const fs = process.getBuiltinModule("node:fs");
@@ -49,6 +51,7 @@ const electron = vi.hoisted(() => {
     mic,
     menus,
     windows,
+    frames,
     handlers,
     prefsDir,
     dataDir,
@@ -116,22 +119,10 @@ vi.mock("./talk", async (original) => {
   return { ...real, macEars: () => ears, createTalk: (parts: Parameters<typeof real.createTalk>[0]) => real.createTalk({ ...parts, microphone: async () => "allowed" }) };
 });
 
-// The window's two kinds are `studio-window.test.ts`'s; here it is the plain one on every system.
-vi.mock("./studio-window", async (original) => {
-  const { createStudioWindow } = await original<typeof import("./studio-window")>();
-  return { createStudioWindow: (options: never, _abovePage: boolean, drawn: () => void) => createStudioWindow(options, false, drawn) };
-});
-
 vi.mock("electron", () => {
-  class BrowserWindow {
-    static readonly made: BrowserWindow[] = [];
-    /** The window whose contents sent an IPC message, as Electron answers it (`null` for any other sender). */
-    static fromWebContents(contents: unknown): BrowserWindow | null {
-      return BrowserWindow.made.find((w) => w.webContents === contents) ?? null;
-    }
+  class WebContentsView {
     readonly webContents: Record<string, unknown>;
     constructor(options: Record<string, unknown>) {
-      BrowserWindow.made.push(this);
       const record: (typeof electron.windows)[number] = { options, sent: [], themeAtCreation: electron.os.themeSource };
       electron.windows.push(record);
       this.webContents = {
@@ -145,10 +136,21 @@ vi.mock("electron", () => {
         },
         send: (channel: string, value: unknown) => void record.sent.push([channel, value]),
         isDestroyed: () => false,
+        once: () => undefined,
+        loadFile: async (path: string) => void (record.loaded = path),
       };
-      this.webContents.owner = this;
       record.contents = this.webContents;
-      this.webContents.loadFile = async (path: string) => void (record.loaded = path);
+    }
+    setBounds(): void {}
+    setBackgroundColor(): void {}
+  }
+  class BaseWindow {
+    readonly contentView = { addChildView: (): void => undefined };
+    constructor() {
+      electron.frames.push(this);
+    }
+    getContentBounds(): object {
+      return { x: 0, y: 0, width: 1180, height: 760 };
     }
     once(): void {}
     isDestroyed(): boolean {
@@ -160,7 +162,8 @@ vi.mock("electron", () => {
     show(): void {}
   }
   return {
-    BrowserWindow,
+    BaseWindow,
+    WebContentsView,
     app: {
       isPackaged: false,
       getAppPath: () => "/the/app",
@@ -253,8 +256,6 @@ vi.mock("electron", () => {
   };
 });
 
-/** The windows the mocked `BrowserWindow` made, in order. */
-const BrowserWindowMade = (): unknown[] => electron.windows.map((w) => (w.contents as { owner?: unknown } | undefined)?.owner);
 
 beforeAll(async () => {
   await import("./main");
@@ -374,7 +375,7 @@ describe("copy and paste", () => {
     const before = electron.menus.popups.length;
     record?.contextMenu?.({}, { isEditable: false, selectionText: "node forks.js", linkURL: "https://github.com/o/r/pull/1", editFlags: flags });
     const shown = electron.menus.popups[before];
-    expect((shown?.options as { window?: unknown }).window).toBe(BrowserWindowMade()[0]);
+    expect((shown?.options as { window?: unknown }).window).toBe(electron.frames[0]);
     const items = shown?.template as Item[];
     expect(items.map((i) => i.id ?? i.role ?? "-")).toEqual(["copy-link", "-", "copy", "-", "selectAll"]);
     items[0]?.click?.();

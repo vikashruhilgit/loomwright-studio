@@ -6,22 +6,25 @@
 // Every reply is untrusted text: rendered by `Markdown`, which builds elements only and never a link. Studio never
 // writes the files or the meta branch; Publish is the product-owner's own `meta-publish` step, held by Loomwright's
 // declared approval step until the owner approves its card here.
-import { useEffect, useId, useRef, useState } from "react";
-import type { Approval, RequirementThreadFile, RequirementThreadResponse, RequirementTurn, StudioBridge } from "../../api/contract";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { RequirementThreadFile, RequirementThreadResponse, RequirementTurn, StudioBridge } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
 import { Icon } from "../../components/icons";
+import { choicesOf } from "../../components/SuggestedReply/choices";
+import { useSuggestedReply } from "../../components/SuggestedReply/SuggestedReply";
 import { ApprovalCard } from "../chat/cards";
 import { Markdown } from "./Markdown";
 import { usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note, ReadNote } from "./parts";
 import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
-import { closeRequirementThread, readPendingApprovals, readRequirementThread, replyRequirementThread, stopRequirementTurn } from "./requirements-api";
+import { closeRequirementThread, readRequirementThread, replyRequirementThread, stopRequirementTurn } from "./requirements-api";
 import { workspaceLink } from "./route";
 import { ThreadDrafts } from "./ThreadDrafts";
+import { useReadSoon, useWaitingCards } from "./waiting-cards";
 import { draftCount } from "./requirement-groups";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 import { FailureText } from "../../components/Failure/Failure";
@@ -39,12 +42,6 @@ export function turnEndWords(turn: RequirementTurn): string | null {
   if (turn.status === "lost") return "This turn's session ended without a record (Studio restarted while it ran).";
   if (turn.status === "failed") return `It stopped with a problem${turn.outcome === null || turn.outcome === "" ? "" : `: ${turn.outcome}`}.`;
   return null;
-}
-
-/** The approvals this conversation's sessions are waiting on, oldest first. */
-export function threadApprovals(approvals: readonly Approval[] | undefined, sessions: readonly number[]): readonly Approval[] {
-  const mine = new Set(sessions);
-  return (approvals ?? []).filter((a) => a.status === "pending" && a.requesting_session !== null && mine.has(a.requesting_session));
 }
 
 /** The product-owner's reply, as a left bubble with the reply rendered as markdown. */
@@ -114,12 +111,21 @@ function ThreadFile({ api, workspace, file }: { readonly api: StudioBridge; read
   );
 }
 
-/** The reply box: the owner's words, Send (⌘⏎), and Stop while a turn runs. */
-function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api: StudioBridge; readonly thread: number; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
+/**
+ * The reply box: the owner's words, Send (⌘⏎), and Stop while a turn runs. D272: while it is empty, the choice the newest
+ * answer recommends waits in it in grey and the others stand under it; pressing one only fills the box.
+ */
+function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonly api: StudioBridge; readonly thread: number; readonly last: RequirementTurn | undefined; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
   const [text, setText] = useDraft(`requirement-reply:${thread}`, "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Failure | null>(null);
   const id = useId();
+  const box = useRef<HTMLTextAreaElement>(null);
+  // The turn that was answered from here: until its next turn is read, the old answer is still the newest one on show.
+  const [answered, setAnswered] = useState<number | null>(null);
+  const reply = last?.status === "done" ? last.reply : null;
+  const choices = useMemo(() => (reply === null ? undefined : choicesOf(reply)), [reply]);
+  const suggested = useSuggestedReply({ choices: running || busy || last?.id === answered ? undefined : choices, about: last?.id ?? 0, text, onFill: setText, box });
   const send = (): void => {
     const words = text.trim();
     if (words === "" || busy || running) return;
@@ -130,6 +136,7 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
       if (r.kind === "ok") {
         // Only what was sent: words written meanwhile are the next message.
         setText((now) => (now.trim() === words ? "" : now));
+        setAnswered(last?.id ?? null);
         onSent();
       } else setProblem(replyFailed(r, { action: "Send a reply in a requirement chat", request: "POST /loomwright/requirement-threads/:id/turns", undone: "nothing was sent", check: "Read the chat before you send it again." }));
     });
@@ -155,23 +162,30 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
       <label htmlFor={id} className="lw-req-hidden">
         Your reply
       </label>
-      <textarea
-        id={id}
-        className="field-control lw-req-textarea"
-        rows={3}
-        value={text}
-        maxLength={MAX_REQUIREMENT_TEXT}
-        placeholder={running ? "The product owner is working. You can write your next message now." : "Answer, push back, or ask for a change."}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            send();
-          }
-        }}
-        disabled={busy}
-        data-testid="lw-req-reply-text"
-      />
+      <div className="suggested-box" data-suggested={suggested.grey !== undefined}>
+        <textarea
+          id={id}
+          ref={box}
+          className="field-control lw-req-textarea"
+          rows={3}
+          value={text}
+          maxLength={MAX_REQUIREMENT_TEXT}
+          placeholder={suggested.grey ?? (running ? "The product owner is working. You can write your next message now." : "Answer, push back, or ask for a change.")}
+          aria-describedby={suggested.describedBy}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (suggested.onKeyDown(e)) return;
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              send();
+            }
+          }}
+          disabled={busy}
+          data-testid="lw-req-reply-text"
+        />
+        {suggested.hint}
+      </div>
+      {suggested.others}
       <FailureText failure={problem} className="loomwright-problem" testId="lw-req-reply-problem" />
       <div className="lw-req-new-actions">
         {running ? (
@@ -189,9 +203,12 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
 }
 
 export function RequirementThread({ api, workspace, thread, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly thread: number; readonly pollMs: number }) {
-  const polled = usePolledRead(`requirement-thread:${thread}`, () => readRequirementThread(api, thread), (b) => b.thread.live_session !== null || b.thread.closing_drafts === true, pollMs);
-  // The cards are read at the busy rate while a turn runs, so its question or publish card shows as soon as it is asked.
-  const cards = usePolledRead(`requirement-thread-cards:${thread}`, () => readPendingApprovals(api), () => polled.read.lastOk?.thread.live_session != null, pollMs);
+  const soon = useReadSoon();
+  const polled = usePolledRead(`requirement-thread:${thread}`, () => readRequirementThread(api, thread), (b) => b.thread.live_session !== null || b.thread.closing_drafts === true || soon.due(), pollMs);
+  const waiting = useWaitingCards(api, polled.read.lastOk?.thread.session_ids ?? [], polled.lastOkSeq, () => {
+    soon.start();
+    polled.reload();
+  });
   const [closing, setClosing] = useState(false);
   const [problem, setProblem] = useState<Failure | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -227,7 +244,6 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
   const t = data.thread;
   if (t.workspace_id !== workspace) return <Note testId="lw-req-thread-state">This conversation belongs to another project.</Note>;
   const running = t.live_session !== null || t.last_turn === "running";
-  const waiting = threadApprovals(cards.read.lastOk?.approvals, t.session_ids);
   const close = (): void => {
     setClosing(true);
     setProblem(null);
@@ -236,10 +252,6 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
       if (r.kind === "ok") polled.reload();
       else setProblem(replyFailed(r, { action: "Close a requirement chat", request: "POST /loomwright/requirement-threads/:id/close", undone: "nothing was closed", check: "Look at the chat before you press it again." }));
     });
-  };
-  const reload = (): void => {
-    polled.reload();
-    cards.reload();
   };
   return (
     <div className="loomwright-area lw-req lw-req-conv" data-testid="lw-req-thread-view" data-thread={t.id}>
@@ -282,16 +294,16 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
           {t.files.some((f) => !f.published) ? <p className="lw-req-fine">A draft is published when the product owner asks to publish it and you approve that card. Ask it to publish when the draft reads right.</p> : null}
         </section>
       )}
-      <ThreadDrafts api={api} workspace={workspace} thread={t.id} drafts={t.drafts ?? []} closing={t.closing_drafts === true} running={running} onSent={reload} />
+      <ThreadDrafts api={api} workspace={workspace} thread={t.id} drafts={t.drafts ?? []} closing={t.closing_drafts === true} running={running} onSent={polled.reload} />
       <ol className="lw-req-turns" aria-label="Conversation">
         {t.turns_list.map((turn) => (
           <Turn key={turn.id} turn={turn} />
         ))}
       </ol>
-      {waiting.length === 0 ? null : (
+      {waiting.cards.length === 0 ? null : (
         <section className="lw-req-cards" aria-label="Waiting on you" data-testid="lw-req-cards">
-          {waiting.map((a) => (
-            <ApprovalCard key={a.id} api={api} approval={a} agent={REQUIREMENT_AGENT} playbooks={undefined} />
+          {waiting.cards.map((a) => (
+            <ApprovalCard key={a.id} api={api} approval={a} agent={REQUIREMENT_AGENT} playbooks={undefined} onAnswered={() => waiting.answered(a.id)} />
           ))}
         </section>
       )}
@@ -299,7 +311,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
       {t.status === "closed" ? (
         <Note testId="lw-req-closed">This conversation is closed. Start a new one from the Requirements list, or Discuss one of its files.</Note>
       ) : (
-        <ReplyBox api={api} thread={t.id} running={running} liveSession={t.live_session?.id ?? null} onSent={reload} />
+        <ReplyBox api={api} thread={t.id} last={t.turns_list.at(-1)} running={running} liveSession={t.live_session?.id ?? null} onSent={polled.reload} />
       )}
     </div>
   );

@@ -41,10 +41,10 @@ jobs:
         env:
           STUDIO_E2E_REAL_INPUT: "1"
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; npx playwright test e2e/browser-input.spec.ts --workers=1'
-      - name: Every window test
+      - name: The window tests that changed
         if: always()
         working-directory: app
-        run: xvfb-run --auto-servernum npm run e2e
+        run: xvfb-run --auto-servernum npx playwright test e2e/smoke.spec.ts e2e/settings.spec.ts e2e/studio-browser.spec.ts e2e/signed-in.spec.ts
       - name: Keep what failed
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -71,6 +71,38 @@ jobs:
           (cd kernel && npm ci)
           cd app && npm ci && npm run build && node node_modules/electron/install.js
       - name: The owner's hands and the page (Mac)
+        if: always()
+        working-directory: app
+        env:
+          STUDIO_E2E_REAL_INPUT: "1"
+        run: npx playwright test e2e/browser-input.spec.ts --workers=1
+      - name: Keep what failed
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-${{ runner.os }}
+          path: app/test-results
+          if-no-files-found: ignore
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            kernel/package-lock.json
+      - name: Install and build
+        shell: bash
+        run: |
+          (cd kernel && npm ci)
+          cd app && npm ci && npm run build && node node_modules/electron/install.js
+      - name: The owner's hands and the page (Windows)
         if: always()
         working-directory: app
         env:

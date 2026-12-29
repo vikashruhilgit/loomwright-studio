@@ -25,8 +25,10 @@ export function phraseWords(text: string): string[] {
 
 /** What Studio itself says or listens for around a card, and what answers a question. None of it can be in a phrase. */
 const TAKEN: ReadonlySet<string> = new Set("yes yeah yep no nope ok okay stop hold wait dont cancel approve approved approval phrase wright studio send sent email card cards talk".split(" "));
-/** Studio says this before the first card's question. In the 5 seconds themselves it only sounds a tone: speaking, it would hear less. */
+/** Studio says this before the first card's question. */
 export const TONE = "After the tone, any word within five seconds calls it off.";
+/** And this once it has heard the phrase, before the tone. In the 5 seconds after the tone it is silent: speaking, it would hear less. */
+export const HEARD = "I heard your approval. After the tone, say no to stop it.";
 /** Said all the time. Two words of a phrase have to be something else. */
 const COMMON: ReadonlySet<string> = new Set(
   "a an the and or but so if of to in on at for from with by up out it its is are was were be been do does did done go going goes gone get got ahead that this these those there here i im me my you your he she we us they them his her our their what when where which who how why not dont can could will would should may let lets please thanks thank hello hi hey now then just right sure good great fine well really very more some any all one two three time day today tomorrow morning night want need know think see say said tell look like make come back have has had yours mine sounds sound".split(" "),
@@ -38,7 +40,7 @@ export function phraseWeakness(text: string): PhraseWeakness | null {
   const words = phraseWords(text);
   if (words.length < MIN_WORDS) return "short";
   if (words.length > MAX_WORDS || text.length > MAX_CHARS) return "long";
-  if (words.some((w) => TAKEN.has(w)) || hasPhrase(TONE, [text])) return "taken";
+  if (words.some((w) => TAKEN.has(w)) || hasPhrase(`${TONE} ${HEARD}`, [text])) return "taken";
   if (new Set(unusual(words)).size < 2 || words.join("").length < MIN_LETTERS) return "common";
   return null;
 }

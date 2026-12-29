@@ -8,6 +8,8 @@ D230: the browser itself, the site rules it asks before it opens anything, the [
 
 One page at a time, in a `WebContentsView` with its own saved profile. The page always sits in a window: a hidden one, or Studio's while it is shown. It is moved between them, never loaded again. When Studio's window closes, the page goes back to the hidden one and carries on. When Studio quits, it ends.
 
+Studio's own window (`electron/studio-window.ts`) is a `BaseWindow` that holds everything Studio draws in one see-through view. A page put in the window goes below that view, so what Studio draws can lie over it. A `BrowserWindow` can't do that: its own drawing stays below any view that is added, also after being moved (tried on GitHub's machines, 29 December 2026).
+
 The main process calls `StudioBrowser` (`browser.ts`):
 
 | Call | What it does |

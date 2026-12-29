@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 const E2E_DIR = fileURLToPath(new URL("../e2e/", import.meta.url));
 const HARNESS = "electron-harness.ts";
-const LAUNCHES = /electron\.launch\s*\(|new\s+BrowserWindow\s*\(/;
+const LAUNCHES = /electron\.launch\s*\(|new\s+(?:Base|Browser)Window\s*\(/;
 // Comments may name the calls; code (template strings included) may not.
 const COMMENTS = /\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm;
 
