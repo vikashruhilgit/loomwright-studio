@@ -19,6 +19,7 @@ import type { GuardProxy } from "./guard-proxy";
 import { placeIn } from "./place-in";
 import { addressFor } from "./typed";
 import type { BrowserReason } from "./types";
+import { unasked } from "./unasked";
 
 /** No `persist:`: Chromium keeps it in memory and writes nothing. */
 const PARTITION = "studio-own-tabs";
@@ -249,8 +250,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       });
     });
     store.webRequest.onBeforeSendHeaders((details, answer) => {
-      // A background worker outlives its page and could answer for a site later without the site being asked.
-      answer({ cancel: Object.keys(details.requestHeaders).some((name) => name.toLowerCase() === "service-worker") });
+      answer({ cancel: unasked(details.requestHeaders) !== undefined });
     });
     store.webRequest.onHeadersReceived((details, answer) => {
       if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") return answer({});

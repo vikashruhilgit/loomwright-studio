@@ -385,6 +385,10 @@ describe("what a page may reach", () => {
     const answer = vi.fn();
     (web.get("onBeforeSendHeaders") as Listener)({ requestHeaders: { "Service-Worker": "script" } } as never, answer as never);
     expect(answer).toHaveBeenCalledWith({ cancel: true });
+    // Nor does a page come in ahead of its opening: it would open without the rules below.
+    const ahead = vi.fn();
+    (web.get("onBeforeSendHeaders") as Listener)({ requestHeaders: { "Sec-Purpose": "prefetch" } } as never, ahead as never);
+    expect(ahead).toHaveBeenCalledWith({ cancel: true });
     (web.get("onHeadersReceived") as Listener)({ resourceType: "mainFrame", responseHeaders: { "Content-Security-Policy": ["img-src 'self'"], a: ["b"] } } as never, answer as never);
     const headers = (answer.mock.calls[1]?.[0] as { responseHeaders: Record<string, string[]> }).responseHeaders;
     expect(headers["a"]).toEqual(["b"]);

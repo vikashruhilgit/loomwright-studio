@@ -120,7 +120,7 @@ test("this computer and its network can't be opened, however they are written or
   const here = `http://127.0.0.1:${pages.port}/secret`;
   expect(await inside(`fetch(${JSON.stringify(here)}, { mode: "no-cors" }).then(() => "reached", () => "refused")`)).toBe("refused");
   await inside(`{ const f = document.createElement("iframe"); f.src = ${JSON.stringify(here)}; document.body.append(f); } 1`);
-  // Nor by fetching ahead. On its own site a page may.
+  // Nor by fetching ahead.
   await inside(`{
     const s = document.createElement("script"); s.type = "speculationrules";
     const urls = [${JSON.stringify(here)}, "http://one.test/ahead"];
@@ -129,7 +129,7 @@ test("this computer and its network can't be opened, however they are written or
     for (const rel of ["prefetch", "preload", "prerender", "preconnect", "dns-prefetch"]) { const l = document.createElement("link"); l.rel = rel; l.as = "fetch"; l.href = ${JSON.stringify(here)}; document.head.append(l); }
   } 1`);
   await page.waitForTimeout(1_500);
-  expect(pages.asked.filter((a) => a.includes("127.0.0.1") || a.includes("secret"))).toEqual([]);
+  expect(pages.asked.filter((a) => a.includes("127.0.0.1") || a.includes("secret") || a.includes("ahead"))).toEqual([]);
   await inside(`setTimeout(() => { location.href = ${JSON.stringify(here)} }, 0); 1`);
   await expect(page.getByTestId("own-note")).toContainText("or your own network");
   await expect(field()).toHaveValue("http://one.test/");
