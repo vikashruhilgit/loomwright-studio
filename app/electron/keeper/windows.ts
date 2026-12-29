@@ -11,26 +11,46 @@ export const KERNEL_ARGS = ["-u", "root", "--cd", "/", "--exec", "/opt/studio/st
 export const WSL_ENV = { WSL_UTF8: "1" } as const;
 
 /** By its full path: a program of the same name in another folder is never taken for Windows' own. */
-const system = (name: string): string => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
+export const system = (name: string): string => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
 export const wslExe = (): string => system("wsl.exe");
 
 const LINUXES = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
 
-/** `text` is `reg.exe query`'s answer about every Linux of this user. */
-export const listsLinux = (text: string): boolean => text.split(/\r?\n/).some((line) => new RegExp(`^\\s*DistributionName\\s+REG_SZ\\s+${STUDIO_LINUX}\\s*$`, "i").test(line));
-
 /**
- * Whether this user has Studio's Linux. From Windows' registry, because `wsl.exe` on a PC without WSL offers to install
- * it. When Windows doesn't answer it says yes: the start then fails with its own reason, and is tried again.
+ * Studio's Linux as Windows lists it. `whole` is WSL's own word for it: WSL writes the state 1 as the last step of
+ * bringing one in, and another number before that. So a half-made one is never taken for the owner's, nor the other way
+ * round. `unknown`: Windows didn't answer.
  */
-export function hasLinux(): Promise<boolean> {
+export type ListedLinux = { readonly state: "none" | "whole" | "unknown" } | { readonly state: "half"; readonly folder: string };
+
+/** Whether this is the folder Studio puts its own Linux in. By its end: `reg.exe` may not print the owner's name as it is written. */
+export const inStudiosFolder = (folder: string): boolean => /\\LoomwrightStudio\\linux\\?$/i.test(folder);
+
+/** `text` is `reg.exe query`'s answer about every Linux of this user: a line for each one's key, then its values. */
+export function linuxIn(text: string): ListedLinux {
+  for (const one of text.split(/^(?=HKEY_)/m)) {
+    const value = (name: string): string | undefined => new RegExp(`^\\s+${name}\\s+REG_\\w+\\s+(.*?)\\s*$`, "im").exec(one)?.[1];
+    if (value("DistributionName")?.toLowerCase() !== STUDIO_LINUX.toLowerCase()) continue;
+    if (Number(value("State")) === 1) return { state: "whole" };
+    return { state: "half", folder: (value("BasePath") ?? "").replace(/^\\\\\?\\/, "") };
+  }
+  return { state: "none" };
+}
+
+/** From Windows' registry, because `wsl.exe` on a PC without WSL offers to install it. */
+export function studiosLinux(): Promise<ListedLinux> {
   return new Promise((done) => {
-    execFile(system("reg.exe"), ["query", LINUXES, "/s", "/v", "DistributionName"], { encoding: "utf8", timeout: 10_000, windowsHide: true }, (err, stdout) => {
+    execFile(system("reg.exe"), ["query", LINUXES, "/s"], { encoding: "utf8", timeout: 10_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       // 1 is reg.exe's "not there".
-      if (err !== null && err.code !== 1) return done(true);
-      done(listsLinux(stdout));
+      done(err !== null && err.code !== 1 ? { state: "unknown" } : linuxIn(stdout));
     });
   });
+}
+
+/** Whether there is a Linux to start the kernel in. When Windows doesn't answer it says yes: the start then fails with its own reason, and is tried again. */
+export async function hasLinux(): Promise<boolean> {
+  const { state } = await studiosLinux();
+  return state === "whole" || state === "unknown";
 }
 
 const REACHED_WITHIN_MS = 30_000;

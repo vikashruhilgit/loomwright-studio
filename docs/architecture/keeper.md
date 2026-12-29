@@ -9,7 +9,7 @@ It is the same program as the app, started with the word `keeper`. It has no win
 - **It starts** when the owner signs in to Windows and each time Studio is opened. For the sign-in it puts itself in Windows' own list of startup apps, for this user only and with no administrator. If the owner switches it off there, it stays off, and opening Studio still starts it. Only the packaged app does this.
 - **One at a time.** A second one ends. If the kernel had ended for good, the first then tries it once more.
 - **Quitting Studio** doesn't end it. When the keeper ends, however hard, the kernel's pipe closes and the kernel stops too.
-- **Without Studio's Linux** (`LoomwrightStudio` in WSL) it says so in the log and ends. It reads that from the registry, because `wsl.exe` offers to install WSL where it is missing.
+- **Without Studio's Linux** (`LoomwrightStudio` in WSL), or with one that isn't whole, it says so in the log and ends. [The first start](windows-setup.md) brings it in. It reads that from the registry, because `wsl.exe` offers to install WSL where it is missing.
 - **If the keeper itself fails,** nothing starts it until Studio is opened or the owner signs in again.
 
 ## The kernel's life
@@ -25,6 +25,9 @@ The keeper runs `/opt/studio/start` as root through `wsl.exe`. That closes Linux
 
 `keys.json` in the keeper's own folder, `%APPDATA%\Loomwright Studio\keeper`. Each value is encrypted for this Windows user with Electron's `safeStorage`. Any program the owner runs can decrypt it, as D238 accepts.
 
+- **What locks the values is on the disk before the kernel starts.** Electron makes that key at the keeper's very first start and writes it to `Local State`, locked by Windows for this user, up to ten seconds later. A keeper that was ended in between, as an update does, lost every saved key. So the very first start of the kernel waits for it; later ones find it there.
+- **While it isn't there, there is no kernel, so nothing can be saved or written over.** After 30 seconds a notification and the log say so. The keeper goes on waiting and starts the kernel once it is there. When not one saved key can be opened, the keeper first waits 15 seconds, because the lock on the disk may still be the old one.
+- `keys.json` is written through to the disk with each change.
 - A key that can't be decrypted stays in the file, and the log names it.
 - A damaged file is kept as `keys.damaged.json`.
 - A file that Windows won't give stops the start, so no key is ever taken for missing and written over.

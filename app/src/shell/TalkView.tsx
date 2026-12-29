@@ -143,10 +143,11 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   }, [killed, phase, talk]);
 
   const on = phase === "starting" || phase === "on";
+  const line = keychain ? "Waiting for your answer: microphone off" : on ? "Talking: microphone on" : trying ? "Trying your phrase: microphone on" : held ? "On hold: microphone off" : "Off: microphone off";
   return (
     <div className="talk-control" data-testid="talk-control">
-      <span className="talk-mic" data-on={(on && !keychain) || trying ? "" : undefined} data-testid="talk-mic">
-        {keychain ? "Waiting for your answer: microphone off" : on ? "Talking: microphone on" : trying ? "Trying your phrase: microphone on" : held ? "On hold: microphone off" : "Off: microphone off"}
+      <span className="talk-mic" data-on={(on && !keychain) || trying ? "" : undefined} title={line} data-testid="talk-mic">
+        {line}
       </span>
       <Button size="row" variant={held ? "primary" : "secondary"} icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
         {on ? "End talk" : held ? "Carry on" : "Start talk"}

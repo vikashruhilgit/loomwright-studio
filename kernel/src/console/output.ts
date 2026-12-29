@@ -10,7 +10,7 @@
 // terminal. Mechanism only (invariant 1): the caps are fixed bounds, and there
 // is no retention policy beyond them. See docs/architecture/session-output.md.
 //
-// An email's text is never stored (D214, `EMAIL_TEXT_NOT_KEPT`).
+// An email's text is never stored (D214, `EMAIL_TEXT_NOT_KEPT`), nor a calendar event's (D265, `CALENDAR_TEXT_NOT_KEPT`).
 //
 // Type-only imports of the SDK and the store: the `studio` CLI loads this
 // module through the feature registry.
@@ -200,6 +200,11 @@ export const EMAIL_TEXT_NOT_KEPT = "email text not kept";
  * (`integrations/email/tools.ts`). Read from the text and not from the call, so a lost call row or a restart keeps nothing.
  */
 const EMAIL_RESULT = /<untrusted-data source="email:/;
+/** The same for a calendar's events (D265, `integrations/calendar/tools.ts`). */
+export const CALENDAR_TEXT_NOT_KEPT = "calendar text not kept";
+const CALENDAR_RESULT = /<untrusted-data source="calendar:/;
+/** `result`, or what is kept in its place. */
+const keptResult = (result: string): string => (EMAIL_RESULT.test(result) ? EMAIL_TEXT_NOT_KEPT : CALENDAR_RESULT.test(result) ? CALENDAR_TEXT_NOT_KEPT : result);
 
 /** The content rows one SDK message maps to, in order. The message is untrusted data: every field is checked. */
 function mapMessage(message: SDKMessage): MappedRow[] {
@@ -227,7 +232,7 @@ function mapMessage(message: SDKMessage): MappedRow[] {
         });
       } else if (m.type === "user" && block.type === "tool_result") {
         const result = toolResultText(block.content);
-        const { text, cut } = cutText(EMAIL_RESULT.test(result) ? EMAIL_TEXT_NOT_KEPT : result, TOOL_JSON_CUT);
+        const { text, cut } = cutText(keptResult(result), TOOL_JSON_CUT);
         rows.push({
           kind: "tool_result",
           payload: {

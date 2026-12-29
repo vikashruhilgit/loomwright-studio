@@ -15,6 +15,8 @@ import type {
   KernelConnectionState,
   KernelLogReveal,
   MicrophoneState,
+  SetupAction,
+  SetupState,
   StudioBridge,
   PhraseHeard,
   PhraseTry,
@@ -29,7 +31,7 @@ import type {
   VoicePlayed,
   VoiceSettings,
 } from "../src/api/contract";
-import { CHANNELS } from "./channels";
+import { CHANNELS, PLAYS_WINDOWS } from "./channels";
 
 /** Subscribe to a main -> renderer channel; the listener gets only the payload, never the IPC event. */
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
@@ -82,7 +84,17 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
   },
 };
 
-const WINDOWS = process.platform === "win32";
+/** The main process adds the second one, and only when it plays a Windows PC for a test (`setup/stand-in.ts`). */
+const WINDOWS = process.platform === "win32" || process.argv.includes(PLAYS_WINDOWS);
+
+/** The first start on a Windows PC. An action is a word from a fixed list, never a command or a path. */
+const setup: Pick<StudioBridge, "setup"> = {
+  setup: {
+    get: () => ipcRenderer.invoke(CHANNELS.setupGet) as Promise<SetupState>,
+    press: (action: SetupAction) => ipcRenderer.invoke(CHANNELS.setupPress, action) as Promise<void>,
+    onState: (listener: (state: SetupState) => void) => listen(CHANNELS.setupState, listener),
+  },
+};
 
 const api: StudioBridge = {
   // The computer's name and nothing more. Anything but Windows reads as the Mac, so a Linux test run shows the Mac's screens.
@@ -118,7 +130,7 @@ const api: StudioBridge = {
     onAsked: (listener: () => void) => listen(CHANNELS.quitAsked, () => listener()),
     answer: (how: "close" | "quit" | "cancel") => ipcRenderer.invoke(CHANNELS.quitAnswer, how) as Promise<void>,
   },
-  ...(WINDOWS ? {} : talking),
+  ...(WINDOWS ? setup : talking),
 };
 
 contextBridge.exposeInMainWorld("api", api);
