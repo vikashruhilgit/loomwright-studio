@@ -179,6 +179,16 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 **Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The store is in memory, so quitting Studio ends every tab, cookie and sign-in.
 
+**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. Nothing opens a kept tab yet, so every tab is an ordinary one today. The rules are there already:
+
+- A page in an ordinary tab can't open a kept tab, whatever address it names.
+- What a kept page opens in a new tab stays kept only if `storeFor` says so. The rest opens as an ordinary tab, without the kept cookies.
+- Only an address the owner types can move a tab to the other store. It gets a new page there and loses its way back.
+- A kept page that moves itself to another site stays in the kept store, so the separation isn't complete.
+- `end("kept")` closes the kept tabs and their proxy together. It doesn't empty the store.
+
+The main process also remembers which addresses a store's pages and frames came from and which hosts a tab was on, for signing out of one site later. The window, the kernel and the log get neither.
+
 | What a page can't have | How |
 |---|---|
 | An address on this computer or its own network | Refused before anything is asked for, for the page and all its parts, WebSockets too; names are looked up and judged again by the proxy when it connects |
