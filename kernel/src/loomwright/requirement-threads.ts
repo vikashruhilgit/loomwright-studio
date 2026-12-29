@@ -30,7 +30,7 @@
 // already have, and a changed command is held or refused again by the same rail. Imports no Agent SDK and no session manager (the start function is injected).
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { host } from "../host/current.js";
-import { errorMessage } from "../loop/internal.js";
+import { NO_REF, appendEvent, errorMessage } from "../loop/internal.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { cutShortWords, isSilent } from "../sessions/ending.js";
 import { hasEnded } from "../sessions/types.js";
@@ -414,19 +414,25 @@ function turnTextOf(text: string): string {
   return text.length > MAX_TURN_TEXT ? `${text.slice(0, MAX_TURN_TEXT - 1)}…` : text;
 }
 
-/** D259: the conversations whose approved step waits for their project; the due work asks for them again. */
-const waitingThreads = new WeakMap<Store, Set<number>>();
+/**
+ * D259: an approved step (`approval_id`) began (`waits`) or stopped waiting for its project. The newest row counts, so the
+ * wait outlives a restart. Only such a step is asked for again; one held for another reason waits for the owner.
+ */
+const RELAY_WAITS_EVENT = "requirement_relay_waits";
+const RELAY_WAITS = `(SELECT json_extract(e.payload_json, '$.waits') FROM events e WHERE e.kind = '${RELAY_WAITS_EVENT}' AND json_extract(e.payload_json, '$.approval_id') = r.approval_id ORDER BY e.id DESC LIMIT 1) = 1`;
 
+function noteWaits(store: Store, threadId: number, waits: boolean, at: string): void {
+  const rows = store.prepare<[number], { approval_id: number; waits: number }>(`SELECT r.approval_id, COALESCE(${RELAY_WAITS}, 0) AS waits FROM requirement_relays r WHERE r.thread_id = ? AND r.turn_id IS NULL AND r.decision = 'approved'`).all(threadId);
+  for (const r of rows) if ((r.waits === 1) !== waits) appendEvent(store, RELAY_WAITS_EVENT, NO_REF, { approval_id: r.approval_id, waits }, at);
+}
+
+/** The due work: asks again for each approved step that waits for its project. */
 export async function drainWaitingRelays(deps: RequirementThreadDeps): Promise<void> {
-  const store = deps.actions.store;
   if (deps.actions.runWaits === undefined) return;
-  let waiting = waitingThreads.get(store);
-  if (waiting === undefined) {
-    // The kernel has just started: what waited when the last one ended is only in the store.
-    waiting = new Set(store.prepare<[], number>("SELECT DISTINCT thread_id FROM requirement_relays WHERE turn_id IS NULL AND decision = 'approved'").pluck().all());
-    waitingThreads.set(store, waiting);
-  }
-  const ids = [...waiting];
+  const ids = deps.actions.store
+    .prepare<[], number>(`SELECT DISTINCT r.thread_id FROM requirement_relays r JOIN requirement_threads t ON t.id = r.thread_id AND t.status = 'open' WHERE r.turn_id IS NULL AND r.decision = 'approved' AND ${RELAY_WAITS}`)
+    .pluck()
+    .all();
   for (const id of ids) await drainRequirementRelays(deps, id);
 }
 
@@ -436,7 +442,6 @@ export async function drainWaitingRelays(deps: RequirementThreadDeps): Promise<v
  */
 export async function drainRequirementRelays(deps: RequirementThreadDeps, threadId: number): Promise<ThreadAnswer | undefined> {
   const store = deps.actions.store;
-  waitingThreads.get(store)?.delete(threadId);
   // A turn the kernel left `running` when it stopped is closed first, or it would hold the relay until the next read.
   reconcileRequirementTurns(deps);
   const thread = getThread(store, threadId);
@@ -451,7 +456,7 @@ export async function drainRequirementRelays(deps: RequirementThreadDeps, thread
   if (session === undefined || !hasEnded(session.status) || session.status === "interrupted" || session.status === "orphaned") return undefined;
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
   if (!shape.ok) {
-    if (shape.error === "project_busy") waitingThreads.get(store)?.add(threadId);
+    noteWaits(store, threadId, shape.error === "project_busy", deps.actions.now().toISOString());
     return undefined;
   }
   const now = deps.actions.now().toISOString();

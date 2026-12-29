@@ -543,26 +543,42 @@ describe("an owner decision on a conversation's card", () => {
     expect(fake.started).toHaveLength(2);
   });
 
-  it("an approved step waits while a box has the project, and the due work starts it (D259)", async () => {
-    const { deps, fake } = await threadWithEndedTurn();
-    let waits: string | undefined = "Not now.";
-    const held = { ...deps, actions: { ...deps.actions, runWaits: () => waits } };
+  /** An approved step of a conversation whose session has ended, and a restart: the same data, nothing in memory. */
+  async function approvedStep(refusal: Partial<CockpitActionDeps>) {
+    const { deps, fake, thread } = await threadWithEndedTurn();
     fake.end(300, "completed");
     await flush();
     store.pragma("foreign_keys = OFF");
     approval(73, 300, "approved");
     relayRequirementDecision(store, "approval:73", T0);
-    const thread = threadTurns(store, 1)[0]!.thread_id;
-    await drainRequirementRelays(held, thread);
-    // Nothing in this process knows of it yet, as after a restart: the due work finds it in the store.
-    await drainWaitingRelays(held);
-    await drainWaitingRelays(held);
-    const before = fake.started.length;
-    waits = undefined;
-    await drainWaitingRelays(held);
-    expect([before, fake.started.length]).toEqual([1, 2]);
-    await drainWaitingRelays(held);
+    const depsNow = (over: Partial<CockpitActionDeps>) => ({ ...deps, actions: { ...deps.actions, store, runWaits: () => undefined, ...over } });
+    await drainRequirementRelays(depsNow(refusal), thread);
+    await drainWaitingRelays(depsNow(refusal));
+    const { dataDir } = store;
+    store.close();
+    store = new Store({ dataDir });
+    return { fake, depsNow };
+  }
+
+  it("an approved step that waits for its project starts by itself when that is free, also after a restart (D259)", async () => {
+    const { fake, depsNow } = await approvedStep({ runWaits: () => "Not now." });
+    await drainWaitingRelays(depsNow({ runWaits: () => "Not now." }));
+    expect(fake.started).toHaveLength(1);
+    await drainWaitingRelays(depsNow({}));
     expect(fake.started).toHaveLength(2);
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(2);
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'requirement_relay_waits'").pluck().get()).toBe(1);
+  });
+
+  it("one that waits for another reason is left for the owner's next message, also after a restart and after a wait for the project", async () => {
+    const { fake, depsNow } = await approvedStep({ killSwitchEngaged: () => true });
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(1);
+    await drainRequirementRelays(depsNow({ runWaits: () => "Not now." }), 1);
+    await drainWaitingRelays(depsNow({ killSwitchEngaged: () => true }));
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(1);
   });
 
   it("a denial starts nothing and is told in the owner's next message", async () => {
