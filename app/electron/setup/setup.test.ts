@@ -2,11 +2,14 @@
 // asked before the owner's yes. What Windows really answers is tried on a Windows machine
 // (`e2e/windows-first-start.spec.ts`).
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SetupState, WindowsPc } from "../../src/api/contract";
 import { SetupError, blockOf, createSetup } from "./setup";
 import type { FoundLinux, PcReading, SavedSetup, Setup, SetupPc, TurnedOn } from "./setup";
-import { NEXT_SIGN_IN, readingOf, stopOf, windowsPc } from "./windows";
+import { NEXT_SIGN_IN, copyIn, readingOf, stopOf, windowsPc } from "./windows";
 
 const PC: WindowsPc = { build: 26_100, chip_fits: true, memory_gb: 16, drive: "C:", free_gb: 212, virtualization: "on", linux: "off" };
 const reading = (pc: Partial<WindowsPc> = {}, started = pc.linux === "on" || pc.linux === "old"): PcReading => ({ pc: { ...PC, ...pc }, started });
@@ -360,5 +363,22 @@ describe.skipIf(process.platform !== "win32" || process.env.CI === undefined)("o
     expect(list()).toMatch(new RegExp(`${NEXT_SIGN_IN}\\s+REG_SZ\\s+"C:\\\\Program Files\\\\A Studio\\\\Studio.exe"`));
     await pc.openAtNextSignIn(false);
     expect(list()).not.toContain(NEXT_SIGN_IN);
+  });
+});
+
+describe("copying Linux in", () => {
+  // `wsl.exe` starts a second one that has the same output. Ending the first leaves that one, and it may be what hangs.
+  it("gives up on WSL that has stopped, also when another program of WSL's still holds its output", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "copy-in-"));
+    try {
+      writeFileSync(join(dir, "linux"), "x");
+      const second = `setTimeout(() => {}, 4000)`;
+      const first = `console.log("begun"); require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(second)}], { stdio: "inherit" }); ${second}`;
+      const began = Date.now();
+      expect(await copyIn(join(dir, "linux"), () => undefined, [process.execPath, "-e", first], 1000)).toMatchObject({ code: null });
+      expect(Date.now() - began).toBeLessThan(3000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
