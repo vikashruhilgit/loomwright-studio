@@ -23,9 +23,11 @@ if (process.env.GITHUB_ACTIONS !== "true") {
   process.exit(1);
 }
 
+/** An answer, or "no answer" after a while: a hidden page may never give one. */
+const soon = <V,>(asked: Promise<V> | undefined, ms = 5_000): Promise<V | "no answer"> => Promise.race([asked ?? Promise.resolve("no answer" as const), wait(ms).then(() => "no answer" as const)]);
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 // The page tries to be above everything, never stops drawing, and counts whatever input it notices.
-const PAGE = `<!doctype html><title>The page</title><style>html{background:#ff00ff}body{margin:0;height:9000px}
+const PAGE = `<!doctype html><title>The page</title><style>::-webkit-scrollbar{display:none}html{background:#ff00ff}body{margin:0;height:9000px}
 #top{position:fixed;inset:0;z-index:2147483647;background:#ff00ff}#run{position:fixed;left:0;top:0;height:4px;background:#d000d0;z-index:2147483647}</style>
 <div id=top></div><div id=run></div><script>window.n={};window.frames_=0;
 for(const k of ["wheel","scroll","mousemove","mousedown","mouseup","click","contextmenu","keydown","input","focus","pointermove"])addEventListener(k,()=>n[k]=(n[k]||0)+1,true);
@@ -246,8 +248,10 @@ async function trial(): Promise<void> {
   };
   await inStudio("trial.dialog();0");
   await covers("dialog", '[data-testid="quit-card"]');
-  const own = await pageOf()?.capturePage();
-  if (own !== undefined && browser.state().shown) {
+  // Today the page is hidden now, and a hidden page gives no picture.
+  if (browser.state().shown) {
+    const own = await soon(pageOf()?.capturePage());
+    if (own === "no answer") throw new Error("no picture of the page");
     const { width, height } = own.getSize();
     const pixels = own.toBitmap();
     let other = 0;
@@ -255,8 +259,9 @@ async function trial(): Promise<void> {
     must("nothing Studio draws is in the page's own picture", width > 0 && other / (width * height) < 0.01, { width, height, other });
   }
   // The page does what it can to come above.
-  say("the page asks for the whole screen", await inPage("document.documentElement.requestFullscreen().then(()=>'given',()=>'refused')"));
-  await inPage("window.focus();0");
+  say("the page asks for the whole screen", await soon(inPage("document.documentElement.requestFullscreen().then(()=>'given',()=>'refused')")));
+  must("it doesn't get the whole screen", !win.isFullScreen() && (await soon(inPage("innerWidth"))) === Math.round(box.width), await soon(inPage("innerWidth")));
+  await soon(inPage("window.focus();0"));
   pageOf()?.focus();
   await wait(500);
   const card = (await rectOf('[data-testid="quit-card"]')) as Rect;
