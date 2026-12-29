@@ -44,7 +44,7 @@ Pressing anything other than a link is not offered. A refusal is `{ ok: false, r
 | Client certificates, and a site's name-and-password question | Answered with none |
 | Studio's preload, Node, files | The page has no preload and no Node, and runs in Chromium's sandbox |
 
-**Names and addresses.** Chromium looks names up by itself, so a check made first proves nothing about the connection made later. `guard-proxy.ts` closes that gap: while a page is open, its profile can only connect through a small proxy inside Studio. The proxy looks the name up, judges every answer, and connects to exactly the address it judged. It listens on this Mac only, with a new password for each page. https passes through it sealed.
+**Names and addresses.** Chromium looks names up by itself, so a check made first proves nothing about the connection made later. `guard-proxy.ts` closes that gap: while a page is open, its profile can only connect through a small proxy inside Studio. The proxy looks the name up, judges every answer, and connects to exactly the address it judged. A name that isn't found within 10 seconds counts as not found. It listens on this Mac only, with a new password for each page. https passes through it sealed.
 
 Two consequences: the browser doesn't use a proxy set in macOS, and a site that is only reachable over a VPN's private addresses doesn't open.
 

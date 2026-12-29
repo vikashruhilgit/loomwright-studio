@@ -699,19 +699,23 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
 - [ ] **Owner: where an update of Studio on Windows comes from, and whether it is signed** ([D276](decisions/D276.md)). Not built, because it needs the owner's choice of a public download and a certificate: looking for a newer version, fetching it, and checking its signature. It comes up again when someone else is to use Studio on Windows. Until then the owner opens a newer installer file by hand.
 - [ ] **Why the kernel sometimes isn't back after a newer installer** (cause not found). The installer opens Studio again, and then no [keeper](architecture/keeper.md) runs, so nothing starts the kernel. Studio didn't recover by itself in four minutes; ending Studio and WSL and opening Studio again did it, the one time that was tried. Repeated on GitHub's Windows machine on 2026-12-29: 2 of 198 updates with the code from before [D276](decisions/D276.md), 0 of 101 with two versions of D276's. That is too few to call one better, and the installer check of D276's own pull request failed once as well. Not known: whether Studio didn't start the keeper, or the keeper ended before it wrote a line. The last 158 of the 198 were recorded program by program, and none of them failed. Since then the kernel's log says each time Studio starts the keeper and how that one ended ([the log](architecture/keeper.md#the-log)): read it when it happens again.
-- [ ] **Why whole jobs stand still on GitHub's Windows machine** (cause not found). It happened 13 times between 27 December 2026, 18:00 and 29 December, 11:00 UTC, and only in jobs that use WSL:
+- [ ] **Why whole jobs stand still on GitHub's Windows machine** (cause not found). It happened 16 times between 27 December 2026, 18:00 and 29 December, 13:00 UTC, and only in jobs that use WSL:
 
   | Job | Ran to its end | Stood still |
   |---|---|---|
-  | the first start on Windows | 38 | 5 |
-  | kernel in Linux on Windows | 186 | 4 |
-  | in WSL2 on Windows | 71 | 2 |
-  | the packaged app keeps its kernel | 68 | 2 |
-  | the installer | 46 | 0 |
-  | the kernel's update | 15 | 0 |
-  | app on Windows (no WSL) | 173 | 0 |
+  | the first start on Windows | 42 | 5 |
+  | kernel in Linux on Windows | 192 | 4 |
+  | in WSL2 on Windows | 75 | 2 |
+  | the packaged app keeps its kernel | 80 | 5 |
+  | the installer | 50 | 0 |
+  | the kernel's update | 19 | 0 |
+  | app on Windows (no WSL) | 179 | 0 |
 
-  "kernel in Linux on Windows" doesn't use Studio's app, so the app isn't needed for it. No log was left. In 11 of the 13, GitHub's limit for the step had passed by 7 minutes or more and nothing had ended it. So it looks like the machine and not one program, and one more limit on the same machine would hardly help. The first start's test now has a step for each stage, because GitHub keeps which step it was, and a limit from outside for a test that hangs alone ([tests](architecture/windows-setup.md#tests)). The other jobs have neither. Not known: whether a real PC can do the same.
+  "kernel in Linux on Windows" doesn't use Studio's app, so the app isn't needed for it. No log was left. In 14 of the 16, GitHub's limit for the step had passed by 7 minutes or more and nothing had ended it. So it looks like the machine and not one program, and one more limit on the same machine would hardly help. The first start's test now has a step for each stage, because GitHub keeps which step it was, and a limit from outside for a test that hangs alone ([tests](architecture/windows-setup.md#tests)). The other jobs have neither.
+
+  Two of the five in "the packaged app keeps its kernel" came on the branch with the owner's own tabs, in three runs of it. So that job ran six times more on the branch's code and six times on main's: none stood still on the branch's, one on main's. Nothing points at the branch. One of its six did hang while the source was fetched, before WSL was used. That is something else and isn't counted above: GitHub's limit ended it, and its log was kept.
+
+  Not known: whether a real PC can do the same.
 - [ ] On a real PC, [the kernel's update](architecture/windows-updates.md): with real sessions running, and from one real build to a later one. GitHub's machine only tried one build under two names.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
 
