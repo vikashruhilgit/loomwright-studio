@@ -27,6 +27,8 @@ import { workspaceLink } from "./route";
 import { ThreadDrafts } from "./ThreadDrafts";
 import { useReadSoon, useWaitingCards } from "./waiting-cards";
 import { draftCount } from "./requirement-groups";
+import { TalkInBox, TalkingBox, useTalkingHere } from "../../shell/TalkInBox";
+import { requirementDraft, talkOf } from "../../shell/TalkView";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
@@ -116,8 +118,8 @@ function ThreadFile({ api, workspace, file }: { readonly api: StudioBridge; read
  * The reply box: the one message box (D279), with Stop while a turn runs. D272: while it is empty, the choice the newest
  * answer recommends waits in it in grey and the others stand under it; pressing one only fills the box.
  */
-function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonly api: StudioBridge; readonly thread: number; readonly last: RequirementTurn | undefined; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
-  const [text, setText] = useDraft(`requirement-reply:${thread}`, "");
+function ReplyBox({ api, workspace, thread, last, running, liveSession, onSent }: { readonly api: StudioBridge; readonly workspace: number; readonly thread: number; readonly last: RequirementTurn | undefined; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
+  const [text, setText] = useDraft(requirementDraft(thread), "");
   const [busy, setBusy] = useState(false);
   /** The session Stop was pressed for: pressed until its turn is over. */
   const [stopping, setStopping] = useState<number | null>(null);
@@ -159,6 +161,21 @@ function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonl
       onSent();
     });
   };
+  // D281: during a talk in this chat the box shows the talk, and gives the cursor back after it.
+  const talking = useTalkingHere(api, thread, onSent);
+  const talked = useRef(false);
+  useEffect(() => {
+    if (talked.current && !talking && (document.activeElement === null || document.activeElement === document.body)) box.current?.focus({ preventScroll: true });
+    talked.current = talking;
+  }, [talking]);
+  if (talking) {
+    return (
+      <div className="lw-req-replybox" role="group" aria-label="Reply">
+        <TalkingBox api={api} stop={running && liveSession !== null && stopping !== liveSession ? stop : undefined} />
+        <FailureText failure={problem} className="loomwright-problem" testId="lw-req-reply-problem" />
+      </div>
+    );
+  }
   return (
     <div className="lw-req-replybox" role="group" aria-label="Reply">
       <Composer
@@ -177,6 +194,7 @@ function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonl
         // One turn at a time: the kernel takes the next message once this answer is there.
         note="You can send this when the answer is there."
         stop={running ? { onStop: stop, stopping: stopping !== null && stopping === liveSession, disabled: liveSession === null, label: "Stop the product owner's answer", testId: "lw-req-stop" } : undefined}
+        tool={<TalkInBox api={api} chat={{ workspace, thread }} />}
         suggested={{ shown: suggested.grey !== undefined, hint: suggested.hint }}
         data-testid="lw-req-reply-text"
       />
@@ -233,8 +251,11 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
     setProblem(null);
     void closeRequirementThread(api, thread).then((r) => {
       setClosing(false);
-      if (r.kind === "ok") polled.reload();
-      else setProblem(replyFailed(r, { action: "Close a requirement chat", request: "POST /loomwright/requirement-threads/:id/close", undone: "nothing was closed", check: "Look at the chat before you press it again." }));
+      if (r.kind === "ok") {
+        const talk = talkOf(api);
+        if (talk.snapshot().chat?.thread === thread) talk.stop();
+        polled.reload();
+      } else setProblem(replyFailed(r, { action: "Close a requirement chat", request: "POST /loomwright/requirement-threads/:id/close", undone: "nothing was closed", check: "Look at the chat before you press it again." }));
     });
   };
   return (
@@ -295,7 +316,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
       {t.status === "closed" ? (
         <Note testId="lw-req-closed">This conversation is closed. Start a new one from the Requirements list, or Discuss one of its files.</Note>
       ) : (
-        <ReplyBox api={api} thread={t.id} last={t.turns_list.at(-1)} running={running} liveSession={t.live_session?.id ?? null} onSent={polled.reload} />
+        <ReplyBox api={api} workspace={workspace} thread={t.id} last={t.turns_list.at(-1)} running={running} liveSession={t.live_session?.id ?? null} onSent={polled.reload} />
       )}
     </div>
   );

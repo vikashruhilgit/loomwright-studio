@@ -604,6 +604,16 @@ Checked with stand-ins only. Not tried with the real model or a real voice. To c
 - [ ] Talk in the room rarely joins a request, and Wright leaves it out when it does.
 - [ ] The tokens of a stopped turn show with the next one. Those of a model call cut off in the middle may be missing.
 
+### D281: talking to the product owner (NEEDS VERIFICATION on the owner's first try)
+
+Checked with stand-ins only. Not tried with the real model or a real voice. To check then:
+
+- [ ] While the owner explains in pieces, the product owner answers in one or two sentences and writes no file.
+- [ ] It asks "Is that everything?" in those words, and writes the requirement after a yes or "that's all".
+- [ ] It asks in its answer, not with a question card.
+- [ ] How often added words can join. Loomwright's command may run a script first, and then they are the next message.
+- [ ] The part read aloud is short, and the choices are understood without the screen.
+
 ### D278: humour in a talk (NEEDS VERIFICATION on the owner's next talks)
 
 Checked with stand-ins only. Not tried with the real model or a real voice. To check then:

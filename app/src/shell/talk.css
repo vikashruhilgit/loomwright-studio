@@ -141,6 +141,35 @@
 .talk-strip[data-tone="danger"] .talk-state b {
   color: var(--danger);
 }
+.talk-with {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+/* A talk in a requirement chat's own message box (D281). */
+.talking-box {
+  outline: 0;
+  border-color: var(--accent);
+  cursor: default;
+}
+.talking-box[data-tone="held"] {
+  border-color: var(--border);
+}
+.talking-words {
+  max-height: calc(var(--type-chat-line) * 6);
+  margin: 0;
+  overflow-y: auto;
+  font-size: var(--type-chat-size);
+  line-height: var(--type-chat-line);
+  overflow-wrap: anywhere;
+}
+.talking-box .talk-state {
+  flex: 1;
+}
+.talking-box .btn {
+  flex: none;
+}
 .talk-hint {
   min-width: 0;
   overflow: hidden;
