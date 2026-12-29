@@ -38,6 +38,7 @@ import {
   settingsRead,
   sharedNames,
   taskLineFor,
+  STUDIO_STOPS_AT,
 } from "./model";
 import { EFFORT_LEVELS } from "./pickers";
 import { TeamView } from "./TeamView";
@@ -1253,6 +1254,10 @@ describe("New crew member", () => {
 
   it("the effort levels are the kernel's EFFORT_LEVELS (D197)", () => {
     expect([...EFFORT_LEVELS]).toEqual(kernelFrozenList(read("../../../../kernel/src/sessions/effort.ts"), "EFFORT_LEVELS"));
+  });
+
+  it("says the number of requests in a row at which the kernel stops", () => {
+    expect(/export const MAX_AGENT_CHAIN = ([0-9]+);/.exec(read("../../../../kernel/src/agents/other-chats.ts"))?.[1]).toBe(String(STUDIO_STOPS_AT));
   });
 
   it("the permission-mode select offers exactly the keys of the kernel's charter PERMISSION_MODES", async () => {

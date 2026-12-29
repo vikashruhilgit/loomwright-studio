@@ -157,8 +157,9 @@ export function taskLineFor(
 
 /** "no limit" for an unset limit; the words are the honest form of `null`, never a zero. */
 export const NO_LIMIT = "no limit";
-/** Requests in a row between agents when the owner set no number (`MAX_AGENT_CHAIN`, `kernel/src/agents/other-chats.ts`). */
-export const STUDIOS_STOP = "20 (Studio's stop)";
+/** Requests in a row between agents when the owner set no number: the app's one copy of `MAX_AGENT_CHAIN` (`kernel/src/agents/other-chats.ts`), pinned to it by `team.test.tsx`. */
+export const STUDIO_STOPS_AT = 20;
+export const STUDIOS_STOP = `${STUDIO_STOPS_AT} (Studio's stop)`;
 
 /**
  * "unknown" for a setting whose source was not read (the settings file did not

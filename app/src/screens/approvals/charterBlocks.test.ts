@@ -52,6 +52,8 @@ describe("charterBlocks", () => {
     const read = charterBlocks(CREATE);
     expect(read.never).toEqual(["Push to a git remote", "Open pull requests"]);
     expect(read.limits).toBe("200,000 tokens a day · 2 sessions at once · at most 20 requests in a row between agents (Studio's stop)");
+    // CREATE is a card from before D273. A newer one says the number, and that number is shown, not the app's copy of it.
+    expect(charterBlocks(CREATE.replace("delegation_depth not set (no limit)", "delegation_depth not set (Studio stops at 25)")).limits).toContain("at most 25 requests in a row between agents (Studio's stop)");
     expect(read.otherTools).toEqual(["Read", "Bash"]);
     expect(read.bashPrefixes).toEqual(["gh pr", "git status"]);
     expect(JSON.stringify([read.never, read.limits, read.otherTools])).not.toContain(K);

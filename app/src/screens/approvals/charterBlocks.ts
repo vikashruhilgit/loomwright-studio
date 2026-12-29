@@ -20,6 +20,7 @@
 // between two versions and the `owner/repo` names a workspace lookup may try.
 import type { McpCapability, McpConnectionKind, OwnerGrant } from "../../api/contract";
 import { count } from "../chat/continuity";
+import { STUDIO_STOPS_AT } from "../team/model";
 import { CHARTER_JOB_PREFIX, CHARTER_PURPOSE_PREFIX, CHARTER_READINESS_HEADING_PREFIX, charterDisplayParts } from "./subject";
 import type { CharterDisplayParts } from "./subject";
 
@@ -247,12 +248,12 @@ export function neverWords(category: string): string {
 // ---- the limits line --------------------------------------------------------------------
 
 /** Mirrors `limitsLine` in `kernel/src/agents/charter-tools.ts`: `<key> <n> (proposed)` or `<key> not set (no limit)`; since D273 a depth not set says where Studio stops. */
-const LIMIT_PART = /^([a-z_]+) (?:([0-9]+) \(proposed\)|not set \((?:no limit|Studio stops at 20)\))$/;
+const LIMIT_PART = /^([a-z_]+) (?:([0-9]+) \(proposed\)|not set \((?:no limit|Studio stops at ([0-9]+))\))$/;
 
-const LIMIT_WORDS: Readonly<Record<string, { readonly set: (n: number) => string; readonly unset: string }>> = Object.freeze({
+const LIMIT_WORDS: Readonly<Record<string, { readonly set: (n: number) => string; readonly unset: string | ((stop: number) => string) }>> = Object.freeze({
   tokens_per_day: { set: (n) => `${count(n)} ${n === 1 ? "token" : "tokens"} a day`, unset: "no daily token limit" },
   sessions_at_once: { set: (n) => `${count(n)} ${n === 1 ? "session" : "sessions"} at once`, unset: "no limit on sessions at once" },
-  delegation_depth: { set: (n) => `${count(n)} ${n === 1 ? "request" : "requests"} in a row between agents`, unset: "at most 20 requests in a row between agents (Studio's stop)" },
+  delegation_depth: { set: (n) => `${count(n)} ${n === 1 ? "request" : "requests"} in a row between agents`, unset: (stop) => `at most ${count(stop)} requests in a row between agents (Studio's stop)` },
 });
 
 /** The limits on one line, each in words (`200,000 tokens a day · 1 session at once · …`); a part the app does not know is its own text. */
@@ -263,7 +264,9 @@ export function limitsWords(text: string): string {
       const match = LIMIT_PART.exec(part);
       const words = match?.[1] === undefined || !Object.hasOwn(LIMIT_WORDS, match[1]) ? undefined : LIMIT_WORDS[match[1]];
       if (match === null || words === undefined) return part;
-      return match[2] === undefined ? words.unset : words.set(Number(match[2]));
+      if (match[2] !== undefined) return words.set(Number(match[2]));
+      // A card from before D273 says "no limit" for a number Studio stops at all the same.
+      return typeof words.unset === "string" ? words.unset : words.unset(match[3] === undefined ? STUDIO_STOPS_AT : Number(match[3]));
     })
     .join(" · ");
 }

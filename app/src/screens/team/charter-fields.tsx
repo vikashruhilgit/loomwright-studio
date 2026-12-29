@@ -6,7 +6,7 @@ import { Avatar } from "../../components/Avatar/Avatar";
 import { useWrightLook } from "../../components/Avatar/look";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { SelectField, TextField } from "../../components/Input/Input";
-import { AVATAR_SHAPES, type CharterForm, NEVER_CATEGORIES, PERMISSION_MODES } from "./model";
+import { AVATAR_SHAPES, type CharterForm, NEVER_CATEGORIES, PERMISSION_MODES, STUDIO_STOPS_AT } from "./model";
 import { EffortField, PickField, TextArea, modelOptions } from "./pickers";
 
 /** A hue as the owner reads it: the kernel's `crew-teal` is "teal". */
@@ -79,7 +79,7 @@ export function LimitFields({ form, set, hints = {}, errors = {}, problem, child
       <legend className="team-new-legend">Limits</legend>
       <div className="team-new-row team-new-row-3">
         {LIMITS.map(([key, label]) => (
-          <TextField key={key} label={label} inputMode="numeric" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} hint={hints[key] ?? (key === "delegationDepth" ? "Between agents, with no word from you. Blank: Studio stops at 20" : "Blank: no limit")} error={problem?.(form[key]) ?? errors[key]} />
+          <TextField key={key} label={label} inputMode="numeric" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} hint={hints[key] ?? (key === "delegationDepth" ? `Between agents, with no word from you. Blank: Studio stops at ${STUDIO_STOPS_AT}` : "Blank: no limit")} error={problem?.(form[key]) ?? errors[key]} />
         ))}
       </div>
       {children}
