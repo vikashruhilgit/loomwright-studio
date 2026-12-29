@@ -68,6 +68,7 @@ import { EFFORT_ENV, SESSION_EFFORT_EVENT, decideEffort } from "./effort.js";
 import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
 import { talkVerdict } from "./talk-hold.js";
+import { turnActed } from "./turn-acted.js";
 import { ALWAYS_HELD_TOOLS, CALENDAR_READ_TOOLS, EMAIL_DRAFT_TOOL, EMAIL_READ_TOOLS, EMAIL_SEND_TOOL, GITHUB_WRITE_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecision, ToolDecisionReason } from "./policy.js";
 import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
@@ -308,7 +309,7 @@ export type AbandonVia = "cli" | "api";
  * but ends it `interrupted` (`kernel_shutdown`), so it is resumable after the
  * restart, exactly as a `kill -9` of the kernel would leave it once reaped.
  */
-type StopIntent = "stop" | "owner_stop" | "owner_kill" | "hold_stop" | "shutdown";
+type StopIntent = "stop" | "owner_stop" | "owner_kill" | "hold_stop" | "replaced" | "shutdown";
 
 /** The `stopped` reason each intent that ends a session `stopped` records. */
 const STOPPED_REASON = {
@@ -317,6 +318,8 @@ const STOPPED_REASON = {
   owner_kill: "owner_kill",
   // D93: the owner's stop of a session only waiting on them, for the update hold; the run resumes when the hold lifts.
   hold_stop: "update_hold",
+  // D280: the owner said more, and another session answers all of it (`replaceSession`).
+  replaced: "turn_replaced",
 } as const satisfies Record<Exclude<StopIntent, "shutdown">, string>;
 
 /** What `stopSession` takes: no mode keeps the kill switch's stop (`stop_requested`). */
@@ -506,6 +509,10 @@ interface LiveSession {
   status: SessionStatus;
   attempt: Attempt | undefined;
   stopping: boolean;
+  /** D280: another session takes this one's place: the gate refuses every call from here on. */
+  replaced: boolean;
+  /** Tool calls the gate is deciding now. */
+  deciding: number;
   stopPromise: Promise<SessionStatus> | undefined;
   /**
    * The intent of the stop in flight, read when it writes the status: an
@@ -1478,6 +1485,23 @@ export class SessionManager {
   }
 
   /**
+   * End session `id` because another one takes its place (D280), if it is still at work and has done nothing but look
+   * (`turnActed`, the gate's own record). It ends `stopped` (`turn_replaced`), with no grace.
+   *
+   * Synchronous up to the start of the stop: no call can be decided between the check and `replaced`, and the gate refuses
+   * every later one. So a call that was let through first is always seen here. `onAccepted` runs in between; if it throws,
+   * nothing changes.
+   */
+  replaceSession(id: number, onAccepted: () => void): { readonly ok: true; readonly ended: Promise<SessionStatus> } | { readonly ok: false; readonly reason: "not_running" | "acted" } {
+    const live = this.#live.get(id);
+    if (live === undefined || live.stopping || live.verdict !== undefined || isTerminalStatus(live.status)) return { ok: false, reason: "not_running" };
+    if (live.deciding > 0 || turnActed(this.#store, id)) return { ok: false, reason: "acted" };
+    onAccepted();
+    live.replaced = true;
+    return { ok: true, ended: this.#stopLive(id, "replaced") };
+  }
+
+  /**
    * Stop every session this manager is running, concurrently, and report each
    * outcome; one stop that rejects never skips another (`stop_failed`).
    *
@@ -2154,6 +2178,8 @@ export class SessionManager {
       auth,
       attempt: undefined,
       stopping: false,
+      replaced: false,
+      deciding: 0,
       stopPromise: undefined,
       stopIntent: undefined,
       cutGrace: undefined,
@@ -3026,8 +3052,8 @@ export class SessionManager {
     const attempt = live.attempt;
     if (attempt !== undefined) {
       this.#closeInput(attempt);
-      // Kill is immediate: no grace. Any other stop waits it out, unless a kill cuts it short.
-      if (intent !== "owner_kill") {
+      // Kill is immediate: no grace, and so is a turn that is replaced. Any other stop waits it out, unless a kill cuts it short.
+      if (intent !== "owner_kill" && intent !== "replaced") {
         const cut = new Promise<void>((resolve) => {
           live.cutGrace = resolve;
         });
@@ -3862,6 +3888,26 @@ export class SessionManager {
    * owner's yes to exactly it (`talk_yes`, once), or `talk_needs_typing`.
    */
   #gate(live: LiveSession): HookCallback {
+    const decide = this.#decide(live);
+    return async (...args): Promise<HookJSONOutput> => {
+      if (live.replaced) {
+        const [input] = args;
+        const call = input.hook_event_name === "PreToolUse" ? input : undefined;
+        if (typeof call?.tool_use_id === "string") live.gatedToolUses.add(call.tool_use_id);
+        this.#recordSafely("tool_decision", live.id, toolDecisionPayload(call?.tool_name ?? null, "deny", "turn_replaced", undefined, undefined, call?.tool_use_id));
+        return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "turn_replaced" } };
+      }
+      live.deciding += 1;
+      try {
+        return await decide(...args);
+      } finally {
+        live.deciding -= 1;
+      }
+    };
+  }
+
+  /** The gate's decision on one call (`#gate`). */
+  #decide(live: LiveSession): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
       let decision: "allow" | "deny" = "deny";
       let reason: GateReason = "kernel_gate_error";

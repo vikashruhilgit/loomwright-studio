@@ -102,6 +102,7 @@ import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { messageOf } from "../loop/internal.js";
 import type { EventContext, EventHandler, EventSessions } from "../loop/types.js";
 import { cutShortWords, isSilent } from "../sessions/ending.js";
+import { settleTalkHolds } from "../sessions/talk-hold.js";
 import { AdmissionRefusedError } from "../sessions/types.js";
 import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import { handlePlaybookMessage } from "../playbooks/runs.js";
@@ -115,6 +116,7 @@ import { CHAT_BUSY, CHAT_BUSY_RECHECK_MS, answerLead, askedOf, chatAsNow, chatBu
 import type { AnswerPath } from "./answers.js";
 import { buildContext, isOwnerSource, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
+import { JOINED_LINES, JOIN_RECHECK_MS, joinedOf, wasJoined } from "./join.js";
 import { ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
 import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, getBrainMessage, messageFieldsOf, messageSourceOf, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow } from "./messages.js";
@@ -222,6 +224,8 @@ function attachReply(store: Store, row: BrainMessageRow, handle: SessionHandle, 
     .then(([status, reply]) => {
       // A resumed thread whose SDK conversation was gone: replayed once (`queueReplay`), never failed for it.
       if (resumed && status === "failed" && endedConversationGone(store, handle.id) && queueReplay(store, row, handle.id, now())) return;
+      // D280: the owner added words, and another session answers this message now.
+      if (getBrainMessage(store, row.id)?.session_id !== handle.id) return;
       const ending = endingOf(store, handle.id, status, reply);
       // A summary request's reply is also its thread's summary file (never overwriting one); the reply stays on the row.
       const summarizes = ending.status === "replied" ? summaryRequestOf(store, row.id) : undefined;
@@ -233,7 +237,9 @@ function attachReply(store: Store, row: BrainMessageRow, handle: SessionHandle, 
     .catch(() => {
       // The store is closed or the write failed: nothing else to do.
     })
-    .finally(() => endLiveReply(store, row.id));
+    .finally(() => {
+      if (!store.isOpen || getBrainMessage(store, row.id)?.session_id === handle.id) endLiveReply(store, row.id);
+    });
 }
 
 /** What a session of the agent starts with, once its files and settings are read. */
@@ -385,7 +391,12 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // a. The row (idempotent on queue_id, with the phase 4 fields), then the agent's files. A thread's replay event is its row's.
     const replayOf = replayRowOf(store, event.id, event.payload);
     const fields = messageFieldsOf(store, event.payload);
-    const row = replayOf ?? ensureBrainMessage(store, { queueId: event.id, agent, source: messageSourceOf(event.payload), text, ...fields }, now());
+    // D280: words were added to this message while it was answered. Its next session starts once the stopped one has ended.
+    const joined = joinedOf(store, event.id, event.payload);
+    if (joined !== undefined && sessionStillLive(ctx.sessions, joined.join.stopped)) {
+      throw new AdmissionRefusedError(CHAT_BUSY, new Date(now().getTime() + JOIN_RECHECK_MS).toISOString(), `${CHAT_BUSY}: session ${joined.join.stopped} is still ending`);
+    }
+    const row = joined?.row ?? replayOf ?? ensureBrainMessage(store, { queueId: event.id, agent, source: messageSourceOf(event.payload), text, ...fields }, now());
     if (FINAL_MESSAGE_STATUSES.includes(row.status)) return;
     // Bug 5, D78: a Manager wake is read again before it starts a session; one whose question was decided, or whose run
     // moved on, starts none.
@@ -425,7 +436,10 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const busy = waiting ? chatBusy(store, ctx.sessions, row, now()) : undefined;
     if (busy !== undefined) throw new AdmissionRefusedError(CHAT_BUSY, new Date(now().getTime() + CHAT_BUSY_RECHECK_MS).toISOString(), `${CHAT_BUSY}: ${busy} in this message's chat`);
     // D232: any new message of the owner's ends the wait of a change read back in a talk; only a plain spoken yes to it lets it run.
-    const yes = agent === "wright" && isOwnerSource(row.source) ? talkYesOf(store, row, now()) : undefined;
+    // D280: a message with added words is never that yes, whatever they are.
+    const added = wasJoined(store, row.id);
+    if (added) settleTalkHolds(store, now());
+    const yes = !added && agent === "wright" && isOwnerSource(row.source) ? talkYesOf(store, row, now()) : undefined;
     // A redelivery that found the row `running` with its session still live
     // writes nothing: that session's listener writes the reply (only from
     // `running`). The caller still throws or returns as it would. A
@@ -483,7 +497,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // c. The context (a continuation's: its plan, read now; a history past its bound fails the row).
     // The owner's rollover (`./rollover.ts`): the owner's message in a thread past their size, whose summary is written,
     // becomes the first message of a fresh thread from that summary (Start fresh's records), before it is planned.
-    if (replayOf === undefined && !answersEarlier && (row.status === "queued" || row.status === "parked")) tryRollover(store, row, now());
+    if (replayOf === undefined && joined === undefined && !answersEarlier && (row.status === "queued" || row.status === "parked")) tryRollover(store, row, now());
     const thread = getMessageThread(store, row.id);
     let plan = thread === undefined ? undefined : continuationPlan(store, row, thread, replayOf !== undefined);
     // An approval's decision, or a browser task's report, is never lost to its thread: a history past its bound starts it fresh, as before item 21f.
@@ -492,6 +506,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
       fail(plan.detail);
       return;
     }
+    // D280: it goes on in the stopped session's conversation, else as it would have without it.
+    if (joined?.join.begun === true && plan !== undefined) plan = { ...plan, resumeFrom: joined.join.stopped, replay: plan.replay ?? { ok: true, histories: plan.references } };
     // D217: what the owner lets Wright see joins its own chat's tools here, in memory only (never its settings file); the
     // guide below lists it with them.
     const access = agent === "wright" ? wrightAccessTools(store) : [];
@@ -515,8 +531,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const lines = spokenLines(voiceApprovalOn(store.dataDir), messageHumourOf(store, row));
     // Only an answered message surely has its prompt in the conversation.
     const answered = thread?.continues != null && getBrainMessage(store, thread.continues)?.status === "replied";
-    const known = spoken ? talk.known(store, answered ? plan?.resumeFrom : undefined, lines, now()) : undefined;
-    const spokenOf = (whole: string): { spoken?: string } => (spoken ? { spoken: [whole, ...(around === undefined ? [] : [aroundLines(around)]), ...(yes === undefined ? [] : [yesLines(yes)])].join("\n") } : {});
+    const known = spoken && !added ? talk.known(store, answered ? plan?.resumeFrom : undefined, lines, now()) : undefined;
+    const spokenOf = (whole: string): { spoken?: string } => (spoken ? { spoken: [whole, ...(around === undefined ? [] : [aroundLines(around)]), ...(yes === undefined ? [] : [yesLines(yes)]), ...(added ? [JOINED_LINES] : [])].join("\n") } : {});
     // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
     const managerWake = isManagerWakeRef(event.sourceRef);
     // D222: read now, not when the wake was queued: it may have waited for hours.

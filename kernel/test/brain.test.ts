@@ -326,7 +326,7 @@ describe("the brain contribution", () => {
     expect(Object.keys(brainContribution)).toEqual(["name", "tools", "routes", "subcommands", "handlers"]);
     const merged = mergeContributions([brainContribution], PHASE1_RESERVED);
     expect(merged.tools.map((t) => t.name)).toEqual(["kernel_session_list", "kernel_session_get", "kernel_event_list", "kernel_approval_list", "kernel_budget_usage", "kernel_settings_get", "kernel_memory_propose", "kernel_skill_propose", "kernel_access_request", "kernel_open_screen"]);
-    expect(merged.routes.map((r) => `${r.owner} ${r.method} ${r.path}`)).toEqual(["brain POST /ask", "brain GET /messages/:id", "brain GET /messages", "brain GET /wright/access", "brain PUT /wright/access"]);
+    expect(merged.routes.map((r) => `${r.owner} ${r.method} ${r.path}`)).toEqual(["brain POST /ask", "brain POST /messages/:id/add", "brain GET /messages/:id", "brain GET /messages", "brain GET /wright/access", "brain PUT /wright/access"]);
     expect(merged.subcommands.map((s) => [s.name, s.help])).toEqual([
       ["ask", ASK_HELP],
       ["messages", MESSAGES_HELP],

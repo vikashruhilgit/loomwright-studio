@@ -74,6 +74,8 @@ export interface TalkAround {
   readonly after_s?: number;
   readonly faint?: true;
   readonly noise?: true;
+  /** The words sound like more of their last request, or a correction of it (D280), and its answer is already whole. */
+  readonly added?: true;
   /** What Studio itself answered them since your last answer (`app/src/shell/own-answers.ts`). */
   readonly told?: TalkTold;
 }
@@ -90,7 +92,7 @@ const TOLD: Readonly<Record<TalkTold, string>> = {
 export function parseAround(value: unknown): TalkAround | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const fields = Object.entries(value);
-  const known = ([key, v]: [string, unknown]): boolean => (key === "after_s" ? typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 3600 : key === "told" ? typeof v === "string" && Object.hasOwn(TOLD, v) : ["asked", "faint", "noise"].includes(key) && v === true);
+  const known = ([key, v]: [string, unknown]): boolean => (key === "after_s" ? typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 3600 : key === "told" ? typeof v === "string" && Object.hasOwn(TOLD, v) : ["asked", "faint", "noise", "added"].includes(key) && v === true);
   return fields.length > 0 && fields.every(known) ? (value as TalkAround) : undefined;
 }
 
@@ -100,6 +102,7 @@ export function aroundLines(around: TalkAround): string {
     around.asked === true ? "Your last answer ended with a question, so this may be the reply." : "",
     around.after_s === undefined ? "" : `The last words between you were ${around.after_s} seconds ago.`,
     around.told === undefined ? "" : `Since your last answer, Studio itself told them ${TOLD[around.told]}, so these words may follow on from that.`,
+    around.added === true ? "They seem to add to their last request, or to correct it. If so, answer the whole of it again; where they differ, the newest words win. What you did already stays done." : "",
     around.faint === true ? "It was much softer than what was said before: somebody far from the Mac, or the owner speaking quietly." : "",
     around.noise === true ? "There were other sounds, so words may be missing or wrong." : "",
   ];

@@ -594,6 +594,16 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] After more than 30 minutes of sleep, ⌘J starts a new talk.
 - [ ] A phrase of the owner's own (D277): the Mac writes it in a talk as it did in the three tries, and it isn't said by accident in a day of talks.
 
+### D280: words added while Wright works (NEEDS VERIFICATION on the owner's next talks)
+
+Checked with stand-ins only. Not tried with the real model or a real voice. To check then:
+
+- [ ] "What is on Thursday?", a pause, "no, I meant Friday": one message in Chat, and one answer, about Friday.
+- [ ] The new answer doesn't repeat or mention the half that was stopped, although the conversation may hold it.
+- [ ] A new question while an answer is read out doesn't start the old one again.
+- [ ] Talk in the room rarely joins a request, and Wright leaves it out when it does.
+- [ ] The tokens of a stopped turn show with the next one. Those of a model call cut off in the middle may be missing.
+
 ### D278: humour in a talk (NEEDS VERIFICATION on the owner's next talks)
 
 Checked with stand-ins only. Not tried with the real model or a real voice. To check then:

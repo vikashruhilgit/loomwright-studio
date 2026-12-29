@@ -183,6 +183,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/resume", origin: "phase-1" },
   { method: "POST", path: "/sessions/:id/abandon", origin: "phase-1" },
   { method: "POST", path: "/ask", origin: "brain" },
+  { method: "POST", path: "/messages/:id/add", origin: "brain" },
   { method: "GET", path: "/messages", origin: "brain" },
   { method: "GET", path: "/messages/:id", origin: "brain" },
   { method: "GET", path: "/notifications", origin: "notifications" },
@@ -667,6 +668,13 @@ export interface AskBody {
   readonly humour?: Exclude<TalkTone, "off">;
 }
 
+/** D280: what `POST /messages/:id/add` answers when the words joined the request: its whole text, and how often it started again. */
+export interface AddResponse {
+  readonly message_id: number;
+  readonly text: string;
+  readonly restarts: number;
+}
+
 /** D236: hints for Wright on whether words were meant for it (`TalkAround` in `kernel/src/brain/spoken.ts`). At least one is given. */
 export interface AskAround {
   /** Wright's last answer ended with a question. */
@@ -677,6 +685,8 @@ export interface AskAround {
   readonly faint?: true;
   /** There were other sounds. */
   readonly noise?: true;
+  /** D280: they sound like more of the last request, or a correction of it, and its answer is already whole. */
+  readonly added?: true;
   /** D262: what Studio itself answered them since Wright's last answer. */
   readonly told?: TalkTold;
 }
