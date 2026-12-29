@@ -227,11 +227,17 @@ describe("tabs", () => {
       window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type });
       return !stopped;
     };
-    expect([clicked("mouseDown"), clicked("mouseUp"), clicked("mouseMove")]).toEqual([false, false, true]);
+    expect([clicked("mouseUp"), clicked("mouseDown"), clicked("mouseUp"), clicked("mouseMove")]).toEqual([true, false, false, true]);
     await new Promise((done) => setTimeout(done, 550));
     expect(clicked("mouseDown")).toBe(true);
     expect(window.views[0]).toBe("studio");
     expect(window.views).toHaveLength(2);
+    // Nor can pages that close themselves one after another hold it up for longer.
+    const next = await opened("https://harbour.example/");
+    expect(window.views).toHaveLength(2);
+    next.destroyed = true;
+    next.emit("destroyed");
+    expect(clicked("mouseDown")).toBe(true);
     // One out of sight that closes itself holds nothing up.
     const third = await opened("https://ferry.example/");
     browser.act({ do: "pick", tab: 1 });
@@ -661,6 +667,26 @@ describe("the keyboard", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("on Windows the menus' key is Control, and what types a letter with it is typing", async () => {
+    window = studio();
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    browser.attend(window as unknown as StudioWindow);
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    contents.emit("render-process-gone");
+    const key = (input: Record<string, unknown>): boolean => {
+      let dropped = false;
+      window.webContents.emit("before-input-event", { preventDefault: () => (dropped = true) }, { type: "keyDown", meta: false, control: true, alt: false, ...input });
+      return dropped;
+    };
+    expect(key({ key: "@", alt: true })).toBe(true);
+    expect(key({ key: "v" })).toBe(true);
+    expect(key({ key: "\u043c" })).toBe(true);
+    expect(key({ key: "K", shift: true })).toBe(false);
+    expect(key({ key: "a", control: false })).toBe(false);
   });
 
   it("a key of Studio's pressed in the page is followed by typing in Studio, with nothing dropped", async () => {

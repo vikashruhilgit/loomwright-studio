@@ -81,6 +81,27 @@ test("the mouse and the keys reach the page, a dialog over it keeps them, and St
   await input.click(await spot(0.2));
   await input.key("b");
   await expect(page.locator("#over")).toHaveAttribute("data-pressed", "yes");
+  // What holds a click back after a page closed itself does hold a real one back.
+  await page.evaluate(() => void delete document.getElementById("over")?.dataset.pressed);
+  const hold = (on: boolean): Promise<void> => app.evaluate(({ BaseWindow }, held) => {
+    const contents = (BaseWindow.getAllWindows()[0] as unknown as { webContents: Electron.WebContents }).webContents;
+    const own = globalThis as unknown as { heldBack: number; holdBack: (event: { preventDefault(): void }, mouse: { type: string }) => void };
+    own.heldBack ??= 0;
+    own.holdBack ??= (event, mouse) => {
+      if (mouse.type !== "mouseDown" && mouse.type !== "mouseUp") return;
+      own.heldBack += 1;
+      event.preventDefault();
+    };
+    if (held) contents.on("before-mouse-event", own.holdBack as never);
+    else contents.off("before-mouse-event", own.holdBack as never);
+  }, on);
+  await hold(true);
+  await input.click(await spot(0.2));
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { heldBack: number }).heldBack)).toBe(2);
+  await expect(page.locator("#over")).not.toHaveAttribute("data-pressed");
+  await hold(false);
+  await input.click(await spot(0.2));
+  await expect(page.locator("#over")).toHaveAttribute("data-pressed", "yes");
   await page.evaluate(() => document.getElementById("over")?.remove());
   await expect.poll(() => app.evaluate(({ BaseWindow }) => (BaseWindow.getAllWindows()[0]?.contentView.children[1] as Electron.WebContentsView | undefined)?.webContents.getURL())).toBe("http://one.test/");
   expect(await typed()).toBe("a");

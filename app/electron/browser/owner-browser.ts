@@ -33,8 +33,10 @@ const CSP = "content-security-policy";
 const PAGE_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-top-navigation-by-user-activation";
 /** Studio's own keys, with the key that menus use. They work while the page has the keyboard: the kill switch above all. */
 const STUDIOS_KEYS = /^[1-9jkltwr,]$/;
-/** Pressed with the menus' key while typing. */
-const EDITS = /^(?:[acvxyz]|enter|backspace|delete|arrow.*)$/;
+/** With the menus' key, never part of typing: Studio's own, hiding, leaving and quitting, and that key alone. */
+const NOT_TYPING = /^(?:[1-9jkltwr,hmq]|meta|control|shift|alt)$/;
+/** How long clicks are held back after a page closed itself, and how long until that can happen again. */
+const [HOLD_MS, HOLD_AGAIN_MS] = [500, 3_000];
 /** The window hears of a change at most this often: a page can change its title and address without end. */
 const TELL_EVERY_MS = 100;
 const LONGEST_ADDRESS = 2_048;
@@ -120,7 +122,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   /** The page that had the keyboard when the window lost it. */
   let held: Page | undefined;
   /** After a page closed itself, no page takes a click for a moment: the owner may be in the middle of a double click. */
-  let noClicksUntil = 0;
+  let noClicksUntil = -Infinity;
   let droppedUntil = 0;
   let toldLast = "";
   let toldAt = 0;
@@ -434,11 +436,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     // A page may close itself. Then its tab closes, as in any browser.
     contents.on("destroyed", () => {
       if (!live()) return;
-      // Not for a page out of sight: it could keep the owner from clicking.
+      // Not for a page out of sight, nor again for the next one in a row: they could keep the owner from clicking.
       if (shown?.view === view && !shown.covered) {
-        noClicksUntil = performance.now() + 500;
-        setTimeout(settle, 510);
         next = undefined;
+        if (performance.now() > noClicksUntil + HOLD_AGAIN_MS) {
+          noClicksUntil = performance.now() + HOLD_MS;
+          setTimeout(settle, HOLD_MS + 10);
+        }
       }
       close(tab);
     });
@@ -594,7 +598,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
         const key = input.key.toLowerCase();
         const chord = menuChord(input);
         // Pasting and the like belong to what was being typed in the page.
-        if (performance.now() < droppedUntil && (!chord || EDITS.test(key))) {
+        if (performance.now() < droppedUntil && !(chord && NOT_TYPING.test(key))) {
           event.preventDefault();
           if (input.type !== "keyDown") return;
           droppedUntil = performance.now() + PAUSE_MS;
@@ -607,8 +611,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
         if (chord && STUDIOS_KEYS.test(key)) droppedUntil = 0;
       });
       // The second click of two that a page asked for, after it closed itself at the first.
+      let withheld = false;
       window.webContents.on("before-mouse-event", (event, mouse) => {
-        if (performance.now() < noClicksUntil && (mouse.type === "mouseDown" || mouse.type === "mouseUp")) event.preventDefault();
+        if (mouse.type === "mouseDown") withheld = performance.now() < noClicksUntil;
+        // A button let go is held back only with its press, or Studio would think it still down.
+        if (withheld && (mouse.type === "mouseDown" || mouse.type === "mouseUp")) event.preventDefault();
       });
       window.webContents.on("input-event", (_event, input) => {
         if (input.type !== "mouseDown" || performance.now() < noClicksUntil) return;
