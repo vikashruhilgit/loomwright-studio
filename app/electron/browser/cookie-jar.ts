@@ -38,8 +38,8 @@ export interface CookieJar {
 
 const CLEAR_TRIES = 20;
 const CLEAR_WAIT_MS = 50;
-/** The blank page goes after this in any case, also when Chromium never answers. */
-const PAGE_MS = 10_000;
+/** The blank page goes after this in any case, also when Chromium never answers. Longer than anyone waits for the answer (`signed-in.ts`). */
+const PAGE_MS = 20_000;
 
 export const hostOf = (cookie: Pick<JarCookie, "domain">): string => cookie.domain.replace(/^\./, "");
 /** Two cookies with the same one take each other's place. */

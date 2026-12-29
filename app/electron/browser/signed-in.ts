@@ -31,6 +31,8 @@ const ANSWER_MS = 10_000;
 /** A page that was just closed can still get an answer with a cookie in it, so clearing one site looks twice, this far apart. */
 const AGAIN_MS = 200;
 const CLEAR_TRIES = 10;
+/** A page can change its cookies while they are copied. Then they are copied again, up to this often in all. */
+const COPIES = 3;
 /** Lies in the kept store while it is filled. If it isn't there, Chromium lost the store, and an empty one says nothing about the sites. */
 const MARK: JarCookie = Object.freeze({ name: "studio", value: "1", domain: "studio.invalid", path: "/", secure: true, httpOnly: true, session: true, expires: -1 });
 const isMark = (cookie: JarCookie): boolean => cookie.domain === MARK.domain;
@@ -64,8 +66,11 @@ interface Kept {
  * - `off`: this Studio doesn't offer it.
  */
 export type KeepRefusal = "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "failed" | "off";
-/** Not `saved`: the sign-in isn't in the file, so it is gone with the next lock. `left`: the ordinary tabs may still be signed in there too. */
-export type KeepAnswer = { readonly kept: true; readonly saved: boolean; readonly left: boolean } | { readonly kept: false; readonly why: KeepRefusal };
+/**
+ * Not `saved`: the sign-in isn't in the file, so it is gone with the next lock. `left`: the ordinary tabs may still be signed in there too.
+ * `also`: kept sites whose sign-in had gone through this one. Asked there again, it now answers with this sign-in.
+ */
+export type KeepAnswer = { readonly kept: true; readonly saved: boolean; readonly left: boolean; readonly also: readonly string[] } | { readonly kept: false; readonly why: KeepRefusal };
 
 export interface SignedInSites {
   /** Which store an address opens in: for `OwnerBrowserOptions.storeFor`. */
@@ -169,6 +174,8 @@ interface Saving {
   readonly sites: ReadonlySet<string>;
 }
 
+const values = (cookies: readonly JarCookie[]): string => JSON.stringify(cookies.map((cookie) => [sameCookie(cookie), cookie.value, cookie.expires]).sort(([a], [b]) => (String(a) < String(b) ? -1 : 1)));
+
 const wait = (ms: number): Promise<void> => (ms === 0 ? Promise.resolve() : new Promise((done) => setTimeout(done, ms)));
 function limited<T>(work: Promise<T>, tooLate = (): void => undefined): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -257,7 +264,12 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     return kept.length === 0 ? { secret: undefined, sites: new Set() } : packed(kept, listed);
   }
   /** Not awaited `inTurn`: a helper that hangs must not hold up the emptying. Its own calls run in the order they were made. */
-  async function write({ secret, sites }: Saving, upTo: number): Promise<boolean> {
+  async function write({ secret, sites }: Saving, upTo: number, before: number): Promise<boolean> {
+    // `before` is `voided` from when this began. Everything was signed out since, so the file must not come back.
+    if (voided !== before) {
+      secret?.fill(0);
+      return false;
+    }
     const kept = await (secret === undefined ? wallet.remove(SAVED.item) : wallet.seal(SAVED, secret));
     secret?.fill(0);
     if (!kept.ok) return false;
@@ -271,6 +283,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     // One at a time, or a helper that hangs would have a queue, and signing out would wait behind it.
     if (writing) return void (saving = setTimeout(save, saveMs));
     const mine = round;
+    const before = voided;
     void inTurn(async () => {
       const upTo = changes;
       if (round !== mine || written === upTo) return;
@@ -278,7 +291,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       // After a lock that came meanwhile, the lock does the saving itself.
       if (round !== mine) return void read.secret?.fill(0);
       writing = true;
-      void write(read, upTo).finally(() => (writing = false));
+      void write(read, upTo, before).finally(() => (writing = false));
     }).catch(() => undefined);
   }
   function onCookie(): void {
@@ -324,9 +337,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       const read = toSave ? await lasting().catch(() => undefined) : undefined;
       if (filled) await empty();
       listed = [];
-      if (read !== undefined && voided === before) return { file: write(read, upTo) };
-      read?.secret?.fill(0);
-      return { file: undefined };
+      return { file: read === undefined ? undefined : write(read, upTo, before) };
     });
     locking = done.then(async ({ file }) => void (await file)).catch(() => undefined);
     return locking;
@@ -463,8 +474,11 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const through = [...new Set(been.filter((one) => one.site !== site && one.last > since && !others.has(one.site)).map((one) => one.site))];
     const names = namesOf([{ site, through }]);
     const soon = Date.now() / 1_000 + SOON_S;
-    const cookies = (await limited(jars.own.all())).filter((cookie) => belongs(cookie, names) && (cookie.session || cookie.expires > soon));
-    if (!cookies.some((cookie) => !cookie.session && ownerOf(cookie) === site)) return refused("not-lasting");
+    const here = async (): Promise<readonly JarCookie[]> => (await limited(jars.own.all())).filter((cookie) => belongs(cookie, names) && (cookie.session || cookie.expires > soon));
+    const lasts = (cookies: readonly JarCookie[]): boolean => cookies.some((cookie) => !cookie.session && ownerOf(cookie) === site);
+    let cookies = await here();
+    if (!lasts(cookies)) return refused("not-lasting");
+    let also: readonly string[] = [];
 
     const why = await inTurn(async (): Promise<KeepRefusal | undefined> => {
       if (round !== mine) return "locked";
@@ -475,15 +489,36 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         const there = new Map((await jar.all()).map((cookie) => [sameCookie(cookie), cookie.value]));
         return given.every((cookie) => there.get(sameCookie(cookie)) === cookie.value);
       };
-      const arrived = await take(cookies);
-      if (round !== mine) return "locked";
+      /** Nothing half done may stay: neither a sign-in that isn't listed, nor a listed site's with other cookies. */
+      const putBack = async (): Promise<void> => {
+        // What isn't listed goes with the lock that came.
+        if (round !== mine && old.length === 0) return;
+        if (!(await take(old).catch(() => false))) renew();
+      };
+      let why: KeepRefusal | undefined;
+      try {
+        for (let copies = 1; ; copies += 1) {
+          if (!(await take(cookies))) why = "failed";
+          if (round !== mine) why = "locked";
+          if (why !== undefined) break;
+          const now = await here();
+          if (round !== mine) why = "locked";
+          else if (!still()) why = "moved";
+          else if (!lasts(now)) why = "not-lasting";
+          if (why !== undefined || copies === COPIES || values(now) === values(cookies)) break;
+          cookies = now;
+        }
+      } catch {
+        why = round === mine ? "failed" : "locked";
+      }
       const address = addressOf(id);
-      if (!arrived || address === undefined || !still()) {
-        await take(old);
-        return arrived ? "moved" : "failed";
+      if (why !== undefined || address === undefined) {
+        await putBack();
+        return why ?? "moved";
       }
       // From here to the last tab nothing else can come in between.
       const one: KeptSite = { name: new URL(address).hostname.replace(/^www\./, ""), site, through, since: new Date().toISOString(), address: plain(address) };
+      also = listed.filter((other) => other.through.includes(site)).map(({ name }) => name);
       listed = [...listed.map((other) => ({ ...other, through: other.through.filter((name) => name !== site) })), one];
       changes += 1;
       used();
@@ -495,7 +530,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     tell();
     // What the site has there is signed in as well. Other sites it went through may be in use in other tabs, so theirs stays.
     const left = !(await clearOut("own", new Set([site])).catch(() => false));
-    return { kept: true, saved: await saveNow(site, mine), left };
+    return { kept: true, saved: await saveNow(site, mine), left, also };
   }
 
   /** A lock that comes meanwhile saves it itself. */
@@ -503,10 +538,11 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     // Also when no cookie changed: the list did.
     if (round === mine) changes += 1;
     const upTo = changes;
+    const before = voided;
     try {
       if (round === mine) {
         const read = await inTurn(lasting);
-        if (round === mine) return (await write(read, upTo)) && read.sites.has(site);
+        if (round === mine) return (await write(read, upTo, before)) && voided === before && read.sites.has(site);
         read.secret?.fill(0);
       }
     } catch {
@@ -536,9 +572,10 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     listed = listed.filter((site) => site !== one);
     changes += 1;
     const upTo = changes;
+    const before = voided;
     // The file first: if Studio ends in the middle, the site must not come back.
     const read = await inTurn(lasting).catch(() => undefined);
-    const gone = read !== undefined && (await write(read, upTo));
+    const gone = read !== undefined && (await write(read, upTo, before));
     if (round !== mine) {
       // The lock has emptied everything, and saved without this site if it could.
       await locking;
@@ -567,14 +604,28 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     return DONE;
   }
 
-  async function signOutOfEverything(): Promise<WalletAnswer> {
+  function signOutOfEverything(): Promise<WalletAnswer> {
+    const done = signOutOfAll();
+    // Who waits for what a lock saves waits for this as well.
+    locking = done.then(
+      () => undefined,
+      () => undefined,
+    );
+    return done;
+  }
+  async function signOutOfAll(): Promise<WalletAnswer> {
     shut(true);
     tabs.end("own");
     voided += 1;
     // In its turn, so that it comes after a file that was already on its way. Not awaited there: the helper may take its time.
     let removed: Promise<WalletAnswer> | undefined;
     const cleared = await inTurn(async () => {
-      removed = wallet.remove(SAVED.item);
+      const upTo = changes;
+      removed = wallet.remove(SAVED.item).then((answer) => {
+        // Now the file has nothing.
+        if (answer.ok) [filed, filedSites] = [Math.max(filed, upTo), new Set()];
+        return answer;
+      });
       listed = [];
       const kept = limited(jars.kept.empty()).then(() => {
         tabs.emptied("kept");

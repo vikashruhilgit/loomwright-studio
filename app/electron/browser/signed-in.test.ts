@@ -130,9 +130,15 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
     listed: () => (file === undefined ? undefined : (JSON.parse(file) as { sites: (typeof SHOP)[] }).sites),
   };
 }
-const kept = { kept: true, saved: true, left: false } as const;
+const kept = { kept: true, saved: true, left: false, also: [] } as const;
 const refused = (why: string) => ({ kept: false, why });
 const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
+/** A promise and its end. */
+function later(): { until: Promise<void>; now: () => void } {
+  let now = (): void => undefined;
+  const until = new Promise<void>((done) => (now = done));
+  return { until, now };
+}
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
@@ -546,12 +552,6 @@ describe("which store an address opens in", () => {
 });
 
 describe("answers that come late, or in another order", () => {
-  /** A promise and its end. */
-  function later(): { until: Promise<void>; now: () => void } {
-    let now = (): void => undefined;
-    const until = new Promise<void>((done) => (now = done));
-    return { until, now };
-  }
   const LATE = 11_000;
 
   it("an emptying that ends long after the lock harms neither the next session nor its file", async () => {
@@ -671,6 +671,97 @@ describe("answers that come late, or in another order", () => {
   });
 });
 
+describe("signing out of everything is the last word", () => {
+  it("over a site that is just being signed out of, and over a save", async () => {
+    for (const other of ["sign out", "save again", "lock"] as const) {
+      const { sites, slow, did, file } = setUp([cookie(), cookie({ domain: "mail.test" })], [SHOP, { ...MAIL, through: [] }]);
+      await sites.unlock();
+      const { until, now } = later();
+      slow.all = until;
+      const first = other === "sign out" ? sites.signOutOf("shop.test") : other === "save again" ? sites.saveAgain("shop.test") : sites.lock();
+      await settle();
+      const all = sites.signOutOfEverything();
+      now();
+      const said = await first;
+      expect(await all, other).toEqual({ ok: true });
+      expect([file(), did.includes("seal")], other).toEqual([undefined, false]);
+      if (other !== "lock") expect(said, other).toEqual(other === "sign out" ? { ok: true } : "not-saved");
+      expect(await sites.unlock()).toEqual({ ok: true });
+      expect(sites.sites(), other).toEqual([]);
+    }
+  });
+  it("and nothing is called saved after it", async () => {
+    const { sites, visit, ownSite, own } = setUp();
+    visit(1, "https://shop.test/", "shop.test");
+    ownSite([cookie()]);
+    const { until, now } = later();
+    const real = own.clear.getMockImplementation() as (origins: readonly string[]) => Promise<void>;
+    own.clear.mockImplementationOnce(async (origins) => (await until, real(origins)));
+    const first = sites.keep(1);
+    // The changed cookies are saved in the meantime.
+    await vi.advanceTimersByTimeAsync(5_000);
+    const all = sites.signOutOfEverything();
+    await settle();
+    now();
+    expect([await first, await all]).toEqual([{ ...kept, saved: false }, { ok: true }]);
+  });
+});
+
+describe("a keeping that breaks off, or whose site changes meanwhile", () => {
+  /** Mail came in through login.test. The tab is on that one, signed in as somebody else. */
+  async function atLogin() {
+    const it = setUp([cookie({ domain: "mail.test" }), cookie({ domain: "login.test", value: "mine" })], [MAIL]);
+    await it.sites.unlock();
+    it.visit(1, "https://login.test/", "login.test");
+    it.ownSite([cookie({ domain: "login.test", value: "theirs" })]);
+    return it;
+  }
+  const values = (cookies: readonly JarCookie[] | undefined) => cookies?.map((c) => c.value).sort();
+  it("puts back what was there, also under a lock", async () => {
+    for (const how of ["fails", "is locked"] as const) {
+      const it = await atLogin();
+      const real = it.own.all.getMockImplementation() as () => Promise<readonly JarCookie[]>;
+      it.own.all.mockImplementationOnce(real).mockImplementationOnce(async () => {
+        if (how === "fails") throw new Error("no");
+        void it.sites.lock();
+        return real();
+      });
+      expect(await it.sites.keep(1), how).toEqual(refused(how === "fails" ? "failed" : "locked"));
+      if (how === "fails") expect(values(it.store())).toEqual(["made-up", "mine"]);
+      await it.sites.lock();
+      expect([values(it.file()), it.ownStore().length], how).toEqual([["made-up", "mine"], 1]);
+    }
+  });
+  it("gives the store up when that fails too, and the file keeps what it had", async () => {
+    const { sites, jar, visit, ownSite, store, file } = setUp([cookie({ domain: "mail.test" })], [{ ...MAIL, through: [] }]);
+    await sites.unlock();
+    visit(1, "https://shop.test/", "shop.test");
+    ownSite([cookie()]);
+    const real = jar.all.getMockImplementation() as () => Promise<readonly JarCookie[]>;
+    jar.all.mockImplementationOnce(real).mockRejectedValueOnce(new Error("no")).mockRejectedValueOnce(new Error("no"));
+    expect(await sites.keep(1)).toEqual(refused("failed"));
+    expect([sites.locked(), store(), file()?.map((c) => c.domain)]).toEqual([true, [], ["mail.test"]]);
+  });
+  it("takes the newest sign-in, and none that is gone", async () => {
+    const { sites, visit, own, ownSite, store, file } = setUp();
+    visit(1, "https://shop.test/", "shop.test");
+    ownSite([cookie({ value: "1" })]);
+    const real = own.all.getMockImplementation() as () => Promise<readonly JarCookie[]>;
+    own.all.mockImplementationOnce(real).mockImplementationOnce(async () => (ownSite([cookie({ value: "2" })]), real()));
+    expect([await sites.keep(1), values(store()), values(file())]).toEqual([kept, ["2"], ["2"]]);
+    const gone = setUp();
+    gone.visit(1, "https://shop.test/", "shop.test");
+    gone.ownSite([cookie()]);
+    const all = gone.own.all.getMockImplementation() as () => Promise<readonly JarCookie[]>;
+    gone.own.all.mockImplementationOnce(all).mockImplementationOnce(async () => []);
+    expect([await gone.sites.keep(1), gone.store()]).toEqual([refused("not-lasting"), []]);
+  });
+  it("says whose way in it was when the owner keeps that one with another sign-in", async () => {
+    const { sites, store } = await atLogin();
+    expect([await sites.keep(1), values(store())]).toEqual([{ ...kept, also: ["mail.test"] }, ["made-up", "theirs"]]);
+  });
+});
+
 describe("what one site can do to another", () => {
   const EVIL = "https://evil.test/";
   /** Mail is kept and signs in through login.test. The tab on evil.test has passed through both, signed in as somebody else. */
@@ -697,7 +788,8 @@ describe("what one site can do to another", () => {
     ownSite([cookie({ domain: "evil.test" }), cookie({ value: "first" })]);
     expect(await sites.keep(1)).toEqual(kept);
     visit(2, "https://shop.test/", "shop.test");
-    expect(await sites.keep(2)).toEqual(kept);
+    // The owner hears whose way in it was.
+    expect(await sites.keep(2)).toEqual({ ...kept, also: ["evil.test"] });
     expect(await sites.signOutOf("shop.test")).toEqual({ ok: true });
     for (const cookies of [store(), file()]) expect(cookies?.map((c) => c.domain)).toEqual(["evil.test"]);
   });
