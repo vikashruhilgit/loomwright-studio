@@ -22,6 +22,7 @@ import { placeIn } from "./place-in";
 import { addressFor } from "./typed";
 import type { BrowserReason } from "./types";
 import { isPacked, unasked } from "./unasked";
+import { noDragging } from "./window-mouse";
 
 export type TabStore = "own" | "kept";
 /** No `persist:`: Chromium keeps them in memory and writes nothing. */
@@ -438,6 +439,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       changed();
     };
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    noDragging(contents);
     contents.setWindowOpenHandler(({ url, disposition, referrer }) => {
       const own = performance.now() - page.pressed < OWN_PRESS_MS;
       page.pressed = -Infinity;

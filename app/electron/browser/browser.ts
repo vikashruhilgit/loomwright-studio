@@ -16,6 +16,7 @@ import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrol
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
 import { isPacked, unasked } from "./unasked";
+import { staysWith } from "./window-mouse";
 
 /** The profile's folder is `Partitions/studio-browser` under the app's user data. */
 export const PARTITION = "persist:studio-browser";
@@ -610,12 +611,13 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     },
     show(window, bounds) {
       const target = page;
-      if (target === undefined || window.isDestroyed()) return failure("no-page");
+      if (target === undefined || window.isDestroyed() || !staysWith(target.contents, target.home)) return failure("no-page");
       if (target.shownIn?.window !== window) {
         // `close`, not `closed`: by then the window has taken the page with it.
         const back = (): void => void hide();
         // Below what Studio draws, never above it (`../studio-window.ts`).
         window.contentView.addChildView(target.view, 0);
+        staysWith(target.contents, target.home);
         target.shownIn?.leave();
         window.once("close", back);
         target.shownIn = {
