@@ -184,7 +184,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 | An address on this computer or its own network | Refused before anything is asked for, for the page and all its parts, WebSockets too; names are looked up and judged again by the proxy when it connects |
 | Any permission or device, a certificate, a site password's pop-up | Refused without a question |
 | A download, a PDF, another app, a dialog of its own, a background worker | Refused; the first three are said, once until the owner presses something in that page |
-| Pages fetched ahead, and the windows that hand a site files or folders to read and write | Switched off in Chromium for these pages. A form's own "choose a file" works, as the owner picks the file |
+| Pages drawn ahead, and the windows that hand a site files or folders to read and write | Switched off in Chromium for these pages. What a page fetches ahead goes through the guard proxy like the rest. A form's own "choose a file" works, as the owner picks the file |
 | A window | It becomes a tab beside it, only within two seconds of the owner's click or Enter in that page, and one for each |
 | More than 30 tabs | The owner is told to close one |
 

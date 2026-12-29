@@ -152,7 +152,7 @@ describe("tabs", () => {
     browser.put(PLACE, "none");
     const view = window.views[1] as View;
     expect(view.options.webPreferences).toMatchObject({ contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, webviewTag: false, plugins: false, devTools: false, disableDialogs: true });
-    expect(String(view.options.webPreferences.disableBlinkFeatures).split(",")).toEqual(expect.arrayContaining(["SpeculationRules", "FileSystemAccess", "FileSystemAccessLocal"]));
+    expect(String(view.options.webPreferences.disableBlinkFeatures).split(",")).toEqual(expect.arrayContaining(["Prerender2", "FileSystemAccess", "FileSystemAccessLocal"]));
     expect(view.options.webPreferences).not.toHaveProperty("preload");
   });
 

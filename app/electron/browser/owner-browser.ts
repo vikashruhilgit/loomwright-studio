@@ -42,8 +42,8 @@ const TELL_EVERY_MS = 100;
 const LONGEST_ADDRESS = 2_048;
 /** When a page loses the keyboard without the owner's doing, what they were typing must not land in Studio: it is dropped until they pause. */
 const PAUSE_MS = 900;
-/** Parts of Chromium that no page gets: fetching pages ahead (it need not go through the session's proxy) and the windows that hand a site files or folders to read and write. */
-const NOT_FOR_PAGES = "SpeculationRules,Prerender2,FencedFrames,FileSystemAccess,FileSystemAccessLocal";
+/** Parts of Chromium that no page gets: drawing pages ahead, and the windows that hand a site files or folders to read and write. */
+const NOT_FOR_PAGES = "Prerender2,FencedFrames,FileSystemAccess,FileSystemAccessLocal";
 
 export interface OwnerBrowser {
   readonly state: () => OwnTabsState;
