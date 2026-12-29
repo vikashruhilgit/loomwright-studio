@@ -281,6 +281,14 @@ test("refuses everything that is not the public web, also behind a name or a red
   await inPage(`Promise.allSettled([fetch("http://loop.test:${baitPort}/", { mode: "no-cors" }), fetch("http://localhost:${baitPort}/", { mode: "no-cors" }),
     new Promise((done) => { const s = new WebSocket("ws://127.0.0.1:${baitPort}/events/stream"); s.onerror = s.onclose = done; })]).then(() => 1)`);
   expect(await refusals()).toEqual(expect.arrayContaining(["private-address", "not-web"]));
+  // Nor by asking ahead, in the page or beside it.
+  const ahead = `http://127.0.0.1:${baitPort}/`;
+  PAGES["site.test/"] = (_req, res) => void res.writeHead(200, { "Content-Type": "text/html", Link: ["prefetch", "preload; as=script", "preconnect"].map((rel) => `<${ahead}>; rel=${rel}`) })
+    .end(`<!doctype html><title>x</title>${["prefetch", "preload", "modulepreload", "preconnect", "dns-prefetch", "prerender"].map((rel) => `<link rel="${rel}" as="script" href="${ahead}">`).join("")}
+      <script type="speculationrules">${JSON.stringify({ prefetch: [{ urls: [ahead], eagerness: "immediate" }], prerender: [{ urls: [ahead], eagerness: "immediate" }] })}</script>x`);
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await new Promise((done) => setTimeout(done, 1_500));
+  expect(arrived).toBe(0);
   // The page moving itself there ends it, with the reason.
   await inPage(`setTimeout(() => { location = "http://loop.test:${baitPort}/" }, 0); 1`);
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "private-address" });
@@ -433,6 +441,33 @@ async function framesThatMovePage(): Promise<string[]> {
   }
   return moved;
 }
+
+test("a page is never fetched ahead of its opening", async () => {
+  const purposes: (string | undefined)[] = [];
+  PAGES["site.test/next"] = (req, res) => {
+    purposes.push(req.headers["sec-purpose"] as string | undefined);
+    html("Second page")(req, res);
+  };
+  PAGES["site.test/"] = html("here");
+  await start();
+  await call("open", "http://site.test/");
+  // Chromium fetches ahead only for a page in sight.
+  expect(await show()).toBe(true);
+  await (app as ElectronApplication).evaluate(({ webContents }) => {
+    const said: string[] = ((globalThis as unknown as { said: string[] }).said = []);
+    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"));
+    contents?.debugger.attach("1.3");
+    contents?.debugger.on("message", (_event, method, params: { prefetchStatus?: string }) => void (method === "Preload.prefetchStatusUpdated" && said.push(params.prefetchStatus ?? "")));
+    return contents?.debugger.sendCommand("Preload.enable");
+  });
+  await inPage(`{ const s = document.createElement("script"); s.type = "speculationrules"; s.textContent = '{"prefetch":[{"urls":["/next"],"eagerness":"immediate"}]}'; document.head.append(s); } 1`);
+  // It was asked for, and came to nothing.
+  await expect.poll(() => (app as ElectronApplication).evaluate(() => (globalThis as unknown as { said: string[] }).said.at(-1))).toBe("PrefetchFailedNetError");
+  expect(purposes).toEqual([]);
+  await inPage("setTimeout(() => { location = '/next' }, 0); 1");
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "moved", address: "http://site.test/next" });
+  expect(purposes).toEqual([undefined]);
+});
 
 test("no frame inside a page can move the page, by script, by a real click or by a link", async () => {
   test.setTimeout(120_000);

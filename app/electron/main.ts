@@ -6,6 +6,7 @@
 // untrusted text (invariant 3).
 import "./closed-output"; // First: whatever comes after it may log.
 import "./start-options"; // Before anything else of Studio's: it ends a packaged start that was given a debug option.
+import "./quiet-failures";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";

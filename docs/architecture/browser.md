@@ -40,7 +40,7 @@ Pressing anything other than a link is not offered. A refusal is `{ ok: false, r
 | A site the [site rules](#site-rules) don't allow | Before opening, on each redirect, and when a page moves itself. Not asked for what a page loads or embeds; `read` leaves embedded pages out |
 | A site not on the owner's own list, when there is one | At the same moments, before its name is looked up (`site-not-listed`). What a listed page loads or embeds from elsewhere still loads |
 | Every permission and device | The profile's handlers |
-| Downloads, new windows, print and other dialogs, outside apps, background workers, PDFs, sound and video files | The profile's and the page's handlers, and a sandbox policy added to every page |
+| Downloads, new windows, print and other dialogs, outside apps, background workers, pages fetched ahead, PDFs, sound and video files | The profile's and the page's handlers, and a sandbox policy added to every page |
 | Client certificates, and a site's name-and-password question | Answered with none |
 | Studio's preload, Node, files | The page has no preload and no Node, and runs in Chromium's sandbox |
 
