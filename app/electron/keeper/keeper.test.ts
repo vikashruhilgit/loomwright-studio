@@ -1,5 +1,7 @@
 // The keeper's parts, on any computer: a stand-in kernel at the end of real streams, and made-up keys. The whole of it
 // runs on GitHub's Windows machine with the real kernel (`scripts/windows-proof/keeper.mjs`).
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -17,6 +19,7 @@ import { openLog } from "./log";
 import { createComputerReader, createPowerReader } from "./readings";
 import { READY_WITHIN_MS, START_EVERY_MS, createKernelRun } from "./run";
 import type { KernelProcess, RunDeps } from "./run";
+import { ALREADY_KEPT, sayHowItGoes } from "./start";
 import { kernelAnswers, linuxIn } from "./windows";
 
 let dir: string;
@@ -418,5 +421,25 @@ describe("Windows", () => {
     expect(headers.every((h) => h === undefined)).toBe(true);
     await new Promise((done) => server.close(done));
     expect(await kernelAnswers(port, 50, 10)).toBe(false);
+  });
+});
+
+describe("what the app says about the keeper it starts", () => {
+  it.each([
+    ["ended by itself without a word", "process.exit(0)", "ended (0)"],
+    ["failed", "process.exit(7)", "ended (7)"],
+    ["found another one", `process.exit(${ALREADY_KEPT})`, "ended, because one already runs"],
+  ])("one that %s", async (_how, does, said) => {
+    const child = spawn(process.execPath, ["-e", does], { stdio: "ignore" });
+    sayHowItGoes(child, log);
+    await once(child, "exit");
+    expect(logged).toEqual([`the keeper is started (process ${child.pid})`, `the keeper with process ${child.pid} ${said}`]);
+  });
+
+  it("one that Windows wouldn't start", async () => {
+    const child = spawn(join(dir, "nothing"), [], { stdio: "ignore" });
+    sayHowItGoes(child, log);
+    await new Promise((done) => child.once("error", done));
+    expect(logged).toEqual(["the keeper could not be started (ENOENT)"]);
   });
 });

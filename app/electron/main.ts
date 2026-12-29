@@ -355,7 +355,7 @@ async function main(): Promise<void> {
   const played = playedPcFile(process.env, app.isPackaged) !== undefined;
   const setup =
     kept || played
-      ? setUpWindows({ tell: (state) => send(CHANNELS.setupState, state), log, startKernel: () => startKeeper(log), kernelRuns: async () => (await place.where()).state === "found" })
+      ? setUpWindows({ tell: (state) => send(CHANNELS.setupState, state), log, startKernel: startKeeper, kernelRuns: async () => (await place.where()).state === "found" })
       : undefined;
   const prefs = createPreferences({ env: process.env, isPackaged: app.isPackaged, dataDir });
   const voiceDir = (): string => prefsDirFor(process.env, app.isPackaged, () => app.getPath("userData"));

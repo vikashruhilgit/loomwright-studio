@@ -83,7 +83,11 @@ async function check() {
   const fresh = await step("opening Studio starts the kernel", 120, () => running());
   // A key that Studio has just called saved outlasts the hardest end, also in the first seconds of the very first start.
   expect("a key is saved", await saveKey(fresh), true);
-  studios().keeper.forEach(endHard);
+  const [keptBy] = studios().keeper;
+  const said = () => readFileSync(LOG, "utf8");
+  expect("the log says that Studio started the keeper", said().includes(`app: the keeper is started (process ${keptBy})`), true);
+  endHard(keptBy);
+  await step("the log says how it ended", 20, () => until(() => said().includes(`app: the keeper with process ${keptBy} ended (1)`)));
   await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) === ""));
   spawn(exe, ["keeper"], { stdio: "ignore", detached: true }).unref();
   const first = await step("the keeper is back", 120, () => running(fresh.pid));
@@ -103,7 +107,7 @@ async function check() {
   console.log(`  ${JSON.stringify(health)}`);
 
   const second = spawn(exe, ["keeper"], { stdio: "ignore" });
-  expect("a second keeper ends", await step("a second keeper", 30, () => new Promise((done) => second.once("exit", done))), 0);
+  expect("a second keeper ends", await step("a second keeper", 30, () => new Promise((done) => second.once("exit", done))), 3);
   expect("one is left", studios().keeper.length, 1);
   expect("with the same kernel", await kernelPid(), first.pid);
 
