@@ -34,7 +34,7 @@ Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md). Code: `ap
 
 | Call | Asks the owner | Does |
 |---|---|---|
-| `keep` | once, if others are saved and locked | moves the site of an ordinary tab, with its sign-in and all its tabs, to the kept store and saves it. `kept: false` leaves the tab as it was; otherwise `saved` and `left` say whether the file has it and whether ordinary tabs may still be signed in there |
+| `keep` | once, if others are saved and locked | moves the site of an ordinary tab, with its sign-in and all its tabs, to the kept store and saves it. `kept: false` leaves the tab as it was; otherwise `saved` and `left` say whether the file has it and whether ordinary tabs may still be signed in there, and `also` names the kept sites that had come in through it |
 | `saveAgain` | no | after an answer without `saved` |
 | `unlock` | once, if anything is saved | brings the saved cookies back, and the tabs, which load when picked. `refused` can't be helped by asking again; signing out of everything clears the way |
 | `lock` | no | closes the kept tabs at once, empties the store, saves the last change |

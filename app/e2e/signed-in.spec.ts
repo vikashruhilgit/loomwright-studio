@@ -102,7 +102,7 @@ async function go(address: string): Promise<number> {
 /** Signs in on a site in an ordinary tab and says so. */
 async function signIn(site: string): Promise<number> {
   const id = await go(`${site}sign-in`);
-  expect(await call("keep", id)).toEqual({ kept: true, saved: true, left: false });
+  expect(await call("keep", id)).toEqual({ kept: true, saved: true, left: false, also: [] });
   await there(id, `${site}sign-in`);
   return id;
 }
