@@ -14,7 +14,9 @@ export const fetchAhead = (app: ElectronApplication, path: string, { blocked }: 
       const listen = (_event: unknown, method: string, params: { key?: { url?: string }; status?: string; prefetchStatus?: string }): void => {
         if (method === "Preload.prefetchStatusUpdated" && params.key?.url?.endsWith(next) === true && params.status !== "Running") said.push(params.prefetchStatus ?? "");
       };
-      contents.debugger.attach("1.3");
+      // Studio has one of its own on a page it shows, and takes the page away when that ends.
+      const ours = !contents.debugger.isAttached();
+      if (ours) contents.debugger.attach("1.3");
       contents.debugger.on("message", listen);
       try {
         await contents.debugger.sendCommand("Preload.enable");
@@ -26,7 +28,7 @@ export const fetchAhead = (app: ElectronApplication, path: string, { blocked }: 
         }
       } finally {
         contents.debugger.off("message", listen);
-        contents.debugger.detach();
+        if (ours) contents.debugger.detach();
       }
       if (said[0] === undefined) throw new Error("Chromium never tried to fetch ahead");
       return said[0];
