@@ -846,18 +846,40 @@ describe("the two stores", () => {
 
   it("a frame of another site in a kept page doesn't pass for that page, nor does one that isn't named", async () => {
     const shop = await opened("https://shop.example/");
+    asked = [];
     for (const opener of ["https://advert.example/", ""]) open(shop, "https://shop.example/basket", opener);
     await settled();
     expect(kept()).toEqual([true, undefined, undefined]);
+    expect(asked).toEqual([["https://shop.example/basket", "https://advert.example/"]]);
   });
 
-  it("Enter on the address that stands there takes no page to the other store, whoever chose it", async () => {
+  it("a proxy the store can't be set to is closed, and the next try works", async () => {
+    const setProxy = vi.spyOn(electron.FakeStore.prototype, "setProxy").mockRejectedValueOnce(new Error("no"));
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    await settled();
+    expect(tab()?.trouble?.reason).toBe("could-not-load");
+    expect(proxy.closed).toBe(1);
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    await settled();
+    setProxy.mockRestore();
+    expect(electron.made.at(-1)?.loads).toEqual(["https://weather.example"]);
+    expect(proxy.closed).toBe(1);
+  });
+
+  it("Enter on the address that stands there takes no page into the kept store, but takes a strayed one out of it", async () => {
     const plain = await opened();
     plain.emit("did-navigate", {}, "https://shop.example/pay?to=1");
     browser.act({ do: "open", tab: 1, words: "https://shop.example/pay?to=1" });
     await settled();
     expect(kept()).toEqual([undefined]);
     expect(plain.loads.at(-1)).toBe("https://shop.example/pay?to=1");
+    const shop = await opened("https://shop.example/");
+    shop.emit("did-navigate", {}, "https://weather.example/");
+    expect(kept()).toEqual([undefined, true]);
+    browser.act({ do: "open", tab: 2, words: "https://weather.example/" });
+    await settled();
+    expect(kept()).toEqual([undefined, undefined]);
   });
 
   it("a page that moves itself stays where it is; an address the owner types may change the store, with a new page and no way back", async () => {
@@ -983,6 +1005,8 @@ describe("the two stores", () => {
     // Going back can ask for nothing.
     shop.emit("did-navigate", {}, "https://login.example/a");
     expect(browser.visits(1)?.get("login.example")?.last).toBeGreaterThan(browser.visits(1)?.get("shop.example")?.last ?? 99);
+    browser.emptied("kept");
+    expect(browser.origins("kept")).toHaveLength(4);
     browser.end("kept");
     expect(browser.origins("kept")).toHaveLength(4);
     browser.emptied("kept");

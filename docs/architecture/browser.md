@@ -183,7 +183,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 - A page in an ordinary tab can't open a kept tab, whatever address it names.
 - What a kept page opens in a new tab stays kept only if `storeFor` says so. It is asked with the page or frame that opens it, as Chromium names it, so that a frame of another site can't pass for the page around it. Where Chromium names none, and for the rest, it is an ordinary tab without the kept cookies.
-- Only an address the owner types can move a tab to the other store. It gets a new page there and loses its way back. Enter on the address that already stands there doesn't, because the page may have chosen it.
+- Only an address the owner types can move a tab to the other store. It gets a new page there and loses its way back. Enter on the address that already stands there never leads into the kept store, because the page may have chosen it.
 - A kept page that moves itself to another site stays in the kept store, so the separation isn't complete.
 - `end("kept")` closes the kept tabs and their proxy together. It doesn't empty the store: whoever does says so with `emptied`.
 

@@ -71,11 +71,11 @@ export interface OwnerBrowser {
   /** Ends the tabs of one store and its proxy. What sites stored there stays until its owner empties it. */
   readonly end: (store: TabStore) => void;
   /**
-   * The origins that the store's pages and their frames asked for: all that can have stored something there, and some that didn't.
-   * Undefined when there were too many. Never for the window or a log.
+   * The origins that the store's pages and their frames asked for. A picture or a script from elsewhere isn't among them and can have
+   * set a cookie all the same: cookies are to be listed from the session. Undefined when there were too many. Never for the window or a log.
    */
   readonly origins: (store: TabStore) => readonly string[] | undefined;
-  /** The store was emptied, so its origins no longer matter. Not before: what they stored would be forgotten about. */
+  /** The store was emptied, so its origins no longer matter. Ignored while it has a tab, which can have stored something since. */
   readonly emptied: (store: TabStore) => void;
   /** The hosts the tab was on or headed for in its present store, each with its first and its last turn. Undefined when there were too many. Never for the window or a log. */
   readonly visits: (tab: number) => ReadonlyMap<string, Visit> | undefined;
@@ -640,8 +640,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       const address = unchanged ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words) : undefined;
       if (address === undefined) return;
       next = { tab: tab.id, ofPage: false, arrived: false };
-      // The page may have chosen the address that stands there, so Enter alone doesn't take it to the other store.
-      return void load(tab, address, unchanged ? tab.store : choose(address));
+      // The page may have chosen the address that stands there, so Enter alone doesn't take it into the kept store. Out of it, it may.
+      return void load(tab, address, unchanged && tab.store === stores.own ? stores.own : choose(address));
     }
     if (what === "back" || what === "forward") return go(tab, what);
     if (tab.page?.contents.isDestroyed() === true) return;
@@ -764,7 +764,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       }
       endStore(stores[name]);
     },
-    emptied: (store) => stores[store].origins.clear(),
+    emptied: (name) => {
+      if (!tabs.some((tab) => tab.store.name === name)) stores[name].origins.clear();
+    },
     origins: (store) => (stores[store].origins.size > MOST_PLACES ? undefined : [...stores[store].origins]),
     visits: (id) => {
       const visits = byId(id)?.visits;
