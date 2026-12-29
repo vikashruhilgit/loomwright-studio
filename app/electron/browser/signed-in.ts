@@ -298,6 +298,8 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
       read: () => use(() => browser.read()),
       scroll: (step) => use(() => browser.scroll(step)),
       follow: (linkId) => use(() => browser.follow(linkId)),
+      // Shown only to be watched so far: the menu's keys don't reach Studio from such a page on Windows and Linux (`window-mouse.ts`).
+      // A screen where the owner signs in needs another way first.
       show: (window, bounds) => (open ? browser.show(window, bounds) : failure("stopped")),
       hide: () => browser.hide(),
       stop: () => browser.stop(),

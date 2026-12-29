@@ -1,5 +1,6 @@
 // The mouse on Studio stays Studio's, whatever page is in the window (electron/browser/window-mouse.ts): with a real mouse, a click
-// beside the page presses Studio's button, and a drag on the page moves no window. Only on GitHub's machines.
+// beside the page presses Studio's button, and a drag on the page moves no window. Only on GitHub's machines. The browser task's page
+// proves it on the Mac and on Windows; on Linux that one passes without it too.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,7 +54,8 @@ async function inFront(): Promise<Page> {
   return studio;
 }
 
-async function studioKeepsTheMouse(studio: Page): Promise<void> {
+/** `shown`: true once the page is in the window again after going to another screen and back. */
+async function studioKeepsTheMouse(studio: Page, shown: () => Promise<boolean>): Promise<void> {
   const input = realInput();
   const bounds = (inner: boolean) => app.evaluate(({ BaseWindow }, content) => {
     const window = BaseWindow.getAllWindows().find((one) => "webContents" in one);
@@ -68,6 +70,7 @@ async function studioKeepsTheMouse(studio: Page): Promise<void> {
   await input.click(await spotOf(studio.getByTestId("sidebar").getByRole("button", { name: /^Team/ })));
   await expect(studio.getByTestId("screen-team")).toBeVisible();
   await studio.evaluate(() => void (window.location.hash = "#/browser"));
+  await expect.poll(shown).toBe(true);
   await studio.waitForTimeout(1_000);
   const { x, y } = await bounds(true);
   await input.drag([x + 600, y + 300], [x + 660, y + 340]);
@@ -82,9 +85,10 @@ test("beside a page the owner opened", async () => {
   const field = studio.getByRole("textbox", { name: "Address or search" });
   await field.fill("http://one.test/");
   await field.press("Enter");
-  await expect(studio.getByTestId("own-page")).toHaveAttribute("data-there", "");
+  const there = async (): Promise<boolean> => (await studio.getByTestId("own-page").getAttribute("data-there", { timeout: 2_000 }).catch(() => null)) === "";
+  await expect.poll(there).toBe(true);
   await studio.waitForTimeout(1_000);
-  await studioKeepsTheMouse(studio);
+  await studioKeepsTheMouse(studio, there);
 });
 
 test("beside the page of a browser task", async () => {
@@ -98,5 +102,5 @@ test("beside the page of a browser task", async () => {
   }, BROWSER_TEST_HANDLE);
   expect(shown).toBe(true);
   await studio.waitForTimeout(1_000);
-  await studioKeepsTheMouse(studio);
+  await studioKeepsTheMouse(studio, () => app.evaluate((_electron, handle) => (globalThis as unknown as Record<string, StudioBrowser>)[handle]?.state().shown === true, BROWSER_TEST_HANDLE));
 });

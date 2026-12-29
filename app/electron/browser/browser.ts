@@ -611,6 +611,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     },
     show(window, bounds) {
       const target = page;
+      // Rather no page than one that takes Studio's mouse, should an Electron come without the way to keep it (`window-mouse.ts`).
       if (target === undefined || window.isDestroyed() || !staysWith(target.contents, target.home)) return failure("no-page");
       if (target.shownIn?.window !== window) {
         // `close`, not `closed`: by then the window has taken the page with it.
