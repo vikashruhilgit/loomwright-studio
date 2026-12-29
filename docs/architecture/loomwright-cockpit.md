@@ -47,6 +47,7 @@ Every route is an owner route behind the API's bearer token, which no session ho
 <br>- **Folder backlogs (lc-9).** A requirement folder that holds requirement files and no `_BACKLOG*.md` is a `plans` entry too (`kind: "folder"`, never `proposed/`), tied to the runs whose `## Source` is `folder <it>` or whose Queue names one of its items. Every plan item also carries its file's own last `## Status:` (`status`: `done`, `abandoned`, `open`, or null), read from the checkout, else the meta branch, batched and cached by blob id. The app settles an item by the board's state, else a run's done or abandoned check-off, else that status, else the plan's check mark.
 <br>- **Search (lc-8).** `?q=` (at most 200 characters, else `400 invalid_input`) keeps only the runs that hold every space-separated term, case-insensitive. The text searched is each run's id, title, status, pause reason, source and origin, and each item's path, check-off, reason, branch, status and PR numbers (`#348`). The search covers every run before the page is cut, `total` counts the matches, and the text is matched as plain text, never run. In the app, one search box above the tab panel filters every tab by the same rule (Requirements, Runs, Cleanup, Setup, Insights, Actions), and the overview has its own. Runs sends the text to the kernel 250 ms after typing pauses; the others filter what they hold.
 <br>- **Cost.** The meta reads are one `ls-tree` per listing and one `cat-file --batch` per set of objects, and parsed files are cached by blob id (by path, mtime and size for checkout files). |
+| `GET /loomwright/doing` | D286, read only: "How Loomwright is doing". One view over the stored `feature-scorecard` and `loop-evidence` of every saved project, or of one (`?workspace=<id>`, `404` when it isn't saved). It starts no report ([below](#how-loomwright-is-doing-d286)). |
 
 A workspace id that is not a positive integer, or that names no saved workspace, is `404 not_found`.
 
@@ -173,3 +174,13 @@ A marked session is refused both `POST`s before their body is read (`403 session
 - **What it costs** (measured 2026-12-27 on the owner's Mac, with nothing approved yet): 6.3 to 6.5 s for the Mac alone (951 changes, 422 KB), 8.5 s for one project, and 26.1 s for this repository (3,006 changes, 1.4 MB).
 - **What is kept.** Names, counts, reasons and `review_id`, in memory, until the kernel stops. The lines are handed to the one request that asked and are kept nowhere: not in memory, the database, an event or a log. The script's error output is dropped unread.
 - **What the states mean.** `none` is said only by a complete answer that says so. `not_supported` is an installed Loomwright without `review` (19.3.0 is one). `unreadable` carries a `reason`: Loomwright's own (`loomwright`, with its list), or Studio's (`timeout`, `too_large`, `failed`, `bad_answer`, `in_session`, `no_loomwright`, `no_folder`). Neither has a `review_id`, and neither means nothing changed.
+
+## How Loomwright is doing (D286)
+
+`#/loomwright/doing[?project=<id>]`, opened from a button on the Loomwright page. The kernel makes the view (`kernel/src/loomwright/doing.ts`, pure); the app draws it (`Doing.tsx`, with its words in `doing-model.ts`). Neither scores anything.
+
+- **Reads.** Only stored results of the two reports in `DOING_REPORTS`. Refresh runs the same two through `POST /loomwright/workspaces/:id/refresh`, and only where the install declares them.
+- **Counts over projects.** `together` holds the sum when every project where a feature ran names its runs and no two share a part of them. A copy of the same repository whose runs are all in another copy has `counted_in`. Otherwise `together` is null and `apart` says why (`no_run_ids`, `runs_in_common`).
+- **Results of runs** (`totals`) carry no run ids, so they stay one row per project.
+- **`plain_verdicts: false`** is a scorecard without Loomwright's plain verdict; the page shows counts and names the version.
+- **`new_reports`** are declared reports that neither this page nor another Studio page draws. The page names them and links to Insights.

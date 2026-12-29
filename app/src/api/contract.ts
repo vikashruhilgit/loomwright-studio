@@ -33,6 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
+  | "d286"
   | "brain"
   | "notifications"
   | "approvals"
@@ -386,6 +387,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
+  { method: "GET", path: "/loomwright/doing", origin: "d286" },
   { method: "GET", path: "/loomwright/setup-review", origin: "d225" },
   { method: "POST", path: "/loomwright/setup-review/read", origin: "d225" },
   { method: "POST", path: "/loomwright/setup-review/lines", origin: "d225" },
@@ -3017,6 +3019,7 @@ export interface ContractRouteMap {
   "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
   "POST /away/keep": Route<NoQuery, undefined, AwayResponse>;
   "GET /loomwright/overview": Route<NoQuery, undefined, LoomwrightOverviewResponse>;
+  "GET /loomwright/doing": Route<LoomwrightDoingQuery, undefined, LoomwrightDoingResponse>;
   "GET /loomwright/workspaces/:id": Route<NoQuery, undefined, LoomwrightWorkspaceResponse>;
   "POST /loomwright/workspaces/:id/refresh": Route<NoQuery, LoomwrightRefreshBody, LoomwrightRefreshResponse>;
   "GET /loomwright/workspaces/:id/modes": Route<NoQuery, undefined, LoomwrightModesResponse>;
@@ -5047,6 +5050,126 @@ export interface LoomwrightWorkspaceResponse extends LoomwrightWorkspaceOverview
   readonly bodies: Readonly<Record<string, unknown>>;
   /** By report name: the cached body is an earlier good one (the last run failed). */
   readonly stale_bodies: Readonly<Record<string, boolean>>;
+}
+
+/** `GET /loomwright/doing` (D286): with `workspace`, the figures are that one project's. */
+export interface LoomwrightDoingQuery {
+  readonly workspace?: string;
+}
+
+export interface LoomwrightDoingReport {
+  readonly report: string;
+  readonly declared: boolean;
+  readonly running: boolean;
+  /** When the last run ended, good or not; null when it never has. */
+  readonly read_at: IsoTime | null;
+  /** `none`: never run here. `unknown_shape`: it ran and Studio can't read what it printed. */
+  readonly result: "ok" | "failed" | "unknown_shape" | "none";
+  readonly reason: string | null;
+  /** The figures shown are from an earlier good run. */
+  readonly stale: boolean;
+  readonly plugin_version: string | null;
+}
+
+export interface LoomwrightDoingProject {
+  readonly workspace_id: number;
+  readonly path: string;
+  readonly repo: string | null;
+  readonly plugin_version: string | null;
+  readonly problem: "workspace_unavailable" | "loomwright_unavailable" | null;
+  readonly reports: readonly LoomwrightDoingReport[];
+  /** Whether its scorecard carries Loomwright's plain verdicts; null when it has no scorecard. */
+  readonly plain_verdicts: boolean | null;
+  /** Declared reports Studio has no place for yet. */
+  readonly new_reports: readonly string[];
+}
+
+/** How many said yes, out of how many the report knows. */
+export interface LoomwrightDoingShare {
+  readonly yes: number;
+  readonly known: number;
+}
+
+/** One project's results, counted from the `run` lines of its `loop-evidence`. */
+export interface LoomwrightDoingTotals {
+  readonly workspace_id: number;
+  readonly runs: number;
+  readonly merged: LoomwrightDoingShare;
+  readonly clean: LoomwrightDoingShare;
+  /** No revert or follow-up fix to the same files within 14 days. */
+  readonly lasting: LoomwrightDoingShare;
+  /** Merged less than 14 days ago, so not known yet. */
+  readonly lasting_too_soon: number;
+  /** Runs with at most one review round, of those whose rounds are recorded. */
+  readonly one_round: LoomwrightDoingShare;
+  /** Runs whose real token use is recorded. */
+  readonly cost_known: number;
+  /** What the report says it could not see. */
+  readonly notes: readonly string[];
+}
+
+export type LoomwrightDoingActivity = "ran" | "never_ran" | "no_data" | "not_recorded" | "unreadable" | "unknown";
+
+/** Loomwright's own plain verdict. `value` null: it judges this feature not at all, and `reason` says why. */
+export interface LoomwrightDoingVerdict {
+  readonly value: string | null;
+  readonly runs: number | null;
+  readonly caught: number | null;
+  readonly reason: string | null;
+}
+
+export interface LoomwrightDoingMonth {
+  /** `YYYY-MM`; null for runs with no readable date. */
+  readonly month: string | null;
+  readonly ran: number | null;
+  readonly caught: number | null;
+}
+
+/** One feature in one project. */
+export interface LoomwrightDoingFeaturePart {
+  readonly workspace_id: number;
+  /** `null`: this Loomwright doesn't say. */
+  readonly state: "on" | "off" | "unknown" | null;
+  readonly state_reason: string | null;
+  readonly runs_when: string | null;
+  readonly activity: LoomwrightDoingActivity;
+  /** Why its records could not be read. */
+  readonly problem: string | null;
+  readonly runs_on_record: number | null;
+  readonly ran: number | null;
+  /** null: what it catches is not recorded. */
+  readonly caught: number | null;
+  /** Loomwright's own text (`real:…`, `proxy:…`); null when not reported. */
+  readonly cost: string | null;
+  readonly last_used: string | null;
+  /** null: this Loomwright gives no plain verdict. */
+  readonly verdict: LoomwrightDoingVerdict | null;
+  readonly months: readonly LoomwrightDoingMonth[] | null;
+  /** This checkout holds only runs that another one of the same repo holds too: they are counted there. */
+  readonly counted_in: number | null;
+}
+
+export interface LoomwrightDoingFeature {
+  readonly id: string;
+  /** null: this Loomwright gives no plain name. */
+  readonly name: string | null;
+  readonly about: string | null;
+  readonly parts: readonly LoomwrightDoingFeaturePart[];
+  /** The figures over every project with runs, each run once; null when they must stay apart (`apart`). */
+  readonly together: { readonly activity: LoomwrightDoingActivity; readonly ran: number | null; readonly caught: number | null; readonly last_used: string | null } | null;
+  readonly apart: "no_run_ids" | "runs_in_common" | null;
+}
+
+/** `GET /loomwright/doing` (`kernel/src/loomwright/doing.ts`): how Loomwright is doing, from its own stored reports. */
+export interface LoomwrightDoingResponse {
+  /** Every saved project, whatever `workspace` asks for. */
+  readonly projects: readonly LoomwrightDoingProject[];
+  /** The project the figures are for; null is all of them. */
+  readonly workspace: number | null;
+  readonly totals: readonly LoomwrightDoingTotals[];
+  readonly features: readonly LoomwrightDoingFeature[];
+  /** Loomwright's verdict rule in its own words; one per wording. */
+  readonly rules: readonly string[];
 }
 
 /** `POST /loomwright/workspaces/:id/refresh`: the reports to run (absent: every resolved report). */

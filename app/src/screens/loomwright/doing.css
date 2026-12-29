@@ -1,0 +1,415 @@
+/* "How Loomwright is doing" (D286). Colour comes only from tokens.css custom properties. The page measures its own
+   width, so it holds beside the sidebar at 900px as well as full width. */
+.loomwright-pad[data-wide="true"] {
+  max-width: 1320px;
+}
+.doing {
+  container: doing / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.doing h3,
+.doing p {
+  margin: 0;
+}
+.doing h3 {
+  font-family: var(--type-title-2-family);
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+}
+.doing-head,
+.doing-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+}
+.doing-section-head {
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+.doing-head > :last-child,
+.doing-section-head > p {
+  margin-left: auto;
+}
+.doing-title {
+  margin: var(--space-1) 0 0;
+  font-family: var(--type-display-family);
+  font-size: var(--type-display-size);
+  line-height: var(--type-display-line);
+  font-weight: var(--type-display-weight);
+}
+.doing-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.doing-controls .field-group {
+  max-width: 16rem;
+}
+.doing-problems {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-3);
+  list-style: none;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  overflow-wrap: anywhere;
+}
+.doing-problems strong {
+  color: var(--danger);
+}
+
+/* The top figures */
+.doing-totals,
+.doing-steps {
+  padding-bottom: var(--space-5);
+  border-bottom: 1px solid var(--hairline);
+}
+.doing-totals > .loomwright-quiet {
+  margin-top: var(--space-3);
+}
+.doing-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-5);
+}
+.doing-figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.doing-figure-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--space-2);
+}
+.doing-figure-value {
+  color: var(--ink-secondary);
+}
+.doing-figure-value strong {
+  font-size: var(--type-display-size);
+  line-height: var(--type-display-line);
+  font-weight: var(--type-display-weight);
+  color: var(--ink);
+}
+.doing-figures[data-empty="true"] .doing-figure-value strong {
+  font-size: inherit;
+  font-weight: inherit;
+  color: var(--ink-secondary);
+}
+.doing-bar {
+  position: relative;
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--hairline);
+}
+.doing-bar-wide {
+  flex: none;
+  height: 8px;
+}
+.doing-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+}
+.doing-bar-known {
+  background: var(--border);
+}
+.doing-bar-yes {
+  background: var(--accent);
+}
+
+/* The path of a run */
+.doing-steps ol {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.doing-steps li {
+  position: relative;
+  padding: var(--space-5) var(--space-2) 0 0;
+  color: var(--ink-secondary);
+}
+.doing-steps li::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 100%;
+  height: 1px;
+  background: var(--border);
+}
+.doing-steps li:last-child::before {
+  display: none;
+}
+.doing-steps li::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--ink-tertiary);
+  border-radius: var(--radius-full);
+  background: var(--ground);
+}
+
+/* Tables */
+.doing-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
+  gap: var(--space-5);
+  align-items: start;
+}
+.doing-left,
+.doing-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+.doing-side {
+  gap: var(--space-4);
+}
+.doing-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doing-table caption {
+  padding-bottom: var(--space-2);
+  text-align: left;
+}
+.doing-table th,
+.doing-table td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  font-weight: inherit;
+  overflow-wrap: anywhere;
+}
+.doing-table thead th {
+  color: var(--ink-secondary);
+}
+.doing-table .doing-number {
+  text-align: right;
+}
+.doing-features {
+  table-layout: fixed;
+}
+.doing-features > thead th:nth-child(2) {
+  width: 6rem;
+}
+.doing-features > thead th:nth-child(3) {
+  width: 11rem;
+}
+.doing-features > thead th:nth-child(4) {
+  width: 6.5rem;
+}
+.doing-features > thead th:nth-child(5) {
+  width: 10rem;
+}
+.doing-features td.loomwright-quiet {
+  color: var(--ink-secondary);
+}
+.doing-feature-open {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.doing-feature-open:hover {
+  background: var(--surface-sunken);
+}
+.doing-feature-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.doing-feature-open[aria-expanded="true"] .loomwright-chevron {
+  transform: rotate(90deg);
+}
+/* The name's text, under the chevron's width. */
+.doing-about,
+.doing-features .doing-part th {
+  display: block;
+  padding-left: calc(14px + var(--space-1));
+}
+.doing-features .doing-part th {
+  display: table-cell;
+  color: var(--ink-secondary);
+}
+.doing-catches {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.doing-catches .doing-number {
+  min-width: 1.75rem;
+}
+.doing-verdicts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.doing-verdicts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+.doing-rule {
+  margin-top: var(--space-3) !important;
+}
+
+/* One feature, opened */
+.doing-projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 0 var(--space-2) calc(14px + var(--space-1));
+  list-style: none;
+}
+.doing-projects > li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.doing-project-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.doing-projects dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+.doing-projects dt {
+  color: var(--ink-secondary);
+}
+.doing-projects dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.doing-months th,
+.doing-months td {
+  padding-block: var(--space-1);
+}
+.doing-months th:last-child {
+  width: 45%;
+}
+
+/* The cards beside the scorecard, and the questions under it */
+.doing-card {
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.doing-reviewers thead > tr > :first-child {
+  width: 40%;
+}
+.doing-reviewers th,
+.doing-reviewers td {
+  border-bottom: 0;
+}
+.doing-reviewers tbody td {
+  color: var(--ink-secondary);
+}
+.doing-questions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-secondary);
+}
+.doing-questions li {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.doing-questions + .loomwright-note {
+  margin-top: var(--space-3);
+}
+.doing-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.doing-source-list ul {
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+
+@container doing (max-width: 62rem) {
+  .doing-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .doing-side {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    align-items: start;
+  }
+}
+@container doing (max-width: 48rem) {
+  .doing-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .doing-steps ol {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    row-gap: var(--space-4);
+  }
+  .doing-features > thead th:nth-child(2) {
+    width: 5rem;
+  }
+  .doing-features > thead th:nth-child(3) {
+    width: 8rem;
+  }
+  .doing-features > thead th:nth-child(4) {
+    width: 5.5rem;
+  }
+  .doing-features > thead th:nth-child(5) {
+    width: 8.5rem;
+  }
+}

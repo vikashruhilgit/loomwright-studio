@@ -3,6 +3,8 @@
 //
 //   GET  /loomwright/overview                             every saved workspace: reports (status, age, scope), signal hits,
 //                                                         schedule, readiness, what is running (lc-3)
+//   GET  /loomwright/doing[?workspace=<id>]               D286, read only: how Loomwright is doing, over every saved
+//                                                         workspace's stored reports, or one's (`../loomwright/doing.ts`)
 //   GET  /loomwright/workspaces/:id                       the same row plus each report's cached body (untrusted data)
 //                                                         and the action catalogue (lc-3, `../loomwright/catalogue.ts`)
 //   POST /loomwright/workspaces/:id/refresh               run its reports now ({reports?}): started / joined / skipped;
@@ -191,6 +193,8 @@ import { connectorView, createResolvingGitHubClient, githubConnectorRow, isCrede
 import type { GitHubClient, GitHubMergedPullReads } from "../integrations/types.js";
 import { createRepoPolicyClient } from "../integrations/github/repo-policy.js";
 import { readBuilt, readBuiltAfterBoard } from "../loomwright/built-evidence.js";
+import { DOING_REPORTS, doingView } from "../loomwright/doing.js";
+import type { DoingProjectInput } from "../loomwright/doing.js";
 import { ITEM_REFRESH_FILE, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../loomwright/item-refresh.js";
 import { BOARD_REPORT } from "../loomwright/requirements.js";
 import type { MetaFetchAnswer } from "../loomwright/meta-mirror.js";
@@ -270,6 +274,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },
+  { method: "GET", path: "/loomwright/doing" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -666,6 +671,32 @@ function wrightWorkspace(engine: Engine, ws: SavedWorkspace): { readonly row: Re
 // ---- Routes -----------------------------------------------------------------------------------------------------
 
 const overviewRoute = withEngine((engine, req) => ({ status: 200, body: { workspaces: listSavedWorkspaces(req.store).map((ws) => overviewRow(engine, ws)) } }));
+
+/** D286: what "How Loomwright is doing" reads of `ws`: its stored reports with their raw bodies. Runs nothing. */
+function doingInput(engine: Engine, ws: SavedWorkspace): DoingProjectInput {
+  const { cockpit, loomwright } = cockpitOf(engine, ws);
+  const rows = new Map(readReportResults(engine.store, ws.id).map((r) => [r.report, r]));
+  return {
+    workspace_id: ws.id,
+    path: ws.path,
+    repo: ws.repo,
+    plugin_version: cockpit?.plugin_version ?? null,
+    problem: cockpit !== null ? null : loomwright.error === "workspace_unavailable" ? "workspace_unavailable" : "loomwright_unavailable",
+    reports: workspaceReportsView(engine.store, ws, cockpit, engine.deps.now()).reports.map((r) => {
+      const row = rows.get(r.report);
+      const read = row !== undefined && (DOING_REPORTS as readonly string[]).includes(r.report);
+      return { report: r.report, declared: r.declared, running: r.running, status: r.status, reason: r.reason, finished_at: r.finished_at, plugin_version: r.plugin_version, stale: r.stale, body: read ? readCachedReportBody(engine.store.dataDir, row)?.body : undefined };
+    }),
+  };
+}
+
+const doingRoute = withEngine((engine, req) => {
+  const asked = req.query.workspace;
+  const only = asked === undefined ? null : idParam(asked);
+  const saved = listSavedWorkspaces(req.store);
+  if (only === undefined || (only !== null && !saved.some((ws) => ws.id === only))) return notFound("saved workspace", asked);
+  return { status: 200, body: doingView(saved.map((ws) => doingInput(engine, ws)), only) };
+});
 
 const workspaceRoute = withEngine((engine, req) => {
   const ws = workspaceParam(req);
@@ -1893,6 +1924,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/lane-sessions": laneSessionsRoute,
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,
   "GET /loomwright/overview": overviewRoute,
+  "GET /loomwright/doing": doingRoute,
   "GET /loomwright/workspaces/:id": workspaceRoute,
   "POST /loomwright/workspaces/:id/refresh": refreshRoute,
   "GET /loomwright/workspaces/:id/modes": modesRoute,

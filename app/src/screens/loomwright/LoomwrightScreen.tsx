@@ -2,6 +2,8 @@
 // `#/loomwright/<workspace id>[/<tab>][?action=<name>…]` (`./route.ts`): its facts, then its project tabs. It reads
 // the hash itself, so a deep link (`actionLink`) opens the right tab and card.
 //
+// D286: `#/loomwright/doing` is "How Loomwright is doing" (`./Doing.tsx`), over every project.
+//
 // Data comes from lc-2's routes only (`./cockpit-api.ts`): the overview (`GET /loomwright/overview`) or the workspace
 // read (`GET /loomwright/workspaces/:id`), each read again every `pollMs` while a report or a readiness run is running.
 // Refresh sends `POST /loomwright/workspaces/:id/refresh` (Refresh all: once per saved workspace). The four palette
@@ -10,13 +12,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoomwrightOverviewResponse, LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
+import { Button } from "../../components/Button/Button";
 import { replyFailed } from "../schedules/model";
 import { catchUpDoneText } from "./model";
 import { POLL_MS, anyRunning, catchUpWorkspace, readOverview, readWorkspace, refreshWorkspace, usePolledRead } from "./cockpit-api";
 import { useLoomwrightCommands } from "./commands";
 import { Overview, WorkspaceSummary, workspaceName } from "./Overview";
 import { ProjectTabs } from "./ProjectTabs";
-import { parseLoomwrightHash, workspaceLink } from "./route";
+import { Doing } from "./Doing";
+import { doingLink, parseLoomwrightHash, workspaceLink } from "./route";
 import { MachineWatch } from "./MachineWatch";
 import { LaneWatchdog } from "./LaneWatchdog";
 import { LaneLimit } from "./LaneLimit";
@@ -65,7 +69,7 @@ export function LoomwrightScreen(props: LoomwrightScreenProps) {
 function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: LoomwrightScreenProps) {
   const route = parseLoomwrightHash(useHash());
   const workspace = route.kind === "workspace" ? route.workspace : null;
-  const overview = usePolledRead<LoomwrightOverviewResponse>(workspace === null ? "overview" : "", () => readOverview(api), anyOverviewRunning, pollMs);
+  const overview = usePolledRead<LoomwrightOverviewResponse>(route.kind === "overview" ? "overview" : "", () => readOverview(api), anyOverviewRunning, pollMs);
   const page = usePolledRead<LoomwrightWorkspaceResponse>(workspace === null ? "" : `workspace:${workspace}`, () => readWorkspace(api, workspace ?? 0), anyRunning, pollMs);
   const [refreshing, setRefreshing] = useState<ReadonlySet<number>>(new Set());
   const [catching, setCatching] = useState<ReadonlySet<number>>(new Set());
@@ -87,6 +91,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
   const missing = page.read.latest?.kind === "refused" && page.read.latest.status === 404;
   useGoneAfterReturn(workspace === null || page.read.lastOk !== undefined ? "here" : missing ? "gone" : "reading", () => navigation.fallBack("#/loomwright", "That project is no longer saved in Studio, so this is the list of projects."));
 
+  const doingRefresh = useRef<(() => void) | null>(null);
   const offline = (workspace === null ? overview.read.latest : page.read.latest)?.kind === "unreachable";
 
   const refresh = useCallback(
@@ -125,7 +130,8 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
 
   const refreshAll = (): void => void refresh((overview.read.lastOk?.workspaces ?? []).map((w) => w.workspace_id));
   const refreshHere = (): void => {
-    if (workspace === null) refreshAll();
+    if (route.kind === "doing") doingRefresh.current?.();
+    else if (workspace === null) refreshAll();
     else void refresh([workspace]);
   };
   const openActions = (focus: "run" | "mode"): void => {
@@ -158,9 +164,16 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
   const update = <UpdateLoomwright api={api} pollMs={pollMs} onUpdated={afterUpdate} />;
 
   let content;
-  if (route.kind === "overview") {
+  if (route.kind === "doing") {
+    content = <Doing api={api} project={route.project} pollMs={pollMs} onProject={(id) => go(doingLink(id))} refreshRef={doingRefresh} />;
+  } else if (route.kind === "overview") {
     content = (
       <>
+        <div className="loomwright-doing-link">
+          <Button onClick={() => go(doingLink())} data-testid="loomwright-doing-open">
+            How Loomwright is doing
+          </Button>
+        </div>
         {update}
         <Overview read={overview.read} refreshing={refreshing} catching={catching} offline={offline} onRefresh={(id) => void refresh([id])} onCatchUp={(id) => void catchUp(id)} onRefreshAll={refreshAll} notice={notice} noticeTone={noticeTone} api={api} pollMs={pollMs} />
         {/* D130, D139: the machine-wide settings, one list of rows under the workspaces: each its title, its state and
@@ -215,7 +228,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
     <section ref={root} className="loomwright" data-testid="screen-loomwright" data-route={route.kind} aria-label="Loomwright">
       <EarlierReading />
       <ReadOf.Provider value={workspace === null ? "" : String(workspace)}>
-        <div className="loomwright-pad">{content}</div>
+        <div className="loomwright-pad" data-wide={route.kind === "doing" ? "true" : undefined}>{content}</div>
       </ReadOf.Provider>
     </section>
   );

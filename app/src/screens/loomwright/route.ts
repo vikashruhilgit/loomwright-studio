@@ -2,6 +2,7 @@
 // (App.tsx) already sends every `#/loomwright…` hash here by its first segment; this module reads the rest:
 //
 //   #/loomwright                                         the overview
+//   #/loomwright/doing[?project=<workspace id>]          D286: how Loomwright is doing, over every project or one
 //   #/loomwright/<workspace id>[/<tab>][?action=<name>[&<field>=<value>…]]
 //                                                        one saved workspace's tab (default Requirements), and on the
 //                                                        Actions area the action it opens with and its inputs
@@ -55,6 +56,8 @@ const MERGED_TABS: ReadonlyMap<string, LoomwrightTab> = new Map([
 /** What a `#/loomwright…` hash names. */
 export type LoomwrightRoute =
   | { readonly kind: "overview" }
+  /** D286: how Loomwright is doing; `project` null is every saved project. */
+  | { readonly kind: "doing"; readonly project: number | null }
   | {
       readonly kind: "workspace";
       readonly workspace: number;
@@ -66,6 +69,7 @@ export type LoomwrightRoute =
     };
 
 const OVERVIEW: LoomwrightRoute = Object.freeze({ kind: "overview" });
+const DOING = /^#\/loomwright\/doing\/?(?:\?(.*))?$/;
 const ROUTE = /^#\/loomwright(?:\/([^/?#]*)(?:\/([^/?#]*))?)?\/?(?:\?([^#]*))?$/;
 const POSITIVE_INT = /^[1-9][0-9]{0,15}$/;
 
@@ -82,6 +86,11 @@ function decoded(text: string): string | null {
 
 /** The route `hash` names; the overview for anything this screen can't read. */
 export function parseLoomwrightHash(hash: string): LoomwrightRoute {
+  const doing = DOING.exec(hash);
+  if (doing !== null) {
+    const project = new URLSearchParams(doing[1] ?? "").get("project") ?? "";
+    return Object.freeze({ kind: "doing", project: /^[1-9][0-9]{0,14}$/.test(project) ? Number(project) : null });
+  }
   const match = ROUTE.exec(hash);
   if (match === null) return OVERVIEW;
   const [, rawWorkspace, rawTab, rawQuery] = match;
@@ -106,6 +115,11 @@ export function parseLoomwrightHash(hash: string): LoomwrightRoute {
     else args.push([key, value]);
   }
   return Object.freeze({ kind: "workspace", workspace, tab, action, args: Object.freeze(Object.fromEntries(args)) });
+}
+
+/** D286: "How Loomwright is doing", over every project or one. */
+export function doingLink(project: number | null = null): string {
+  return `#/loomwright/doing${project === null ? "" : `?project=${project}`}`;
 }
 
 /** The hash of `workspace`'s `tab` (default Requirements): `#/loomwright/<id>/<tab>`. */
