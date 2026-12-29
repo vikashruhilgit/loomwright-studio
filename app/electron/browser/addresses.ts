@@ -15,6 +15,9 @@ export interface Address {
 }
 export type Lookup = (host: string) => Promise<readonly Address[]>;
 
+/** How long a name may take. Whoever answers for a site can also not answer, and nothing else here would end the wait. */
+export const LOOKUP_MS = 10_000;
+
 export const systemLookup: Lookup = (host) => dnsLookup(host, { all: true });
 
 /** Hands a connection the judged addresses, so nothing is looked up a second time. */
@@ -87,6 +90,15 @@ export function refuseAddress(text: string): BrowserReason | undefined {
 export type Vetted = { readonly ok: true; readonly addresses: readonly Address[]; readonly port: number } | { readonly ok: false; readonly reason: BrowserReason };
 export type Vet = (host: string, port: number) => Promise<Vetted>;
 
+/** Rejects when the name takes too long. The system's own search can't be called off: it ends by itself, and nobody waits for its answer. */
+function inTime<T>(answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("too slow")), LOOKUP_MS);
+  });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+}
+
 /** `testPort` is the test seam's (`test-seam.ts`): a made-up name's own local port. Absent in every packaged build. */
 export function createVet(lookup: Lookup, testPort: (host: string) => number | undefined = () => undefined): Vet {
   return async (rawHost, port) => {
@@ -96,7 +108,7 @@ export function createVet(lookup: Lookup, testPort: (host: string) => number | u
     let addresses: readonly Address[];
     const literal = isIP(host);
     try {
-      addresses = literal === 0 ? await lookup(host) : [{ address: host, family: literal }];
+      addresses = literal === 0 ? await inTime(lookup(host)) : [{ address: host, family: literal }];
     } catch {
       return { ok: false, reason: "not-found" };
     }

@@ -44,7 +44,7 @@ Pressing anything other than a link is not offered. A refusal is `{ ok: false, r
 | Client certificates, and a site's name-and-password question | Answered with none |
 | Studio's preload, Node, files | The page has no preload and no Node, and runs in Chromium's sandbox |
 
-**Names and addresses.** Chromium looks names up by itself, so a check made first proves nothing about the connection made later. `guard-proxy.ts` closes that gap: while a page is open, its profile can only connect through a small proxy inside Studio. The proxy looks the name up, judges every answer, and connects to exactly the address it judged. It listens on this Mac only, with a new password for each page. https passes through it sealed.
+**Names and addresses.** Chromium looks names up by itself, so a check made first proves nothing about the connection made later. `guard-proxy.ts` closes that gap: while a page is open, its profile can only connect through a small proxy inside Studio. The proxy looks the name up, judges every answer, and connects to exactly the address it judged. A name that isn't found within 10 seconds counts as not found. It listens on this Mac only, with a new password for each page. https passes through it sealed.
 
 Two consequences: the browser doesn't use a proxy set in macOS, and a site that is only reachable over a VPN's private addresses doesn't open.
 
@@ -177,7 +177,17 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 `app/electron/browser/owner-browser.ts` (D263). A browser for a person, apart from Wright's: it shares only the check of addresses (`addresses.ts`) and the kind of proxy (`guard-proxy.ts`), each with its own copy running. Built so far: open a tab, type an address or words to search for, back, forward, reload, close. It is on in every unpackaged run, and in the installed app on the Mac (`mayHaveOwnTabs`).
 
-**Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The store is in memory, so quitting Studio ends every tab, cookie and sign-in.
+**Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in.
+
+**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. Nothing opens a kept tab yet, so every tab is an ordinary one today. The rules are there already:
+
+- A page in an ordinary tab can't open a kept tab, whatever address it names.
+- What a kept page opens in a new tab stays kept only if `storeFor` says so. It is asked with the page or frame that opens it, as Chromium names it, so that a frame of another site can't pass for the page around it. Where Chromium names none, and for the rest, it is an ordinary tab without the kept cookies.
+- Only an address the owner types can move a tab to the other store. It gets a new page there and loses its way back. Enter on the address that already stands there never leads into the kept store, because the page may have chosen it.
+- A kept page that moves itself to another site stays in the kept store, so the separation isn't complete.
+- `end("kept")` closes the kept tabs and their proxy together. It doesn't empty the store: whoever does says so with `emptied`.
+
+The main process also remembers which sites a store's pages and frames asked for, until the store is emptied, and which hosts a tab was on, for signing out of one site later. The window, the kernel and the log get neither.
 
 | What a page can't have | How |
 |---|---|

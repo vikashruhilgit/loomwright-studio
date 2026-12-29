@@ -245,6 +245,8 @@ describe("what is said of its answer", () => {
     [`One. Two. Three. Four. Five. ${IS_THAT_ALL}`, ["One.", "Two.", ON_SCREEN, IS_THAT_ALL]],
     [`I'll write that. ${IS_THAT_ALL}\n\n## Details\nmore`, ["I'll write that.", ON_SCREEN, IS_THAT_ALL]],
     ["It's ready.\n\nYour decision: which first?\n- **Swaps** (recommended): small\n- **Holidays**: big\n\n## Details\nx", ["It's ready.", ON_SCREEN, "Your decision: which first?", "Swaps, or Holidays?"]],
+    ["It's ready.\n\n## Your decision\n\nWhich first?\n\n- **Swaps**\n- **Holidays**", ["It's ready.", "Your decision", "Which first?", "Swaps, or Holidays?"]],
+    ["The story is written.\n\n## Your decision\n\nnone", ["The story is written."]],
   ])("%j", (reply, said) => expect(aloudOf(reply)).toEqual(said));
 
   it("knows a go-ahead", () => {
