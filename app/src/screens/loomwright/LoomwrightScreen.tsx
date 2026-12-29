@@ -92,7 +92,8 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
   useGoneAfterReturn(workspace === null || page.read.lastOk !== undefined ? "here" : missing ? "gone" : "reading", () => navigation.fallBack("#/loomwright", "That project is no longer saved in Studio, so this is the list of projects."));
 
   const doingRefresh = useRef<(() => void) | null>(null);
-  const offline = (workspace === null ? overview.read.latest : page.read.latest)?.kind === "unreachable";
+  const [doingOffline, setDoingOffline] = useState(false);
+  const offline = route.kind === "doing" ? doingOffline : (workspace === null ? overview.read.latest : page.read.latest)?.kind === "unreachable";
 
   const refresh = useCallback(
     async (ids: readonly number[]): Promise<void> => {
@@ -165,7 +166,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
 
   let content;
   if (route.kind === "doing") {
-    content = <Doing api={api} project={route.project} pollMs={pollMs} onProject={(id) => go(doingLink(id))} refreshRef={doingRefresh} />;
+    content = <Doing api={api} project={route.project} pollMs={pollMs} onProject={(id) => go(doingLink(id))} refreshRef={doingRefresh} onOffline={setDoingOffline} />;
   } else if (route.kind === "overview") {
     content = (
       <>

@@ -238,3 +238,16 @@ describe("Refresh", () => {
     ]);
   });
 });
+
+describe("when the kernel stops answering", () => {
+  it("turns the palette's Refresh off too, though this page has its own read", async () => {
+    window.location.hash = "#/loomwright/doing";
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/doing", () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }) as never);
+    const registry = createCommandRegistry();
+    render(<LoomwrightScreen api={fake.bridge} registry={registry} pollMs={10_000} />);
+    await screen.findByTestId("doing-unreadable");
+    const refresh = registry.list().find((c) => c.title === "Refresh Loomwright reports");
+    expect(refresh?.enabled?.()).toBe(false);
+  });
+});

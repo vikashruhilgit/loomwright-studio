@@ -60,9 +60,11 @@ export interface DoingProps {
   readonly onProject: (project: number | null) => void;
   /** The palette's Refresh. */
   readonly refreshRef?: RefObject<(() => void) | null>;
+  /** Told when the kernel stops or starts answering this page, so the palette's Refresh is off with the page's own. */
+  readonly onOffline?: (offline: boolean) => void;
 }
 
-export function Doing({ api, project, pollMs, onProject, refreshRef }: DoingProps) {
+export function Doing({ api, project, pollMs, onProject, refreshRef, onOffline }: DoingProps) {
   const { read, reload } = usePolledRead<LoomwrightDoingResponse>(`doing:${project ?? "all"}`, () => readDoing(api, project), anyReading, pollMs);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState<Told | undefined>(undefined);
@@ -76,6 +78,10 @@ export function Doing({ api, project, pollMs, onProject, refreshRef }: DoingProp
   const view = read.lastOk;
   const { latest } = read;
   const gone = latest?.kind === "refused" && latest.status === 404;
+  const offline = latest?.kind === "unreachable";
+  useEffect(() => {
+    onOffline?.(offline);
+  }, [onOffline, offline]);
 
   const refresh = async (): Promise<void> => {
     if (view === undefined || refreshing) return;
@@ -140,7 +146,7 @@ export function Doing({ api, project, pollMs, onProject, refreshRef }: DoingProp
               </option>
             ))}
           </SelectField>
-          <Button loading={refreshing || (view !== undefined && shownProjects(view).some((p) => p.reports.some((r) => r.running)))} disabled={view === undefined || view.projects.length === 0 || latest?.kind === "unreachable"} onClick={() => void refresh()} data-testid="doing-refresh">
+          <Button loading={refreshing || (view !== undefined && shownProjects(view).some((p) => p.reports.some((r) => r.running)))} disabled={view === undefined || view.projects.length === 0 || offline} onClick={() => void refresh()} data-testid="doing-refresh">
             Refresh
           </Button>
         </div>
