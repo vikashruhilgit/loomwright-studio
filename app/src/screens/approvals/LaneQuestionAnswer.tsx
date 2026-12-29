@@ -22,7 +22,7 @@ import { CardAdvicePanel } from "./CardAdvice";
 import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
 import { useQuestionDraft } from "./question-drafts";
 import { FailureText } from "../../components/Failure/Failure";
-import type { Told } from "../../components/Failure/failure-model";
+import { type Told, alreadyAnswered } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
 
 /** The pending lane question cards of run `run` (and of lane `lane`, when given), oldest first. */
@@ -75,7 +75,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
       onAnswered?.();
       return;
     }
-    setProblem(replyFailed(reply, { action: decision === "answer" ? "Answer a question card" : "Decline a question card", request: decision === "answer" ? "POST /approvals/:id/approve" : "POST /approvals/:id/deny", undone: "nothing was sent", check: "Look at the card before you answer it again." }));
+    setProblem(replyFailed(reply, { action: decision === "answer" ? "Answer a question card" : "Decline a question card", request: decision === "answer" ? "POST /approvals/:id/approve" : "POST /approvals/:id/deny", undone: "nothing was sent", check: "Look at the card before you answer it again.", refused: (code, _status, body) => alreadyAnswered(code, body, true) }));
     // A card decided elsewhere meanwhile leaves on the next read.
     if (reply.kind === "refused" && reply.error === "approval_not_pending") liveStoreFor(api).refetch("approvals");
   };
