@@ -23,6 +23,7 @@
 // the parser would write back: a spelling the parser would rewrite (a case
 // change, a stripped default port, a resolved `..`, a dropped tab) is refused,
 // never normalised into an allowed address.
+import { KEY_PAGE } from "../src/api/contract";
 import { API_HOST } from "./kernel-connection";
 
 /** The kernel's setup start page: the only kernel address the channel opens. */
@@ -64,9 +65,6 @@ const GOOGLE_PAGES: ReadonlySet<string> = new Set([
   "https://myaccount.google.com/connections",
   "https://studio.workspace.google.com/settings",
 ]);
-
-/** D267: the page of Anthropic's Console that makes an API key (`KEY_PAGE` in `src/screens/windows-setup/Accounts.tsx`). */
-export const KEY_PAGE = "https://platform.claude.com/settings/keys";
 
 /** D220: a page of the owner's Gmail (a draft, a sent email, the Sent folder). The one address with a fragment: Gmail names its pages there. */
 const GMAIL_PAGE = /^https:\/\/mail\.google\.com\/mail\/(?:u\/[0-9]{1,2}\/)?(?:\?[A-Za-z0-9=&._~%-]{0,200})?#[A-Za-z0-9/?=&:._~%+-]{1,300}$/;

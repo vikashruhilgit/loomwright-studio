@@ -3,10 +3,11 @@
 // brings the projects, and a copy shows how far it is. Never a real key, GitHub or kernel.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { KEY_PAGE } from "../../api/contract";
 import type { ApiRequest, ApiResult, ProjectCopy, StudioBridge } from "../../api/contract";
 import { fakeBridge } from "../../store/fake-bridge";
 import { copyWords } from "../settings/ProjectCopies";
-import { Accounts, KEY_PAGE } from "./Accounts";
+import { Accounts } from "./Accounts";
 
 const KEY = `sk-ant-api03-${"made-up".repeat(12)}`;
 const ok = (body: unknown, status = 200): ApiResult<unknown> => ({ ok: true, status, body });
