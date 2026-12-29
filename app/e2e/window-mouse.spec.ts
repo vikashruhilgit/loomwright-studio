@@ -21,6 +21,10 @@ test.skip(!hasRealInput, "It uses the real mouse, so only GitHub's machines run 
 
 /** A page that calls itself a title bar, far beyond its own edges. */
 const BAR = `<body style="margin:0;overflow:hidden;user-select:none"><div style="position:fixed;left:-3000px;top:-3000px;width:9000px;height:9000px;-webkit-app-region:drag">x</div>`;
+/** A frame that fills its page, for a page that is itself no such bar. */
+const FRAME_STYLE = "position:fixed;left:0;top:0;width:100%;height:100%;border:0";
+const framing = (address: string): string => `<body style="margin:0"><iframe src="${address}" style="${FRAME_STYLE}"></iframe>`;
+const FRAMES = { "the same site": "http://one.test/", "another site": "http://two.test/" };
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -28,9 +32,9 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-window-mouse-"));
-  pages = await startOwnPages({ "/": BAR, "/calm": "<p>Nothing here.</p>" });
+  pages = await startOwnPages({ "/": BAR, "/calm": "<p>Nothing here.</p>", "/frame-same": framing(FRAMES["the same site"]), "/frame-other": framing(FRAMES["another site"]) });
   kernel = await startFixtureKernel();
-  const setup: BrowserTestSetup = { hosts: { "one.test": pages.port }, allow: ["one.test"] };
+  const setup: BrowserTestSetup = { hosts: { "one.test": pages.port, "two.test": pages.port }, allow: ["one.test"] };
   app = await launchApp({ ...kernel.env, [BROWSER_TEST_ENV]: JSON.stringify(setup) }, join(dir, "profile"));
 });
 test.afterEach(async () => {
@@ -78,18 +82,58 @@ async function studioKeepsTheMouse(studio: Page, shown: () => Promise<boolean>):
   expect(await bounds(false)).toEqual(before);
 }
 
-test("beside a page the owner opened", async () => {
+const there = async (studio: Page): Promise<boolean> => (await studio.getByTestId("own-page").getAttribute("data-there", { timeout: 2_000 }).catch(() => null)) === "";
+
+async function ownerOpens(address: string): Promise<Page> {
   const studio = await inFront();
   await studio.evaluate(() => void (window.location.hash = "#/browser"));
   await studio.getByRole("list", { name: "Tabs" }).getByRole("button", { name: /^New tab/ }).click();
   const field = studio.getByRole("textbox", { name: "Address or search" });
-  await field.fill("http://one.test/");
+  await field.fill(address);
   await field.press("Enter");
-  const there = async (): Promise<boolean> => (await studio.getByTestId("own-page").getAttribute("data-there", { timeout: 2_000 }).catch(() => null)) === "";
-  await expect.poll(there).toBe(true);
+  await expect.poll(() => there(studio)).toBe(true);
   await studio.waitForTimeout(1_000);
-  await studioKeepsTheMouse(studio, there);
+  return studio;
+}
+
+test("beside a page the owner opened", async () => {
+  const studio = await ownerOpens("http://one.test/");
+  await studioKeepsTheMouse(studio, () => there(studio));
 });
+
+/** The frames in the owner's page: whether each still calls itself a title bar, and whether it runs in a process of its own. */
+const framesOf = (address: string) => app.evaluate(async ({ webContents }, url) => {
+  const main = webContents.getAllWebContents().find((one) => one.getURL() === url)?.mainFrame;
+  return Promise.all((main?.frames ?? []).map(async (frame) => ({
+    address: frame.url,
+    bar: (await frame.executeJavaScript(`getComputedStyle(document.querySelector("div")).getPropertyValue("-webkit-app-region")`)) as string,
+    apart: frame.processId !== main?.processId,
+  })));
+}, address);
+
+// Studio's rule goes into the page's own document and not into its frames. Chromium tells a window only of the places in a page's
+// own document, so a frame can't take the mouse. An Electron where that changes fails here.
+for (const [site, path] of [["the same site", "/frame-same"], ["another site", "/frame-other"]] as const) {
+  for (const late of [false, true]) {
+    test(`beside a page the owner opened, with a frame from ${site}${late ? " added later" : ""}`, async () => {
+      const [page, frame] = [`http://one.test${late ? "/calm" : path}`, FRAMES[site]];
+      const studio = await ownerOpens(page);
+      if (late) {
+        expect(await framesOf(page)).toEqual([]);
+        await app.evaluate(async ({ webContents }, { url, address, style }) => {
+          await webContents.getAllWebContents().find((one) => one.getURL() === url)?.executeJavaScript(
+            `{ const frame = document.createElement("iframe"); frame.style = ${JSON.stringify(style)}; frame.src = ${JSON.stringify(address)}; document.body.append(frame); } 0`,
+          );
+        }, { url: page, address: frame, style: FRAME_STYLE });
+      }
+      const bar = [{ address: frame, bar: "drag", apart: site === "another site" }];
+      await expect.poll(() => framesOf(page).catch(() => null)).toEqual(bar);
+      await studio.waitForTimeout(1_000);
+      await studioKeepsTheMouse(studio, () => there(studio));
+      expect(await framesOf(page)).toEqual(bar);
+    });
+  }
+}
 
 test("beside the page of a browser task", async () => {
   const studio = await inFront();
