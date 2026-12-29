@@ -33,7 +33,8 @@ describe("the answers", () => {
       expect(await keptTabsAct(sites, { do: "unlock" })).toEqual({ ok: false, why: said });
       expect(await keptTabsAct(sites, { do: "sign-out-of-everything" })).toEqual({ ok: false, why: said });
     }
-    expect(await keptTabsAct(sitesOf({ open: () => false }), { do: "open", name: "shop.test" })).toEqual({ ok: false, why: "no-room" });
+    expect(await keptTabsAct(sitesOf({ open: () => false, locked: () => false }), { do: "open", name: "shop.test" })).toEqual({ ok: false, why: "no-room" });
+    expect(await keptTabsAct(sitesOf({ open: () => false, locked: () => true }), { do: "open", name: "shop.test" })).toEqual({ ok: false, why: "locked" });
     expect(await keptTabsAct(sitesOf({ saveAgain: async () => "not-saved" }), { do: "save", name: "shop.test" })).toEqual({ ok: false, why: "failed" });
   });
   it("while locked there is a number and no name", async () => {

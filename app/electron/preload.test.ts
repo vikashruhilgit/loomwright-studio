@@ -73,7 +73,7 @@ describe("the preload bridge", () => {
     ]);
   });
 
-  it("has the kept sign-ins only where the main process says so, and hears only that something changed", async () => {
+  it("has the kept sign-ins only where the main process says so, and hears only whether they are locked", async () => {
     expect(bridge()).not.toHaveProperty("keptTabs");
     process.argv.push(HAS_KEPT_TABS);
     vi.resetModules();
@@ -90,8 +90,8 @@ describe("the preload bridge", () => {
     ]);
     const heard = vi.fn();
     kept.onChange?.(heard);
-    for (const listener of electron.listeners.get("studio:kept-tabs:changed") ?? []) listener({}, "more");
-    expect(heard.mock.calls).toEqual([[]]);
+    for (const listener of electron.listeners.get("studio:kept-tabs:changed") ?? []) listener({}, { locked: true, waiting: 1 });
+    expect(heard.mock.calls).toEqual([[{ locked: true, waiting: 1 }]]);
   });
 
   it("holds only the bridge's methods: nothing that is ipcRenderer, a Node API or a secret", () => {

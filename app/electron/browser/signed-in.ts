@@ -47,7 +47,7 @@ interface Named {
   readonly since: string;
 }
 export interface SignedInSite extends Named {
-  /** The file has its sign-in. */
+  /** The file has this one's sign-in. */
   readonly saved: boolean;
   /** Its kept tabs, by their numbers. */
   readonly tabs: readonly number[];
@@ -149,6 +149,9 @@ function siteAt(address: string): string | undefined {
   const url = URL.parse(address);
   return url !== null && /^https?:$/.test(url.protocol) && !url.hostname.endsWith(".") ? siteOf(url.hostname) : undefined;
 }
+/** As the owner is shown it. */
+const nameAt = (address: string): string | undefined => URL.parse(address)?.hostname.replace(/^www\./, "");
+const entryOf = ({ site, since }: Pick<KeptSite, "site" | "since">): string => `${site} ${since}`;
 const plain = (address: string): string => {
   const url = new URL(address);
   return `${url.origin}${url.pathname}`;
@@ -176,6 +179,8 @@ export function packed(cookies: readonly JarCookie[], listed: readonly KeptSite[
 
 /** What goes into the file, or nothing if it is to go. `sites`: those with anything in it. */
 interface Saving {
+  /** The entries of the list it is made from. */
+  readonly listed: readonly KeptSite[];
   readonly secret: Buffer | undefined;
   readonly sites: ReadonlySet<string>;
 }
@@ -204,6 +209,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   let written = 0;
   let filed = 0;
   let filedSites: ReadonlySet<string> = new Set();
+  /** The entries of the list that the file is made from, by `entryOf`. A site can be in the file as another one's, and only then be kept itself. */
+  let filedList: ReadonlySet<string> = new Set();
   let listening = false;
   /** Goes up with every lock. */
   let round = 0;
@@ -273,10 +280,10 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     }
     const names = namesOf(listed);
     const kept = all.filter((cookie) => !cookie.session && belongs(cookie, names));
-    return kept.length === 0 ? { secret: undefined, sites: new Set() } : packed(kept, listed);
+    return { listed, ...(kept.length === 0 ? { secret: undefined, sites: new Set<string>() } : packed(kept, listed)) };
   }
   /** Not awaited `inTurn`: a helper that hangs must not hold up the emptying. Its own calls run in the order they were made. */
-  async function write({ secret, sites }: Saving, upTo: number, before: number): Promise<boolean> {
+  async function write({ secret, sites, listed: made }: Saving, upTo: number, before: number): Promise<boolean> {
     // `before` is `voided` from when this began. Everything was signed out since, so the file must not come back.
     if (voided !== before) {
       secret?.fill(0);
@@ -288,6 +295,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     written = Math.max(written, upTo);
     filed = Math.max(filed, upTo);
     filedSites = sites;
+    filedList = new Set(made.map(entryOf));
     tell();
     return true;
   }
@@ -395,6 +403,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         written = changes;
         listed = kept.sites;
         filedSites = new Set(kept.cookies.map(ownerOf));
+        filedList = new Set(kept.sites.map(entryOf));
         open = true;
         used();
         // Only now, because `storeFor` needs the list. None loads before the owner picks it. What finds no room waits for the next unlock.
@@ -472,9 +481,10 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const before = voided;
     const refused = (why: KeepRefusal): KeepAnswer => ({ kept: false, why });
     const site = siteAt(addressOf(id) ?? "");
-    if (site === undefined) return refused("failed");
-    if (host !== undefined && siteOf(host) !== site) return refused("moved");
-    const still = (): boolean => siteAt(addressOf(id) ?? "") === site;
+    if (site === undefined) return refused(tabs.tabs("kept").some((tab) => tab.id === id) ? "already" : "failed");
+    // The whole name: two that share an ending can be two people's.
+    const still = (): boolean => siteAt(addressOf(id) ?? "") === site && (host === undefined || nameAt(addressOf(id) ?? "") === host);
+    if (!still()) return refused("moved");
     const { ready } = await look();
     if (round !== mine) return refused("locked");
     if (!ready) return refused("no-finger");
@@ -641,7 +651,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       const upTo = changes;
       removed = wallet.remove(SAVED.item).then((answer) => {
         // Now the file has nothing.
-        if (answer.ok) [filed, filedSites] = [Math.max(filed, upTo), new Set()];
+        if (answer.ok) [filed, filedSites, filedList] = [Math.max(filed, upTo), new Set(), new Set()];
         return answer;
       });
       listed = [];
@@ -687,7 +697,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     sites: () => {
       if (!open) return [];
       const kept = tabs.tabs("kept");
-      return listed.map(({ name, since, site }) => ({ name, since, saved: filedSites.has(site), tabs: kept.filter(({ address }) => siteAt(address) === site).map(({ id }) => id) }));
+      return listed.map((one) => ({ name: one.name, since: one.since, saved: filedList.has(entryOf(one)) && filedSites.has(one.site), tabs: kept.filter(({ address }) => siteAt(address) === one.site).map(({ id }) => id) }));
     },
     waiting: () => parked.length,
     locked: () => !open,

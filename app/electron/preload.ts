@@ -17,6 +17,7 @@ import type {
   MicrophoneState,
   KeptTabsAction,
   KeptTabsAnswer,
+  KeptTabsLock,
   KeptTabsState,
   OwnTabsAction,
   OwnTabsState,
@@ -129,7 +130,7 @@ const keptTabs: Pick<StudioBridge, "keptTabs"> = {
   keptTabs: {
     get: () => ipcRenderer.invoke(CHANNELS.keptTabsGet) as Promise<KeptTabsState>,
     act: (action: KeptTabsAction) => ipcRenderer.invoke(CHANNELS.keptTabsAct, action) as Promise<KeptTabsAnswer>,
-    onChange: (listener: () => void) => listen(CHANNELS.keptTabsChanged, () => listener()),
+    onChange: (listener: (now: KeptTabsLock) => void) => listen(CHANNELS.keptTabsChanged, listener),
   },
 };
 /** The owner's own tabs (D263), where the main process says they are on. */

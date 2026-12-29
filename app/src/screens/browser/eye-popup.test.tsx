@@ -2,8 +2,9 @@
 // Behind the eye (D283): the states of the approved picture, and what each press asks for. And the locked tabs in the sidebar.
 import { act as acts, cleanup, fireEvent, render, screen as page, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { KeptTabsAction, KeptTabsAnswer, KeptTabsState, KeptTabsWhy, OwnTab, OwnTabsState, StudioBridge } from "../../api/contract";
+import type { KeptTabsAction, KeptTabsAnswer, KeptTabsLock, KeptTabsState, KeptTabsWhy, OwnTab, OwnTabsState, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
+import { menubarActions } from "../menubar/MenubarHost";
 import { sinceWhen } from "./EyePopup";
 import { BrowserScreen, Row, shownParts } from "./index";
 import { TabList } from "./TabList";
@@ -17,16 +18,19 @@ const LOCKED: KeptTabsState = { ready: true, saved: true, locked: true, waiting:
 const NOTHING: KeptTabsState = { ready: true, saved: false, locked: true, waiting: 0, sites: [] };
 
 let api: StudioBridge;
+let fake: ReturnType<typeof fakeBridge>;
+const toasts = () => vi.mocked(menubarActions.toast).mock.calls.map(([item]) => item.title);
 let kept: KeptTabsState;
 let did: KeptTabsAction[];
 let answer: (action: KeptTabsAction) => KeptTabsAnswer | Promise<KeptTabsAnswer>;
 let tell: (state: Omit<OwnTabsState, "keyboard">) => void;
-let changed: () => void;
+let changed: (now?: KeptTabsLock) => void;
 beforeEach(() => {
   did = [];
   kept = OPEN;
   answer = () => ({ ok: true });
-  const fake = fakeBridge();
+  fake = fakeBridge();
+  vi.spyOn(menubarActions, "toast").mockImplementation(() => undefined);
   fake.route("GET /browser/tasks", () => ok({ running: null, tasks: [] }));
   fake.route("GET /agents", () => ok({ agents: [] }));
   api = fake.bridge;
@@ -39,13 +43,14 @@ beforeEach(() => {
   api.keptTabs = {
     get: async () => kept,
     act: async (action) => (did.push(action), answer(action)),
-    onChange: (listener) => ((changed = listener), () => undefined),
+    onChange: (listener) => ((changed = (now = kept) => listener({ locked: now.locked, waiting: now.waiting })), () => undefined),
   };
   document.elementFromPoint = () => null;
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const settle = () => acts(async () => void (await new Promise((done) => setTimeout(done, 0))));
@@ -162,8 +167,8 @@ describe("an ordinary tab", () => {
     await settle();
     expect(did).toHaveLength(1);
     expect(said()).toContain("You're signed in, but it isn't saved");
-    expect(said()).toContain("may still be signed in there without the lock");
-    expect(said()).toContain("You had signed in to oldmill.example through this site.");
+    expect(said()).toContain("may still be signed in to harbourbooks.example without the lock");
+    expect(said()).toContain("You had signed in to oldmill.example through harbourbooks.example.");
     await press("Save again");
     expect(did.at(-1)).toEqual({ do: "save", name: "harbourbooks.example" });
   });
@@ -172,7 +177,7 @@ describe("an ordinary tab", () => {
 describe("a kept tab", () => {
   it("has a lock, and can be locked and signed out of", async () => {
     await look(FERN);
-    expect(eye().getAttribute("aria-label")).toBe("Your page, and you stay signed in");
+    expect(eye().getAttribute("aria-label")).toBe("Your page, in a tab that locks");
     expect(said()).toContain("You stay signed in to fernhill.example");
     expect(within(popup()).getByText("open now")).toBeTruthy();
     expect(within(popup()).queryByRole("button", { name: "Open fernhill.example" })).toBeNull();
@@ -180,7 +185,7 @@ describe("a kept tab", () => {
     answer = () => ({ ok: false, why: "failed" });
     await press("Sign out");
     expect(did).toEqual([{ do: "lock" }, { do: "sign-out", name: "fernhill.example" }]);
-    expect(within(popup()).getByRole("alert").textContent).toContain("You are still signed in");
+    expect(within(popup()).getByRole("alert").textContent).toContain("couldn't be changed");
   });
   it("on a site that isn't one of them says nothing about that one", async () => {
     await look({ ...FERN, address: "https://elsewhere.example/" }, { ...OPEN, sites: [site("fernhill.example")] });
@@ -189,7 +194,103 @@ describe("a kept tab", () => {
   });
 });
 
+describe("when things cross", () => {
+  /** An answer that comes when the test says so. */
+  function later() {
+    let done = (_: KeptTabsAnswer): void => undefined;
+    answer = () => new Promise((resolve) => (done = resolve));
+    return async (said: KeptTabsAnswer): Promise<void> => {
+      await acts(async () => done(said));
+      await settle();
+    };
+  }
+  it("a pop-up that was closed meanwhile shows the work when it opens again, and what came of it is said all the same", async () => {
+    await look(BOOKS);
+    const done = later();
+    await press("I'm signed in");
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(eye());
+    expect(popup().getAttribute("aria-busy")).toBe("true");
+    await press("I'm signed in");
+    fireEvent.pointerDown(document.body);
+    await done({ ok: false, why: "not-lasting" });
+    expect(did).toHaveLength(1);
+    expect(toasts()).toEqual(["This sign-in can't be kept."]);
+    fireEvent.click(eye());
+    expect(said()).toContain("Signed in on this page?");
+  });
+  it("a sign-out that failed is said although the lock has closed the tab", async () => {
+    await look(FERN);
+    const done = later();
+    await press("Sign out");
+    kept = LOCKED;
+    acts(() => (tell({ tabs: [BOOKS], open: 1 }), changed()));
+    await done({ ok: false, why: "failed" });
+    expect(toasts()).toEqual(["You are still signed in to fernhill.example."]);
+  });
+  it("a lock takes the names away before anybody has asked again", async () => {
+    await look(BOOKS);
+    (api.keptTabs as { get: unknown }).get = () => new Promise(() => undefined);
+    acts(() => changed({ locked: true, waiting: 1 }));
+    expect(said()).not.toContain("fernhill.example");
+    expect(page.getByText("1 locked tab")).toBeTruthy();
+  });
+  it("what was said about one site isn't said about the next", async () => {
+    await look(BOOKS, NOTHING);
+    for (const why of ["failed", "not-lasting"] as const) {
+      acts(() => tell({ tabs: [BOOKS], open: 1 }));
+      await acts(async () => void (await new Promise((done) => setTimeout(done, 1_050))));
+      answer = () => ({ ok: false, why });
+      await press("I'm signed in");
+      acts(() => tell({ tabs: [{ ...BOOKS, address: "https://bank.example/" }], open: 1 }));
+      expect(said()).toContain("signed in to bank.example");
+      expect(within(popup()).queryByRole("alert")).toBeNull();
+    }
+  });
+  it("another site's name has to be read before signing out of it, and after the question too", async () => {
+    await look(FERN, { ...OPEN, sites: [site("fernhill.example", [2]), site("oldmill.example")] });
+    vi.useFakeTimers();
+    kept = { ...OPEN, sites: [site("fernhill.example"), site("oldmill.example", [2])] };
+    await acts(async () => void (tell({ tabs: [BOOKS, { ...FERN, address: "https://oldmill.example/" }], open: 2 }), await vi.advanceTimersByTimeAsync(0)));
+    const out = () => within(popup()).getByRole<HTMLButtonElement>("button", { name: "Sign out" });
+    expect([said().includes("You stay signed in to oldmill.example"), out().disabled]).toEqual([true, true]);
+    fireEvent.click(within(popup()).getByRole("button", { name: "Sign out of everything…" }));
+    fireEvent.click(within(popup()).getByRole("button", { name: "Cancel" }));
+    expect(out().disabled).toBe(true);
+    await acts(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+    expect(out().disabled).toBe(false);
+  });
+  it("Escape still closes it after a press that worked", async () => {
+    await look(BOOKS);
+    const done = later();
+    within(popup()).getByRole("button", { name: "I'm signed in" }).focus();
+    await press("I'm signed in");
+    acts(() => tell({ tabs: [{ ...BOOKS, kept: true }, FERN], open: 1 }));
+    kept = { ...OPEN, sites: [...OPEN.sites, site("harbourbooks.example", [1])] };
+    await done({ ok: true });
+    expect(document.activeElement).toBe(popup());
+  });
+  it("says that all tabs of the site load again when there are more", async () => {
+    await look(BOOKS);
+    expect(said()).toContain("The page loads once more");
+    acts(() => tell({ tabs: [BOOKS, tab(3, "https://post.harbourbooks.example/")], open: 1 }));
+    expect(said()).toContain("Your tabs of this site load once more, so send what you typed first.");
+  });
+});
+
 describe("signing out of everything", () => {
+  it("stops what Wright is reading first, also a task the window hasn't heard of", async () => {
+    const order: string[] = [];
+    await look(BOOKS);
+    fake.route("GET /browser/tasks", () => ok({ running: 7, tasks: [] }));
+    fake.route("POST /browser/tasks/:id/stop", () => (order.push("stop"), ok({ stopped: true })));
+    answer = (action) => (order.push(action.do), { ok: false, why: "failed" });
+    await press("Sign out of everything…");
+    await press("Sign out of everything");
+    await settle();
+    expect(order).toEqual(["stop", "sign-out-of-everything"]);
+    expect(toasts()).toEqual(["Studio couldn't sign you out of everything."]);
+  });
   it("asks first, and Cancel goes back", async () => {
     await look(BOOKS, LOCKED);
     await press("Sign out of everything…");

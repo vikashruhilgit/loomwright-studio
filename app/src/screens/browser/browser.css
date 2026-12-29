@@ -332,7 +332,10 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  /* Of a long name the end stays: it says whose it is. */
+  direction: rtl;
   font-weight: 500;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

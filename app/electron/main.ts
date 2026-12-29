@@ -12,7 +12,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
-import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsState, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
+import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
@@ -431,7 +431,7 @@ async function main(): Promise<void> {
   const place = kept ? windowsKernelPlace(keeperDir()) : macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) });
   const kernel = createKernelConnection({ place, log });
   let window: StudioWindow | undefined;
-  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState): void => {
+  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState | KeptTabsLock): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   // It starts the keeper once Studio's Linux is there. The keeper goes on when Studio is quit, and with it the kernel.
@@ -550,7 +550,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => signedIn, () => window);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => (mayKeepSignIns(app.isPackaged, process.platform) ? signedIn : undefined), () => window);
   const links = registerDeepLinks({
     window: () => window,
     navigate: (route) => {
@@ -582,8 +582,9 @@ async function main(): Promise<void> {
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
   // The sites the owner stays signed in to lock with the screen (D247).
   if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs);
-  signedIn?.onChange(() => {
-    if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(CHANNELS.keptTabsChanged);
+  if (mayKeepSignIns(app.isPackaged, process.platform)) signedIn?.onChange(() => {
+    // Whether it is locked goes along: the names have to go from the window at once, not when the helper has answered.
+    if (signedIn !== undefined) send(CHANNELS.keptTabsChanged, { locked: signedIn.locked(), waiting: signedIn.waiting() });
   });
   for (const away of ["suspend", "lock-screen"] as const) powerMonitor.on(away as "suspend", () => void signedIn?.lock());
   // Another person sits here now: the tabs don't come back by themselves either.

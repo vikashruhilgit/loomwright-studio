@@ -494,7 +494,24 @@ describe("I'm signed in", () => {
     const { sites, visit, ownSite } = setUp();
     visit(1, "https://www.shop.test/", "www.shop.test");
     ownSite([cookie()]);
-    expect([await sites.keep(1, "mail.test"), await sites.keep(1, "shop.test")]).toEqual([refused("moved"), kept]);
+    expect([await sites.keep(1, "mail.test"), await sites.keep(1, "other.shop.test"), await sites.keep(1, "shop.test")]).toEqual([refused("moved"), refused("moved"), kept]);
+    // Pressed twice: the first press has moved it.
+    expect(await sites.keep(1, "shop.test")).toEqual(refused("already"));
+  });
+  it("knows a site by the name the owner was shown, also where that is short", async () => {
+    const { sites, visit, ownSite } = setUp();
+    visit(1, "https://www.gov.uk/", "www.gov.uk");
+    ownSite([cookie({ domain: "www.gov.uk" })]);
+    expect([await sites.keep(1, "gov.uk"), sites.sites()[0]?.name]).toEqual([kept, "gov.uk"]);
+  });
+  it("isn't called saved when only another site's way through it is in the file", async () => {
+    const { sites, visit, ownSite, wallet } = setUp([cookie(), cookie({ domain: "login.test", value: "mine" })]);
+    await sites.unlock();
+    visit(1, "https://login.test/", "login.test");
+    ownSite([cookie({ domain: "login.test", value: "theirs" })]);
+    wallet.seal.mockResolvedValueOnce({ ok: false, why: "failed" });
+    expect(await sites.keep(1, "login.test")).toMatchObject({ kept: true, saved: false });
+    expect(sites.sites().map((one) => [one.name, one.saved])).toEqual([["shop.test", true], ["login.test", false]]);
   });
   it("is listed with its tabs, and with whether the file has it", async () => {
     const { sites, visit, ownSite, wallet } = setUp();
@@ -511,7 +528,7 @@ describe("I'm signed in", () => {
   it("is refused for an empty tab, a kept one, and where this Studio doesn't offer it", async () => {
     const { sites, list } = setUp();
     list().push({ id: 5, address: "https://shop.test/", store: "kept" });
-    expect([await sites.keep(4), await sites.keep(5)]).toEqual([refused("failed"), refused("failed")]);
+    expect([await sites.keep(4), await sites.keep(5)]).toEqual([refused("failed"), refused("already")]);
     const off = atShop(undefined, [], false);
     expect([await off.sites.keep(1), await off.sites.unlock(), await off.sites.look()]).toEqual([refused("off"), { ok: false, why: "unavailable" }, { ready: false, saved: false }]);
     expect([off.wallet.state, off.wallet.open, off.own.all, off.jar.empty].map((f) => f.mock.calls.length)).toEqual([0, 0, 0, 0]);

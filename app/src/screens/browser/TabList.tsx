@@ -54,7 +54,7 @@ function OwnEntry({ api, tab, open }: { readonly api: StudioBridge; readonly tab
         <span className="nav-text">{name}</span>
         {tab.kept === true ? (
           <>
-            <span className="vh">, you stay signed in</span>
+            <span className="vh">, locks</span>
             <Glyph className="tab-lock">{LOCK}</Glyph>
           </>
         ) : null}

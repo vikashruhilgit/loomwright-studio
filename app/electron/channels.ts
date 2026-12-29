@@ -103,7 +103,7 @@ export const CHANNELS = Object.freeze({
   keptTabsGet: "studio:kept-tabs:get",
   /** Renderer -> main: one `KeptTabsAction`; the main process validates it. */
   keptTabsAct: "studio:kept-tabs:act",
-  /** Main -> renderer: something of it changed. Says nothing more: the window asks. */
+  /** Main -> renderer: something of it changed. One `KeptTabsLock`; for the rest the window asks. */
   keptTabsChanged: "studio:kept-tabs:changed",
   /** Main -> renderer: one `FeedRelayFrame`. */
   feedFrame: "studio:feed:frame",

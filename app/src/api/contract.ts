@@ -5585,14 +5585,16 @@ export interface KeptSite {
   /** Its open tabs, as `OwnTab.id`. */
   readonly tabs: readonly number[];
 }
-export interface KeptTabsState {
+export interface KeptTabsLock {
+  readonly locked: boolean;
+  /** How many tabs come back with the next unlock. */
+  readonly waiting: number;
+}
+export interface KeptTabsState extends KeptTabsLock {
   /** The owner's finger can lock and open something here now. */
   readonly ready: boolean;
   /** Sign-ins are saved. */
   readonly saved: boolean;
-  readonly locked: boolean;
-  /** How many tabs come back with the next unlock. */
-  readonly waiting: number;
   /** None while locked. */
   readonly sites: readonly KeptSite[];
 }
@@ -5615,7 +5617,7 @@ export interface KeptTabsBridge {
   get(): Promise<KeptTabsState>;
   /** May take as long as the owner takes with their finger. */
   act(action: KeptTabsAction): Promise<KeptTabsAnswer>;
-  onChange(listener: () => void): () => void;
+  onChange(listener: (now: KeptTabsLock) => void): () => void;
 }
 
 /** What Studio needs of a Windows PC. Chosen, not measured. */

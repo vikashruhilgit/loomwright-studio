@@ -33,7 +33,7 @@ export async function keptTabsAct(sites: SignedInSites, action: KeptTabsAction):
       return said === "saved" ? ok : { ok: false, why: said === "locked" ? "locked" : "failed" };
     }
     case "open":
-      return sites.open(action.name) ? ok : { ok: false, why: "no-room" };
+      return sites.open(action.name) ? ok : { ok: false, why: sites.locked() ? "locked" : "no-room" };
     case "lock":
       await sites.lock();
       return ok;
