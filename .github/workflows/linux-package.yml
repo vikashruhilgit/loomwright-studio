@@ -331,8 +331,9 @@ jobs:
         shell: bash
         run: tail -c 4000 ~/.loomwright-studio/logs/kernel.err.log || true
 
+      # Also for a job that GitHub's own limit or a person ended while the machine still worked.
       - name: Keep what ran and the logs
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: first-start-stopped
