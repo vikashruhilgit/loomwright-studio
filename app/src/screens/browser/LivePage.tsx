@@ -2,20 +2,11 @@
 // tells the main process where it is. The page itself lies below the window's own drawing and shows through the box, so a dialog,
 // a menu or a message lies over it like over anything else.
 import { useEffect, useRef, useState } from "react";
-import type { BrowserPlace, StudioBridge } from "../../api/contract";
+import type { StudioBridge, WindowPlace } from "../../api/contract";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
+import { placeOf } from "./OwnPage";
 
 const LOOK_EVERY_MS = 100;
-
-/** Where the page goes now, or null while there is no room for it. */
-export function placeOf(box: Element): BrowserPlace | null {
-  const at = box.getBoundingClientRect();
-  // Something above can push the box down; the page must not go over the bottom bar.
-  const within = box.closest(".content")?.getBoundingClientRect() ?? at;
-  const [x, y] = [Math.max(at.left, within.left), Math.max(at.top, within.top)];
-  const [width, height] = [Math.min(at.right, within.right) - x, Math.min(at.bottom, within.bottom) - y];
-  return width > 0 && height > 0 ? { x, y, width, height } : null;
-}
 
 export function LivePage({ api }: { readonly api: StudioBridge }) {
   const box = useRef<HTMLDivElement>(null);
@@ -25,7 +16,7 @@ export function LivePage({ api }: { readonly api: StudioBridge }) {
     const el = box.current;
     if (bridge === undefined || el === null) return undefined;
     let last: string | undefined;
-    const send = (place: BrowserPlace | null): void => {
+    const send = (place: WindowPlace | null): void => {
       const now = JSON.stringify(place);
       if (now === last) return;
       last = now;

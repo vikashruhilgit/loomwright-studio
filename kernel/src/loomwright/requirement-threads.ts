@@ -30,7 +30,7 @@
 // already have, and a changed command is held or refused again by the same rail. Imports no Agent SDK and no session manager (the start function is injected).
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { host } from "../host/current.js";
-import { errorMessage } from "../loop/internal.js";
+import { NO_REF, appendEvent, errorMessage } from "../loop/internal.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { cutShortWords, isSilent } from "../sessions/ending.js";
 import { hasEnded } from "../sessions/types.js";
@@ -44,6 +44,9 @@ import type { CloseDraftsRefusal, ThreadDraft } from "./draft-requirements.js";
 import { approvedStepNote, declinedStepNote, heldCommandOf } from "./held-step-note.js";
 import { checkoutSnapshot, isRequirementPath, walkCheckoutRequirements } from "./requirements.js";
 import { metaReadOf } from "./meta-mirror.js";
+import { JOINED_TURN_NOTE, SPOKEN_TURN_NOTE, joinTurn, markSpoken } from "./requirement-talk.js";
+import type { JoinRefusal } from "./requirement-talk.js";
+import type { SessionManager } from "../sessions/manager.js";
 
 /** The Loomwright command a conversation runs. */
 export const PRODUCT_OWNER_COMMAND = "product-owner";
@@ -101,6 +104,7 @@ export type ThreadRefusal =
   | "action_unknown"
   | "policy_blocked"
   | "kill_switch"
+  | "project_busy"
   | "invalid_input"
   | "thread_unknown"
   | "thread_closed"
@@ -166,6 +170,8 @@ function startShape(deps: RequirementThreadDeps, workspaceId: number, brainstorm
   if (action === undefined || action.declaration === null) return refuse("action_unknown", `the installed Loomwright declares no ${PRODUCT_OWNER_COMMAND} command`);
   if (action.blocked_scripts.length > 0) return refuse("policy_blocked", `${PRODUCT_OWNER_COMMAND} needs scripts Studio never admits: ${action.blocked_scripts.join(", ")}`);
   if ((deps.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(deps.actions.store)))()) return refuse("kill_switch", "the kill switch is engaged, so no session starts");
+  const waits = deps.actions.runWaits?.(target.workspace.path);
+  if (waits !== undefined) return refuse("project_busy", waits);
   const settings = deps.actions.wrightSettings();
   if (settings === undefined) return refuse("wright_settings_unreadable", "Wright's model and permission mode can't be read, so no session started");
   const args = threadArgs(brainstorm);
@@ -245,17 +251,20 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
     return refuse("session_not_started", message);
   }
   store.prepare<[number, number]>("UPDATE requirement_turns SET session_id = ? WHERE id = ?").run(handle.id, turnId);
-  liveHandles(store).add(turnId);
+  liveHandles(store).add(handle.id);
+  // Words were added to this turn, and another session answers it now.
+  const replaced = (): boolean => getTurn(store, turnId).session_id !== handle.id;
   void handle.done
     .then(async (status) => {
       const reply = status === "completed" ? await handle.result.catch(() => null) : null;
+      if (replaced()) return;
       // D266: a turn that ended without words has no reply to show, so it is never done. The owner can reply again.
       if (status === "completed" && isSilent(reply)) closeTurn(store, turnId, "failed", "no reply came: the session ended without saying anything", null, at());
       else closeTurn(store, turnId, SESSION_TURN[status] ?? "failed", cutShortWords(store, handle.id) ?? `the session ended ${status}`, reply, at());
     })
-    .catch((err: unknown) => closeTurn(store, turnId, "failed", `session_error: ${errorMessage(err)}`, null, at()))
+    .catch((err: unknown) => (replaced() ? undefined : closeTurn(store, turnId, "failed", `session_error: ${errorMessage(err)}`, null, at())))
     .finally(() => {
-      liveHandles(store).delete(turnId);
+      liveHandles(store).delete(handle.id);
       deps.metaFetch?.(thread.workspace_id);
       // D135: a decision that came in while this turn ran is the conversation's next turn.
       void drainRequirementRelays(deps, thread.id).catch(() => undefined);
@@ -300,7 +309,7 @@ export async function startRequirementThread(deps: RequirementThreadDeps, input:
 }
 
 /** The owner replies in thread `threadId`: a new session continuing the last turn's conversation. */
-export async function replyRequirementThread(deps: RequirementThreadDeps, input: { readonly threadId: number; readonly text: unknown }): Promise<ThreadAnswer> {
+export async function replyRequirementThread(deps: RequirementThreadDeps, input: { readonly threadId: number; readonly text: unknown; readonly spoken?: unknown }): Promise<ThreadAnswer> {
   const store = deps.actions.store;
   reconcileRequirementTurns(deps);
   const thread = getThread(store, input.threadId);
@@ -308,6 +317,8 @@ export async function replyRequirementThread(deps: RequirementThreadDeps, input:
   if (thread.status !== "open") return refuse("thread_closed", "this conversation is closed; start a new one");
   const text = turnText(input.text);
   if (text === undefined) return refuse("invalid_input", `the message must be 1 to ${MAX_TURN_TEXT} characters`);
+  if (input.spoken !== undefined && input.spoken !== true) return refuse("invalid_input", "spoken must be true, or left out");
+  const spoken = input.spoken === true;
   const turns = threadTurns(store, thread.id);
   if (turns.some((t) => t.status === "running")) return refuse("turn_running", "the product-owner is still working on the last message; answer its questions, or Stop it first");
   const last = [...turns].reverse().find((t) => t.session_id !== null);
@@ -323,10 +334,41 @@ export async function replyRequirementThread(deps: RequirementThreadDeps, input:
   const turnId = store.transaction(() => {
     const id = Number(store.prepare<[number, string, string]>("INSERT INTO requirement_turns (thread_id, text, status, started_at) VALUES (?, ?, 'running', ?)").run(thread.id, text, now).lastInsertRowid);
     markRelayed(store, pending, id);
+    if (spoken) markSpoken(store, id, deps.actions.now());
     return id;
   });
-  const prompt = pending.length === 0 ? text : `${relayNote(pending)}\n\nThe owner's message:\n${text}`;
-  return runTurn(deps, thread, turnId, prompt, last.session_id);
+  return runTurn(deps, thread, turnId, replyPrompt(text, [...(pending.length === 0 ? [] : [relayNote(pending)]), ...(spoken ? [SPOKEN_TURN_NOTE] : [])]), last.session_id);
+}
+
+/** A reply's prompt: what the kernel says about it, then the owner's words. */
+const replyPrompt = (text: string, notes: readonly string[]): string => (notes.length === 0 ? text : `${notes.join("\n\n")}\n\nThe owner's message:\n${text}`);
+
+/**
+ * The owner said more while the product-owner is on their spoken words (the rule of D280): the turn is stopped and all of it is
+ * answered once, when the turn has done nothing but look. Refused, the words are the owner's next message.
+ */
+export function addToRequirementTurn(deps: RequirementThreadDeps, sessions: Pick<SessionManager, "getSession" | "replaceSession">, input: { readonly threadId: number; readonly turn: unknown; readonly text: unknown }): { readonly ok: true; readonly text: string; readonly restarts: number } | { readonly ok: false; readonly error: ThreadRefusal | JoinRefusal; readonly message: string } {
+  const store = deps.actions.store;
+  reconcileRequirementTurns(deps);
+  const thread = getThread(store, input.threadId);
+  if (thread === undefined) return refuse("thread_unknown", `no requirements conversation ${input.threadId}`);
+  const text = turnText(input.text);
+  if (text === undefined || typeof input.turn !== "number") return refuse("invalid_input", "the body must be {turn, text}");
+  const turns = threadTurns(store, thread.id);
+  const turn = turns.find((t) => t.id === input.turn);
+  if (turn === undefined) return refuse("invalid_input", `turn ${input.turn} isn't in this conversation`);
+  // The kill switch, or a Loomwright that is gone: a stopped turn could not start again.
+  const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
+  if (!shape.ok) return shape;
+  const joined = joinTurn(store, sessions, turn, text, MAX_TURN_TEXT, deps.actions.now());
+  if (typeof joined === "string") return { ok: false, error: joined, message: "these words can't join that turn, so they are the next message" };
+  // Its own conversation once that began, or else the one it was to go on in.
+  const from = joined.begun ? joined.stopped : (turns.filter((t) => t.id < turn.id && t.session_id !== null).at(-1)?.session_id ?? null);
+  const relays = store.prepare<[number], RequirementRelayRow>("SELECT * FROM requirement_relays WHERE turn_id = ? ORDER BY approval_id").all(turn.id);
+  const again = (): Promise<unknown> => runTurn(deps, thread, turn.id, replyPrompt(joined.text, [...(relays.length === 0 ? [] : [relayNote(relays)]), SPOKEN_TURN_NOTE, JOINED_TURN_NOTE]), from);
+  // It goes on in the stopped session's conversation, so that must have ended.
+  void joined.ended.then(again, again).catch(() => undefined);
+  return { ok: true, text: joined.text, restarts: joined.restarts };
 }
 
 // ---- D135: the owner's decisions on a conversation's cards ---------------------------------------------------------
@@ -412,6 +454,28 @@ function turnTextOf(text: string): string {
 }
 
 /**
+ * D259: an approved step (`approval_id`) began (`waits`) or stopped waiting for its project. The newest row counts, so the
+ * wait outlives a restart. Only such a step is asked for again; one held for another reason waits for the owner.
+ */
+const RELAY_WAITS_EVENT = "requirement_relay_waits";
+const RELAY_WAITS = `(SELECT json_extract(e.payload_json, '$.waits') FROM events e WHERE e.kind = '${RELAY_WAITS_EVENT}' AND json_extract(e.payload_json, '$.approval_id') = r.approval_id ORDER BY e.id DESC LIMIT 1) = 1`;
+
+function noteWaits(store: Store, threadId: number, waits: boolean, at: string): void {
+  const rows = store.prepare<[number], { approval_id: number; waits: number }>(`SELECT r.approval_id, COALESCE(${RELAY_WAITS}, 0) AS waits FROM requirement_relays r WHERE r.thread_id = ? AND r.turn_id IS NULL AND r.decision = 'approved'`).all(threadId);
+  for (const r of rows) if ((r.waits === 1) !== waits) appendEvent(store, RELAY_WAITS_EVENT, NO_REF, { approval_id: r.approval_id, waits }, at);
+}
+
+/** The due work: asks again for each approved step that waits for its project. */
+export async function drainWaitingRelays(deps: RequirementThreadDeps): Promise<void> {
+  if (deps.actions.runWaits === undefined) return;
+  const ids = deps.actions.store
+    .prepare<[], number>(`SELECT DISTINCT r.thread_id FROM requirement_relays r JOIN requirement_threads t ON t.id = r.thread_id AND t.status = 'open' WHERE r.turn_id IS NULL AND r.decision = 'approved' AND ${RELAY_WAITS}`)
+    .pluck()
+    .all();
+  for (const id of ids) await drainRequirementRelays(deps, id);
+}
+
+/**
  * Start thread `threadId`'s next turn for its approved decisions not yet told, when it is open, no turn runs and its
  * last session can be continued; else leave them for later (the running turn's end, or the owner's next message).
  */
@@ -430,7 +494,10 @@ export async function drainRequirementRelays(deps: RequirementThreadDeps, thread
   const session = deps.actions.sessions.getSession(last.session_id);
   if (session === undefined || !hasEnded(session.status) || session.status === "interrupted" || session.status === "orphaned") return undefined;
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
-  if (!shape.ok) return undefined;
+  if (!shape.ok) {
+    noteWaits(store, threadId, shape.error === "project_busy", deps.actions.now().toISOString());
+    return undefined;
+  }
   const now = deps.actions.now().toISOString();
   const turnId = store.transaction(() => {
     // Read again inside the write: a reply or another drain may have taken them since.
@@ -472,7 +539,7 @@ export function reconcileRequirementTurns(deps: RequirementThreadDeps): void {
     }
     const s = deps.actions.sessions.getSession(t.session_id);
     if (s === undefined) closeTurn(store, t.id, "lost", `session ${t.session_id} is gone`, null, now.toISOString());
-    else if (hasEnded(s.status) && !liveHandles(store).has(t.id)) closeTurn(store, t.id, "lost", `the session ended ${s.status} while Studio was not recording it, so its reply was lost`, null, now.toISOString());
+    else if (hasEnded(s.status) && !liveHandles(store).has(t.session_id)) closeTurn(store, t.id, "lost", `the session ended ${s.status} while Studio was not recording it, so its reply was lost`, null, now.toISOString());
   }
 }
 
@@ -480,7 +547,7 @@ export function reconcileRequirementTurns(deps: RequirementThreadDeps): void {
 export const STARTING_GRACE_MS = 10 * 60_000;
 
 /**
- * Per store, the turns whose session this process started and whose end it has not recorded yet (its `handle.done`
+ * Per store, the turns' sessions this process started and whose end it has not recorded yet (its `handle.done`
  * may have resolved while the reply's await has not). A reconcile must never call one of them lost.
  */
 const LIVE_HANDLES = new WeakMap<Store, Set<number>>();

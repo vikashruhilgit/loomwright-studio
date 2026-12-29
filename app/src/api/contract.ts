@@ -183,6 +183,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/resume", origin: "phase-1" },
   { method: "POST", path: "/sessions/:id/abandon", origin: "phase-1" },
   { method: "POST", path: "/ask", origin: "brain" },
+  { method: "POST", path: "/messages/:id/add", origin: "brain" },
   { method: "GET", path: "/messages", origin: "brain" },
   { method: "GET", path: "/messages/:id", origin: "brain" },
   { method: "GET", path: "/notifications", origin: "notifications" },
@@ -379,6 +380,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/requirements/threads", origin: "d135" },
   { method: "GET", path: "/loomwright/requirement-threads/:id", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns", origin: "d135" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/add", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
@@ -663,6 +665,15 @@ export interface AskBody {
   readonly heard?: true;
   /** D236: what the Mac noticed about how the words were said. Only with `spoken`. */
   readonly around?: AskAround;
+  /** How much humour the owner chose for a talk; absent: none. Only with `spoken`. */
+  readonly humour?: Exclude<TalkTone, "off">;
+}
+
+/** D280: what `POST /messages/:id/add` answers when the words joined the request: its whole text, and how often it started again. */
+export interface AddResponse {
+  readonly message_id: number;
+  readonly text: string;
+  readonly restarts: number;
 }
 
 /** D236: hints for Wright on whether words were meant for it (`TalkAround` in `kernel/src/brain/spoken.ts`). At least one is given. */
@@ -675,6 +686,8 @@ export interface AskAround {
   readonly faint?: true;
   /** There were other sounds. */
   readonly noise?: true;
+  /** D280: they sound like more of the last request, or a correction of it, and its answer is already whole. */
+  readonly added?: true;
   /** D262: what Studio itself answered them since Wright's last answer. */
   readonly told?: TalkTold;
 }
@@ -3108,6 +3121,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/requirements/threads": Route<NoQuery, RequirementThreadStartBody, RequirementTurnResponse>;
   "GET /loomwright/requirement-threads/:id": Route<NoQuery, undefined, RequirementThreadResponse>;
   "POST /loomwright/requirement-threads/:id/turns": Route<NoQuery, RequirementTurnBody, RequirementTurnResponse>;
+  "POST /loomwright/requirement-threads/:id/add": Route<NoQuery, RequirementAddBody, RequirementAddResponse>;
   "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
   "POST /loomwright/requirement-threads/:id/close-drafts": Route<NoQuery, RequirementCloseDraftsBody, RequirementCloseDraftsResponse>;
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
@@ -5497,8 +5511,68 @@ export interface StudioBridge {
   browser?: BrowserPageBridge;
   /** The question before Studio quits while a browser task works (D263). Optional, as `prefs`. */
   quit?: QuitBridge;
+  /** The owner's words to hold and end a talk (D277). Optional, as `prefs`. */
+  talkPhrases?: TalkPhrasesBridge;
+  /** The owner's own tabs in Studio's browser (D263). Absent where they are off: then nothing of them is drawn. */
+  ownTabs?: OwnTabsBridge;
   /** The first start on a Windows PC (D238). Only there. */
   setup?: SetupBridge;
+  /** The kernel's update. Windows only: on the Mac `studio service install` does it. */
+  kernelUpdate?: KernelUpdateBridge;
+}
+
+/** Why a page of the owner's isn't there, or why something it asked for didn't happen. Fixed words: never a site's. */
+export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs"] as const;
+export type OwnTabReason = (typeof OWN_TAB_REASONS)[number];
+export interface OwnTabTrouble {
+  readonly reason: OwnTabReason;
+  /** There is no page to look at. Otherwise the page is as it was, and this is only said beside it. */
+  readonly instead: boolean;
+}
+
+/** One of the owner's tabs. `address` (cut when it is very long) and `title` are a site's own words: text only, and never on their way to the kernel or a log. */
+export interface OwnTab {
+  readonly id: number;
+  readonly address: string;
+  readonly title: string;
+  readonly loading: boolean;
+  /** Something was loaded in it. A new tab has no page yet. */
+  readonly page: boolean;
+  readonly back: boolean;
+  readonly forward: boolean;
+  readonly trouble: OwnTabTrouble | null;
+}
+export interface OwnTabsState {
+  readonly tabs: readonly OwnTab[];
+  /** The tab the owner has open, or null for Wright's. */
+  readonly open: number | null;
+  /** The open tab's page has the keyboard, so the window sees none of what the owner types there. */
+  readonly keyboard: boolean;
+}
+export type OwnTabsAction =
+  | { readonly do: "new" | "wright" }
+  | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss"; readonly tab: number }
+  /** `words`: an address, or words to search for. */
+  | { readonly do: "open"; readonly tab: number; readonly words: string };
+
+/** A part of the window, in its own pixels, as `getBoundingClientRect` gives it. */
+export interface WindowPlace {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** What Studio draws over the page: nothing, something the owner can leave alone, or a dialog, which also takes the keyboard. */
+export type PageCover = "none" | "over" | "dialog";
+
+/** `window.api.ownTabs`. The main process has the pages; the window has what it draws around them. */
+export interface OwnTabsBridge {
+  get(): Promise<OwnTabsState>;
+  act(action: OwnTabsAction): Promise<void>;
+  /** Where the open tab's page goes, or null, and what lies over that place. Answers whether the page is there. */
+  place(place: WindowPlace | null, cover: PageCover): Promise<boolean>;
+  onState(listener: (state: OwnTabsState) => void): () => void;
 }
 
 /** `window.api.quit`: the main process asks, the window draws the question and answers. */
@@ -5507,20 +5581,12 @@ export interface QuitBridge {
   answer(how: "close" | "quit" | "cancel"): Promise<void>;
 }
 
-/** A part of the window, in the page's own pixels, as `getBoundingClientRect` gives it. */
-export interface BrowserPlace {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
 /** `window.api.browser`. The window names a place and learns whether the page is there; never its address or its content. */
 export interface BrowserPageBridge {
   /** Whether this Studio may show the page at all: not on a system where keeping the owner's input off it is unproven. */
   can(): Promise<boolean>;
   /** Puts the page there and keeps it there, also when the task's next page opens; null puts it in the background. Answers whether it is shown now. */
-  place(place: BrowserPlace | null): Promise<boolean>;
+  place(place: WindowPlace | null): Promise<boolean>;
   onShown(listener: (shown: boolean) => void): () => void;
 }
 
@@ -5597,6 +5663,35 @@ export type SetupAction = (typeof SETUP_ACTIONS)[number];
 
 /** D267: the page of Anthropic's Console that makes an API key. The first start opens it, and the main process allows it. */
 export const KEY_PAGE = "https://platform.claude.com/settings/keys";
+
+/**
+ * Why the last try to change the kernel came to nothing. `damaged`: the file isn't the one that was made. `no_claude`: it
+ * lacks the Claude tool, which the one in use has. `copy`: Linux didn't take it. `no_start`: it was changed, didn't start, and the old one was put back. `interrupted`: the PC or Studio
+ * ended in the middle, and the old one was put back.
+ */
+export type KernelUpdateStop = "damaged" | "no_claude" | "copy" | "no_start" | "interrupted";
+
+/** On Windows: whether the kernel in Studio's Linux is the one that came with this Studio, and the way there (D238). */
+export type KernelUpdate =
+  | { readonly state: "none" }
+  /** Another one came with this Studio. `fits`: the one in use can work with this Studio. */
+  | { readonly state: "offered"; readonly fits: boolean; readonly failed?: KernelUpdateStop }
+  | { readonly state: "copying"; readonly percent: number }
+  /** No new session starts, and the running ones finish. `null`: how many isn't known. */
+  | { readonly state: "waiting"; readonly running: number | null }
+  | { readonly state: "changing" }
+  /** They don't fit, and this Studio brought no other. */
+  | { readonly state: "misfit" }
+  /** The old kernel could not be put back. */
+  | { readonly state: "stuck" };
+
+export interface KernelUpdateBridge {
+  get(): Promise<KernelUpdate>;
+  /** The owner's yes. */
+  start(): Promise<KernelUpdate>;
+  /** Don't wait any more. Too late once the kernel is being changed. */
+  stop(): Promise<KernelUpdate>;
+}
 
 export interface SetupBridge {
   get(): Promise<SetupState>;
@@ -5764,6 +5859,11 @@ export type TalkCard = { readonly t: "card" } & (
     }
 );
 
+/** How much humour Wright has in a talk. */
+export const TALK_TONES = ["off", "light", "playful"] as const;
+export type TalkTone = (typeof TALK_TONES)[number];
+export const TALK_TONE: TalkTone = "light";
+
 /** D243: which cards to read: those that the owner's spoken message asked for, one of them, or all that wait. */
 export type TalkCards = { readonly message: number } | { readonly card: number } | { readonly all: true };
 
@@ -5806,6 +5906,53 @@ export interface VoiceApprovalBridge {
   save(): Promise<VoiceApprovalState>;
 }
 
+/** What a talk phrase does (D221). The words that start one come here once starting by name works. */
+export type TalkPhraseKind = "hold" | "end";
+export interface TalkPhrase {
+  /** Small letters, no signs. */
+  readonly text: string;
+  /** Other ways the Mac writes it down, which count too. */
+  readonly heard: readonly string[];
+}
+export type TalkPhrases = Readonly<Record<TalkPhraseKind, readonly TalkPhrase[]>>;
+export const TALK_PHRASES_MOST = 3;
+/** What Studio begins with (D239), and what Reset brings back. The Mac often writes "end the talk" as "and the talk". */
+export const TALK_PHRASES: TalkPhrases = Object.freeze({
+  hold: [{ text: "hold on", heard: [] }, { text: "one moment", heard: [] }],
+  end: [{ text: "end the talk", heard: ["and the talk"] }, { text: "finish the talk", heard: [] }],
+});
+/**
+ * Why words can't hold or end a talk: `taken`, they have a job already or are too close to words that do; `mine`, the owner has
+ * nearly the same one; `full`, there are three; `unread`, Studio can't read the approval phrase to compare them with it.
+ */
+export type TalkPhraseProblem = "empty" | "long" | "taken" | "mine" | "full" | "unread";
+/** How trying one ended. `works`: it can be saved. */
+export interface TalkPhraseTried {
+  readonly how: PhraseHeard;
+  /** How many of the three the Mac wrote down as the phrase, or in one of `ways`. */
+  readonly heard: number;
+  readonly ways: readonly string[];
+  /** People say it all the time, so the talk may stop by accident. */
+  readonly often: boolean;
+  readonly problem: TalkPhraseProblem | null;
+}
+
+/** D277: the owner's own words to hold and end a talk. A change counts the next time a talk starts or carries on. */
+export interface TalkPhrasesBridge {
+  get(): Promise<TalkPhrases>;
+  check(kind: TalkPhraseKind, text: string): Promise<TalkPhraseProblem | null>;
+  /** Opens the microphone once, to pick a phrase by saying it (`null`), or three times to try `text`. `onTry` tells each. */
+  listen(kind: TalkPhraseKind, text: string | null): Promise<TalkPhraseTried>;
+  onTry(listener: (heard: PhraseTry) => void): () => void;
+  /** Closes the microphone, and forgets what was tried. */
+  cancel(): Promise<void>;
+  /** Keeps the phrase that was just tried. This, `remove` and `reset` reject when nothing changed. */
+  save(): Promise<TalkPhrases>;
+  /** The last one can't be removed. */
+  remove(kind: TalkPhraseKind, text: string): Promise<TalkPhrases>;
+  reset(kind: TalkPhraseKind): Promise<TalkPhrases>;
+}
+
 /**
  * How Wright's voice is getting on with answer `n`: `on` as sentence `i` begins, `done` when all of it was said, `cut` when
  * it was ended first (the owner spoke, or `hush`), `failed` when this Mac couldn't make the sound.
@@ -5832,6 +5979,9 @@ export type TalkLimits = { readonly [K in keyof typeof TALK_LIMIT_CHOICES]: (typ
 export const TALK_LIMITS: TalkLimits = Object.freeze({ quiet: 60, held: 30, longest: 30 });
 
 export interface TalkBridge {
+  tone(): Promise<TalkTone>;
+  /** Rejects when it can't be saved, and then nothing changed. */
+  setTone(tone: TalkTone): Promise<TalkTone>;
   /** Opens the microphone, for a new talk or one on hold. Only the owner's press calls it. */
   start(): Promise<TalkStart>;
   /** Closes the microphone and ends Wright's voice, as `stop`, but the talk goes on at the next `start`. */
@@ -6947,6 +7097,19 @@ export interface RequirementThreadStartBody {
 
 export interface RequirementTurnBody {
   readonly text: string;
+  /** D281: the owner said it aloud in a talk. */
+  readonly spoken?: true;
+}
+
+/** `POST /loomwright/requirement-threads/:id/add` (D281): words the owner said while spoken turn `turn` runs. */
+export interface RequirementAddBody {
+  readonly turn: number;
+  readonly text: string;
+}
+/** They joined it: its whole text, and how often it started again. */
+export interface RequirementAddResponse extends RequirementAddBody {
+  readonly thread: number;
+  readonly restarts: number;
 }
 
 export interface RequirementTurn {

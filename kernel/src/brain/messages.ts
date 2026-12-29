@@ -190,3 +190,8 @@ export function updateBrainMessage(
   const r = store.prepare(`UPDATE brain_messages SET ${sets.join(", ")} WHERE id = ? AND status IN (${placeholders})`).run(...values, id, ...from);
   return r.changes > 0;
 }
+
+/** Row `id` back from `running` to `queued` with `text`, its session forgotten: it is answered again (`./join.ts`). Returns whether it moved. */
+export function requeueBrainMessage(store: Store, id: number, text: string, at: Date): boolean {
+  return store.prepare("UPDATE brain_messages SET status = 'queued', text = ?, session_id = NULL, detail = NULL, updated_at = ? WHERE id = ? AND status = 'running'").run(text, at.toISOString(), id).changes > 0;
+}

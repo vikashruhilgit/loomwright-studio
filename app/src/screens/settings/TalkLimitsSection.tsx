@@ -19,7 +19,7 @@ export function lengthOf(key: Key, value: number | null): string {
 }
 
 const ROWS: readonly { readonly key: Key; readonly title: string; readonly text: string; readonly never: string }[] = [
-  { key: "quiet", title: "Go on hold after quiet", text: "Then the microphone turns off. Saying “hold on” does the same at once.", never: "The microphone stays on, and words it hears nearby still go to Claude." },
+  { key: "quiet", title: "Go on hold after quiet", text: "Then the microphone turns off. Your hold phrase does the same at once.", never: "The microphone stays on, and words it hears nearby still go to Claude." },
   { key: "held", title: "End a talk left on hold", text: "Until then, Carry on goes on where you were.", never: "It keeps its place until you end it or quit Studio." },
   { key: "longest", title: "Longest talk", text: "Ends here even while you're talking, with a minute's notice. Time on hold doesn't count.", never: "No time limit. Your token limit still applies." },
 ];
@@ -55,7 +55,7 @@ export function TalkLimitsSection({ api, active }: { readonly api: StudioBridge;
         </h2>
       </div>
       <p className="settings-notice" data-tone="neutral">
-        Say “hold on” or click Wright to pause a talk, and press Carry on to go on. Say “end the talk” to end it. A locked or dark screen, or sleep, pauses it too. A change here counts from your next talk.
+        Say your hold phrase or click Wright to pause a talk, and press Carry on to go on. A locked or dark screen, or sleep, pauses it too. A change here counts from your next talk.
       </p>
       {failed === undefined ? null : (
         <p className="settings-notice" data-tone="danger" role="alert">

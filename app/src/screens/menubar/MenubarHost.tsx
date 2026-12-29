@@ -403,7 +403,7 @@ function Host({ api, registry, queue, actions }: HostProps) {
       linkSeq.current += 1;
       if (route.kind === "browser") {
         const tasks = liveStoreFor(api).getSnapshot().resources.get("browserTasks")?.data as BrowserTasksResponse | undefined;
-        openBrowser(tasks?.running ?? undefined);
+        openBrowser(api, tasks?.running ?? undefined);
         return;
       }
       const mine = linkSeq.current;

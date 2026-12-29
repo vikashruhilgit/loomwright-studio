@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen as page, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SCREENS, screenForHash } from "../../App";
-import type { BrowserPlace, BrowserStep, BrowserTask, BrowserTaskAsked } from "../../api/contract";
+import type { WindowPlace, BrowserStep, BrowserTask, BrowserTaskAsked } from "../../api/contract";
 import { readDraft, writeDraft } from "../../shell/navigation";
 import { NAV_GLYPHS, Sidebar } from "../../shell/Sidebar";
 import { placeName } from "../../shell/place-name";
@@ -13,7 +13,7 @@ import { menubarActions } from "../menubar/MenubarHost";
 import type { ScreenDefinition } from "../types";
 import { DockSign } from "./DockSign";
 import { BrowserScreen, browserNav, screen, shownParts } from "./index";
-import { placeOf } from "./LivePage";
+import { placeOf } from "./OwnPage";
 import { openBrowser } from "./page-view";
 import type { BrowserPart } from "./part";
 import { TabList } from "./TabList";
@@ -249,7 +249,7 @@ describe("the page in the window", () => {
   const RUN = [task()];
   /** A main process that shows the page wherever it is told to, once `opened`. */
   function shows(fake: FakeBridge, { can = true, start }: { can?: boolean; start?: "window" } = {}) {
-    const placed: (BrowserPlace | null)[] = [];
+    const placed: (WindowPlace | null)[] = [];
     const listeners = new Set<(shown: boolean) => void>();
     const answers: string[] = [];
     let ask = (): void => undefined;
@@ -365,9 +365,18 @@ describe("the page in the window", () => {
     expect(window.location.hash).toBe("#/browser");
     expect(await row().findByRole("button", { name: "Move to background" })).toBeTruthy();
     unmount();
-    openBrowser(undefined);
+    openBrowser(fake.bridge, undefined);
     render(<Everything api={fake.bridge} />);
     expect(await row().findByRole("button", { name: "Move to background" })).toBeTruthy();
+  });
+
+  it("goes to Wright's tab, whichever of the owner's was open", () => {
+    const fake = kernel(RUN);
+    const acts: unknown[] = [];
+    fake.bridge.ownTabs = { get: async () => ({ tabs: [], open: null, keyboard: false }), act: async (action) => void acts.push(action), place: async () => false, onState: () => () => undefined };
+    openBrowser(fake.bridge, 7);
+    expect(acts).toEqual([{ do: "wright" }]);
+    expect(window.location.hash).toBe("#/browser");
   });
 
   it("stays inside the content's area when something above pushes it down", () => {

@@ -28,6 +28,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { execWorkSync } from "../sessions/work-user.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/index.js";
 import { ENDED_STATUSES } from "../sessions/types.js";
@@ -136,7 +137,7 @@ export function deadLockOf(store: Store, checkout: string, alive: (pid: number, 
 /** Runs a Loomwright script; injectable for tests. Returns stdout, throws on a non-zero exit. */
 export type ScriptRunner = (script: string, args: readonly string[], cwd: string) => string;
 
-const runScript: ScriptRunner = (script, args, cwd) => execFileSync("bash", [script, ...args], { cwd, encoding: "utf8", timeout: 15_000 });
+const runScript: ScriptRunner = (script, args, cwd) => execWorkSync("bash", [script, ...args], { cwd, encoding: "utf8", timeout: 15_000 });
 
 /**
  * Releases the kernel's own dead lock (`deadLockOf` → `kernel`) with Loomwright's

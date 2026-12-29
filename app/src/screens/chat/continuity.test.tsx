@@ -289,7 +289,7 @@ describe("a send in flight clears only what it carried", () => {
     await click(screen.getAllByRole("button", { name: /^Reply to Wright's message/ })[0]!);
     expect(screen.getByRole("group", { name: "Reply" })).toBeTruthy();
     await act(async () => release());
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Send/ }).getAttribute("aria-busy")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Send/, busy: true })).toBeNull());
     expect(screen.getByRole("group", { name: "Reply" })).toBeTruthy();
     expect(k.posted("POST /ask")[0]?.body).toEqual({ text: "first", agent: "wright" });
     await act(async () => {
@@ -331,7 +331,7 @@ describe("a send in flight clears only what it carried", () => {
     });
     expect(screen.getByRole("group", { name: "Attached thread reference" })).toBeTruthy();
     await act(async () => release());
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Send/ }).getAttribute("aria-busy")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Send/, busy: true })).toBeNull());
     expect(screen.getByRole("group", { name: "Attached thread reference" })).toBeTruthy();
     expect(k.posted("POST /ask")[0]?.body).toEqual({ text: "first", agent: "wright" });
   });
@@ -352,7 +352,7 @@ describe("a send in flight clears only what it carried", () => {
     expect(firstContinues).toBeDefined();
     await click(screen.getAllByRole("button", { name: /^Reply to Wright's message/ }).at(-1)!);
     await act(async () => release());
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Send/ }).getAttribute("aria-busy")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Send/, busy: true })).toBeNull());
     expect(screen.getByRole("group", { name: "Reply" })).toBeTruthy();
     await act(async () => {
       fireEvent.change(screen.getByRole("textbox", { name: "Reply to Wright" }), { target: { value: "second" } });
@@ -378,7 +378,7 @@ describe("a send in flight clears only what it carried", () => {
     expect(k.posted("POST /ask")[0]?.body).toEqual({ text: "first", agent: "wright", references: [{ thread: 8, use: "exchanges" }] });
     await click(within(screen.getByRole("group", { name: "Attached thread reference" })).getByRole("button", { name: "Summary" }));
     await act(async () => release());
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Send/ }).getAttribute("aria-busy")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Send/, busy: true })).toBeNull());
     expect(screen.getByRole("group", { name: "Attached thread reference" })).toBeTruthy();
     await act(async () => {
       fireEvent.change(field, { target: { value: "second" } });
@@ -407,7 +407,7 @@ describe("a send in flight clears only what it carried", () => {
       fireEvent.paste(field, { clipboardData: { getData: () => link } });
     });
     await act(async () => release());
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Send/ }).getAttribute("aria-busy")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Send/, busy: true })).toBeNull());
     expect(screen.getByRole("group", { name: "Attached thread reference" })).toBeTruthy();
     await act(async () => {
       fireEvent.change(field, { target: { value: "second" } });

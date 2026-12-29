@@ -6,7 +6,7 @@ On a Windows PC the kernel, the sessions and the projects live in a small Linux 
 
 - **Ubuntu 24.04**, with bash, curl, git, jq, perl, python3, ssh and a few small tools.
 - **Node, gh and the built kernel**, in `/usr/local` and `/opt/studio/kernel`. All of it belongs to root, so neither the kernel nor a session can change it.
-- **Two users.** `studio` runs the kernel and holds its data. `studio-work` is for the sessions; nothing uses it yet. Neither can open the other's home or become root.
+- **Two users.** `studio` runs the kernel and holds its data. `studio-work` runs the sessions. Neither can open the other's home or become root.
 - **`/opt/studio/unsaved`** lists the projects in a user's home and the work in them that is nowhere else. [The uninstaller](windows-installer.md) asks it.
 - **`/opt/studio/parts.txt`**: every part with its version, licence and source.
 
@@ -32,6 +32,16 @@ wsl.exe -d <Studio's Linux> -u root --cd / --exec /opt/studio/start
 
 A process started by another `wsl.exe` command has no filter. Never start a session that way: a session could take over an unfiltered process of its own user.
 
+## How sessions are kept apart
+
+Three layers ([D259](../decisions/D259.md)). The first two hold for everything that comes from a project, the third for Wright and crew members that can run commands.
+
+1. **Another user.** The kernel starts each session, run, lane, and its own `git`, `gh` and scripts in a project through `/opt/studio/as-work` (`windows/linux/as-work.c`). It is the one file here that starts as root, only the kernel's user can run it, and it can become `studio-work` and nothing else. It checks that it did, gives up every way to more rights, closes the kernel's open files and sets its own paths. The kernel can't signal that user's processes itself, so it stops them through the same program. In the code: `kernel/src/sessions/work-user.ts`; on a Mac its calls are Node's own.
+2. **Two views of the files.** `/opt/studio/views` makes them at every start, before the kernel runs. The kernel sees the sessions' files as its own, and links in them lead it nowhere. A session has only these parts of the kernel's folder: Loomwright's state, GitHub's sign-ins, step results, lane notes, crew memory and temporary files. It can read Loomwright itself, not change it. Each user makes the folders in its own home; root changes nothing there by name.
+3. **A closed box** around each session (`kernel/src/fence/linux.ts`): its project, its own folders, its own conversation, and no other session's process. It ends as a whole. While it works in a project, nothing without a box starts there, and the other way round. See [the key fence](key-fence.md#on-a-pc).
+
+**A killed kernel leaves its boxes running.** The next start recognises them and ends them.
+
 ## Building it
 
 ```
@@ -52,5 +62,8 @@ The `Studio's Linux` workflow runs when these files or the kernel's packages cha
 2. It checks the tools, the two users and the kernel's answer: both chips on Linux, and Intel also in WSL2.
 3. On Windows it tries every way out in `ways-out.py`, as both users. The same tries run in a copy with WSL's usual settings, where they have to work, so a try that is broken can't pass as a closed door.
 4. It changes the PC's time zone and expects Linux to follow.
+5. It tries what a session could try (`box.mjs`), each once without the box, where it has to work, and once inside.
+6. From a session's box it makes every call the kernel's API knows without the token (`no-token.mjs`).
+7. In the build that has the Claude tool, on Linux only: a conversation in the box with a stand-in for the model, and a kernel killed in the middle of one (`talk.mjs`).
 
 The ARM file is not tried on Windows. The files are kept with the run for a week.

@@ -8,7 +8,7 @@
 // from disk with readFileSync, never `?raw` (vitest's css-disable plugin empties it).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer, SelectField, TextField } from "./Input";
 import { states } from "./Input.states";
@@ -119,11 +119,50 @@ describe("SelectField", () => {
 });
 
 describe("Composer", () => {
-  it("is named by its required aria-label and has no visible label", () => {
+  it("is named by its required aria-label, has no visible label, and is one line at rest", () => {
     const { container } = render(<Composer aria-label="Message Wright" onSend={() => undefined} />);
     expect(screen.getByRole("textbox", { name: "Message Wright" }).tagName).toBe("TEXTAREA");
     expect(container.querySelector("label")).toBeNull();
-    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(container.querySelector(".composer")?.hasAttribute("data-open")).toBe(false);
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  it("opens with the cursor in it and closes when it leaves empty; text keeps it open", () => {
+    const { container } = render(<Composer aria-label="Message Wright" tool={<button type="button">Talk</button>} onSend={() => undefined} />);
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const names = () => screen.getAllByRole("button").map((b) => b.textContent);
+    const open = () => container.querySelector(".composer")?.hasAttribute("data-open");
+    const talk = screen.getByRole("button", { name: "Talk" });
+    // The resting line's own control takes the focus without moving under the press.
+    act(() => talk.focus());
+    expect(open()).toBe(false);
+    act(() => box.focus());
+    expect([open(), names()]).toEqual([true, ["Talk", "Send⏎"]]);
+    expect(screen.getByRole("button", { name: "Talk" })).toBe(talk);
+    act(() => screen.getByRole("button", { name: "Send" }).focus());
+    expect(open()).toBe(true);
+    act(() => screen.getByRole("button", { name: "Send" }).blur());
+    expect([open(), names()]).toEqual([false, ["Talk"]]);
+    fireEvent.change(box, { target: { value: "hi" } });
+    expect(open()).toBe(true);
+  });
+
+  it("closes only after the press that left it, so the page doesn't move under the pointer", async () => {
+    const { container } = render(<Composer aria-label="Message Wright" onSend={() => undefined} />);
+    const open = () => container.querySelector(".composer")?.hasAttribute("data-open");
+    const box = screen.getByRole("textbox");
+    act(() => box.focus());
+    fireEvent.pointerDown(document.body);
+    act(() => box.blur());
+    expect(open()).toBe(true);
+    fireEvent.pointerUp(document.body);
+    await waitFor(() => expect(open()).toBe(false));
+  });
+
+  it("a press on its empty part puts the cursor in the text", () => {
+    const { container } = render(<Composer aria-label="Message Wright" onSend={() => undefined} />);
+    expect(fireEvent.mouseDown(container.querySelector(".composer") as Element)).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole("textbox"));
   });
 
   it("refuses to typecheck without an aria-label", () => {
@@ -150,6 +189,7 @@ describe("Composer", () => {
   it("Enter on empty text sends nothing", () => {
     const onSend = vi.fn();
     render(<Composer aria-label="Message Wright" onSend={onSend} />);
+    act(() => screen.getByRole("textbox").focus());
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Message Wright" }), { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).not.toHaveBeenCalled();
@@ -163,15 +203,57 @@ describe("Composer", () => {
     expect((screen.getByRole("textbox", { name: "Message Wright" }) as HTMLTextAreaElement).value).toBe("Hello");
   });
 
-  it("while streaming, Send becomes Stop and Enter does not send", () => {
-    const onSend = vi.fn();
-    const onStop = vi.fn();
-    render(<Composer aria-label="Message Wright" defaultValue="next" onSend={onSend} onStop={onStop} streaming />);
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    expect(onStop).toHaveBeenCalledTimes(1);
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message Wright" }), { key: "Enter" });
-    expect(onSend).not.toHaveBeenCalled();
+  describe("while an answer is being written", () => {
+    const box = () => screen.getByRole("textbox", { name: "Message Wright" }) as HTMLTextAreaElement;
+
+    it("Stop stands in Send's place, the next message can be typed, and Enter waits", () => {
+      const onSend = vi.fn();
+      const onStop = vi.fn();
+      render(<Composer aria-label="Message Wright" onSend={onSend} stop={{ onStop, label: "Stop Wright's answer" }} note="Later." />);
+      const stop = screen.getByRole("button", { name: "Stop Wright's answer" });
+      expect(stop.textContent).toBe("Stop");
+      expect(screen.queryByText("Later.")).toBeNull();
+      fireEvent.change(box(), { target: { value: "next" } });
+      expect(screen.getByText("Later.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+      fireEvent.keyDown(box(), { key: "Enter" });
+      expect([onSend.mock.calls.length, box().value]).toEqual([0, "next"]);
+      fireEvent.click(stop);
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it("Enter sends all the same where messages queue", () => {
+      const onSend = vi.fn();
+      render(<Composer aria-label="Message Wright" defaultValue="next" onSend={onSend} stop={{ onStop: () => undefined }} sendsMeanwhile />);
+      fireEvent.keyDown(box(), { key: "Enter" });
+      expect(onSend).toHaveBeenCalledExactlyOnceWith("next");
+    });
+
+    it("a second Stop does nothing while the first one runs", () => {
+      const onStop = vi.fn();
+      render(<Composer aria-label="Message Wright" onSend={() => undefined} stop={{ onStop, stopping: true }} />);
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      expect(onStop).not.toHaveBeenCalled();
+    });
+
+    it("when the answer ends, the focus goes from Stop to the text, and a late press for Stop doesn't send", async () => {
+            const onSend = vi.fn();
+      const ui = (answering: boolean) => <Composer aria-label="Message Wright" value="next" onSend={onSend} stop={answering ? { onStop: () => undefined } : undefined} />;
+      const { rerender } = render(ui(true));
+      act(() => screen.getByRole("button", { name: "Stop" }).focus());
+      const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+      rerender(ui(false));
+      now.mockRestore();
+      await waitFor(() => expect(document.activeElement).toBe(box()));
+      const send = screen.getByRole("button", { name: "Send" });
+      const later = vi.spyOn(performance, "now").mockReturnValue(1300);
+      fireEvent.click(send, { detail: 1 });
+      expect(onSend).not.toHaveBeenCalled();
+      later.mockReturnValue(1600);
+      fireEvent.click(send, { detail: 1 });
+      expect(onSend).toHaveBeenCalledTimes(1);
+      later.mockRestore();
+    });
   });
 
   it("whitespace-only text, a disabled composer, or a caller's preventDefault sends nothing", () => {
@@ -186,10 +268,20 @@ describe("Composer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("a held Enter sends once", () => {
+    const onSend = vi.fn();
+    render(<Composer aria-label="Message Wright" value="hi" onSend={onSend} />);
+    const box = screen.getByRole("textbox");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fireEvent.keyDown(box, { key: "Enter", repeat: true })).toBe(false);
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
   it("does not send mid-IME composition", () => {
     const onSend = vi.fn();
     render(<Composer aria-label="Message Wright" defaultValue="にほん" onSend={onSend} />);
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Message Wright" }), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message Wright" }), { key: "Enter", keyCode: 229 });
     expect(onSend).not.toHaveBeenCalled();
   });
 
@@ -199,6 +291,10 @@ describe("Composer", () => {
     expect(body).toMatch(/field-sizing:\s*content/);
     expect(body).toMatch(/max-height:\s*calc\(var\(--type-chat-line\) \* 6\)/);
     expect(body).toMatch(/overflow-y:\s*auto/);
+    // One line at rest, no handle to pull, and no edge of its own inside the box.
+    expect(body).toMatch(/min-height:\s*var\(--type-chat-line\)/);
+    expect(body).toMatch(/resize:\s*none/);
+    expect(body).toMatch(/border:\s*0/);
     expect(rule(".composer")).toMatch(/background:\s*var\(--surface\)/);
   });
 });

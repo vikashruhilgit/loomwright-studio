@@ -17,6 +17,7 @@ import { memberBrowserHash } from "../team/model";
 import { LivePage } from "./LivePage";
 import { setPageView, usePageView } from "./page-view";
 import type { BrowserPart } from "./part";
+import { act } from "./own-tabs";
 import { endedText, pageNow, pagesText, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
 
 const go = (hash: string): void => {
@@ -130,11 +131,26 @@ function Task({ api, task, name }: { readonly api: StudioBridge; readonly task: 
   );
 }
 
+/** The owner's own way in: a tab of their own. */
+function Yourself({ api }: { readonly api: StudioBridge }) {
+  return (
+    <section className="browser-card" data-testid="browser-yourself">
+      <h2>Open a page yourself</h2>
+      <p>Type an address, or words to search for. Wright can&apos;t see your pages.</p>
+      <div className="browser-acts">
+        <Button variant="primary" onClick={() => act(api, { do: "new" })}>
+          New tab
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 function NobodyMay() {
   return (
     <section className="browser-card" data-testid="browser-off">
-      <h2>Nobody may use the browser for a task yet</h2>
-      <p>You choose who may, and on which sites. It is set for each member in Team, under Edit.</p>
+      <h2>Ask Wright to look something up</h2>
+      <p>Nobody may use the browser for a task yet. You choose who may, and on which sites, in Team under Edit.</p>
       <div className="browser-acts">
         <Button variant="primary" onClick={() => go(memberBrowserHash("wright"))}>
           Let Wright use it
@@ -148,8 +164,8 @@ function NobodyMay() {
 function Idle() {
   return (
     <section className="browser-card" data-testid="browser-idle">
-      <h2>Nothing to do right now</h2>
-      <p>Ask in Chat for something on the web. What the browser does shows here.</p>
+      <h2>Ask Wright to look something up</h2>
+      <p>Say in Chat what you want to know. Wright reads public pages for you, signed out. What it does shows here.</p>
       <div className="browser-acts">
         <Button
           variant="primary"
@@ -183,13 +199,18 @@ export function TaskBody({ api }: { readonly api: StudioBridge }) {
   if (view === "page") return <LivePage api={api} />;
   return (
     <>
-      {running === undefined && may === false ? <NobodyMay /> : null}
+      {running !== undefined || (api.ownTabs === undefined && newest !== undefined && may !== false) ? null : (
+        <div className="browser-ways">
+          {api.ownTabs === undefined ? null : <Yourself api={api} />}
+          {may === undefined ? null : may === false ? <NobodyMay /> : <Idle />}
+        </div>
+      )}
       {newest === undefined && may === undefined ? (
         <Loading text="Reading who may browse…">
           <SkeletonLines count={3} />
         </Loading>
       ) : null}
-      {newest === undefined ? may === undefined || may === false ? null : <Idle /> : <Task key={newest.id} api={api} task={newest} name={name} />}
+      {newest === undefined ? null : <Task key={newest.id} api={api} task={newest} name={name} />}
     </>
   );
 }

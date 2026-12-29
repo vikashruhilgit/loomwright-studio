@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { handsOff } from "../../commands/hands-off";
 import { isEditableTarget, modalOpen } from "../../commands/keyboard";
+import { goToWright } from "./own-tabs";
 
 /** `page`: in the window. `list`: what it did, in the page's place. */
 export type PageView = "background" | "page" | "list";
@@ -29,12 +30,12 @@ export function setPageView(task: number, view: PageView): void {
 /** What the owner sees of task `id`. Undefined where this Studio can't show the page at all: then no control for it is drawn. */
 export const usePageView = (id: number | undefined): PageView | undefined => useSyncExternalStore(subscribe, () => (!can || id === undefined ? undefined : choice?.task === id ? choice.view : "background"));
 
-/** The globe and the menu bar's Show it: the Browser screen, with the page of the running task in it. */
-export function openBrowser(id: number | undefined): void {
+/** The globe and the menu bar's Show it: Wright's tab, with the page of the running task in it. */
+export function openBrowser(api: StudioBridge, id: number | undefined): void {
   // The list of what it did stays, when that is what the owner has open.
   if (id === undefined) asked = true;
   else if (!(choice?.task === id && choice.view === "list")) setPageView(id, "page");
-  window.location.hash = "#/browser";
+  goToWright(api);
 }
 
 /** Whether a move of the window would take something from under the owner's hands. */
@@ -80,7 +81,7 @@ export function usePageDefault(api: StudioBridge, known: boolean, id: number | u
         setPageView(id, "page");
         if (!/^#\/chat(?:[/?]|$)/.test(window.location.hash || "#/chat") || ownerBusy()) return;
         handsOff();
-        window.location.hash = "#/browser";
+        goToWright(api);
       },
       () => undefined,
     );

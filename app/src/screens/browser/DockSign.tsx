@@ -21,7 +21,7 @@ export function DockSign({ api }: { readonly api: StudioBridge }) {
       <QuitCard api={api} name={name} />
       {running === undefined ? null : (
         <div className="dock-group dock-browser" role="group" aria-label="Studio's browser">
-          <button type="button" className="dock-browser-open" onClick={() => openBrowser(running.id)}>
+          <button type="button" className="dock-browser-open" onClick={() => openBrowser(api, running.id)}>
             <Glyph className="dock-glyph">{GLOBE}</Glyph>
             <span>{name} is using the browser</span>
           </button>

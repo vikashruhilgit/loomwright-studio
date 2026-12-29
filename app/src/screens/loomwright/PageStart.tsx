@@ -174,9 +174,10 @@ export function queuedIdOf(outcome: string | null): number | null {
   return m === null ? null : Number(m[1]);
 }
 
-/** Why a queued run waits, in words: the kernel's line without its `run_queued:` code. */
+/** Why a queued run waits, in words: the kernel's line without its code. */
 export function waitingWords(waiting: string | null): string {
   if (waiting === null) return "Waiting its turn.";
+  if (waiting.startsWith("project_busy: ")) return safe(waiting.slice("project_busy: ".length));
   return `Waiting: ${safe(waiting.replace(/^run_queued:\s*/, ""))}`;
 }
 

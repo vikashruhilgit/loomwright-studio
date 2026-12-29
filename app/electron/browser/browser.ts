@@ -16,6 +16,7 @@ import { handsOff as takeHandsOff } from "./hands-off";
 import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrollScript, searchScript } from "./page-reader";
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
+import { isPacked, unasked } from "./unasked";
 
 /** The profile's folder is `Partitions/studio-browser` under the app's user data. */
 export const PARTITION = "persist:studio-browser";
@@ -267,24 +268,29 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       const address = withoutFragment(details.url);
       const passed = current.passed === address;
       current.passed = undefined;
-      void (passed ? Promise.resolve(undefined) : gate(address)).then(async (refusal) => {
-        if (refusal === undefined && page === current) {
-          if (redirected && current.move !== undefined) current.move.address = address;
-          else await beginMove(ses, current, details.id, address);
-        }
+      void (passed ? Promise.resolve(undefined) : gate(address)).then((refusal) => {
         if (page !== current) return answer({ cancel: true });
         if (refusal !== undefined) {
           current.refusal = refusal;
           refused(refusal.reason, refusal.site);
-        } else current.heading = hostOf(address);
+        }
         answer({ cancel: refusal !== undefined });
       });
     });
     ses.webRequest.onBeforeSendHeaders((details, answer) => {
-      // A service worker outlives its page and could answer for a site later without the site being asked.
-      const worker = Object.keys(details.requestHeaders).some((name) => name.toLowerCase() === "service-worker");
-      if (worker) refused("background-worker");
-      answer({ cancel: worker });
+      const what = unasked(details.requestHeaders);
+      if (what === "worker") refused("background-worker");
+      if (what !== undefined) return answer({ cancel: true });
+      const current = page;
+      if (details.resourceType !== "mainFrame" || current === undefined) return answer({});
+      // Only here is it known that the page moves: a page fetched ahead looked the same until now.
+      const address = withoutFragment(details.url);
+      const redirected = current.move?.id === details.id;
+      if (redirected && current.move !== undefined) current.move.address = address;
+      void (redirected ? Promise.resolve() : beginMove(ses, current, details.id, address)).then(() => {
+        if (page === current) current.heading = hostOf(address);
+        answer({ cancel: page !== current });
+      });
     });
     // A move that led nowhere. The page that made it stays, and pays for what came in: counted apart until now, the two
     // together can be over the limit with nothing more to come.
@@ -307,7 +313,8 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       if (page?.move?.id === details.id && (details.statusCode < 300 || details.statusCode > 399)) page.move.answered = true;
       if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") return answer({});
       // Electron would open a PDF in Chromium's own viewer, whose text can't be read here.
-      if (headerValues(details.responseHeaders, "content-type").some((type) => /^application\/pdf/i.test(type))) {
+      const types = headerValues(details.responseHeaders, "content-type");
+      if (isPacked(types) || types.some((type) => /^application\/pdf/i.test(type))) {
         if (details.resourceType === "mainFrame" && page !== undefined) page.refusal = failure("not-a-page");
         refused("not-a-page");
         return answer({ cancel: true });

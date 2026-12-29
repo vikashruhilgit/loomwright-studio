@@ -10,7 +10,7 @@ When the app opens, it looks for [Studio's Linux](studios-linux.md). If it is th
 2. **One yes.**
 3. **Turn on WSL,** or update one older than 2. Windows asks for an administrator and starts its own `wsl.exe --install --no-distribution`. Skipped when it is on.
 4. **Restart,** when Windows' services for it aren't there yet. Windows opens Studio once at the next sign-in, and it goes on without a second yes.
-5. **Bring in Studio's Linux** from `resources\studio-linux.tar.gz` in the installed app, into `%LOCALAPPDATA%\LoomwrightStudio\linux`, and run one command in it.
+5. **Bring in Studio's Linux** from `resources\studio-linux.tar.gz` in the installed app, into `%LOCALAPPDATA%\LoomwrightStudio\linux`, and run one command in it. When nothing moves for three minutes Studio gives up on it, also when a program of WSL's still holds its output.
 6. **Start the kernel** and wait until it answers, for 3½ minutes at most.
 7. **The accounts and the first project,** each of which can wait. This page talks to the kernel like any screen. A start after a quit comes back to it, until **Open Studio** or **Do this later**.
 
@@ -28,7 +28,7 @@ Each step first looks at what is there, so trying again never repeats what is do
 
 `kernel/src/console/project-copies.ts`, and `ProjectCopies.tsx` in the first start and in Settings → Workspaces. Only on a PC: on the Mac a project is a folder the owner already has. The list is every repo the GitHub connection reaches.
 
-- **Where:** `~/projects/<owner>/<repo>` in Studio's Linux, saved as a [workspace](crew-agents.md#saved-workspaces). Settings has no **Add folder…** on a PC, because a folder picked in Windows can't be opened from there.
+- **Where:** `~/projects/<owner>/<repo>` in Studio's Linux, in the home of the sessions' user, who also makes it ([D259](../decisions/D259.md)), saved as a [workspace](crew-agents.md#saved-workspaces). Settings has no **Add folder…** on a PC, because a folder picked in Windows can't be opened from there.
 - **Made aside, then moved:** a copy is made under `~/projects/.copying` and renamed when it is whole. So a folder in its final place is always whole. A kernel that finds something under `.copying` when it starts removes it and makes that copy again.
 - **The token** reaches git through a pipe: it is in no argument, environment or file, and git asks for it only for `https://github.com`. With a GitHub App it can only read this one repo.
 - **Nothing of the project runs:** no hook and no submodule, and git reads no settings of the computer's.
@@ -58,7 +58,7 @@ Only after the yes, and both are gone at the end: the first when the owner leave
 
 - `setup.test.ts` plays the PC and checks what is asked of it, in which order.
 - `e2e/windows-setup.spec.ts` drives every page in the built app against a PC played from a file (`stand-in.ts`, unpackaged runs only).
-- `e2e/windows-first-start.spec.ts` runs on GitHub's Windows machine in the `Studio's Linux` workflow, with the real WSL and the real Linux: no file, half a file, Studio ended in the middle, WSL ended in the middle, then the whole way, to the last page and into Studio.
+- `e2e/windows-first-start.spec.ts` runs on GitHub's Windows machine in the `Studio's Linux` workflow, with the real WSL and the real Linux: no file, half a file, Studio ended in the middle, WSL ended in the middle, then the whole way, to the last page and into Studio. `scripts/windows-proof/first-start.mjs` runs it beside the job's steps, one step for each thing it does, because whole machines have stood still there and GitHub then keeps only which step it was. Past 12½ minutes it ends the test with everything it started and keeps what ran, Windows' own events and the kernel's log.
 - `Accounts.test.tsx` plays the kernel behind the last page.
 - `project-copies.test.ts` (kernel) copies with the real git from a server on this computer: a whole copy, where the token goes, Stop, a restart in the middle, and each reason to fail.
 

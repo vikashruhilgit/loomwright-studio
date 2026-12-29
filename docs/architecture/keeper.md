@@ -18,6 +18,7 @@ The keeper runs `/opt/studio/start` as root through `wsl.exe`. That closes Linux
 
 - **It is started again** when it ends with any status but 0, at most once a minute. One that ran for longer than that is back in about a second.
 - **It is not started again after 0:** the kernel says so when a new start can't help, or when it was asked to stop.
+- **It can be changed for the one that came with Studio,** on the owner's click ([updates on Windows](windows-updates.md)). The app asks for that over the same pipe as the port, with one of four fixed words.
 - **The one exception is in the kernel.** With a pipe, "another kernel holds the store" is worth another try: the old one may still be stopping because its own keeper ended.
 - **It counts as running** when it answers from Windows. The keeper asks without the token and knows the kernel by its refusal, so another program on that port never gets the token. No answer in 30 seconds, or no `ready` in 3 minutes, and it is ended and started again.
 
@@ -54,6 +55,8 @@ As [the host's page](host.md) asks. Electron can't say everything, and what it c
 ## The log
 
 The kernel's own lines and the keeper's (`keeper:`) go to `.loomwright-studio\logs\kernel.err.log` in the owner's home folder, which "Kernel log" opens. Past 5 MB it is kept as `kernel.err.log.1` and a new one begins.
+
+Studio's window adds lines of its own (`app:`): each time it starts a keeper, and how that one ended while Studio was open. "Ended, because one already runs" is the usual one when Studio is opened again. A keeper that is started and never says `keeper:` ended before its first line, and its number is then all there is. With no `app:` line, Studio didn't start one.
 
 ## Tests
 

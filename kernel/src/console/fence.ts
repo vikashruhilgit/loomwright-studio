@@ -1,6 +1,7 @@
 // The owner's switch for the key fence (D235): `GET /fence`, `PUT /fence {sessions}`, and `studio fence [on|off]`.
 // The API refuses the write to a session the kernel started (`isFenceWrite`).
 import type { CliApiClient, CliSubcommandOutput, ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, ContributedSubcommand } from "../features/contribution.js";
+import { workStarter } from "../sessions/work-user.js";
 import { readFenceSetting, writeFenceSetting } from "../fence/setting.js";
 import { errorOf } from "./pause.js";
 import { emptyConsolePart } from "./types.js";
@@ -28,10 +29,16 @@ const fenceCommand: ContributedSubcommand = Object.freeze({
       out.stderr.write(`studio: kernel API answered ${res.status} to /fence: ${errorOf(res.body)}\n`);
       return 1;
     }
+    // On a PC another user runs the sessions, whatever this switch says: it only takes their box away.
+    const boxes = workStarter() !== undefined;
     out.stdout.write(
-      state === "on"
-        ? "on: Wright and crew members that can run commands can't reach Studio's saved keys. Loomwright runs and other Loomwright commands still can.\n"
-        : "off: sessions that can run commands start without the fence and could read Studio's saved keys (studio fence on turns it on)\n",
+      boxes
+        ? state === "on"
+          ? "on: Wright and crew members that can run commands each work in a closed box. Loomwright runs and other Loomwright commands have none: they can reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them.\n"
+          : "off: sessions that can run commands start without a box and can reach each other's projects and shared folders, with a GitHub token and the crew's memory among them (studio fence on turns it on)\n"
+        : state === "on"
+          ? "on: Wright and crew members that can run commands can't reach Studio's saved keys. Loomwright runs and other Loomwright commands still can.\n"
+          : "off: sessions that can run commands start without the fence and could read Studio's saved keys (studio fence on turns it on)\n",
     );
     return 0;
   },

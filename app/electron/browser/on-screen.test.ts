@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { PROVEN_ON, handsOff } from "./hands-off";
-import { createBrowserOnScreen, placeIn } from "./on-screen";
+import { createBrowserOnScreen } from "./on-screen";
+import { placeIn } from "./place-in";
 import type { BrowserEvent, BrowserResult } from "./types";
 
 const WINDOW = { width: 1000, height: 700 };

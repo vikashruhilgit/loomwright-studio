@@ -13,6 +13,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
 import { Icon } from "../../components/icons";
+import { Composer } from "../../components/Input/Input";
 import { choicesOf } from "../../components/SuggestedReply/choices";
 import { useSuggestedReply } from "../../components/SuggestedReply/SuggestedReply";
 import { ApprovalCard } from "../chat/cards";
@@ -26,6 +27,8 @@ import { workspaceLink } from "./route";
 import { ThreadDrafts } from "./ThreadDrafts";
 import { useReadSoon, useWaitingCards } from "./waiting-cards";
 import { draftCount } from "./requirement-groups";
+import { TalkInBox, TalkingBox, useTalkingHere } from "../../shell/TalkInBox";
+import { requirementDraft, talkOf } from "../../shell/TalkView";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
@@ -112,14 +115,17 @@ function ThreadFile({ api, workspace, file }: { readonly api: StudioBridge; read
 }
 
 /**
- * The reply box: the owner's words, Send (⌘⏎), and Stop while a turn runs. D272: while it is empty, the choice the newest
+ * The reply box: the one message box (D279), with Stop while a turn runs. D272: while it is empty, the choice the newest
  * answer recommends waits in it in grey and the others stand under it; pressing one only fills the box.
  */
-function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonly api: StudioBridge; readonly thread: number; readonly last: RequirementTurn | undefined; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
-  const [text, setText] = useDraft(`requirement-reply:${thread}`, "");
+function ReplyBox({ api, workspace, thread, last, running, liveSession, onSent }: { readonly api: StudioBridge; readonly workspace: number; readonly thread: number; readonly last: RequirementTurn | undefined; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
+  const [text, setText] = useDraft(requirementDraft(thread), "");
   const [busy, setBusy] = useState(false);
+  /** The session Stop was pressed for: pressed until its turn is over. */
+  const [stopping, setStopping] = useState<number | null>(null);
   const [problem, setProblem] = useState<Failure | null>(null);
-  const id = useId();
+  // A ref, not state: two presses in one tick must not both pass.
+  const inFlight = useRef(false);
   const box = useRef<HTMLTextAreaElement>(null);
   // The turn that was answered from here: until its next turn is read, the old answer is still the newest one on show.
   const [answered, setAnswered] = useState<number | null>(null);
@@ -128,10 +134,12 @@ function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonl
   const suggested = useSuggestedReply({ choices: running || busy || last?.id === answered ? undefined : choices, about: last?.id ?? 0, text, onFill: setText, box });
   const send = (): void => {
     const words = text.trim();
-    if (words === "" || busy || running) return;
+    if (words === "" || inFlight.current || running) return;
+    inFlight.current = true;
     setBusy(true);
     setProblem(null);
     void replyRequirementThread(api, thread, words).then((r) => {
+      inFlight.current = false;
       setBusy(false);
       if (r.kind === "ok") {
         // Only what was sent: words written meanwhile are the next message.
@@ -142,63 +150,57 @@ function ReplyBox({ api, thread, last, running, liveSession, onSent }: { readonl
     });
   };
   const stop = (): void => {
-    if (liveSession === null) return;
-    setBusy(true);
+    if (liveSession === null || inFlight.current) return;
+    inFlight.current = true;
+    setStopping(liveSession);
+    setProblem(null);
     void stopRequirementTurn(api, liveSession).then((r) => {
-      setBusy(false);
+      inFlight.current = false;
+      if (r.kind !== "ok") setStopping(null);
       if (r.kind !== "ok") setProblem(replyFailed(r, { action: "Stop a session", request: "POST /sessions/:id/stop", undone: "nothing was stopped", check: "Look at the session before you press it again." }));
       onSent();
     });
   };
-  return (
-    <form
-      className="lw-req-replybox"
-      aria-label="Reply"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-    >
-      <label htmlFor={id} className="lw-req-hidden">
-        Your reply
-      </label>
-      <div className="suggested-box" data-suggested={suggested.grey !== undefined}>
-        <textarea
-          id={id}
-          ref={box}
-          className="field-control lw-req-textarea"
-          rows={3}
-          value={text}
-          maxLength={MAX_REQUIREMENT_TEXT}
-          placeholder={suggested.grey ?? (running ? "The product owner is working. You can write your next message now." : "Answer, push back, or ask for a change.")}
-          aria-describedby={suggested.describedBy}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (suggested.onKeyDown(e)) return;
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          disabled={busy}
-          data-testid="lw-req-reply-text"
-        />
-        {suggested.hint}
+  // D281: during a talk in this chat the box shows the talk, and gives the cursor back after it.
+  const talking = useTalkingHere(api, thread, onSent);
+  const talked = useRef(false);
+  useEffect(() => {
+    if (talked.current && !talking && (document.activeElement === null || document.activeElement === document.body)) box.current?.focus({ preventScroll: true });
+    talked.current = talking;
+  }, [talking]);
+  if (talking) {
+    return (
+      <div className="lw-req-replybox" role="group" aria-label="Reply">
+        <TalkingBox api={api} stop={running && liveSession !== null && stopping !== liveSession ? stop : undefined} />
+        <FailureText failure={problem} className="loomwright-problem" testId="lw-req-reply-problem" />
       </div>
+    );
+  }
+  return (
+    <div className="lw-req-replybox" role="group" aria-label="Reply">
+      <Composer
+        aria-label="Your reply"
+        ref={box}
+        value={text}
+        maxLength={MAX_REQUIREMENT_TEXT}
+        placeholder={suggested.grey ?? (running ? "The product owner is working. Write your next message…" : "Answer, push back, or ask for a change.")}
+        aria-describedby={suggested.describedBy}
+        onValueChange={setText}
+        onKeyDown={(e) => void suggested.onKeyDown(e)}
+        onSend={send}
+        sending={busy}
+        scrollsWithPage
+        send={{ testId: "lw-req-send" }}
+        // One turn at a time: the kernel takes the next message once this answer is there.
+        note="You can send this when the answer is there."
+        stop={running ? { onStop: stop, stopping: stopping !== null && stopping === liveSession, disabled: liveSession === null, label: "Stop the product owner's answer", testId: "lw-req-stop" } : undefined}
+        tool={<TalkInBox api={api} chat={{ workspace, thread }} />}
+        suggested={{ shown: suggested.grey !== undefined, hint: suggested.hint }}
+        data-testid="lw-req-reply-text"
+      />
       {suggested.others}
       <FailureText failure={problem} className="loomwright-problem" testId="lw-req-reply-problem" />
-      <div className="lw-req-new-actions">
-        {running ? (
-          <Button variant="secondary" onClick={stop} disabled={busy || liveSession === null} data-testid="lw-req-stop">
-            Stop
-          </Button>
-        ) : (
-          <Button type="submit" variant="primary" loading={busy} disabled={text.trim() === ""} kbd="⌘⏎" data-testid="lw-req-send">
-            Send
-          </Button>
-        )}
-      </div>
-    </form>
+    </div>
   );
 }
 
@@ -249,8 +251,11 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
     setProblem(null);
     void closeRequirementThread(api, thread).then((r) => {
       setClosing(false);
-      if (r.kind === "ok") polled.reload();
-      else setProblem(replyFailed(r, { action: "Close a requirement chat", request: "POST /loomwright/requirement-threads/:id/close", undone: "nothing was closed", check: "Look at the chat before you press it again." }));
+      if (r.kind === "ok") {
+        const talk = talkOf(api);
+        if (talk.snapshot().chat?.thread === thread) talk.stop();
+        polled.reload();
+      } else setProblem(replyFailed(r, { action: "Close a requirement chat", request: "POST /loomwright/requirement-threads/:id/close", undone: "nothing was closed", check: "Look at the chat before you press it again." }));
     });
   };
   return (
@@ -311,7 +316,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
       {t.status === "closed" ? (
         <Note testId="lw-req-closed">This conversation is closed. Start a new one from the Requirements list, or Discuss one of its files.</Note>
       ) : (
-        <ReplyBox api={api} thread={t.id} last={t.turns_list.at(-1)} running={running} liveSession={t.live_session?.id ?? null} onSent={polled.reload} />
+        <ReplyBox api={api} workspace={workspace} thread={t.id} last={t.turns_list.at(-1)} running={running} liveSession={t.live_session?.id ?? null} onSent={polled.reload} />
       )}
     </div>
   );

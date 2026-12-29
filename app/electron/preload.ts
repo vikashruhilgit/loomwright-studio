@@ -10,11 +10,14 @@ import type {
   ApiResult,
   AppPreferences,
   AppPreferencesPatch,
-  BrowserPlace,
   FeedRelayFrame,
   KernelConnectionState,
   KernelLogReveal,
+  KernelUpdate,
   MicrophoneState,
+  OwnTabsAction,
+  OwnTabsState,
+  PageCover,
   SetupAction,
   SetupState,
   StudioBridge,
@@ -24,14 +27,19 @@ import type {
   TalkCards,
   TalkEvent,
   TalkLimits,
+  TalkPhraseKind,
+  TalkPhraseProblem,
+  TalkPhraseTried,
+  TalkPhrases,
   TalkSpeak,
-  TalkStart,
+  TalkStart, TalkTone,
   VoiceApprovalState,
   VoicePatch,
   VoicePlayed,
   VoiceSettings,
+  WindowPlace,
 } from "../src/api/contract";
-import { CHANNELS, PLAYS_WINDOWS } from "./channels";
+import { CHANNELS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 
 /** Subscribe to a main -> renderer channel; the listener gets only the payload, never the IPC event. */
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
@@ -43,7 +51,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 }
 
 /** Talking uses parts only a Mac has. Without them the window shows no control for it, and Settings says so. */
-const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApproval"> = {
+const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApproval" | "talkPhrases"> = {
   voice: {
     get: () => ipcRenderer.invoke(CHANNELS.voiceGet) as Promise<VoiceSettings>,
     set: (patch: VoicePatch) => ipcRenderer.invoke(CHANNELS.voiceSet, patch) as Promise<VoiceSettings>,
@@ -65,6 +73,8 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
     stop: () => ipcRenderer.invoke(CHANNELS.talkStop) as Promise<void>,
     hold: () => ipcRenderer.invoke(CHANNELS.talkHold) as Promise<void>,
     limits: () => ipcRenderer.invoke(CHANNELS.talkLimitsGet) as Promise<TalkLimits>,
+    tone: () => ipcRenderer.invoke(CHANNELS.talkToneGet) as Promise<TalkTone>,
+    setTone: (tone: TalkTone) => ipcRenderer.invoke(CHANNELS.talkToneSet, tone) as Promise<TalkTone>,
     setLimits: (patch: Partial<TalkLimits>) => ipcRenderer.invoke(CHANNELS.talkLimitsSet, patch) as Promise<TalkLimits>,
     // Wright's own sentences: the main process checks them, and speaks them only during a talk.
     speak: (part: TalkSpeak) => ipcRenderer.invoke(CHANNELS.talkSpeak, part) as Promise<void>,
@@ -82,17 +92,42 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
     cancel: () => ipcRenderer.invoke(CHANNELS.phraseCancel) as Promise<void>,
     save: () => ipcRenderer.invoke(CHANNELS.phraseSave) as Promise<VoiceApprovalState>,
   },
+  talkPhrases: {
+    get: () => ipcRenderer.invoke(CHANNELS.talkPhrasesGet) as Promise<TalkPhrases>,
+    check: (kind: TalkPhraseKind, text: string) => ipcRenderer.invoke(CHANNELS.talkPhrasesCheck, kind, text) as Promise<TalkPhraseProblem | null>,
+    listen: (kind: TalkPhraseKind, text: string | null) => ipcRenderer.invoke(CHANNELS.talkPhrasesListen, kind, text) as Promise<TalkPhraseTried>,
+    onTry: (listener: (heard: PhraseTry) => void) => listen(CHANNELS.talkPhrasesTry, listener),
+    cancel: () => ipcRenderer.invoke(CHANNELS.talkPhrasesCancel) as Promise<void>,
+    save: () => ipcRenderer.invoke(CHANNELS.talkPhrasesSave) as Promise<TalkPhrases>,
+    remove: (kind: TalkPhraseKind, text: string) => ipcRenderer.invoke(CHANNELS.talkPhrasesRemove, kind, text) as Promise<TalkPhrases>,
+    reset: (kind: TalkPhraseKind) => ipcRenderer.invoke(CHANNELS.talkPhrasesReset, kind) as Promise<TalkPhrases>,
+  },
 };
 
 /** The main process adds the second one, and only when it plays a Windows PC for a test (`setup/stand-in.ts`). */
 const WINDOWS = process.platform === "win32" || process.argv.includes(PLAYS_WINDOWS);
 
-/** The first start on a Windows PC. An action is a word from a fixed list, never a command or a path. */
-const setup: Pick<StudioBridge, "setup"> = {
+/** The first start on a Windows PC, and the kernel's update there. An action is a word from a fixed list, never a command or a path. */
+const windows: Pick<StudioBridge, "setup" | "kernelUpdate"> = {
   setup: {
     get: () => ipcRenderer.invoke(CHANNELS.setupGet) as Promise<SetupState>,
     press: (action: SetupAction) => ipcRenderer.invoke(CHANNELS.setupPress, action) as Promise<void>,
     onState: (listener: (state: SetupState) => void) => listen(CHANNELS.setupState, listener),
+  },
+  kernelUpdate: {
+    get: () => ipcRenderer.invoke(CHANNELS.kernelUpdateGet) as Promise<KernelUpdate>,
+    start: () => ipcRenderer.invoke(CHANNELS.kernelUpdateStart) as Promise<KernelUpdate>,
+    stop: () => ipcRenderer.invoke(CHANNELS.kernelUpdateStop) as Promise<KernelUpdate>,
+  },
+};
+
+/** The owner's own tabs (D263), where the main process says they are on. */
+const ownTabs: Pick<StudioBridge, "ownTabs"> = {
+  ownTabs: {
+    get: () => ipcRenderer.invoke(CHANNELS.ownTabsGet) as Promise<OwnTabsState>,
+    act: (action: OwnTabsAction) => ipcRenderer.invoke(CHANNELS.ownTabsAct, action) as Promise<void>,
+    place: (place: WindowPlace | null, cover: PageCover) => ipcRenderer.invoke(CHANNELS.ownTabsPlace, place, cover) as Promise<boolean>,
+    onState: (listener: (state: OwnTabsState) => void) => listen(CHANNELS.ownTabsState, listener),
   },
 };
 
@@ -123,14 +158,15 @@ const api: StudioBridge = {
   },
   browser: {
     can: () => ipcRenderer.invoke(CHANNELS.browserCan) as Promise<boolean>,
-    place: (place: BrowserPlace | null) => ipcRenderer.invoke(CHANNELS.browserPlace, place) as Promise<boolean>,
+    place: (place: WindowPlace | null) => ipcRenderer.invoke(CHANNELS.browserPlace, place) as Promise<boolean>,
     onShown: (listener: (shown: boolean) => void) => listen(CHANNELS.browserShown, listener),
   },
   quit: {
     onAsked: (listener: () => void) => listen(CHANNELS.quitAsked, () => listener()),
     answer: (how: "close" | "quit" | "cancel") => ipcRenderer.invoke(CHANNELS.quitAnswer, how) as Promise<void>,
   },
-  ...(WINDOWS ? setup : talking),
+  ...(WINDOWS ? windows : talking),
+  ...(process.argv.includes(HAS_OWN_TABS) ? ownTabs : {}),
 };
 
 contextBridge.exposeInMainWorld("api", api);

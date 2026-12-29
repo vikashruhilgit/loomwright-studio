@@ -4,17 +4,20 @@
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { BrowserWindow, Notification, app, powerMonitor, powerSaveBlocker, safeStorage } from "electron";
+import type { KernelUpdate } from "../../src/api/contract";
 import { parseDeepLink } from "../../src/screens/menubar/state";
 import { API_TOKEN_KEYCHAIN_SERVICE, resolveDataDir } from "../kernel-place";
 import { APP_USER_MODEL_ID, postNotice } from "../notices";
 import { openDoor } from "./door";
 import type { KeeperAnswer } from "./door";
+import { setUpUpdate } from "../update";
 import { lockSaved, openSavedKeys } from "./keys";
 import type { SavedKeys } from "./keys";
 import { openLog } from "./log";
 import { createComputerReader, createPowerReader, saysNothing } from "./readings";
 import type { PageBattery } from "./readings";
 import { createKernelRun } from "./run";
+import { ALREADY_KEPT, sayHowItGoes } from "./start";
 import { KERNEL_ARGS, STUDIO_LINUX, WSL_ENV, hasLinux, kernelAnswers, wslExe } from "./windows";
 
 /** What Studio is started with to be the keeper. A plain word and no option: the packaged app refuses those (D244). */
@@ -26,12 +29,16 @@ export const isKeeperStart = (argv: readonly string[]): boolean => argv.slice(1)
 export const keeperDir = (): string => join(app.getPath("userData"), "keeper");
 const keeperArgs = (): string[] => (app.isPackaged ? [KEEPER_WORD] : [app.getAppPath(), KEEPER_WORD]);
 
+const logPath = (): string => join(resolveDataDir(process.env), "logs", "kernel.err.log");
+
 /** Called by the app on Windows. A keeper that already runs takes it as "start the kernel if it ended", and the new one ends. */
-export function startKeeper(log: (line: string) => void): void {
+export function startKeeper(): void {
   // An unpackaged run may use a profile of its own, and its keeper then has to as well.
   const args = app.isPackaged ? keeperArgs() : [`--user-data-dir=${app.getPath("userData")}`, ...keeperArgs()];
   const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", windowsHide: true, cwd: dirname(process.execPath) });
-  child.once("error", () => log("the keeper could not be started"));
+  // In the log that "Kernel log" opens, and by the keeper's own rules only the keeper begins a new one.
+  const write = openLog(logPath(), Number.POSITIVE_INFINITY);
+  sayHowItGoes(child, (line) => write(`${new Date().toISOString()} app: ${line}\n`));
   child.unref();
 }
 
@@ -74,13 +81,13 @@ export async function runKeeper(): Promise<void> {
   // Its own profile: the lock below is one for each profile, and so is the key that the saved keys are encrypted with.
   app.setPath("userData", dir);
   app.setPath("sessionData", dir);
-  if (!app.requestSingleInstanceLock()) return app.exit(0);
+  if (!app.requestSingleInstanceLock()) return app.exit(ALREADY_KEPT);
   app.setAppUserModelId(APP_USER_MODEL_ID);
   app.disableHardwareAcceleration();
   // The battery's page comes and goes.
   app.on("window-all-closed", () => undefined);
 
-  const write = openLog(join(resolveDataDir(process.env), "logs", "kernel.err.log"));
+  const write = openLog(logPath());
   const log = (line: string): void => write(`${new Date().toISOString()} keeper: ${line}\n`);
   // Without this Electron shows a box of its own about it, and goes on half working.
   process.on("uncaughtException", (err) => {
@@ -144,12 +151,16 @@ export async function runKeeper(): Promise<void> {
   powerMonitor.on("on-battery", changed);
   powerMonitor.on("on-ac", changed);
 
-  await openDoor(dir, (): KeeperAnswer => {
+  const update = await setUpUpdate({ dir, resources: process.resourcesPath, run, token: () => keys.get(API_TOKEN_KEYCHAIN_SERVICE), log });
+  await openDoor(dir, (word): KeeperAnswer | KernelUpdate => {
+    if (word === "update start") void update.start();
+    if (word === "update stop") update.stop();
+    if (word !== "kernel") return update.state();
     const now = run.state();
     if (now.state !== "running") return now;
     const token = keys.get(API_TOKEN_KEYCHAIN_SERVICE);
     return token === undefined ? { state: "starting" } : { ...now, token };
   });
-  app.on("second-instance", () => run.begin());
-  run.begin();
+  app.on("second-instance", () => void update.begin());
+  await update.begin();
 }

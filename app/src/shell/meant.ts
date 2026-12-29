@@ -6,6 +6,11 @@
 export const CHECKING = ["Let me check.", "Okay, let me look.", "One moment, let me check."] as const;
 export const STILL_CHECKING = ["I'm still looking.", "This is taking a little longer."] as const;
 
+/** What Studio says in a requirement chat, where an answer can take a minute or more (D281). */
+export const TAKING_IN = ["Okay, one moment.", "One moment."] as const;
+export const STILL_AT_IT = ["Still working on it.", "This takes a little longer."] as const;
+export const CARD_PRESS = "A card waits for your press.";
+
 const wordsOf = (text: string): string[] => text.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
 const setOf = (words: string): ReadonlySet<string> => new Set(words.split(" "));
 
@@ -56,4 +61,34 @@ export function isHalf(text: string): boolean {
   if (text.includes("?") || words.length < 2 || words.length > 6 || !BEGINS.has(words[0] ?? "")) return false;
   if (words.includes("wright") || words.some((w) => THINGS.has(w)) || words.slice(1).some((w) => REQUESTS.has(w))) return false;
   return HANGS.has(last) || (last === "to" && HANGS_ON_TO.has(before));
+}
+
+// ---- words added to a request (D280) ----------------------------------------------------------------
+
+const REPLIES = setOf("yes yeah yep yup no nope not now dont do it go ahead please that thats right correct sure ok okay thanks thank you wright");
+/** Only a yes, a no or a thank you, in whatever words: it answers something, and adds nothing to a request. */
+export const isReply = (text: string): boolean => wordsOf(text).every((w) => REPLIES.has(w));
+
+/** What people say first when they correct themselves or think of one more thing. */
+const BEFORE_IT = "(?:(?:no|sorry|wait|oh|oops|um|uh|well|okay|ok|and|but|wright) )*";
+const CORRECTS = new RegExp(`^${BEFORE_IT}(?:i (?:meant|said)|(?:no|sorry|oops|wait) i mean|make (?:that|it)|or rather|rather)\\b`);
+const ADDS = new RegExp(`^${BEFORE_IT}(?:also|actually|(?:and|but) only|and also|plus)\\b`);
+const DONE = /\b(?:thats (?:all|it|everything)|write it|im done)\b/;
+const NOT_DONE = /\b(?:dont|not|never)\b.*(?:thats (?:all|it|everything)|write it|im done)\b/;
+/** Whether the owner told the product owner that it may write (D281), in any part of a sentence. It is a go-ahead, so it starts a turn of its own. */
+export const saysDone = (text: string): boolean =>
+  text.split(/[.,;:!?]+/).some((part) => {
+    const said = wordsOf(part).join(" ");
+    return DONE.test(said) && !NOT_DONE.test(said);
+  });
+
+const DROPS = /\b(?:never mind|forget it|forget that)\b/;
+
+/**
+ * Whether the words plainly correct or add to what was asked just before: "no, I meant Friday", "also the ones from Ana". A question
+ * counts only as a correction, since "also, what's running?" is a new one. When in doubt it is not.
+ */
+export function addsTo(text: string): boolean {
+  const said = wordsOf(text).join(" ");
+  return !DROPS.test(said) && (CORRECTS.test(said) || (ADDS.test(said) && !text.includes("?")));
 }

@@ -1,0 +1,102 @@
+// The owner's own tabs as the window knows them (D263). The main process has them; this is the one copy the sidebar, the row and the
+// page all read, so they can't disagree. Nothing here goes to the kernel: no address, title or number of tabs.
+import { useSyncExternalStore } from "react";
+import type { OwnTab, OwnTabReason, OwnTabsAction, OwnTabsState, StudioBridge } from "../../api/contract";
+import { WORDS } from "../../platform/words";
+
+const NONE: OwnTabsState = Object.freeze({ tabs: [], open: null, keyboard: false });
+
+interface Copy {
+  now: OwnTabsState;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+const copies = new WeakMap<StudioBridge, Copy>();
+
+function copyOf(api: StudioBridge): Copy {
+  const known = copies.get(api);
+  if (known !== undefined) return known;
+  const listeners = new Set<() => void>();
+  let off: (() => void) | undefined;
+  const take = (state: OwnTabsState): void => {
+    copy.now = state;
+    for (const listener of [...listeners]) listener();
+  };
+  const copy: Copy = {
+    now: NONE,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      if (off === undefined && api.ownTabs !== undefined) {
+        let told = false;
+        off = api.ownTabs.onState((state) => {
+          told = true;
+          take(state);
+        });
+        // What was told meanwhile is newer than this answer.
+        api.ownTabs.get().then(
+          (state) => void (told || take(state)),
+          () => undefined,
+        );
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size > 0) return;
+        off?.();
+        off = undefined;
+      };
+    },
+  };
+  copies.set(api, copy);
+  return copy;
+}
+
+export function useOwnTabs(api: StudioBridge): OwnTabsState {
+  const copy = copyOf(api);
+  return useSyncExternalStore(copy.subscribe, () => copy.now);
+}
+
+/** The tab the owner has open, or undefined while Wright's is. */
+export function useOpenTab(api: StudioBridge): OwnTab | undefined {
+  const { tabs, open } = useOwnTabs(api);
+  return tabs.find((tab) => tab.id === open);
+}
+
+export const act = (api: StudioBridge, action: OwnTabsAction): void => void api.ownTabs?.act(action).catch(() => undefined);
+
+/** Wright's tab, on the Browser screen. */
+export function goToWright(api: StudioBridge): void {
+  act(api, { do: "wright" });
+  window.location.hash = "#/browser";
+}
+
+/**
+ * The site first and without `https://`; anything else keeps what it starts with, so `http://` can be seen. Of a very long site the end
+ * is kept, because the end says whose it is.
+ */
+export const shownAddress = (address: string): string =>
+  address
+    .replace(/^https:\/\//, "")
+    .replace(/^([^/?#]+)\/$/, "$1")
+    .replace(/^(http:\/\/)?([^/?#]{61,})/, (_all, start: string | undefined, site: string) => `${start ?? ""}…${site.slice(-50)}`);
+export function siteOf(address: string): string {
+  try {
+    return new URL(address).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+export const tabName = (tab: OwnTab): string => tab.title || siteOf(tab.address) || "New tab";
+
+const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: string]>> = {
+  "not-web": ["This isn't a web address", "Studio opens addresses that start with https:// or http://."],
+  "private-address": [`This address is on ${WORDS.computer} or your own network`, "Studio doesn't open those, so that no web page can reach them through it."],
+  "site-password": ["This address has a name and password in it", "Type it without them."],
+  "not-found": ["This site wasn't found", "Check the address for a typing mistake, and that you are online."],
+  "bad-certificate": ["This site couldn't prove who it is", "Someone could be reading along or pretending to be it, so Studio didn't open it."],
+  "could-not-load": ["This page couldn't be loaded", "Check that you are online, then try again."],
+  crashed: ["This page stopped working", "Your other tabs are not affected."],
+  download: ["Studio can't download files yet", "Open the page in your other browser for that."],
+  "not-a-page": ["Studio can't show PDF files yet", "Open the address in your other browser for that."],
+  "outside-app": ["The page wanted to open another app", "Studio doesn't let pages do that."],
+  "too-many-tabs": ["Studio keeps up to 30 tabs open", "Close one first."],
+};
+export const troubleText = (reason: OwnTabReason): readonly [title: string, more: string] => SENTENCES[reason];

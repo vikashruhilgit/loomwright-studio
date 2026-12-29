@@ -17,12 +17,18 @@ import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwri
 import type { ResolvedCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
 import type { ReportInstall } from "../src/loomwright/reports.js";
+import { MAX_JOINS } from "../src/brain/join.js";
+import { appendEvent } from "../src/loop/internal.js";
+import { IS_THAT_ALL, JOINED_TURN_NOTE, SPOKEN_TURN_NOTE } from "../src/loomwright/requirement-talk.js";
+import { turnActed } from "../src/sessions/turn-acted.js";
 import {
   BRAINSTORM_FLAG,
+  addToRequirementTurn,
   MAX_TURN_TEXT,
   STARTING_GRACE_MS,
   closeRequirementThread,
   drainRequirementRelays,
+  drainWaitingRelays,
   firstPrompt,
   publishHeld,
   relayRequirementDecision,
@@ -285,6 +291,7 @@ describe("starting a conversation", () => {
     expect(await startRequirementThread(a.deps, { workspaceId: a.ws, text: "x", brainstorm: "yes" })).toMatchObject({ ok: false, error: "invalid_input" });
     expect(await startRequirementThread(a.deps, { workspaceId: 999, text: "x" })).toMatchObject({ ok: false, error: "workspace_unknown" });
     expect(await startRequirementThread(env({ killSwitchEngaged: () => true }).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "kill_switch" });
+    expect(await startRequirementThread(env({ runWaits: () => "Not now: maya." }).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "project_busy", message: "Not now: maya." });
     expect(await startRequirementThread(env({}, contract(false)).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "action_unknown" });
     expect(await startRequirementThread(env({ wrightSettings: () => undefined }).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "wright_settings_unreadable" });
     expect(count()).toBe(0);
@@ -397,13 +404,123 @@ function handler(method: string, path: string): (r: ContributedRouteRequest) => 
   return async (r) => route.handler(r);
 }
 
+describe("said aloud in a talk (D281)", () => {
+  /** A conversation whose first, typed turn was answered. `replace`: the session manager's own rule, on the gate's record. */
+  async function talked(over: Partial<CockpitActionDeps> = {}) {
+    const e = env(over);
+    const started = await startRequirementThread(e.deps, { workspaceId: e.ws, text: "first" });
+    if (!started.ok) throw new Error("not started");
+    const end = async (id: number, status: "completed" | "stopped" = "completed"): Promise<void> => {
+      e.fake.end(id, status);
+      for (let i = 0; i < 4; i += 1) await flush();
+    };
+    await end(300);
+    const thread = started.thread.id;
+    let ended: () => void = () => undefined;
+    const sessions = {
+      getSession: e.fake.sessions.getSession,
+      replaceSession: (id: number, onAccepted: () => void) => {
+        if (e.fake.rows.get(id)?.status !== "running") return { ok: false as const, reason: "not_running" as const };
+        if (turnActed(store, id)) return { ok: false as const, reason: "acted" as const };
+        onAccepted();
+        return { ok: true as const, ended: new Promise<"stopped">((done) => (ended = () => done("stopped"))) };
+      },
+    };
+    const call = (id: number, tool: string, decision = "allow", reason = "tool_allowed"): void => {
+      store.prepare("INSERT OR IGNORE INTO sessions (id, status, created_at, updated_at) VALUES (?, 'running', ?, ?)").run(id, T0.toISOString(), T0.toISOString());
+      appendEvent(store, "tool_decision", { sessionId: id, taskId: null }, { tool, decision, reason }, T0.toISOString());
+    };
+    return {
+      ...e, thread, end, call,
+      say: (text: string) => replyRequirementThread(e.deps, { threadId: thread, text, spoken: true }),
+      add: (text: string, turn = 2) => addToRequirementTurn(e.deps, sessions, { threadId: thread, turn, text }),
+      /** The stopped session is gone, and its own end has been told as well. */
+      gone: async (id: number) => (await end(id, "stopped"), ended(), await flush(), await flush()),
+      turn: () => threadTurns(store, thread).at(-1),
+    };
+  }
+
+  it("a spoken reply is told to collect with short answers, ask whether that is everything, and take no yes for a card", async () => {
+    const t = await talked();
+    expect((await t.say("Staff swap shifts")).ok).toBe(true);
+    expect(t.fake.started[1]!.prompt).toBe(`${SPOKEN_TURN_NOTE}\n\nThe owner's message:\nStaff swap shifts`);
+    expect(SPOKEN_TURN_NOTE).toContain(IS_THAT_ALL);
+    // Aloud or typed, the session may do the same: every held step is still held.
+    expect(t.fake.started[1]!.policy).toEqual(t.fake.started[0]!.policy);
+    expect(t.turn()?.text).toBe("Staff swap shifts");
+    await t.end(301);
+    expect((await replyRequirementThread(t.deps, { threadId: t.thread, text: "typed" })).ok).toBe(true);
+    expect(t.fake.started[2]!.prompt).toBe("typed");
+    expect(await replyRequirementThread(t.deps, { threadId: t.thread, text: "x", spoken: "yes" })).toMatchObject({ ok: false, error: "invalid_input" });
+  });
+
+  it("added words: one message, one answer, in the same conversation; the stopped session's end touches nothing", async () => {
+    const t = await talked();
+    await t.say("Staff swap shifts");
+    t.call(301, "Read");
+    expect(t.add("on Fridays only")).toEqual({ ok: true, text: "Staff swap shifts\non Fridays only", restarts: 1 });
+    expect(t.turn()).toMatchObject({ status: "running", session_id: null });
+    // Nothing starts before the stopped one has ended, and a second reply waits as for any running turn.
+    expect(t.fake.started).toHaveLength(2);
+    expect(await t.say("x")).toMatchObject({ ok: false, error: "turn_running" });
+    expect(t.add("too soon")).toMatchObject({ ok: false, error: "not_started" });
+    await t.gone(301);
+    expect(t.fake.started[2]).toMatchObject({ continueFrom: 301, prompt: `${SPOKEN_TURN_NOTE}\n\n${JOINED_TURN_NOTE}\n\nThe owner's message:\nStaff swap shifts\non Fridays only` });
+    expect(t.turn()).toMatchObject({ status: "running", session_id: 302, reply: null });
+    await t.end(302);
+    expect(t.turn()).toMatchObject({ status: "done", text: "Staff swap shifts\non Fridays only" });
+    expect(threadTurns(store, t.thread)).toHaveLength(2);
+  });
+
+  it("a session that hadn't begun leaves no conversation, so the one before it goes on", async () => {
+    const t = await talked();
+    await t.say("a");
+    t.fake.rows.set(301, { ...t.fake.rows.get(301)!, status: "starting" });
+    // The real manager stops a starting session as well; the stand-in only knows running ones.
+    const sessions = { getSession: t.fake.sessions.getSession, replaceSession: (_: number, accepted: () => void) => (accepted(), { ok: true as const, ended: Promise.resolve("stopped" as const) }) };
+    expect(addToRequirementTurn(t.deps, sessions, { threadId: t.thread, turn: 2, text: "b" })).toMatchObject({ ok: true });
+    await flush();
+    await flush();
+    expect(t.fake.started[2]).toMatchObject({ continueFrom: 300 });
+  });
+
+  it.each([["Write", "allow", "tool_allowed"], ["Bash", "allow", "loomwright_script"], ["Task", "allow", "tool_allowed"], ["Bash", "deny", "approval_required"]])("a turn that did something (%s, %s %s) goes on, and the words are the next message", async (tool, decision, reason) => {
+    const t = await talked();
+    await t.say("That's all, write it");
+    t.call(301, tool, decision, reason);
+    expect(t.add("and Mondays")).toMatchObject({ ok: false, error: "acted" });
+    expect(t.turn()).toMatchObject({ text: "That's all, write it", session_id: 301, status: "running" });
+  });
+
+  it("refuses a typed turn, an answered one, one of another conversation, too much, too often, and the kill switch before anything stops", async () => {
+    let killed = false;
+    const t = await talked({ killSwitchEngaged: () => killed });
+    expect(t.add("x", 1)).toMatchObject({ ok: false, error: "not_joinable" });
+    expect(t.add("x", 99)).toMatchObject({ ok: false, error: "invalid_input" });
+    await t.say("a");
+    expect(t.add("x".repeat(MAX_TURN_TEXT))).toMatchObject({ ok: false, error: "too_long" });
+    killed = true;
+    expect(t.add("x")).toMatchObject({ ok: false, error: "kill_switch" });
+    expect(t.turn()).toMatchObject({ text: "a", session_id: 301 });
+    killed = false;
+    for (let n = 1; n <= MAX_JOINS; n += 1) {
+      expect(t.add(`part ${n}`)).toMatchObject({ ok: true, restarts: n });
+      await t.gone(300 + n);
+    }
+    expect(t.add("more")).toMatchObject({ ok: false, error: "limit" });
+    await t.end(301 + MAX_JOINS);
+    expect(t.add("late")).toMatchObject({ ok: false, error: "answered" });
+  });
+});
+
 describe("the routes", () => {
-  it("are the console's, and only the three writes are refused to a session by the server", () => {
+  it("are the console's, and only the writes are refused to a session by the server", () => {
     expect(CONSOLE_PARTS).toContain(requirementsPart);
     expect(requirementsPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(REQUIREMENTS_ROUTES.map((r) => `${r.method} ${r.path}`));
     expect(isRequirementWrite("POST", "/loomwright/workspaces/3/requirements/threads")).toBe(true);
     expect(isRequirementWrite("POST", "/loomwright/requirement-threads/4/turns")).toBe(true);
     expect(isRequirementWrite("POST", "/loomwright/requirement-threads/4/close")).toBe(true);
+    expect(isRequirementWrite("POST", "/loomwright/requirement-threads/4/add")).toBe(true);
     expect(isRequirementWrite("GET", "/loomwright/requirement-threads/4")).toBe(false);
     expect(isRequirementWrite("GET", "/loomwright/workspaces/3/requirements")).toBe(false);
   });
@@ -539,6 +656,44 @@ describe("an owner decision on a conversation's card", () => {
     expect(relayRequirementDecision(store, "approval:71", T0)).toBe(true);
     await drainRequirementRelays(deps, thread);
     expect(fake.started).toHaveLength(2);
+  });
+
+  /** An approved step of a conversation whose session has ended, and a restart: the same data, nothing in memory. */
+  async function approvedStep(refusal: Partial<CockpitActionDeps>) {
+    const { deps, fake, thread } = await threadWithEndedTurn();
+    fake.end(300, "completed");
+    await flush();
+    store.pragma("foreign_keys = OFF");
+    approval(73, 300, "approved");
+    relayRequirementDecision(store, "approval:73", T0);
+    const depsNow = (over: Partial<CockpitActionDeps>) => ({ ...deps, actions: { ...deps.actions, store, runWaits: () => undefined, ...over } });
+    await drainRequirementRelays(depsNow(refusal), thread);
+    await drainWaitingRelays(depsNow(refusal));
+    const { dataDir } = store;
+    store.close();
+    store = new Store({ dataDir });
+    return { fake, depsNow };
+  }
+
+  it("an approved step that waits for its project starts by itself when that is free, also after a restart (D259)", async () => {
+    const { fake, depsNow } = await approvedStep({ runWaits: () => "Not now." });
+    await drainWaitingRelays(depsNow({ runWaits: () => "Not now." }));
+    expect(fake.started).toHaveLength(1);
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(2);
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(2);
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'requirement_relay_waits'").pluck().get()).toBe(1);
+  });
+
+  it("one that waits for another reason is left for the owner's next message, also after a restart and after a wait for the project", async () => {
+    const { fake, depsNow } = await approvedStep({ killSwitchEngaged: () => true });
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(1);
+    await drainRequirementRelays(depsNow({ runWaits: () => "Not now." }), 1);
+    await drainWaitingRelays(depsNow({ killSwitchEngaged: () => true }));
+    await drainWaitingRelays(depsNow({}));
+    expect(fake.started).toHaveLength(1);
   });
 
   it("a denial starts nothing and is told in the owner's next message", async () => {

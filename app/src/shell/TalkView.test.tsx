@@ -29,7 +29,7 @@ async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState =
   const api: StudioBridge = {
     ...fake.bridge,
     microphone: { get: async () => "ask", ask: async () => (seen.push("macOS"), asked), openSettings: async () => (seen.push("system"), false) },
-    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), hold: async () => void seen.push("hold"), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards: async (which) => (seen.push(JSON.stringify(which)), true), stopCard: async () => void seen.push("stop card"), onEvent: (l) => ((hear = l), () => undefined) },
+    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), tone: async () => "off", setTone: async (tone) => tone, hold: async () => void seen.push("hold"), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards: async (which) => (seen.push(JSON.stringify(which)), true), stopCard: async () => void seen.push("stop card"), onEvent: (l) => ((hear = l), () => undefined) },
   };
   render(<App api={api} registry={createCommandRegistry()} />);
   const settle = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
@@ -221,6 +221,16 @@ describe("before and instead of a talk", () => {
     await t.press("Continue");
     expect(t.seen).toEqual(["open", "macOS", "open"]);
     expect(strip()).not.toBeNull();
+  });
+
+  it("in a requirement chat the first press explains that talk, and Wright's too", async () => {
+    const t = await show(["ask", "started"]);
+    await act(async () => talkOf(t.api).start({ workspace: 5, thread: 3 }));
+    const panel = screen.getByRole("dialog", { name: "Talk to the product owner" });
+    expect(panel.textContent).toContain("No card here can be approved by voice.");
+    expect(panel.textContent).toContain("Wright reads a change back first");
+    await t.press("Continue");
+    expect(talkOf(t.api).snapshot()).toMatchObject({ phase: "starting", chat: { workspace: 5, thread: 3 } });
   });
 
   it("Not now asks nothing", async () => {

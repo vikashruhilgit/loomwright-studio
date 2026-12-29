@@ -23,6 +23,8 @@ export const KEYS_TIMEOUT_MS = 30_000;
 export const ANSWER_TIMEOUT_MS = 10_000;
 /** An older reading of the power or the figures is no longer the computer's: it reads as "not known". */
 export const READING_FRESH_MS = 60_000;
+/** How long one "rest" of the host's holds new sessions back. It asks again every few seconds while it waits. */
+export const REST_MS = 30_000;
 /** How soon a refused awake request is made again. */
 const AWAKE_RETRY_MS = 60_000;
 
@@ -50,8 +52,10 @@ export interface HostPipe {
   readonly host: Promise<Host>;
   /** Resolves when the pipe is gone, from either end. */
   readonly closed: Promise<void>;
-  /** Tells the host that the kernel answers on `port`. */
-  readonly ready: (port: number, pid: number) => void;
+  /** Tells the host that the kernel answers on `port`. `running`: how many sessions run now, for the answer to a "rest". */
+  readonly ready: (port: number, pid: number, running?: () => number) => void;
+  /** Until when the host asked for no new session, because it is about to replace the kernel. Undefined: it didn't. */
+  readonly restingUntil: () => Date | undefined;
 }
 
 /** Calls `onLine` with each whole line of `input` up to `max` bytes, and `onLong` once for each longer one. */
@@ -155,6 +159,8 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
   let figures: { readonly at: number; readonly value: ComputerReading } | undefined;
   const fresh = <T>(r: { readonly at: number; readonly value: T } | undefined): T | undefined => (r !== undefined && Math.abs(now() - r.at) < READING_FRESH_MS ? r.value : undefined);
   let giveKeys: ((keys: Map<string, string>) => void) | undefined;
+  let restingUntil: number | undefined;
+  let running: (() => number) | undefined;
 
   const send = (message: Record<string, unknown>): void => {
     if (open) output.write(`${JSON.stringify(message)}\n`);
@@ -214,6 +220,16 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
         if ("battery" in value) power = { at, value };
         else figures = { at, value };
         return;
+      }
+      if (isRecord(m) && m.type === "rest" && typeof m.on === "boolean") {
+        // New sessions are held back before the running ones are counted, so none can start in between.
+        restingUntil = m.on ? now() + REST_MS : undefined;
+        if (!m.on || running === undefined) return;
+        try {
+          return send({ type: "resting", running: running() });
+        } catch {
+          return log("host pipe: the running sessions could not be counted");
+        }
       }
       if (isRecord(m) && m.type === "done" && typeof m.id === "number" && typeof m.ok === "boolean") {
         const answered = waiting.get(m.id);
@@ -335,5 +351,13 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
     };
   }
 
-  return { host, closed, ready: (port, pid) => send({ type: "ready", port, pid }) };
+  return {
+    host,
+    closed,
+    ready: (port, pid, count) => {
+      running = count;
+      send({ type: "ready", port, pid });
+    },
+    restingUntil: () => (restingUntil !== undefined && open && now() < restingUntil ? new Date(restingUntil) : undefined),
+  };
 }

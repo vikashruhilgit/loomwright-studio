@@ -163,7 +163,8 @@ function sendReplyText(hub: FeedHub): void {
     for (const { messageId, agent, block, text, whole } of replies) {
       const sent = client.replies.get(messageId);
       const from = sent?.block === block ? sent.length : 0;
-      if (from === text.length && whole === (sent?.whole ?? false)) continue;
+      // A reply that starts again is sent also while it is empty: what the window shows of the old one goes.
+      if (from === text.length && whole === (sent?.whole ?? false) && (sent === undefined || sent.block === block)) continue;
       if (!sendTo(hub, client, JSON.stringify({ type: "reply_text", message_id: messageId, agent, from, text: text.slice(from), whole }))) break;
       client.replies.set(messageId, { block, length: text.length, whole });
     }

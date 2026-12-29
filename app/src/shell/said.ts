@@ -1,5 +1,6 @@
 // The words that are Studio's own in a talk (D216, D221): "stop", "hold on" and "end the talk". They are acted on, never sent
-// on. The window (`talk.ts`) and the main process, while a card is read out (`electron/voice-approval.ts`), read them alike.
+// on. The words that hold and end a talk are the owner's own choice (D277). The window (`talk.ts`) and the main process, while a card is read out (`electron/voice-approval.ts`), read them alike.
+import type { TalkPhrase, TalkPhrases } from "../api/contract";
 
 // ---- "stop" --------------------------------------------------------------------------------------
 
@@ -24,11 +25,10 @@ export function afterStop(text: string): string {
 
 // ---- "hold on" and "end the talk" ------------------------------------------------------------------
 
-/** What counts until the owner can choose their own (D221). The Mac often writes "end the talk" as "and the talk". */
-const HOLD_PHRASES: ReadonlySet<string> = new Set(["hold on", "one moment"]);
-const END_PHRASES: ReadonlySet<string> = new Set(["end the talk", "and the talk", "finish the talk"]);
 /** What can stand before or after a phrase. */
 const BESIDE: ReadonlySet<string> = new Set(["ok", "okay", "please", "wait", "wright"]);
+/** Nobody says a phrase in more words than this. */
+const MOST_WORDS = 30;
 
 /** Whether `text` is one of these phrases and nothing more, also said twice. */
 function isOnly(phrases: ReadonlySet<string>, text: string): boolean {
@@ -40,8 +40,21 @@ function isOnly(phrases: ReadonlySet<string>, text: string): boolean {
   }).filter((part) => part !== "");
   return parts.length > 0 && parts.every((part) => phrases.has(part));
 }
-export const isHold = (text: string): boolean => isOnly(HOLD_PHRASES, text);
-export const isEnd = (text: string): boolean => isOnly(END_PHRASES, text);
+
+/** The words of a phrase, without accents: the Mac writes "café" for "cafe". Trying, keeping and matching all use this. */
+export const plainWords = (text: string): string[] => wordsOf(text.normalize("NFKD").replace(/\p{M}/gu, ""));
+
+/** Whether `text` is one of the owner's `phrases` (D277) and nothing more, also said twice. A comma the Mac puts inside one doesn't matter. */
+function isOneOf(phrases: readonly TalkPhrase[], text: string): boolean {
+  const ways = phrases.flatMap((p) => [p.text, ...p.heard]).map((way) => way.split(" "));
+  const words = plainWords(text);
+  /** `said`: whether the words up to `at` have a phrase in them. */
+  const rest = (at: number, said: boolean): boolean =>
+    at === words.length ? said : ways.some((way) => way.every((w, k) => words[at + k] === w) && rest(at + way.length, true)) || (BESIDE.has(words[at] ?? "") && rest(at + 1, said));
+  return words.length <= MOST_WORDS && rest(0, false);
+}
+export const isHold = (text: string, phrases: TalkPhrases): boolean => isOneOf(phrases.hold, text);
+export const isEnd = (text: string, phrases: TalkPhrases): boolean => isOneOf(phrases.end, text);
 
 // ---- a plain no or yes (D262) ----------------------------------------------------------------------
 

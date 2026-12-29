@@ -26,6 +26,11 @@
   line-height: var(--type-caption-line);
   cursor: pointer;
 }
+/* In the message box it stands in the middle of the first line: its own height is a caption line and its padding. */
+.composer .suggested-use {
+  top: calc((var(--type-chat-line) - var(--type-caption-line) - 6px) / 2);
+  right: 6px;
+}
 .suggested-use:hover {
   color: var(--ink);
 }

@@ -11,7 +11,8 @@
 // - An email goes out only after the listening helper says that it heard everything from the phrase on.
 // - Nothing happens by itself: whatever ends a talk, or goes wrong, leaves the card waiting.
 import { randomUUID } from "node:crypto";
-import type { ApiResult, TalkCard, TalkCards, TalkEvent } from "../src/api/contract";
+import { TALK_PHRASES } from "../src/api/contract";
+import type { ApiResult, TalkCard, TalkCards, TalkEvent, TalkPhrases } from "../src/api/contract";
 import { isEnd, isHold, isNo, isStop } from "../src/shell/said";
 import { HEARD, TONE, hasPhrase, isPhrase, isPiece, maskPhrase, phraseWords } from "./approval-phrase";
 import type { PhraseRead } from "./approval-phrase";
@@ -72,6 +73,8 @@ export interface VoiceApprovalParts {
   readonly kernel: Kernel;
   /** The owner's phrase. It may wait for the owner, whom macOS asks for the Keychain. */
   readonly phrase: () => Promise<PhraseRead>;
+  /** What holds and ends a talk (D277). */
+  readonly talkPhrases: () => Promise<TalkPhrases>;
   /** Says `lines` in Wright's voice, and answers the number the voice tells about it by; `undefined` without a talk. */
   readonly say: (lines: readonly string[]) => number | undefined;
   readonly hush: (n: number) => void;
@@ -120,6 +123,7 @@ type Heard = { readonly t: "live" | "turn"; readonly text: string } | { readonly
 
 export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
   let spellings: readonly string[] = [];
+  let talkPhrases: TalkPhrases = TALK_PHRASES;
   /** A name for this talk that says nothing: the kernel counts wrong tries by it. */
   let talk = randomUUID();
   interface Run {
@@ -195,8 +199,8 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     if (what?.t === "end") throw new Over("ended");
     if (what?.t === "cancel") throw new Over("kept");
     if ((what?.t === "turn" || what?.t === "live") && isStop(what.text)) throw new Over("kept");
-    if (what?.t === "turn" && isHold(what.text)) throw new Over("hold");
-    if (what?.t === "turn" && isEnd(what.text)) throw new Over("end-talk");
+    if (what?.t === "turn" && isHold(what.text, talkPhrases)) throw new Over("hold");
+    if (what?.t === "turn" && isEnd(what.text, talkPhrases)) throw new Over("end-talk");
   };
 
   /** A plain no while a card is read ends its turn, as it does after the question (D262). */
@@ -266,7 +270,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       }
       if (what?.t === "early") throw new Over("kept");
       // "Hold on" and "end the talk" do what they say, once they are said to their end.
-      if (what?.t === "live" && (isHold(what.text) || isEnd(what.text))) paused = true;
+      if (what?.t === "live" && (isHold(what.text, talkPhrases) || isEnd(what.text, talkPhrases))) paused = true;
       else if (what?.t === "live" || what?.t === "turn") {
         if (phraseWords(what.text).length > 0 && !(own && same(what.text))) throw new Over("kept");
       }
@@ -498,6 +502,9 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       speaking = early = tail = false;
       recent = [];
       const mine = (begins += 1);
+      const words = await parts.talkPhrases().catch(() => TALK_PHRASES);
+      if (mine !== begins) return null;
+      talkPhrases = words;
       const answer = await parts.kernel("GET", "/voice-approval").catch(() => undefined);
       const on = answer?.ok === true ? (answer.body as { on?: unknown }).on === true : undefined;
       const says = on === false ? undefined : setTimeout(() => mine === begins && parts.tell({ t: "keychain" }), KEYCHAIN_SAY_MS);

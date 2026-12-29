@@ -165,7 +165,7 @@ it("the stand-in records what was asked and opened, and takes its answers from a
 it("the packaged app tells macOS why it asks, without promising more than is true", () => {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { build: { mac: { extendInfo: Record<string, string> } } };
   expect(pkg.build.mac.extendInfo).toEqual({
-    NSMicrophoneUsageDescription: "Studio listens only while you talk to Wright or try your approval phrase. Your voice is turned into words on this Mac, and no sound is saved.",
+    NSMicrophoneUsageDescription: "Studio listens only while you talk to Wright or try a phrase in Settings. Your voice is turned into words on this Mac, and no sound is saved.",
     NSSpeechRecognitionUsageDescription: "Studio turns what you say to Wright into words on this Mac. No sound is saved or sent.",
   });
 });

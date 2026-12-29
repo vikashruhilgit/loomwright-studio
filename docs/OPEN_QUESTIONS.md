@@ -592,6 +592,36 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] “Hold on” and “end the talk” in the owner's own voice, also while Wright speaks.
 - [ ] A locked screen, a dark screen and sleep each hold the talk.
 - [ ] After more than 30 minutes of sleep, ⌘J starts a new talk.
+- [ ] A phrase of the owner's own (D277): the Mac writes it in a talk as it did in the three tries, and it isn't said by accident in a day of talks.
+
+### D280: words added while Wright works (NEEDS VERIFICATION on the owner's next talks)
+
+Checked with stand-ins only. Not tried with the real model or a real voice. To check then:
+
+- [ ] "What is on Thursday?", a pause, "no, I meant Friday": one message in Chat, and one answer, about Friday.
+- [ ] The new answer doesn't repeat or mention the half that was stopped, although the conversation may hold it.
+- [ ] A new question while an answer is read out doesn't start the old one again.
+- [ ] Talk in the room rarely joins a request, and Wright leaves it out when it does.
+- [ ] The tokens of a stopped turn show with the next one. Those of a model call cut off in the middle may be missing.
+
+### D281: talking to the product owner (NEEDS VERIFICATION on the owner's first try)
+
+Checked with stand-ins only. Not tried with the real model or a real voice. To check then:
+
+- [ ] While the owner explains in pieces, the product owner answers in one or two sentences and writes no file.
+- [ ] It asks "Is that everything?" in those words, and writes the requirement after a yes or "that's all".
+- [ ] It asks in its answer, not with a question card.
+- [ ] How often added words can join. Loomwright's command may run a script first, and then they are the next message.
+- [ ] The part read aloud is short, and the choices are understood without the screen.
+
+### D278: humour in a talk (NEEDS VERIFICATION on the owner's next talks)
+
+Checked with stand-ins only. Not tried with the real model or a real voice. To check then:
+
+- [ ] On Light and Playful, Wright makes at most one remark in an answer, and it is true.
+- [ ] Errors, money, cards, read-backs and private messages stay plain.
+- [ ] "That one" is understood, or one short question names both.
+- [ ] Small talk in the room still gets no answer.
 
 ### D243: approving a card by voice (NEEDS VERIFICATION on the owner's first try)
 
@@ -653,8 +683,12 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [x] **Whether a launch really turns the PowerShell tool off.** On a Mac, yes: `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` and `disallowedTools` each remove it from what the bundled CLI offers the model ([evidence](evidence/powershell-tool-off-probe.md)).
 - [ ] The same on a Windows PC, where that tool may be on by default. The gate refuses it by name either way, which is tested.
 - [ ] Whether Studio's Linux stays up for days on a real computer, through sleep, sign-out and a Windows update.
-- [ ] The kernel leaves its own leftover sessions running after a crash in WSL2. To fix before any real session runs there.
-- [ ] How the kernel, as one Linux user, stops the processes of another. Before sessions get their own user.
+- [x] The kernel stops the processes of another Linux user ([D259](decisions/D259.md)). `windows/linux/check.mjs` tries it on Linux and in WSL2 in each run of the `Studio's Linux` workflow.
+- [x] On Linux, the kernel ends its own leftover session after a crash. The same workflow kills the kernel in the middle of a conversation, in the build with the Claude tool (`windows/linux/talk.mjs`).
+- [ ] The same in WSL2. Missing: a try there with a real session, and one where Windows ends the kernel's side and not Linux. CI can't do the first, because a build with the Claude tool is never uploaded, so it needs a real PC.
+- [ ] **Before anyone else gets Studio on Windows** ([D259](decisions/D259.md)): a box for Loomwright runs, and the kernel's port closed to sessions.
+- [ ] In Studio's Linux, how Loomwright gets installed and updated, and the settings that a run's own sessions read: they now look in `/home/studio-work`, and Loomwright is in the kernel's home.
+- [ ] In Studio's Linux, System health's storage list doesn't count the temporary files of the sessions' user, and its list of left-over programs doesn't know in which folder that user's run.
 - [ ] The terms for putting the Claude CLI inside Studio's Linux when someone other than the owner installs it. The build leaves it out unless it is run with `--own-use`.
 - [ ] Whether Studio's Linux is as closed on Windows 11 as on GitHub's Windows Server ([D245](decisions/D245.md)). `windows/linux/ways-out.py` can be run there.
 - [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.
@@ -663,6 +697,22 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] On a real PC, [the first start's last page](architecture/windows-setup.md#the-last-page): a real Claude key, a real GitHub connection through the browser, and a copy of a private project from GitHub, also of a large one and with the internet cut in the middle. No test may hold a secret, so none of the three was tried.
 - [x] A second, ordinary user of the PC can neither read the keeper's `door.json` nor get anything from [its pipe](architecture/keeper.md). Tried 2026-12-28 on GitHub's Windows Server 2025, and tried again by each run of `keeper.mjs`. An administrator of the PC can read everything there, as on any PC.
 - [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
+- [ ] **Owner: where an update of Studio on Windows comes from, and whether it is signed** ([D276](decisions/D276.md)). Not built, because it needs the owner's choice of a public download and a certificate: looking for a newer version, fetching it, and checking its signature. It comes up again when someone else is to use Studio on Windows. Until then the owner opens a newer installer file by hand.
+- [ ] **Why the kernel sometimes isn't back after a newer installer** (cause not found). The installer opens Studio again, and then no [keeper](architecture/keeper.md) runs, so nothing starts the kernel. Studio didn't recover by itself in four minutes; ending Studio and WSL and opening Studio again did it, the one time that was tried. Repeated on GitHub's Windows machine on 2026-12-29: 2 of 198 updates with the code from before [D276](decisions/D276.md), 0 of 101 with two versions of D276's. That is too few to call one better, and the installer check of D276's own pull request failed once as well. Not known: whether Studio didn't start the keeper, or the keeper ended before it wrote a line. The last 158 of the 198 were recorded program by program, and none of them failed. Since then the kernel's log says each time Studio starts the keeper and how that one ended ([the log](architecture/keeper.md#the-log)): read it when it happens again.
+- [ ] **Why whole jobs stand still on GitHub's Windows machine** (cause not found). It happened 13 times between 27 December 2026, 18:00 and 29 December, 11:00 UTC, and only in jobs that use WSL:
+
+  | Job | Ran to its end | Stood still |
+  |---|---|---|
+  | the first start on Windows | 38 | 5 |
+  | kernel in Linux on Windows | 186 | 4 |
+  | in WSL2 on Windows | 71 | 2 |
+  | the packaged app keeps its kernel | 68 | 2 |
+  | the installer | 46 | 0 |
+  | the kernel's update | 15 | 0 |
+  | app on Windows (no WSL) | 173 | 0 |
+
+  "kernel in Linux on Windows" doesn't use Studio's app, so the app isn't needed for it. No log was left. In 11 of the 13, GitHub's limit for the step had passed by 7 minutes or more and nothing had ended it. So it looks like the machine and not one program, and one more limit on the same machine would hardly help. The first start's test now has a step for each stage, because GitHub keeps which step it was, and a limit from outside for a test that hangs alone ([tests](architecture/windows-setup.md#tests)). The other jobs have neither. Not known: whether a real PC can do the same.
+- [ ] On a real PC, [the kernel's update](architecture/windows-updates.md): with real sessions running, and from one real build to a later one. GitHub's machine only tried one build under two names.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
 
 ### D266: a session cut short or silent (NEEDS VERIFICATION on a real session)

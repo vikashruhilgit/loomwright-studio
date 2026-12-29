@@ -39,7 +39,11 @@ def is_git_folder(names, files):
 
 def found():
     """Every folder with a project, and whether it has its own git folder, only a pointer to one, or no files."""
+    data = os.path.join(HOME, ".loomwright-studio")
     for folder, names, files in os.walk(HOME, onerror=fail):
+        if folder == data:
+            # What Studio shares with the sessions belongs to their user (`views`). No project is in it.
+            names[:] = [name for name in names if os.lstat(os.path.join(folder, name)).st_uid == os.getuid()]
         if ".git" in names or ".git" in files:
             yield folder, "own" if ".git" in names else "pointer"
         elif is_git_folder(names, files):

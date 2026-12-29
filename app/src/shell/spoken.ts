@@ -7,6 +7,8 @@
 export const NOT_FOR_WRIGHT = "[not for me]";
 /** The question that ends every change Studio reads back: `ASKS_YES` in `kernel/src/sessions/talk-hold.ts` (a test compares them). */
 export const ASKS_YES = "Shall I go ahead?";
+/** How the product owner asks whether it may write the requirement: `IS_THAT_ALL` in `kernel/src/loomwright/requirement-talk.ts` (a test compares them). */
+export const IS_THAT_ALL = "Is that everything?";
 export const IN_CHAT = "The details are in Chat.";
 /** More of a list than this is read, not listened to. */
 const LIST_ITEMS = 3;

@@ -81,6 +81,15 @@ describe("what moves the window", () => {
 });
 
 describe("the owner's hands come first", () => {
+  it("a page of the owner's own tab has the keyboard: the window stays, and one line offers it", async () => {
+    const state = { tabs: [], open: 1, keyboard: true };
+    fake.bridge.ownTabs = { get: async () => state, act: async () => undefined, place: async () => true, onState: () => () => undefined };
+    await mount();
+    await ask(LANE);
+    expect(window.location.hash).toBe("#/chat");
+    expect(screen.getByTestId("wright-offers")).toBeTruthy();
+  });
+
   it.each([
     ["words in the box", (box: HTMLTextAreaElement) => ((box.value = "and then"), box.focus())],
     ["a key a moment ago", (box: HTMLTextAreaElement) => (box.focus(), fireEvent.keyDown(box, { key: "a" }))],

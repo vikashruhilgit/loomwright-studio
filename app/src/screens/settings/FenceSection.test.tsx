@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 // Settings → Kernel, "Saved keys" (D235): the owner's switch over `/fence`, against a scripted bridge.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { FENCE_TEST_IDS as IDS, FenceSection } from "./FenceSection";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function mount(first: ApiResult<unknown>, offline = false) {
   const fake = fakeBridge();
@@ -38,6 +41,16 @@ describe("FenceSection", () => {
     fireEvent.click(screen.getByTestId(IDS.toggle));
     await waitFor(() => expect(label()).toBe("Protect saved keys is on"));
     expect(sent).toEqual([{ sessions: "off" }, { sessions: "on" }]);
+  });
+
+  it("on a PC it says what a box does, and what a session without one can still reach", async () => {
+    vi.stubGlobal("api", { platform: "windows" });
+    mount(ok({ sessions: "on" }));
+    expect((await screen.findByTestId(IDS.help)).textContent).toMatch(/closed box.*Loomwright runs.*have none.*other sessions' projects.*GitHub token/);
+    fireEvent.click(screen.getByTestId(IDS.toggle));
+    expect(screen.getByRole("alertdialog").textContent).toMatch(/GitHub token.*Studio's own folder stays closed/);
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(screen.getByTestId(IDS.help).textContent).toMatch(/^Sessions that run commands can reach each other's projects/));
   });
 
   it("a write that fails leaves the switch where the kernel had it, and says so", async () => {

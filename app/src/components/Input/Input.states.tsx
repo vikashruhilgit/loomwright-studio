@@ -48,7 +48,7 @@ export const states: ReadonlyArray<{ readonly id: string; readonly title: string
     id: "composer-streaming",
     title: "Composer while Wright is streaming",
     render: () => (
-      <Composer aria-label="Message Wright" placeholder="Ask Wright anything, or tell it a duty…" onSend={noop} onStop={noop} streaming />
+      <Composer aria-label="Message Wright" placeholder="Ask Wright anything, or tell it a duty…" onSend={noop} stop={{ onStop: noop }} />
     ),
   },
 ];

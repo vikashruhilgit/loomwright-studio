@@ -7,6 +7,8 @@ import type { StudioBrowser, StudioBrowserOptions } from "./browser";
 import { PARTITION, createStudioBrowser } from "./browser";
 import { createVet, systemLookup } from "./addresses";
 import { PROVEN_ON } from "./hands-off";
+import { createOwnerBrowser } from "./owner-browser";
+import type { OwnerBrowser, OwnerBrowserOptions } from "./owner-browser";
 import { createRobotsReader } from "./robots-read";
 import { createSignedInSites } from "./signed-in";
 import type { SignedInSites } from "./signed-in";
@@ -31,6 +33,18 @@ export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, 
   const browser = createStudioBrowser({ ...optionsFor(seam), handsOff: true });
   if (seam !== undefined) (globalThis as Record<string, unknown>)[BROWSER_TEST_HANDLE] = browser;
   return browser;
+}
+
+/**
+ * Whether the owner's own tabs are on (D263). In the installed app on the Mac alone: the mouse and keys in a page are tried on GitHub's
+ * three systems, a whole installed Studio with them only there.
+ */
+export const mayHaveOwnTabs = (isPackaged: boolean, platform: NodeJS.Platform): boolean => !isPackaged || platform === "darwin";
+
+/** The owner's tabs. Nothing starts until the owner opens an address. No one else gets hold of it. */
+export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, options: Pick<OwnerBrowserOptions, "window" | "tell" | "menu">): OwnerBrowser {
+  const seam = browserTestSeam(env, isPackaged);
+  return createOwnerBrowser(seam === undefined ? options : { ...options, lookup: seam.lookup, testPort: seam.testPort });
 }
 
 /**

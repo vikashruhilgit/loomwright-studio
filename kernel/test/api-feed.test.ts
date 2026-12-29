@@ -766,6 +766,9 @@ describe("a reply being written (D216)", () => {
     expect(held(a)).toBe("Let me look 🐳. Still looking.");
     writeLiveReply(store, 9, "wright", "Three lanes.", true);
     await until(() => expect([held(a), held(b)]).toEqual(["Three lanes.", "Three lanes."]));
+    // D280: a turn that is stopped to start again. What the windows show of it goes before there is anything new.
+    writeLiveReply(store, 9, "wright", "", true);
+    await until(() => expect([held(a), held(b)]).toEqual(["", ""]));
     endLiveReply(store, 9);
     const c = await subscribed(server, 0);
     await sleep(200);

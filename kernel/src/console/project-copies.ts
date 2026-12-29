@@ -10,13 +10,13 @@
 //
 // - A copy is made in `~/projects/.copying/<owner>/<repo>` and moved to `~/projects/<owner>/<repo>` when it is whole. So
 //   what is in the first place is unfinished: a kernel that finds one at its start removes it and makes that copy again.
+// - The copy is the sessions' own, made by their user (D259): it lies in their home, and git obeys what lies in a project.
 // - Git gets the token through a pipe (file 3): it is in no argument, environment or file.
 // - Nothing of the project runs: no hook, no submodule, and only https to GitHub.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Writable } from "node:stream";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
@@ -28,6 +28,7 @@ import { mintCopyToken } from "../integrations/github/app-port.js";
 import type { GitHubCopyTokenResult } from "../integrations/github/app-port.js";
 import { connectorView, githubConnectorRow, isCredentialInUse } from "../integrations/github/connector.js";
 import { kickReadiness } from "../loomwright/readiness.js";
+import { asWork, signalWork, workHome } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
 import type { ConsolePart } from "./types.js";
 import { emptyConsolePart } from "./types.js";
@@ -85,7 +86,7 @@ export function whyOf(said: string): CopyStop {
 function end({ git }: Running, signal: NodeJS.Signals): void {
   if (git?.pid === undefined || git.exitCode !== null) return;
   try {
-    process.kill(-git.pid, signal);
+    signalWork(-git.pid, signal);
   } catch {
     // It has just ended.
   }
@@ -97,7 +98,7 @@ const refused = (status: number, error: string, message: string): ContributedRou
 export function projectCopies(deps: ProjectCopiesDeps = {}): ConsolePart & { readonly idle: () => Promise<void> } {
   const here = deps.here ?? (() => computer() === "windows");
   const tokenFor = deps.token ?? mintCopyToken;
-  const projects = (): string => join((deps.homeDir ?? homedir)(), "projects");
+  const projects = (): string => join((deps.homeDir ?? workHome)(), "projects");
   const running = new Map<string, Running>();
   const failed = new Map<string, Extract<ProjectCopy, { state: "failed" }>>();
   let looked = false;
@@ -134,7 +135,8 @@ export function projectCopies(deps: ProjectCopiesDeps = {}): ConsolePart & { rea
     for (const [k, v] of Object.entries(stripCredentialEnv(process.env))) if (!k.startsWith("GIT_")) env[k] = v;
     Object.assign(env, { LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
     return new Promise((done) => {
-      const child = spawn("git", [...settings, ...(deps.settings ?? []), "clone", "--progress", "--no-recurse-submodules", "--", `https://github.com/${repo}.git`, into], { cwd: dirname(into), env, stdio: ["ignore", "ignore", "pipe", "pipe"], detached: true });
+      const git = asWork("git", [...settings, ...(deps.settings ?? []), "clone", "--progress", "--no-recurse-submodules", "--", `https://github.com/${repo}.git`, into], true);
+      const child = spawn(git.command, git.args, { cwd: dirname(into), env, stdio: ["ignore", "ignore", "pipe", "pipe"], detached: true });
       at.git = child;
       const pipe = child.stdio[3] as Writable;
       // Git may end without asking for it.
@@ -183,7 +185,7 @@ export function projectCopies(deps: ProjectCopiesDeps = {}): ConsolePart & { rea
       }
       const read = readWorkspaceRepos(whole);
       if (read.kind !== "repos" || !read.repos.some((r) => r.toLowerCase() === key)) return fail("taken");
-      const saved = saveWorkspace(store, whole, now(), (deps.homeDir ?? homedir)());
+      const saved = saveWorkspace(store, whole, now(), (deps.homeDir ?? workHome)());
       if (!saved.ok) return fail("git", (saved.response.body as { readonly error: string }).error);
       kickReadiness(store, saved.answer.workspace);
     } catch (err) {
