@@ -6,6 +6,8 @@
 //   GET  /messages/:id   200 the `brain_messages` row (status, session_id, reply_text, detail, …)
 //   GET  /messages       200 {messages: [...]}, newest last: the 50 newest rows
 //                        (`?all=1`: at most `MAX_MESSAGES_LIST`); `?agent=<id>` only that agent's
+//   POST /messages/:id/add  body {text}: words the owner added while Wright answers (D280, `./join.ts`)
+//                        200 {message_id, text, restarts}; 409 {error} when it can't join: the words are a message of their own
 //
 // `POST /ask` refuses, queueing nothing: `400 invalid_body`; `409
 // kill_switch_engaged`; `404 no_such_agent` (an `agent` that is neither
@@ -43,6 +45,7 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { enqueueEvent } from "../loop/queue.js";
 import { MAX_MESSAGE_CHARS } from "./context.js";
 import { listedWorkspace } from "./handler.js";
+import { addToMessage } from "./join.js";
 import { ensureBrainMessage, getBrainMessage, listBrainMessages } from "./messages.js";
 import { parsePlace } from "./place.js";
 import type { MessagePlace } from "./place.js";
@@ -149,7 +152,7 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
   }
   if (heard !== undefined && (heard !== true || spoken !== true || continues === undefined)) return { status: 400, body: { error: "invalid_body", message: "heard must be true, on a spoken message that continues another" } };
   const around = rawAround === undefined ? undefined : parseAround(rawAround);
-  if (rawAround !== undefined && (around === undefined || spoken !== true)) return { status: 400, body: { error: "invalid_body", message: "around must be {asked?: true, after_s?: 0-3600, faint?: true, noise?: true}, on a spoken message" } };
+  if (rawAround !== undefined && (around === undefined || spoken !== true)) return { status: 400, body: { error: "invalid_body", message: "around must be {asked?: true, after_s?: 0-3600, faint?: true, noise?: true, added?: true}, on a spoken message" } };
   const humour = parseHumour(rawHumour);
   if (rawHumour !== undefined && (humour === undefined || spoken !== true)) return { status: 400, body: { error: "invalid_body", message: "humour must be \"light\" or \"playful\", on a spoken message" } };
   if (isKillSwitchEngaged(req.store)) return { status: 409, body: { error: "kill_switch_engaged" } };
@@ -221,6 +224,7 @@ async function messages(req: ContributedRouteRequest): Promise<ContributedRouteR
 
 export const brainRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "POST", path: "/ask", handler: ask },
+  { method: "POST", path: "/messages/:id/add", handler: addToMessage },
   { method: "GET", path: "/messages/:id", handler: message },
   { method: "GET", path: "/messages", handler: messages },
 ]);
