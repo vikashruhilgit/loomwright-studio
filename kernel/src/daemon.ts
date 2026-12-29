@@ -13,7 +13,7 @@ import type { DaemonExit } from "./daemon-exit.js";
 import { startHost, useHost } from "./host/index.js";
 import { openHostPipe } from "./host/pipe.js";
 import type { HostPipe } from "./host/pipe.js";
-import { startKernel } from "./kernel.js";
+import { runningSessions, startKernel } from "./kernel.js";
 import type { Kernel } from "./kernel.js";
 import { keepLogBounded } from "./service/log-bound.js";
 import { kernelVersion } from "./version.js";
@@ -50,7 +50,8 @@ async function main(args: readonly string[]): Promise<void> {
     }
     // Before the deps are built: they read the host.
     startHost();
-    kernel = await startKernel(daemonStartOptions(args, () => kernel, exitWith), daemonKernelDeps());
+    const restingUntil = pipe?.restingUntil;
+    kernel = await startKernel({ ...daemonStartOptions(args, () => kernel, exitWith), ...(restingUntil === undefined ? {} : { restingUntil }) }, daemonKernelDeps());
   } catch (err) {
     exitWith(startFailureExit(err, keeper));
   }
@@ -69,7 +70,7 @@ async function main(args: readonly string[]): Promise<void> {
   };
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
-  pipe?.ready(kernel.api.port, process.pid);
+  pipe?.ready(kernel.api.port, process.pid, () => runningSessions(kernel.store));
   // Also when it closed while the kernel was starting. `kernel.stop()` runs once, whatever asks first.
   void pipe?.closed.then(() => shutdown("the closed host pipe"));
 }

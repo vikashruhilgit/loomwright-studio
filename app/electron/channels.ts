@@ -69,6 +69,10 @@ export const CHANNELS = Object.freeze({
   setupPress: "studio:setup:press",
   /** Main -> renderer: one `SetupState`. */
   setupState: "studio:setup:state",
+  /** Renderer -> main: how the kernel's update is (`update/`), the owner's yes to it, and "don't wait". None carries an argument. */
+  kernelUpdateGet: "studio:kernel-update:get",
+  kernelUpdateStart: "studio:kernel-update:start",
+  kernelUpdateStop: "studio:kernel-update:stop",
   /** Main -> renderer: one `FeedRelayFrame`. */
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
@@ -117,6 +121,9 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.chooseFolder,
   CHANNELS.setupGet,
   CHANNELS.setupPress,
+  CHANNELS.kernelUpdateGet,
+  CHANNELS.kernelUpdateStart,
+  CHANNELS.kernelUpdateStop,
 ];
 
 /** A word the main process gives its own window in a test, so that the preload shows a Windows PC on any computer. */

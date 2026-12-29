@@ -15,6 +15,8 @@ Part of [the architecture](../ARCHITECTURE.md). One file installs Studio on a Wi
 
 Running a newer file replaces the app's folder and nothing else. Projects, settings, saved keys and the start at sign-in stay. The standard box asks to close Studio, also when only the keeper runs. The keeper is stopped then, and with it the kernel and what it runs; Studio opens again at the end.
 
+The kernel in Studio's Linux is still the old one then. Studio offers to change it for the one that came with the file: [updates on Windows](windows-updates.md).
+
 **Known limit:** when the Windows user's folder has an apostrophe in its name, the build tool's own step can't find the running keeper. The update may then stop because files are in use. Nothing is lost.
 
 **The app's folder is deleted whole with each update.** So nothing of the owner's may ever be in it, Studio's Linux least of all.

@@ -6,6 +6,7 @@
 //
 // --own-use is for a build its maker keeps to themself: it adds the Claude tool, whose terms for passing it on to
 // others are not checked, and the kernel's personal build (D29). Without it, neither is inside.
+import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -186,6 +187,10 @@ async function build() {
   writeFileSync(join(out, `${name}.parts.txt`), parts);
   writeFileSync(inRoot("opt/studio/parts.txt"), parts);
   chmodSync(inRoot("opt/studio/parts.txt"), 0o644);
+  // Which build Studio's own folder is, by all that is in it: an update asks for it (docs/architecture/windows-updates.md).
+  const own = fileList().split("\n").filter((line) => line.startsWith("opt/studio/"));
+  writeFileSync(inRoot("opt/studio/build"), `${createHash("sha256").update(own.join("\n")).digest("hex")}\n`);
+  chmodSync(inRoot("opt/studio/build"), 0o644);
   writeFileSync(join(out, `${name}.files.txt`), fileList());
   say("The file");
   const file = join(out, `${name}.tar.gz`);
