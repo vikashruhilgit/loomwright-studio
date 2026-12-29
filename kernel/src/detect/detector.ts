@@ -4,7 +4,7 @@
 import { readMachine } from "./machine.js";
 import type { MachineDeps, MachineReading } from "./machine.js";
 import { ModelCache, sdkModelLister } from "./models.js";
-import type { ModelLister, ModelsReading } from "./models.js";
+import type { ModelLister, ModelRow, ModelsReading } from "./models.js";
 import { SignIns } from "./sign-ins.js";
 import type { SignInDeps, SignInsReading } from "./sign-ins.js";
 
@@ -28,6 +28,8 @@ export interface DetectorView {
   signIns?(options?: { readonly force?: boolean }): Promise<SignInsReading>;
   /** D197: the levels `model` takes on `providerId`, from the longest list read so far; `undefined` when it is not in one. Starts no read. */
   effortLevelsOf?(providerId: string, model: string): readonly string[] | undefined;
+  /** The longest list of `providerId`'s models read so far; `undefined` before the first. Starts no read. */
+  modelsOf?(providerId: string): readonly ModelRow[] | undefined;
 }
 
 export const DETECT_TTL_MS = 10 * 60_000;
@@ -59,6 +61,10 @@ export class Detector implements DetectorView {
 
   effortLevelsOf(providerId: string, model: string): readonly string[] | undefined {
     return this.#cache.get(providerId)?.rows.find((m) => m.value === model || m.resolved === model)?.effort;
+  }
+
+  modelsOf(providerId: string): readonly ModelRow[] | undefined {
+    return this.#cache.get(providerId)?.rows;
   }
 
   read(options: { readonly force?: boolean } = {}): Promise<DetectReading> {

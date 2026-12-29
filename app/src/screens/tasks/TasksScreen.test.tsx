@@ -208,7 +208,7 @@ function column(id: string): HTMLElement {
 function keysIn(id: string): string[] {
   return within(column(id))
     .queryAllByRole("button")
-    .filter((b) => b.closest(".tasks-card-dismiss") === null) // D128: an interrupted card's Dismiss row is not a card
+    .filter((b) => b.closest(".tasks-card-dismiss, .tasks-col-head") === null) // D128: an interrupted card's Dismiss row is not a card, and nor is the heading
     .map((b) => b.getAttribute("data-card-key") ?? "");
 }
 
@@ -324,11 +324,11 @@ describe("the board", () => {
     expect(cardEl("task:12").className).toContain("tasks-card-wait");
   });
 
-  it("has no attention band and says so in the column when nothing waits", async () => {
+  it("has no attention band and says so in the heading when nothing waits", async () => {
     await mount({ items: board().filter((i) => i.state !== "waiting" && i.state !== "failed:auth") });
     expect(screen.queryByTestId("tasks-attention-band")).toBeNull();
-    expect(within(column("wait")).getByText("Nothing waits on you.")).toBeTruthy();
-    expect(column("wait").className).not.toContain("tasks-col-wait");
+    expect(screen.getByTestId("tasks-head-wait").textContent).toContain("Nothing waits on you.");
+    expect(screen.getByTestId("tasks-head-wait").dataset.wait).toBeUndefined();
   });
 
   it("explains only failed:auth, as paused on the token", async () => {
@@ -1555,9 +1555,9 @@ describe("a board re-read redraws only changed cards", () => {
   });
 });
 
-// ---- D126: search and quick filters -------------------------------------------------------------------------------
+// ---- D126 as amended: one field, and empty columns as headings -------------------------------------------------------------------------------
 
-describe("search and quick filters", () => {
+describe("the one field and the headings", () => {
   function search(): HTMLInputElement {
     return screen.getByTestId("tasks-search-input") as HTMLInputElement;
   }
@@ -1567,22 +1567,86 @@ describe("search and quick filters", () => {
   function shownKeys(): string[] {
     return [...document.querySelectorAll<HTMLElement>("[data-card-key]")].map((el) => el.dataset.cardKey ?? "").sort();
   }
-  function chip(id: string): HTMLElement {
-    return screen.getByTestId(`tasks-chip-${id}`);
+  /** The short list's rows as read, after a click on the field. */
+  function offers(): (string | null)[] {
+    fireEvent.click(search());
+    return screen.queryAllByRole("option").map((o) => o.textContent);
   }
+  function pick(id: string): void {
+    fireEvent.click(search());
+    fireEvent.click(screen.getByTestId(`tasks-pick-${id}`));
+  }
+  function press(id: string): void {
+    fireEvent.click(screen.getByTestId(`tasks-press-${id}`));
+  }
+  const pressed = (id: string): string | null => screen.getByTestId(`tasks-press-${id}`).getAttribute("aria-pressed");
+  const status = (): string | null => screen.getByTestId("tasks-filter-status").textContent;
+  const openColumns = (): (string | undefined)[] => screen.getAllByRole("region").map((el) => el.dataset.column);
+  /** The headings beside the field, each with its count. */
+  const closedHeads = (): (string | null)[] => [...document.querySelectorAll(".tasks-head-closed")].map((el) => `${el.querySelector(".tasks-col-label")?.textContent} ${el.querySelector(".tasks-head-count")?.textContent}`);
 
-  it("draws a labelled search box that shows its edge at rest, and two labelled chip groups, All and Any kind pressed", async () => {
+  it("is one labelled field that shows its edge at rest, with its words, the sign that a list opens, and nothing picked", async () => {
     await mount();
-    expect(screen.getByRole("searchbox", { name: "Search tasks" })).toBe(search());
+    expect(screen.getByRole("combobox", { name: "Search tasks or pick a kind" })).toBe(search());
     expect(search().closest(".field")).not.toBeNull();
-    expect(search().classList.contains("field-control")).toBe(true);
-    const states = screen.getByRole("group", { name: "Filter by state" });
-    expect(within(states).getAllByRole("button").map((b) => b.textContent)).toEqual(["All 10", "Needs you 2", "Working 3", "Parked 2", "Done today 3", "Failed 2"]);
-    expect(within(screen.getByRole("group", { name: "Filter by kind" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Any kind 10", "Tasks 4", "Pull requests 0", "Playbook runs 2", "Sessions 4", "Loomwright runs 0"]);
-    expect(chip("state-all").getAttribute("aria-pressed")).toBe("true");
-    expect(chip("kind-all").getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("tasks-filter-status").textContent).toBe("");
-    expect(screen.queryByTestId("tasks-filter-clear")).toBeNull();
+    expect(search().placeholder).toBe("Search or pick a kind");
+    expect(search().closest(".field")?.lastElementChild?.querySelector("svg")).not.toBeNull();
+    expect(search().getAttribute("aria-expanded")).toBe("false");
+    expect(status()).toBe("");
+    expect(screen.queryByTestId("tasks-tag")).toBeNull();
+    expect(screen.queryByRole("group", { name: /Filter by/ })).toBeNull();
+  });
+
+  it("a click, or focus, opens the short list with only what the board holds, each with its count and never a zero", async () => {
+    await mount();
+    expect(offers()).toEqual(["Tasks 4", "Playbook runs 2", "Sessions 4", "Failed 2"]);
+    expect(search().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("listbox", { name: "Show only" }).id).toBe(search().getAttribute("aria-controls"));
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    act(() => search().blur());
+    act(() => search().focus());
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    // A typed word closes it, so it never covers what the search finds; the counts then follow the search.
+    type("review");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    for (const o of screen.getAllByRole("option")) expect(o.textContent).not.toMatch(/ 0$/);
+  });
+
+  it("the window coming back to the front does not open the list again", async () => {
+    await mount();
+    act(() => search().focus());
+    fireEvent.keyDown(search(), { key: "Escape" });
+    // The window loses the focus while the field stays the page's active element.
+    fireEvent.focusOut(search());
+    fireEvent.focusIn(search());
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("the keys: Down and Up move in the list and wrap, Enter takes the row, Backspace takes the pick out", async () => {
+    await mount();
+    act(() => search().focus());
+    const active = (): string | null => document.getElementById(search().getAttribute("aria-activedescendant") ?? "")?.textContent ?? null;
+    expect(active()).toBe("Tasks 4");
+    fireEvent.keyDown(search(), { key: "ArrowUp" });
+    expect(active()).toBe("Failed 2");
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    expect(active()).toBe("Sessions 4");
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.getByTestId("tasks-tag").textContent).toContain("Sessions");
+    expect(search().getAttribute("aria-description")).toBe("Showing only Sessions");
+    expect(shownKeys()).toHaveLength(4);
+    // The pick is the selected row when the list opens again.
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe("Sessions 4");
+    fireEvent.keyDown(search(), { key: "Escape" });
+    fireEvent.keyDown(search(), { key: "Backspace" });
+    expect(screen.queryByTestId("tasks-tag")).toBeNull();
+    expect(shownKeys()).toHaveLength(10);
   });
 
   it("the search narrows the board as the owner types, by title, agent or number, and says how many show", async () => {
@@ -1593,46 +1657,124 @@ describe("search and quick filters", () => {
     type("review pr #2");
     expect(shownKeys()).toEqual(["task:5"]);
     expect(screen.getByTestId("tasks-filter-status").textContent).toBe("Showing 1 of 10 cards.");
-    // The four columns stay, an emptied one saying so in its own words.
-    expect(screen.getAllByRole("region")).toHaveLength(4);
-    expect(within(column("wait")).getByText("Nothing waits on you.")).toBeTruthy();
+    // The columns stay, and one the search leaves nothing in says that, never that nothing waits.
+    expect(openColumns()).toEqual(["wait", "work", "park", "done"]);
+    expect(within(column("wait")).getByText("No card here matches.")).toBeTruthy();
+    expect(column("wait").textContent).not.toContain("Nothing waits on you.");
     type("ada");
     expect(shownKeys()).toEqual(["playbook_run:18", "session:38", "session:39"]);
     type("session #44");
     expect(shownKeys()).toEqual(["session:44"]);
   });
 
-  it("a chip narrows the board to its state, a kind chip to its kind, and both hold with the search", async () => {
+  it("a pick narrows the board and stands in the field as a tag; its × and Clear beside the count take it out", async () => {
     await mount();
-    act(() => fireEvent.click(chip("state-work")));
-    expect(chip("state-work").getAttribute("aria-pressed")).toBe("true");
-    expect(chip("state-all").getAttribute("aria-pressed")).toBe("false");
-    expect(shownKeys()).toEqual(["playbook_run:18", "session:44", "task:9"]);
-    act(() => fireEvent.click(chip("kind-session")));
-    expect(shownKeys()).toEqual(["session:44"]);
-    act(() => fireEvent.click(chip("state-failed")));
-    expect(shownKeys()).toEqual(["session:39"]);
-    act(() => fireEvent.click(chip("kind-all")));
-    expect(shownKeys()).toEqual(["playbook_run:16", "session:39"]);
-    // The attention band and the count line still speak for the whole board.
+    pick("session");
+    expect(shownKeys()).toEqual(["session:38", "session:39", "session:40", "session:44"]);
+    expect(screen.getByTestId("tasks-subtitle").textContent).toBe("4 of 10 cards");
+    expect(search().placeholder).toBe("");
+    // The attention band still speaks for the whole board.
     expect(screen.getByTestId("tasks-attention-band").textContent).toBe("2 things wait on you.");
+    // One pick at a time.
+    pick("failed");
+    expect(shownKeys()).toEqual(["playbook_run:16", "session:39"]);
+    fireEvent.click(screen.getByRole("button", { name: "Stop showing only Failed" }));
+    expect(shownKeys()).toHaveLength(10);
+    expect(document.activeElement).toBe(search());
+    expect(screen.queryByRole("listbox")).toBeNull();
+    pick("task");
+    press("work");
+    type("review");
+    expect(screen.getByTestId("tasks-subtitle").textContent).toBe("1 of 10 cards");
+    // One press clears the search, the pick and the pressed heading.
+    act(() => fireEvent.click(screen.getByTestId("tasks-clear")));
+    expect(shownKeys()).toHaveLength(10);
+    expect(search().value).toBe("");
+    expect(pressed("work")).toBe("false");
     expect(screen.getByTestId("tasks-subtitle").textContent).toBe("10 cards · 3 working");
+    expect(screen.queryByTestId("tasks-clear")).toBeNull();
+    expect(document.activeElement).toBe(search());
+  });
+
+  it("a press on a heading shows only that column; the others stay beside the field with their counts, and focus follows", async () => {
+    await mount();
+    expect(closedHeads()).toEqual([]);
+    press("done");
+    expect(openColumns()).toEqual(["done"]);
+    expect(pressed("done")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByTestId("tasks-press-done"));
+    expect(closedHeads()).toEqual(["Waiting on you 2", "Working 3", "Parked 2"]);
+    expect(screen.getByTestId("tasks-head-wait").dataset.wait).toBe("");
+    expect(status()).toBe("Showing 3 of 10 cards.");
+    // Another heading is one press away, and its button in the board takes the focus.
+    press("wait");
+    expect(openColumns()).toEqual(["wait"]);
+    expect(document.activeElement).toBe(screen.getByTestId("tasks-press-wait"));
+    expect(column("wait").contains(document.activeElement)).toBe(true);
+    // A second press brings every column back.
+    press("wait");
+    expect(openColumns()).toEqual(["wait", "work", "park", "done"]);
+    expect(document.activeElement).toBe(screen.getByTestId("tasks-press-wait"));
+    expect(status()).toBe("");
+  });
+
+  it("a heading's button is named by its column and described by its count", async () => {
+    await mount();
+    const button = screen.getByRole("button", { name: "Waiting on you" });
+    expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toBe("2");
+    expect(screen.getByRole("region", { name: "Waiting on you" })).toBe(column("wait"));
+  });
+
+  it("an empty column is a heading beside the field, plain text with its own sentence, and has no place on the board", async () => {
+    await mount({ items: board().filter((i) => i.state === "completed" || i.state === "done") });
+    expect(openColumns()).toEqual(["done"]);
+    expect(closedHeads()).toEqual(["Waiting on you 0", "Working 0", "Parked 0"]);
+    expect(within(screen.getByTestId("tasks-head-wait")).queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("tasks-head-wait").textContent).toContain("Nothing waits on you.");
+    // The only column with cards has nothing to press: it is alone already.
+    expect(screen.queryByTestId("tasks-press-done")).toBeNull();
+  });
+
+  it("a new card opens its column at once; a column whose last card leaves stays open until the owner comes back", async () => {
+    const all = board();
+    const quiet = all.filter((i) => i.state !== "waiting" && i.state !== "failed:auth");
+    const { fake, kernel } = await mount({ items: quiet });
+    expect(screen.queryByTestId("tasks-col-wait")).toBeNull();
+    kernel.items = all;
+    await act(async () => fake.emit(event("task_updated", null, 10)));
+    await waitFor(() => expect(column("wait")).toBeTruthy());
+    kernel.items = quiet;
+    await act(async () => fake.emit(event("task_updated", null, 11)));
+    await waitFor(() => expect(within(column("wait")).getByText("Nothing waits on you.")).toBeTruthy());
+    cleanup();
+    await mount({ items: quiet });
+    expect(screen.queryByTestId("tasks-col-wait")).toBeNull();
+  });
+
+  it("the failed count stands beside the headings only while there are any, and one press shows them", async () => {
+    await mount();
+    act(() => fireEvent.click(screen.getByRole("button", { name: "2 failed" })));
+    expect(shownKeys()).toEqual(["playbook_run:16", "session:39"]);
+    expect(screen.getByTestId("tasks-tag").textContent).toContain("Failed");
+    expect(screen.queryByTestId("tasks-failed")).toBeNull();
+    cleanup();
+    await mount({ items: board().filter((i) => !i.state.startsWith("failed")) });
+    expect(screen.queryByTestId("tasks-failed")).toBeNull();
   });
 
   it("nothing matching shows the no-match state with what narrowed it, and Clear filters brings the board back", async () => {
     await mount();
-    act(() => fireEvent.click(chip("state-done")));
+    pick("session");
     type("changelog");
     expect(screen.queryByTestId("tasks-board")).toBeNull();
     const none = screen.getByTestId("tasks-no-match");
     expect(within(none).getByRole("heading", { level: 2 }).textContent).toBe("No card matches.");
-    expect(none.textContent).toContain('Nothing on the board matches "changelog" in Done today.');
+    expect(none.textContent).toContain('Nothing on the board matches "changelog" in Sessions.');
     expect(none.textContent).not.toContain("older ones");
     expect(screen.getByTestId("tasks-filter-status").textContent).toBe("Showing 0 of 10 cards.");
-    expect(screen.queryByTestId("tasks-filter-clear")).toBeNull();
     act(() => fireEvent.click(screen.getByTestId("tasks-no-match-clear")));
     expect(search().value).toBe("");
-    expect(chip("state-all").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByTestId("tasks-tag")).toBeNull();
     expect(shownKeys()).toHaveLength(10);
   });
 
@@ -1643,17 +1785,23 @@ describe("search and quick filters", () => {
     expect(screen.getByTestId("tasks-no-match").textContent).toContain("Only the newest cards the board holds are searched; older ones are not shown.");
   });
 
-  it("Esc clears the search; a second Esc hands focus to the board; ⌘F comes back to the search box", async () => {
+  it("Esc closes the list, then clears everything, then hands focus to the board; ⌘F comes back to the field with its list", async () => {
     await mount();
-    search().focus();
+    pick("task");
     type("review");
+    fireEvent.click(search());
     fireEvent.keyDown(search(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(search().value).toBe("review");
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(screen.queryByTestId("tasks-tag")).toBeNull();
     expect(search().value).toBe("");
     expect(shownKeys()).toHaveLength(10);
     fireEvent.keyDown(search(), { key: "Escape" });
     expect((document.activeElement as HTMLElement).dataset.cardKey).toBeDefined();
     fireEvent.keyDown(window, { key: "f", metaKey: true });
     expect(document.activeElement).toBe(search());
+    expect(screen.getByRole("listbox")).toBeTruthy();
   });
 
   it("typing j or k in the search box types, it never moves between cards", async () => {
@@ -1665,41 +1813,23 @@ describe("search and quick filters", () => {
 
   it("the filter stays while a card is open and after Back", async () => {
     await mount();
-    act(() => fireEvent.click(chip("state-work")));
+    press("work");
+    pick("task");
     type("review");
     await openCard("task:9");
     expect(screen.queryByTestId("tasks-filter")).toBeNull();
     act(() => fireEvent.click(screen.getByTestId("task-back")));
     await waitFor(() => expect(screen.getByTestId("tasks-filter")).toBeTruthy());
     expect(search().value).toBe("review");
-    expect(chip("state-work").getAttribute("aria-pressed")).toBe("true");
+    expect(pressed("work")).toBe("true");
+    expect(screen.getByTestId("tasks-tag").textContent).toContain("Tasks");
     expect(shownKeys()).toEqual(["task:9"]);
   });
 
-  it("a chip that would show nothing steps back; Needs you wears the attention tone only while it holds a card; State chips carry their column's dot, Kind chips none", async () => {
-    await mount();
-    expect(chip("kind-pr").dataset.empty).toBe("true");
-    expect(chip("kind-pr").querySelector(".tasks-dot")).toBeNull();
-    expect(chip("state-wait").dataset.alert).toBe("true");
-    expect(chip("state-wait").dataset.empty).toBeUndefined();
-    expect(chip("state-wait").querySelector(".tasks-dot")?.getAttribute("data-column")).toBe("wait");
-    expect(chip("state-failed").querySelector(".tasks-dot")?.getAttribute("data-column")).toBe("failed");
-    expect(chip("state-all").querySelector(".tasks-dot")).toBeNull();
-    for (const kind of ["all", "task", "playbook_run", "session"]) expect(chip(`kind-${kind}`).querySelector(".tasks-dot"), kind).toBeNull();
-    expect(chip("state-wait").dataset.group).toBe("state");
-    expect(chip("kind-task").dataset.group).toBe("kind");
-    // Narrowed to nothing waiting: Needs you steps back like any other empty chip, its alert gone.
-    type("deploy staging");
-    expect(chip("state-wait").textContent).toBe("Needs you 0");
-    expect(chip("state-wait").dataset.empty).toBe("true");
-    expect(chip("state-wait").dataset.alert).toBeUndefined();
-    expect(chip("state-wait").querySelector(".tasks-dot")).toBeNull();
-  });
-
-  // The owner's screenshot, 2026-12-21: the title bar read "36 cards · 0 working" while the chips read "All · 37" and
-  // "Working · 1". The line counted only the kernel's rows; the chips (and the column badges) also count the run cards a
+  // The owner's screenshot, 2026-12-21: the title bar read "36 cards · 0 working" while the filters read "All · 37" and
+  // "Working · 1". The line counted only the kernel's rows; the filters (and the column badges) also count the run cards a
   // Loomwright run draws. Here a run whose lanes work on (a Working run card) and a task in Other: every count agrees.
-  it("the title bar's line, the attention band, the chips and the column badges count the same cards, run cards included", async () => {
+  it("the title bar's line, the attention band, the short list and the column badges count the same cards, run cards included", async () => {
     const fake = fakeBridge();
     fake.route(TASKS, () => ok({ groups: groupsOf(board()), next_before: null }));
     fake.route("GET /agents", () => ok({ agents: [roster("mason")] }));
@@ -1722,10 +1852,8 @@ describe("search and quick filters", () => {
     await waitFor(() => expect(screen.getByTestId("parked-run-going")).toBeTruthy());
     // The board's rows alone: 10 cards, 3 working, 2 waiting. With the two run cards: 12, 4 working, 3 need the owner.
     await waitFor(() => expect(screen.getByTestId("tasks-subtitle").textContent).toBe("12 cards · 4 working"));
-    expect(chip("state-all").textContent).toBe("All 12");
-    expect(chip("kind-all").textContent).toBe("Any kind 12");
-    expect(chip("state-work").textContent).toBe("Working 4");
-    expect(chip("state-wait").textContent).toBe("Needs you 3");
+    // A parked run asks the owner, which the Waiting on you heading doesn't count: Needs you is offered.
+    expect(offers()).toEqual(["Tasks 4", "Playbook runs 2", "Sessions 4", "Loomwright runs 2", "Needs you 3", "Failed 2"]);
     expect(screen.getByTestId("tasks-attention-band").textContent).toBe("3 things wait on you.");
     expect(column("work").querySelector(".tasks-col-head")?.textContent).toContain("4");
   });
@@ -1743,12 +1871,14 @@ describe("search and quick filters", () => {
     setApi(fake.bridge);
     render(<TasksScreen api={fake.bridge} registry={createCommandRegistry()} />);
     await waitFor(() => expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy());
-    expect(chip("kind-loomwright_run").textContent).toBe("Loomwright runs 1");
-    act(() => fireEvent.click(chip("kind-loomwright_run")));
+    expect(offers()).toContain("Loomwright runs 1");
+    // It asks the owner nothing, so Needs you would only repeat the Waiting on you heading.
+    expect(screen.queryByTestId("tasks-pick-wait")).toBeNull();
+    pick("loomwright_run");
     expect(shownKeys()).toEqual([]);
     expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy();
     expect(within(column("park")).getByText("1")).toBeTruthy();
-    act(() => fireEvent.click(chip("kind-all")));
+    fireEvent.click(screen.getByTestId("tasks-tag-remove"));
     type("#77");
     expect(shownKeys()).toEqual([]);
     expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy();
@@ -1803,19 +1933,16 @@ describe("search and quick filters", () => {
     expect(within(card).getByTestId("parked-run-lanes").textContent).toBe("4 lanes: 4 running, 0 waiting on you, 0 done");
     for (const dead of ["parked-run-resume", "parked-run-retire", "discard-attempt-open", "parked-run-blocked"]) expect(within(card).queryByTestId(dead)).toBeNull();
     expect(card.textContent).not.toContain("wait for them to finish");
-    // The quick filters agree with the columns: each chip counts what its column's badge counts, the run under Working.
-    const chipCount = (state: string): number => Number(chip(`state-${state}`).querySelector(".tasks-chip-count")?.textContent);
+    // Each column's badge counts its cards, the run under Working; a press shows it there and nowhere else.
     const columnCount = (id: string): number => Number(column(id).querySelector(".tasks-col-head")?.textContent?.replace(/\D/g, ""));
     const cardsIn = (id: string): number => column(id).querySelectorAll("[data-card-key]").length;
     expect(columnCount("work")).toBe(cardsIn("work") + 1);
     expect(columnCount("park")).toBe(cardsIn("park"));
-    expect(chipCount("work")).toBe(columnCount("work"));
-    expect(chipCount("park")).toBe(columnCount("park"));
-    act(() => fireEvent.click(chip("state-work")));
+    press("work");
     expect(screen.getByTestId(id)).toBeTruthy();
-    act(() => fireEvent.click(chip("state-park")));
+    press("park");
     expect(screen.queryByTestId(id)).toBeNull();
-    act(() => fireEvent.click(chip("state-all")));
+    press("park");
     type("Working run 202218");
     expect(screen.getByTestId(id)).toBeTruthy();
   });
@@ -1840,9 +1967,10 @@ describe("search and quick filters", () => {
     const card = within(column("park")).getByTestId(id);
     expect(card.textContent).toContain("Parked run");
     expect(within(card).getByTestId("parked-run-resume")).toBeTruthy();
-    act(() => fireEvent.click(chip("state-wait")));
+    pick("wait");
     expect(screen.getByTestId(id)).toBeTruthy();
-    act(() => fireEvent.click(chip("state-work")));
+    expect(screen.getByTestId("tasks-tag").textContent).toContain("Needs you");
+    press("wait");
     expect(screen.queryByTestId(id)).toBeNull();
   });
 });

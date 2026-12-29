@@ -15,8 +15,15 @@ import type { Store } from "../store/store.js";
 /** Every connector kind the kernel knows, closed in code (no SQL CHECK on `connectors.kind`). */
 export const CONNECTOR_KINDS = Object.freeze(["github", "jira", "clickup", "slack", "gmail"] as const);
 
-/** One of `CONNECTOR_KINDS`. */
-export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
+/**
+ * Kinds the kernel can already carry out and nothing offers yet: their screen is not built (D265). A kind here has no
+ * route, no grant and no charter, so the owner and an agent can't reach it. The change that adds its screen moves it to
+ * `CONNECTOR_KINDS`.
+ */
+export const KINDS_WITHOUT_A_SCREEN = Object.freeze(["google_calendar"] as const);
+
+/** One of `CONNECTOR_KINDS`, or of `KINDS_WITHOUT_A_SCREEN`. */
+export type ConnectorKind = (typeof CONNECTOR_KINDS)[number] | (typeof KINDS_WITHOUT_A_SCREEN)[number];
 
 /**
  * What an agent may do in each mailbox (D226): its address in lower case, and the email actions ticked there. The form a

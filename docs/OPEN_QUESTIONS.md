@@ -520,7 +520,19 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] After a send the draft is gone, so asking to send it again is refused. Google's tool pages don't say so.
 - **2026-12-28:** the first real send ended as unknown, because Studio's call lacked two headers and Google turned it down ([finding 12](design/evidence/email-connections/README.md#findings-a-builder-needs)). Fixed; the send itself is still unproven.
 - **2026-12-28:** the next real send reached Gmail's tool, which reported an error. Its words weren't kept; they are from now on (D250). The likely cause is the permission `gmail.send`, not proven ([finding 13](design/evidence/email-connections/README.md#findings-a-builder-needs)).
-- [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.31.0). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
+- [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.32.3; no change from 1.31.0 here, read in its source on 2026-12-28). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
+
+### D265: Google's side of the calendar (NEEDS VERIFICATION on the owner's own calendar)
+
+Read from Google's pages on 2026-12-28 and tested only against the fake server. The owner's first sign-in and read settle these, once the screen exists:
+
+- [ ] The key made for Gmail already has Calendar switched on. Google's setup link is the same for both. If not, Google answers 403 and the owner switches on the Google Calendar API and the Calendar MCP API.
+- [ ] Gmail's sign-in still works after the calendar's, with the same key.
+- [ ] `list_events` gives a repeating event once for each time it happens (`recurringEventId`), not once with its rule.
+- [ ] Times come with an offset, and an all-day event as `date` with the day after as its end.
+- [ ] An empty span answers with `timeZone` or `accessRole` and no `events`. Studio calls nothing else empty.
+- [ ] Without `calendarId`, the main calendar is read.
+- [ ] The owner's own line among the guests is marked `self`, or has the address they signed in with.
 
 ### D213: a note to a working lane (NEEDS VERIFICATION on a real run)
 
@@ -652,3 +664,10 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [x] A second, ordinary user of the PC can neither read the keeper's `door.json` nor get anything from [its pipe](architecture/keeper.md). Tried 2026-12-28 on GitHub's Windows Server 2025, and tried again by each run of `keeper.mjs`. An administrator of the PC can read everything there, as on any PC.
 - [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
+
+### D266: a session cut short or silent (NEEDS VERIFICATION on a real session)
+
+Built and tested on a fake CLI only ([evidence](evidence/failed-turn-audit.md)); no paid call was made.
+
+- [ ] **The CLI ends a cut-short answer as `success` with `stop_reason` `max_tokens` or `refusal`.** The Agent SDK's docs imply it. If it ends such an answer as an error, the session was `failed` already and nothing changes. Look for a session whose last `session_status` event has reason `result_cut_short`, and check that its own output does break off. The probe is one small paid call with a low output limit, if the owner wants it sooner.
+- [ ] **No session that did its work is failed by this.** For any run, command or turn that failed as silent or cut short, read the session's output. One that did what was asked means the rule is wrong for that reader.

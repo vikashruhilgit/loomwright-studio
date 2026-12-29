@@ -4,7 +4,7 @@
 // only for a dry-run session, after the policy and the rail have answered: a
 // dry run only narrows them (invariant 3), it never widens or skips either.
 import type { UsageTotals } from "../budget/types.js";
-import { EMAIL_READ_TOOLS, bashCommandOf, shellWords } from "./policy.js";
+import { CALENDAR_READ_TOOLS, EMAIL_READ_TOOLS, bashCommandOf, shellWords } from "./policy.js";
 import type { ToolCallClass, ToolDecision } from "./policy.js";
 import type { WouldDoEntry } from "./types.js";
 
@@ -113,6 +113,7 @@ export function isDryRunReadOnly(toolName: string, toolInput: unknown): boolean 
     DRY_RUN_READ_ONLY_TOOLS.includes(toolName) ||
     DRY_RUN_GITHUB_READ_TOOLS.includes(toolName) ||
     EMAIL_READ_TOOLS.includes(toolName) ||
+    CALENDAR_READ_TOOLS.includes(toolName) ||
     isDryRunReadOnlyKernelTool(toolName) ||
     isDryRunReadOnlyMcpProxy(toolName)
   );
