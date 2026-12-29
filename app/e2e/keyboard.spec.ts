@@ -270,7 +270,7 @@ test("AC4: ? opens the Keyboard map from Tasks, its three tables match the keys,
   await expect(byId(page, KEYMAP.screen)).toBeFocused();
   // It is no sidebar entry: twelve buttons, and the one marked is the screen it was opened from, Tasks.
   const nav = byId(page, "sidebar").getByRole("navigation", { name: "Screens" });
-  await expect(nav.getByRole("button")).toHaveCount(12);
+  await expect(nav.getByRole("button")).toHaveCount(13);
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(nav.getByRole("button", { name: "Tasks", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("button", { name: "Tasks", exact: true })).toHaveClass(/selected/);

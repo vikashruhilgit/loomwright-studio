@@ -521,9 +521,16 @@ export function memberHash(id: string): string {
   return `#/team/${encodeURIComponent(id)}`;
 }
 
+/** The `#/team` route that opens a member's Edit form at its browser part. It changes nothing. */
+export function memberBrowserHash(id: string): string {
+  return `${memberHash(id)}/browser`;
+}
+
+export const isBrowserHash = (hash: string): boolean => /^#\/team\/[^/?#]+\/browser$/.test(hash);
+
 /** The member a `#/team/<id>` route names, or `undefined` (`#/team`, a malformed escape, anything else). */
 export function memberIdFromHash(hash: string): string | undefined {
-  const match = /^#\/team\/([^/?#]+)$/.exec(hash);
+  const match = /^#\/team\/([^/?#]+)(?:\/browser)?$/.exec(hash);
   if (match?.[1] === undefined) return undefined;
   try {
     return decodeURIComponent(match[1]);

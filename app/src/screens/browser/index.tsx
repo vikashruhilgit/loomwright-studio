@@ -5,7 +5,8 @@ import type { StudioBridge } from "../../api/contract";
 import type { ScreenDefinition } from "../types";
 import type { BrowserPart } from "./part";
 import { signedInPart } from "./SignedInPart";
-import { taskPart } from "./TaskPart";
+import { TabList } from "./TabList";
+import { BrowserRow, taskPart } from "./TaskPart";
 import "./browser.css";
 
 const PARTS: readonly BrowserPart[] = [taskPart, signedInPart];
@@ -35,5 +36,6 @@ export const screen: ScreenDefinition = {
   id: "browser",
   title: "Browser",
   ...browserNav(here),
+  ...(bridge === undefined ? {} : { Row: ({ talk }) => <BrowserRow api={bridge} talk={talk} />, NavList: () => <TabList api={bridge} /> }),
   Component: () => <BrowserScreen api={bridge} shown={here} />,
 };

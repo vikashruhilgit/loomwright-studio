@@ -316,3 +316,14 @@ export function glyphBitmap(state: GlyphState, timeMs = 0, still = false): { rea
   for (let i = 0; i < alpha.length; i += 1) buffer[i * 4 + 3] = Math.round(clamp01(alpha[i]!) * opacity * 255);
   return { buffer, size: SIZE };
 }
+
+const ring = (rx: number, ry: number): Point[] => Array.from({ length: 73 }, (_, i) => [(12 + rx * Math.cos((i * Math.PI) / 36)) * PX, (12 + ry * Math.sin((i * Math.PI) / 36)) * PX]);
+
+/** The browser's globe (`components/icons/globe.tsx`), as the same kind of bitmap. */
+export function globeBitmap(): { readonly buffer: Buffer; readonly size: number } {
+  const alpha = blank();
+  for (const points of [ring(9, 9), ring(3.6, 9), line(3, 12, 21, 12)]) over(alpha, stroke(points, 1.4));
+  const buffer = Buffer.alloc(SIZE * SIZE * 4);
+  for (let i = 0; i < alpha.length; i += 1) buffer[i * 4 + 3] = Math.round(clamp01(alpha[i]!) * 255);
+  return { buffer, size: SIZE };
+}
