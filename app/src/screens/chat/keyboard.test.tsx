@@ -75,9 +75,8 @@ describe("keyboard", () => {
       // The fired trigger's own card.
       "On",
       "Off",
-      // The inline approval.
+      // The inline approval: no playbook asked for it, so it has no Always.
       "Allow once",
-      "Always",
       "Deny",
       "Full payload",
       // The charter card (phase 8 item 18d, docs/DESIGN.md §"Keyboard"): its two icons, the readiness fix, Ask or change and

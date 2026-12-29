@@ -50,7 +50,19 @@ export interface FailedStep {
   /** What to do when nobody knows: "Look at the card again before you answer it a second time." */
   readonly check: string;
   /** This step's own sentence for a refusal it knows by its code. */
-  readonly refused?: (code: string, status: number) => string | undefined;
+  readonly refused?: (code: string, status: number, body: Readonly<Record<string, unknown>>) => string | undefined;
+}
+
+/**
+ * What became of a card somebody answers a second time (`409 approval_not_pending`, with the card's `status` now), or
+ * `undefined` for any other refusal. The first answer worked, so this never says that nothing was changed. A question
+ * is answered or closed (declined, or withdrawn by the kernel); any other card is approved or denied.
+ */
+export function alreadyAnswered(code: string, body: Readonly<Record<string, unknown>>, question = false): string | undefined {
+  if (code !== "approval_not_pending") return undefined;
+  if (body.status === "approved") return question ? "Already answered." : "Already approved.";
+  if (body.status === "denied") return question ? "Already closed." : "Already denied.";
+  return "This card no longer waits for an answer.";
 }
 
 type Unanswered = KernelUnreachableReason | "not_installed";
@@ -112,10 +124,11 @@ export function failureOf(result: ApiResult<unknown> | undefined, step: FailedSt
   const body: Readonly<Record<string, unknown>> = result.ok || typeof result.body !== "object" || result.body === null ? {} : result.body;
   const code = result.ok ? "invalid_response" : typeof body.error === "string" && body.error !== "" ? body.error : "refused";
   const message = typeof body.message === "string" && body.message.trim() !== "" ? body.message : undefined;
-  const refused = step.refused?.(code, result.status) ?? (message === undefined ? `The kernel refused, so ${step.undone}.` : withUndone(sentence(safeWords(message)), step.undone));
+  const already = alreadyAnswered(code, body);
+  const refused = step.refused?.(code, result.status, body) ?? already ?? (message === undefined ? `The kernel refused, so ${step.undone}.` : withUndone(sentence(safeWords(message)), step.undone));
   return {
     text: unsure ? unsureText : refused,
-    report: { ...report, happened, code: printable(code).slice(0, 80), status: result.status, ...(message === undefined ? {} : { said: safeWords(message) }) },
+    report: { ...report, happened, ...(already === undefined ? {} : { result: "The card had its answer before this press" }), code: printable(code).slice(0, 80), status: result.status, ...(message === undefined ? {} : { said: safeWords(message) }) },
   };
 }
 
@@ -136,7 +149,7 @@ export function readFailureOf(result: ApiResult<unknown> | undefined, step: Read
   if (result === undefined) why = "Studio couldn't ask the kernel";
   else if (mayHaveHappened(result)) why = unsureWhy(result).replace(/^The/, "the").replace(/^Something/, "something");
   else if ("connection" in result) why = "Studio couldn't reach the kernel";
-  else why = (step.refused?.(report.code, result.status) ?? report.said?.replace(/^\[path\]/, "that path") ?? "the kernel refused").replace(/[.\s]+$/, "");
+  else why = (step.refused?.(report.code, result.status, typeof (result as { readonly body?: unknown }).body === "object" ? ((result as { readonly body?: Readonly<Record<string, unknown>> | null }).body ?? {}) : {}) ?? report.said?.replace(/^\[path\]/, "that path") ?? "the kernel refused").replace(/[.\s]+$/, "");
   return { why, report: { ...report, happened: "no", result: "Nothing was read" } };
 }
 

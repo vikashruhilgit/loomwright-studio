@@ -99,10 +99,22 @@
 }
 .eventcard-approval-summary {
   margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
   color: var(--ink);
 }
 .eventcard-approval-reason {
   margin: 0;
+}
+/* The card was answered before this press: what became of it stands where the buttons were. */
+.eventcard-settled {
+  flex: 1 1 auto;
+  align-self: center;
+  margin: 0;
+  color: var(--ink);
+}
+.eventcard-settled:focus {
+  outline: none;
 }
 .eventcard-approval-actions {
   display: flex;

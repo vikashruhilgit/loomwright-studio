@@ -1,0 +1,77 @@
+/* A suggested reply (D272): grey words in the box, "Tab to use" at its top right, the other choices under it. */
+.suggested-box {
+  position: relative;
+  display: grid;
+}
+/* The grey words are the placeholder; the box grows until all of them show, and they keep clear of "Tab to use". */
+.suggested-box[data-suggested="true"] > textarea {
+  field-sizing: content;
+  padding-right: 108px;
+}
+/* Words the owner may use, not a hint about the box: a step darker than a placeholder. */
+.suggested-box[data-suggested="true"] > textarea::placeholder {
+  color: var(--ink-secondary);
+}
+.suggested-use {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  padding: 3px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  cursor: pointer;
+}
+.suggested-use:hover {
+  color: var(--ink);
+}
+.suggested-words {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.suggested-others {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.suggested-or {
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.suggested-other {
+  max-width: 100%;
+  padding: 5px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--type-body-family);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.suggested-other:hover {
+  background: var(--surface-sunken);
+}
+.suggested-other:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .suggested-other,
+  .suggested-use {
+    min-height: 32px;
+  }
+}
