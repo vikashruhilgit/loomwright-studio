@@ -112,8 +112,6 @@ async function trial(): Promise<void> {
     const at = placeIn(place, studio.getZoomFactor(), win.getContentBounds());
     if (at === undefined) return void browser.hide(), false;
     const shown = browser.show(win as BrowserWindow, at).ok;
-    // The page was just put above everything in the window, so Studio's layer goes above it again.
-    if (layer !== undefined) win.contentView.addChildView(layer);
     return shown;
   });
   await studio.loadFile(resolve("app/dist/index.html"), { hash: "/browser" });
