@@ -91,11 +91,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   const spotOf = async (what: Locator): Promise<Spot> => {
     const box = await what.boundingBox();
     if (box === null) throw new Error("not on screen");
-<<<<<<< HEAD
-    const at = await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getContentBounds());
-=======
     const at = await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((one) => "webContents" in one)?.getContentBounds());
->>>>>>> claude/browser-wright-show
     return [Math.round((at?.x ?? 0) + box.x + box.width / 2), Math.round((at?.y ?? 0) + box.y + box.height / 2)];
   };
   const row = studio.getByTestId("browser-row");
@@ -140,13 +136,8 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
     for (const kind of ["wheel", "mousedown", "keydown"]) window.addEventListener(kind, () => (got[kind] = (got[kind] ?? 0) + 1), true);
   });
   for (let tries = 1; tries <= 5; tries += 1) {
-<<<<<<< HEAD
-    input.click(await spotOf(place));
-    input.letterA();
-=======
     await input.click(await spotOf(place));
     await input.key("a");
->>>>>>> claude/browser-wright-show
     await expect.poll(async () => (await inStudio()).keydown).toBe(tries);
   }
 
@@ -161,11 +152,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   const palette = studio.getByRole("dialog");
   await expect(palette).toBeVisible();
   expect(await shown()).toBe(true);
-<<<<<<< HEAD
-  input.click(await spotOf(palette.getByRole("option", { name: /^Team/ })));
-=======
   await input.click(await spotOf(palette.getByRole("option", { name: /^Team/ })));
->>>>>>> claude/browser-wright-show
   await expect(studio.getByTestId("screen-team")).toBeVisible();
   await expect.poll(shown).toBe(false);
   await studio.evaluate(() => void (window.location.hash = "#/browser"));

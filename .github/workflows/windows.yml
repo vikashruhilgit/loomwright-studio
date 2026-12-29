@@ -3,9 +3,6 @@ name: Windows
 # What Windows needs from Studio: the app builds, passes its unit tests and shows its window there, and a kernel running in Linux on the
 # same computer (WSL2) answers the Windows side. Only for changes that can break it, and not a required check.
 on:
-<<<<<<< HEAD
-  workflow_dispatch:
-=======
   pull_request:
     branches: [main]
     paths:
@@ -26,7 +23,6 @@ on:
       - .gitattributes
       - windows/linux/proof.mjs
       - .github/workflows/windows.yml
->>>>>>> claude/browser-wright-show
 
 permissions:
   contents: read
