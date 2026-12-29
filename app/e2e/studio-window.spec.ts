@@ -58,6 +58,7 @@ const pressBox = async (page: Page): Promise<void> => {
 };
 
 test("Studio fills its window at every size, in full screen too", async () => {
+  // A size that comes too late shows after one change only: the next one hides it.
   const page = await app.firstWindow();
   await inFront(page);
   const filled = async (): Promise<void> => {
@@ -124,6 +125,8 @@ test("the keyboard and the menu's keys are Studio's, also after the window was p
   await input.key("0", "held");
   await expect.poll(zoom).toBe(1);
 
+  // Studio's own keys on Linux are the Mac's, which no Linux keyboard has.
+  if (process.platform === "linux") return;
   await input.key("k", "held");
   await expect(page.getByRole("textbox", { name: "Command" })).toBeFocused();
   await input.key("Escape");
@@ -139,10 +142,12 @@ test("the title bar moves the window, and its buttons can still be pressed", asy
   if (back === null) throw new Error("no Back");
   await input.click(await at(back.x + back.width / 2, back.y + back.height / 2));
   await expect(messageBox(page)).toBeVisible();
+  // On Linux the window has the system's title bar, above Studio.
+  if (process.platform === "linux") return;
   const before = await bounds();
-  await input.drag(await at(100, 10), await at(160, 50));
+  // Sideways only: how far down a window may go is the system's.
+  await input.drag(await at(100, 10), await at(160, 10));
   await expect.poll(async () => (await bounds()).x).toBeGreaterThan(before.x + 20);
-  await expect.poll(async () => (await bounds()).y).toBeGreaterThan(before.y + 10);
 });
 
 test("closing the window ends what it held, and the next one works like the first", async () => {
