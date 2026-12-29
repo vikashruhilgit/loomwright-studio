@@ -46,7 +46,11 @@ const electron = vi.hoisted(() => {
     focus(): void { this.did.push("focus"); this.emit("focus"); }
     reload(): void { this.did.push("reload"); }
     stop(): void { this.did.push("stop"); }
-    setAudioMuted(muted: boolean): void { this.did.push(muted ? "mute" : "unmute"); }
+    muted = false;
+    audible = false;
+    setAudioMuted(muted: boolean): void { this.muted = muted; this.did.push(muted ? "mute" : "unmute"); }
+    isAudioMuted(): boolean { return this.muted; }
+    isCurrentlyAudible(): boolean { return this.audible; }
     close(): void { this.destroyed = true; }
   }
   class WebContentsView {
@@ -763,9 +767,11 @@ describe("the two stores", () => {
   const KEPT = /^https:\/\/(shop|mail)\.example\//;
   let asked: unknown[][];
   let slow: Record<string, Promise<void>>;
+  const used = vi.fn();
   beforeEach(() => {
     asked = [];
     slow = {};
+    used.mockClear();
     const own = window;
     browser = createOwnerBrowser({
       window: () => own as unknown as StudioWindow,
@@ -774,6 +780,7 @@ describe("the two stores", () => {
       platform: "darwin",
       lookup: async (host) => (await slow[host], [{ address: names[host] ?? "1.1.1.1", family: 4 }]),
       mostPlaces: 10,
+      used,
       storeFor: (address, opener) => {
         asked.push([address, opener]);
         const site = KEPT.exec(address)?.[0];
@@ -1033,5 +1040,96 @@ describe("the two stores", () => {
     expect(browser.visits(1)?.size).toBe(1);
     for (let i = 0; i < 15; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`);
     expect(browser.visits(1)).toBeUndefined();
+  });
+
+  it("moves a tab to the other store as a new page of the same address, with no way back", async () => {
+    const plain = await opened("https://news.example/a?b=1");
+    browser.move(1, "kept");
+    await settled();
+    const moved = electron.made.at(-1) as (typeof electron.made)[number];
+    moved.emit("did-navigate", {}, "https://news.example/a?b=1");
+    expect([plain.destroyed, moved.loads, storeOf(moved), kept()]).toEqual([true, ["https://news.example/a?b=1"], "studio-kept-tabs", [true]]);
+    expect([...(browser.visits(1) ?? [])].map(([host]) => host)).toEqual(["news.example"]);
+    // Nothing to move.
+    browser.move(1, "kept");
+    browser.move(9, "own");
+    await settled();
+    expect(electron.made.at(-1)).toBe(moved);
+  });
+
+  it("a tab that waits asks for nothing until the owner picks it, not even when it is the only one left", async () => {
+    await opened();
+    const before = [electron.made.length, proxy.all.length];
+    expect([browser.wait("https://shop.example/"), browser.wait("https://news.example/"), browser.wait("http://127.0.0.1/"), browser.wait("file:///a")]).toEqual([2, 3, undefined, undefined]);
+    await settled();
+    expect(browser.state()).toMatchObject({ open: 1, tabs: [{ page: true }, { page: false, loading: false, kept: true }, { page: false }] });
+    browser.act({ do: "close", tab: 1 });
+    await settled();
+    expect([browser.state().open, electron.made.length, proxy.all.length]).toEqual([null, ...before]);
+    browser.act({ do: "pick", tab: 2 });
+    await settled();
+    expect([electron.made.at(-1)?.loads, browser.state().open]).toEqual([["https://shop.example/"], 2]);
+    // Picked again, it isn't loaded again.
+    browser.act({ do: "pick", tab: 2 });
+    await settled();
+    expect(electron.made.at(-1)?.loads).toHaveLength(1);
+  });
+
+  it("tabs that wait count among the most there can be", () => {
+    for (let i = 0; i < MOST_TABS; i += 1) expect(browser.wait("https://shop.example/")).toBeDefined();
+    expect(browser.wait("https://shop.example/")).toBeUndefined();
+  });
+
+  it("closes several at once, and none of them comes forward", async () => {
+    const pages = [await opened(), await opened("https://shop.example/"), await opened("https://shop.example/two")];
+    browser.act({ do: "pick", tab: 2 });
+    const shown = made.length;
+    browser.close([2, 3]);
+    expect(pages.map((contents) => contents.destroyed)).toEqual([false, true, true]);
+    expect([browser.state().open, made.slice(shown).map((view) => view.webContents)]).toEqual([1, [pages[0]]]);
+    // The store goes on: another tab may still use it.
+    expect(proxy.closed).toBe(0);
+  });
+
+  it("tells of the owner's hand in a kept page only", async () => {
+    const [plain, shop] = [await opened(), await opened("https://shop.example/")];
+    plain.emit("input-event", {}, { type: "mouseMove" });
+    shop.emit("did-navigate", {}, "https://shop.example/by-itself");
+    expect(used).not.toHaveBeenCalled();
+    shop.emit("input-event", {}, { type: "mouseMove" });
+    expect(used).toHaveBeenCalledTimes(1);
+  });
+
+  it("hears a kept page only while it is in sight, sounds, and Studio is in front", async () => {
+    const [plain, shop] = [await opened(), await opened("https://shop.example/")];
+    plain.audible = true;
+    expect(browser.heard()).toBe(false);
+    shop.audible = true;
+    expect(browser.heard()).toBe(true);
+    window.front = false;
+    expect(browser.heard()).toBe(false);
+    window.front = true;
+    shop.muted = true;
+    expect(browser.heard()).toBe(false);
+    shop.muted = false;
+    browser.act({ do: "pick", tab: 1 });
+    expect(browser.heard()).toBe(false);
+  });
+
+  it("where a tab was before the owner typed another address isn't part of the new way", async () => {
+    const shop = await opened("https://shop.example/");
+    await ask("studio-kept-tabs", shop.id, "https://shop.example/");
+    browser.act({ do: "open", tab: 1, words: "https://mail.example/" });
+    await settled();
+    expect([...(browser.visits(1) ?? [])].map(([host]) => host)).not.toContain("shop.example");
+  });
+
+  it("names whole addresses to the main process alone, and hands out each store with its locks", async () => {
+    await opened("https://news.example/a?code=1");
+    await opened("https://shop.example/b?code=2");
+    browser.act({ do: "new" });
+    expect([browser.tabs("own"), browser.tabs("kept")]).toEqual([[{ id: 1, address: "https://news.example/a?code=1" }], [{ id: 2, address: "https://shop.example/b?code=2" }]]);
+    expect(browser.session("kept")).toBe(electron.hooks.stores.get("studio-kept-tabs"));
+    expect(electron.hooks.partitions).toHaveLength(2);
   });
 });

@@ -2,7 +2,7 @@
 // check of addresses and the kind of proxy, so nothing had to be loosened for Wright.
 //
 // - No session knows of it. It isn't given to `kernel-link.ts`, and it never logs. Titles and addresses go to Studio's window alone.
-// - Its stores are in memory: no tab, cookie or sign-in outlives Studio.
+// - Its stores are in memory: no tab or cookie outlives Studio. What is saved of a kept one is `signed-in.ts`'s.
 // - Each tab has one of two stores, each with its own cookies and its own proxy: `own` for ordinary pages, `kept` for sites the owner
 //   stays signed in to. A page never changes store by itself, and no link leads from `own` to `kept`. Nothing opens a kept tab yet.
 // - A person reads here, so the site rules and the limits of Wright's browser don't apply. What stays: no address on this computer or

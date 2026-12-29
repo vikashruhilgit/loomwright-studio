@@ -177,17 +177,18 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 `app/electron/browser/owner-browser.ts` (D263). A browser for a person, apart from Wright's: it shares only the check of addresses (`addresses.ts`) and the kind of proxy (`guard-proxy.ts`), each with its own copy running. Built so far: open a tab, type an address or words to search for, back, forward, reload, close. It is on in every unpackaged run, and in the installed app on the Mac (`mayHaveOwnTabs`).
 
-**Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in.
+**Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
 
-**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. Nothing opens a kept tab yet, so every tab is an ordinary one today. The rules are there already:
+**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. No screen opens a kept tab yet, and the installed app can't (`mayKeepSignIns`), so every tab the owner opens is an ordinary one today. The rules:
 
 - A page in an ordinary tab can't open a kept tab, whatever address it names.
 - What a kept page opens in a new tab stays kept only if `storeFor` says so. It is asked with the page or frame that opens it, as Chromium names it, so that a frame of another site can't pass for the page around it. Where Chromium names none, and for the rest, it is an ordinary tab without the kept cookies.
 - Only an address the owner types can move a tab to the other store. It gets a new page there and loses its way back. Enter on the address that already stands there never leads into the kept store, because the page may have chosen it.
 - A kept page that moves itself to another site stays in the kept store, so the separation isn't complete.
+- A tab that comes back after an unlock waits: nothing of it loads until the owner picks it, and it never comes forward by itself.
 - `end("kept")` closes the kept tabs and their proxy together. It doesn't empty the store: whoever does says so with `emptied`.
 
-The main process also remembers which sites a store's pages and frames asked for, until the store is emptied, and which hosts a tab was on, for signing out of one site later. The window, the kernel and the log get neither.
+The main process also remembers which sites a store's pages and frames asked for, until the store is emptied, and which hosts a tab was on, for signing out of one site and for knowing which sites a sign-in went through. The window, the kernel and the log get neither.
 
 | What a page can't have | How |
 |---|---|
@@ -210,10 +211,10 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 **What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to DuckDuckGo.
 
-**Not built yet:** Ask Wright, the settings, the camera and microphone question, downloads, PDFs, full screen, kept sign-ins, and sign-in windows that must talk to the page that opened them.
+**Not built yet:** Ask Wright, the settings, the camera and microphone question, downloads, PDFs, full screen, the screens for kept sign-ins, and sign-in windows that must talk to the page that opened them.
 
 Tests: `owner-browser.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
 
 ## Signed-in sites
 
-They have a second browser, with a store in memory and a lock: see [the wallet](wallet.md#the-signed-in-sites).
+They are the kept tabs above, with a lock: see [the wallet](wallet.md#the-signed-in-sites).
