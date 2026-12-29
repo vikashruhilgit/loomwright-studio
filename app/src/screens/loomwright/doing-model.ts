@@ -11,7 +11,7 @@ import type {
   LoomwrightDoingTotals,
 } from "../../api/contract";
 import type { BadgeTone } from "../../components/Badge/Badge";
-import { dateText } from "../../components/format";
+import { countText, dateText } from "../../components/format";
 import { lastPart } from "../../platform/paths";
 import { safe } from "../settings/model";
 import { readableName, timeText } from "./model";
@@ -156,7 +156,7 @@ export function summaryOf(features: readonly LoomwrightDoingFeature[]): string {
 export function costText(cost: string | null): string {
   if (cost === null) return "Not reported";
   const real = /^real:([0-9]+)t?$/.exec(cost);
-  if (real !== null) return `${Number(real[1]).toLocaleString("en-US")} tokens`;
+  if (real !== null) return `${countText(Number(real[1]))} tokens`;
   return cost.startsWith("proxy:") ? "Not reported (Loomwright only has an estimate)" : safe(cost);
 }
 
