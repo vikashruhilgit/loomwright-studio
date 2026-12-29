@@ -4,13 +4,23 @@
 import type { BaseWindow, WebContents } from "electron";
 
 /**
+ * For a page of Studio's browser, once it is made. `used`: the owner types and clicks in it while it is shown. The answer is to be
+ * called before and after each move of the page into a window; false when it must not be shown.
+ */
+export function keepMouse(contents: WebContents, framed: BaseWindow, used: boolean): () => boolean {
+  if (!used) return () => staysWith(contents, framed);
+  noDragging(contents);
+  return () => true;
+}
+
+/**
  * For a page the owner only watches. Electron leaves out such places of a page whose window has a frame of its own, so the page
- * goes on belonging to `framed`, its hidden window, while another window shows it. Call it after each move into a window: that
- * gives the page to the window. False when this Electron can't do it.
+ * goes on belonging to `framed`, its hidden window, while another window shows it. Each move into a window
+ * gives the page to that window. False when this Electron can't do it.
  *
  * Not for a page the owner uses: its keyboard and its file dialogs would belong to the hidden window too.
  */
-export function staysWith(contents: WebContents, framed: BaseWindow): boolean {
+function staysWith(contents: WebContents, framed: BaseWindow): boolean {
   const { _setOwnerWindow: give } = contents as unknown as { _setOwnerWindow?: (window: BaseWindow) => void };
   if (typeof give !== "function") return false;
   give.call(contents, framed);

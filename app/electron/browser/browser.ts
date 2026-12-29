@@ -16,7 +16,7 @@ import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrol
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
 import { isPacked, unasked } from "./unasked";
-import { staysWith } from "./window-mouse";
+import { keepMouse } from "./window-mouse";
 
 /** The profile's folder is `Partitions/studio-browser` under the app's user data. */
 export const PARTITION = "persist:studio-browser";
@@ -70,6 +70,8 @@ export interface StudioBrowserOptions {
   readonly limits?: BrowserLimits;
   /** Where sites store things. Without `persist:` in front it is in memory only. */
   readonly partition?: string;
+  /** The owner types and clicks in its pages while they are shown, instead of only watching them. */
+  readonly used: boolean;
 }
 
 /** The page on its way in: from its main request until Chromium says that it has replaced the one before. */
@@ -83,6 +85,8 @@ interface Move {
 }
 
 interface Page {
+  /** See `keepMouse`. */
+  readonly keepsMouse: () => boolean;
   readonly view: WebContentsView;
   readonly contents: WebContents;
   readonly home: BaseWindow;
@@ -126,7 +130,7 @@ const hostOf = (address: string): string => new URL(address).hostname.replace(/^
 const plainHost = (host: string): string => host.replace(/^www\./, "");
 const withoutFragment = (address: string): string => address.split("#", 1)[0] ?? "";
 
-export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS, partition = PARTITION }: StudioBrowserOptions): StudioBrowser {
+export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS, partition = PARTITION, used }: StudioBrowserOptions): StudioBrowser {
   const vet: Vet = createVet(lookup, testPort);
   const listeners = new Set<(event: BrowserEvent) => void>();
   let page: Page | undefined;
@@ -397,7 +401,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     view.setBounds({ x: 0, y: 0, ...START_SIZE });
     const contents = view.webContents;
     lockContents(contents, proxy);
-    const made: Page = { view, contents, home, proxy, timer: undefined, shownIn: undefined, ready: false, status: 0, bytes: 0, move: undefined, cutOff: false, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
+    const made: Page = { keepsMouse: keepMouse(contents, home, used), view, contents, home, proxy, timer: undefined, shownIn: undefined, ready: false, status: 0, bytes: 0, move: undefined, cutOff: false, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
     const live = (): boolean => page === made;
     const changed = (): void => {
       made.version += 1;
@@ -612,13 +616,13 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     show(window, bounds) {
       const target = page;
       // Rather no page than one that takes Studio's mouse, should an Electron come without the way to keep it (`window-mouse.ts`).
-      if (target === undefined || window.isDestroyed() || !staysWith(target.contents, target.home)) return failure("no-page");
+      if (target === undefined || window.isDestroyed() || !target.keepsMouse()) return failure("no-page");
       if (target.shownIn?.window !== window) {
         // `close`, not `closed`: by then the window has taken the page with it.
         const back = (): void => void hide();
         // Below what Studio draws, never above it (`../studio-window.ts`).
         window.contentView.addChildView(target.view, 0);
-        staysWith(target.contents, target.home);
+        target.keepsMouse();
         target.shownIn?.leave();
         window.once("close", back);
         target.shownIn = {
