@@ -708,8 +708,8 @@ describe("signing out of everything is the last word", () => {
       expect(sites.sites(), other).toEqual([]);
     }
   });
-  it("and nothing is called saved after it", async () => {
-    const { sites, visit, ownSite, own } = setUp();
+  it.each([false, true])("and nothing is called saved after it (a lock follows: %s)", async (follows) => {
+    const { sites, visit, ownSite, own, wallet } = setUp();
     visit(1, "https://shop.test/", "shop.test");
     ownSite([cookie()]);
     const { until, now } = later();
@@ -718,9 +718,15 @@ describe("signing out of everything is the last word", () => {
     const first = sites.keep(1);
     // The changed cookies are saved in the meantime.
     await vi.advanceTimersByTimeAsync(5_000);
+    const slow = later();
+    const remove = wallet.remove.getMockImplementation() as () => Promise<WalletAnswer>;
+    wallet.remove.mockImplementationOnce(async () => (await slow.until, remove()));
     const all = sites.signOutOfEverything();
     await settle();
+    if (follows) void sites.lock();
     now();
+    await settle();
+    slow.now();
     expect([await first, await all]).toEqual([{ ...kept, saved: false }, { ok: true }]);
   });
 });
@@ -759,6 +765,22 @@ describe("a keeping that breaks off, or whose site changes meanwhile", () => {
     jar.all.mockImplementationOnce(real).mockRejectedValueOnce(new Error("no")).mockRejectedValueOnce(new Error("no"));
     expect(await sites.keep(1)).toEqual(refused("failed"));
     expect([sites.locked(), store(), file()?.map((c) => c.domain)]).toEqual([true, [], ["mail.test"]]);
+  });
+  it("puts nothing into the new store when the old one gave no answer", async () => {
+    const it = await atLogin();
+    it.slow.put = new Promise(() => undefined);
+    const first = it.sites.keep(1);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect([await first, it.sites.locked(), it.store(), values(it.file())]).toEqual([refused("locked"), true, [], ["made-up", "mine"]]);
+  });
+  it("leaves the others open when a cookie has ended meanwhile", async () => {
+    const it = setUp([cookie({ domain: "mail.test" }), cookie({ domain: "login.test", value: "mine", expires: Date.now() / 1_000 + 5 })], [MAIL]);
+    await it.sites.unlock();
+    it.visit(1, "https://login.test/", "login.test");
+    it.ownSite([cookie({ domain: "login.test", value: "theirs" })]);
+    const real = it.own.all.getMockImplementation() as () => Promise<readonly JarCookie[]>;
+    it.own.all.mockImplementationOnce(real).mockImplementationOnce(async () => (vi.setSystemTime(Date.now() + 6_000), it.go(1, "https://news.test/"), real()));
+    expect([await it.sites.keep(1), it.sites.locked(), values(it.store())]).toEqual([refused("moved"), false, ["made-up"]]);
   });
   it("takes the newest sign-in, and none that is gone", async () => {
     const { sites, visit, own, ownSite, store, file } = setUp();

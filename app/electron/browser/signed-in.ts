@@ -197,6 +197,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   let open = false;
   /** Something may be in the store. */
   let filled = false;
+  /** Goes up when the store is given up for a new one. */
+  let renewed = 0;
   /** How often the store or the list has changed, up to which change nothing is left to save, and up to which one the file really has it. */
   let changes = 0;
   let written = 0;
@@ -237,6 +239,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   /** A new store in place of one that no longer answers. Whatever the old one does later, no page and no file sees it. */
   function renew(): void {
     if (open) lost();
+    renewed += 1;
     tabs.renew("kept");
     filled = false;
     listening = false;
@@ -244,7 +247,10 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   /** The kept store's calls. All of them go through here. */
   const jar: Omit<CookieJar, "onChange" | "empty"> = {
     all: () => limited(jars.kept.all(), renew),
-    put: (cookies) => limited(jars.kept.put(cookies), renew),
+    put: (cookies) => {
+      filled = true;
+      return limited(jars.kept.put(cookies), renew);
+    },
     clear: (origins) => limited(jars.kept.clear(origins), renew),
   };
   /** Never fails: a store that can't be emptied is given up. */
@@ -463,6 +469,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     return oneByOne(() => keepIt(id, mine, host)).catch(() => ({ kept: false, why: "failed" }));
   }
   async function keepIt(id: number, mine: number, host: string | undefined): Promise<KeepAnswer> {
+    const before = voided;
     const refused = (why: KeepRefusal): KeepAnswer => ({ kept: false, why });
     const site = siteAt(addressOf(id) ?? "");
     if (site === undefined) return refused("failed");
@@ -491,6 +498,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
 
     const why = await inTurn(async (): Promise<KeepRefusal | undefined> => {
       if (round !== mine) return "locked";
+      const store = renewed;
       const old = (await jar.all()).filter((cookie) => names.has(ownerOf(cookie)));
       const take = async (given: readonly JarCookie[]): Promise<boolean> => {
         await jar.clear(originsOf("kept", names, [...old, ...cookies]).origins);
@@ -500,9 +508,11 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       };
       /** Nothing half done may stay: neither a sign-in that isn't listed, nor a listed site's with other cookies. */
       const putBack = async (): Promise<void> => {
-        // What isn't listed goes with the lock that came.
-        if (round !== mine && old.length === 0) return;
-        if (!(await take(old).catch(() => false))) renew();
+        // A new store has nothing of it, and what isn't listed goes with the lock that came.
+        if (renewed !== store || (round !== mine && old.length === 0)) return;
+        const now = Date.now() / 1_000;
+        const back = await take(old.filter((cookie) => cookie.session || cookie.expires > now)).catch(() => false);
+        if (!back && renewed === store) renew();
       };
       let why: KeepRefusal | undefined;
       try {
@@ -539,15 +549,14 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     tell();
     // What the site has there is signed in as well. Other sites it went through may be in use in other tabs, so theirs stays.
     const left = !(await clearOut("own", new Set([site])).catch(() => false));
-    return { kept: true, saved: await saveNow(site, mine), left, also };
+    return { kept: true, saved: await saveNow(site, mine, before), left, also };
   }
 
   /** A lock that comes meanwhile saves it itself. */
-  async function saveNow(site: string, mine: number): Promise<boolean> {
+  async function saveNow(site: string, mine: number, before: number): Promise<boolean> {
     // Also when no cookie changed: the list did.
     if (round === mine) changes += 1;
     const upTo = changes;
-    const before = voided;
     try {
       if (round === mine) {
         const read = await inTurn(lasting);
@@ -558,7 +567,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       if (round === mine) return false;
     }
     await locking;
-    return filed >= upTo && filedSites.has(site);
+    return voided === before && filed >= upTo && filedSites.has(site);
   }
   function saveAgain(name: string): Promise<"saved" | "not-saved" | "locked"> {
     const mine = round;
@@ -566,7 +575,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       const site = listed.find((one) => one.name === name)?.site;
       if (!open || round !== mine || site === undefined) return "locked";
       used();
-      return (await saveNow(site, mine)) ? "saved" : "not-saved";
+      return (await saveNow(site, mine, voided)) ? "saved" : "not-saved";
     });
   }
 
