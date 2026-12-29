@@ -31,13 +31,13 @@ async function open(): Promise<Page> {
   return app.firstWindow();
 }
 const mainPid = (): Promise<number> => (app as ElectronApplication).evaluate(() => process.pid);
-const endHard = (what: readonly string[]): void => void execFileSync("taskkill.exe", ["/F", ...what], { stdio: "ignore" });
+const endHard = (what: readonly string[]): void => void execFileSync("taskkill.exe", ["/F", ...what], { stdio: "ignore", timeout: 30_000 });
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const percent = async (page: Page): Promise<number> => Number((await page.getByRole("progressbar").getAttribute("aria-valuenow", { timeout: 1000 }).catch(() => null)) ?? 0);
 const linux = async (): Promise<string> => (await studiosLinux()).state;
 
 test.afterAll(() => {
-  spawnSync("taskkill.exe", ["/F", "/T", "/IM", "electron.exe"], { stdio: "ignore" });
+  spawnSync("taskkill.exe", ["/F", "/T", "/IM", "electron.exe"], { stdio: "ignore", timeout: 30_000 });
   spawnSync("wsl.exe", ["--shutdown"], { stdio: "ignore", timeout: 30_000 });
 });
 
@@ -119,14 +119,14 @@ test("from the owner's yes to the running kernel, with everything breaking off o
   // Quit here and not with Playwright's own close: that waits for the keeper too, which stays.
   const pid = await mainPid();
   await (app as ElectronApplication).evaluate(({ app: studio }) => void setTimeout(() => studio.quit(), 0));
-  await expect.poll(() => execFileSync("tasklist.exe", ["/FI", `PID eq ${pid}`, "/NH"], { encoding: "utf8" }).includes(String(pid)), { timeout: 30_000 }).toBe(false);
+  await expect.poll(() => execFileSync("tasklist.exe", ["/FI", `PID eq ${pid}`, "/NH"], { encoding: "utf8", timeout: 20_000 }).includes(String(pid)), { timeout: 30_000 }).toBe(false);
   say("Studio is quit");
   page = await open();
   await expect(page.getByTestId("sidebar")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("windows-setup")).toHaveCount(0);
-  const next = spawnSync("reg.exe", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"], { encoding: "utf8" }).stdout;
+  const next = spawnSync("reg.exe", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"], { encoding: "utf8", timeout: 20_000 }).stdout;
   expect(next).not.toContain(NEXT_SIGN_IN);
   say("opened again: no setup page");
   // Playwright ends it by itself afterwards, and would wait for the keeper there as well.
-  spawnSync("taskkill.exe", ["/F", "/T", "/IM", "electron.exe"], { stdio: "ignore" });
+  spawnSync("taskkill.exe", ["/F", "/T", "/IM", "electron.exe"], { stdio: "ignore", timeout: 30_000 });
 });

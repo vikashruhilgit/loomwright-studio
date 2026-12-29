@@ -5,4 +5,5 @@ dist-listener/
 dist-wallet/
 release/
 test-results/
+test-results-first-start/
 playwright-report/

@@ -6,12 +6,14 @@
 //   reconnect that replays old events never moves it.
 // - The owner's hands come first. While they are typing, or a dialog is open, the window stays and the place is offered in
 //   one line instead. An empty message box with the cursor in it is not typing: that is where "show me" was just sent.
+//   A page in the owner's own tab that has the keyboard counts as typing: this window can't see what is typed there.
 // - A key or a click already on its way when the window moves was meant for the old screen: it does nothing (`handsOff`).
 // - The payload is data: `placeHash` rebuilds the place from a closed list, or there is nothing to open.
 import { useEffect, useRef, useState } from "react";
 import type { StudioBridge } from "../api/contract";
 import { handsOff, installHandsOff } from "../commands/hands-off";
 import { isEditableTarget, modalOpen } from "../commands/keyboard";
+import { useOwnTabs } from "../screens/browser/own-tabs";
 import { useLiveStore } from "../store/react";
 import { placeHash, placeText } from "./place";
 
@@ -39,6 +41,8 @@ function ownerBusy(lastKeyAt: number, sentAt: number): boolean {
 
 export function WrightOpens({ api }: { readonly api: StudioBridge }) {
   const { eventLog } = useLiveStore(api);
+  const inPage = useRef(false);
+  inPage.current = useOwnTabs(api).keyboard;
   const [offer, setOffer] = useState<Offer | null>(null);
   const [opened, setOpened] = useState("");
   const openedAt = useRef(Date.now());
@@ -74,7 +78,7 @@ export function WrightOpens({ api }: { readonly api: StudioBridge }) {
     const open = placeHash((newest.payload as { readonly place?: unknown } | null)?.place);
     if (open === undefined || open.hash === window.location.hash) return;
     const next = { hash: open.hash, text: placeText(open.place) };
-    if (ownerBusy(lastKey.current, lastEnter.current)) {
+    if (inPage.current || ownerBusy(lastKey.current, lastEnter.current)) {
       setOffer(next);
       return;
     }

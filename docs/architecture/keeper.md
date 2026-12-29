@@ -56,6 +56,8 @@ As [the host's page](host.md) asks. Electron can't say everything, and what it c
 
 The kernel's own lines and the keeper's (`keeper:`) go to `.loomwright-studio\logs\kernel.err.log` in the owner's home folder, which "Kernel log" opens. Past 5 MB it is kept as `kernel.err.log.1` and a new one begins.
 
+Studio's window adds lines of its own (`app:`): each time it starts a keeper, and how that one ended while Studio was open. "Ended, because one already runs" is the usual one when Studio is opened again. A keeper that is started and never says `keeper:` ended before its first line, and its number is then all there is. With no `app:` line, Studio didn't start one.
+
 ## Tests
 
 - `keeper.test.ts` tries each part on any computer, with a stand-in kernel.

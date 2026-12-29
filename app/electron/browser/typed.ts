@@ -1,0 +1,47 @@
+// What the owner typed in the address field: an address to open, or words to search for (D263).
+import { isIP } from "node:net";
+import { bareHost } from "./addresses";
+
+/** The owner's first choice of D263. Changing it comes with its setting. */
+const searchFor = (words: string): string => `https://duckduckgo.com/?q=${encodeURIComponent(words)}`;
+
+/** Written like a place: `name.example`, `localhost`, a number address, each with or without a port. */
+function namesPlace(text: string): boolean {
+  if (/\s|^[^/?#]*@/.test(text)) return false;
+  try {
+    const host = bareHost(new URL(`https://${text}`).hostname);
+    // `42`, `16:9` and `4.5/10` are numbers, though a browser reads each as an address. Only the short forms of this computer's own are taken for one.
+    if (/^\d+(?:\.\d+){0,2}\.?(?:[:/?#\\]|$)/.test(text)) return host.startsWith("127.") && /[.:/?#]/.test(text);
+    return host === "localhost" || isIP(host) !== 0 || /\.(?:xn--[a-z0-9-]+|[a-z]{2,})$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an address holds a name or a password, or can't be read, which is no reason to send it off either. */
+function holdsName(address: string): boolean {
+  try {
+    const { username, password } = new URL(address);
+    return username !== "" || password !== "";
+  } catch {
+    return true;
+  }
+}
+
+/** The address to open. A place on this computer stays an address, so that it is refused here and never sent to a search engine. */
+export function addressFor(typed: string): string | undefined {
+  const text = typed.trim();
+  if (text === "") return undefined;
+  // `about:`, `file:`, `javascript:` and the like are kept as they are: the check that follows refuses them.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^(?:about|blob|data|file|javascript|view-source):/i.test(text)) return text;
+  // A name and password before a site, and a name in the owner's own network with its port: neither goes to a search engine.
+  if (/^[^\s/:@]+:(?:\S.*)?@\S+$/.test(text) || /^(?=[^:]*[a-z])[a-z0-9-]+:\d{1,5}(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
+  // A name and password among other words, and a file of the owner's.
+  const secret = /(?:^|\s)([^\s/:@]+:\S*@\S+)/.exec(text)?.[1];
+  const signIn = secret === undefined || secret.includes("://") ? secret : `https://${secret}`;
+  if (signIn !== undefined && holdsName(signIn)) return signIn;
+  if (/^(?:~?\/|[a-z]:[\\/]|\\\\)/i.test(text)) return `file:${text}`;
+  if (/^::1(?:[/?#]|$)/.test(text)) return "https://[::1]";
+  if (isIP(text) === 6) return `https://[${text}]`;
+  return namesPlace(text) ? `https://${text}` : searchFor(text);
+}

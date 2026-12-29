@@ -21,6 +21,7 @@ import type { BrowserEvent } from "../electron/browser/types";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
+import { fetchAhead } from "./fixtures/fetch-ahead";
 
 /** Stands for what a page says: it must turn up nowhere but in answers and the browser's own profile. */
 const MARKER = "marker-7f3a-only-in-the-page";
@@ -281,6 +282,14 @@ test("refuses everything that is not the public web, also behind a name or a red
   await inPage(`Promise.allSettled([fetch("http://loop.test:${baitPort}/", { mode: "no-cors" }), fetch("http://localhost:${baitPort}/", { mode: "no-cors" }),
     new Promise((done) => { const s = new WebSocket("ws://127.0.0.1:${baitPort}/events/stream"); s.onerror = s.onclose = done; })]).then(() => 1)`);
   expect(await refusals()).toEqual(expect.arrayContaining(["private-address", "not-web"]));
+  // Nor by asking ahead, in the page or beside it.
+  const ahead = `http://127.0.0.1:${baitPort}/`;
+  PAGES["site.test/"] = (_req, res) => void res.writeHead(200, { "Content-Type": "text/html", Link: ["prefetch", "preload; as=script", "preconnect"].map((rel) => `<${ahead}>; rel=${rel}`) })
+    .end(`<!doctype html><title>x</title>${["prefetch", "preload", "modulepreload", "preconnect", "dns-prefetch", "prerender"].map((rel) => `<link rel="${rel}" as="script" href="${ahead}">`).join("")}
+      <script type="speculationrules">${JSON.stringify({ prefetch: [{ urls: [ahead], eagerness: "immediate" }], prerender: [{ urls: [ahead], eagerness: "immediate" }] })}</script>x`);
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await new Promise((done) => setTimeout(done, 1_500));
+  expect(arrived).toBe(0);
   // The page moving itself there ends it, with the reason.
   await inPage(`setTimeout(() => { location = "http://loop.test:${baitPort}/" }, 0); 1`);
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "private-address" });
@@ -349,6 +358,7 @@ test("reads a site's rules file before its pages, and goes by the name it reads 
 test("gives a page no permission, window, download, dialog, outside app, background code, Studio bridge or Node", async () => {
   PAGES["site.test/"] = html(`<iframe src="mailto:someone@example.test"></iframe><p>here</p>`);
   PAGES["site.test/file"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment; filename=x.bin" }).end("x");
+  PAGES["site.test/packed"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/signed-exchange;v=b3", "X-Content-Type-Options": "nosniff" }).end("x");
   PAGES["site.test/paper"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4");
   await start();
   await call("open", "http://site.test/");
@@ -370,6 +380,7 @@ test("gives a page no permission, window, download, dialog, outside app, backgro
   expect(await call("read")).toMatchObject({ ok: true, value: { address: "http://site.test/", text: "here" } });
   expect(readdirSync(profile, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("x.bin"))).toEqual([]);
   expect(await call("open", "http://site.test/paper")).toMatchObject({ ok: false, reason: "not-a-page" });
+  expect(await call("open", "http://site.test/packed")).toMatchObject({ ok: false, reason: "not-a-page" });
   expect(requests).not.toContain("site.test/popup");
 });
 
@@ -433,6 +444,28 @@ async function framesThatMovePage(): Promise<string[]> {
   }
   return moved;
 }
+
+test("a page is never fetched ahead of its opening", async () => {
+  const purposes: (string | undefined)[] = [];
+  PAGES["site.test/next"] = (req, res) => {
+    purposes.push(req.headers["sec-purpose"] as string | undefined);
+    html("Second page")(req, res);
+  };
+  PAGES["site.test/third"] = PAGES["site.test/next"];
+  PAGES["site.test/"] = html("here");
+  await start();
+  await call("open", "http://site.test/");
+  // Chromium fetches ahead only for a page in sight.
+  expect(await show()).toBe(true);
+  expect(await fetchAhead(app as ElectronApplication, "/next", { blocked: true })).toBe("PrefetchFailedNetError");
+  expect(purposes).toEqual([]);
+  await inPage("setTimeout(() => { location = '/next' }, 0); 1");
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "moved", address: "http://site.test/next" });
+  expect(purposes).toEqual([undefined]);
+  // The attempt is a real one: without Studio's block the page is fetched.
+  expect(await fetchAhead(app as ElectronApplication, "/third", { blocked: false })).toBe("PrefetchSuccessfulButNotUsed");
+  expect(purposes).toEqual([undefined, "prefetch"]);
+});
 
 test("no frame inside a page can move the page, by script, by a real click or by a link", async () => {
   test.setTimeout(120_000);

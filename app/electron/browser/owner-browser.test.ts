@@ -1,0 +1,756 @@
+// The owner's own tabs over a stand-in Electron: what they ask for, what is refused, and where the page lies. The real one is tried
+// in `e2e/own-tabs.spec.ts`.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { StudioWindow } from "../studio-window";
+
+type Listener = (...args: never[]) => unknown;
+const electron = vi.hoisted(() => {
+  class Emitter {
+    readonly listeners = new Map<string, Listener[]>();
+    on(event: string, listener: Listener): this {
+      this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+      return this;
+    }
+    emit(event: string, ...args: unknown[]): void {
+      for (const listener of this.listeners.get(event) ?? []) listener(...(args as never[]));
+    }
+  }
+  const made: FakeContents[] = [];
+  const hooks = { store: undefined as unknown as FakeStore, partitions: [] as unknown[] };
+  class FakeStore extends Emitter {
+    readonly web = new Map<string, Listener>();
+    readonly set = new Map<string, unknown>();
+    readonly webRequest = Object.fromEntries(["onBeforeRequest", "onBeforeSendHeaders", "onHeadersReceived"].map((name) => [name, (listener: Listener) => void this.web.set(name, listener)]));
+    setPermissionRequestHandler(handler: unknown): void { this.set.set("request", handler); }
+    setPermissionCheckHandler(handler: unknown): void { this.set.set("check", handler); }
+    setDevicePermissionHandler(handler: unknown): void { this.set.set("device", handler); }
+    setSpellCheckerEnabled(): void {}
+    async setProxy(proxy: unknown): Promise<void> { this.set.set("proxy", proxy); }
+  }
+  class FakeContents extends Emitter {
+    readonly id = made.length + 100;
+    readonly loads: string[] = [];
+    readonly did: string[] = [];
+    destroyed = false;
+    can = { back: false, forward: false };
+    openHandler: Listener = () => undefined;
+    readonly navigationHistory = { canGoBack: () => this.can.back, canGoForward: () => this.can.forward, goBack: () => void this.did.push("back"), goForward: () => void this.did.push("forward") };
+    constructor() { super(); made.push(this); }
+    setWebRTCIPHandlingPolicy(policy: string): void { this.did.push(policy); }
+    setWindowOpenHandler(handler: Listener): void { this.openHandler = handler; }
+    async loadURL(address: string): Promise<void> { this.loads.push(address); }
+    title = "";
+    getTitle(): string { return this.title; }
+    isLoading(): boolean { return false; }
+    isDestroyed(): boolean { return this.destroyed; }
+    focus(): void { this.did.push("focus"); this.emit("focus"); }
+    reload(): void { this.did.push("reload"); }
+    stop(): void { this.did.push("stop"); }
+    setAudioMuted(muted: boolean): void { this.did.push(muted ? "mute" : "unmute"); }
+    close(): void { this.destroyed = true; }
+  }
+  class WebContentsView {
+    readonly webContents = new FakeContents();
+    bounds: unknown;
+    constructor(readonly options: { webPreferences: Record<string, unknown> }) {}
+    setBounds(bounds: unknown): void { this.bounds = bounds; }
+  }
+  return { Emitter, FakeStore, WebContentsView, made, hooks };
+});
+vi.mock("electron", () => ({
+  WebContentsView: electron.WebContentsView,
+  session: { fromPartition: (...args: unknown[]) => (electron.hooks.partitions.push(args), (electron.hooks.store = new electron.FakeStore())) },
+}));
+const proxy = vi.hoisted(() => ({ closed: 0, given: undefined as unknown as { onRefused(host: string, reason: string): void } }));
+vi.mock("./guard-proxy", () => ({
+  startGuardProxy: async (given: typeof proxy.given) => {
+    proxy.given = given;
+    return { port: 4567, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
+  },
+}));
+const { createOwnerBrowser, MOST_TABS, oneLine, titleIn } = await import("./owner-browser");
+
+type View = InstanceType<typeof electron.WebContentsView>;
+function studio() {
+  const views: unknown[] = ["studio"];
+  const contents = Object.assign(new electron.Emitter(), { zoom: 1, sent: [] as unknown[], focused: 0, getZoomFactor: () => contents.zoom, sendInputEvent: (event: unknown) => void contents.sent.push(event), focus: () => { contents.focused += 1; contents.emit("focus"); } });
+  const window = Object.assign(new electron.Emitter(), {
+    webContents: contents,
+    views,
+    front: true,
+    isFocused: () => window.front,
+    isDestroyed: () => false,
+    getContentBounds: () => ({ x: 0, y: 0, width: 1000, height: 700 }),
+    contentView: {
+      addChildView: (view: unknown, at?: number) => {
+        if (views.includes(view)) views.splice(views.indexOf(view), 1);
+        views.splice(at ?? views.length, 0, view);
+      },
+      removeChildView: (view: unknown) => void views.splice(views.indexOf(view), 1),
+    },
+  });
+  return window;
+}
+
+let window: ReturnType<typeof studio>;
+let told: unknown[];
+let names: Record<string, string>;
+let browser: ReturnType<typeof createOwnerBrowser>;
+beforeEach(() => {
+  electron.made.length = 0;
+  electron.hooks.partitions.length = 0;
+  proxy.closed = 0;
+  // Its own, so that a timer of the test before can't reach it.
+  const own = (window = studio());
+  told = [];
+  names = {};
+  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
+  browser.attend(window as unknown as StudioWindow);
+});
+
+const PLACE = { x: 240, y: 40, width: 700, height: 600 };
+const tab = (at = 0) => browser.state().tabs[at];
+const settled = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+/** A tab with a page the owner looks at. */
+async function opened(address = "https://tidewater.example/"): Promise<(typeof electron.made)[number]> {
+  browser.act({ do: "new" });
+  const at = browser.state().tabs.findIndex((t) => t.id === browser.state().open);
+  browser.act({ do: "open", tab: browser.state().open, words: address });
+  await settled();
+  const contents = electron.made.at(-1) as (typeof electron.made)[number];
+  contents.emit("did-navigate", {}, address);
+  expect(tab(at)?.page).toBe(true);
+  return contents;
+}
+const request = (contentsId: number, url: string, resourceType = "mainFrame"): Promise<{ cancel?: boolean }> =>
+  new Promise((answer) => (electron.hooks.store.web.get("onBeforeRequest") as Listener)({ webContentsId: contentsId, url, resourceType } as never, answer as never));
+const press = (contents: (typeof electron.made)[number], input: Record<string, unknown>): boolean => {
+  let stopped = false;
+  contents.emit("before-input-event", { preventDefault: () => (stopped = true) }, { type: "keyDown", meta: false, control: false, alt: false, shift: false, isAutoRepeat: false, ...input });
+  return stopped;
+};
+
+describe("tabs", () => {
+  it("nothing is started until an address is opened", async () => {
+    browser.act({ do: "new" });
+    await settled();
+    expect(electron.hooks.partitions).toEqual([]);
+    expect(electron.made).toHaveLength(0);
+    expect(browser.state()).toMatchObject({ open: 1, tabs: [{ id: 1, page: false, address: "" }] });
+  });
+
+  it("the store is in memory, goes through the guard proxy alone, and gives no permission", async () => {
+    await opened();
+    expect(electron.hooks.partitions).toEqual([["studio-own-tabs", { cache: false }]]);
+    expect(electron.hooks.store.set.get("proxy")).toEqual({ mode: "fixed_servers", proxyRules: "http://127.0.0.1:4567", proxyBypassRules: "<-loopback>" });
+    const decide = vi.fn();
+    (electron.hooks.store.set.get("request") as Listener)({} as never, "media" as never, decide as never);
+    expect(decide).toHaveBeenCalledWith(false);
+    expect((electron.hooks.store.set.get("check") as () => boolean)()).toBe(false);
+    expect((electron.hooks.store.set.get("device") as () => boolean)()).toBe(false);
+  });
+
+  it("the page has no way into Studio", async () => {
+    await opened();
+    browser.put(PLACE, "none");
+    const view = window.views[1] as View;
+    expect(view.options.webPreferences).toMatchObject({ contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, webviewTag: false, plugins: false, devTools: false, disableDialogs: true });
+    expect(String(view.options.webPreferences.disableBlinkFeatures).split(",")).toEqual(expect.arrayContaining(["Prerender2", "FileSystemAccess", "FileSystemAccessLocal"]));
+    expect(view.options.webPreferences).not.toHaveProperty("preload");
+  });
+
+  it("closing picks the next one, then the one before, then Wright's", async () => {
+    for (let i = 0; i < 3; i += 1) browser.act({ do: "new" });
+    browser.act({ do: "pick", tab: 2 });
+    browser.act({ do: "close", tab: 2 });
+    expect(browser.state().open).toBe(3);
+    browser.act({ do: "close", tab: 3 });
+    expect(browser.state().open).toBe(1);
+    browser.act({ do: "close", tab: 1 });
+    expect(browser.state()).toEqual({ tabs: [], open: null, keyboard: false });
+  });
+
+  it("a closed tab's page is ended, and one closed while it starts never gets one", async () => {
+    const contents = await opened();
+    browser.act({ do: "close", tab: 1 });
+    expect(contents.destroyed).toBe(true);
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 2, words: "weather.example" });
+    browser.act({ do: "close", tab: 2 });
+    await settled();
+    expect(electron.made).toHaveLength(1);
+  });
+
+  it("anything else the window sends is ignored", async () => {
+    for (const raw of [null, 3, "new", {}, { do: "pick", tab: "1" }, { do: "open", tab: 9, words: "x" }, { do: "constructor" }]) browser.act(raw);
+    expect(browser.state().tabs).toEqual([]);
+    browser.act({ do: "new" });
+    for (const words of [3, null, "", "x".repeat(9_000)]) browser.act({ do: "open", tab: 1, words });
+    await settled();
+    expect(electron.made).toHaveLength(0);
+  });
+
+  it("back, forward, reload and stop reach the page, and only where there is a way", async () => {
+    const contents = await opened();
+    browser.act({ do: "back", tab: 1 });
+    contents.can = { back: true, forward: true };
+    for (const what of ["back", "forward", "reload", "stop"]) browser.act({ do: what, tab: 1 });
+    expect(contents.did.filter((d) => ["back", "forward", "reload", "stop"].includes(d))).toEqual(["back", "forward", "reload", "stop"]);
+    expect(tab()).toMatchObject({ back: true, forward: true });
+  });
+
+  it("a page loaded again keeps its name, though Chromium tells of no new title, and a new page doesn't take the last one's", async () => {
+    const contents = await opened("https://site.example/one");
+    contents.title = "site.example/one";
+    contents.emit("did-navigate", {}, "https://site.example/one");
+    expect(tab()?.title).toBe("");
+    contents.title = "One";
+    contents.emit("page-title-updated", {}, "One");
+    contents.emit("did-navigate", {}, "https://site.example/one");
+    expect(tab()?.title).toBe("One");
+    contents.title = "site.example/two";
+    contents.emit("did-navigate", {}, "https://site.example/two");
+    expect(tab()?.title).toBe("");
+  });
+  it("an address is no title", () => {
+    expect(titleIn("site.example", "https://site.example/")).toBe("");
+    expect(titleIn("http://site.example/a b", "http://site.example/a%20b")).toBe("");
+    expect(titleIn("site.example", "https://site.example/one")).toBe("site.example");
+    expect(titleIn("About: us", "https://site.example/")).toBe("About: us");
+  });
+  it("a title is one line of plain words", () => {
+    expect(oneLine("  Winter\n\u202Esailings\u0000 \u2028now ")).toBe("Winter sailings now");
+    expect(oneLine("é".repeat(500))).toHaveLength(200);
+  });
+
+  it("a page that closes itself takes its tab along, and nothing asks it for anything again", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    contents.destroyed = true;
+    contents.emit("destroyed");
+    expect(browser.state()).toEqual({ tabs: [], open: null, keyboard: false });
+    expect(window.views).toEqual(["studio"]);
+    window.emit("focus");
+    for (const what of ["back", "reload", "stop"]) browser.act({ do: what, tab: 1 });
+    expect(contents.did.filter((d) => ["back", "reload", "stop"].includes(d))).toEqual([]);
+  });
+
+  it("the tab that comes forward then takes no click for a moment", async () => {
+    await opened();
+    const second = await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    second.destroyed = true;
+    second.emit("destroyed");
+    expect(window.views.at(-1)).toBe("studio");
+    // What lies there now is Studio's own, and it takes none either.
+    const clicked = (type: string): boolean => {
+      let stopped = false;
+      window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type });
+      return !stopped;
+    };
+    expect([clicked("mouseUp"), clicked("mouseDown"), clicked("mouseUp"), clicked("mouseMove")]).toEqual([true, false, false, true]);
+    await new Promise((done) => setTimeout(done, 550));
+    expect(clicked("mouseDown")).toBe(true);
+    expect(window.views[0]).toBe("studio");
+    expect(window.views).toHaveLength(2);
+    // Nor can pages that close themselves one after another hold it up for longer.
+    const next = await opened("https://harbour.example/");
+    expect(window.views).toHaveLength(2);
+    next.destroyed = true;
+    next.emit("destroyed");
+    expect(clicked("mouseDown")).toBe(true);
+    // Unless the owner just clicked in it: a second click may be on its way.
+    const last = await opened("https://ferry.example/");
+    last.emit("input-event", {}, { type: "mouseDown" });
+    last.destroyed = true;
+    last.emit("destroyed");
+    expect(clicked("mouseDown")).toBe(false);
+  });
+
+  it("a page out of sight that closes itself holds no click back", async () => {
+    await opened();
+    const second = await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    browser.act({ do: "pick", tab: 1 });
+    second.destroyed = true;
+    second.emit("destroyed");
+    let stopped = false;
+    window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type: "mouseDown" });
+    expect(stopped).toBe(false);
+    expect(window.views[0]).toBe("studio");
+    expect(window.views).toHaveLength(2);
+  });
+
+  it("a page's notices are limited to one until the owner does something with it", async () => {
+    const contents = await opened();
+    const refusedMove = (): string | undefined => {
+      browser.act({ do: "dismiss", tab: 1 });
+      contents.emit("will-navigate", { preventDefault: () => undefined, url: "http://127.0.0.1/", isMainFrame: true });
+      return tab()?.trouble?.reason;
+    };
+    contents.can = { back: true, forward: true };
+    const own: [string, () => void][] = [
+      ["reload", () => browser.act({ do: "reload", tab: 1 })],
+      ["back", () => browser.act({ do: "back", tab: 1 })],
+      ["another address", () => browser.act({ do: "open", tab: 1, words: "weather.example" })],
+    ];
+    expect(refusedMove()).toBeDefined();
+    for (const [name, does] of own) {
+      expect(refusedMove(), name).toBeUndefined();
+      does();
+      expect(refusedMove(), name).toBeDefined();
+    }
+    await settled();
+  });
+
+  it("a flood of titles and addresses reaches the window seldom, and a huge address is cut there and nowhere else", async () => {
+    const contents = await opened();
+    await new Promise((done) => setTimeout(done, 150));
+    const before = told.length;
+    const long = `https://tidewater.example/?${"a".repeat(5_000)}`;
+    for (let i = 0; i < 1_000; i += 1) {
+      contents.emit("page-title-updated", {}, String(i));
+      contents.emit("did-navigate-in-page", {}, long, true);
+    }
+    await new Promise((done) => setTimeout(done, 150));
+    expect(told.length - before).toBeLessThanOrEqual(2);
+    expect(tab()?.title).toBe("999");
+    expect(tab()?.address).toHaveLength(2_048);
+    browser.act({ do: "open", tab: 1, words: tab()?.address });
+    await settled();
+    expect(contents.loads.at(-1)).toBe(long);
+  });
+
+  it("a first page that is stopped says so, and one that breaks off halfway stays", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    await settled();
+    const contents = electron.made[0] as (typeof electron.made)[number];
+    contents.emit("did-stop-loading");
+    expect(tab()?.trouble).toEqual({ reason: "could-not-load", instead: true });
+    contents.emit("did-navigate", {}, "https://tidewater.example/");
+    contents.emit("did-fail-load", {}, -101, "", "https://tidewater.example/", true);
+    expect(tab()).toMatchObject({ page: true, trouble: null });
+  });
+
+  it("pages are silent while Studio has no window", async () => {
+    const contents = await opened();
+    window.emit("close");
+    browser.attend(studio() as unknown as StudioWindow);
+    expect(contents.did.filter((d) => d.endsWith("mute"))).toEqual(["mute", "unmute"]);
+  });
+
+  it("quitting ends every page and the proxy", async () => {
+    const contents = await opened();
+    browser.stop();
+    expect(contents.destroyed).toBe(true);
+    expect(proxy.closed).toBe(1);
+    expect(browser.state()).toEqual({ tabs: [], open: null, keyboard: false });
+  });
+
+  it("quitting while the first page starts leaves nothing behind", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    browser.stop();
+    await settled();
+    expect(proxy.closed).toBe(1);
+    expect(electron.made).toHaveLength(0);
+  });
+});
+
+describe("what a page may reach", () => {
+  it("an address on this computer or its network is never asked for, typed or linked, and the page stays", async () => {
+    const contents = await opened();
+    browser.act({ do: "open", tab: 1, words: "http://127.0.0.1:4317/status" });
+    expect(contents.loads).toEqual(["https://tidewater.example/"]);
+    expect(tab()).toMatchObject({ address: "https://tidewater.example/", page: true, trouble: { reason: "private-address", instead: false } });
+    browser.act({ do: "dismiss", tab: 1 });
+    expect(tab()?.trouble).toBeNull();
+    const preventDefault = vi.fn();
+    contents.emit("will-navigate", { url: "http://[::1]/", preventDefault });
+    contents.emit("will-redirect", { url: "http://localhost/", isMainFrame: true, preventDefault });
+    expect(tab()?.trouble?.reason).toBe("private-address");
+    // A page alone gets one notice; the next needs the owner's press.
+    browser.act({ do: "dismiss", tab: 1 });
+    contents.emit("will-navigate", { url: "http://localhost/", preventDefault });
+    expect(tab()?.trouble).toBeNull();
+    contents.emit("input-event", {}, { type: "mouseUp" });
+    contents.emit("will-navigate", { url: "mailto:someone@tidewater.example", preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(4);
+    expect(tab()?.trouble).toEqual({ reason: "outside-app", instead: false });
+  });
+
+  it("a name that leads to a private address is refused, and the owner is told why", async () => {
+    const contents = await opened();
+    names["inside.example"] = "10.0.0.7";
+    expect(await request(contents.id, "https://inside.example/")).toEqual({ cancel: true });
+    contents.emit("did-fail-provisional-load", {}, -20, "", "https://inside.example/", true);
+    expect(tab()).toMatchObject({ page: false, address: "https://inside.example/", trouble: { reason: "private-address", instead: true } });
+    // The next page isn't judged by the last one's refusal.
+    expect(await request(contents.id, "https://tidewater.example/")).toEqual({ cancel: false });
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://tidewater.example/", true);
+    expect(tab()?.trouble?.reason).toBe("not-found");
+  });
+
+  it("the parts of a page are held to the same addresses, WebSockets too", async () => {
+    const contents = await opened();
+    for (const url of ["http://192.168.1.1/", "ws://127.0.0.1:4317/", "wss://localhost/", "http://2130706433/", "file:///etc/passwd", "chrome://settings"]) expect(await request(contents.id, url, "xhr")).toEqual({ cancel: true });
+    for (const url of ["https://cdn.example/a.js", "wss://live.example/", "data:image/png;base64,", "blob:https://tidewater.example/1"]) expect(await request(contents.id, url, "xhr")).toEqual({ cancel: false });
+    expect(await request(999, "https://tidewater.example/")).toEqual({ cancel: true });
+  });
+
+  it("no background worker, and every page is told it may show no dialog, beside its own rules", async () => {
+    await opened();
+    const web = electron.hooks.store.web;
+    const answer = vi.fn();
+    (web.get("onBeforeSendHeaders") as Listener)({ requestHeaders: { "Service-Worker": "script" } } as never, answer as never);
+    expect(answer).toHaveBeenCalledWith({ cancel: true });
+    // Nor does a page come in ahead of its opening: it would open without the rules below.
+    const ahead = vi.fn();
+    (web.get("onBeforeSendHeaders") as Listener)({ requestHeaders: { "Sec-Purpose": "prefetch" } } as never, ahead as never);
+    expect(ahead).toHaveBeenCalledWith({ cancel: true });
+    (web.get("onHeadersReceived") as Listener)({ resourceType: "mainFrame", responseHeaders: { "Content-Security-Policy": ["img-src 'self'"], "Permissions-Policy": ["picture-in-picture=("], a: ["b"] } } as never, answer as never);
+    const headers = (answer.mock.calls[1]?.[0] as { responseHeaders: Record<string, string[]> }).responseHeaders;
+    expect(headers["permissions-policy"]).toEqual(["picture-in-picture=()"]);
+    expect(headers).not.toHaveProperty("Permissions-Policy");
+    const packed = vi.fn();
+    (web.get("onHeadersReceived") as Listener)({ resourceType: "mainFrame", responseHeaders: { "content-type": ["application/signed-exchange;v=b3"] } } as never, packed as never);
+    expect(packed).toHaveBeenCalledWith({ cancel: true });
+    expect(headers["a"]).toEqual(["b"]);
+    expect(headers["content-security-policy"]).toEqual(["img-src 'self'", expect.stringMatching(/^sandbox (?!.*allow-modals)/)]);
+  });
+
+  it("a download is stopped and said", async () => {
+    const contents = await opened();
+    const preventDefault = vi.fn();
+    electron.hooks.store.emit("will-download", { preventDefault }, {}, contents);
+    expect(preventDefault).toHaveBeenCalled();
+    expect(tab()?.trouble).toEqual({ reason: "download", instead: false });
+  });
+
+  it("a PDF is refused, in the page and in a frame of it", async () => {
+    const contents = await opened();
+    const answer = vi.fn();
+    for (const resourceType of ["subFrame", "mainFrame"]) (electron.hooks.store.web.get("onHeadersReceived") as Listener)({ resourceType, webContentsId: contents.id, responseHeaders: { "Content-Type": ["application/pdf; x"] } } as never, answer as never);
+    expect(answer.mock.calls).toEqual([[{ cancel: true }], [{ cancel: true }]]);
+    contents.emit("did-fail-provisional-load", {}, -20, "", "https://tidewater.example/a.pdf", true);
+    expect(tab()?.trouble).toEqual({ reason: "not-a-page", instead: true });
+  });
+
+  it("only the guard proxy gets its password, and no site a certificate", async () => {
+    const contents = await opened();
+    const event = { preventDefault: vi.fn() };
+    const answer = vi.fn();
+    contents.emit("login", event, {}, { isProxy: true, host: "127.0.0.1", port: 4567 }, answer);
+    contents.emit("login", event, {}, { isProxy: false, host: "127.0.0.1", port: 4567 }, answer);
+    contents.emit("login", event, {}, { isProxy: true, host: "127.0.0.1", port: 80 }, answer);
+    contents.emit("select-client-certificate", event, "", [], answer);
+    expect(answer.mock.calls).toEqual([["u", "p"], [], [], [null]]);
+  });
+});
+
+describe("a window a page opens", () => {
+  const open = (contents: (typeof electron.made)[number], url: string, disposition = "foreground-tab"): unknown => contents.openHandler({ url, disposition } as never);
+
+  it("is a tab beside it, right after the owner's own click, and one for each", async () => {
+    const contents = await opened();
+    browser.act({ do: "new" });
+    browser.act({ do: "pick", tab: 1 });
+    expect(open(contents, "https://weather.example/")).toEqual({ action: "deny" });
+    expect(browser.state().tabs).toHaveLength(2);
+    contents.emit("input-event", {}, { type: "mouseUp" });
+    open(contents, "https://weather.example/");
+    open(contents, "https://again.example/");
+    expect(browser.state().tabs.map((t) => t.id)).toEqual([1, 3, 2]);
+    expect(browser.state().open).toBe(3);
+  });
+
+  it("typing in the page isn't a press, Enter is", async () => {
+    const contents = await opened();
+    for (const input of [{ key: "x" }, { key: " " }, { key: "Enter", isAutoRepeat: true }]) press(contents, input);
+    contents.emit("input-event", {}, { type: "keyDown" });
+    open(contents, "https://weather.example/");
+    expect(browser.state().tabs).toHaveLength(1);
+    press(contents, { key: "Enter" });
+    open(contents, "https://weather.example/");
+    expect(browser.state().tabs).toHaveLength(2);
+  });
+
+  it("stays behind when the owner asked for that", async () => {
+    const contents = await opened();
+    contents.emit("input-event", {}, { type: "mouseUp" });
+    open(contents, "https://weather.example/", "background-tab");
+    expect(browser.state()).toMatchObject({ open: 1, tabs: [{ id: 1 }, { id: 2 }] });
+  });
+
+  it("isn't opened on a refused address or past the most tabs", async () => {
+    const contents = await opened();
+    contents.emit("input-event", {}, { type: "mouseUp" });
+    open(contents, "http://localhost:4317/");
+    expect(browser.state().tabs).toHaveLength(1);
+    expect(tab()?.trouble).toEqual({ reason: "private-address", instead: false });
+    for (let i = 0; i < MOST_TABS + 3; i += 1) browser.act({ do: "new" });
+    expect(browser.state().tabs).toHaveLength(MOST_TABS);
+  });
+});
+
+describe("the page's place", () => {
+  it("lies above Studio, and below it while Studio draws over it", async () => {
+    await opened();
+    expect(browser.put(PLACE, "none")).toBe(true);
+    const view = window.views[1] as View;
+    expect(view.bounds).toEqual(PLACE);
+    browser.put(PLACE, "over");
+    expect(window.views).toEqual([view, "studio"]);
+    browser.put(PLACE, "none");
+    expect(window.views).toEqual(["studio", view]);
+    // A word it doesn't know is never read as free.
+    browser.put(PLACE, true);
+    expect(window.views).toEqual([view, "studio"]);
+    expect(browser.put(null, "none")).toBe(false);
+    expect(window.views).toEqual(["studio"]);
+  });
+
+  it("only the open tab's page is in the window; none is for Wright's, an empty tab or a failure", async () => {
+    const first = await opened();
+    await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    expect((window.views[1] as View).webContents).not.toBe(first);
+    browser.act({ do: "pick", tab: 1 });
+    expect((window.views[1] as View).webContents).toBe(first);
+    first.emit("did-fail-provisional-load", {}, -106, "", "https://tidewater.example/", true);
+    expect(window.views).toEqual(["studio"]);
+    browser.act({ do: "pick", tab: 2 });
+    expect(window.views).toHaveLength(2);
+    browser.act({ do: "wright" });
+    expect(window.views).toEqual(["studio"]);
+    browser.act({ do: "new" });
+    expect(window.views).toEqual(["studio"]);
+  });
+
+  it("is given up when the window closes or Studio's own page is loaded anew", async () => {
+    await opened();
+    browser.put(PLACE, "none");
+    window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    expect(window.views).toHaveLength(2);
+    window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    expect(window.views).toEqual(["studio"]);
+    browser.put(PLACE, "none");
+    window.emit("close");
+    expect(window.views).toEqual(["studio"]);
+  });
+});
+
+describe("the keyboard", () => {
+  const focuses = (contents: (typeof electron.made)[number]): number => contents.did.filter((d) => d === "focus").length;
+
+  it("goes to the page the owner's typed address opened, unless they pressed something in Studio since", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    await settled();
+    const contents = electron.made[0] as (typeof electron.made)[number];
+    contents.emit("did-navigate", {}, "https://tidewater.example/");
+    expect(focuses(contents)).toBe(0);
+    // The window makes room for it once it knows of the page.
+    browser.put(PLACE, "none");
+    expect(focuses(contents)).toBe(1);
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    window.webContents.emit("before-input-event", {}, { type: "keyDown", key: "a" });
+    contents.emit("did-navigate", {}, "https://weather.example/");
+    expect(focuses(contents)).toBe(1);
+  });
+
+  it("stays where the owner took it while a typed address still loads", async () => {
+    const first = await opened();
+    const second = await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    const had = (): number => focuses(first);
+    const before = had();
+    const arrive = (): void => first.emit("did-navigate", {}, "https://ferry.example/");
+    const ask = (): void => {
+      browser.act({ do: "pick", tab: 1 });
+      browser.act({ do: "open", tab: 1, words: "ferry.example" });
+    };
+    // They went on in another tab, and that one then closes itself.
+    ask();
+    browser.act({ do: "pick", tab: 2 });
+    second.focus();
+    arrive();
+    second.destroyed = true;
+    second.emit("destroyed");
+    await new Promise((done) => setTimeout(done, 550));
+    expect(window.views).toHaveLength(2);
+    expect(had()).toBe(before);
+    // They clicked into something of Studio's while a message lay over the page.
+    ask();
+    browser.put(PLACE, "over");
+    arrive();
+    window.webContents.emit("input-event", {}, { type: "mouseDown" });
+    browser.put(PLACE, "none");
+    expect(had()).toBe(before);
+    // They went to another app: it has the keyboard when they come back.
+    ask();
+    window.front = false;
+    const studioHad = window.webContents.focused;
+    arrive();
+    expect(had()).toBe(before);
+    window.front = true;
+    window.emit("focus");
+    expect(had()).toBe(before + 1);
+    // And nothing brings Studio's window before the app they are in.
+    window.emit("blur");
+    window.front = false;
+    first.emit("render-process-gone");
+    expect(window.webContents.focused).toBe(studioHad);
+  });
+
+  it("a page that had it and closed itself while the owner was in another app leaves it to nobody else", async () => {
+    const first = await opened();
+    const second = await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    second.focus();
+    window.emit("blur");
+    window.front = false;
+    second.destroyed = true;
+    second.emit("destroyed");
+    await new Promise((done) => setTimeout(done, 550));
+    window.front = true;
+    window.emit("focus");
+    expect(window.views).toHaveLength(2);
+    expect(focuses(first)).toBe(0);
+  });
+
+  it("goes along into a tab the page itself opened, also with keys pressed meanwhile", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    contents.emit("input-event", {}, { type: "mouseUp" });
+    contents.openHandler({ url: "https://weather.example/", disposition: "foreground-tab" } as never);
+    await settled();
+    window.webContents.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+    const opened2 = electron.made[1] as (typeof electron.made)[number];
+    opened2.emit("did-navigate", {}, "https://weather.example/");
+    expect(focuses(opened2)).toBe(1);
+  });
+
+  it("Studio's own keys reach Studio, the page keeps the others, and the brackets go back and forward", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.can = { back: true, forward: true };
+    contents.focus();
+    expect(press(contents, { key: "a" })).toBe(false);
+    expect(press(contents, { key: "c", meta: true })).toBe(false);
+    expect(press(contents, { key: "[", meta: true })).toBe(true);
+    expect(contents.did).toContain("back");
+    expect(window.webContents.sent).toEqual([]);
+    expect(press(contents, { key: "K", meta: true, shift: true })).toBe(true);
+    expect(window.webContents.focused).toBe(1);
+    expect(window.webContents.sent).toEqual([{ type: "keyDown", keyCode: "k", modifiers: ["meta", "shift"] }]);
+  });
+
+  it("comes back to the page with the window, and to Studio when a dialog lies over it or the tab is closed", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    const had = focuses(contents);
+    window.emit("blur");
+    window.webContents.focus();
+    window.emit("focus");
+    expect(focuses(contents)).toBe(had + 1);
+    const before = window.webContents.focused;
+    browser.put(PLACE, "over");
+    expect(window.webContents.focused).toBe(before);
+    browser.put(PLACE, "dialog");
+    expect(window.webContents.focused).toBe(before + 1);
+    browser.put(PLACE, "none");
+    contents.focus();
+    browser.act({ do: "close", tab: 1 });
+    expect(window.webContents.focused).toBe(before + 2);
+  });
+
+  it("what was being typed in a page that goes away doesn't land in Studio, until the owner pauses or clicks", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      const contents = await opened();
+      browser.put(PLACE, "none");
+      contents.focus();
+      const key = (input: Record<string, unknown>): boolean => {
+        let dropped = false;
+        window.webContents.emit("before-input-event", { preventDefault: () => (dropped = true) }, { type: "keyDown", meta: false, control: false, ...input });
+        return dropped;
+      };
+      expect(browser.state().keyboard).toBe(true);
+      contents.emit("render-process-gone");
+      expect(browser.state().keyboard).toBe(false);
+      expect(key({ key: "/" })).toBe(true);
+      vi.advanceTimersByTime(800);
+      expect(key({ key: "Enter" })).toBe(true);
+      expect(key({ key: "Enter", meta: true })).toBe(true);
+      // A paste was meant for the page, and lets nothing after it through.
+      expect(key({ key: "v", meta: true })).toBe(true);
+      expect(key({ key: "h", meta: true })).toBe(false);
+      expect(key({ key: "Enter" })).toBe(true);
+      vi.advanceTimersByTime(950);
+      expect(key({ key: "a" })).toBe(false);
+      browser.act({ do: "reload", tab: 1 });
+      contents.focus();
+      browser.put(PLACE, "dialog");
+      expect(key({ key: "a" })).toBe(true);
+      expect(key({ key: "Meta", meta: true })).toBe(false);
+      expect(key({ key: "a" })).toBe(true);
+      // The kill switch, and the keys for the question it asks.
+      expect(key({ key: "k", meta: true, shift: true })).toBe(false);
+      expect(key({ key: "Enter" })).toBe(false);
+      contents.focus();
+      browser.put(PLACE, "none");
+      browser.put(PLACE, "dialog");
+      expect(key({ key: "a" })).toBe(true);
+      window.webContents.emit("input-event", {}, { type: "mouseDown" });
+      expect(key({ key: "a" })).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("on Windows the menus' key is Control, and what types a letter with it is typing", async () => {
+    window = studio();
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    browser.attend(window as unknown as StudioWindow);
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    contents.emit("render-process-gone");
+    const key = (input: Record<string, unknown>): boolean => {
+      let dropped = false;
+      window.webContents.emit("before-input-event", { preventDefault: () => (dropped = true) }, { type: "keyDown", meta: false, control: true, alt: false, ...input });
+      return dropped;
+    };
+    expect(key({ key: "@", alt: true })).toBe(true);
+    expect(key({ key: "v" })).toBe(true);
+    expect(key({ key: "\u043c" })).toBe(true);
+    expect(key({ key: "K", shift: true })).toBe(false);
+    expect(key({ key: "a", control: false })).toBe(false);
+  });
+
+  it("a key of Studio's pressed in the page is followed by typing in Studio, with nothing dropped", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.focus();
+    press(contents, { key: "k", meta: true });
+    const preventDefault = vi.fn();
+    window.webContents.emit("before-input-event", { preventDefault }, { type: "keyDown", key: "b" });
+    expect(preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("a swipe over the page is the page's, and Studio's anywhere else", async () => {
+    expect(browser.swipe("back")).toBe(false);
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    contents.can.back = true;
+    expect(browser.swipe("back")).toBe(true);
+    expect(contents.did).toContain("back");
+    browser.act({ do: "wright" });
+    expect(browser.swipe("back")).toBe(false);
+  });
+});

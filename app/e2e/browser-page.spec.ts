@@ -70,7 +70,7 @@ test("at work: one row of 40 points, the page to the window's edges, and Stop en
   await expect(page.locator(".titlebar")).toHaveCount(0);
   // The Mac drags the window by the row; its button must still take a click.
   expect(await row.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-app-region"))).toBe("drag");
-  await expect(page.getByRole("list", { name: "Tabs" }).getByRole("button")).toHaveAccessibleName("Wright · reading");
+  await expect(page.getByRole("list", { name: "Tabs" }).getByRole("button").first()).toHaveAccessibleName("Wright · reading");
   await expect.poll(async () => (await sign(app as ElectronApplication))?.items.map((i) => i.label)).toEqual(["Wright is using Studio's browser", "Show it", "Stop"]);
   const dir = process.env.BROWSER_PAGE_SHOTS ?? info.outputPath("shots");
   mkdirSync(dir, { recursive: true });
