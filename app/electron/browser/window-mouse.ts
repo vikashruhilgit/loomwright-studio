@@ -37,7 +37,8 @@ const NO_DRAGGING = DRAWN.map((what) => `*${what}{-webkit-app-region:no-drag!imp
 
 /**
  * For a page the owner uses: each document it opens gets a rule above the page's own styles. That is a rule and not a lock; the
- * keys for another screen and for closing the tab work in any page.
+ * keys for another screen and for closing the tab work in any page. Its frames don't get the rule: Chromium tells a window only of
+ * the places in a page's own document (152: `WebViewImpl::DraggableRegionsChanged`).
  */
 export function noDragging(contents: WebContents): void {
   const rule = (): void => void contents.insertCSS(NO_DRAGGING, { cssOrigin: "user" }).catch(() => undefined);
