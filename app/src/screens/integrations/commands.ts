@@ -18,7 +18,7 @@
 //                           enabled only while a token is in use, the kernel is reachable and no App is
 //                           connected (the detail pane's "Switch to GitHub App"): it opens the App setup
 //                           dialog over the token, which stays in use until the install succeeds
-//   Connect Gmail / Connect Jira / Connect ClickUp / Connect Slack
+//   Connect Gmail / Connect Google Calendar / Connect Jira / Connect ClickUp / Connect Slack
 //                           (phase 8) disabled only while the kernel is unreachable; they select the connector and press
 //                           its Connect, the same handler as the pane's button (a connected one just shows its pane)
 //   Choose who approves a merge  disabled while the kernel is unreachable; shows GitHub's repos and each one's rule
@@ -47,6 +47,8 @@ export interface IntegrationsCommandHandlers {
   readonly connectSlack: () => void;
   /** The Gmail pane, and its Connect when Gmail is not connected: the setup steps when Studio has no key yet (D212). */
   readonly connectGmail: () => void;
+  /** The Google Calendar pane, which asks what to connect with (D265); a sign-in that ended or was left is taken up again. */
+  readonly connectCalendar: () => void;
   /** GitHub's repos and who approves a merge in each. */
   readonly mergeRules: () => void;
 }
@@ -139,6 +141,14 @@ export function integrationsCommands(flags: () => IntegrationsCommandFlags, hand
       keywords: ["google", "email", "mail", "mailbox", "drafts", "integration", "connector"],
       enabled: () => !flags().offline,
       run: () => handlers().connectGmail(),
+    },
+    {
+      id: "integrations.connect-google-calendar",
+      title: "Connect Google Calendar",
+      group: INTEGRATIONS_GROUP,
+      keywords: ["google", "calendar", "events", "appointments", "integration", "connector"],
+      enabled: () => !flags().offline,
+      run: () => handlers().connectCalendar(),
     },
     {
       id: "integrations.merge-rules",

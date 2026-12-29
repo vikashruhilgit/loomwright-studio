@@ -8,6 +8,7 @@
 import type { ReactNode } from "react";
 import type { Approval, EmailFailureReason, StudioBridge } from "../../api/contract";
 import { openExternalUrl } from "../integrations/actions";
+import { gmailAccountHash } from "../integrations/gmail-link";
 import { CheckGlyph, ExternalGlyph, ExternalLink, WarnGlyph } from "../integrations/parts";
 import { Button } from "../../components/Button/Button";
 import { FailureInfo } from "../../components/Failure/Failure";
@@ -218,7 +219,7 @@ export function OpenInGmail({ api, url, children }: { readonly api: StudioBridge
 
 export interface EmailCardProps {
   readonly api: StudioBridge;
-  readonly approval: Pick<Approval, "status" | "email_send" | "email_needs" | "requested_at" | "gmail_always">;
+  readonly approval: Pick<Approval, "status" | "email_send" | "email_needs" | "email_account" | "requested_at" | "gmail_always">;
   readonly email: EmailApproval;
 }
 
@@ -236,7 +237,14 @@ export function EmailCard({ api, approval, email }: EmailCardProps) {
     <div className="approvals-email" data-testid="email-card" data-stage={email.stage} data-outcome={ended?.outcome}>
       {pending && email.stage === "send" ? (
         <p className="approvals-email-from" data-testid="email-from">
-          Goes from <b>{printable(email.mailbox)}</b>
+          <span>
+            Goes from <b>{printable(email.mailbox)}</b>
+          </span>
+          {approval.email_account === undefined ? null : (
+            <a className="approvals-link" href={gmailAccountHash(approval.email_account)} data-testid="email-account">
+              See this account
+            </a>
+          )}
         </p>
       ) : null}
       {!pending ? (

@@ -1123,7 +1123,7 @@ describe("needs_permissions (D39)", () => {
 describe("the four routes (AC11)", () => {
   it("GET /connectors answers [] with none, then every row in the Connector shape", async () => {
     const c = connector();
-    expect(await call(c, "GET", "/connectors")).toEqual({ status: 200, body: { connectors: [], mcp_connections: [] } });
+    expect(await call(c, "GET", "/connectors")).toEqual({ status: 200, body: { connectors: [], mcp_connections: [], mcp_former: [] } });
     await call(c, "POST", "/connectors/github/token", { token: GOOD });
     const res = await call(c, "GET", "/connectors");
     const list = (res.body as { connectors: Record<string, unknown>[] }).connectors;

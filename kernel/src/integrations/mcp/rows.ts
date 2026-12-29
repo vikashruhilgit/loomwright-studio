@@ -14,6 +14,7 @@
 // only types, the connector kinds and the store: never the Agent SDK, the
 // session manager or `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the
 // registry's module graph).
+import { randomBytes } from "node:crypto";
 import type { Store } from "../../store/store.js";
 import { CONNECTOR_KINDS } from "../types.js";
 import type { ConnectorKind, ConnectorStatus } from "../types.js";
@@ -23,7 +24,7 @@ import { GMAIL_OPTIONAL_PERMISSIONS } from "./gmail.js";
 export type McpKind = Exclude<ConnectorKind, "github">;
 
 /** Every `McpKind`, in `CONNECTOR_KINDS`' order. */
-export const MCP_KINDS: readonly McpKind[] = Object.freeze((CONNECTOR_KINDS as readonly ConnectorKind[]).filter((kind): kind is McpKind => kind !== "github"));
+export const MCP_KINDS: readonly McpKind[] = Object.freeze(CONNECTOR_KINDS.filter((kind): kind is McpKind => kind !== "github"));
 
 /**
  * One connection of a service (D226). `slot` is empty for a service's first account, and 8 random hex digits for a later
@@ -106,9 +107,11 @@ export interface McpRow {
   readonly token_expiry: string | null;
   /** The address of the account the sign-in is for, when the service names one (`account.ts`); kept until the owner disconnects. */
   readonly account_address: string | null;
+  /** The account it was for until the owner disconnected it: only to say which one is gone. */
+  readonly former_address: string | null;
 }
 
-const COLUMNS = "id, kind, slot, server_url, status, granted_tools, token_expiry, account_address";
+const COLUMNS = "id, kind, slot, server_url, status, granted_tools, token_expiry, account_address, former_address";
 
 /** The row of `target`, or `undefined`. */
 export function mcpRow(store: Store, target: McpTarget): McpRow | undefined {
@@ -122,6 +125,25 @@ export function mcpRows(store: Store): McpRow[] {
     .prepare<[], McpRow>(`SELECT ${COLUMNS} FROM mcp_connections ORDER BY id`)
     .all()
     .filter((row) => isMcpKind(row.kind));
+}
+
+/** Whether a sign-in was made with `row` and not disconnected since; one that needs the owner is still theirs. */
+export function isSignedIn(row: Pick<McpRow, "status"> | undefined): boolean {
+  return isUsableMcpStatus(row?.status) || row?.status === "expired";
+}
+
+/** A `slot` for one more account. */
+export const newSlot = (): string => randomBytes(4).toString("hex");
+
+/** The later connection of `kind` whose setup was begun and never finished: there is one at a time. */
+const begun = (rows: readonly McpRow[]): McpRow | undefined => rows.find((row) => row.slot !== "" && !isSignedIn(row) && row.former_address === null);
+
+/** Where the setup of an account of `kind` that isn't connected yet is, or would be; `undefined` when none was begun beside the connected ones. */
+export function setupAccount(store: Store, kind: McpKind): McpAccount | undefined {
+  const rows = mcpRows(store).filter((row) => row.kind === kind);
+  const row = begun(rows);
+  if (row !== undefined) return { kind, slot: row.slot };
+  return rows.some(isSignedIn) ? undefined : { kind, slot: "" };
 }
 
 /** The connection of `kind` for the account `address`, whatever its status and the letter case; `undefined` when none is. */

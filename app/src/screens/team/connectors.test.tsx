@@ -14,7 +14,7 @@ import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge, Responder } from "../../store/fake-bridge";
-import { CapabilityList, capabilityState, changeCapabilityGrant, changeMcpGrant, mcpGrantRows, otherToolsSummary } from "./Connectors";
+import { CapabilityList, Connectors, capabilityState, changeCapabilityGrant, changeMcpGrant, mcpGrantRows, otherToolsSummary } from "./Connectors";
 import { type ConnectorsState, connectorStateText, githubGranted, mcpToolsHeld } from "./model";
 import { TeamView } from "./TeamView";
 
@@ -449,6 +449,39 @@ describe("mcpToolsHeld and mcpGrantRows", () => {
     expect(mcpGrantRows({ status: "loading" }, content)).toEqual([]);
     // Settings not read: the grant is unknown, never empty.
     expect(mcpGrantRows(state([mcpRow("jira", JIRA_TOOLS)]), undefined)[0]?.held).toBeUndefined();
+  });
+});
+
+describe("several mailboxes (D226)", () => {
+  const box = (id: number, address: string): McpConnection => ({ ...mcpRow("jira", ["email_search"]), id, kind: "gmail", account_address: address, first: id === 1 });
+  const state: ConnectorsState = { status: "ok", connectors: { connectors: [], mcp_connections: [box(1, "Sam@example.test"), box(2, "studio@example.test")] } };
+  const held = (gmail: unknown) => mcpGrantRows(state, { connectors: { gmail } }).map((r) => r.held);
+
+  it("each is a row of its own with its own ticks; plain ticks are the first account's", () => {
+    expect(held({ "sam@example.test": ["email_search"], "studio@example.test": [] })).toEqual([["email_search"], []]);
+    expect(held({ "studio@example.test": ["email_search"] })).toEqual([[], ["email_search"]]);
+    expect(held(["email_search"])).toEqual([["email_search"], []]);
+  });
+
+  it("the row says its address, and a tick names it", () => {
+    const changed: unknown[] = [];
+    render(<Connectors granted lead={false} level="none" state={state} busy={false} onChange={() => {}} mcp={mcpGrantRows(state, { connectors: { gmail: [] } })} onMcpChange={(...args) => changed.push(args)} />);
+    expect(screen.getByTestId("team-connector-mcp-gmail-2").textContent).toContain("Gmail, studio@example.test");
+    fireEvent.click(within(screen.getByTestId("team-connector-mcp-gmail-2-tools")).getByRole("checkbox"));
+    expect(changed).toEqual([["gmail", ["email_search"], "studio@example.test"]]);
+  });
+});
+
+describe("Google Calendar (D265)", () => {
+  it("is one row with its account and one tick, which names no address", () => {
+    const tools = ["calendar_list", "calendar_read"];
+    const row: McpConnection = { ...mcpRow("jira", tools), id: 50, kind: "google_calendar", account_address: "owner@example.test", capabilities: [{ id: "read", label: "Read the calendar", changes: false, tools }], other_tools: [] };
+    const state: ConnectorsState = { status: "ok", connectors: { connectors: [], mcp_connections: [row] } };
+    const changed: unknown[][] = [];
+    render(<Connectors granted lead={false} level="none" state={state} busy={false} onChange={() => {}} mcp={mcpGrantRows(state, { connectors: {} })} onMcpChange={() => {}} onCapabilityChange={(on, capability, ticked) => changed.push([on.kind, on.mailbox, capability.id, ticked])} />);
+    expect(screen.getByTestId("team-connector-mcp-google_calendar").textContent).toContain("Google Calendar, owner@example.test");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Read the calendar/ }));
+    expect(changed).toEqual([["google_calendar", undefined, "read", true]]);
   });
 });
 

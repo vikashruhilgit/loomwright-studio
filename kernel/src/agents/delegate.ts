@@ -16,16 +16,17 @@
 // session handles (an owner's message is 0); a session with no row (a
 // playbook fire, a dry run) counts 0. The delegation's depth is the caller's
 // plus 1. Mechanism only (invariant 1): the limit is the CALLER's own
-// `limits.delegation_depth` (`./settings.ts`); unset, or settings that do not
-// read `ok`, means no limit. The kernel picks none.
+// `limits.delegation_depth` (`./settings.ts`). Unset, or settings that do not
+// read `ok`, the agent has no limit of its own, and only the fixed stop of a
+// runaway chain applies (`MAX_AGENT_CHAIN`, D268).
 //
 // Checks, in order, each a refusal (`DELEGATION_REFUSALS`): `no_agent` (the
 // session has no agent), `self_delegation`, `no_such_agent` (neither `wright`
 // nor a registered row), `agent_off` (registered, not routable),
 // `workspace_not_listed` (a `workspace` not exactly in the TARGET's settings
-// `workspaces`), `delegation_depth`. A refusal commits one
+// `workspaces`), `delegation_depth`, `chain_too_long`. A refusal commits one
 // `agent_message_refused` event in its own transaction (and, for
-// `delegation_depth`, one notification per refused chain, a work step keyed
+// the last two, one notification per refused chain, a work step keyed
 // on the caller's message row), then throws `DelegationRefused`: the tool
 // server answers it as an error result naming the reason. Nothing is queued.
 //
@@ -52,13 +53,20 @@ import type { AgentPart } from "./types.js";
 export const AGENT_MESSAGE_TOOL_NAME = "kernel_agent_message";
 
 /** Why `kernel_agent_message` queued nothing: the only list of them, in check order. */
-export const DELEGATION_REFUSALS = Object.freeze(["no_agent", "self_delegation", "no_such_agent", "agent_off", "workspace_not_listed", "delegation_depth"] as const);
+export const DELEGATION_REFUSALS = Object.freeze(["no_agent", "self_delegation", "no_such_agent", "agent_off", "workspace_not_listed", "delegation_depth", "chain_too_long"] as const);
 export type DelegationRefusal = (typeof DELEGATION_REFUSALS)[number];
 
 /** The longest `text` a delegation may carry. */
 export const MAX_DELEGATION_TEXT = 8_000;
 
-/** The notification source of a `delegation_depth` refusal. */
+/**
+ * How deep a chain of messages between agents goes when the caller has no `limits.delegation_depth` of its own (D268): with
+ * answers coming back into the chat that asked, two agents could otherwise keep each other going for good. Part of the
+ * fixed safety rules (invariant 3), far above ordinary work; the owner's own number, lower or higher, replaces it.
+ */
+export const MAX_AGENT_CHAIN = 20;
+
+/** The notification source of a `delegation_depth` or `chain_too_long` refusal. */
 export const DELEGATION_DEPTH_SOURCE = "kernel:delegation_depth";
 
 /**
@@ -149,7 +157,7 @@ function refuse(ctx: ContributedToolContext, r: { from: string | null; to: strin
  * on the caller's message row (`…:message-<id>`), or on the session when it
  * handles none (`…:session-<id>`), so a repeated refusal records nothing more.
  */
-function notifyDepthRefusal(ctx: ContributedToolContext, row: CallerMessage | undefined, n: { caller: string; target: string; depth: number; limit: number }): void {
+function notifyDepthRefusal(ctx: ContributedToolContext, row: CallerMessage | undefined, n: { caller: string; target: string; depth: number; limit: number; own: boolean }): void {
   const anchor = row === undefined ? `session-${ctx.sessionId}` : `message-${row.id}`;
   runStep(
     ctx.store,
@@ -159,8 +167,10 @@ function notifyDepthRefusal(ctx: ContributedToolContext, row: CallerMessage | un
         ctx.store,
         {
           source: DELEGATION_DEPTH_SOURCE,
-          title: `Delegation refused: ${n.caller} reached its delegation depth`,
-          body: `${n.caller} tried to delegate to ${n.target} at depth ${n.depth}, past its limits.delegation_depth of ${n.limit}. Nothing was queued. Further refused delegations in this chain are not notified again.`,
+          title: n.own ? `Delegation refused: ${n.caller} reached its delegation depth` : `Studio stopped a chain of messages between agents at ${n.limit}`,
+          body: !n.own
+            ? `${n.caller} tried to send ${n.target} one more message, the ${n.depth}th in a chain that no word of yours came between. Nothing was queued. Write to ${n.caller} to go on, or set its delegation depth on the Team page.`
+            : `${n.caller} tried to delegate to ${n.target} at depth ${n.depth}, past its limits.delegation_depth of ${n.limit}. Nothing was queued. Further refused delegations in this chain are not notified again.`,
           sessionId: ctx.sessionId,
         },
         ctx.now(),
@@ -191,7 +201,12 @@ function admit(ctx: ContributedToolContext, a: Args): Admitted {
   const limit = delegationLimit(ctx, caller);
   if (limit !== undefined && depth > limit) {
     refuse(ctx, { ...base, reason: "delegation_depth", detail: `${caller} may delegate to depth ${limit}; this delegation would be depth ${depth}` }, () =>
-      notifyDepthRefusal(ctx, row, { caller, target, depth, limit }),
+      notifyDepthRefusal(ctx, row, { caller, target, depth, limit, own: true }),
+    );
+  }
+  if (limit === undefined && depth > MAX_AGENT_CHAIN) {
+    refuse(ctx, { ...base, reason: "chain_too_long", detail: `this would be message ${depth} in a chain between agents with no word from the owner, and Studio stops at ${MAX_AGENT_CHAIN}. Tell the owner where the work stands` }, () =>
+      notifyDepthRefusal(ctx, row, { caller, target, depth, limit: MAX_AGENT_CHAIN, own: false }),
     );
   }
   return { caller, depth };
@@ -216,10 +231,10 @@ const agentMessageTool = defineTool({
   job: "message_agents",
   description:
     "Hand work to another agent (a crew member, or wright): queues your text as a new message for it and returns at once with {queue_id, agent, depth}. " +
-    "Its reply arrives later as a new message to you; do not wait or poll for it: end your turn. " +
+    "Its reply arrives later as a new message to you, in this conversation when you are in a chat; do not wait or poll for it: end your turn. " +
     "workspace (optional) must be one of the target's settings workspaces; it becomes the folder its session works in. " +
     // Built from DELEGATION_REFUSALS, the one list of reasons, so a new reason cannot leave this text stale.
-    `Refused (nothing queued) with one of: ${DELEGATION_REFUSALS.join(", ")} (delegation_depth: past your own limits.delegation_depth). ` +
+    `Refused (nothing queued) with one of: ${DELEGATION_REFUSALS.join(", ")} (delegation_depth: past your own limits.delegation_depth; chain_too_long: more than ${MAX_AGENT_CHAIN} messages between agents with no word from the owner). ` +
     "Repeating a call with the same idempotency_key in this session returns the first result, even if other arguments differ.",
   shape,
   handler: (a, ctx): AgentMessageResult => {

@@ -28,6 +28,14 @@ it("reads the real ChatBubble.css and ChatBubble.tsx (the scans below are not va
   expect(source).toContain("export function ChatBubble(");
 });
 
+it("an address the screen lists is a link to where the screen says; any other stays text", () => {
+  const links = new Map([["sam@example.test", "#/integrations/gmail/1"]]);
+  render(<ChatBubble speaker="Wright" from="wright" time="14:06" links={links} body={"In **Sam@example.test**, not in maya@example.test. [sam@example.test](javascript:alert(1)) or xsam@example.test. Ask sam@example.test."} />);
+  const found = screen.getAllByRole("link");
+  expect(found.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Sam@example.test", "#/integrations/gmail/1"], ["sam@example.test", "#/integrations/gmail/1"], ["sam@example.test", "#/integrations/gmail/1"]]);
+  expect(screen.getByTestId("chat-bubble-bubble").textContent).toBe("In Sam@example.test, not in maya@example.test. [sam@example.test](javascript:alert(1)) or xsam@example.test. Ask sam@example.test.");
+});
+
 const XSS_IMG = "<img src=x onerror=alert(1)>";
 
 function draft(overrides: Partial<PlaybookDraft> = {}): PlaybookDraft {
