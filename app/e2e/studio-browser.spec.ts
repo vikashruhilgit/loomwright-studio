@@ -281,6 +281,14 @@ test("refuses everything that is not the public web, also behind a name or a red
   await inPage(`Promise.allSettled([fetch("http://loop.test:${baitPort}/", { mode: "no-cors" }), fetch("http://localhost:${baitPort}/", { mode: "no-cors" }),
     new Promise((done) => { const s = new WebSocket("ws://127.0.0.1:${baitPort}/events/stream"); s.onerror = s.onclose = done; })]).then(() => 1)`);
   expect(await refusals()).toEqual(expect.arrayContaining(["private-address", "not-web"]));
+  // Nor by asking ahead, in the page or beside it.
+  const ahead = `http://127.0.0.1:${baitPort}/`;
+  PAGES["site.test/"] = (_req, res) => void res.writeHead(200, { "Content-Type": "text/html", Link: ["prefetch", "preload; as=script", "preconnect"].map((rel) => `<${ahead}>; rel=${rel}`) })
+    .end(`<!doctype html><title>x</title>${["prefetch", "preload", "modulepreload", "preconnect", "dns-prefetch", "prerender"].map((rel) => `<link rel="${rel}" as="script" href="${ahead}">`).join("")}
+      <script type="speculationrules">${JSON.stringify({ prefetch: [{ urls: [ahead], eagerness: "immediate" }], prerender: [{ urls: [ahead], eagerness: "immediate" }] })}</script>x`);
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await new Promise((done) => setTimeout(done, 1_500));
+  expect(arrived).toBe(0);
   // The page moving itself there ends it, with the reason.
   await inPage(`setTimeout(() => { location = "http://loop.test:${baitPort}/" }, 0); 1`);
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "private-address" });
