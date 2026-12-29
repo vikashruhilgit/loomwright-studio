@@ -16,6 +16,7 @@ import { emailTools } from "../src/integrations/email/tools.js";
 import { MCP_SERVERS, createMcpConnector, listMcpConnections } from "../src/integrations/mcp/connector.js";
 import type { McpConnector } from "../src/integrations/mcp/connector.js";
 import { mcpRoutes } from "../src/integrations/mcp/routes.js";
+import { mcpRow } from "../src/integrations/mcp/rows.js";
 import type { McpAccount, McpTarget } from "../src/integrations/mcp/rows.js";
 import type { McpToolGrants } from "../src/integrations/mcp/tools.js";
 import { fakeKeychain, startFakeMcp } from "./fixtures/mcp-fake.js";
@@ -315,6 +316,9 @@ describe("with two mailboxes connected", () => {
     row(LATER.slot, "granted_tools = (SELECT json_group_array(json_remove(value, '$.permission')) FROM json_each(granted_tools))");
     const needs = () => Object.fromEntries(listApprovals(env.store).map((c) => [c.id, c.email_needs]));
     expect(needs()).toEqual({ [a]: undefined, [b]: "permission_changed" });
+    // Each waiting card names its own connection's row, for its link.
+    const card = (id: number) => listApprovals(env.store).find((c) => c.id === id)?.email_account;
+    expect([card(a), card(b)]).toEqual([mcpRow(env.store, "gmail")?.id, mcpRow(env.store, LATER)?.id]);
     // It is ticked, so it is never called "not allowed": it needs the owner's sign-in.
     await expect(call("email_send", { draft_id: "d1", mailbox: SECOND })).rejects.toThrow(/^tool_unavailable: second@example\.test can't be used for this until the owner signs in again in Integrations/);
     expect(await call("email_search", { query: "x", mailbox: SECOND })).toContain("b1");
@@ -474,7 +478,13 @@ describe("with two mailboxes connected", () => {
     expect(await set(`gmail/${SECOND}:email_search`)).toMatchObject({ status: 200, body: { agent: { connector_grants: { gmail: ["email_read", "email_search"], mailboxes: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } } } } });
     expect(settings()).toEqual({ gmail: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } });
     const route = mcpRoutes(connector).find((r) => r.method === "POST" && r.path.endsWith("/disconnect"));
-    expect(await route?.handler({ store: env.store, now: env.now, params: { kind: "gmail" }, query: {}, body: undefined } as never)).toMatchObject({ status: 200, body: { grants: { cleared: ["wright"] } } });
+    const disconnect = (body?: unknown) => route?.handler({ store: env.store, now: env.now, params: { kind: "gmail" }, query: {}, body } as never);
+    // Which one must be said, and a refusal clears nothing.
+    expect(await disconnect()).toMatchObject({ status: 409, body: { error: "account_needed" } });
+    for (const body of [{ connection: "1" }, { connection: 0 }, { another: true }]) expect(await disconnect(body), JSON.stringify(body)).toMatchObject({ status: 400 });
+    expect(await disconnect({ connection: 99 })).toMatchObject({ status: 404 });
+    expect(settings()).toEqual({ gmail: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } });
+    expect(await disconnect({ connection: mcpRow(env.store, "gmail")?.id })).toMatchObject({ status: 200, body: { grants: { cleared: ["wright"] } } });
     expect(settings()).toEqual({ gmail: { [SECOND]: ["email_search"] } });
   });
 });

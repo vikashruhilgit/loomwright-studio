@@ -113,10 +113,10 @@ export function setAgentConnectors(api: StudioBridge, id: string, value: GithubG
  * `POST /agents/:id/set` with `{field: "connectors", value: "<kind>:<tool>[,<tool>…]"}`: the owner's per-tool grant
  * for one MCP kind (`jira`, `clickup`); no tools sends `"<kind>:none"`, which drops that kind and keeps every other
  * key. A separate setter from `setAgentConnectors`, whose value is only ever one of the three GitHub values (`GithubGrantValue`). The caller passes
- * tool names as the server listed them; the kernel refuses a malformed list by name.
+ * tool names as the server listed them, and the mailbox's address when the ticks are one mailbox's own (D226); the kernel refuses a malformed list by name.
  */
-export function setAgentMcpTools(api: StudioBridge, id: string, kind: McpConnectionKind, tools: readonly string[]): Promise<CallOutcome<AgentSetResponse>> {
-  const body: AgentConnectorsSetBody = { field: "connectors", value: `${kind}:${tools.length === 0 ? "none" : tools.join(",")}` };
+export function setAgentMcpTools(api: StudioBridge, id: string, kind: McpConnectionKind, tools: readonly string[], mailbox?: string): Promise<CallOutcome<AgentSetResponse>> {
+  const body: AgentConnectorsSetBody = { field: "connectors", value: `${kind}${mailbox === undefined ? "" : `/${mailbox}`}:${tools.length === 0 ? "none" : tools.join(",")}` };
   return write<AgentSetResponse>(api, { method: "POST", path: "/agents/:id/set", params: { id }, body }, { action: "Change what a crew member may use" });
 }
 

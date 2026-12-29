@@ -1,6 +1,6 @@
 # Studio's first start on Windows
 
-**Status: approved by the owner on 2026-12-28 and built, all but its last two pages.** Job 13 of Studio on Windows ([D238](../../../decisions/D238.md), [D256](../../../decisions/D256.md)). How it works: [the first start](../../../architecture/windows-setup.md). The approved pages are [`windows-first-start.html`](../../mockups/windows-first-start.html). No new token.
+**Status: approved by the owner on 2026-12-28 and built.** Job 13 of Studio on Windows ([D238](../../../decisions/D238.md), [D256](../../../decisions/D256.md), [D267](../../../decisions/D267.md)). How it works: [the first start](../../../architecture/windows-setup.md). The approved pages are [`windows-first-start.html`](../../mockups/windows-first-start.html). No new token.
 
 The pictures are of the built app, against a played PC (`app/e2e/windows-setup.spec.ts`). They were taken on a Mac, so the letters are the Mac's, and Windows' own three buttons at the top right are missing.
 
@@ -19,18 +19,19 @@ The pictures are of the built app, against a played PC (`app/e2e/windows-setup.s
 | Not enough space | ![](no-space-light.png) | ![](no-space-dark.png) |
 | Windows didn't answer | ![](no-answer-light.png) | ![](no-answer-dark.png) |
 
-In one of Windows' contrast themes: [the one yes](check-contrast.png).
-
-**Still a drawing,** for the next change:
-
-| | Light | Dark |
-|---|---|---|
 | Accounts | ![](accounts-light.png) | ![](accounts-dark.png) |
 | First project | ![](project-light.png) | ![](project-dark.png) |
+| A copy failed | ![](project-failed-light.png) | ![](project-failed-dark.png) |
+| GitHub shows no project | ![](project-none-light.png) | ![](project-none-dark.png) |
+| Settings, Workspaces | ![](settings-light.png) | ![](settings-dark.png) |
+
+In one of Windows' contrast themes: [the one yes](check-contrast.png). The last five rows were taken in a browser without a window, with a played kernel.
 
 **Different from the drawing:**
 
-- "Your accounts" isn't in the line of steps yet, because nothing follows there yet.
+- A copy says "Copying, 42% (40 MB so far)" where the drawing said "40 of 96 MB". Git doesn't say how big the whole is before the end.
+- Settings → Workspaces has the same list of projects, in place of **Add folder…**. The drawing said that all of it can be done later in Settings, and had no picture of that.
+- Reasons why a copy failed, and what to do when GitHub shows no project, weren't drawn.
 - While Windows works after the administrator's yes, there is a page that says so. The drawing had only the waiting one.
 - It says "quit Studio" where the drawing said "close", because closing the window doesn't end Studio.
 - A PC on which Windows' part is already on says so, and has a shorter list.

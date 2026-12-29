@@ -1,5 +1,5 @@
 // The first start on a Windows PC (D238): Studio looks at the PC, asks once, turns on Linux on Windows, puts in its own
-// Linux and starts the kernel. This file is the order of the steps; `windows.ts` does each one.
+// Linux, starts the kernel, and shows the page for the accounts once. This file is the order of the steps; `windows.ts` does each one.
 //
 // - Nothing on the PC changes before the owner's yes (`go`).
 // - Every step can be tried again. What is done stays done, because each step first looks at what is there.
@@ -205,8 +205,14 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
     for (const until = now() + KERNEL_WITHIN_MS; !(await pc.kernelRuns()); await sleep(1000)) {
       if (now() >= until) return fail({ at: "kernel", why: "kernel", code: "kernel_not_ready" });
     }
-    await pc.save(undefined);
     await pc.openAtNextSignIn(false);
+    at({ step: "accounts" });
+  }
+
+  /** Until this the yes stays saved, so a start after a quit comes back to the accounts. */
+  async function open(): Promise<void> {
+    if (state.step !== "accounts") return;
+    await pc.save(undefined);
     at({ step: "none" });
   }
 
@@ -236,6 +242,7 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
     go,
     help,
     restart,
+    open,
     check: async () => {
       if (state.step === "blocked" || state.step === "ready") await look((await pc.saved()) !== undefined);
     },
@@ -262,11 +269,13 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
     begin: () =>
       alone(async () => {
         const found = await pc.linux();
+        const begun = (await pc.saved()) !== undefined;
+        if (found === "whole" && begun) return startKernel();
         if (found === "whole" || found === "unknown") {
           pc.startKernel();
           return at({ step: "none" });
         }
-        await look((await pc.saved()) !== undefined);
+        await look(begun);
       }),
     get: async () => {
       await firstLook;

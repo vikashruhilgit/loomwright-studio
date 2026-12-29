@@ -27,7 +27,9 @@ import { formatHomePath } from "../../shell/home-path";
 import { WorkspaceReadiness } from "../loomwright/WorkspaceReadiness";
 import { useHomeDir } from "../../shell/useHomeDir";
 import { type Reply, replyOf, timelineTime, replyFailed } from "../schedules/model";
+import { ProjectCopyList, useProjectCopies } from "./ProjectCopies";
 import { isRecord, safe } from "./model";
+import { platform } from "../../platform/platform";
 import { Skeleton, WarnGlyph } from "./parts";
 import { FailureLine } from "../../components/Failure/Failure";
 import { ReadFailure, type Unread, isDown } from "../../components/Failure/ReadFailure";
@@ -54,6 +56,7 @@ export const WORKSPACES_TEST_IDS = {
   gone: "settings-workspaces-gone",
   undo: "settings-workspaces-undo",
   add: "settings-workspaces-add",
+  copies: "settings-workspaces-copies",
   notice: "settings-workspaces-notice",
   live: "settings-workspaces-live",
 } as const;
@@ -185,6 +188,37 @@ export interface WorkspacesSectionProps {
   readonly api: StudioBridge;
   /** The kernel is unreachable (the screen's own flag): nothing is read or written, and the held list stays. */
   readonly offline: boolean;
+}
+
+/** On a PC a project lives in Studio's Linux, where Studio copies it, so no folder of the PC can be added (D267). */
+function Copies({ api, offline, onDone }: { readonly api: StudioBridge; readonly offline: boolean; readonly onDone: () => void }) {
+  const copies = useProjectCopies(api);
+  const answer = copies.read.lastOk;
+  const done = answer?.projects.filter((p) => p.state === "done").length ?? 0;
+  const told = useRef({ onDone, done });
+  useEffect(() => {
+    if (told.current.done !== done) onDone();
+    told.current = { onDone, done };
+  }, [done, onDone]);
+  if (answer === undefined || offline) return null;
+  return (
+    <section className="settings-blk" aria-labelledby="settings-h-copies" data-testid={IDS.copies}>
+      <div className="settings-sech">
+        <h2 className="settings-label" id="settings-h-copies">
+          Projects on GitHub
+        </h2>
+        <span className="settings-cap">Copied into Studio's Linux</span>
+      </div>
+      <p className="settings-text">
+        {answer.connected ? "Studio makes its own copy of a project. A copy you have on this PC stays as it is." : "Connect GitHub in Integrations, and Studio can copy your projects here."} A folder of this PC can't be added, because Studio's Linux can't open it.
+      </p>
+      {answer.connected ? (
+        <div className="copies-card">
+          <ProjectCopyList api={api} copies={copies} />
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
@@ -390,7 +424,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
         {shown.length === 0 ? (
           <p className="settings-ws-empty" data-testid={IDS.empty}>
             <FolderIcon />
-            <span>No saved workspaces yet. Add folder… saves one.</span>
+            <span>{platform() === "windows" ? "No projects here yet. Copy one below." : "No saved workspaces yet. Add folder… saves one."}</span>
           </p>
         ) : (
           <table className="settings-ws-table" data-testid={IDS.table} aria-label="Saved workspaces">
@@ -480,32 +514,35 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
   }
 
   return (
-    <section ref={section} className="settings-blk" aria-labelledby="settings-h-workspaces" data-testid={IDS.section}>
-      <div className="settings-sech">
-        <h2 className="settings-label" id="settings-h-workspaces">
-          Workspaces
-        </h2>
-        <span className="settings-cap">Kept by the kernel, in one list</span>
-      </div>
-      <p className="settings-text">Folders you saved for a repo. When a crew member needs a copy of a repo, the saved ones whose remote matches are offered. Removing one forgets it here only.</p>
-      {body}
-      {notice === undefined ? null : (
-        <FailureLine report={notice.report}>
-          <p className="settings-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid={IDS.notice}>
-            {notice.text}
-          </p>
-        </FailureLine>
-      )}
-      {rows !== undefined && api.chooseFolder !== undefined ? (
-        <div>
-          <Button size="row" variant="secondary" icon={<FolderIcon />} disabled={offline} loading={busy.has("add")} onClick={() => void add()} data-testid={IDS.add}>
-            Add folder…
-          </Button>
+    <>
+      <section ref={section} className="settings-blk" aria-labelledby="settings-h-workspaces" data-testid={IDS.section}>
+        <div className="settings-sech">
+          <h2 className="settings-label" id="settings-h-workspaces">
+            Workspaces
+          </h2>
+          <span className="settings-cap">Kept by the kernel, in one list</span>
         </div>
-      ) : null}
-      <span className="settings-sr-only" role="status" data-testid={IDS.live}>
-        {live}
-      </span>
-    </section>
+        <p className="settings-text">Folders you saved for a repo. When a crew member needs a copy of a repo, the saved ones whose remote matches are offered. Removing one forgets it here only.</p>
+        {body}
+        {notice === undefined ? null : (
+          <FailureLine report={notice.report}>
+            <p className="settings-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid={IDS.notice}>
+              {notice.text}
+            </p>
+          </FailureLine>
+        )}
+        {rows !== undefined && api.chooseFolder !== undefined && platform() !== "windows" ? (
+          <div>
+            <Button size="row" variant="secondary" icon={<FolderIcon />} disabled={offline} loading={busy.has("add")} onClick={() => void add()} data-testid={IDS.add}>
+              Add folder…
+            </Button>
+          </div>
+        ) : null}
+        <span className="settings-sr-only" role="status" data-testid={IDS.live}>
+          {live}
+        </span>
+      </section>
+      {platform() === "windows" ? <Copies api={api} offline={offline} onDone={() => void read()} /> : null}
+    </>
   );
 }

@@ -72,7 +72,7 @@ describe("the first-time page", () => {
     const kernel = firstTime(ok({ telegram: TELEGRAM_NONE }));
     const page = await screen.findByTestId(IDS.first);
     expect(page.textContent).toContain("All of this is optional. Studio works without any of it.");
-    expect(screen.getAllByTestId(IDS.firstConnect).map((el) => el.getAttribute("data-kind"))).toEqual(["github", "gmail", "slack", "clickup", "jira", "telegram"]);
+    expect(screen.getAllByTestId(IDS.firstConnect).map((el) => el.getAttribute("data-kind"))).toEqual(["github", "gmail", "google_calendar", "slack", "clickup", "jira", "telegram"]);
     expect(screen.getByTestId(IDS.count).textContent).toBe("Nothing connected yet");
     expect(screen.queryByTestId(IDS.list)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
@@ -100,7 +100,7 @@ describe("the list", () => {
     await mountScreen(kernel);
     const rowsOf = (group: string) => within(screen.getByRole("group", { name: group })).getAllByRole("option").map((el) => el.getAttribute("data-testid"));
     expect(rowsOf("Connected")).toEqual([IDS.rowSlack, IDS.rowClickup]);
-    expect(rowsOf("Not connected")).toEqual([IDS.listRow, IDS.rowGmail, IDS.rowJira]);
+    expect(rowsOf("Not connected")).toEqual([IDS.listRow, IDS.rowGmail, IDS.rowCalendar, IDS.rowJira]);
     expect(rowsOf("Reaching you on your phone")).toEqual([IDS.rowTelegram]);
     expect(screen.getByTestId(IDS.rowSlack).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(screen.getByTestId(IDS.rowSlack).textContent).toBe("SlackNobody can use it yet"));

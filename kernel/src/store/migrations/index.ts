@@ -57,6 +57,7 @@ import { mcpConnectionSlot } from "./056_mcp_connection_slot.js";
 import { browserTasks } from "./057_browser_tasks.js";
 import { browserTaskChoices } from "./058_browser_task_choices.js";
 import { browserTaskAsked } from "./059_browser_task_asked.js";
+import { mcpFormerAddress } from "./060_mcp_former_address.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -122,4 +123,5 @@ export const migrations: readonly Migration[] = [
   browserTasks,
   browserTaskChoices,
   browserTaskAsked,
+  mcpFormerAddress,
 ];
