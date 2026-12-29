@@ -73,6 +73,8 @@ function clearedFully(browser: StudioBrowser): Pick<StudioBrowser, "clearProfile
   };
 }
 
+export { keptTabsAct, keptTabsAction, keptTabsState } from "./kept-tabs-link";
+
 /** The sites the owner stays signed in to, and their lock. Call it once the app is ready, before any page is opened. */
 export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, publicBrowser: StudioBrowser, tabs: OwnerBrowser): SignedInSites {
   const seam = browserTestSeam(env, isPackaged);

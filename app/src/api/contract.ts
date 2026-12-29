@@ -5511,6 +5511,8 @@ export interface StudioBridge {
   talkPhrases?: TalkPhrasesBridge;
   /** The owner's own tabs in Studio's browser (D263). Absent where they are off: then nothing of them is drawn. */
   ownTabs?: OwnTabsBridge;
+  /** The sites the owner stays signed in to (D283). Absent where that is off: then nothing of it is drawn. */
+  keptTabs?: KeptTabsBridge;
   /** The first start on a Windows PC (D238). Only there. */
   setup?: SetupBridge;
   /** The kernel's update. Windows only: on the Mac `studio service install` does it. */
@@ -5571,6 +5573,49 @@ export interface OwnTabsBridge {
   /** Where the open tab's page goes, or null, and what lies over that place. Answers whether the page is there. */
   place(place: WindowPlace | null, cover: PageCover): Promise<boolean>;
   onState(listener: (state: OwnTabsState) => void): () => void;
+}
+
+/** A site the owner stays signed in to. */
+export interface KeptSite {
+  readonly name: string;
+  /** Since when, as ISO time. */
+  readonly since: string;
+  /** Its sign-in is in the locked file. If not, it is gone with the next lock. */
+  readonly saved: boolean;
+  /** Its open tabs, as `OwnTab.id`. */
+  readonly tabs: readonly number[];
+}
+export interface KeptTabsState {
+  /** The owner's finger can lock and open something here now. */
+  readonly ready: boolean;
+  /** Sign-ins are saved. */
+  readonly saved: boolean;
+  readonly locked: boolean;
+  /** How many tabs come back with the next unlock. */
+  readonly waiting: number;
+  /** None while locked. */
+  readonly sites: readonly KeptSite[];
+}
+export type KeptTabsAction =
+  /** `host`: the site's name as the owner saw it when they pressed. */
+  | { readonly do: "keep"; readonly tab: number; readonly host: string }
+  | { readonly do: "save" | "open" | "sign-out"; readonly name: string }
+  | { readonly do: "unlock" | "lock" | "sign-out-of-everything" };
+/**
+ * `refused`: the saved sign-ins can't be opened any more. `no-room`: too many tabs are open. The rest is about keeping: see
+ * `KeepRefusal` in `electron/browser/signed-in.ts`.
+ */
+export type KeptTabsWhy = "cancelled" | "refused" | "failed" | "no-room" | "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "off";
+/** `left`: after keeping, an ordinary tab may still be signed in there. */
+export type KeptTabsAnswer = { readonly ok: true; readonly left?: true } | { readonly ok: false; readonly why: KeptTabsWhy };
+
+/** `window.api.keptTabs`. */
+export interface KeptTabsBridge {
+  /** Asks nobody. */
+  get(): Promise<KeptTabsState>;
+  /** May take as long as the owner takes with their finger. */
+  act(action: KeptTabsAction): Promise<KeptTabsAnswer>;
+  onChange(listener: () => void): () => void;
 }
 
 /** What Studio needs of a Windows PC. Chosen, not measured. */

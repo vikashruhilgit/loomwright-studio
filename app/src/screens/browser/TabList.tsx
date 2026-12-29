@@ -7,6 +7,7 @@ import { GLOBE } from "../../components/icons/globe";
 import { showKeys } from "../../platform/keys";
 import { WrightMark } from "../../shell/WrightFigure";
 import { act, goToWright, tabName, useOwnTabs } from "./own-tabs";
+import { LOCK, unlock, useKeptTabs } from "./kept-tabs";
 import { useBrowserNow } from "./task";
 
 /** ↑ and ↓ move through the list, whatever each entry is. */
@@ -51,6 +52,12 @@ function OwnEntry({ api, tab, open }: { readonly api: StudioBridge; readonly tab
           <Glyph className="tab-glyph">{GLOBE}</Glyph>
         )}
         <span className="nav-text">{name}</span>
+        {tab.kept === true ? (
+          <>
+            <span className="vh">, you stay signed in</span>
+            <Glyph className="tab-lock">{LOCK}</Glyph>
+          </>
+        ) : null}
       </button>
       <button type="button" className="tab-close" aria-label={`Close ${name}`} tabIndex={-1} onClick={close}>
         <Glyph className="tab-close-glyph">
@@ -61,9 +68,12 @@ function OwnEntry({ api, tab, open }: { readonly api: StudioBridge; readonly tab
   );
 }
 
+const lockedTabs = (n: number): string => (n === 1 ? "1 locked tab" : `${n} locked tabs`);
+
 export function TabList({ api }: { readonly api: StudioBridge }) {
   const { running, name } = useBrowserNow(api);
   const { tabs, open } = useOwnTabs(api);
+  const { locked, waiting } = useKeptTabs(api);
   const label = running === undefined ? "Wright" : `${name} · reading`;
   return (
     <ul className="tab-list" aria-label="Tabs" onKeyDown={moveOn}>
@@ -83,6 +93,15 @@ export function TabList({ api }: { readonly api: StudioBridge }) {
       {tabs.map((tab) => (
         <OwnEntry key={tab.id} api={api} tab={tab} open={tab.id === open} />
       ))}
+      {locked && waiting > 0 ? (
+        <li>
+          <button type="button" className="tab-entry tab-locked" data-tip={`${lockedTabs(waiting)}. Unlock`} onClick={() => void unlock(api)}>
+            <Glyph className="tab-glyph">{LOCK}</Glyph>
+            <span className="nav-text">{lockedTabs(waiting)}</span>
+            <span className="tab-unlock">Unlock</span>
+          </button>
+        </li>
+      ) : null}
       {api.ownTabs === undefined ? null : (
         <li>
           <button type="button" className="tab-entry tab-new" data-tip="New tab" onClick={() => act(api, { do: "new" })}>

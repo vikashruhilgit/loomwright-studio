@@ -40,12 +40,18 @@ const MOST = 4 << 20;
 const SOON_S = 10;
 
 /** A site the owner stays signed in to. `since` is when that began. */
-export interface SignedInSite {
+interface Named {
   readonly name: string;
   readonly since: string;
 }
+export interface SignedInSite extends Named {
+  /** The file has its sign-in. */
+  readonly saved: boolean;
+  /** Its kept tabs, by their numbers. */
+  readonly tabs: readonly number[];
+}
 /** `site`: whose cookies are its own. `through`: other sites the tab went to on the way. Both as `siteOf` names them. */
-interface KeptSite extends SignedInSite {
+interface KeptSite extends Named {
   readonly site: string;
   readonly through: readonly string[];
   /** Where it opens, without what follows `?` or `#`. */
@@ -70,8 +76,8 @@ export type KeepAnswer = { readonly kept: true; readonly saved: boolean; readonl
 export interface SignedInSites {
   /** Which store an address opens in: for `OwnerBrowserOptions.storeFor`. */
   storeFor(address: string, opener?: string): TabStore;
-  /** The owner says "I'm signed in" in this ordinary tab. Its site moves to the kept store with all its tabs, and is saved. */
-  keep(tab: number): Promise<KeepAnswer>;
+  /** The owner says "I'm signed in" in this ordinary tab. Its site moves to the kept store with all its tabs, and is saved. `host`: the one the owner was shown when they said it. */
+  keep(tab: number, host?: string): Promise<KeepAnswer>;
   /** Saves again after an answer without `saved`. */
   saveAgain(name: string): Promise<"saved" | "not-saved" | "locked">;
   /** Shows a listed site: its tab if it has one, else a new one. False when there is no room for one. */
@@ -264,6 +270,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     written = Math.max(written, upTo);
     filed = Math.max(filed, upTo);
     filedSites = sites;
+    tell();
     return true;
   }
   function save(): void {
@@ -370,6 +377,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         }
         written = changes;
         listed = kept.sites;
+        filedSites = new Set(kept.cookies.map(ownerOf));
         open = true;
         used();
         // Only now, because `storeFor` needs the list. None loads before the owner picks it. What finds no room waits for the next unlock.
@@ -436,17 +444,18 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   }
 
   const addressOf = (id: number): string | undefined => tabs.tabs("own").find((tab) => tab.id === id)?.address;
-  function keep(id: number): Promise<KeepAnswer> {
+  function keep(id: number, host?: string): Promise<KeepAnswer> {
     if (!on) return Promise.resolve({ kept: false, why: "off" });
     // Of now: a lock that comes while this waits is the later word.
     const mine = round;
     // The error may quote a cookie.
-    return oneByOne(() => keepIt(id, mine)).catch(() => ({ kept: false, why: "failed" }));
+    return oneByOne(() => keepIt(id, mine, host)).catch(() => ({ kept: false, why: "failed" }));
   }
-  async function keepIt(id: number, mine: number): Promise<KeepAnswer> {
+  async function keepIt(id: number, mine: number, host: string | undefined): Promise<KeepAnswer> {
     const refused = (why: KeepRefusal): KeepAnswer => ({ kept: false, why });
     const site = siteAt(addressOf(id) ?? "");
     if (site === undefined) return refused("failed");
+    if (host !== undefined && siteOf(host) !== site) return refused("moved");
     const still = (): boolean => siteAt(addressOf(id) ?? "") === site;
     const { ready } = await look();
     if (round !== mine) return refused("locked");
@@ -615,7 +624,11 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     look,
     unlock,
     lock,
-    sites: () => (open ? listed.map(({ name, since }) => ({ name, since })) : []),
+    sites: () => {
+      if (!open) return [];
+      const kept = tabs.tabs("kept");
+      return listed.map(({ name, since, site }) => ({ name, since, saved: filedSites.has(site), tabs: kept.filter(({ address }) => siteAt(address) === site).map(({ id }) => id) }));
+    },
     waiting: () => parked.length,
     locked: () => !open,
     onChange: (listener) => void listeners.add(listener),
