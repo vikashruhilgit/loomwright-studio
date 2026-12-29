@@ -212,6 +212,18 @@ describe("tabs", () => {
     expect(contents.did.filter((d) => ["back", "reload", "stop"].includes(d))).toEqual([]);
   });
 
+  it("the tab that comes forward then takes no click for a moment", async () => {
+    await opened();
+    const second = await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    second.destroyed = true;
+    second.emit("destroyed");
+    expect(window.views.at(-1)).toBe("studio");
+    await new Promise((done) => setTimeout(done, 550));
+    expect(window.views[0]).toBe("studio");
+    expect(window.views).toHaveLength(2);
+  });
+
   it("a flood of titles and addresses reaches the window seldom, and a huge address is cut there and nowhere else", async () => {
     const contents = await opened();
     await new Promise((done) => setTimeout(done, 150));
@@ -365,9 +377,9 @@ describe("a window a page opens", () => {
     expect(browser.state().open).toBe(3);
   });
 
-  it("typing in the page isn't a press, Enter and the space bar are", async () => {
+  it("typing in the page isn't a press, Enter is", async () => {
     const contents = await opened();
-    for (const input of [{ key: "x" }, { key: "Enter", isAutoRepeat: true }]) press(contents, input);
+    for (const input of [{ key: "x" }, { key: " " }, { key: "Enter", isAutoRepeat: true }]) press(contents, input);
     contents.emit("input-event", {}, { type: "keyDown" });
     open(contents, "https://weather.example/");
     expect(browser.state().tabs).toHaveLength(1);
@@ -449,8 +461,10 @@ describe("the keyboard", () => {
     browser.act({ do: "open", tab: 1, words: "tidewater.example" });
     await settled();
     const contents = electron.made[0] as (typeof electron.made)[number];
-    browser.put(PLACE, "none");
     contents.emit("did-navigate", {}, "https://tidewater.example/");
+    expect(focuses(contents)).toBe(0);
+    // The window makes room for it once it knows of the page.
+    browser.put(PLACE, "none");
     expect(focuses(contents)).toBe(1);
     browser.act({ do: "open", tab: 1, words: "weather.example" });
     window.webContents.emit("before-input-event", {}, { type: "keyDown" });
@@ -477,10 +491,11 @@ describe("the keyboard", () => {
     const contents = await opened();
     browser.put(PLACE, "none");
     contents.focus();
+    const had = focuses(contents);
     window.emit("blur");
     window.webContents.focus();
     window.emit("focus");
-    expect(focuses(contents)).toBe(2);
+    expect(focuses(contents)).toBe(had + 1);
     const before = window.webContents.focused;
     browser.put(PLACE, "over");
     expect(window.webContents.focused).toBe(before);
@@ -493,7 +508,7 @@ describe("the keyboard", () => {
   });
 
   it("what was being typed in a page that goes away doesn't land in Studio, until the owner pauses or clicks", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.useFakeTimers({ toFake: ["performance"] });
     try {
       const contents = await opened();
       browser.put(PLACE, "none");
@@ -515,6 +530,15 @@ describe("the keyboard", () => {
       expect(key({ key: "a" })).toBe(false);
       browser.act({ do: "reload", tab: 1 });
       contents.focus();
+      browser.put(PLACE, "dialog");
+      expect(key({ key: "a" })).toBe(true);
+      expect(key({ key: "Meta", meta: true })).toBe(false);
+      expect(key({ key: "a" })).toBe(true);
+      // The kill switch, then Enter to confirm it.
+      expect(key({ key: "k", meta: true, shift: true })).toBe(false);
+      expect(key({ key: "Enter" })).toBe(false);
+      contents.focus();
+      browser.put(PLACE, "none");
       browser.put(PLACE, "dialog");
       expect(key({ key: "a" })).toBe(true);
       window.webContents.emit("input-event", {}, { type: "mouseDown" });

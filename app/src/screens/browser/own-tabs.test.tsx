@@ -202,6 +202,10 @@ describe("the page's box", () => {
     expect(cover()).toBe("over");
     first.remove();
     second.remove();
+    const palette = document.body.appendChild(document.createElement("div"));
+    palette.className = "cp-overlay";
+    await waitFor(() => expect(cover()).toBe("dialog"));
+    palette.remove();
   });
 
   it("finds something small that lies over a corner", () => {

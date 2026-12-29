@@ -14,7 +14,7 @@ describe("what the owner typed", () => {
     ["bücher.example", "https://bücher.example"],
   ])("%s is an address", (typed, address) => expect(addressFor(typed)).toBe(address));
 
-  it.each(["winter boats", "boats", "what is 3.5", "3.5 litres", "me@tidewater.example", "define: skerry", "c++ & c#", "a.b c.d"])("%s is searched for", (typed) =>
+  it.each(["winter boats", "boats", "what is 3.5", "16:9", "42", "3.5", "3.5 litres", "me@tidewater.example", "define: skerry", "c++ & c#", "a.b c.d"])("%s is searched for", (typed) =>
     expect(addressFor(typed)).toBe(`https://duckduckgo.com/?q=${encodeURIComponent(typed)}`),
   );
 

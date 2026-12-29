@@ -114,7 +114,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   /** Who had the keyboard last. */
   let keyboard: "page" | "studio" = "studio";
   /** The tab whose next page gets the keyboard: the owner just typed its address and has pressed nothing in Studio since. */
-  let next: number | undefined;
+  let next: { readonly tab: number; arrived: boolean } | undefined;
+  /** After a page closed itself, no page takes a click for a moment: the owner may be in the middle of a double click. */
+  let noClicksUntil = 0;
   let droppedUntil = 0;
   let toldLast = "";
   let toldAt = 0;
@@ -127,19 +129,19 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     keyboard: keyboard === "page",
     tabs: tabs.map(({ id, page, address, title, loading, trouble }): OwnTab => {
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address: address.slice(0, LONGEST_ADDRESS), title, loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null };
     }),
   });
   const tellSoon = (): void => {
     telling ??= setTimeout(() => {
       telling = undefined;
-      toldAt = Date.now();
+      toldAt = performance.now();
       const now = state();
       const words = JSON.stringify(now);
       if (words === toldLast) return;
       toldLast = words;
       tell(now);
-    }, Math.max(0, toldAt + TELL_EVERY_MS - Date.now()));
+    }, Math.max(0, toldAt + TELL_EVERY_MS - performance.now()));
   };
   const changed = (): void => {
     settle();
@@ -157,7 +159,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   }
   /** `unasked`: the owner didn't do it, so they may be in the middle of a word. */
   function giveKeyboardBack(unasked: boolean): void {
-    if (unasked) droppedUntil = Date.now() + PAUSE_MS;
+    droppedUntil = unasked ? performance.now() + PAUSE_MS : 0;
     keyboard = "studio";
     tellSoon();
     const window = studio();
@@ -176,12 +178,17 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       return false;
     }
     if (shown !== undefined && (shown.view !== view || shown.window !== window)) takeAway();
-    if (shown?.covered !== covered) {
-      if (covered) window.contentView.addChildView(view, 0);
+    const below = covered || performance.now() < noClicksUntil;
+    if (shown?.covered !== below) {
+      if (below) window.contentView.addChildView(view, 0);
       else window.contentView.addChildView(view);
-      shown = { view, window, covered };
+      shown = { view, window, covered: below };
     }
     view.setBounds(place);
+    if (!below && next?.arrived === true && next.tab === open) {
+      next = undefined;
+      page?.contents.focus();
+    }
     return true;
   }
 
@@ -282,12 +289,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
 
   function pressedIn(page: Page | undefined): void {
     if (page === undefined) return;
-    page.pressed = Date.now();
+    page.pressed = performance.now();
     page.noted = false;
   }
 
   function onKey(event: { preventDefault(): void }, input: Input, tab: Tab): void {
-    if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter" || input.key === " ")) pressedIn(tab.page);
+    if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter")) pressedIn(tab.page);
     const held = platform === "win32" ? input.control && !input.meta : input.meta && !input.control;
     if (input.type !== "keyDown" || !held || input.alt) return;
     const key = input.key.toLowerCase();
@@ -326,7 +333,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       },
     });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: 0 };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -335,8 +342,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     };
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     contents.setWindowOpenHandler(({ url, disposition }) => {
-      const own = Date.now() - page.pressed < OWN_PRESS_MS;
-      page.pressed = 0;
+      const own = performance.now() - page.pressed < OWN_PRESS_MS;
+      page.pressed = -Infinity;
       if (own && live()) newTab(url, tab, disposition !== "background-tab");
       return { action: "deny" };
     });
@@ -379,10 +386,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     );
     contents.on("page-title-updated", (_event, title) => {
       if (!live()) return;
-      tab.title = oneLine(title);
+      tab.title = title;
       tellSoon();
     });
     contents.on("did-navigate", (_event, address) => {
+      if (live() && next?.tab === tab.id) next.arrived = true;
       update(() => {
         page.there = true;
         tab.address = address;
@@ -390,9 +398,6 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
         tab.trouble = undefined;
         tab.loading = contents.isLoading();
       })();
-      if (next !== tab.id) return;
-      next = undefined;
-      if (shown?.view === view && !shown.covered) contents.focus();
     });
     contents.on("did-navigate-in-page", (_event, address, isMainFrame) => {
       if (!isMainFrame || !live()) return;
@@ -413,7 +418,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     contents.on("did-fail-load", (event, code, text, address, isMainFrame) => void (page.there || failed(event, code, text, address, isMainFrame)));
     contents.on("render-process-gone", () => live() && trouble(tab, "crashed", true));
     // A page may close itself. Then its tab closes, as in any browser.
-    contents.on("destroyed", () => live() && close(tab));
+    contents.on("destroyed", () => {
+      if (!live()) return;
+      noClicksUntil = performance.now() + 500;
+      setTimeout(settle, 510);
+      close(tab);
+    });
     menu(contents);
     return page;
   }
@@ -426,6 +436,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     }
     tab.trouble = undefined;
     tab.loading = true;
+    if (tab.page !== undefined) tab.page.noted = false;
     if (tab.page?.there !== true) tab.address = address;
     changed();
     try {
@@ -456,7 +467,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     tabs = [...tabs.slice(0, at), tab, ...tabs.slice(at)];
     if (show) open = tab.id;
     // Who was in the page that opened it is in the new one.
-    if (show && address !== undefined && keyboard === "page") next = tab.id;
+    if (show && address !== undefined && keyboard === "page") next = { tab: tab.id, arrived: false };
     if (address === undefined) changed();
     else void load(tab, address);
   }
@@ -478,6 +489,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
 
   function go(tab: Tab, way: "back" | "forward"): void {
     if (tab.page === undefined || tab.page.contents.isDestroyed()) return;
+    tab.page.noted = false;
     const history = tab.page.contents.navigationHistory;
     if ( !(way === "back" ? history.canGoBack() : history.canGoForward())) return;
     if (way === "back") history.goBack();
@@ -503,7 +515,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       // The window shows a very long address cut; pressing Enter on it means the whole one.
       const address = words === tab.address.slice(0, LONGEST_ADDRESS) && words !== "" ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words) : undefined;
       if (address === undefined) return;
-      next = tab.id;
+      next = { tab: tab.id, arrived: false };
       return void load(tab, address);
     }
     if (what === "back" || what === "forward") return go(tab, what);
@@ -517,6 +529,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     if (what === "reload" && tab.trouble?.instead === true && tab.trouble.reason !== "crashed") return void (tab.address !== "" && load(tab, tab.address));
     if (what === "reload") {
       tab.trouble = undefined;
+      if (tab.page !== undefined) tab.page.noted = false;
       tab.page?.contents.reload();
       changed();
     }
@@ -560,12 +573,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       window.webContents.on("render-process-gone", forget);
       window.webContents.on("before-input-event", (event, input) => {
         const menuKey = platform === "win32" ? input.control : input.meta;
-        if (Date.now() < droppedUntil && !(menuKey && input.key !== "Enter")) {
+        if (performance.now() < droppedUntil && !(menuKey && input.key !== "Enter")) {
           event.preventDefault();
-          if (input.type === "keyDown") droppedUntil = Date.now() + PAUSE_MS;
+          if (input.type === "keyDown") droppedUntil = performance.now() + PAUSE_MS;
           return;
         }
-        if (input.type === "keyDown") next = undefined;
+        if (input.type !== "keyDown") return;
+        next = undefined;
+        // One of Studio's own keys: what follows is meant for Studio.
+        if (menuKey && !/^(?:meta|control|shift|alt)$/i.test(input.key)) droppedUntil = 0;
       });
       window.webContents.on("input-event", (_event, input) => {
         if (input.type === "mouseDown") droppedUntil = 0;

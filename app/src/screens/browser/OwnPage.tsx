@@ -28,7 +28,7 @@ export function placeOf(box: Element): WindowPlace | null {
 
 /** What Studio draws over the page's place. */
 export function coverOf(box: Element, { x, y, width, height }: WindowPlace): PageCover {
-  if (modalOpen()) return "dialog";
+  if (modalOpen() || document.querySelector(".cp-overlay") !== null) return "dialog";
   if (document.querySelector(`${TIPS}:hover`) !== null || (document.hasFocus() && document.querySelector(`${TIPS}:focus-visible`) !== null)) return "over";
   const last = { x: x + width - 2, y: y + height - 2 };
   for (let down = y + 2; ; down = Math.min(down + STEP.y, last.y)) {
@@ -59,7 +59,8 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
       const place = placeOf(el);
       const found = place === null ? "none" : coverOf(el, place);
       // One that says something failed always stays in sight.
-      if (found !== "over" || messages().some((m) => pressed?.has(m) !== true || m.querySelector('[data-state="failed"]') !== null)) pressed = undefined;
+      const said = messages();
+      if (found !== "over" || said.length === 0 || said.some((m) => pressed?.has(m) !== true || m.querySelector('[data-state="failed"]') !== null)) pressed = undefined;
       const cover = pressed === undefined ? found : "none";
       const now = JSON.stringify([place, cover]);
       if (now === last) return;
