@@ -1,7 +1,7 @@
 // Delegation (phase 4 item 06): `kernel_agent_message` queues one depth-tagged
 // `message` event for another agent, once per idempotency key, or refuses
 // (`no_agent`, `self_delegation`, `no_such_agent`, `agent_off`,
-// `workspace_not_listed`, `delegation_depth`) with one `agent_message_refused`
+// `workspace_not_listed`, `delegation_depth`, `chain_too_long`: the last in agent-answers.test.ts) with one `agent_message_refused`
 // event and nothing queued; a depth refusal notifies once per refused chain.
 // Wright's `wright.json` accepts `limits.delegation_depth` (and the budget's two limits).
 // Store-level: the tool runs through the tool server's contributed-tool
@@ -98,7 +98,7 @@ describe("the delegate part", () => {
   it("has the one tool kernel_agent_message; the refusal reasons are one frozen list; a refusal's message starts with its reason", () => {
     expect(delegatePart.tools.map((t) => t.name)).toEqual([AGENT_MESSAGE_TOOL_NAME]);
     expect(AGENT_MESSAGE_TOOL_NAME).toBe("kernel_agent_message");
-    expect(DELEGATION_REFUSALS).toEqual(["no_agent", "self_delegation", "no_such_agent", "agent_off", "workspace_not_listed", "delegation_depth"]);
+    expect(DELEGATION_REFUSALS).toEqual(["no_agent", "self_delegation", "no_such_agent", "agent_off", "workspace_not_listed", "delegation_depth", "chain_too_long"]);
     expect(Object.isFrozen(DELEGATION_REFUSALS)).toBe(true);
     const err = new DelegationRefused("agent_off", "mason is off");
     expect(err).toMatchObject({ name: "DelegationRefused", reason: "agent_off", message: "agent_off: mason is off; nothing was queued" });

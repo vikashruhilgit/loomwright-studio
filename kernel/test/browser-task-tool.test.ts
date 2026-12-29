@@ -226,6 +226,33 @@ describe("refusals", () => {
   });
 });
 
+describe("the message a task came from", () => {
+  const askedOf = async (id: number): Promise<unknown> => (await http("GET", `/browser/tasks/${id}`)).body.asked;
+  it("is told with whether it was typed in the window, and what it leans on", async () => {
+    const text = "What does the advice say?";
+    const plain = await ask(text);
+    const first = await browse(plain);
+    expect(await askedOf(first.id)).toEqual({ text, typed: true, continues: null, workspace: null });
+    await http("POST", `/browser/tasks/${first.id}/stop`);
+    await finish(plain, "OK.");
+    await expect.poll(() => messages()[0]?.status).toBe("replied");
+    await finish(await told(2), "OK.");
+    await expect.poll(() => messages()[1]?.status).toBe("replied");
+
+    const reply = await ask("And for the north?", { continues: 1 });
+    const second = await browse(reply);
+    expect(await askedOf(second.id)).toEqual({ text: "And for the north?", typed: true, continues: 3, workspace: null });
+
+    const payload = (change: string): void => void kernel.store.prepare(`UPDATE event_queue SET payload_json = ${change} WHERE id = (SELECT queue_id FROM brain_messages WHERE id = 1)`).run();
+    payload("json_set(payload_json, '$.place', json('{\"screen\":\"team\"}'))");
+    expect(await askedOf(first.id)).toMatchObject({ typed: true, continues: 1 });
+    payload("json_remove(payload_json, '$.typed')");
+    expect(await askedOf(first.id)).toMatchObject({ typed: false });
+    kernel.store.prepare("UPDATE brain_messages SET source = 'agent:mason' WHERE id = 1").run();
+    expect(await askedOf(first.id)).toBeNull();
+  });
+});
+
 describe("the owner's routes", () => {
   it("list the tasks, show one with its steps, stop only the one named, and refuse a session", async () => {
     expect((await http("GET", "/browser/tasks")).body).toEqual({ running: null, tasks: [] });

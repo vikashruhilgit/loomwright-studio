@@ -177,6 +177,8 @@ export const THREAD_EVENT_KINDS: Readonly<Record<string, ThreadEventTie>> = Obje
   poll_item_skipped: "playbook",
   poll_item_queued: "playbook",
   connector_status: "owner",
+  // D268: an answer to a delegation that no conversation could take (`../brain/answers.ts`), said in the chat that got it.
+  answer_new_conversation: "session",
 });
 
 /** The `session_status` targets a thread shows: the start and every end. */
@@ -387,6 +389,16 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
       if (row.kind === "draft_output_recorded") {
         const draft = isId(p.draft_output_id) ? p.draft_output_id : null;
         return card(isText(p.tool) ? `${session} recorded a draft: ${shown(p.tool)}` : `${session} recorded a draft`, { session_id: row.session_id, draft_output_id: draft });
+      }
+      if (row.kind === "answer_new_conversation") {
+        const whose = isText(p.from) ? `${shown(p.from)}'s answer` : "An answer";
+        const why =
+          p.why === "chat_not_continued"
+            ? "the chat that asked is too long to read again"
+            : isText(p.playbook)
+              ? `it was asked by a run of the playbook ${shown(p.playbook)}, not in a chat`
+              : "it was not asked in a chat";
+        return card(`${whose} started a new conversation: ${why}`, { session_id: row.session_id });
       }
       const to = isText(p.to) ? p.to : "";
       if (to === "running") return card(`${session} started`, { session_id: row.session_id });

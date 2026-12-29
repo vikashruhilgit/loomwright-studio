@@ -33,12 +33,13 @@ test("against the fixture kernel, the window shows the sidebar's twelve entries,
   fixture = await startFixtureKernel();
   const page = await launch(fixture.env);
   const sidebar = page.getByTestId("sidebar");
-  for (const entry of ["Chat", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Playbooks", "Schedules & triggers", "Memory", "Budget & audit", "Settings"]) {
+  for (const entry of ["Chat", "Browser", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Playbooks", "Schedules & triggers", "Memory", "Budget & audit", "Settings"]) {
     await expect(sidebar.getByRole("button", { name: new RegExp(`^${entry}`) })).toBeVisible();
   }
   // The screen entries in order, each with its shortcut: Integrations is the fifth, on ⌘5; Loomwright, the seventh, and Budget & audit, the eleventh, have none.
   await expect(sidebar.getByRole("navigation", { name: "Screens" }).getByRole("button")).toHaveText([
     "Chat⌘1",
+    "Browser",
     "Team⌘2",
     "Approvals⌘3",
     "Sessions⌘4",

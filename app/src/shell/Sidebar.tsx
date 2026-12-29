@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import type { StatusBody } from "../api/contract";
 import { Glyph } from "../components/Glyph";
+import { GLOBE } from "../components/icons/globe";
 import { openerScreen } from "../screens/keymap/opener";
 import type { ScreenDefinition } from "../screens/types";
 import type { LiveConnection } from "../store/store";
@@ -18,12 +19,7 @@ export const NAV_GROUP_END = "integrations";
 /** The mockup's glyph per screen (its `I.chat`, `I.team`, `I.list`, …): the paths inside a 24px line-icon frame. */
 export const NAV_GLYPHS: Readonly<Record<string, ReactNode>> = {
   chat: <path d="M21 12a8 8 0 0 1-8 8H8l-5 3 1.5-4.5A8 8 0 1 1 21 12Z" />,
-  browser: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" />
-    </>
-  ),
+  browser: GLOBE,
   team: (
     <>
       <circle cx="9" cy="8" r="3" />
@@ -148,6 +144,7 @@ function NavEntry({ screen, selected, divider, onGo }: { readonly screen: Screen
           </span>
         )}
       </button>
+      {selected && screen.NavList !== undefined ? <screen.NavList /> : null}
       {divider ? <hr className="nav-divider" /> : null}
     </>
   );
