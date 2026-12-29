@@ -1,11 +1,11 @@
 // A talk's microphone: opened only by Start and only when macOS allows it, and closed by everything that ends a talk. The
 // helper is a stand-in throughout; no test opens a microphone.
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MicrophoneState, TalkEvent } from "../src/api/contract";
-import { NOTICE_MS, READY_LIMIT_MS, createTalk, helperDir, macEars, parseLine, parseSpeak } from "./talk";
+import { NOTICE_MS, READY_LIMIT_MS, TALK_FAKE_FILENAME, createTalk, fakeEars, helperDir, macEars, parseLine, parseSpeak } from "./talk";
 import type { Ears } from "./talk";
 
 let dir = "";
@@ -266,4 +266,22 @@ describe("the helper's process", () => {
     macEars({ ...mac, dir }).open({ line: () => undefined, gone });
     await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1), 5000);
   });
+});
+
+// Like a microphone, it hears nothing said before it opened. The window shows the talk a moment earlier ("Getting ready"), so a
+// window test waits for "Listening" before it writes a line, or that line is lost now and then.
+it("the stand-in for window tests hears only the lines written once it is open", async () => {
+  const writes = (text: string): void => appendFileSync(join(dir, TALK_FAKE_FILENAME), `${JSON.stringify({ t: "turn", text })}\n`);
+  const told: TalkEvent[] = [];
+  let allow = (_: MicrophoneState): void => undefined;
+  const microphone = new Promise<MicrophoneState>((done) => (allow = done));
+  const talk = createTalk({ ears: fakeEars(() => dir), microphone: () => microphone, voice: async () => null, longest: async () => null, tell: (e) => void told.push(e) });
+  const starting = talk.start();
+  writes("Too early.");
+  allow("allowed");
+  await starting;
+  expect(told).toEqual([{ t: "ready" }]);
+  writes("In time.");
+  await vi.waitFor(() => expect(told).toEqual([{ t: "ready" }, { t: "turn", text: "In time." }]));
+  talk.stop("stopped");
 });
