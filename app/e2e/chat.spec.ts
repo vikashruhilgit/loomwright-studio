@@ -72,8 +72,8 @@ async function setTheme(page: Page, theme: Theme): Promise<void> {
 }
 
 async function resize(size: { readonly width: number; readonly height: number }): Promise<void> {
-  await app?.evaluate(({ BrowserWindow }, s) => {
-    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(s.width, s.height);
+  await app?.evaluate(({ BaseWindow }, s) => {
+    for (const win of BaseWindow.getAllWindows()) win.setContentSize(s.width, s.height);
   }, size);
 }
 

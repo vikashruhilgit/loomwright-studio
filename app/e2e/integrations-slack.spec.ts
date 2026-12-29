@@ -85,8 +85,8 @@ async function launchWith(options: IntegrationsFixtureOptions = {}): Promise<{ r
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await expect(page.getByTestId("sidebar")).toBeVisible();
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await app.evaluate(({ BrowserWindow }, size) => {
-    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(size.width, size.height);
+  await app.evaluate(({ BaseWindow }, size) => {
+    for (const win of BaseWindow.getAllWindows()) win.setContentSize(size.width, size.height);
   }, SHOT_SIZE);
   await page.evaluate(() => {
     window.location.hash = "#/integrations";

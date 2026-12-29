@@ -116,6 +116,12 @@ vi.mock("./talk", async (original) => {
   return { ...real, macEars: () => ears, createTalk: (parts: Parameters<typeof real.createTalk>[0]) => real.createTalk({ ...parts, microphone: async () => "allowed" }) };
 });
 
+// The window's two kinds are `studio-window.test.ts`'s; here it is the plain one on every system.
+vi.mock("./studio-window", async (original) => {
+  const { createStudioWindow } = await original<typeof import("./studio-window")>();
+  return { createStudioWindow: (options: never, _abovePage: boolean, drawn: () => void) => createStudioWindow(options, false, drawn) };
+});
+
 vi.mock("electron", () => {
   class BrowserWindow {
     static readonly made: BrowserWindow[] = [];
@@ -142,7 +148,7 @@ vi.mock("electron", () => {
       };
       this.webContents.owner = this;
       record.contents = this.webContents;
-      Object.assign(this, { loadFile: async (path: string) => void (record.loaded = path) });
+      this.webContents.loadFile = async (path: string) => void (record.loaded = path);
     }
     once(): void {}
     isDestroyed(): boolean {

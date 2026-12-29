@@ -628,9 +628,8 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       if (target.shownIn?.window !== window) {
         // `close`, not `closed`: by then the window has taken the page with it.
         const back = (): void => void hide();
-        // Studio on top: the page goes in below whatever the window holds.
-        if (process.env.TRIAL_LAYOUT === "today") window.contentView.addChildView(target.view);
-        else window.contentView.addChildView(target.view, 0);
+        // Below whatever the window holds: Studio draws over the page, never the other way round (`../studio-window.ts`).
+        window.contentView.addChildView(target.view, 0);
         target.shownIn?.leave();
         window.once("close", back);
         target.shownIn = {

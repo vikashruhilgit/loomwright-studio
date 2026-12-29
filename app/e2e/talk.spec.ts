@@ -417,6 +417,6 @@ test("missing speech files, a lost listener, a lock, a reload and closing the wi
   await expect(page.getByTestId("talk-mic")).toHaveText("Off: microphone off");
   await closed();
   await talk();
-  await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  await app?.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.close());
   await closed();
 });

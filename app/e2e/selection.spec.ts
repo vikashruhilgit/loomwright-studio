@@ -196,12 +196,12 @@ async function lastMenu(electronApp: ElectronApplication, count: number): Promis
  * the spec performs the item's own role through the window's web contents, as that selector does.
  */
 async function clickItem(electronApp: ElectronApplication, id: string): Promise<void> {
-  await electronApp.evaluate(({ BrowserWindow }, itemId) => {
+  await electronApp.evaluate(({ BaseWindow }, itemId) => {
     const menus = (globalThis as unknown as { shownMenus: Electron.Menu[] }).shownMenus;
     const item = (menus[menus.length - 1] as Electron.Menu).getMenuItemById(itemId);
     if (item === null) throw new Error(`no ${itemId}`);
     if (!item.enabled) throw new Error(`${itemId} is off`);
-    const win = BrowserWindow.getAllWindows()[0] as Electron.BrowserWindow;
+    const win = BaseWindow.getAllWindows()[0] as Electron.BrowserWindow;
     const role = item.role?.toLowerCase();
     const contents = win.webContents as unknown as Record<string, () => void>;
     const method = { copy: "copy", cut: "cut", paste: "paste", selectall: "selectAll", undo: "undo", redo: "redo" }[role ?? ""];

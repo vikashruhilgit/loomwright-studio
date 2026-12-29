@@ -75,7 +75,7 @@ async function shots(page: Page, name: string, info: TestInfo): Promise<void> {
     ["light", 1180],
     ["dark", 900],
   ] as const) {
-    await app?.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]?.setSize(w, 1100), width);
+    await app?.evaluate(({ BaseWindow }, w) => BaseWindow.getAllWindows()[0]?.setSize(w, 1100), width);
     await page.evaluate((t) => {
       document.documentElement.dataset.theme = t;
       return new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));

@@ -307,7 +307,7 @@ describe("the page in the window", () => {
     await waitFor(() => expect(placed.at(-1)).not.toBeNull());
   });
 
-  it("goes to the background while a dialog lies where it is, and comes back after", async () => {
+  it("stays where it is while the owner is asked something over it", async () => {
     const fake = kernel(RUN);
     const { placed, answers, quit } = shows(fake);
     render(<Everything api={fake.bridge} />);
@@ -316,11 +316,13 @@ describe("the page in the window", () => {
     quit();
     const card = page.getByRole("alertdialog", { name: "A browser task is still working" });
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close the window", "Quit anyway", "Cancel"]);
-    await waitFor(() => expect(placed.at(-1)).toBeNull());
+    // Longer than the box is looked at again.
+    await act(async () => void (await new Promise((done) => setTimeout(done, 250))));
+    expect(placed).toHaveLength(1);
+    expect(page.getByTestId("browser-live").dataset.there).toBe("");
     fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
     expect(answers).toEqual(["cancel"]);
     expect(page.queryByRole("alertdialog")).toBeNull();
-    await waitFor(() => expect(placed.at(-1)).not.toBeNull());
   });
 
   it("has no control where the page can't be shown, and never asks for it", async () => {

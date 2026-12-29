@@ -1,5 +1,5 @@
 // The page of a browser task in Studio's window (D230), with a real mouse and keyboard: nothing the owner does reaches the page,
-// while Studio's own buttons, the keyboard and the task's scrolling work. A system may show the page only once this passes there
+// while Studio's own buttons, the keyboard, the task's scrolling and what Studio lays over the page work. A system may show the page only once this passes there
 // (`PROVEN_ON` in electron/browser/hands-off.ts).
 //
 // It moves the pointer and brings the window to the front, so it runs only on GitHub's machines, in a step of its own.
@@ -81,15 +81,15 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   await expect(studio.getByTestId("sidebar")).toBeVisible();
   await studio.evaluate(() => void (window.location.hash = "#/browser"));
   await expect(studio.getByTestId("browser-row")).toBeVisible();
-  await launched.evaluate(async ({ app: electron, BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows()[0];
+  await launched.evaluate(async ({ app: electron, BaseWindow }) => {
+    const window = BaseWindow.getAllWindows()[0];
     window?.setBounds({ x: 60, y: 60, width: 1000, height: 700 });
     window?.show();
     window?.moveTop();
     electron.focus({ steal: true });
     window?.focus();
   });
-  await expect.poll(() => launched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isFocused())).toBe(true);
+  await expect.poll(() => launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isFocused())).toBe(true);
 
   type Method = "open" | "read" | "scroll" | "follow" | "state";
   const browser = <T,>(method: Method, ...args: string[]): Promise<T> =>
@@ -100,7 +100,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   const spotOf = async (what: Locator): Promise<Spot> => {
     const box = await what.boundingBox();
     if (box === null) throw new Error("not on screen");
-    const at = await launched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getContentBounds());
+    const at = await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getContentBounds());
     return [Math.round((at?.x ?? 0) + box.x + box.width / 2), Math.round((at?.y ?? 0) + box.y + box.height / 2)];
   };
   const row = studio.getByTestId("browser-row");
@@ -138,26 +138,34 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   expect(await browser("scroll", "down")).toMatchObject({ ok: true });
   expect(await inPage<number>("scrollY")).toBeGreaterThan(0);
 
-  // A click on the page takes the keyboard for a moment; then the keys are Studio's again, every time.
+  // They are Studio's, the keyboard too, at once and every time: Studio lies above the page.
+  const inStudio = (): Promise<Record<string, number>> => studio.evaluate(() => (window as unknown as { got: Record<string, number> }).got);
   await studio.evaluate(() => {
-    const w = window as unknown as { keys: number };
-    w.keys = 0;
-    window.addEventListener("keydown", () => (w.keys += 1), true);
+    const got: Record<string, number> = ((window as unknown as { got: object }).got = {});
+    for (const kind of ["wheel", "mousedown", "keydown"]) window.addEventListener(kind, () => (got[kind] = (got[kind] ?? 0) + 1), true);
   });
   for (let tries = 1; tries <= 5; tries += 1) {
     input.click(await spotOf(place));
-    await studio.waitForTimeout(700);
     input.letterA();
-    await expect.poll(() => studio.evaluate(() => (window as unknown as { keys: number }).keys)).toBe(tries);
+    await expect.poll(async () => (await inStudio()).keydown).toBe(tries);
   }
 
-  // The same hands do arrive with the switch off, so all of the above says something.
+  // Also with Chromium's own switch off, so neither lock leans on the other.
   await ignore(false);
-  const open = await poke();
-  expect(open.top).toBeGreaterThan(0);
-  expect(open.noticed).toMatchObject({ mousedown: expect.any(Number), click: expect.any(Number) });
-  await studio.keyboard.press("Escape");
+  expect(await poke()).toEqual({ noticed: {}, top: 0 });
   await ignore(true);
+  expect(await inStudio()).toMatchObject({ wheel: expect.any(Number), mousedown: expect.any(Number) });
+
+  // What Studio lays over the page takes real clicks, and the page stays where it is below it.
+  await studio.keyboard.press("ControlOrMeta+k");
+  const palette = studio.getByRole("dialog");
+  await expect(palette).toBeVisible();
+  expect(await shown()).toBe(true);
+  input.click(await spotOf(palette.getByRole("option", { name: /^Team/ })));
+  await expect(studio.getByTestId("screen-team")).toBeVisible();
+  await expect.poll(shown).toBe(false);
+  await studio.evaluate(() => void (window.location.hash = "#/browser"));
+  await expect.poll(shown).toBe(true);
 
   // Studio's row takes real clicks while the page is there.
   input.click(await spotOf(row.getByRole("button", { name: "What it did" })));
