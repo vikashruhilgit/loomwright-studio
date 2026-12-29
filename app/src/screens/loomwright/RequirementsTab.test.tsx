@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Approval, LoomwrightWorkspaceResponse, RequirementFacts, RequirementFile, RequirementThreadDraft, RequirementThreadResponse, RequirementThreadSummary, RequirementTurn, RequirementsResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { liveStoreFor } from "../../store/react";
+import { heldStep } from "../approvals/held-step.fixture";
 import { ITEMS_PAGE } from "./RequirementItems";
 import { EarlierReading, LastReadsProvider } from "./last-reads";
 import { RequirementsTab, planWords, threadState, waitingSessions } from "./RequirementsTab";
@@ -93,11 +94,10 @@ const question = (id: number, session: number | null): Approval => ({
   playbook: null,
 });
 
-/** A held Loomwright step, as a live run holds one (docs/evidence/requirements-tab/live.md): no display, no playbook. */
+/** A held Loomwright step as the kernel records it: no display, no playbook. */
 const step = (id: number, session: number, command = "meta-publish --paths-from /tmp/list"): Approval => ({
   ...question(id, session),
-  action: `loomwright_step automate-helpers.sh ${command.split(" ")[0] ?? ""}: it sends data off this Mac; it writes to the project's memory branch`,
-  payload: { tool: "Bash", input: { command: `bash /opt/loomwright/scripts/automate-helpers.sh ${command}` } },
+  ...heldStep(command),
 });
 
 function kernel(body: RequirementsResponse = view(), approvals: Approval[] = []): FakeBridge & { sent: unknown[] } {

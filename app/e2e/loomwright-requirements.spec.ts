@@ -10,6 +10,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
+import { classifyToolCall } from "../../kernel/src/sessions/policy.js";
 import type { Approval, LoomwrightWorkspaceResponse, RequirementFile, RequirementThreadResponse, RequirementsResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
@@ -119,13 +120,24 @@ const QUESTION: Approval = {
   playbook: null,
 };
 
+/** The kernel's own action and payload for the publish step, so this card can't drift from a real one. */
+function heldPublish(): Pick<Approval, "action" | "payload"> {
+  const script = "/Users/owner/.claude/plugins/cache/atelier/loomwright/18.28.0/scripts/automate-helpers.sh";
+  const held = classifyToolCall(
+    "Bash",
+    { command: `bash ${script} meta-publish --paths-from /tmp/tmp.Ab12 --root ${CHECKOUT}` },
+    { dataDir: "/Users/owner/.studio-data", homeDir: "/Users/owner", cwd: CHECKOUT, admittedScriptPaths: [script], heldLoomwrightSteps: [{ script: "automate-helpers.sh", except: [], why: "it sends data off this Mac; it writes to the project's memory branch" }] },
+  );
+  if (held.kind !== "outward") throw new Error(`the kernel does not hold the publish step: ${held.kind}`);
+  return { action: held.action, payload: held.payload };
+}
+
 const PUBLISH: Approval = {
   id: 92,
   requesting_agent: "wright",
   requesting_session: 72,
-  // The shape a live run's held publish has (docs/evidence/requirements-tab/live.md): a loomwright_step, no display.
-  action: "loomwright_step automate-helpers.sh meta-publish: it sends data off this Mac; it writes to the project's memory branch",
-  payload: { tool: "Bash", input: { command: `bash /Users/owner/.claude/plugins/cache/atelier/loomwright/18.28.0/scripts/automate-helpers.sh meta-publish --paths-from /tmp/tmp.Ab12 --root ${CHECKOUT}` } },
+  // As the kernel's own rail records a held publish: no display.
+  ...heldPublish(),
   requested_at: AT,
   status: "pending",
   decision: null,
@@ -234,6 +246,7 @@ test("Requirements: a conversation shows the replies, its question and its publi
   const cards = page.getByTestId("lw-req-cards");
   await expect(cards).toContainText("Should a note's tags have a limit?");
   await expect(cards).toContainText("Publish requirement files to the shared requirements branch");
+  await expect(cards).toContainText(`Project folder: ${CHECKOUT}`);
   await expect(cards).toContainText("it sends data off this Mac");
   await expect(cards.getByRole("button", { name: /^Always/ })).toHaveCount(0);
   const draft = page.getByTestId("lw-req-thread-file");

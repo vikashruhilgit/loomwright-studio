@@ -14,6 +14,7 @@ import type { CommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { actUntil } from "../../test-support/act-until";
+import { SCRIPTS, heldStep } from "./held-step.fixture";
 import { APPROVAL_COMMANDS, ApprovalsScreen, EMPTY_TITLE, MERGE_ALWAYS_REFUSED } from "./ApprovalsScreen";
 import { screen as approvalsScreen } from "./index";
 import { ALWAYS_INELIGIBLE, alwaysRefusalFor } from "./kernel-mirror";
@@ -553,14 +554,14 @@ describe("decisions", () => {
   });
 
   it("a held Loomwright step reads in plain words in the list and on the card; its exact action stays in the payload", async () => {
-    const command = "bash /opt/loomwright/scripts/automate-helpers.sh backlog-stamp .supervisor/requirements/41-retry.md done --pr https://github.com/owner/notes/pull/1258 --confirm";
-    await mount({ approvals: [approval(1, { playbook: null, action: "loomwright_step automate-helpers.sh backlog-stamp: it sends data off this Mac", payload: { tool: "Bash", input: { command } } })] });
+    const args = "backlog-stamp .supervisor/requirements/41-retry.md done --pr https://github.com/owner/notes/pull/1258 --confirm";
+    await mount({ approvals: [approval(1, { playbook: null, ...heldStep(args) })] });
     const title = "Mark requirement 41 as done with PR 1258, and publish that to the shared requirements branch";
     expect(screen.getByTestId("approval-action").textContent).toBe(title);
     expect(screen.getAllByText(new RegExp(title)).length).toBeGreaterThan(1);
     expect(screen.queryByText(/loomwright_step/)).toBeNull();
     expect(screen.getByTestId("approval-step").textContent).toContain("Why it asks: it sends data off this Mac");
-    expect(screen.getByTestId("approval-payload").textContent).toContain(command);
+    expect(screen.getByTestId("approval-payload").textContent).toContain(`${SCRIPTS}/automate-helpers.sh ${args}`);
   });
 
   it("AC3: a 409 always_not_supported shows the kernel's message, escaped, and the approval stays pending", async () => {

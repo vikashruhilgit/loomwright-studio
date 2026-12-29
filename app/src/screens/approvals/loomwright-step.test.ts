@@ -1,13 +1,38 @@
 // A held Loomwright step in plain words: only a command read with certainty is put into words, nothing it does is left
 // out, and the kernel's own reason always shows.
 import { describe, expect, it } from "vitest";
+import type { HeldStepOptions } from "./held-step.fixture";
+import { SCRIPTS, STEP_CWD, STEP_WHY, heldStep } from "./held-step.fixture";
 import { actionTitle, literalWords, loomwrightStepWords } from "./loomwright-step";
 
-const WHY = "it sends data off this Mac; it writes to the project's memory branch";
-const ROOT = "/opt/loomwright/19.3.0/scripts/automate-helpers.sh";
+const WHY = STEP_WHY;
 const PR = "https://github.com/owner/notes/pull/1258";
 const ITEM = ".supervisor/requirements/network/41-network-retry.md";
-const held = (command: string, subcommand = command.split(" ")[0] ?? "", script = "automate-helpers.sh") => ({ action: `loomwright_step ${script} ${subcommand}: ${WHY}`, payload: { tool: "Bash", input: { command: `bash ${ROOT} ${command}` } } });
+const held = heldStep;
+
+// The kernel's module is loaded by name: the renderer's tsconfig has no Node types.
+type Classify = (tool: string, input: unknown, ctx: object) => unknown;
+const POLICY = "../../../../kernel/src/sessions/policy.ts";
+const node = (globalThis as unknown as { process: { getBuiltinModule(id: "node:url"): { pathToFileURL(path: string): URL } } }).process;
+const kernelPolicy = node.getBuiltinModule("node:url").pathToFileURL(`${(import.meta as unknown as { dirname: string }).dirname}/${POLICY}`).href;
+
+describe("the fixture is what the kernel's rail records", () => {
+  it.each([
+    [`backlog-stamp ${ITEM} done --pr ${PR} --confirm`, {}],
+    ['meta-publish --paths-from /tmp/tmp.Ab12 --root "/work/my notes"', {}],
+    ["meta-publish --paths-from /tmp/x", { cwd: null }],
+    ["", { script: "adapters/x.sh" }],
+  ] as const)("%s", async (args, options: HeldStepOptions) => {
+    const { classifyToolCall } = (await import(/* @vite-ignore */ kernelPolicy)) as { classifyToolCall: Classify };
+    const { script = "automate-helpers.sh", cwd = STEP_CWD } = options;
+    const path = `${SCRIPTS}/${script}`;
+    const input = { command: `bash ${path}${args === "" ? "" : ` ${args}`}`, description: "a session's own words" };
+    const rail = { dataDir: "/data/studio", homeDir: "/home/owner", cwd: cwd ?? undefined, admittedScriptPaths: [path], heldLoomwrightSteps: [{ script, except: [], why: STEP_WHY }] };
+    expect(classifyToolCall("Bash", input, rail)).toMatchObject({ kind: "outward" });
+    const { action, payload } = classifyToolCall("Bash", input, rail) as { action: string; payload: unknown };
+    expect(heldStep(args, options)).toEqual({ action, payload });
+  });
+});
 
 describe("loomwrightStepWords", () => {
   it("names the requirement, the pull request and the publishing of a done stamp", () => {
@@ -30,7 +55,7 @@ describe("loomwrightStepWords", () => {
   it("says a publish takes its files from a list the card can't show", () => {
     expect(loomwrightStepWords(held('meta-publish --paths-from /tmp/tmp.Ab12 --root "$(git rev-parse --show-toplevel)"'))).toEqual({
       title: "Publish requirement files to the shared requirements branch",
-      lines: ["The files are the ones listed in /tmp/tmp.Ab12. This card can't show that list.", `Why it asks: ${WHY}`],
+      lines: ["The files are the ones listed in /tmp/tmp.Ab12. This card can't show that list.", `Project folder: ${STEP_CWD}`, `Why it asks: ${WHY}`],
     });
   });
 
@@ -47,19 +72,29 @@ describe("loomwrightStepWords", () => {
   ])("falls back to the step's own name for %s", (_, command) => {
     const words = loomwrightStepWords(held(command));
     expect(words?.title).toBe(`Run Loomwright's step "${command.split(" ")[0] ?? ""}" (automate-helpers.sh)`);
-    expect(words?.lines).toEqual([`Why it asks: ${WHY}`, "Full payload has the exact command."]);
+    expect(words?.lines).toEqual([`Project folder: ${STEP_CWD}`, `Why it asks: ${WHY}`, "Full payload has the exact command."]);
   });
 
   it("falls back when the command is not the step its action names", () => {
-    expect(loomwrightStepWords(held(`backlog-stamp ${ITEM} done --pr ${PR} --confirm`, "meta-publish"))?.title).toBe(`Run Loomwright's step "meta-publish" (automate-helpers.sh)`);
-    expect(loomwrightStepWords({ action: `loomwright_step adapters/x.sh: ${WHY}`, payload: { tool: "Bash", input: null } })?.title).toBe("Run Loomwright's script adapters/x.sh");
+    expect(loomwrightStepWords({ ...held(`backlog-stamp ${ITEM} done --pr ${PR} --confirm`), action: held("meta-publish").action })?.title).toBe(`Run Loomwright's step "meta-publish" (automate-helpers.sh)`);
+    expect(loomwrightStepWords(held("", { script: "adapters/x.sh" }))?.title).toBe("Run Loomwright's script adapters/x.sh");
+  });
+
+  it("names the folder only when it is known", () => {
+    expect(loomwrightStepWords(held(`backlog-stamp ${ITEM} done --pr ${PR} --confirm`))?.lines).toContain(`Project folder: ${STEP_CWD}`);
+    // The kernel records `/` for a call whose folder it was not told.
+    expect(loomwrightStepWords(held("meta-publish --paths-from /tmp/x", { cwd: null }))?.lines.join()).not.toContain("Project folder");
+    // A folder given inside this one is read from it.
+    expect(loomwrightStepWords(held("meta-publish --paths-from /tmp/x --root sub"))?.lines).toContain(`Project folder: sub, in ${STEP_CWD}`);
   });
 
   it("leaves every other approval alone, and makes odd characters visible", () => {
-    expect(loomwrightStepWords({ action: "git push", payload: { tool: "Bash", input: { command: "git push" } } })).toBeUndefined();
+    expect(loomwrightStepWords({ action: "git push", payload: { tool: "Bash", command: "git push", cwd: STEP_CWD } })).toBeUndefined();
     expect(actionTitle({ action: "git\u202e push", payload: {} })).toBe("git\\u202e push");
-    expect(loomwrightStepWords(held(`backlog-stamp a\u202eb done --pr ${PR} --confirm`))?.title).toContain("Run Loomwright's step");
-    expect(loomwrightStepWords(held(`backlog-stamp 'a\u202eb' done --pr ${PR} --confirm`))?.title).toContain("a\\u202eb");
+    // The kernel refuses such a command before it is a card; the app does not lean on that.
+    const odd = (item: string) => ({ ...held("backlog-stamp x"), payload: { tool: "Bash", command: `bash ${SCRIPTS}/automate-helpers.sh backlog-stamp ${item} done --pr ${PR} --confirm`, cwd: STEP_CWD } });
+    expect(loomwrightStepWords(odd("a\u202eb"))?.title).toContain("Run Loomwright's step");
+    expect(loomwrightStepWords(odd("'a\u202eb'"))?.title).toContain("a\\u202eb");
   });
 
   it("reads quoted words as a shell does", () => {

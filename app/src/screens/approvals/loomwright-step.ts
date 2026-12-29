@@ -69,7 +69,17 @@ function requirementName(item: string): string {
 
 const andList = (words: readonly string[]): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1) ?? ""}`);
 
-function stampWords(words: readonly string[]): StepWords | undefined {
+/** Where the step works: the folder its command names, else the one it runs in (`cwd`; the kernel records `/` when it was not told). */
+function folderLine(root: string | undefined, cwd: string | undefined): readonly string[] {
+  const named = root === "." ? undefined : root;
+  if (named === undefined) return cwd === undefined ? [] : [`Project folder: ${cwd}`];
+  return [`Project folder: ${named}${named.startsWith("/") || cwd === undefined ? "" : `, in ${cwd}`}`];
+}
+
+/** A step read with certainty; `root` is its command's `--root`. */
+type KnownStep = StepWords & { readonly root: string | undefined };
+
+function stampWords(words: readonly string[]): KnownStep | undefined {
   const read = optionsOf(words, ["--pr", "--owed", "--reason", "--supersedes", "--date", "--root"], ["--confirm"], ["--pr"]);
   if (read === undefined || read.rest.length !== 2 || !read.all.has("--confirm")) return undefined;
   const [item, mode] = read.rest as [string, string];
@@ -100,19 +110,20 @@ function stampWords(words: readonly string[]): StepWords | undefined {
       ...(reason === undefined ? [] : [`Reason: ${reason}`]),
       ...(run === undefined ? [] : [`In place of run: ${run}`]),
       ...(date === undefined ? [] : [`Dated: ${date}`]),
-      ...(root === undefined || root === "." ? [] : [`Project folder: ${root}`]),
     ],
+    root,
   };
 }
 
-function publishWords(words: readonly string[]): StepWords | undefined {
+function publishWords(words: readonly string[]): KnownStep | undefined {
   const read = optionsOf(words, ["--paths-from", "--root"], []);
   const list = read?.all.get("--paths-from")?.[0];
   if (read === undefined || read.rest.length > 0 || list === undefined) return undefined;
   const root = read.all.get("--root")?.[0];
   return {
     title: "Publish requirement files to the shared requirements branch",
-    lines: [`The files are the ones listed in ${list}. This card can't show that list.`, ...(root === undefined || root === "." ? [] : [`Project folder: ${root}`])],
+    lines: [`The files are the ones listed in ${list}. This card can't show that list.`],
+    root,
   };
 }
 
@@ -121,16 +132,18 @@ export function loomwrightStepWords(a: Pick<Approval, "action" | "payload">): St
   const action = ACTION.exec(a.action);
   if (action === null || payloadTool(a.payload) !== "Bash") return undefined;
   const [, script, subcommand, why] = action as unknown as [string, string, string | undefined, string];
-  const command = (a.payload as { readonly input?: { readonly command?: unknown } | null }).input?.command;
+  // What the kernel's rail stores for every held Bash call (`classifyBashWords`): `{tool, command, cwd}`, never an `input`.
+  const { command, cwd } = a.payload as { readonly command?: unknown; readonly cwd?: unknown };
   const words = typeof command === "string" ? literalWords(command) : undefined;
   // The kernel admits only `bash <the install's own script path>`; the words must be the step its action names.
   const same = words !== undefined && words[0] === "bash" && words[1]?.endsWith(`/scripts/${script}`) === true && words[2] === subcommand;
   const known = !same || script !== "automate-helpers.sh" ? undefined : subcommand === "backlog-stamp" ? stampWords(words.slice(3)) : subcommand === "meta-publish" ? publishWords(words.slice(3)) : undefined;
   const reason = `Why it asks: ${why}`;
+  const folder = folderLine(known?.root, typeof cwd === "string" && cwd !== "/" ? cwd : undefined);
   const said: StepWords =
     known === undefined
-      ? { title: subcommand === undefined ? `Run Loomwright's script ${script}` : `Run Loomwright's step "${subcommand}" (${script})`, lines: [reason, "Full payload has the exact command."] }
-      : { title: known.title, lines: [...known.lines, reason] };
+      ? { title: subcommand === undefined ? `Run Loomwright's script ${script}` : `Run Loomwright's step "${subcommand}" (${script})`, lines: [...folder, reason, "Full payload has the exact command."] }
+      : { title: known.title, lines: [...known.lines, ...folder, reason] };
   return { title: printable(said.title), lines: said.lines.map((l) => printable(l)) };
 }
 
