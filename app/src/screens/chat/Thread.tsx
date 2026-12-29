@@ -878,7 +878,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
         {body}
       </div>
       {continuity.overlay}
-      <ChatComposer api={api} agent={agent} agentName={name} text={text} onTextChange={setText} inputRef={inputRef} answering={answeringSession(items)} {...continuity.composer} />
+      <ChatComposer api={api} agent={agent} agentName={name} text={text} onTextChange={setText} inputRef={inputRef} answering={answeringSession(items)} cardWaits={pending.length > 0} {...continuity.composer} />
     </div>
   );
 }

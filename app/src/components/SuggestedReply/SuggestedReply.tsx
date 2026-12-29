@@ -1,7 +1,7 @@
 // A suggested reply for a message box (D272): the choice an answer recommends waits in grey in the empty box, Tab puts it
 // in, and the other choices are buttons under it. Every press here only FILLS the box; the owner sends.
 //
-// Built for any box that answers one text (`choicesOf`); today only the requirement conversation uses it.
+// Built for any box that answers one text (`choicesOf`); a requirement conversation and Chat with Wright use it.
 //
 // The keyboard is never trapped: Tab is taken only while the grey text shows (an empty box, no modifier, no half-typed
 // character), Shift+Tab never is, and Escape puts the suggestion aside so the next Tab moves on. Aside, its words are

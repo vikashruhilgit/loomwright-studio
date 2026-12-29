@@ -91,14 +91,14 @@ describe("choicesOf", () => {
     expect(choicesOf(text)).toBeUndefined();
   });
 
-  it("reads the form Studio asks the product owner for", () => {
-    const kernel = readFileSync(join(import.meta.dirname, "../../../../kernel/src/loomwright/requirement-threads.ts"), "utf8");
-    const note = /CHOICES_NOTE = \[\n([\s\S]*?)\n\]\.join/.exec(kernel)?.[1] ?? "";
+  it.each([
+    ["the product owner", "loomwright/requirement-threads.ts", "CHOICES_NOTE", ["<two to six words that are a whole reply by themselves>", "<the next choice, in the same way>"]],
+    ["Wright", "brain/choices.ts", "CHOICES_LINES", ["<a short reply they can send as it is>", "<another, complete without words of their own>"]],
+  ])("reads the form Studio asks %s for", (_, file, name, all) => {
+    const kernel = readFileSync(join(import.meta.dirname, "../../../../kernel/src", file), "utf8");
+    const note = new RegExp(`${name} = \\[\\n([\\s\\S]*?)\\n\\]\\.join`).exec(kernel)?.[1] ?? "";
     const lines = note.split("\n").map((l) => JSON.parse(l.trim().replace(/,$/, "")) as string);
-    expect(choicesOf(lines.slice(1, -1).join("\n"))).toEqual({
-      all: ["<two to six words the owner could send back as the reply>", "<the next choice, in the same way>"],
-      recommended: "<two to six words the owner could send back as the reply>",
-    });
+    expect(choicesOf(lines.slice(1, -1).join("\n"))).toEqual({ all, recommended: all[0] });
   });
 
   it("ends a choice as a sentence", () => {

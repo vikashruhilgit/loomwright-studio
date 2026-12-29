@@ -72,6 +72,14 @@ export interface ReplyTarget {
   readonly firstLine: string;
 }
 
+/** An answer the owner may reply to from the message box. */
+export interface AnsweredMessage {
+  readonly message: number;
+  readonly answer: string;
+  /** Opens the Reply to it: a message without one starts a new thread, where Wright knows nothing of the choice. */
+  readonly reply: () => void;
+}
+
 /** The same Reply: it continues the same message. */
 function sameReply(a: ReplyTarget | null, b: ReplyTarget): boolean {
   return a !== null && a.message === b.message;
@@ -304,6 +312,12 @@ export interface ThreadContinuity {
     readonly onChipRemove: () => void;
     readonly onPasteReference: (ref: ThreadRef) => void;
     readonly onSent: (sent: SentContext) => void;
+    /**
+     * The newest message of this chat when it is the owner's own typed one and its answer is there: what the box may
+     * suggest a reply to (D272). `undefined` for anything else, while the kernel is away, and while the owner is
+     * replying to another message or has a reference attached.
+     */
+    readonly answered: AnsweredMessage | undefined;
     /** The id of the line saying why Send waits, while a summary is being written. */
     readonly waitingOn: string | undefined;
   };
@@ -712,6 +726,11 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
     </>
   );
 
+  const newest = newestMessage;
+  const quiet = !on || offline || chip !== null || (replyTo !== null && replyTo.message !== newest?.id);
+  const answered: AnsweredMessage | undefined =
+    quiet || newest === undefined || newest.source !== "ask" || newest.spoken === true || newest.status !== "replied" || newest.reply_text === null ? undefined : { message: newest.id, answer: newest.reply_text, reply: () => startReply(newest) };
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== "Escape" || event.defaultPrevented || preview !== null) return;
     if (infoOpen !== null) {
@@ -751,6 +770,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
         setReplyTo((r) => (sent.replyTo !== null && sameReply(r, sent.replyTo) ? null : r));
         setChip((c) => (sent.chip !== null && sameChip(c, sent.chip) ? null : c));
       },
+      answered,
       waitingOn: summarizing === null ? undefined : statusId,
     },
     overlay,
