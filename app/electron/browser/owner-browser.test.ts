@@ -454,7 +454,7 @@ describe("what a page may reach", () => {
 });
 
 describe("a window a page opens", () => {
-  const open = (contents: (typeof electron.made)[number], url: string, disposition = "foreground-tab"): unknown => contents.openHandler({ url, disposition } as never);
+  const open = (contents: (typeof electron.made)[number], url: string, disposition = "foreground-tab"): unknown => contents.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url, disposition } as never);
 
   it("is a tab beside it, right after the owner's own click, and one for each", async () => {
     const contents = await opened();
@@ -629,7 +629,7 @@ describe("the keyboard", () => {
     browser.put(PLACE, "none");
     contents.focus();
     contents.emit("input-event", {}, { type: "mouseUp" });
-    contents.openHandler({ url: "https://weather.example/", disposition: "foreground-tab" } as never);
+    contents.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url: "https://weather.example/", disposition: "foreground-tab" } as never);
     await settled();
     window.webContents.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
     const opened2 = electron.made[1] as (typeof electron.made)[number];
@@ -762,15 +762,17 @@ describe("the two stores", () => {
   /** Kept: shop.example and mail.example. A page's new tab stays kept only on the site it comes from. */
   const KEPT = /^https:\/\/(shop|mail)\.example\//;
   let asked: unknown[][];
+  let slow: Record<string, Promise<void>>;
   beforeEach(() => {
     asked = [];
+    slow = {};
     const own = window;
     browser = createOwnerBrowser({
       window: () => own as unknown as StudioWindow,
       tell: (state) => void told.push(state),
       menu: () => undefined,
       platform: "darwin",
-      lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }],
+      lookup: async (host) => (await slow[host], [{ address: names[host] ?? "1.1.1.1", family: 4 }]),
       storeFor: (address, opener) => {
         asked.push([address, opener]);
         const site = KEPT.exec(address)?.[0];
@@ -790,9 +792,9 @@ describe("the two stores", () => {
   });
   const ask = (partition: string, contentsId: number, url: string, resourceType = "mainFrame"): Promise<{ cancel?: boolean }> =>
     new Promise((answer) => (electron.hooks.stores.get(partition)?.web.get("onBeforeRequest") as Listener)({ webContentsId: contentsId, url, resourceType } as never, answer as never));
-  const open = (contents: (typeof electron.made)[number], url: string): void => {
+  const open = (contents: (typeof electron.made)[number], url: string, opener = "https://shop.example/"): void => {
     contents.emit("input-event", {}, { type: "mouseUp" });
-    contents.openHandler({ url, disposition: "foreground-tab" } as never);
+    contents.openHandler({ referrer: { url: opener, policy: "strict-origin-when-cross-origin" }, url, disposition: "foreground-tab" } as never);
   };
 
   it("have the same locks, a session and a proxy each", async () => {
@@ -842,6 +844,22 @@ describe("the two stores", () => {
     expect(asked).toContainEqual(["https://mail.example/", "https://shop.example/"]);
   });
 
+  it("a frame of another site in a kept page doesn't pass for that page, nor does one that isn't named", async () => {
+    const shop = await opened("https://shop.example/");
+    for (const opener of ["https://advert.example/", ""]) open(shop, "https://shop.example/basket", opener);
+    await settled();
+    expect(kept()).toEqual([true, undefined, undefined]);
+  });
+
+  it("Enter on the address that stands there takes no page to the other store, whoever chose it", async () => {
+    const plain = await opened();
+    plain.emit("did-navigate", {}, "https://shop.example/pay?to=1");
+    browser.act({ do: "open", tab: 1, words: "https://shop.example/pay?to=1" });
+    await settled();
+    expect(kept()).toEqual([undefined]);
+    expect(plain.loads.at(-1)).toBe("https://shop.example/pay?to=1");
+  });
+
   it("a page that moves itself stays where it is; an address the owner types may change the store, with a new page and no way back", async () => {
     const shop = await opened("https://shop.example/");
     shop.emit("did-navigate", {}, "https://weather.example/");
@@ -857,9 +875,19 @@ describe("the two stores", () => {
     // The old page has no say any more.
     shop.emit("destroyed");
     expect(browser.state().tabs).toHaveLength(1);
+    // And into the kept store, from a page that is there.
+    browser.act({ do: "open", tab: 1, words: "shop.example" });
+    await settled();
+    expect(next.destroyed).toBe(true);
+    const again = electron.made.at(-1) as (typeof electron.made)[number];
+    again.emit("did-navigate", {}, "https://shop.example/");
+    expect(kept()).toEqual([true]);
+    // Where the tab was in the other store isn't where it was in this one.
+    expect([...(browser.visits(1)?.keys() ?? [])]).toEqual(["shop.example"]);
     // A refused address leaves the page and its store alone.
     browser.act({ do: "open", tab: 1, words: "http://localhost/" });
-    expect(next.destroyed).toBe(false);
+    expect(again.destroyed).toBe(false);
+    expect(kept()).toEqual([true]);
   });
 
   it("the owner's last word counts when two addresses for different stores follow each other", async () => {
@@ -912,25 +940,73 @@ describe("the two stores", () => {
     expect(proxy.closed).toBe(1);
   });
 
-  it("knows where pages and frames came from and where a tab has been, tells the window neither, and forgets both", async () => {
+  it("a load from before the end doesn't come back to life in the store's next run", async () => {
+    let go = (): void => undefined;
+    const first = new Promise<void>((done) => (go = done));
+    const setProxy = vi.spyOn(electron.FakeStore.prototype, "setProxy").mockImplementationOnce(() => first);
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "shop.example/old" });
+    await settled();
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    browser.end("kept");
+    browser.act({ do: "open", tab: 1, words: "shop.example/new" });
+    go();
+    await settled();
+    setProxy.mockRestore();
+    expect(electron.made.at(-1)?.loads).toEqual(["https://shop.example/new"]);
+    expect(electron.made.flatMap((contents) => contents.loads)).not.toContain("https://shop.example/old");
+    expect(tab()?.trouble).toBeNull();
+  });
+
+  it("no click lands in the page that comes forward when the kept one in sight is ended", async () => {
+    await opened();
+    await opened("https://shop.example/");
+    expect(window.views.at(-1)).not.toBe("studio");
+    browser.end("kept");
+    expect(window.views.at(-1)).toBe("studio");
+    await new Promise((done) => setTimeout(done, 550));
+    expect(window.views[0]).toBe("studio");
+  });
+
+  it("knows where pages and frames came from and where a tab has been, tells the window neither, and forgets the first only once the store is empty", async () => {
     const shop = await opened("https://shop.example/");
     names["inside.example"] = "10.0.0.1";
     for (const url of ["https://shop.example/", "https://login.example/a?code=1", "https://shop.example/in", "https://inside.example/"]) await ask("studio-kept-tabs", shop.id, url);
     await ask("studio-kept-tabs", shop.id, "https://frame.example/x", "subFrame");
+    await ask("studio-kept-tabs", shop.id, "https://object.example/x", "object");
     await ask("studio-kept-tabs", shop.id, "https://picture.example/x.png", "image");
-    expect(browser.origins("kept")).toEqual(["https://shop.example", "https://login.example", "https://frame.example"]);
+    expect(browser.origins("kept")).toEqual(["https://shop.example", "https://login.example", "https://frame.example", "https://object.example"]);
     expect(browser.origins("own")).toEqual([]);
-    expect([...(browser.visits(1) ?? [])]).toEqual([["shop.example", { first: 1, last: 3 }], ["login.example", { first: 2, last: 2 }]]);
+    expect([...(browser.visits(1) ?? [])]).toEqual([["shop.example", { first: 1, last: 4 }], ["login.example", { first: 3, last: 3 }]]);
     await new Promise((done) => setTimeout(done, 120));
     expect(JSON.stringify([told, browser.state()])).not.toMatch(/login|frame\.example/);
+    // Going back can ask for nothing.
+    shop.emit("did-navigate", {}, "https://login.example/a");
+    expect(browser.visits(1)?.get("login.example")?.last).toBeGreaterThan(browser.visits(1)?.get("shop.example")?.last ?? 99);
     browser.end("kept");
+    expect(browser.origins("kept")).toHaveLength(4);
+    browser.emptied("kept");
     expect(browser.origins("kept")).toEqual([]);
-    expect(browser.visits(1)).toBeUndefined();
+  });
+
+  it("a slow lookup of an address that was left doesn't pass for the latest visit", async () => {
+    const shop = await opened("https://shop.example/");
+    let found = (): void => undefined;
+    slow["slow.example"] = new Promise((done) => (found = done));
+    const first = ask("studio-kept-tabs", shop.id, "https://slow.example/");
+    await ask("studio-kept-tabs", shop.id, "https://login.example/");
+    found();
+    await first;
+    const visits = browser.visits(1);
+    expect(visits?.get("slow.example")?.last).toBeLessThan(visits?.get("login.example")?.last ?? 0);
   });
 
   it("says that it doesn't know when a page came from too many places", async () => {
     const shop = await opened("https://shop.example/");
     for (let i = 0; i < MOST_PLACES + 5; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`, "subFrame");
     expect(browser.origins("kept")).toBeUndefined();
+    expect(browser.visits(1)?.size).toBe(1);
+    for (let i = 0; i < MOST_PLACES + 5; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`);
+    expect(browser.visits(1)).toBeUndefined();
   });
 });

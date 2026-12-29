@@ -5537,7 +5537,7 @@ export interface OwnTab {
   readonly back: boolean;
   readonly forward: boolean;
   readonly trouble: OwnTabTrouble | null;
-  /** Its site is one the owner stays signed in to. Missing for an ordinary tab. */
+  /** It is in the store of the sites the owner stays signed in to. Its page may have moved to another site since. Missing for an ordinary tab. */
   readonly kept?: true;
 }
 export interface OwnTabsState {
