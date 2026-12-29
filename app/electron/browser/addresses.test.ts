@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createVet, isPublicAddress, ownNetworks, refuseAddress } from "./addresses";
+import { LOOKUP_MS, createVet, isPublicAddress, ownNetworks, refuseAddress } from "./addresses";
 
 const none = ownNetworks({});
 
@@ -46,6 +46,26 @@ describe("what a name resolves to", () => {
     expect(await answers("8.8.8.8", "127.0.0.1")("example.com", 80)).toEqual({ ok: false, reason: "private-address" });
     expect(await answers()("example.com", 80)).toEqual({ ok: false, reason: "not-found" });
     expect(await createVet(async () => Promise.reject(new Error("ENOTFOUND example.com")))("example.com", 80)).toEqual({ ok: false, reason: "not-found" });
+  });
+  it("doesn't wait for a name without end, and doesn't use an answer that comes too late", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (addresses: { address: string; family: number }[]) => void = () => undefined;
+      const told = vi.fn();
+      void createVet(() => new Promise((done) => (answer = done)))("example.com", 80).then(told);
+      await vi.advanceTimersByTimeAsync(LOOKUP_MS - 1);
+      expect(told).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(told).toHaveBeenCalledWith({ ok: false, reason: "not-found" });
+      answer([{ address: "8.8.8.8", family: 4 }]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(told).toHaveBeenCalledTimes(1);
+      // One that comes in time leaves no timer behind.
+      await answers("8.8.8.8")("example.com", 80);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("judges a bare IP address without looking it up", async () => {
     const lookup = vi.fn();
