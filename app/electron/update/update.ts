@@ -56,6 +56,7 @@ export function createUpdate(deps: UpdateDeps): Update {
   const { offered, folder, run, log } = deps;
   let busy: KernelUpdate | undefined;
   let recovering = false;
+  let looking = false;
   let offer = false;
   let failed: KernelUpdateStop | undefined;
   /** The old kernel could not be put back. Nothing is started then: that would write to a half-changed place. */
@@ -64,10 +65,21 @@ export function createUpdate(deps: UpdateDeps): Update {
 
   const changing = (): boolean => busy?.state === "changing";
 
+  /**
+   * Sees which build is in Linux, once the kernel has come up or can't. Never while it starts: Linux may only be coming
+   * up then, and two programs that start it at the same moment can both hang in WSL.
+   */
   const look = async (): Promise<void> => {
-    if (offered === undefined) return;
-    const inside = await folder.build();
-    if (inside !== undefined) offer = inside !== offered;
+    if (offered === undefined || looking) return;
+    looking = true;
+    try {
+      for (const since = deps.now(); run.state().state === "starting" && run.fits() && deps.now() - since < STARTING_MS; ) await deps.sleep(ASK_EVERY_MS);
+      if (busy !== undefined) return;
+      const inside = await folder.build();
+      if (inside !== undefined) offer = inside !== offered;
+    } finally {
+      looking = false;
+    }
   };
 
   /** Goes back to the old kernel and starts it. */
@@ -94,10 +106,10 @@ export function createUpdate(deps: UpdateDeps): Update {
         if (saved !== undefined && saved.build === offered) failed ??= saved.at;
         run.begin();
       }
-      await look();
     } finally {
       recovering = false;
     }
+    if (!stuck) await look();
   };
 
   /** How many sessions run, after new ones are held back. Undefined: not known, so it isn't nothing. */

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bringIn, endAll, expect, finish, step } from "../../../windows/linux/proof.mjs";
-import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, powershell, running, saveKey, studios, until } from "./studio.mjs";
+import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, powershell, running, saveKey, studios, until, whatRuns } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This installs and uninstalls Studio, so it runs only on a Windows CI machine.");
@@ -283,6 +283,7 @@ try {
 } catch (err) {
   status = 1;
   console.error(`FAILED: ${err.message}`);
+  console.error(whatRuns());
   console.error(`left: ${await left().then((l) => l.join(", "), () => "not known")}`);
   try {
     execFileSync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $p=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($p).CopyFromScreen(0,0,0,0,$p.Size); $p.Save('${join(pictures, "failed.png")}')`], { timeout: 30_000 });

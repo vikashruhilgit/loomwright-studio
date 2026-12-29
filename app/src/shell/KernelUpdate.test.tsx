@@ -50,23 +50,23 @@ describe("the band", () => {
 
   it("offers the update, and Later closes it until there is something new to say", async () => {
     await show({ state: "offered", fits: true });
-    expect(band()?.textContent).toContain("This Studio came with a different kernel from the one in use.");
-    await press("Update the kernel");
+    expect(band()?.textContent).toContain("Studio's install isn't finished: one part is still from before.");
+    await press("Finish installing");
     expect(pressed).toEqual(["start"]);
     await press("Later");
     expect(band()).toBeNull();
     now = { state: "offered", fits: true, failed: "no_start" };
     await settle(10_000);
-    expect(band()?.textContent).toContain("The new kernel didn't start, so the old one is back.");
+    expect(band()?.textContent).toContain("The new part didn't start, so Studio went back to the one from before.");
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("says how it goes, lets the owner stop waiting, and says when it is done", async () => {
     await show({ state: "copying", percent: 42 });
-    expect(band()?.textContent).toContain("Copying the new kernel: 42%.");
+    expect(band()?.textContent).toContain("Getting the new part ready: 42%.");
     now = { state: "waiting", running: 1 };
     await settle(1_000);
-    expect(band()?.textContent).toContain("Waiting for 1 session to finish.");
+    expect(band()?.textContent).toContain("It waits for 1 session to finish;");
     await press("Stop waiting");
     expect(pressed).toEqual(["stop"]);
     now = { state: "changing" };
@@ -76,15 +76,15 @@ describe("the band", () => {
     expect(screen.queryByText("the red band")).toBeNull();
     now = { state: "none" };
     await settle(1_000);
-    expect(band()?.textContent).toContain("The new kernel runs.");
+    expect(band()?.textContent).toContain("Studio's install is finished.");
     await press("Close");
     expect(band()).toBeNull();
   });
 
   it.each([
-    [{ state: "offered", fits: false }, "The kernel and this Studio don't fit together, so the kernel can't run."],
+    [{ state: "offered", fits: false }, "Studio can't run until its install is finished."],
     [{ state: "misfit" }, "Install the newest Studio."],
-    [{ state: "stuck" }, "The old kernel couldn't be put back, so no kernel runs."],
+    [{ state: "stuck" }, "The part from before couldn't be put back, so Studio can't run."],
   ] as const)("says why there is no kernel instead of the red band, and can't be put off: %j", async (state, words) => {
     await show(state);
     expect(band()?.textContent).toContain(words);
@@ -96,18 +96,18 @@ describe("the band", () => {
 
 it("Settings has the same words and buttons, also after Later, and no row on the Mac", async () => {
   await show({ state: "offered", fits: true, failed: "damaged" }, true);
-  expect(screen.getByTestId("settings-kernel-update").textContent).toContain("The new kernel's file is damaged, so nothing was changed.");
+  expect(screen.getByTestId("settings-kernel-update").textContent).toContain("The file that came with Studio is damaged, so nothing was changed.");
   await press("Try again");
   expect(pressed).toEqual(["start"]);
   cleanup();
   await show({ state: "none" }, true);
-  expect(screen.getByTestId("settings-kernel-update").textContent).toContain("There is nothing to update.");
+  expect(screen.getByTestId("settings-kernel-update").textContent).toContain("There is nothing left to finish.");
   cleanup();
   render(<ul><KernelUpdateRow api={fakeBridge().bridge} /></ul>);
   expect(screen.queryByTestId("settings-kernel-update")).toBeNull();
 });
 
 it("a number that isn't known is not called nothing", () => {
-  expect(updateWords({ state: "waiting", running: null })?.text).toContain("Waiting for the running work to finish.");
-  expect(updateWords({ state: "waiting", running: 3 })?.text).toContain("Waiting for 3 sessions to finish.");
+  expect(updateWords({ state: "waiting", running: null })?.text).toContain("It waits for the running work to finish;");
+  expect(updateWords({ state: "waiting", running: 3 })?.text).toContain("It waits for 3 sessions to finish;");
 });

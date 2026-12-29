@@ -1,13 +1,13 @@
 # Updates on Windows
 
-Part of [the architecture](../ARCHITECTURE.md). Code: `app/electron/update/` (the keeper does it), `app/src/shell/KernelUpdate.tsx` (what the owner sees). On a Mac `studio service install` does the same work ([D273](../decisions/D273.md)).
+Part of [the architecture](../ARCHITECTURE.md). Code: `app/electron/update/` (the keeper does it), `app/src/shell/KernelUpdate.tsx` (what the owner sees). On a Mac `studio service install` does the same work ([D276](../decisions/D276.md)).
 
 Studio on Windows has two parts: the app in Windows, and the kernel in [Studio's Linux](studios-linux.md).
 
 | Part | How it is updated |
 |---|---|
 | The app | The owner opens a newer [installer](windows-installer.md) file |
-| The kernel | That file brings it along. Studio says so, and the owner clicks "Update the kernel" |
+| The kernel | That file brings it along. Studio says that its install isn't finished, and the owner clicks "Finish installing" |
 
 Nothing is looked for on the internet and nothing is fetched. That waits for the owner's choice of where updates come from and whether they are signed.
 
@@ -15,7 +15,7 @@ Nothing is looked for on the internet and nothing is fetched. That waits for the
 
 Only `/opt/studio`: the kernel and Studio's own few helpers. The rest of Linux, its tools and the projects are never touched. A new kernel that needs a newer tool, such as Node, doesn't start and is taken back.
 
-Each build has a name, the checksum of all that is in that folder, in `/opt/studio/build`. The installer carries the name and the Linux file's checksum in `resources\studio-linux.json`. Two different names mean that there is an update. It doesn't say which is newer: the app and its kernel should be the pair that was built together.
+Each build has a name, the checksum of all that is in that folder, in `/opt/studio/build`. The installer carries the name and the Linux file's checksum in `resources\studio-linux.json`. Two different names mean that there is an update. The keeper reads the one in Linux only once the kernel has come up, so that it never starts Linux twice at the same moment. It doesn't say which is newer, and the installer may have been an older one. So the screen speaks of an install to finish, never of a newer version. The app and its kernel should be the pair that was built together.
 
 ## The steps
 
@@ -33,7 +33,7 @@ Each build has a name, the checksum of all that is in that folder, in `/opt/stud
 
 ## When the two don't fit
 
-The app and the kernel each name the version of the pipe between them. When these differ the kernel can't run. Studio says that in its own words instead of "couldn't reach the kernel", and offers the update.
+The app and the kernel each name the version of the pipe between them. When these differ the kernel can't run. Studio then says "Studio can't run until its install is finished" instead of "couldn't reach the kernel", with the same button.
 
 ## What it does not protect against
 

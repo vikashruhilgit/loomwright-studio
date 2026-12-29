@@ -357,7 +357,7 @@ describe("the kernel's life", () => {
     await started(run());
     newest().say("made-up not json", { type: "made-up" }, { type: "key-add", id: 1, service: 5, value: "made-up" });
     await settle();
-    expect(logged).toHaveLength(4);
+    expect(logged).toHaveLength(5);
     expect(logged.join()).not.toContain("made-up");
   });
 });

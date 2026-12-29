@@ -260,6 +260,8 @@ export function admissionFor(
     if (held !== undefined) return held;
     // D42 (23u): while an auth-switch restart checks for running sessions, nothing new is admitted, so no session can
     // start between that check and the stop. The event retries shortly after, on the restarted kernel.
+    // D276: the same while the host asks for rest, because on Windows another kernel is about to take this one's place.
+    // That wait lasts until the running sessions end, and the event retries on whichever kernel runs then.
     const until = restartingUntil?.();
     if (until !== undefined) return { admitted: false, reason: "restarting", retryAt: until.toISOString() };
     const verdict = budget.checkPlaybook({ ...request, playbook: request.playbook ?? null });

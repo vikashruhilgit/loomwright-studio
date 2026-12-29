@@ -92,6 +92,8 @@ export function createKernelRun(deps: RunDeps): KernelRun {
     const startedAt = now();
     again = undefined;
     state = { state: "starting" };
+    // Said before it is tried: WSL can hang, and then nothing else tells that the keeper got this far.
+    deps.log("the kernel is being started");
     let child: KernelProcess;
     let over = false;
     const timers: NodeJS.Timeout[] = [];

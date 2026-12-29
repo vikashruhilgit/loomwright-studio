@@ -1,5 +1,5 @@
 // The kernel's update on Windows (docs/architecture/windows-updates.md): the shell's band and the row in Settings, with
-// the same words. The keeper does the update; this asks how it goes and passes on the owner's presses. On the Mac the
+// the same words. They name no kernel, and no newer version: the installer can also have been an older one. The keeper does the update; this asks how it goes and passes on the owner's presses. On the Mac the
 // bridge has no `kernelUpdate`, and neither is drawn.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KernelUpdate, KernelUpdateStop, StudioBridge } from "../api/contract";
@@ -42,13 +42,12 @@ export function useKernelUpdate(api: StudioBridge): KernelUpdateView {
 }
 
 const FAILED: Readonly<Record<KernelUpdateStop, string>> = {
-  damaged: "The new kernel's file is damaged, so nothing was changed. Install Studio again, then update.",
-  no_claude: "This Studio came without the Claude tool, which the kernel in use has. Nothing was changed. Install your own build of Studio.",
-  copy: "The new kernel couldn't be copied, so nothing was changed.",
-  no_start: "The new kernel didn't start, so the old one is back.",
-  interrupted: "The update was cut off, so the old kernel is back.",
+  damaged: "The file that came with Studio is damaged, so nothing was changed. Install Studio again.",
+  no_claude: "The Studio you installed has no Claude tool inside, so its sessions couldn't start. Nothing was changed. Install your own build of Studio.",
+  copy: "The new part couldn't be copied, so nothing was changed.",
+  no_start: "The new part didn't start, so Studio went back to the one from before.",
+  interrupted: "It was cut off, so Studio went back to the part from before.",
 };
-const MISFIT = "The kernel and this Studio don't fit together, so the kernel can't run.";
 
 /** One sentence or two for each state, and what its button does. `null`: nothing to say. */
 export function updateWords(now: KernelUpdate): { readonly text: string; readonly button?: { readonly label: string; readonly does: "start" | "stop" } } | null {
@@ -57,22 +56,22 @@ export function updateWords(now: KernelUpdate): { readonly text: string; readonl
       return null;
     case "offered": {
       const said = now.failed === undefined ? undefined : FAILED[now.failed];
-      const misfit = now.fits ? undefined : MISFIT;
-      const text = said === undefined && misfit === undefined ? "This Studio came with a different kernel from the one in use." : [said, misfit].filter(Boolean).join(" ");
-      return { text, button: { label: said === undefined ? "Update the kernel" : "Try again", does: "start" } };
+      const misfit = now.fits ? undefined : "Studio can't run until its install is finished.";
+      const text = said === undefined && misfit === undefined ? "Studio's install isn't finished: one part is still from before." : [said, misfit].filter(Boolean).join(" ");
+      return { text, button: { label: said === undefined ? "Finish installing" : "Try again", does: "start" } };
     }
     case "copying":
-      return { text: `Copying the new kernel: ${now.percent}%. Work goes on meanwhile.`, button: { label: "Stop", does: "stop" } };
+      return { text: `Getting the new part ready: ${now.percent}%. Work goes on meanwhile.`, button: { label: "Stop", does: "stop" } };
     case "waiting": {
       const what = now.running === null ? "the running work" : now.running === 1 ? "1 session" : `${now.running} sessions`;
-      return { text: `The new kernel is ready. Waiting for ${what} to finish. New sessions start after the update.`, button: { label: "Stop waiting", does: "stop" } };
+      return { text: `The new part is ready. It waits for ${what} to finish; new sessions start after it.`, button: { label: "Stop waiting", does: "stop" } };
     }
     case "changing":
-      return { text: "Changing the kernel. This can take a few minutes." };
+      return { text: "Finishing the install. This can take a few minutes." };
     case "misfit":
-      return { text: `${MISFIT} Install the newest Studio.` };
+      return { text: "Studio can't run: its two parts are from different versions. Install the newest Studio." };
     case "stuck":
-      return { text: "The old kernel couldn't be put back, so no kernel runs. Your projects are not touched.", button: { label: "Try again", does: "start" } };
+      return { text: "The part from before couldn't be put back, so Studio can't run. Your projects are not touched.", button: { label: "Try again", does: "start" } };
   }
 }
 
@@ -84,7 +83,7 @@ export function KernelUpdateBand({ api, otherwise }: { readonly api: StudioBridg
   const view = useKernelUpdate(api);
   const [closed, setClosed] = useState("");
   const { now } = view;
-  const words = view.done ? { text: "The new kernel runs." } : updateWords(now);
+  const words = view.done ? { text: "Studio's install is finished." } : updateWords(now);
   // Closed is closed for what it said, not for what comes next.
   const canClose = view.done || (now.state === "offered" && now.fits);
   const hidden = words === null || (canClose && closed === words.text);
@@ -119,8 +118,8 @@ export function KernelUpdateRow({ api }: { readonly api: StudioBridge }) {
   return (
     <li data-testid="settings-kernel-update">
       <span className="settings-ttext">
-        <b>Kernel update</b>
-        <span className="settings-cap">{words?.text ?? "There is nothing to update."}</span>
+        <b>Studio's install</b>
+        <span className="settings-cap">{words?.text ?? "There is nothing left to finish."}</span>
       </span>
       {words?.button === undefined ? null : (
         <Button size="row" variant={words.button.does === "stop" ? "ghost" : "secondary"} onClick={words.button.does === "start" ? start : stop}>

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bringIn, endAll, expect, step } from "../../../windows/linux/proof.mjs";
-import { LINUX, LOG, endHard, hasKey, inLinux, keeper, kernelPid, running, saveKey, studios, until } from "./studio.mjs";
+import { LINUX, LOG, endHard, hasKey, inLinux, keeper, kernelPid, running, saveKey, studios, until, whatRuns } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This brings a Linux into the computer and changes it, so it runs only on a Windows CI machine.");
@@ -160,6 +160,7 @@ try {
 } catch (err) {
   status = 1;
   console.error(`FAILED: ${err.message}`);
+  console.error(whatRuns());
   console.error(`the update: ${JSON.stringify(await keeper("update"))}`);
 }
 console.log(`the kernel's log:\n${existsSync(LOG) ? readFileSync(LOG, "utf8").slice(-8000) : "none"}`);

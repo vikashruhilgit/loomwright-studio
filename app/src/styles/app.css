@@ -413,6 +413,10 @@ input[type="range"],
   background: var(--accent-soft);
   color: var(--ink);
 }
+/* Some screens begin with a row of their own right under it. */
+.kernel-update {
+  margin-bottom: var(--space-3);
+}
 .kernel-update > span {
   flex: 1;
   min-width: 0;

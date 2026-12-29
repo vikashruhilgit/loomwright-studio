@@ -83,6 +83,15 @@ describe("the order of an update", () => {
     expect(p.did).toEqual(["begin"]);
   });
 
+  it("Linux is asked nothing while the kernel starts: two programs that start Linux at once can hang", async () => {
+    let starting = 3;
+    const asked: number[] = [];
+    const p = play({ run: { state: () => (starting > 0 ? { state: "starting" } : { state: "running", port: 1 }) }, folder: { build: async () => { asked.push(starting); return "old"; } }, deps: { sleep: async () => void starting-- } });
+    await p.update.begin();
+    expect(asked).toEqual([0]);
+    expect(p.update.state()).toEqual({ state: "offered", fits: true });
+  });
+
   it("copies first, stops nothing while sessions run, then changes the kernel", async () => {
     const p = play({ running: [2, 1, 0] });
     await p.update.begin();
@@ -154,7 +163,7 @@ describe("the order of an update", () => {
     const p = play({ run: { state: () => ({ state: "starting" }) } });
     await p.update.begin();
     await p.update.start();
-    expect(p.states).toHaveLength(STARTING_MS / ASK_EVERY_MS);
+    expect(p.states.filter((s) => s.state === "waiting")).toHaveLength(STARTING_MS / ASK_EVERY_MS);
     expect(p.did).toContain("swap");
   });
 
