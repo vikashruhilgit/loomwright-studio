@@ -162,6 +162,8 @@ test("a page that closes itself takes its tab along, a PDF is refused, and the n
   await inside("setTimeout(() => window.close(), 0); 1");
   await expect(page.getByTestId("browser-row")).toBeVisible();
   await expect.poll(order).toEqual(["studio"]);
+  // For half a second Studio takes no click: it could be the second one of two meant for the page.
+  await page.waitForTimeout(700);
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://one.test/pdf");
   await expect(page.getByTestId("own-trouble")).toContainText("can't show PDF files");
