@@ -142,7 +142,7 @@ test("a talk: asked once, heard, answered in writing, stopped by voice and ended
   expect(asks).toEqual([]);
   hears({ t: "level", n: 0 }, { t: "turn", text: "Explain this card, because I lost track." });
   await expect(strip(page)).toContainText("You: Explain this card, because I lost track.");
-  await expect.poll(() => asks).toEqual([{ text: "Explain this card, because I lost track.", agent: "wright", place: { screen: "approvals", item: { kind: "approval", id: "130" } }, spoken: true }]);
+  await expect.poll(() => asks).toEqual([{ text: "Explain this card, because I lost track.", agent: "wright", place: { screen: "approvals", item: { kind: "approval", id: "130" } }, spoken: true, humour: "light" }]);
   await shots(page, info.outputDir, "working");
 
   // The talk goes on through another screen, and the answer is the thread's.
