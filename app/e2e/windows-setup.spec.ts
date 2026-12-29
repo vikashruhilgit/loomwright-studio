@@ -39,7 +39,15 @@ async function start(first: PlayedPc): Promise<Played> {
   const file = join(dir, "pc.json");
   const set = (next: PlayedPc): void => {
     writeFileSync(`${file}.new`, JSON.stringify(next));
-    renameSync(`${file}.new`, file);
+    // Windows refuses this while the app is reading the file, which it does all the time.
+    for (let tries = 0; ; tries += 1) {
+      try {
+        return renameSync(`${file}.new`, file);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EPERM" || tries === 200) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+    }
   };
   set(first);
   writeFileSync(`${file}.asked`, "");

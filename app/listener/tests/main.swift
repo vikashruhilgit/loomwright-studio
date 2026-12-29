@@ -216,7 +216,7 @@ do {  // Studio's own sentence while the owner can stop an email: it is nobody, 
   h.hear(loud(1).map { $0 * 0.5 }, voice: -17); h.wasEcho(); test("nor does one that was taken for somebody", h.echo < -60, "\(h.echo)")
   h.hear(loud(3).map { $0 * 0.5 }, voice: -17); test("but a voice that comes back whole does", h.echo > -35, "\(h.echo)")
   // The tone comes when the voice is out of the room, so a soft word on it is measured by itself.
-  let v = Mouth { _ in }; v.use("Tessa", wordsPerMinute: 200); v.say(n: 1, i: 0, "Yes."); v.end(n: 1)
+  let v = Mouth { _ in }; v.use("Samantha", wordsPerMinute: 200); v.say(n: 1, i: 0, "Yes."); v.end(n: 1)
   var clean = true, rang = false; let t0 = now()
   while now() - t0 < 12, !rang { _ = draw(v, 0.01); if !v.speaking, v.answer == 1 { v.ring(n: 2) }; if v.ringing { rang = true; clean = v.loudness == nil }; usleep(10_000) }
   let p = Mouth { _ in }; p.ring(n: 1); p.pause(); let tone = draw(p, 0.4)
@@ -315,8 +315,11 @@ do {
   usleep(1_000_000); _ = draw(m, 0.5); m.hush(n: 4); _ = draw(m, 0.5); told.withLock { $0 = [] }
   m.use("Nobody", wordsPerMinute: 200); m.say(n: 5, i: 0, "Hello."); usleep(1_000_000)
   test("a voice that isn't here is said so, not replaced", told.withLock { $0 } == [.failed(n: 5)], "\(told.withLock { $0 })")
-  obey(Data(#"{"t":"voice","name":"Samantha","speed":225}"#.utf8), m); obey(Data(#"{"t":"say","n":6,"i":0,"text":"[[volm 0]] Hello there."}"#.utf8), m); obey(Data("nonsense".utf8), m); usleep(1_000_000)
-  test("Studio's lines are obeyed, and words are never commands", peak(draw(m, 0.8)) > 0.05)
+  obey(Data(#"{"t":"voice","name":"Samantha","speed":225}"#.utf8), m); obey(Data(#"{"t":"say","n":6,"i":0,"text":"[[volm 0]] Hello there."}"#.utf8), m); obey(Data("nonsense".utf8), m)
+  // A Mac can need longer than a second to load a voice again. Silence, which the command asks for, is no sound however long.
+  let asked = now(); var loudest: Float = 0
+  while loudest <= 0.05, now() - asked < 30 { usleep(20_000); loudest = max(loudest, peak(draw(m, 0.05))) }
+  test("Studio's lines are obeyed, and words are never commands", loudest > 0.05, String(format: "%.2f after %.1f s", loudest, now() - asked))
   // Through a real sound engine, drawn into memory.
   let engine = AVAudioEngine(), out = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!, node = m.source()
   try? engine.enableManualRenderingMode(.offline, format: out, maximumFrameCount: 4096)
