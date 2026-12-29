@@ -250,6 +250,7 @@
   top: calc(100% + 5px);
   left: -3px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   width: min(336px, calc(100vw - 32px));
   max-height: calc(100vh - 120px);
@@ -263,6 +264,8 @@
   color: var(--ink);
   font-size: 13px;
   line-height: 18px;
+  white-space: normal;
+  -webkit-app-region: no-drag;
 }
 .eye-popup :is(p, h2, h3, ul) {
   margin: 0;
@@ -283,6 +286,7 @@
 }
 .eye-part {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 .eye-part + .eye-part {
@@ -292,6 +296,10 @@
 .eye-top {
   display: flex;
   gap: 7px;
+}
+.eye-top .own-row-glyph {
+  flex: none;
+  margin-top: 1px;
 }
 .eye-top,
 .eye-quiet {
