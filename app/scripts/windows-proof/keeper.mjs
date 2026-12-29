@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, bringIn, endAll, expect, finish, step } from "../../../windows/linux/proof.mjs";
-import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, kernelPid, powershell, running, saveKey, studios, until } from "./studio.mjs";
+import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, kernelPid, powershell, running, saveKey, studios, until, whatRuns } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This brings a Linux into the computer and starts programs at sign-in, so it runs only on a Windows CI machine.");
@@ -155,6 +155,7 @@ try {
 } catch (err) {
   status = 1;
   console.error(`FAILED: ${err.message}`);
+  console.error(whatRuns());
 }
 console.log(`the kernel's log:\n${existsSync(LOG) ? readFileSync(LOG, "utf8").slice(-6000) : "none"}`);
 await sleep(500);

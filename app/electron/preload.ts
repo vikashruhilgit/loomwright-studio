@@ -13,6 +13,7 @@ import type {
   FeedRelayFrame,
   KernelConnectionState,
   KernelLogReveal,
+  KernelUpdate,
   MicrophoneState,
   SetupAction,
   SetupState,
@@ -23,8 +24,12 @@ import type {
   TalkCards,
   TalkEvent,
   TalkLimits,
+  TalkPhraseKind,
+  TalkPhraseProblem,
+  TalkPhraseTried,
+  TalkPhrases,
   TalkSpeak,
-  TalkStart,
+  TalkStart, TalkTone,
   VoiceApprovalState,
   VoicePatch,
   VoicePlayed,
@@ -42,7 +47,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 }
 
 /** Talking uses parts only a Mac has. Without them the window shows no control for it, and Settings says so. */
-const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApproval"> = {
+const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApproval" | "talkPhrases"> = {
   voice: {
     get: () => ipcRenderer.invoke(CHANNELS.voiceGet) as Promise<VoiceSettings>,
     set: (patch: VoicePatch) => ipcRenderer.invoke(CHANNELS.voiceSet, patch) as Promise<VoiceSettings>,
@@ -64,6 +69,8 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
     stop: () => ipcRenderer.invoke(CHANNELS.talkStop) as Promise<void>,
     hold: () => ipcRenderer.invoke(CHANNELS.talkHold) as Promise<void>,
     limits: () => ipcRenderer.invoke(CHANNELS.talkLimitsGet) as Promise<TalkLimits>,
+    tone: () => ipcRenderer.invoke(CHANNELS.talkToneGet) as Promise<TalkTone>,
+    setTone: (tone: TalkTone) => ipcRenderer.invoke(CHANNELS.talkToneSet, tone) as Promise<TalkTone>,
     setLimits: (patch: Partial<TalkLimits>) => ipcRenderer.invoke(CHANNELS.talkLimitsSet, patch) as Promise<TalkLimits>,
     // Wright's own sentences: the main process checks them, and speaks them only during a talk.
     speak: (part: TalkSpeak) => ipcRenderer.invoke(CHANNELS.talkSpeak, part) as Promise<void>,
@@ -81,17 +88,32 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
     cancel: () => ipcRenderer.invoke(CHANNELS.phraseCancel) as Promise<void>,
     save: () => ipcRenderer.invoke(CHANNELS.phraseSave) as Promise<VoiceApprovalState>,
   },
+  talkPhrases: {
+    get: () => ipcRenderer.invoke(CHANNELS.talkPhrasesGet) as Promise<TalkPhrases>,
+    check: (kind: TalkPhraseKind, text: string) => ipcRenderer.invoke(CHANNELS.talkPhrasesCheck, kind, text) as Promise<TalkPhraseProblem | null>,
+    listen: (kind: TalkPhraseKind, text: string | null) => ipcRenderer.invoke(CHANNELS.talkPhrasesListen, kind, text) as Promise<TalkPhraseTried>,
+    onTry: (listener: (heard: PhraseTry) => void) => listen(CHANNELS.talkPhrasesTry, listener),
+    cancel: () => ipcRenderer.invoke(CHANNELS.talkPhrasesCancel) as Promise<void>,
+    save: () => ipcRenderer.invoke(CHANNELS.talkPhrasesSave) as Promise<TalkPhrases>,
+    remove: (kind: TalkPhraseKind, text: string) => ipcRenderer.invoke(CHANNELS.talkPhrasesRemove, kind, text) as Promise<TalkPhrases>,
+    reset: (kind: TalkPhraseKind) => ipcRenderer.invoke(CHANNELS.talkPhrasesReset, kind) as Promise<TalkPhrases>,
+  },
 };
 
 /** The main process adds the second one, and only when it plays a Windows PC for a test (`setup/stand-in.ts`). */
 const WINDOWS = process.platform === "win32" || process.argv.includes(PLAYS_WINDOWS);
 
-/** The first start on a Windows PC. An action is a word from a fixed list, never a command or a path. */
-const setup: Pick<StudioBridge, "setup"> = {
+/** The first start on a Windows PC, and the kernel's update there. An action is a word from a fixed list, never a command or a path. */
+const windows: Pick<StudioBridge, "setup" | "kernelUpdate"> = {
   setup: {
     get: () => ipcRenderer.invoke(CHANNELS.setupGet) as Promise<SetupState>,
     press: (action: SetupAction) => ipcRenderer.invoke(CHANNELS.setupPress, action) as Promise<void>,
     onState: (listener: (state: SetupState) => void) => listen(CHANNELS.setupState, listener),
+  },
+  kernelUpdate: {
+    get: () => ipcRenderer.invoke(CHANNELS.kernelUpdateGet) as Promise<KernelUpdate>,
+    start: () => ipcRenderer.invoke(CHANNELS.kernelUpdateStart) as Promise<KernelUpdate>,
+    stop: () => ipcRenderer.invoke(CHANNELS.kernelUpdateStop) as Promise<KernelUpdate>,
   },
 };
 
@@ -120,7 +142,7 @@ const api: StudioBridge = {
     // No argument: the main process opens its own data dir, never a path from here.
     revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
   },
-  ...(WINDOWS ? setup : talking),
+  ...(WINDOWS ? windows : talking),
 };
 
 contextBridge.exposeInMainWorld("api", api);

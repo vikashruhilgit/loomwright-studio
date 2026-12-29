@@ -9,19 +9,23 @@ import { mkdir, readFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import type { Server } from "node:net";
 import { join } from "node:path";
+import type { KernelUpdate } from "../../src/api/contract";
 import { writeAtomically } from "../write-atomically";
 
 export const DOOR_FILENAME = "door.json";
-const ASK = "kernel\n";
 const ANSWER_WITHIN_MS = 5_000;
 const MAX_ANSWER_LENGTH = 4096;
 
 export type KeeperAnswer = { readonly state: "running"; readonly port: number; readonly token: string } | { readonly state: "starting" | "stopped" };
 
+/** What the app may ask: where the kernel is, how its update is, and the owner's yes and "don't wait" to it. Each is one line. */
+export const DOOR_WORDS = ["kernel", "update", "update start", "update stop"] as const;
+export type DoorWord = (typeof DOOR_WORDS)[number];
+
 /** A name nothing else has. Off Windows (tests) a socket in `dir`. */
 const newName = (dir: string): string => (process.platform === "win32" ? `\\\\.\\pipe\\loomwright-studio-${randomBytes(16).toString("hex")}` : join(dir, `${randomBytes(4).toString("hex")}.sock`));
 
-export async function openDoor(dir: string, answer: () => KeeperAnswer): Promise<Server> {
+export async function openDoor(dir: string, answer: (word: DoorWord) => KeeperAnswer | KernelUpdate): Promise<Server> {
   await mkdir(dir, { recursive: true });
   const name = newName(dir);
   const code = randomBytes(32).toString("hex");
@@ -32,8 +36,9 @@ export async function openDoor(dir: string, answer: () => KeeperAnswer): Promise
     let asked = "";
     socket.on("data", (text: string) => {
       asked += text;
-      if (asked === ASK) socket.end(`${JSON.stringify({ code, ...answer() })}\n`);
-      else if (!ASK.startsWith(asked)) socket.destroy();
+      const word = DOOR_WORDS.find((one) => asked === `${one}\n`);
+      if (word !== undefined) socket.end(`${JSON.stringify({ code, ...answer(word) })}\n`);
+      else if (!DOOR_WORDS.some((one) => `${one}\n`.startsWith(asked))) socket.destroy();
     });
   });
   await new Promise<void>((done, fail) => {
@@ -44,8 +49,8 @@ export async function openDoor(dir: string, answer: () => KeeperAnswer): Promise
   return server;
 }
 
-/** What the keeper says, or `undefined` when none answers. Never rejects. */
-export async function askKeeper(dir: string): Promise<KeeperAnswer | undefined> {
+/** The keeper's answer to one word, or `undefined` when none answers. Never rejects. */
+async function askDoor(dir: string, word: DoorWord): Promise<Record<string, unknown> | undefined> {
   let name: string;
   let code: string;
   try {
@@ -56,7 +61,7 @@ export async function askKeeper(dir: string): Promise<KeeperAnswer | undefined> 
   }
   const text = await new Promise<string>((done) => {
     let got = "";
-    const socket = connect(name, () => socket.write(ASK));
+    const socket = connect(name, () => socket.write(`${word}\n`));
     const settle = (): void => {
       socket.destroy();
       done(got);
@@ -72,10 +77,24 @@ export async function askKeeper(dir: string): Promise<KeeperAnswer | undefined> 
   });
   try {
     const m = JSON.parse(text) as Record<string, unknown>;
-    if (m.code !== code) return undefined;
-    if (m.state === "running" && typeof m.port === "number" && Number.isInteger(m.port) && m.port >= 1 && m.port <= 65_535 && typeof m.token === "string") return { state: "running", port: m.port, token: m.token };
-    return m.state === "starting" || m.state === "stopped" ? { state: m.state } : undefined;
+    return m.code === code ? m : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Where the kernel is, or `undefined` when no keeper answers. */
+export async function askKeeper(dir: string): Promise<KeeperAnswer | undefined> {
+  const m = await askDoor(dir, "kernel");
+  if (m === undefined) return undefined;
+  if (m.state === "running" && typeof m.port === "number" && Number.isInteger(m.port) && m.port >= 1 && m.port <= 65_535 && typeof m.token === "string") return { state: "running", port: m.port, token: m.token };
+  return m.state === "starting" || m.state === "stopped" ? { state: m.state } : undefined;
+}
+
+/** How the kernel's update is, after `word` was passed on. No keeper, no update. The app and its keeper are one program, so the answer has the shape it was sent in. */
+export async function askUpdate(dir: string, word: Exclude<DoorWord, "kernel"> = "update"): Promise<KernelUpdate> {
+  const answer = await askDoor(dir, word);
+  if (answer === undefined) return { state: "none" };
+  const { code: _code, ...state } = answer;
+  return state as unknown as KernelUpdate;
 }

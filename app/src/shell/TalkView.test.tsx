@@ -29,7 +29,7 @@ async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState =
   const api: StudioBridge = {
     ...fake.bridge,
     microphone: { get: async () => "ask", ask: async () => (seen.push("macOS"), asked), openSettings: async () => (seen.push("system"), false) },
-    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), hold: async () => void seen.push("hold"), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards: async (which) => (seen.push(JSON.stringify(which)), true), stopCard: async () => void seen.push("stop card"), onEvent: (l) => ((hear = l), () => undefined) },
+    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), tone: async () => "off", setTone: async (tone) => tone, hold: async () => void seen.push("hold"), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards: async (which) => (seen.push(JSON.stringify(which)), true), stopCard: async () => void seen.push("stop card"), onEvent: (l) => ((hear = l), () => undefined) },
   };
   render(<App api={api} registry={createCommandRegistry()} />);
   const settle = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))));

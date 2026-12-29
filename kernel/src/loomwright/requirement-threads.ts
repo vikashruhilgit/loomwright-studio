@@ -30,7 +30,7 @@
 // already have, and a changed command is held or refused again by the same rail. Imports no Agent SDK and no session manager (the start function is injected).
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { host } from "../host/current.js";
-import { errorMessage } from "../loop/internal.js";
+import { NO_REF, appendEvent, errorMessage } from "../loop/internal.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { cutShortWords, isSilent } from "../sessions/ending.js";
 import { hasEnded } from "../sessions/types.js";
@@ -101,6 +101,7 @@ export type ThreadRefusal =
   | "action_unknown"
   | "policy_blocked"
   | "kill_switch"
+  | "project_busy"
   | "invalid_input"
   | "thread_unknown"
   | "thread_closed"
@@ -166,6 +167,8 @@ function startShape(deps: RequirementThreadDeps, workspaceId: number, brainstorm
   if (action === undefined || action.declaration === null) return refuse("action_unknown", `the installed Loomwright declares no ${PRODUCT_OWNER_COMMAND} command`);
   if (action.blocked_scripts.length > 0) return refuse("policy_blocked", `${PRODUCT_OWNER_COMMAND} needs scripts Studio never admits: ${action.blocked_scripts.join(", ")}`);
   if ((deps.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(deps.actions.store)))()) return refuse("kill_switch", "the kill switch is engaged, so no session starts");
+  const waits = deps.actions.runWaits?.(target.workspace.path);
+  if (waits !== undefined) return refuse("project_busy", waits);
   const settings = deps.actions.wrightSettings();
   if (settings === undefined) return refuse("wright_settings_unreadable", "Wright's model and permission mode can't be read, so no session started");
   const args = threadArgs(brainstorm);
@@ -412,6 +415,28 @@ function turnTextOf(text: string): string {
 }
 
 /**
+ * D259: an approved step (`approval_id`) began (`waits`) or stopped waiting for its project. The newest row counts, so the
+ * wait outlives a restart. Only such a step is asked for again; one held for another reason waits for the owner.
+ */
+const RELAY_WAITS_EVENT = "requirement_relay_waits";
+const RELAY_WAITS = `(SELECT json_extract(e.payload_json, '$.waits') FROM events e WHERE e.kind = '${RELAY_WAITS_EVENT}' AND json_extract(e.payload_json, '$.approval_id') = r.approval_id ORDER BY e.id DESC LIMIT 1) = 1`;
+
+function noteWaits(store: Store, threadId: number, waits: boolean, at: string): void {
+  const rows = store.prepare<[number], { approval_id: number; waits: number }>(`SELECT r.approval_id, COALESCE(${RELAY_WAITS}, 0) AS waits FROM requirement_relays r WHERE r.thread_id = ? AND r.turn_id IS NULL AND r.decision = 'approved'`).all(threadId);
+  for (const r of rows) if ((r.waits === 1) !== waits) appendEvent(store, RELAY_WAITS_EVENT, NO_REF, { approval_id: r.approval_id, waits }, at);
+}
+
+/** The due work: asks again for each approved step that waits for its project. */
+export async function drainWaitingRelays(deps: RequirementThreadDeps): Promise<void> {
+  if (deps.actions.runWaits === undefined) return;
+  const ids = deps.actions.store
+    .prepare<[], number>(`SELECT DISTINCT r.thread_id FROM requirement_relays r JOIN requirement_threads t ON t.id = r.thread_id AND t.status = 'open' WHERE r.turn_id IS NULL AND r.decision = 'approved' AND ${RELAY_WAITS}`)
+    .pluck()
+    .all();
+  for (const id of ids) await drainRequirementRelays(deps, id);
+}
+
+/**
  * Start thread `threadId`'s next turn for its approved decisions not yet told, when it is open, no turn runs and its
  * last session can be continued; else leave them for later (the running turn's end, or the owner's next message).
  */
@@ -430,7 +455,10 @@ export async function drainRequirementRelays(deps: RequirementThreadDeps, thread
   const session = deps.actions.sessions.getSession(last.session_id);
   if (session === undefined || !hasEnded(session.status) || session.status === "interrupted" || session.status === "orphaned") return undefined;
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
-  if (!shape.ok) return undefined;
+  if (!shape.ok) {
+    noteWaits(store, threadId, shape.error === "project_busy", deps.actions.now().toISOString());
+    return undefined;
+  }
   const now = deps.actions.now().toISOString();
   const turnId = store.transaction(() => {
     // Read again inside the write: a reply or another drain may have taken them since.

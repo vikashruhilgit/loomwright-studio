@@ -7,13 +7,15 @@
 //   Both render the visible `label` above the field (wired with htmlFor/id), an
 //   optional `hint` under it, and for `error` a `danger` edge plus the message,
 //   with `aria-invalid="true"` and `aria-describedby` pointing at it.
-// - `Composer`: the chat field, on `surface` with Send inside it. It has no
-//   visible label, so `aria-label` is required. Enter sends, Shift+Enter
-//   inserts a newline, it grows to six lines then scrolls (CSS
-//   `field-sizing: content` with a six-line max-height), and while Wright is
-//   `streaming` Send becomes Stop.
+// - `Composer`: the one message box of every chat (D279), on `surface`. It has
+//   no visible label, so `aria-label` is required. At rest it is one line; with
+//   the cursor or text in it a row opens under the text, with its `tool` left
+//   and Send right. Enter sends, Shift+Enter inserts a newline, it grows to six
+//   lines then scrolls (CSS `field-sizing: content` with a six-line
+//   max-height), and while an answer is being written Stop stands in Send's
+//   place (`stop`).
 // Glyphs (search, chevron) are inline `currentColor` SVGs: no icon library ships here.
-import { type ComponentPropsWithRef, type KeyboardEvent, type ReactNode, useId, useState } from "react";
+import { type ComponentPropsWithRef, type KeyboardEvent, type ReactNode, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../Button/Button";
 import { showKeys } from "../../platform/keys";
 import "./Input.css";
@@ -189,8 +191,19 @@ export function SelectField({
   );
 }
 
+/** The button that ends the answer being written; it stands where Send does. */
+export interface ComposerStop {
+  readonly onStop: () => void;
+  /** Stop was pressed and the answer has not ended yet: a second press does nothing. */
+  readonly stopping?: boolean;
+  /** What it stops, for a screen reader and as the tip, for example "Stop Wright's answer". */
+  readonly label?: string;
+  readonly disabled?: boolean;
+  readonly testId?: string;
+}
+
 export interface ComposerProps
-  extends Omit<ComponentPropsWithRef<"textarea">, "value" | "defaultValue" | "onChange" | "aria-label" | "children"> {
+  extends Omit<ComponentPropsWithRef<"textarea">, "value" | "defaultValue" | "onChange" | "aria-label" | "children" | "rows"> {
   /** Required: the composer has no visible label. */
   readonly "aria-label": string;
   /** Controlled text; omit it (and pass `defaultValue`) to let the composer own its text. */
@@ -199,26 +212,105 @@ export interface ComposerProps
   readonly onValueChange?: (value: string) => void;
   /** Called with the text on Enter or Send. An uncontrolled composer then clears itself. */
   readonly onSend: (text: string) => void;
-  /** While Wright is streaming, Send becomes Stop and Enter does not send. */
-  readonly streaming?: boolean;
-  readonly onStop?: () => void;
+  /** While an answer is being written: Stop takes Send's place. */
+  readonly stop?: ComposerStop | undefined;
+  /** Enter still sends while Stop shows (a chat whose messages queue). Without it, Enter waits for the answer. */
+  readonly sendsMeanwhile?: boolean;
+  /** One quiet line in the row while the owner writes and Stop shows: what Enter does now. */
+  readonly note?: string | undefined;
+  readonly sending?: boolean;
+  /** The box stands in a page that scrolls: the element around it (the box and what stands under it) stays in sight as it opens and grows. */
+  readonly scrollsWithPage?: boolean;
+  /** Send waits for something else: the button's own reason and state. */
+  readonly send?: { readonly disabled?: boolean; readonly title?: string | undefined; readonly describedBy?: string | undefined; readonly testId?: string };
+  /** A control of the box itself (Talk): an icon at the right of the resting line, at the left of the open row. */
+  readonly tool?: ReactNode;
+  /** The words waiting in the empty box are a suggestion (D272): `hint` stands on the line's right. */
+  readonly suggested?: { readonly shown: boolean; readonly hint: ReactNode };
 }
+
+/** After Stop leaves its place, a press meant for it must not send what is typed. */
+const AFTER_STOP_MS = 500;
 
 export function Composer({
   value,
   defaultValue = "",
   onValueChange,
   onSend,
-  streaming = false,
-  onStop,
+  stop,
+  sendsMeanwhile = false,
+  note,
+  sending = false,
+  scrollsWithPage = false,
+  send: sendButton,
+  tool,
+  suggested,
   onKeyDown,
+  onFocus,
   className,
   disabled,
+  ref,
   ...rest
 }: ComposerProps) {
   const [inner, setInner] = useState(defaultValue);
   const controlled = value !== undefined;
   const text = controlled ? value : inner;
+  const [focused, setFocused] = useState(false);
+  const open = focused || text !== "";
+  const root = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle(ref, () => field.current as HTMLTextAreaElement, []);
+
+  // The box closes only when the press that left it is over: closing under a held pointer would move the page, and the
+  // press would land on something else.
+  const pointerDown = useRef(false);
+  useEffect(() => {
+    const leave = (): void => {
+      if (root.current?.contains(document.activeElement) !== true) setFocused(false);
+    };
+    const down = (): void => void (pointerDown.current = true);
+    let timer: number | undefined;
+    const up = (): void => {
+      pointerDown.current = false;
+      // After the press's own click.
+      timer = window.setTimeout(leave, 0);
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
+
+  // A button that had the focus and is gone (Stop once the answer ended, Talk once a talk began) hands it to the text.
+  // An observer: `tool` draws itself, so this component may not render when it leaves.
+  const had = useRef<Element | null>(null);
+  useEffect(() => {
+    if (root.current === null) return;
+    const observer = new MutationObserver(() => {
+      if (had.current === null || had.current.isConnected) return;
+      had.current = null;
+      if (document.activeElement === null || document.activeElement === document.body) field.current?.focus();
+    });
+    observer.observe(root.current, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (scrollsWithPage && focused) root.current?.parentElement?.scrollIntoView?.({ block: "nearest" });
+  }, [scrollsWithPage, focused, text]);
+
+  const stops = stop !== undefined;
+  const stoppedAt = useRef(0);
+  const stopped = useRef(stops);
+  useLayoutEffect(() => {
+    if (stopped.current && !stops) stoppedAt.current = performance.now();
+    stopped.current = stops;
+  }, [stops]);
 
   const update = (next: string) => {
     if (!controlled) setInner(next);
@@ -226,7 +318,7 @@ export function Composer({
   };
 
   const send = () => {
-    if (streaming || disabled || text.trim() === "") return;
+    if ((stops && !sendsMeanwhile) || sending || disabled || sendButton?.disabled || text.trim() === "") return;
     onSend(text);
     if (!controlled) setInner("");
   };
@@ -234,34 +326,100 @@ export function Composer({
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
-    // Enter sends; Shift+Enter falls through to the platform's newline. Never
-    // send mid-IME composition (Enter there commits the composed text).
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    // Enter sends; Shift+Enter falls through to the platform's newline. Never send mid-composition: Enter there commits
+    // the composed text (229 is the key code an input method's own key carries). A held Enter sends once.
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       event.preventDefault();
-      send();
+      if (!event.repeat) send();
     }
   };
 
   return (
-    <div className="composer" data-streaming={streaming ? "true" : undefined}>
-      <textarea
-        {...rest}
-        rows={1}
-        disabled={disabled}
-        className={className ? `composer-input ${className}` : "composer-input"}
-        value={text}
-        onChange={(event) => update(event.target.value)}
-        onKeyDown={handleKeyDown}
-      />
-      {streaming ? (
-        <Button variant="secondary" size="row" onClick={() => onStop?.()} disabled={disabled}>
-          Stop
-        </Button>
-      ) : (
-        <Button variant="primary" size="row" kbd="⏎" onClick={send} disabled={disabled}>
-          Send
-        </Button>
-      )}
+    // The box around the text is no control: a press on its empty part puts the cursor in the text.
+    <div
+      ref={root}
+      className="composer"
+      data-open={open ? "" : undefined}
+      onFocus={(event) => {
+        had.current = event.target;
+        if (event.target instanceof HTMLTextAreaElement) setFocused(true);
+      }}
+      onBlur={(event) => {
+        // Another window took the keyboard: the cursor is still here.
+        if (document.activeElement === event.target) return;
+        had.current = null;
+        if (!pointerDown.current && !event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
+      onMouseDown={(event) => {
+        if (event.target instanceof Element && event.target.closest("textarea, button") !== null) return;
+        event.preventDefault();
+        field.current?.focus();
+      }}
+    >
+      <div className="composer-text suggested-box" data-suggested={suggested?.shown === true}>
+        <textarea
+          {...rest}
+          ref={field}
+          rows={1}
+          disabled={disabled}
+          className={className ? `composer-input ${className}` : "composer-input"}
+          value={text}
+          onChange={(event) => update(event.target.value)}
+          onFocus={onFocus}
+          onKeyDown={handleKeyDown}
+        />
+        {suggested?.hint}
+      </div>
+      {open || stops || (tool !== undefined && tool !== null) ? (
+        <div className="composer-row">
+          {open || !stops ? tool : null}
+          {open && stops && note !== undefined && text !== "" ? <span className="composer-note">{note}</span> : null}
+          <span className="composer-gap" />
+          {stops ? (
+            <Button
+              key="stop"
+              variant="secondary"
+              size="row"
+              icon={<StopGlyph />}
+              loading={stop.stopping === true}
+              disabled={disabled === true || stop.disabled === true}
+              aria-label={stop.label}
+              title={stop.label}
+              onClick={stop.onStop}
+              data-testid={stop.testId}
+            >
+              Stop
+            </Button>
+          ) : open ? (
+            <Button
+              key="send"
+              variant="primary"
+              size="row"
+              kbd="⏎"
+              loading={sending}
+              disabled={disabled === true || sendButton?.disabled === true}
+              title={sendButton?.title}
+              aria-describedby={sendButton?.describedBy}
+              onClick={(event) => {
+                // `detail` is 0 for a press from the keyboard.
+                if (event.detail > 0 && stoppedAt.current > 0 && performance.now() - stoppedAt.current < AFTER_STOP_MS) return;
+                send();
+              }}
+              data-testid={sendButton?.testId}
+            >
+              Send
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+function StopGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+    </svg>
   );
 }

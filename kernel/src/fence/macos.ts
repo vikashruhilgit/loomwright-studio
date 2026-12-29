@@ -7,9 +7,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import { gitDirsOf } from "./git-dirs.js";
+import { mayWriteIn } from "./may-write.js";
 import { noteFrom, refusalsFrom } from "./refusals.js";
 import type { Fence, FenceCheck, FenceListener, FenceNote, FenceScope, FencedCommand } from "./types.js";
 
@@ -53,18 +54,6 @@ function cliRules(home: string, cwd: string, conversation: string | undefined): 
     `(allow file-write-create ${[claude, projects, envs].map(literal).join(" ")} ${regex(`${folder}$`)})`,
     `(allow file-write* ${regex(`${folder}/(${names})(/|$)`)}${conversation === undefined ? "" : ` ${subpath(join(envs, conversation))}`})`,
   ];
-}
-
-/**
- * Whether a session may write in `dir`: never a folder that holds the home folder or Studio's own, and never a
- * hidden or Library folder of the home (settings, login items, keys). Such a workspace still runs; it can't write there.
- */
-function mayWriteIn(dir: string, homeDir: string, dataDir: string): boolean {
-  if (isInsideResolved(homeDir, dir) || isInsideResolved(dataDir, dir)) return false;
-  if (isInsideResolved(dir, dataDir)) return !["config", "app"].some((d) => isInsideResolved(dir, join(dataDir, d)));
-  if (!isInsideResolved(dir, homeDir)) return true;
-  const first = relative(resolvedPath(homeDir), resolvedPath(dir)).split(sep)[0] ?? "";
-  return !first.startsWith(".") && first.toLowerCase() !== "library";
 }
 
 /** Every folder between `from` (included) and `to` (excluded): a program checks them on its way in. */

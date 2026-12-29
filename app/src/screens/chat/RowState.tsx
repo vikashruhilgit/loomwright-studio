@@ -10,9 +10,15 @@ type MessageItem = Extract<ThreadItem, { readonly type: "message" }>;
 /** The failures whose own words say it all: shown without the kernel's code in front (D266). */
 const PLAIN_FAILURE = /^(?:session_completed_without_reply|session_cut_short): (?=\S)/;
 
+/** Ended by a Stop before its reply (the kernel's `session_stopped: …`): the owner's own doing, so not worded as a failure. */
+export function isStopped(item: Pick<MessageItem, "status" | "detail">): boolean {
+  return item.status === "failed" && item.detail?.startsWith("session_stopped: ") === true;
+}
+
 /** The words for `item`'s state while it has no reply (`name` is the agent working on it); `null` when replied or unknown. */
 export function RowStateText({ item, name }: { readonly item: Pick<MessageItem, "status" | "detail">; readonly name: string }): ReactNode {
   if (item.status === "queued" || item.status === "running") return <>{name} is working on it</>;
+  if (isStopped(item)) return <>Stopped before it finished.</>;
   if (item.status === "failed") {
     return (
       <>
@@ -22,6 +28,9 @@ export function RowStateText({ item, name }: { readonly item: Pick<MessageItem, 
   }
   if (item.status === "parked") {
     const retry = parseRetryAt(item.detail);
+    // D259: another session has the project; the kernel says which.
+    const waits = /^project_busy: (.+); (?:retry at \S+|retry time unknown)$/s.exec(item.detail ?? "")?.[1];
+    if (waits !== undefined) return <>{waits}</>;
     return retry === null ? (
       "Paused: retry time unknown"
     ) : (

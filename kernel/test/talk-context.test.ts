@@ -95,6 +95,17 @@ describe("a talk's next message", () => {
     for (const part of ["whether the words are for you", NOT_FOR_WRIGHT, "only after their yes", "never answer a card", 'everything under "Spoken" earlier in this talk still holds']) expect(SPOKEN_AGAIN).toContain(part);
   });
 
+  it("a new choice of humour takes the place of the one before, and Off takes it back", async () => {
+    const t = talking();
+    expect(await t.send("one", { spoken: true, humour: "playful" })).toContain("a victory lap");
+    expect(await t.send("two", { spoken: true, humour: "playful" })).toContain(SPOKEN_AGAIN);
+    const light = await t.send("three", { spoken: true, humour: "light" });
+    expect(light).toContain("in place of what was said about humour before");
+    expect(light).not.toContain("a victory lap");
+    expect(await t.send("four")).toContain("No humour, whatever was said about it before.");
+    expect(await t.send("five")).toContain(SPOKEN_AGAIN);
+  });
+
   it.each([
     ["after a typed message", async (t: ReturnType<typeof talking>) => void (await t.send("typed", {}))],
     ["after a long gap", async () => void (now += FULL_AGAIN_MS)],

@@ -90,8 +90,10 @@ describe("keyboard", () => {
       "Deny",
       // The composer.
       "Message Wright",
-      "Send",
     ]);
+    // Send joins it once the cursor is in the box.
+    act(() => screen.getByRole("textbox", { name: "Message Wright" }).focus());
+    expect(tabOrder(view.container).slice(-2)).toEqual(["Message Wright", "Send"]);
   });
 
   it("a row in edit mode: its field, Set and Cancel in order where its Edit was; Enter in the field sets, focus back on Edit", async () => {
@@ -126,6 +128,8 @@ describe("keyboard", () => {
     const k = kit({ threads: { pim: thread([]) } });
     const view = await renderChat(k, "#/chat/pim");
     await screen.findByTestId("chat-empty");
-    await waitFor(() => expect(tabOrder(view.container).slice(-4)).toEqual(["Open in Team", "Workspace", "Message Pim", "Send"]));
+    await waitFor(() => expect(tabOrder(view.container).slice(-3)).toEqual(["Open in Team", "Workspace", "Message Pim"]));
+    act(() => screen.getByRole("textbox", { name: "Message Pim" }).focus());
+    expect(tabOrder(view.container).slice(-3)).toEqual(["Workspace", "Message Pim", "Send"]);
   });
 });

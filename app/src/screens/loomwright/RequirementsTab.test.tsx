@@ -650,6 +650,45 @@ describe("a conversation", () => {
     await waitFor(() => expect((screen.getByTestId("lw-req-reply-text") as HTMLTextAreaElement).value).toBe(""));
   });
 
+  it("Enter sends once and Shift+Enter doesn't; the box stays open for the next words meanwhile", async () => {
+    const fake = convo(threadBody({ turns_list: [turn(1)], live_session: null, last_turn: "done" }));
+    let answer: (r: ReturnType<typeof ok>) => void = () => undefined;
+    fake.route("POST /loomwright/requirement-threads/:id/turns", () => new Promise((r) => (answer = r)));
+    mount(fake, { thread: "1" });
+    const box = (await screen.findByTestId("lw-req-reply-text")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Owners only." } });
+    expect(fireEvent.keyDown(box, { key: "Enter", shiftKey: true })).toBe(true);
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(fake.requestsTo("POST /loomwright/requirement-threads/:id/turns")).toHaveLength(0);
+    act(() => {
+      fireEvent.keyDown(box, { key: "Enter" });
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    fireEvent.change(box, { target: { value: "And one more thing." } });
+    await act(async () => answer(ok({ thread: 1, turn: 2, session: 43 })));
+    expect(fake.requestsTo("POST /loomwright/requirement-threads/:id/turns").map((r) => r.req.body)).toEqual([{ text: "Owners only." }]);
+    expect(box.value).toBe("And one more thing.");
+  });
+
+  it("while a turn runs, Enter keeps the words and says when they can go; Stop ends the turn, once", async () => {
+    const fake = convo(threadBody({ turns_list: [turn(1), turn(2, { status: "running", reply: null, ended_at: null })] }));
+    fake.route("POST /sessions/:id/stop", () => ok({ id: 41, status: "stopped", reason: "owner_stop" }));
+    mount(fake, { thread: "1" });
+    const box = (await screen.findByTestId("lw-req-reply-text")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Next" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).toBe("Next");
+    expect(screen.getByText("You can send this when the answer is there.")).toBeTruthy();
+    expect(fake.requestsTo("POST /loomwright/requirement-threads/:id/turns")).toHaveLength(0);
+    const stop = screen.getByTestId("lw-req-stop");
+    await act(async () => {
+      fireEvent.click(stop);
+      fireEvent.click(stop);
+    });
+    expect(fake.requestsTo("POST /sessions/:id/stop")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Talk" })).toBeNull();
+  });
+
   /** A held publish of session 41 on an ended turn; Allow starts the next turn only at the second read after it, as the kernel does. */
   function heldConvo(over: { readonly deny?: boolean } = {}) {
     let decided = false;

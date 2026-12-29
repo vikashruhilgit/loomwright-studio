@@ -40,11 +40,11 @@
 // Asynchronous with a long timeout, through an injectable runner, as `attempt-leftovers.ts` runs janitor: the driver
 // runs `gh`, a process registry and a dry sweep, and a synchronous call would stop the kernel daemon serving every
 // other session that long.
-import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { host } from "../host/current.js";
 import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, isClaimHolder, studioClaimHolder } from "../sessions/kernel-env.js";
+import { execWork } from "../sessions/work-user.js";
 import { oneReason } from "./attempt-branch.js";
 
 /** The reason every queue-checkoff writes after `# abandoned:`. */
@@ -87,7 +87,7 @@ export type CloseRunner = (script: string, args: readonly string[], cwd: string,
 export const runCloseScript: CloseRunner = (script, args, cwd, env = {}) =>
   new Promise((done) => {
     const { [CLAIM_OWNERS_ENV]: _inherited, ...kernelEnv } = process.env;
-    execFile("bash", [script, ...args], { cwd, encoding: "utf8", timeout: CLOSE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, env: { ...kernelEnv, ...env } }, (err, stdout, stderr) => {
+    execWork("bash", [script, ...args], { cwd, encoding: "utf8", timeout: CLOSE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, env: { ...kernelEnv, ...env } }, (err, stdout, stderr) => {
       if (err === null) return done({ code: 0, stdout, stderr, timedOut: false, tooLarge: false });
       const e = err as { code?: unknown; killed?: unknown; signal?: unknown };
       const tooLarge = e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";

@@ -1,15 +1,15 @@
 // D235: which sessions the key fence goes around, what each may reach, and what the owner is told. Used by the session
 // manager's one spawn (`#spawnFor`), so every start and every resume attempt passes here.
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ChildEnv } from "../auth/types.js";
 import { FENCE_SOURCE, readFenceSetting } from "../fence/setting.js";
-import type { Fence, FenceRefusal } from "../fence/types.js";
+import type { Fence, FenceRefusal, FenceScope, FencedCommand } from "../fence/types.js";
 import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { SessionError } from "./types.js";
+import { sharedTmp } from "./work-user.js";
 import type { ToolPolicy } from "./types.js";
 
 /** A session that ran commands with no fence around it, and why: `loomwright_run` or `owner_off`. */
@@ -78,24 +78,28 @@ export function fenceLaunch(req: FenceRequest): FencedLaunch | undefined {
   if (!checked.ok) refuse(req, checked.reason);
   const apiPort = req.apiPort;
   if (apiPort === "unknown") refuse(req, "Studio is still starting");
-  if (!req.hasCredential) refuse(req, "the session signs in with this Mac's own Claude login, which is in the Keychain the fence closes. Choose an API key in Settings");
-  const tmp = mkdtempSync(join(realpathSync(tmpdir()), `studio-${req.sessionId}-`));
+  if (!req.hasCredential) refuse(req, process.platform === "darwin" ? "the session signs in with this Mac's own Claude login, which is in the Keychain the fence closes. Choose an API key in Settings" : "the session would sign in with a Claude login of its own, which its box doesn't have. Choose an API key in Settings");
+  const tmp = mkdtempSync(join(sharedTmp(req.store.dataDir), `studio-${req.sessionId}-`));
   const tag = `studio-fence-${req.sessionId}-${tmp.slice(-6)}`;
   const gh = req.env["GH_CONFIG_DIR"];
-  const wrapped = req.fence.wrap(
-    { command: req.command, args: req.args },
-    {
-      tag,
-      conversation: req.conversation,
-      cwd: req.cwd,
-      homeDir: req.homeDir,
-      dataDir: req.store.dataDir,
-      tmpDir: tmp,
-      apiPort,
-      readOnly: gh === undefined ? [] : [dirname(gh)],
-      readWrite: [req.stateDir],
-    },
-  );
+  const scope: FenceScope = {
+    tag,
+    conversation: req.conversation,
+    cwd: req.cwd,
+    homeDir: req.homeDir,
+    dataDir: req.store.dataDir,
+    tmpDir: tmp,
+    apiPort,
+    readOnly: gh === undefined ? [] : [dirname(gh)],
+    readWrite: [req.stateDir],
+  };
+  let wrapped: FencedCommand;
+  try {
+    wrapped = req.fence.wrap({ command: req.command, args: req.args }, scope);
+  } catch (err) {
+    rmSync(tmp, { recursive: true, force: true });
+    refuse(req, err instanceof Error ? err.message : String(err));
+  }
   const listener = req.fence.listen(tag);
   let ended = false;
   return {

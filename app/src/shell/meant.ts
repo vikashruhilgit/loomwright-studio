@@ -57,3 +57,24 @@ export function isHalf(text: string): boolean {
   if (words.includes("wright") || words.some((w) => THINGS.has(w)) || words.slice(1).some((w) => REQUESTS.has(w))) return false;
   return HANGS.has(last) || (last === "to" && HANGS_ON_TO.has(before));
 }
+
+// ---- words added to a request (D280) ----------------------------------------------------------------
+
+const REPLIES = setOf("yes yeah yep yup no nope not now dont do it go ahead please that thats right correct sure ok okay thanks thank you wright");
+/** Only a yes, a no or a thank you, in whatever words: it answers something, and adds nothing to a request. */
+export const isReply = (text: string): boolean => wordsOf(text).every((w) => REPLIES.has(w));
+
+/** What people say first when they correct themselves or think of one more thing. */
+const BEFORE_IT = "(?:(?:no|sorry|wait|oh|oops|um|uh|well|okay|ok|and|but|wright) )*";
+const CORRECTS = new RegExp(`^${BEFORE_IT}(?:i (?:meant|said)|(?:no|sorry|oops|wait) i mean|make (?:that|it)|or rather|rather)\\b`);
+const ADDS = new RegExp(`^${BEFORE_IT}(?:also|actually|(?:and|but) only|and also|plus)\\b`);
+const DROPS = /\b(?:never mind|forget it|forget that)\b/;
+
+/**
+ * Whether the words plainly correct or add to what was asked just before: "no, I meant Friday", "also the ones from Ana". A question
+ * counts only as a correction, since "also, what's running?" is a new one. When in doubt it is not.
+ */
+export function addsTo(text: string): boolean {
+  const said = wordsOf(text).join(" ");
+  return !DROPS.test(said) && (CORRECTS.test(said) || (ADDS.test(said) && !text.includes("?")));
+}

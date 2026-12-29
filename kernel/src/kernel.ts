@@ -67,6 +67,7 @@ import { platformFence } from "./fence/index.js";
 import { RunNotes } from "./fence/run-notes.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
+import { workStarter } from "./sessions/work-user.js";
 import { Store, resolveDataDir } from "./store/store.js";
 import { cardDeliveryNote, deliverCardAnswer, recoverCardDeliveries, relaySentNote, sendRelayedCardAnswer } from "./loomwright/lane-card.js";
 import { coordinatesOpenLaneRun, heldScopesOf, installOfSession } from "./loomwright/lane-view.js";
@@ -124,6 +125,13 @@ export interface KernelOptions {
    * applies at the next start.
    */
   readonly onRestartRequested?: () => void;
+  /** Until when no session may start, because the host is about to replace the kernel (`host/pipe.ts`). Such a start waits in the queue. */
+  readonly restingUntil?: () => Date | undefined;
+}
+
+/** How many sessions run now: what a planned restart waits for. */
+export function runningSessions(store: Store): number {
+  return store.prepare<[], { n: number }>("SELECT count(*) AS n FROM sessions WHERE status IN ('starting', 'running')").get()?.n ?? 0;
 }
 
 /** How long an event refused `restarting` waits before it is tried again (on the restarted kernel). */
@@ -254,6 +262,8 @@ export function admissionFor(
     if (held !== undefined) return held;
     // D42 (23u): while an auth-switch restart checks for running sessions, nothing new is admitted, so no session can
     // start between that check and the stop. The event retries shortly after, on the restarted kernel.
+    // D276: the same while the host asks for rest, because on Windows another kernel is about to take this one's place.
+    // That wait lasts until the running sessions end, and the event retries on whichever kernel runs then.
     const until = restartingUntil?.();
     if (until !== undefined) return { admitted: false, reason: "restarting", retryAt: until.toISOString() };
     const verdict = budget.checkPlaybook({ ...request, playbook: request.playbook ?? null });
@@ -610,7 +620,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // The console's session output log (a no-op until phase 5 item 03 fills it in).
         onOutput: (sessionId, message) => recordSessionOutput(store, sessionId, message),
         // The owner's pause refuses every start and resume first (it never stops a running session).
-        admission: admissionFor(budget, runAuthProvider === undefined ? authProvider.id : [authProvider.id, runAuthProvider.id], () => isPaused(store), () => restartingUntil, (request) => startHold(store, request, now())),
+        admission: admissionFor(budget, runAuthProvider === undefined ? authProvider.id : [authProvider.id, runAuthProvider.id], () => isPaused(store), () => restartingUntil ?? options.restingUntil?.(), (request) => startHold(store, request, now())),
         // The owner's connector grants, read afresh at each start and resume; the manager fills `ToolPolicy.connectors` from them.
         connectorsFor: connectorsFor(dataDir),
         // The proxy tools a session lists join its policy's allowedTools (in memory only), through the same chain the factory below lists them by.
@@ -673,6 +683,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       now,
       loomwright: loomwrightSettings,
       sessions: manager,
+      ...(workStarter() === undefined ? {} : { runWaits: (checkout: string) => manager.runWaits(checkout, true) }),
       baseEnv: env,
       // lq8 (D60): a page start's `--parallel` needs the api-key provider; the lane watch and the owner's lane answer
       // use the manager's lane command env and stop.
@@ -733,7 +744,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
               restartingUntil = new Date(Date.now() + RESTART_RETRY_MS);
               let running: number;
               try {
-                running = store.prepare<[], { n: number }>("SELECT count(*) AS n FROM sessions WHERE status IN ('starting', 'running')").get()?.n ?? 0;
+                running = runningSessions(store);
               } catch {
                 restartingUntil = undefined;
                 return { restarting: false, running: null };

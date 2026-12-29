@@ -27,6 +27,7 @@
 // feature's files: never the Agent SDK, the session manager or `kernel.ts`.
 import { resolve } from "node:path";
 import { NO_REF, appendEvent } from "../loop/internal.js";
+import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import type { LoomwrightRetire } from "../loomwright/run-close.js";
 import { isRunId, readRunState, withoutSettledLanes } from "./run-state.js";
@@ -120,6 +121,12 @@ export function latestRetiredRecords(store: Store, checkout: string): Map<string
   const out = new Map<string, RunRetired>();
   for (const r of retiredRecords(store, checkout)) out.set(r.run_id, r);
   return out;
+}
+
+/** Whether the owner retired run `runId` in `checkout`, however the path to it was written. Reads only. */
+export function isRunRetired(store: Store, checkout: string, runId: string): boolean {
+  const at = store.prepare<[string, string], string>("SELECT json_extract(payload_json, '$.checkout') FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.run_id') = ?").pluck().all(RUN_RETIRED_EVENT, runId);
+  return at.some((c) => typeof c === "string" && resolvedPath(c) === resolvedPath(checkout));
 }
 
 /** The ids of the runs retired in `checkout`. Reads only. */

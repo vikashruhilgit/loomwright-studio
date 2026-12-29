@@ -1610,6 +1610,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `Loomwright cockpit action run${withText(g("run_id"), " ")} took up approved card${withText(g("approval_id"), " ")}, continuing run${withText(g("from_run"), " ")}.`;
   },
+  // D259: a step you approved in a requirements conversation began or stopped waiting for its project: `{approval_id, waits}`.
+  requirement_relay_waits: (p) => {
+    const step = `The requirements step you approved${withText(reader(p)("approval_id"), " on card ")}`;
+    return fields(p).waits === true ? `${step} waits for other work in the project to finish, then starts by itself.` : `${step} no longer starts by itself: it goes on with your next message there.`;
+  },
   auth_provider_chosen: (p) => {
     const g = reader(p);
     return `You chose ${g("to") ?? "an auth provider"} for every session${withText(g("from"), " (was ")}${g("from") === undefined ? "" : ")"}.`;
@@ -1712,6 +1717,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   screen_open_asked: (p) => {
     const open = placeHash(fields(p).place);
     return `Wright asked your window to open ${open === undefined ? "a screen" : placeText(open.place)}.`;
+  },
+  // D280: `{message, restarts}`.
+  message_joined: (p) => {
+    const n = fields(p).restarts;
+    return `You added words to a request while Wright was on it, so Wright started again${typeof n === "number" && n > 1 ? `, for the ${n === 2 ? "second" : "third"} time` : ""}.`;
   },
   // wa-c: the kernel brought an unedited proposed tool list up to its current proposal (`upgradeProposedTools`): `{file, backup, added}`.
   wright_tool_policy_upgraded: (p) => {

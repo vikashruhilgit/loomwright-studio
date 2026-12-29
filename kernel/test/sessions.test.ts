@@ -789,10 +789,10 @@ describe("startSession: process group (AC2)", () => {
     expect(typeof spawnCalls[0]?.hooks.stderrTail?.append).toBe("function");
   });
 
-  it("exactly one file under src/sessions/ imports node:child_process, and it spawns detached", () => {
+  it("only the spawner and the way to the sessions' user import node:child_process under src/sessions/, and the spawner spawns detached", () => {
     const files = readdirSync(SESSIONS_SRC).filter((f) => f.endsWith(".ts"));
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(join(SESSIONS_SRC, f), "utf8")));
-    expect(importers).toEqual(["spawner.ts"]);
+    expect(importers).toEqual(["spawner.ts", "work-user.ts"]);
     const spawner = readFileSync(join(SESSIONS_SRC, "spawner.ts"), "utf8");
     expect(spawner).toMatch(/detached:\s*true/);
     expect(spawner).not.toMatch(/\.unref\(\)/);

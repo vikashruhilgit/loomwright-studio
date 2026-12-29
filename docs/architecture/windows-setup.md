@@ -28,7 +28,7 @@ Each step first looks at what is there, so trying again never repeats what is do
 
 `kernel/src/console/project-copies.ts`, and `ProjectCopies.tsx` in the first start and in Settings → Workspaces. Only on a PC: on the Mac a project is a folder the owner already has. The list is every repo the GitHub connection reaches.
 
-- **Where:** `~/projects/<owner>/<repo>` in Studio's Linux, saved as a [workspace](crew-agents.md#saved-workspaces). Settings has no **Add folder…** on a PC, because a folder picked in Windows can't be opened from there.
+- **Where:** `~/projects/<owner>/<repo>` in Studio's Linux, in the home of the sessions' user, who also makes it ([D259](../decisions/D259.md)), saved as a [workspace](crew-agents.md#saved-workspaces). Settings has no **Add folder…** on a PC, because a folder picked in Windows can't be opened from there.
 - **Made aside, then moved:** a copy is made under `~/projects/.copying` and renamed when it is whole. So a folder in its final place is always whole. A kernel that finds something under `.copying` when it starts removes it and makes that copy again.
 - **The token** reaches git through a pipe: it is in no argument, environment or file, and git asks for it only for `https://github.com`. With a GitHub App it can only read this one repo.
 - **Nothing of the project runs:** no hook and no submodule, and git reads no settings of the computer's.

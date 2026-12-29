@@ -12,6 +12,7 @@ import type { CommandRegistry } from "./commands/registry";
 import type { ScreenDefinition, ScreenModule } from "./screens/types";
 import { WindowsSetup } from "./screens/windows-setup/WindowsSetup";
 import { KernelBand, NotInstalledState } from "./shell/KernelStates";
+import { KernelUpdateBand } from "./shell/KernelUpdate";
 import { KeyboardHost } from "./shell/KeyboardHost";
 import { useKernelReach } from "./shell/last-known";
 import { NavNotice, NavStatus, useNavigationInputs } from "./shell/NavBack";
@@ -139,7 +140,7 @@ function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly 
           <NavStatus />
           <div className="content" data-starting={starting.on ? "" : undefined}>
             {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}
-            {reach.shellBand ? <KernelBand answer={"answer" in connection ? connection.answer : undefined} /> : null}
+            <KernelUpdateBand api={bridge} otherwise={reach.shellBand ? <KernelBand answer={"answer" in connection ? connection.answer : undefined} /> : null} />
             <NavNotice />
             <WrightOpens api={bridge} />
             {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : <Screen />}

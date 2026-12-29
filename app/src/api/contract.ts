@@ -183,6 +183,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/resume", origin: "phase-1" },
   { method: "POST", path: "/sessions/:id/abandon", origin: "phase-1" },
   { method: "POST", path: "/ask", origin: "brain" },
+  { method: "POST", path: "/messages/:id/add", origin: "brain" },
   { method: "GET", path: "/messages", origin: "brain" },
   { method: "GET", path: "/messages/:id", origin: "brain" },
   { method: "GET", path: "/notifications", origin: "notifications" },
@@ -663,6 +664,15 @@ export interface AskBody {
   readonly heard?: true;
   /** D236: what the Mac noticed about how the words were said. Only with `spoken`. */
   readonly around?: AskAround;
+  /** How much humour the owner chose for a talk; absent: none. Only with `spoken`. */
+  readonly humour?: Exclude<TalkTone, "off">;
+}
+
+/** D280: what `POST /messages/:id/add` answers when the words joined the request: its whole text, and how often it started again. */
+export interface AddResponse {
+  readonly message_id: number;
+  readonly text: string;
+  readonly restarts: number;
 }
 
 /** D236: hints for Wright on whether words were meant for it (`TalkAround` in `kernel/src/brain/spoken.ts`). At least one is given. */
@@ -675,6 +685,8 @@ export interface AskAround {
   readonly faint?: true;
   /** There were other sounds. */
   readonly noise?: true;
+  /** D280: they sound like more of the last request, or a correction of it, and its answer is already whole. */
+  readonly added?: true;
   /** D262: what Studio itself answered them since Wright's last answer. */
   readonly told?: TalkTold;
 }
@@ -5493,8 +5505,12 @@ export interface StudioBridge {
   talk?: TalkBridge;
   /** Approving a card by voice (D243): the switch and the phrase. Optional, as `prefs`. */
   voiceApproval?: VoiceApprovalBridge;
+  /** The owner's words to hold and end a talk (D277). Optional, as `prefs`. */
+  talkPhrases?: TalkPhrasesBridge;
   /** The first start on a Windows PC (D238). Only there. */
   setup?: SetupBridge;
+  /** The kernel's update. Windows only: on the Mac `studio service install` does it. */
+  kernelUpdate?: KernelUpdateBridge;
 }
 
 /** What Studio needs of a Windows PC. Chosen, not measured. */
@@ -5570,6 +5586,35 @@ export type SetupAction = (typeof SETUP_ACTIONS)[number];
 
 /** D267: the page of Anthropic's Console that makes an API key. The first start opens it, and the main process allows it. */
 export const KEY_PAGE = "https://platform.claude.com/settings/keys";
+
+/**
+ * Why the last try to change the kernel came to nothing. `damaged`: the file isn't the one that was made. `no_claude`: it
+ * lacks the Claude tool, which the one in use has. `copy`: Linux didn't take it. `no_start`: it was changed, didn't start, and the old one was put back. `interrupted`: the PC or Studio
+ * ended in the middle, and the old one was put back.
+ */
+export type KernelUpdateStop = "damaged" | "no_claude" | "copy" | "no_start" | "interrupted";
+
+/** On Windows: whether the kernel in Studio's Linux is the one that came with this Studio, and the way there (D238). */
+export type KernelUpdate =
+  | { readonly state: "none" }
+  /** Another one came with this Studio. `fits`: the one in use can work with this Studio. */
+  | { readonly state: "offered"; readonly fits: boolean; readonly failed?: KernelUpdateStop }
+  | { readonly state: "copying"; readonly percent: number }
+  /** No new session starts, and the running ones finish. `null`: how many isn't known. */
+  | { readonly state: "waiting"; readonly running: number | null }
+  | { readonly state: "changing" }
+  /** They don't fit, and this Studio brought no other. */
+  | { readonly state: "misfit" }
+  /** The old kernel could not be put back. */
+  | { readonly state: "stuck" };
+
+export interface KernelUpdateBridge {
+  get(): Promise<KernelUpdate>;
+  /** The owner's yes. */
+  start(): Promise<KernelUpdate>;
+  /** Don't wait any more. Too late once the kernel is being changed. */
+  stop(): Promise<KernelUpdate>;
+}
 
 export interface SetupBridge {
   get(): Promise<SetupState>;
@@ -5732,6 +5777,11 @@ export type TalkCard = { readonly t: "card" } & (
     }
 );
 
+/** How much humour Wright has in a talk. */
+export const TALK_TONES = ["off", "light", "playful"] as const;
+export type TalkTone = (typeof TALK_TONES)[number];
+export const TALK_TONE: TalkTone = "light";
+
 /** D243: which cards to read: those that the owner's spoken message asked for, one of them, or all that wait. */
 export type TalkCards = { readonly message: number } | { readonly card: number } | { readonly all: true };
 
@@ -5774,6 +5824,53 @@ export interface VoiceApprovalBridge {
   save(): Promise<VoiceApprovalState>;
 }
 
+/** What a talk phrase does (D221). The words that start one come here once starting by name works. */
+export type TalkPhraseKind = "hold" | "end";
+export interface TalkPhrase {
+  /** Small letters, no signs. */
+  readonly text: string;
+  /** Other ways the Mac writes it down, which count too. */
+  readonly heard: readonly string[];
+}
+export type TalkPhrases = Readonly<Record<TalkPhraseKind, readonly TalkPhrase[]>>;
+export const TALK_PHRASES_MOST = 3;
+/** What Studio begins with (D239), and what Reset brings back. The Mac often writes "end the talk" as "and the talk". */
+export const TALK_PHRASES: TalkPhrases = Object.freeze({
+  hold: [{ text: "hold on", heard: [] }, { text: "one moment", heard: [] }],
+  end: [{ text: "end the talk", heard: ["and the talk"] }, { text: "finish the talk", heard: [] }],
+});
+/**
+ * Why words can't hold or end a talk: `taken`, they have a job already or are too close to words that do; `mine`, the owner has
+ * nearly the same one; `full`, there are three; `unread`, Studio can't read the approval phrase to compare them with it.
+ */
+export type TalkPhraseProblem = "empty" | "long" | "taken" | "mine" | "full" | "unread";
+/** How trying one ended. `works`: it can be saved. */
+export interface TalkPhraseTried {
+  readonly how: PhraseHeard;
+  /** How many of the three the Mac wrote down as the phrase, or in one of `ways`. */
+  readonly heard: number;
+  readonly ways: readonly string[];
+  /** People say it all the time, so the talk may stop by accident. */
+  readonly often: boolean;
+  readonly problem: TalkPhraseProblem | null;
+}
+
+/** D277: the owner's own words to hold and end a talk. A change counts the next time a talk starts or carries on. */
+export interface TalkPhrasesBridge {
+  get(): Promise<TalkPhrases>;
+  check(kind: TalkPhraseKind, text: string): Promise<TalkPhraseProblem | null>;
+  /** Opens the microphone once, to pick a phrase by saying it (`null`), or three times to try `text`. `onTry` tells each. */
+  listen(kind: TalkPhraseKind, text: string | null): Promise<TalkPhraseTried>;
+  onTry(listener: (heard: PhraseTry) => void): () => void;
+  /** Closes the microphone, and forgets what was tried. */
+  cancel(): Promise<void>;
+  /** Keeps the phrase that was just tried. This, `remove` and `reset` reject when nothing changed. */
+  save(): Promise<TalkPhrases>;
+  /** The last one can't be removed. */
+  remove(kind: TalkPhraseKind, text: string): Promise<TalkPhrases>;
+  reset(kind: TalkPhraseKind): Promise<TalkPhrases>;
+}
+
 /**
  * How Wright's voice is getting on with answer `n`: `on` as sentence `i` begins, `done` when all of it was said, `cut` when
  * it was ended first (the owner spoke, or `hush`), `failed` when this Mac couldn't make the sound.
@@ -5800,6 +5897,9 @@ export type TalkLimits = { readonly [K in keyof typeof TALK_LIMIT_CHOICES]: (typ
 export const TALK_LIMITS: TalkLimits = Object.freeze({ quiet: 60, held: 30, longest: 30 });
 
 export interface TalkBridge {
+  tone(): Promise<TalkTone>;
+  /** Rejects when it can't be saved, and then nothing changed. */
+  setTone(tone: TalkTone): Promise<TalkTone>;
   /** Opens the microphone, for a new talk or one on hold. Only the owner's press calls it. */
   start(): Promise<TalkStart>;
   /** Closes the microphone and ends Wright's voice, as `stop`, but the talk goes on at the next `start`. */

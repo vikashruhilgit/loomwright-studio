@@ -12,10 +12,18 @@ on:
       - kernel/package-lock.json
       - kernel/scripts/build.mjs
       - kernel/src/host/**
+      - kernel/src/fence/**
+      - kernel/src/sessions/work-user.ts
+      - kernel/src/sessions/session-fence.ts
+      # These hold new sessions back while the kernel is changed.
+      - kernel/src/daemon.ts
+      - kernel/src/kernel.ts
+      - kernel/src/sessions/types.ts
       - app/electron/keeper/**
       - app/electron/setup/**
       - app/e2e/windows-first-start.spec.ts
       - app/electron/uninstall/**
+      - app/electron/update/**
       - app/build/installer.nsh
       - app/electron/kernel-place.ts
       - app/electron/main.ts
@@ -26,6 +34,7 @@ on:
       - app/scripts/windows-proof/installer.mjs
       - app/scripts/windows-proof/keeper.mjs
       - app/scripts/windows-proof/studio.mjs
+      - app/scripts/windows-proof/update.mjs
       - .github/workflows/linux-package.yml
   # For the owner, on any branch.
   workflow_dispatch:
@@ -72,6 +81,10 @@ jobs:
           diff one/studio-linux-${{ matrix.chip }}.files.txt two/studio-linux-${{ matrix.chip }}.files.txt
           cmp one/studio-linux-${{ matrix.chip }}.parts.txt two/studio-linux-${{ matrix.chip }}.parts.txt
           cmp one/studio-linux-${{ matrix.chip }}.tar.gz two/studio-linux-${{ matrix.chip }}.tar.gz
+
+      # Ubuntu itself doesn't let an ordinary user start a box. Linux under Windows has no such setting.
+      - name: Let the box start on this machine
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Check it
         run: sudo CI=1 "$(which node)" windows/linux/check.mjs one/studio-linux-${{ matrix.chip }}.tar.gz
@@ -156,6 +169,41 @@ jobs:
       - name: Start it, end it and start it again
         timeout-minutes: 13
         run: node app/scripts/windows-proof/keeper.mjs "app/release/win-unpacked/Loomwright Studio.exe" studio-linux-amd64.tar.gz
+
+  update:
+    name: the kernel's update
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Get the Intel file
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: studio-linux-amd64
+
+      - name: Package the app
+        shell: bash # PowerShell would cut the last option at its dots
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder --win dir --x64 --publish never -c.win.signAndEditExecutable=false
+
+      - name: Change the kernel, go back, and look at the projects
+        timeout-minutes: 14
+        run: node app/scripts/windows-proof/update.mjs "app/release/win-unpacked/Loomwright Studio.exe" studio-linux-amd64.tar.gz
 
   installer:
     name: the installer

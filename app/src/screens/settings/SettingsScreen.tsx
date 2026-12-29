@@ -54,12 +54,15 @@ import {
   newestSettingsEventId,
   themeDescription,
 } from "./model";
+import { KernelUpdateRow } from "../../shell/KernelUpdate";
 import { PowerSection } from "../power/PowerSection";
 import { FenceSection } from "./FenceSection";
 import { LookSection } from "./LookSection";
 import { MicrophoneSection } from "./MicrophoneSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { TalkLimitsSection } from "./TalkLimitsSection";
+import { TalkPhrasesSection } from "./TalkPhrasesSection";
+import { TalkToneSection } from "./TalkToneSection";
 import { VoiceApprovalSection } from "./VoiceApprovalSection";
 import { TalkNotYet, TalkSection } from "./TalkSection";
 import { ThreadsSection } from "./ThreadsSection";
@@ -346,6 +349,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
                 ))}
               </span>
             </li>
+            <KernelUpdateRow api={api} />
           </ul>
         </section>
         <PowerSection api={api} offline={offline} active={show("mac")} />
@@ -356,6 +360,8 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
           ) : (
             <>
               <TalkSection api={api} active={show("talk")} />
+              <TalkToneSection api={api} active={show("talk")} />
+              <TalkPhrasesSection api={api} active={show("talk")} />
               <TalkLimitsSection api={api} active={show("talk")} />
               <VoiceApprovalSection api={api} active={show("talk")} />
               <MicrophoneSection api={api} active={show("talk")} />

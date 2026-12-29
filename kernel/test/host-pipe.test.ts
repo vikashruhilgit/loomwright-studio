@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_TOKEN_KEYCHAIN_SERVICE } from "../src/api/token.js";
 import { API_KEY_KEYCHAIN_SERVICE } from "../src/auth/api-key.js";
-import { HostPipeError, MAX_LINE_BYTES, openHostPipe } from "../src/host/pipe.js";
+import { HostPipeError, MAX_LINE_BYTES, REST_MS, openHostPipe } from "../src/host/pipe.js";
 import { HARNESS_PATH, buildKernel, groupAlive, killOwnGroup, makeClaudeLeader, tryDb, waitFor, withDb } from "./crash-helpers.js";
 import { makePluginDir } from "./session-fakes.js";
 
@@ -21,7 +21,7 @@ const madeUpKey = (): string => `sk-ant-api03-${randomBytes(50).toString("hex")}
 
 // ---- the pipe on its own -------------------------------------------------------------------------------------
 
-function openPipe(times: { keysTimeoutMs?: number; answerTimeoutMs?: number } = {}) {
+function openPipe(times: { keysTimeoutMs?: number; answerTimeoutMs?: number; now?: () => number } = {}) {
   const input = new PassThrough();
   const output = new PassThrough();
   const logged: string[] = [];
@@ -81,6 +81,31 @@ describe("the pipe", () => {
     p.input.write('ys":{"a":"good"}}\n');
     expect((await p.pipe.host).secrets.read("a")).toBe("good");
     expect(p.logged).toEqual([`host pipe: dropped a line longer than ${MAX_LINE_BYTES} bytes`]);
+  });
+
+  it("a rest holds new sessions back for half a minute and answers how many run; it never outlasts the pipe", async () => {
+    let clock = 1_000_000;
+    const p = openPipe({ now: () => clock });
+    const until = () => p.pipe.restingUntil()?.getTime();
+    p.tell({ type: "keys", keys: {} });
+    await p.pipe.host;
+    p.pipe.ready(1, 2, () => 3);
+    expect(until()).toBeUndefined();
+    p.tell({ type: "rest", on: true });
+    expect(await p.next("resting")).toEqual({ type: "resting", running: 3 });
+    expect(until()).toBe(clock + REST_MS);
+    clock += REST_MS;
+    expect(until()).toBeUndefined();
+    clock -= 1;
+    expect(until()).toBeDefined();
+    p.tell({ type: "rest", on: false });
+    await vi.waitFor(() => expect(until()).toBeUndefined());
+    p.tell({ type: "rest", on: true });
+    await vi.waitFor(() => expect(until()).toBeDefined());
+    p.input.end();
+    await p.pipe.closed;
+    expect(until()).toBeUndefined();
+    expect(p.logged).toEqual([]);
   });
 
   it("closes from either end", async () => {
@@ -352,6 +377,17 @@ describe("the built kernel, with a stand-in host", () => {
     const d = daemon(new Map([[API_TOKEN_KEYCHAIN_SERVICE, "not-a-token"]]));
     expect(await d.exited).toBe(1);
     expect(d.stderr()).toContain("the host may start it again");
+  }, 60_000);
+
+  it("no session starts while the host asks for rest: that is what makes an update wait for nothing new", async () => {
+    const cwd = join(tmp, "work");
+    mkdirSync(cwd);
+    const kernel = startWithHost([HARNESS_PATH, "--host-pipe", "--out-dir", build.outDir, "--data-dir", dataDir, "--cwd", cwd, "--plugin-dir", makePluginDir(build.root), "--leader", leader, "--enqueue"], new Map());
+    kernel.tell({ type: "rest", on: true });
+    // The harness ends when its one session is refused.
+    expect(await kernel.exited).not.toBe(0);
+    expect(kernel.stderr()).toContain(": restarting until ");
+    expect(withDb(dataDir, (db) => db.prepare("SELECT count(*) FROM sessions WHERE status IN ('starting', 'running')").pluck().get())).toBe(0);
   }, 60_000);
 
   it("a session that is running when the pipe closes ends as interrupted, and the next start resumes it", async () => {

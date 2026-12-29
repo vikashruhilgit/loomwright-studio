@@ -6,6 +6,7 @@
 //
 // --own-use is for a build its maker keeps to themself: it adds the Claude tool, whose terms for passing it on to
 // others are not checked, and the kernel's personal build (D29). Without it, neither is inside.
+import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -111,12 +112,17 @@ function settings() {
     chmod 700 /home/studio /home/studio-work
   `);
   cpSync(join(here, "files"), root, { recursive: true });
-  for (const name of ["closed", "start", "unsaved"]) chmodSync(inRoot(`opt/studio/${name}`), 0o755);
+  for (const name of ["closed", "start", "unsaved", "views"]) chmodSync(inRoot(`opt/studio/${name}`), 0o755);
   chmodSync(inRoot("etc/wsl.conf"), 0o644);
   run("chown", ["-R", "0:0", inRoot("opt/studio"), inRoot("etc/wsl.conf"), inRoot("usr/local")]);
   run("chmod", ["-R", "u=rwX,go=rX", inRoot("opt/studio")]);
   // Programs that run as root whoever starts them (su, mount, passwd). Nobody here needs one: Windows can be root.
   run("find", [root, "-xdev", "-type", "f", "-perm", "/6000", "-exec", "chmod", "ug-s", "{}", "+"]);
+  // The one exception: the kernel's only way to the sessions' user.
+  const starter = inRoot("opt/studio/as-work");
+  run("gcc", ["-static", "-Os", "-Wall", "-Wextra", "-Werror", "-s", "-Wl,--build-id=none", "-o", starter, join(here, "as-work.c")]);
+  run("chown", ["0:1000", starter]);
+  chmodSync(starter, 0o4750);
 }
 
 function clean() {
@@ -181,6 +187,10 @@ async function build() {
   writeFileSync(join(out, `${name}.parts.txt`), parts);
   writeFileSync(inRoot("opt/studio/parts.txt"), parts);
   chmodSync(inRoot("opt/studio/parts.txt"), 0o644);
+  // Which build Studio's own folder is, by all that is in it: an update asks for it (docs/architecture/windows-updates.md).
+  const own = fileList().split("\n").filter((line) => line.startsWith("opt/studio/"));
+  writeFileSync(inRoot("opt/studio/build"), `${createHash("sha256").update(own.join("\n")).digest("hex")}\n`);
+  chmodSync(inRoot("opt/studio/build"), 0o644);
   writeFileSync(join(out, `${name}.files.txt`), fileList());
   say("The file");
   const file = join(out, `${name}.tar.gz`);

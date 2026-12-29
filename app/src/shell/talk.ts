@@ -6,6 +6,9 @@
 // - One question at a time: what is said while Wright works waits, joined together, and goes when the answer is in.
 // - An answer is spoken a sentence at a time, as soon as each is whole (`spoken.ts`), while Wright still writes the rest. The
 //   helper that listens makes the sound (`electron/talk.ts`), and ends it by itself when the owner speaks over it.
+// - Words that belong to the request Wright is still on join it (D280): the kernel stops that turn and answers all of it in one
+//   go. Until the answer begins that is everything said; after that only a plain correction or addition (`addsTo`). The kernel
+//   refuses once the turn did something, and then they wait like any others.
 // - "Stop" is Studio's own word. It acts on the words as they are heard, stops the answer and the voice, and is never sent on.
 //   After it Studio does nothing until the owner speaks again.
 // - No words approve anything here: there is no path from this file to a card. A yes to a change Wright read back is a message like any
@@ -22,13 +25,14 @@
 // - On hold (D221) the microphone is off, and nothing is heard, said or sent. An answer being written goes on being written, and what was
 //   not said of it yet is said when the owner carries on. "Hold on", a quiet minute, a click, a lock and sleep all hold a talk.
 // - Words that couldn't be sent wait in Chat's message box. Nothing heard is written to disk here.
-import { TALK_LIMITS } from "../api/contract";
-import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkCard, TalkCards, TalkEnd, TalkEvent, TalkLimits, TalkSpeak, TalkStart, TalkTold } from "../api/contract";
+import { TALK_LIMITS, TALK_PHRASES } from "../api/contract";
+import type { AddResponse, AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkCard, TalkCards, TalkEnd, TalkEvent, TalkLimits, TalkPhrases, TalkSpeak, TalkStart, TalkTone, TalkTold } from "../api/contract";
 import type { Failure } from "../components/Failure/failure-model";
 import { askBodyOf } from "../screens/chat/continuity";
 import { WRIGHT, write } from "../screens/chat/model";
-import { CHECKING, STILL_CHECKING, isFiller, isHalf, isNicety, plainlyAsks } from "./meant";
-import { CARD_MS, CARD_STAYS, NOTHING_ASKED, YES_ISNT, asksRecords, cardWaits, fromRecords } from "./own-answers";
+import { liveStoreFor } from "../store/react";
+import { CHECKING, STILL_CHECKING, addsTo, isFiller, isHalf, isNicety, isReply, plainlyAsks } from "./meant";
+import { ANY_TIME, CARD_MS, CARD_STAYS, NOTHING_ASKED, YES_ISNT, asksRecords, cardWaits, fromRecords, isClosing } from "./own-answers";
 import { afterStop, isAllCards, isBare, isCardAgain, isEnd, isHold, isNo, isStop, isYes, wordsOf } from "./said";
 import { ASKS_YES, NOT_FOR_WRIGHT, sentencesOf } from "./spoken";
 
@@ -54,9 +58,14 @@ const LEFT_WAITING: ReadonlySet<string> = new Set(["kept", "no", "quiet", "wrong
 const OFFERS = /\?|\b(?:if you|want|shall|should|would|let me know|tell me|say|yes|no)\b/i;
 /** How long a "stop" said before Wright's session began keeps trying to stop it. */
 const STOP_TRIES = 120;
+/** How often the kernel is asked to add words to a request whose session hasn't begun. */
+const JOIN_TRIES = 40;
 const MAX_ASK = 8_000;
 
 // ---- the talk -------------------------------------------------------------------------------------
+
+/** Whether the answer asked something, also when a sentence came after the question. */
+const asksIn = (answer: TalkAnswer | null): boolean => answer?.says.some((s) => s.endsWith("?")) === true;
 
 export const isNotForWright = (reply: string | null): boolean => reply?.trim() === NOT_FOR_WRIGHT;
 
@@ -102,7 +111,7 @@ export interface TalkState {
   readonly retrying: boolean;
   /** The talk waits to start: macOS asks the owner about the Keychain (D243). */
   readonly keychain: boolean;
-  /** Settings has the microphone open, to try an approval phrase (D243). */
+  /** Settings has the microphone open, to try a phrase (D243, D277). */
   readonly trying: boolean;
   /** The card that is read to the owner, or waits for their phrase. */
   readonly card: Exclude<TalkCard, { readonly s: "over" }> | null;
@@ -145,6 +154,14 @@ export class Talk {
   readonly #stopped = new Set<number>();
   /** A question is on its way to the kernel, so it isn't known yet whether it arrived. */
   #sending = false;
+  /** The words of a join on its way to the kernel: it isn't known yet whether they arrived. */
+  #joining: string | undefined;
+  /** What waits belongs to the request Wright is on. */
+  #joins = false;
+  /** The owner began to speak before the answer did. */
+  #beganFirst: boolean | undefined;
+  /** What a stopped turn had written: it is no part of the answer that takes its place. */
+  #stale: string | undefined;
   /** This turn already stopped Wright. */
   #stoppedThisTurn = false;
   /** The last sentence of the newest answer that the voice has begun. */
@@ -176,6 +193,10 @@ export class Talk {
   #quiet: ReturnType<typeof setTimeout> | undefined;
   /** Read as a talk starts, and kept until it ends. */
   #limits: TalkLimits = TALK_LIMITS;
+  /** Tries in Settings that haven't ended. An older one can end after a newer one began. */
+  #tries = 0;
+  /** The owner's words for hold and end (D277). Read each time the microphone opens, as the main process does. */
+  #phrases: TalkPhrases = TALK_PHRASES;
   /** The talk's clock on hold, and when that began. */
   #holding: ReturnType<typeof setInterval> | undefined;
   #heldAt = 0;
@@ -214,6 +235,14 @@ export class Talk {
     return () => void this.#listeners.delete(listener);
   };
 
+  /** What the strip tells the owner to say to hold the talk. */
+  get holdPhrase(): string {
+    return this.#phrases.hold[0]?.text ?? "hold on";
+  }
+  async #readPhrases(): Promise<void> {
+    this.#phrases = (await this.#parts.api.talkPhrases?.get().catch(() => undefined)) ?? this.#phrases;
+  }
+
   /** The owner pressed Start talk. Before macOS was ever asked, the first-use panel comes first. */
   async start(): Promise<void> {
     const bridge = this.#parts.api.talk;
@@ -222,6 +251,7 @@ export class Talk {
     this.#set({ ...OFF, phase: "starting" });
     this.#off ??= bridge.onEvent((event) => this.#heard(event));
     this.#limits = await bridge.limits().catch(() => TALK_LIMITS);
+    await this.#readPhrases();
     if (mine !== this.#talk) return;
     const answer = await bridge.start().catch(() => "unknown" as const);
     if (mine !== this.#talk || answer === "started") return;
@@ -281,6 +311,8 @@ export class Talk {
     clearInterval(this.#holding);
     this.#carriesOn = true;
     this.#change({ phase: "starting" });
+    await this.#readPhrases();
+    if (mine !== this.#opening) return;
     const answer = await bridge.start().catch(() => "unknown" as const);
     if (mine !== this.#opening || answer === "started") return;
     // Nothing is wrong that another press can't settle: the Mac was locked in between, or couldn't say.
@@ -294,6 +326,7 @@ export class Talk {
     const { answer, working, waiting } = this.#state;
     this.#carriesOn = false;
     this.#change({ held: null });
+    void this.#join();
     // What the owner said after it goes first, as it does without a hold.
     if (answer === null || answer.says.length === 0 || waiting !== "") return;
     // Other people may have been there meanwhile, so no yes counts for what was read out before. One that came during the hold
@@ -331,7 +364,9 @@ export class Talk {
   #end(problem: TalkProblem | null): void {
     if (this.#state.phase === "off") return;
     void this.#parts.api.talk?.stop().catch(() => undefined);
-    const { waiting, working } = this.#state;
+    const { working } = this.#state;
+    // Words on their way to join a request are settled where they were sent.
+    const waiting = this.#joining === undefined ? this.#state.waiting : this.#state.waiting.slice(this.#joining.length).trim();
     // A question the kernel never took is kept too; one still on its way is settled where it was sent.
     const unsent = [working !== null && working.id === null && !this.#sending ? working.text : "", this.#looking ?? "", waiting].filter((w) => w !== "").join(" ");
     this.#talk += 1;
@@ -347,7 +382,8 @@ export class Talk {
     this.#continues = this.#cardsOf = this.#lastCard = undefined;
     this.#heardAll = undefined;
     this.#stoppedThisTurn = false;
-    this.#sending = false;
+    this.#sending = this.#joins = false;
+    this.#joining = this.#stale = undefined;
     this.#n += 1;
     this.#dropLine();
     this.#cutOff = undefined;
@@ -461,6 +497,7 @@ export class Talk {
         this.#change({ thinking: true });
         return;
       case "live":
+        if (event.text !== "") this.#beganFirst ??= this.#state.answer === null;
         // "Stop" is acted on, not shown as words on their way to Wright.
         this.#change({ live: isStop(event.text) ? "" : event.text, thinking: false });
         if (!this.#stoppedThisTurn && isStop(event.text)) {
@@ -470,6 +507,7 @@ export class Talk {
         break;
       case "noise":
         this.#stoppedThisTurn = false;
+        this.#beganFirst = undefined;
         this.#change({ live: "", thinking: false });
         this.#readCards(true);
         return;
@@ -478,6 +516,7 @@ export class Talk {
         return;
       case "kept-back":
         this.#stoppedThisTurn = false;
+        this.#beganFirst = undefined;
         this.#about = { faint: false, noise: false };
         this.#change({ live: "", thinking: false, last: { kind: "kept-back" } });
         break;
@@ -485,8 +524,8 @@ export class Talk {
         this.#card(event);
         break;
       case "turn": {
-        if (isEnd(event.text)) return this.stop();
-        if (isHold(afterStop(event.text))) {
+        if (isEnd(event.text, this.#phrases)) return this.stop();
+        if (isHold(afterStop(event.text), this.#phrases)) {
           // "Stop. Hold on.": the answer ends too.
           if (afterStop(event.text) !== event.text.trim() && !this.#stoppedThisTurn) this.#halt();
           return this.hold();
@@ -532,6 +571,7 @@ export class Talk {
   #words(text: string): void {
     const { faint, noise } = this.#about;
     this.#about = { faint: false, noise: false };
+    const beganFirst = this.#beganFirst ?? this.#state.answer === null;
     const before = [this.#half?.text, this.#looking].filter((w) => w !== undefined).join(" ");
     this.#forget();
     const own = afterStop(text);
@@ -543,9 +583,10 @@ export class Talk {
     if (stopped && !this.#stoppedThisTurn) this.#halt();
     const { answer, waiting } = this.#state;
     // It asks nothing and answers nothing, so it isn't worth a session.
-    if (rest !== "" && isNicety(rest) && answer?.says.at(-1)?.endsWith("?") !== true) {
+    if (rest !== "" && (isNicety(rest) || isClosing(rest)) && !asksIn(answer)) {
       this.#stoppedThisTurn = false;
       this.#change({ live: "", thinking: false });
+      if (isClosing(rest) && !faint) void this.#anyTime();
       return;
     }
     if (rest !== "" && !stopped && waiting === "" && this.#itself(rest)) return;
@@ -558,13 +599,105 @@ export class Talk {
     }
     this.#stoppedThisTurn = false;
     this.#change({ live: "", thinking: false, waiting: [this.#state.waiting, rest].filter((w) => w !== "").join(" ") });
+    if (rest !== "") this.#joins = this.#belongs(this.#state.waiting, beganFirst) && !faint;
     this.#next();
+    void this.#join();
+  }
+
+  /** Whether `text`, all that waits, belongs to the request Wright is on (D280). In doubt it doesn't, and waits as it always did. */
+  #belongs(text: string, beganFirst: boolean): boolean {
+    const { working, answer } = this.#state;
+    // After a question of Wright's the words may be its answer.
+    if (working === null || isReply(text) || isNicety(text) || isHalf(text) || asksIn(answer)) return false;
+    return beganFirst || addsTo(text);
+  }
+
+  /** Asks the kernel to add what waits to the request Wright is on. It says no once that turn did something, or its answer is whole. */
+  async #join(): Promise<void> {
+    const talk = this.#talk;
+    const mine = this.#question;
+    const current = (): boolean => mine === this.#question;
+    for (let i = 0; i < JOIN_TRIES && this.#joining === undefined; i += 1) {
+      const { working, waiting: text, phase } = this.#state;
+      if (!current() || !this.#joins || phase !== "on" || working === null || text === "") return;
+      const { id } = working;
+      if (id !== null) {
+        this.#joining = text;
+        const whole = await this.#add(id, working.text, text);
+        // The talk ended, or "stop" was said, while they were on their way.
+        if (!current()) {
+          if (talk !== this.#talk) return typeof whole === "string" ? undefined : this.#parts.keep(text);
+          return typeof whole === "string" ? void this.#stopAnswer(id) : undefined;
+        }
+        this.#joining = undefined;
+        if (typeof whole === "string") {
+          this.#restarted(id, whole, text);
+          // What was said meanwhile is looked at anew.
+          this.#joins &&= this.#belongs(this.#state.waiting, true);
+        } else if (whole === null) this.#joins = false;
+        // The answer came in meanwhile: what still waits goes now.
+        if (this.#state.working === null) return this.#next();
+        if (whole !== undefined) continue;
+      }
+      await wait(POLL_MS);
+    }
+    if (current() && this.#joining === undefined) this.#joins = false;
+  }
+
+  /** The request's whole text once `text` is in it; null when it can't join, undefined when it may later. */
+  async #add(id: number, before: string, text: string): Promise<string | null | undefined> {
+    // Not `write`: that keeps each no as a failure in the audit log, and a no here is ordinary.
+    const sent = await this.#parts.api.request<AddResponse>({ method: "POST", path: "/messages/:id/add", params: { id }, body: { text } }).catch(() => undefined);
+    if (sent?.ok === true) {
+      for (const name of [`thread:${WRIGHT}`, "messages"] as const) liveStoreFor(this.#parts.api).refetch(name);
+      return sent.body.text;
+    }
+    const why = sent !== undefined && "body" in sent ? (sent.body as { readonly error?: unknown } | null | undefined)?.error : undefined;
+    if (why === "not_started") return undefined;
+    if (why !== undefined) return null;
+    // The answer was lost, so the message itself says whether they are in it: nothing is said twice.
+    const row = await this.#read(id);
+    return row?.text !== undefined && row.text !== before && row.text.endsWith(`\n${text}`) ? row.text : null;
+  }
+
+  /** Request `id` starts again as `whole`, with `text` in it. What was heard of its answer so far doesn't count. */
+  #restarted(id: number, whole: string, text: string): void {
+    const waiting = this.#state.waiting.slice(text.length).trim();
+    // Answered already, all of it.
+    if (this.#state.working === null) return this.#change({ waiting });
+    this.#voice({ t: "hush", n: this.#n });
+    this.#n += 1;
+    this.#stale = this.#parts.reply.text(id);
+    this.#given = [];
+    this.#reached = -1;
+    this.#heardAll = this.#around = undefined;
+    this.#spokeAt = this.#sentAt = Date.now();
+    this.#lines = { said: 0, at: 0 };
+    this.#change({ working: { text: whole, id }, answer: null, waiting });
   }
 
   /** Whether Wright's newest answer may wait for a yes or a no. */
   #asked(): boolean {
     const { answer, working } = this.#state;
     return OFFERS.test(this.#newest) || (working !== null && OFFERS.test(answer?.says.join(" ") ?? ""));
+  }
+
+  /** The last word of a talk that went well: only right after an answer that was said to its end, with nothing else to come. */
+  async #anyTime(): Promise<void> {
+    const over = (): boolean => {
+      const { phase, working, waiting, live, card, last, answer } = this.#state;
+      return phase === "on" && working === null && waiting === "" && live === "" && card === null && (last?.kind === "answer" || last?.kind === "studio") && answer?.over === "done";
+    };
+    // Cards of the answer may still be read, and they go first.
+    if (!over() || this.#cardsOf !== this.#continues || this.#spokeAt === undefined || Date.now() - this.#spokeAt >= CARD_MS) return;
+    const { answer } = this.#state;
+    const text = ANY_TIME[await this.#tone()];
+    if (over() && this.#state.answer === answer) this.#says(text);
+  }
+
+  /** Read each time, so a change in Settings counts from the next thing the owner says. */
+  async #tone(): Promise<TalkTone> {
+    return (await this.#parts.api.talk?.tone().catch(() => undefined)) ?? "off";
   }
 
   /** What Studio settles without Wright; `false` for everything that isn't plainly that. */
@@ -670,15 +803,18 @@ export class Talk {
   #forget(): void {
     clearTimeout(this.#half?.timer);
     this.#half = this.#looking = undefined;
+    this.#beganFirst = undefined;
   }
 
   /** Settings opened the microphone to try a phrase, or closed it. */
   trying(on: boolean): void {
-    this.#change({ trying: on });
+    this.#tries += on ? 1 : -1;
+    this.#change({ trying: this.#tries > 0 });
   }
 
   /** How far the card is that the main process reads to the owner (D243). */
   #card(event: TalkCard): void {
+    this.#beganFirst = undefined;
     this.#about = { faint: false, noise: false };
     if (event.s !== "over") {
       if (event.s === "reading" && this.#state.card?.id !== event.id) this.#parts.show(event.id);
@@ -715,7 +851,8 @@ export class Talk {
     this.#question += 1;
     this.#n += 1;
     this.#heardAll = undefined;
-    this.#cutOff = this.#around = undefined;
+    this.#cutOff = this.#around = this.#joining = this.#stale = undefined;
+    this.#joins = false;
     this.#newest = "";
     this.#forget();
     this.#readBack = false;
@@ -743,7 +880,7 @@ export class Talk {
   /** Sends what waits, unless Wright is still answering. */
   #next(): void {
     const text = this.#state.waiting;
-    if (this.#state.phase !== "on" || this.#state.working !== null || this.#state.card !== null || text === "") return;
+    if (this.#state.phase !== "on" || this.#state.working !== null || this.#state.card !== null || text === "" || this.#joining !== undefined) return;
     const { answer, last } = this.#state;
     const heard = last?.kind === "answer" && !this.#again && this.#heardAll !== undefined && answer?.says.length === this.#heardAll;
     // What they cut off, or, after words that weren't for Wright either, still the one before those.
@@ -757,14 +894,16 @@ export class Talk {
     }
     const now = Date.now();
     const around: AskAround = {
-      ...(answer?.says.at(-1)?.endsWith("?") === true ? { asked: true } : {}),
+      ...(asksIn(answer) ? { asked: true } : {}),
       ...(this.#spokeAt === undefined ? {} : { after_s: Math.min(3600, Math.round((now - this.#spokeAt) / 1000)) }),
       ...(this.#around?.faint === true ? { faint: true } : {}),
       ...(this.#around?.noise === true ? { noise: true } : {}),
+      ...(last?.kind === "answer" && !asksIn(answer) && addsTo(text) ? { added: true } : {}),
       ...(this.#told === undefined ? {} : { told: this.#told }),
     };
     this.#told = undefined;
-    this.#around = undefined;
+    this.#around = this.#stale = undefined;
+    this.#joins = false;
     this.#spokeAt = this.#sentAt = now;
     this.#lines = { said: 0, at: 0 };
     this.#again = false;
@@ -783,11 +922,17 @@ export class Talk {
 
   async #ask(text: string, heard: boolean, around: AskAround, talk: number, mine: number, current: () => boolean): Promise<void> {
     const place = this.#parts.place();
+    const tone = await this.#tone();
+    if (!current()) {
+      // "Stop", or the end of the talk, came before it was sent. The end has kept the words already.
+      this.#stopped.delete(mine);
+      return;
+    }
     let id: number | undefined;
     // A try with no usable answer may have arrived: a later one that surely didn't doesn't change that.
     let unsure: Failure | undefined;
     for (let attempt = 0; id === undefined; attempt += 1) {
-      const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues, ...(heard ? { heard: true as const } : {}) }), ...(place === undefined ? {} : { place }), ...(Object.keys(around).length === 0 ? {} : { around }) });
+      const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues, ...(heard ? { heard: true as const } : {}) }), ...(place === undefined ? {} : { place }), ...(Object.keys(around).length === 0 ? {} : { around }), ...(tone === "off" ? {} : { humour: tone }) });
       this.#sending = true;
       const sent = await write<AskResponse>(this.#parts.api, "/ask", undefined, body, [`thread:${WRIGHT}`, "messages"]);
       if (current()) this.#sending = false;
@@ -819,7 +964,8 @@ export class Talk {
     const asked = id;
     const read = (): void => {
       const text = reply.text(asked);
-      if (current() && text !== undefined) this.#say(text, reply.whole(asked));
+      if (text !== this.#stale) this.#stale = undefined;
+      if (current() && text !== undefined && this.#stale === undefined) this.#say(text, reply.whole(asked));
     };
     const off = reply.subscribe(read);
     read();
@@ -829,14 +975,17 @@ export class Talk {
   /** Waits until message `id` has its final state. The session ends a moment after the last word, so nothing said waits for this. */
   async #settled(id: number, text: string, mine: number, current: () => boolean): Promise<void> {
     while (current()) {
+      const said = this.#state.working?.text ?? text;
       const row = await this.#read(id);
       if (!current()) return;
+      // Read before words joined it.
+      if (said !== (this.#state.working?.text ?? text)) continue;
       if (row?.status === "replied") {
         this.#continues = id;
         if (!isNotForWright(row.reply_text)) [this.#answeredBy, this.#newest] = [row.session_id, row.reply_text ?? ""];
         // All of it, also when no feed brought it as it was written.
         this.#say(row.reply_text ?? "", true);
-        if (isNotForWright(row.reply_text)) return this.#notForWright(text);
+        if (isNotForWright(row.reply_text)) return this.#notForWright(said);
         this.#voice({ t: "end", n: this.#n });
         return this.#done({ kind: "answer", text: row.reply_text ?? "" });
       }
@@ -846,7 +995,7 @@ export class Talk {
       }
       // The message waits its turn in Chat, and the talk doesn't (D216).
       if (row?.status === "parked") return this.end(AT_A_LIMIT.test(row.detail ?? "") ? "waits" : "queued");
-      if (row !== undefined) this.#saysChecking(text, row.session_id);
+      if (row !== undefined) this.#saysChecking(said, row.session_id);
       await wait(POLL_MS);
     }
   }

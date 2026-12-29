@@ -47,6 +47,10 @@ for (const [chip, arch] of chips) {
   const to = join(app, "dist-linux", arch);
   mkdirSync(to, { recursive: true });
   copyFileSync(from, join(to, "studio-linux.tar.gz"));
+  // What an update checks before it brings in the kernel (app/electron/update/linux.ts).
+  const build = execFileSync("tar", ["-xzOf", basename(from), "./opt/studio/build"], { cwd: resolve(linux), encoding: "utf8" }).trim();
+  if (!/^[0-9a-f]{64}$/.test(build)) throw new Error(`${basename(from)} doesn't say which build it is`);
+  writeFileSync(join(to, "studio-linux.json"), `${JSON.stringify({ sha256: wanted, build })}\n`);
 }
 
 if (ownUse && process.env.CI !== undefined) throw new Error("this Linux has the Claude tool inside, so its installer may not be made where it is uploaded");
