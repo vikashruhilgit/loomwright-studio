@@ -663,6 +663,8 @@ export interface AskBody {
   readonly heard?: true;
   /** D236: what the Mac noticed about how the words were said. Only with `spoken`. */
   readonly around?: AskAround;
+  /** How much humour the owner chose for a talk; absent: none. Only with `spoken`. */
+  readonly humour?: Exclude<TalkTone, "off">;
 }
 
 /** D236: hints for Wright on whether words were meant for it (`TalkAround` in `kernel/src/brain/spoken.ts`). At least one is given. */

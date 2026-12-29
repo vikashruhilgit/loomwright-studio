@@ -23,12 +23,12 @@
 //   not said of it yet is said when the owner carries on. "Hold on", a quiet minute, a click, a lock and sleep all hold a talk.
 // - Words that couldn't be sent wait in Chat's message box. Nothing heard is written to disk here.
 import { TALK_LIMITS, TALK_PHRASES } from "../api/contract";
-import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkCard, TalkCards, TalkEnd, TalkEvent, TalkLimits, TalkPhrases, TalkSpeak, TalkStart, TalkTold } from "../api/contract";
+import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkCard, TalkCards, TalkEnd, TalkEvent, TalkLimits, TalkPhrases, TalkSpeak, TalkStart, TalkTone, TalkTold } from "../api/contract";
 import type { Failure } from "../components/Failure/failure-model";
 import { askBodyOf } from "../screens/chat/continuity";
 import { WRIGHT, write } from "../screens/chat/model";
 import { CHECKING, STILL_CHECKING, isFiller, isHalf, isNicety, plainlyAsks } from "./meant";
-import { CARD_MS, CARD_STAYS, NOTHING_ASKED, YES_ISNT, asksRecords, cardWaits, fromRecords } from "./own-answers";
+import { ANY_TIME, CARD_MS, CARD_STAYS, NOTHING_ASKED, YES_ISNT, asksRecords, cardWaits, fromRecords, isClosing } from "./own-answers";
 import { afterStop, isAllCards, isBare, isCardAgain, isEnd, isHold, isNo, isStop, isYes, wordsOf } from "./said";
 import { ASKS_YES, NOT_FOR_WRIGHT, sentencesOf } from "./spoken";
 
@@ -558,9 +558,10 @@ export class Talk {
     if (stopped && !this.#stoppedThisTurn) this.#halt();
     const { answer, waiting } = this.#state;
     // It asks nothing and answers nothing, so it isn't worth a session.
-    if (rest !== "" && isNicety(rest) && answer?.says.at(-1)?.endsWith("?") !== true) {
+    if (rest !== "" && (isNicety(rest) || isClosing(rest)) && answer?.says.at(-1)?.endsWith("?") !== true) {
       this.#stoppedThisTurn = false;
       this.#change({ live: "", thinking: false });
+      if (isClosing(rest) && !faint) void this.#anyTime();
       return;
     }
     if (rest !== "" && !stopped && waiting === "" && this.#itself(rest)) return;
@@ -580,6 +581,23 @@ export class Talk {
   #asked(): boolean {
     const { answer, working } = this.#state;
     return OFFERS.test(this.#newest) || (working !== null && OFFERS.test(answer?.says.join(" ") ?? ""));
+  }
+
+  /** The last word of a talk that went well: only right after an answer that was said to its end, with nothing else to come. */
+  async #anyTime(): Promise<void> {
+    const over = (): boolean => {
+      const { phase, working, waiting, live, card, last, answer } = this.#state;
+      return phase === "on" && working === null && waiting === "" && live === "" && card === null && (last?.kind === "answer" || last?.kind === "studio") && answer?.over === "done";
+    };
+    if (!over() || this.#spokeAt === undefined || Date.now() - this.#spokeAt >= CARD_MS) return;
+    const { answer } = this.#state;
+    const text = ANY_TIME[await this.#tone()];
+    if (over() && this.#state.answer === answer) this.#says(text);
+  }
+
+  /** Read each time, so a change in Settings counts from the next thing the owner says. */
+  async #tone(): Promise<TalkTone> {
+    return (await this.#parts.api.talk?.tone().catch(() => undefined)) ?? "off";
   }
 
   /** What Studio settles without Wright; `false` for everything that isn't plainly that. */
@@ -799,11 +817,17 @@ export class Talk {
 
   async #ask(text: string, heard: boolean, around: AskAround, talk: number, mine: number, current: () => boolean): Promise<void> {
     const place = this.#parts.place();
+    const tone = await this.#tone();
+    if (!current()) {
+      // "Stop", or the end of the talk, came before it was sent. Only the end keeps the words.
+      if (!this.#stopped.delete(mine) && talk !== this.#talk) this.#parts.keep(text);
+      return;
+    }
     let id: number | undefined;
     // A try with no usable answer may have arrived: a later one that surely didn't doesn't change that.
     let unsure: Failure | undefined;
     for (let attempt = 0; id === undefined; attempt += 1) {
-      const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues, ...(heard ? { heard: true as const } : {}) }), ...(place === undefined ? {} : { place }), ...(Object.keys(around).length === 0 ? {} : { around }) });
+      const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues, ...(heard ? { heard: true as const } : {}) }), ...(place === undefined ? {} : { place }), ...(Object.keys(around).length === 0 ? {} : { around }), ...(tone === "off" ? {} : { humour: tone }) });
       this.#sending = true;
       const sent = await write<AskResponse>(this.#parts.api, "/ask", undefined, body, [`thread:${WRIGHT}`, "messages"]);
       if (current()) this.#sending = false;

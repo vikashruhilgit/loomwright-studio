@@ -37,6 +37,10 @@ export const CHANNELS = Object.freeze({
   talkLimitsGet: "studio:talk:limits:get",
   /** Renderer -> main: change that; the main process validates the patch. */
   talkLimitsSet: "studio:talk:limits:set",
+  /** Renderer -> main: how much humour Wright has in a talk (`talk-tone.ts`). Carries no argument. */
+  talkToneGet: "studio:talk:tone:get",
+  /** Renderer -> main: change that; the main process validates it. */
+  talkToneSet: "studio:talk:tone:set",
   /** Renderer -> main: a sentence of Wright's answer for the voice, or its end; the main process validates it. */
   talkSpeak: "studio:talk:speak",
   /** Renderer -> main: read these cards out (`voice-approval.ts`); the main process validates which. */
@@ -119,6 +123,8 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.talkHold,
   CHANNELS.talkLimitsGet,
   CHANNELS.talkLimitsSet,
+  CHANNELS.talkToneGet,
+  CHANNELS.talkToneSet,
   CHANNELS.talkCards,
   CHANNELS.talkStopCard,
   CHANNELS.approvalGet,

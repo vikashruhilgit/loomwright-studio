@@ -39,6 +39,8 @@ import { createPhraseTries } from "./phrase-tries";
 import type { PhraseTries } from "./phrase-tries";
 import { createTalkLimits } from "./talk-limits";
 import type { TalkLimitsStore } from "./talk-limits";
+import { createTalkTone } from "./talk-tone";
+import type { TalkToneStore } from "./talk-tone";
 import { allWays, clashes, createTalkPhrases } from "./talk-phrases";
 import type { TalkPhrasesSetup } from "./talk-phrases";
 import type { Talk } from "./talk";
@@ -83,7 +85,7 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, dataDir: string, setup: Setup | undefined, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, dataDir: string, setup: Setup | undefined, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -215,6 +217,14 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.talkLimitsSet, async (event, patch: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
     return talkLimits.set(patch);
+  });
+  ipcMain.handle(CHANNELS.talkToneGet, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkTone.get();
+  });
+  ipcMain.handle(CHANNELS.talkToneSet, async (event, tone: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkTone.set(tone);
   });
   ipcMain.handle(CHANNELS.talkSpeak, async (event, part: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -409,6 +419,7 @@ async function main(): Promise<void> {
   const browser = setUpBrowser(process.env, app.isPackaged);
   const browserLink = createBrowserLink({ kernel, browser });
   const talkLimits = createTalkLimits(voiceDir);
+  const talkTone = createTalkTone(voiceDir);
   const ears = usesFakeOs(process.env, app.isPackaged)
     ? fakeEars(voiceDir)
     : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) });
@@ -491,7 +502,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, approval, phrase, talkPhrases, dataDir, setup, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, () => window?.webContents);
   const links = registerDeepLinks({
     navigate: (route) => {
       showWindow();

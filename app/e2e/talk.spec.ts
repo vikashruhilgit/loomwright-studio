@@ -339,6 +339,20 @@ test("the owner's own hold phrase is said three times in Settings, kept, and hol
   expect(asks).toEqual([]);
 });
 
+test("the humour chosen in Settings goes with the next thing the owner says (D278)", async () => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await go(page, "#/settings/talk");
+  const section = page.getByTestId("settings-talk-tone");
+  await expect(section.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+  await section.getByRole("button", { name: "Playful" }).click();
+  await expect(section).toContainText("lined up like it's a bank on Monday morning.");
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "What is running in the harbour project?" });
+  await expect.poll(() => asks.at(-1)).toMatchObject({ spoken: true, humour: "playful" });
+});
+
 test("the choices in Settings are kept, and a quiet talk goes on hold after the time chosen", async ({}, info) => {
   macSays({ status: "granted" });
   const page = await open();

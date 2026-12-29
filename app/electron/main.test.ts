@@ -340,6 +340,8 @@ describe("the main window", () => {
       "studio:talk:start",
       "studio:talk:stop",
       "studio:talk:stop-card",
+      "studio:talk:tone:get",
+      "studio:talk:tone:set",
       "studio:voice-approval:cancel",
       "studio:voice-approval:get",
       "studio:voice-approval:listen",

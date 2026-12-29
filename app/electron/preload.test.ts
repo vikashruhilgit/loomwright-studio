@@ -58,7 +58,7 @@ describe("the preload bridge", () => {
     expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "talkPhrases", "voice", "voiceApproval"]);
     expect(Object.keys(api.voice as object).sort()).toEqual(["get", "more", "play", "set", "stop"]);
     expect(Object.keys(api.microphone as object).sort()).toEqual(["ask", "get", "openSettings"]);
-    expect(Object.keys(api.talk as object).sort()).toEqual(["cards", "hold", "limits", "onEvent", "setLimits", "speak", "start", "stop", "stopCard"]);
+    expect(Object.keys(api.talk as object).sort()).toEqual(["cards", "hold", "limits", "onEvent", "setLimits", "setTone", "speak", "start", "stop", "stopCard", "tone"]);
     expect(Object.keys(api.talkPhrases as object).sort()).toEqual(["cancel", "check", "get", "listen", "onTry", "remove", "reset", "save"]);
     expect(Object.keys(api.feed as object).sort()).toEqual(["onFrame", "subscribe", "unsubscribe"]);
     expect(Object.keys(api.prefs as object).sort()).toEqual(["get", "revealDataDir", "set"]);
@@ -100,7 +100,7 @@ describe("the preload bridge", () => {
       prefs: { get(): Promise<unknown>; set(patch: unknown): Promise<unknown>; revealDataDir(...args: unknown[]): Promise<unknown> };
       voice: { get(): Promise<unknown>; set(patch: unknown): Promise<unknown>; play(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown>; more(...args: unknown[]): Promise<unknown> };
       microphone: { get(...args: unknown[]): Promise<unknown>; ask(...args: unknown[]): Promise<unknown>; openSettings(...args: unknown[]): Promise<unknown> };
-      talk: { hold(...args: unknown[]): Promise<unknown>; limits(...args: unknown[]): Promise<unknown>; setLimits(...args: unknown[]): Promise<unknown>; speak(...args: unknown[]): Promise<unknown>; start(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown> };
+      talk: { tone(...args: unknown[]): Promise<unknown>; setTone(...args: unknown[]): Promise<unknown>; hold(...args: unknown[]): Promise<unknown>; limits(...args: unknown[]): Promise<unknown>; setLimits(...args: unknown[]): Promise<unknown>; speak(...args: unknown[]): Promise<unknown>; start(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown> };
     };
     const request = { method: "GET", path: "/status" };
     await api.connection();
@@ -128,6 +128,8 @@ describe("the preload bridge", () => {
     await api.talk.hold("x");
     await api.talk.limits("x");
     await api.talk.setLimits({ quiet: null }, "x");
+    await api.talk.tone("x");
+    await api.talk.setTone("off", "x");
     expect(electron.invoked).toEqual([
       { channel: "studio:connection", args: [] },
       { channel: "studio:request", args: [request] },
@@ -160,6 +162,8 @@ describe("the preload bridge", () => {
       { channel: "studio:talk:hold", args: [] },
       { channel: "studio:talk:limits:get", args: [] },
       { channel: "studio:talk:limits:set", args: [{ quiet: null }] },
+      { channel: "studio:talk:tone:get", args: [] },
+      { channel: "studio:talk:tone:set", args: ["off"] },
     ]);
   });
 

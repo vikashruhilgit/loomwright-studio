@@ -39,6 +39,8 @@ export interface AskInput {
   readonly heard?: true;
   /** What the Mac noticed about how it was said (D236). Only with `spoken`. */
   readonly around?: AskAround;
+  /** How much humour the owner chose for a talk. Only with `spoken`. */
+  readonly humour?: "light" | "playful";
 }
 
 /**
@@ -57,6 +59,7 @@ export function askBodyOf(input: AskInput): AskBody {
     ...(input.spoken === undefined ? {} : { spoken: input.spoken }),
     ...(input.heard === undefined ? {} : { heard: input.heard }),
     ...(input.around === undefined ? {} : { around: input.around }),
+    ...(input.humour === undefined ? {} : { humour: input.humour }),
   };
 }
 

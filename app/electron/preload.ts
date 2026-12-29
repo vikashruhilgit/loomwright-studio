@@ -28,7 +28,7 @@ import type {
   TalkPhraseTried,
   TalkPhrases,
   TalkSpeak,
-  TalkStart,
+  TalkStart, TalkTone,
   VoiceApprovalState,
   VoicePatch,
   VoicePlayed,
@@ -68,6 +68,8 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
     stop: () => ipcRenderer.invoke(CHANNELS.talkStop) as Promise<void>,
     hold: () => ipcRenderer.invoke(CHANNELS.talkHold) as Promise<void>,
     limits: () => ipcRenderer.invoke(CHANNELS.talkLimitsGet) as Promise<TalkLimits>,
+    tone: () => ipcRenderer.invoke(CHANNELS.talkToneGet) as Promise<TalkTone>,
+    setTone: (tone: TalkTone) => ipcRenderer.invoke(CHANNELS.talkToneSet, tone) as Promise<TalkTone>,
     setLimits: (patch: Partial<TalkLimits>) => ipcRenderer.invoke(CHANNELS.talkLimitsSet, patch) as Promise<TalkLimits>,
     // Wright's own sentences: the main process checks them, and speaks them only during a talk.
     speak: (part: TalkSpeak) => ipcRenderer.invoke(CHANNELS.talkSpeak, part) as Promise<void>,
