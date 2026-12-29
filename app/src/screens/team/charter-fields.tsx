@@ -70,7 +70,7 @@ export interface LimitFieldsProps {
 const LIMITS = [
   ["tokensPerDay", "Tokens per day"],
   ["sessionsAtOnce", "Sessions at once"],
-  ["delegationDepth", "Delegation depth"],
+  ["delegationDepth", "Requests in a row"],
 ] as const;
 
 export function LimitFields({ form, set, hints = {}, errors = {}, problem, children }: LimitFieldsProps) {
@@ -79,7 +79,7 @@ export function LimitFields({ form, set, hints = {}, errors = {}, problem, child
       <legend className="team-new-legend">Limits</legend>
       <div className="team-new-row team-new-row-3">
         {LIMITS.map(([key, label]) => (
-          <TextField key={key} label={label} inputMode="numeric" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} hint={hints[key] ?? "Blank: no limit"} error={problem?.(form[key]) ?? errors[key]} />
+          <TextField key={key} label={label} inputMode="numeric" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} hint={hints[key] ?? (key === "delegationDepth" ? "Between agents, with no word from you. Blank: Studio stops at 20" : "Blank: no limit")} error={problem?.(form[key]) ?? errors[key]} />
         ))}
       </div>
       {children}

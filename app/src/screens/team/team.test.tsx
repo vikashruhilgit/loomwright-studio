@@ -835,7 +835,20 @@ describe("a crew member's inspector", () => {
     const limits = within(inspector).getByTestId("team-insp-limits");
     expect(limits.textContent).toContain("claude-sonnet");
     expect(limits.textContent).toContain("9.4k tokens today · no limit");
-    expect(limits.textContent).toContain("Delegation2");
+    expect(limits.textContent).toContain("Requests in a row2 (yours)");
+  });
+
+  it("says in whose chats it may write, and who may write in its own; nothing when the kernel didn't say (D273)", async () => {
+    const lines = async (roster: RosterEntry[], name: string): Promise<string> => {
+      await startTeam({ roster });
+      const text = within(await openInspector(name)).getByTestId("team-insp-limits").textContent ?? "";
+      cleanup();
+      return text;
+    };
+    const roster = [{ ...WRIGHT, writes_in: "every" as const }, { ...MASON, writes_in: [] }, { ...PIM, writes_in: ["mason"] }];
+    expect(await lines(roster, "Mason")).toContain("Writes in chats ofnobodyCan be written to byWright, Pim");
+    expect(await lines(roster, "Pim")).toContain("Writes in chats ofMasonCan be written to byWright");
+    expect(await lines([WRIGHT, MASON, PIM], "Mason")).not.toContain("chats of");
   });
 
   it('says "settings file unreadable" with the settings error when the content is null', async () => {
@@ -850,7 +863,7 @@ describe("a crew member's inspector", () => {
     // An unread file states no value: Mason's delegation depth may be enforced, so it is not "no limit".
     const limits = within(inspector).getByTestId("team-insp-limits");
     expect(limits.textContent).toContain("Effortunknown");
-    expect(limits.textContent).toContain("Delegationunknown");
+    expect(limits.textContent).toContain("Requests in a rowunknown");
     expect(limits.textContent).toContain("Permissionunknown");
     expect(limits.textContent).not.toContain("not set");
     expect(limits.textContent).toContain("Modelclaude-sonnet");
@@ -884,7 +897,7 @@ describe("a crew member's inspector", () => {
     const limits = within(inspector).getByTestId("team-insp-limits");
     expect(limits.textContent).toContain("Modelunknown");
     expect(limits.textContent).toContain("Effortunknown");
-    expect(limits.textContent).toContain("Delegationunknown");
+    expect(limits.textContent).toContain("Requests in a rowunknown");
     expect(limits.textContent).toContain("Permissionunknown");
     expect(limits.textContent).not.toContain("claude-opus");
     expect(limits.textContent).not.toContain("acceptEdits");
@@ -909,10 +922,10 @@ describe("a crew member's inspector", () => {
     await within(inspector).findByTestId("team-detail-error");
     const limits = within(inspector).getByTestId("team-insp-limits");
     expect(limits.textContent).toContain("Effortunknown");
-    expect(limits.textContent).toContain("Delegationunknown");
+    expect(limits.textContent).toContain("Requests in a rowunknown");
     expect(limits.textContent).toContain("Permissionunknown");
     expect(limits.textContent).not.toContain("not set");
-    expect(limits.textContent).not.toContain("Delegationno limit");
+    expect(limits.textContent).not.toContain("Requests in a row20 (Studio's stop)");
   });
 
   it("an unread settings file reads the roster's limits and model as unknown, on the card and in the inspector", async () => {
@@ -1058,17 +1071,17 @@ describe("Wright's inspector", () => {
     expect(inspector.textContent).toContain("Tool policyread-only · edit wright.json");
     expect(within(inspector).getByRole("button", { name: "Edit" })).toBeTruthy();
     expect(within(inspector).queryByRole("button", { name: /Turn (on|off)/ })).toBeNull();
-    await waitFor(() => expect(limits.textContent).toContain("Delegation2"));
+    await waitFor(() => expect(limits.textContent).toContain("Requests in a row2 (yours)"));
     // Another save elsewhere: the roster event reads it again.
     depth = null;
     kernel.roster = kernel.roster.map((a) => (a.id === "wright" ? { ...a, effort: "high" } : a));
     emit(kernel, "agent_updated");
-    await waitFor(() => expect(limits.textContent).toContain("Delegationno limit"));
+    await waitFor(() => expect(limits.textContent).toContain("Requests in a row20 (Studio's stop)"));
     expect(limits.textContent).toContain("Efforthigh");
     // A file that no longer reads ok makes each of them unknown.
     kernel.roster = kernel.roster.map((a) => (a.id === "wright" ? { ...a, model: null, settings_error: "settings_invalid" } : a));
     emit(kernel, "agent_updated");
-    await waitFor(() => expect(limits.textContent).toContain("Delegationunknown"));
+    await waitFor(() => expect(limits.textContent).toContain("Requests in a rowunknown"));
     expect(limits.textContent).toContain("Modelunknown");
     expect(limits.textContent).toContain("Effortunknown");
   });

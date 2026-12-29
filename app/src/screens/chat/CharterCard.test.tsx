@@ -42,7 +42,7 @@ function createDisplay(opts: { readonly jobs?: readonly string[]; readonly works
     workspaces.length === 0 ? "  flagged: the code jobs: it has no copy of a repo to work in (no workspace is listed)" : `  ready: the code jobs: works in acme/widgets at ${workspaces[0]}`,
     ...jobs.flatMap((j) => [`job: ${j}`, `  - Used for ${j.toLowerCase()}.`]),
     `enforced: never: ${opts.never ?? "git_push, gh_pr_create"}; tools: Read, Bash, ${K}kernel_automate_prepare; bash prefixes: "gh pr"; connectors: github`,
-    "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (no limit)",
+    "limits: tokens_per_day 200000 (proposed); sessions_at_once 1 (proposed); delegation_depth not set (Studio stops at 20)",
     `workspaces: ${workspaces.length === 0 ? "none" : workspaces.join(", ")}`,
     "config/agents/mason.json:",
     ...settingsLines(workspaces),
@@ -112,7 +112,7 @@ describe("Chat's charter card", () => {
     expect(within(c).getAllByTestId("charter-job").map((j) => j.querySelector(".approvals-charter-job-label")?.textContent)).toEqual(["Hand tickets to /automate"]);
     expect(text).toContain("Used for:");
     expect(within(c).getByTestId("charter-never").textContent).toBe("Push to a git remote; Open pull requests");
-    expect(within(c).getByTestId("charter-limits").textContent).toBe("200,000 tokens a day · 1 session at once · no delegation depth limit");
+    expect(within(c).getByTestId("charter-limits").textContent).toBe("200,000 tokens a day · 1 session at once · at most 20 requests in a row between agents (Studio's stop)");
     expect(within(c).getByTestId("charter-others").textContent).toBe("Also uses Read, Bash; runs commands that start with “gh pr”.");
     const order = ["charter-head", "charter-jobs", "charter-never", "charter-limits", "charter-readiness"].map((id) => within(c).getByTestId(id));
     for (let i = 1; i < order.length; i += 1) expect((order[i - 1] as HTMLElement).compareDocumentPosition(order[i] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

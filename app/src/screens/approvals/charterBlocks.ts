@@ -246,13 +246,13 @@ export function neverWords(category: string): string {
 
 // ---- the limits line --------------------------------------------------------------------
 
-/** Mirrors `limitsLine` in `kernel/src/agents/charter-tools.ts`: `<key> <n> (proposed)` or `<key> not set (no limit)`. */
-const LIMIT_PART = /^([a-z_]+) (?:([0-9]+) \(proposed\)|not set \(no limit\))$/;
+/** Mirrors `limitsLine` in `kernel/src/agents/charter-tools.ts`: `<key> <n> (proposed)` or `<key> not set (no limit)`; since D273 a depth not set says where Studio stops. */
+const LIMIT_PART = /^([a-z_]+) (?:([0-9]+) \(proposed\)|not set \((?:no limit|Studio stops at 20)\))$/;
 
 const LIMIT_WORDS: Readonly<Record<string, { readonly set: (n: number) => string; readonly unset: string }>> = Object.freeze({
   tokens_per_day: { set: (n) => `${count(n)} ${n === 1 ? "token" : "tokens"} a day`, unset: "no daily token limit" },
   sessions_at_once: { set: (n) => `${count(n)} ${n === 1 ? "session" : "sessions"} at once`, unset: "no limit on sessions at once" },
-  delegation_depth: { set: (n) => `delegates ${count(n)} ${n === 1 ? "level" : "levels"} deep`, unset: "no delegation depth limit" },
+  delegation_depth: { set: (n) => `${count(n)} ${n === 1 ? "request" : "requests"} in a row between agents`, unset: "at most 20 requests in a row between agents (Studio's stop)" },
 });
 
 /** The limits on one line, each in words (`200,000 tokens a day · 1 session at once · …`); a part the app does not know is its own text. */

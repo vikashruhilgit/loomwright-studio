@@ -872,6 +872,7 @@ describe("studio agents list | show (AC8)", () => {
       tokens_per_day: 200000,
       sessions_running: 2,
       sessions_at_once: 3,
+      writes_in: [],
       connectors: [],
       connector_grants: {},
       open_access: [],
