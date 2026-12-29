@@ -15,11 +15,11 @@ describe("what the owner typed", () => {
     ["bücher.example", "https://bücher.example"],
   ])("%s is an address", (typed, address) => expect(addressFor(typed)).toBe(address));
 
-  it.each(["winter boats", "boats", "what is 3.5", "16:9", "42", "3.5", "3.5 litres", "4.5/10", "4.5.", "4.5./10", "4.5\\10", "2135551234", "mail me@tidewater.example now", "24/7", "9/11", "1.5?x", "me@tidewater.example", "define: skerry", "c++ & c#", "a.b c.d"])("%s is searched for", (typed) =>
+  it.each(["winter boats", "boats", "what is 3.5", "16:9", "42", "3.5", "3.5 litres", "4.5/10", "4.5.", "4.5./10", "4.5\\10", "2135551234", "mail me@tidewater.example now", "what is https://tidewater.example/@name about", "24/7", "9/11", "1.5?x", "me@tidewater.example", "define: skerry", "c++ & c#", "a.b c.d"])("%s is searched for", (typed) =>
     expect(addressFor(typed)).toBe(`https://duckduckgo.com/?q=${encodeURIComponent(typed)}`),
   );
 
-  it.each(["localhost", "localhost:3000", "127.0.0.1:8080", "127.1", "::1", "::1/x", "me:secret@tidewater.example now", "curl https://me:secret@tidewater.example", "/Users/someone/tax.pdf", "~/tax.pdf", "C:\\Users\\someone", "2130706433/x", "me:se cret@tidewater.example", "127.1:8080", "2130706433:3000", "[::1]:3000", "192.168.1.1", "2130706433.localhost", "file:///etc/passwd", "javascript:alert(1)", "me:secret@tidewater.example", "me:secret@tidewater.example/in", "me:p@ss@tidewater.example", "me:p/ss@tidewater.example", "me:secret@tidewater.example/@me", "data:text/html,x", "about:blank", "ftp://tidewater.example"])(
+  it.each(["localhost", "localhost:3000", "127.0.0.1:8080", "127.1", "::1", "::1/x", "me:secret@tidewater.example now", "curl https://me:secret@tidewater.example", "/Users/someone/tax.pdf", "~/tax.pdf", "C:\\Users\\someone", "C:/Users/someone", "\\\\server\\share", "2130706433/x", "me:se cret@tidewater.example", "127.1:8080", "2130706433:3000", "[::1]:3000", "192.168.1.1", "2130706433.localhost", "file:///etc/passwd", "javascript:alert(1)", "me:secret@tidewater.example", "me:secret@tidewater.example/in", "me:p@ss@tidewater.example", "me:p/ss@tidewater.example", "me:secret@tidewater.example/@me", "data:text/html,x", "about:blank", "ftp://tidewater.example"])(
     "%s is never sent to a search engine, and is refused",
     (typed) => {
       const address = addressFor(typed) ?? "";

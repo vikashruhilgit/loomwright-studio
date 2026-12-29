@@ -15,7 +15,7 @@ import type { GuardProxy } from "./guard-proxy";
 import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrollScript, searchScript } from "./page-reader";
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
-import { unasked } from "./unasked";
+import { isPacked, unasked } from "./unasked";
 
 /** The profile's folder is `Partitions/studio-browser` under the app's user data. */
 export const PARTITION = "persist:studio-browser";
@@ -299,7 +299,8 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       if (page?.move?.id === details.id && (details.statusCode < 300 || details.statusCode > 399)) page.move.answered = true;
       if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") return answer({});
       // Electron would open a PDF in Chromium's own viewer, whose text can't be read here.
-      if (headerValues(details.responseHeaders, "content-type").some((type) => /^application\/pdf/i.test(type))) {
+      const types = headerValues(details.responseHeaders, "content-type");
+      if (isPacked(types) || types.some((type) => /^application\/pdf/i.test(type))) {
         if (details.resourceType === "mainFrame" && page !== undefined) page.refusal = failure("not-a-page");
         refused("not-a-page");
         return answer({ cancel: true });

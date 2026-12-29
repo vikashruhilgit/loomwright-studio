@@ -1,5 +1,5 @@
 /**
- * Requests no page gets, told by what Chromium itself writes on them; a page can't write or leave out these headers.
+ * Requests no page gets, told by what Chromium itself writes on them. A page can't leave these headers out.
  * - A background worker outlives its page and could answer for a site later without the site being asked.
  * - A page fetched ahead opens as the site sent it, without what Studio adds to every page.
  */
@@ -10,3 +10,6 @@ export function unasked(headers: Readonly<Record<string, string>>): "worker" | "
   }
   return undefined;
 }
+
+/** A page packed by its site with headers of its own (a signed exchange): it too would open without what Studio adds. */
+export const isPacked = (types: readonly string[]): boolean => types.some((type) => /^\s*application\/signed-exchange\b/i.test(type));

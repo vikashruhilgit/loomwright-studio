@@ -143,6 +143,7 @@ test("a page gets no permission, no window, no dialog, no download and no backgr
   expect(await inside("Notification.requestPermission()")).toBe("denied");
   expect(await inside("[typeof require, typeof window.api, window.open('http://two.test/') === null, (alert('x'), confirm('x'))]")).toEqual(["undefined", "undefined", true, false]);
   expect(await inside("[typeof showOpenFilePicker, typeof showSaveFilePicker, typeof showDirectoryPicker]")).toEqual(["undefined", "undefined", "undefined"]);
+  expect(await inside("[document.pictureInPictureEnabled, typeof documentPictureInPicture]")).toEqual([false, "undefined"]);
   expect(await inside("navigator.serviceWorker.register('/worker.js').then(() => 'there', () => 'refused')")).toBe("refused");
   await expect(list().getByRole("listitem")).toHaveCount(3);
   await inside("setTimeout(() => { location.href = '/file' }, 0); 1");
@@ -164,6 +165,8 @@ test("a page that closes itself takes its tab along, a PDF is refused, and the n
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://one.test/pdf");
   await expect(page.getByTestId("own-trouble")).toContainText("can't show PDF files");
+  await go("http://one.test/packed");
+  await expect(page.getByTestId("own-trouble")).toContainText("one.test/packed");
   await go("http://one.test/two");
   await expect(box()).toHaveAttribute("data-there", "");
 });

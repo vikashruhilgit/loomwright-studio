@@ -357,6 +357,7 @@ test("reads a site's rules file before its pages, and goes by the name it reads 
 test("gives a page no permission, window, download, dialog, outside app, background code, Studio bridge or Node", async () => {
   PAGES["site.test/"] = html(`<iframe src="mailto:someone@example.test"></iframe><p>here</p>`);
   PAGES["site.test/file"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment; filename=x.bin" }).end("x");
+  PAGES["site.test/packed"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/signed-exchange;v=b3", "X-Content-Type-Options": "nosniff" }).end("x");
   PAGES["site.test/paper"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4");
   await start();
   await call("open", "http://site.test/");
@@ -378,6 +379,7 @@ test("gives a page no permission, window, download, dialog, outside app, backgro
   expect(await call("read")).toMatchObject({ ok: true, value: { address: "http://site.test/", text: "here" } });
   expect(readdirSync(profile, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("x.bin"))).toEqual([]);
   expect(await call("open", "http://site.test/paper")).toMatchObject({ ok: false, reason: "not-a-page" });
+  expect(await call("open", "http://site.test/packed")).toMatchObject({ ok: false, reason: "not-a-page" });
   expect(requests).not.toContain("site.test/popup");
 });
 

@@ -40,7 +40,7 @@ Pressing anything other than a link is not offered. A refusal is `{ ok: false, r
 | A site the [site rules](#site-rules) don't allow | Before opening, on each redirect, and when a page moves itself. Not asked for what a page loads or embeds; `read` leaves embedded pages out |
 | A site not on the owner's own list, when there is one | At the same moments, before its name is looked up (`site-not-listed`). What a listed page loads or embeds from elsewhere still loads |
 | Every permission and device | The profile's handlers |
-| Downloads, new windows, print and other dialogs, outside apps, background workers, pages fetched ahead, PDFs, sound and video files | The profile's and the page's handlers, and a sandbox policy added to every page |
+| Downloads, new windows, print and other dialogs, outside apps, background workers, pages fetched ahead or packed by their site (signed exchanges), PDFs, sound and video files | The profile's and the page's handlers, and a sandbox policy added to every page |
 | Client certificates, and a site's name-and-password question | Answered with none |
 | Studio's preload, Node, files | The page has no preload and no Node, and runs in Chromium's sandbox |
 
@@ -184,7 +184,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 | An address on this computer or its own network | Refused before anything is asked for, for the page and all its parts, WebSockets too; names are looked up and judged again by the proxy when it connects |
 | Any permission or device, a certificate, a site password's pop-up | Refused without a question |
 | A download, a PDF, another app, a dialog of its own, a background worker | Refused; the first three are said, once until the owner presses something in that page |
-| Pages fetched or drawn ahead, and the windows that hand a site files or folders to read and write | Refused, or switched off in Chromium for these pages. A form's own "choose a file" works, as the owner picks the file |
+| Pages fetched or drawn ahead or packed by their site, floating video windows, and the windows that hand a site files or folders to read and write | Refused, or switched off in Chromium for these pages. A form's own "choose a file" works, as the owner picks the file |
 | A window | It becomes a tab beside it, only within two seconds of the owner's click or Enter in that page, and one for each |
 | More than 30 tabs | The owner is told to close one |
 

@@ -389,8 +389,12 @@ describe("what a page may reach", () => {
     const ahead = vi.fn();
     (web.get("onBeforeSendHeaders") as Listener)({ requestHeaders: { "Sec-Purpose": "prefetch" } } as never, ahead as never);
     expect(ahead).toHaveBeenCalledWith({ cancel: true });
-    (web.get("onHeadersReceived") as Listener)({ resourceType: "mainFrame", responseHeaders: { "Content-Security-Policy": ["img-src 'self'"], a: ["b"] } } as never, answer as never);
+    (web.get("onHeadersReceived") as Listener)({ resourceType: "mainFrame", responseHeaders: { "Content-Security-Policy": ["img-src 'self'"], "Permissions-Policy": ["picture-in-picture=*"], a: ["b"] } } as never, answer as never);
     const headers = (answer.mock.calls[1]?.[0] as { responseHeaders: Record<string, string[]> }).responseHeaders;
+    expect(headers["permissions-policy"]).toEqual(["picture-in-picture=*", "picture-in-picture=()"]);
+    const packed = vi.fn();
+    (web.get("onHeadersReceived") as Listener)({ resourceType: "mainFrame", responseHeaders: { "content-type": ["application/signed-exchange;v=b3"] } } as never, packed as never);
+    expect(packed).toHaveBeenCalledWith({ cancel: true });
     expect(headers["a"]).toEqual(["b"]);
     expect(headers["content-security-policy"]).toEqual(["img-src 'self'", expect.stringMatching(/^sandbox (?!.*allow-modals)/)]);
   });

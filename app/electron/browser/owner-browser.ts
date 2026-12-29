@@ -19,7 +19,7 @@ import type { GuardProxy } from "./guard-proxy";
 import { placeIn } from "./place-in";
 import { addressFor } from "./typed";
 import type { BrowserReason } from "./types";
-import { unasked } from "./unasked";
+import { isPacked, unasked } from "./unasked";
 
 /** No `persist:`: Chromium keeps it in memory and writes nothing. */
 const PARTITION = "studio-own-tabs";
@@ -31,6 +31,9 @@ const OWN_PRESS_MS = 2_000;
 const ABORTED = -3;
 const CSP = "content-security-policy";
 /** Added to every page. What it leaves out is the point: no `allow-modals`, so no page puts a dialog on the owner's screen. */
+const PERMISSIONS = "permissions-policy";
+/** A small window with the page's own picture would float above Studio's dialogs. */
+const NO_FLOATING = "picture-in-picture=()";
 const PAGE_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-top-navigation-by-user-activation";
 /** Studio's own keys, with the key that menus use. They work while the page has the keyboard: the kill switch above all. */
 const STUDIOS_KEYS = /^[1-9jkltwr,]$/;
@@ -46,7 +49,7 @@ const LONGEST_ADDRESS = 2_048;
 /** When a page loses the keyboard without the owner's doing, what they were typing must not land in Studio: it is dropped until they pause. */
 const PAUSE_MS = 900;
 /** Parts of Chromium that no page gets: drawing pages ahead, and the windows that hand a site files or folders to read and write. */
-const NOT_FOR_PAGES = "Prerender2,FencedFrames,FileSystemAccess,FileSystemAccessLocal";
+const NOT_FOR_PAGES = "Prerender2,DocumentPictureInPictureAPI,FencedFrames,FileSystemAccess,FileSystemAccessLocal";
 
 export interface OwnerBrowser {
   readonly state: () => OwnTabsState;
@@ -254,16 +257,19 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     });
     store.webRequest.onHeadersReceived((details, answer) => {
       if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") return answer({});
+      const headers = Object.entries(details.responseHeaders ?? {});
+      const valuesOf = (header: string): string[] => headers.filter(([name]) => name.toLowerCase() === header).flatMap(([, values]) => values);
+      if (isPacked(valuesOf("content-type"))) return answer({ cancel: true });
       // Electron would open it in Chromium's own viewer.
-      if (Object.entries(details.responseHeaders ?? {}).some(([name, values]) => name.toLowerCase() === "content-type" && values.some((value) => /^\s*application\/(?:x-)?pdf\b/i.test(value)))) {
+      if (valuesOf("content-type").some((value) => /^\s*application\/(?:x-)?pdf\b/i.test(value))) {
         const page = details.resourceType === "mainFrame" ? byContents(details.webContentsId)?.page : undefined;
         if (page !== undefined) page.refusal = "not-a-page";
         return answer({ cancel: true });
       }
       if (details.resourceType !== "mainFrame") return answer({});
-      const headers = Object.entries(details.responseHeaders ?? {});
-      const own = headers.filter(([name]) => name.toLowerCase() === CSP).flatMap(([, values]) => values);
-      answer({ responseHeaders: { ...Object.fromEntries(headers.filter(([name]) => name.toLowerCase() !== CSP)), [CSP]: [...own, PAGE_SANDBOX] } });
+      const others = headers.filter(([name]) => name.toLowerCase() !== CSP && name.toLowerCase() !== PERMISSIONS);
+      // Studio's come last: of two that disagree on a permission, the last counts.
+      answer({ responseHeaders: { ...Object.fromEntries(others), [CSP]: [...valuesOf(CSP), PAGE_SANDBOX], [PERMISSIONS]: [...valuesOf(PERMISSIONS), NO_FLOATING] } });
     });
     return store;
   }
