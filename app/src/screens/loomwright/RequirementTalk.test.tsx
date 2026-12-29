@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import { TALK_LIMITS } from "../../api/contract";
 import type { RequirementTurn, StudioBridge, TalkEvent, TalkStart } from "../../api/contract";
 import { TalkProblemPanel, TalkStrip, talkOf } from "../../shell/TalkView";
+import { SOON_MS } from "../../shell/talk";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { RequirementThread } from "./RequirementThread";
 import { AT } from "./test-fixtures";
@@ -102,6 +103,19 @@ it("what it says it did is shown as its own words, a waiting card as Studio's, a
   expect(t.fake.requests.filter((r) => r.req.method !== "GET").map((r) => r.req.path)).toEqual(["/loomwright/requirement-threads/:id/turns"]);
 });
 
+it("a quiet talk warns in the box before it goes on hold, as every talk does", async () => {
+  const t = show();
+  (t.api.talk as { limits: unknown }).limits = async () => ({ ...TALK_LIMITS, quiet: SOON_MS / 1000 + 0.3 });
+  await t.settle();
+  await t.press("Talk");
+  await t.hear({ t: "ready" });
+  await t.settle(400);
+  expect(box()?.textContent).toMatch(/On hold in \d+ s.*Quiet.*Say anything to go on/);
+  await t.hear({ t: "live", text: "Staff want to" });
+  expect(box()?.textContent).toContain("Staff want to");
+  expect(box()?.textContent).not.toContain("On hold in");
+});
+
 it("on another screen the strip has the talk, says with whom, and leads back", async () => {
   const t = show();
   await t.settle();
@@ -136,7 +150,6 @@ it("a talk that can't start says so in the product owner's name, and Type instea
   await t.press("Type instead");
   expect(window.location.hash).toBe("#/loomwright/5/requirements?thread=3");
 });
-
 
 it("no Talk where Studio can't talk", async () => {
   const t = show("started", false);

@@ -119,7 +119,7 @@ export function TalkFirstUse({ chat = null, onContinue, onCancel }: { readonly c
           </li>
           {chat === null ? null : (
             <li>
-              <b>Explain it in pieces.</b> The product owner writes the requirement once you say “that's all”, or say yes when it asks “{IS_THAT_ALL}” Studio can't tell whose voice says it. No card here can be approved by voice.
+              <b>Explain it in pieces.</b> The product owner asks “{IS_THAT_ALL}” when it seems complete, and writes the requirement once you say yes or “that's all”. Studio can't tell whose voice says it. No card here can be approved by voice.
             </li>
           )}
           <li>{chat === null ? "Wright" : "You can talk to Wright too. It"} has the same access as in Chat, and sees which screen is open. What it reads out, others nearby can hear.</li>
