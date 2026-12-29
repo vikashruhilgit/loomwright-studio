@@ -131,8 +131,8 @@ async function open(init: PlaybooksFixtureInit = {}): Promise<Opened> {
   // The detail's owner avatar and the shell's own marks animate without end: the screenshots and the contrast checks
   // are taken still, as under the owner's reduced-motion setting.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await app.evaluate(({ BrowserWindow }, size) => {
-    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(size.width, size.height);
+  await app.evaluate(({ BaseWindow }, size) => {
+    for (const win of BaseWindow.getAllWindows()) win.setContentSize(size.width, size.height);
   }, SHOT_SIZE);
   await goToPlaybooks(page);
   return { page, fx, kernel: started, today };
@@ -574,8 +574,8 @@ async function valueLines(page: Page): Promise<{ readonly model: number[]; reado
 
 test("AC5: at the window's minimum width the Model shows the short name on one line (full id in its title) and Tokens today is one line, with nothing clipped", async () => {
   const { page } = await openLoaded();
-  await app?.evaluate(({ BrowserWindow }, width) => {
-    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(width, 800);
+  await app?.evaluate(({ BaseWindow }, width) => {
+    for (const win of BaseWindow.getAllWindows()) win.setContentSize(width, 800);
   }, MINIMUM_WIDTH);
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(MINIMUM_WIDTH);
   const review = rowOf(page, REVIEW.name);

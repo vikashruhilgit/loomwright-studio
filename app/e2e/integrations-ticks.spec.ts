@@ -65,8 +65,8 @@ async function launch(options: IntegrationsFixtureOptions = {}): Promise<{ reado
 }
 
 async function width(page: Page, px: number): Promise<void> {
-  await app?.evaluate(({ BrowserWindow }, w) => {
-    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(w, 860);
+  await app?.evaluate(({ BaseWindow }, w) => {
+    for (const win of BaseWindow.getAllWindows()) win.setContentSize(w, 860);
   }, px);
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(px);
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));

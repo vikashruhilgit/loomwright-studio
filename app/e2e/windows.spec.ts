@@ -53,7 +53,7 @@ function startAgain(env: Readonly<Record<string, string>>, userData: string, arg
   });
 }
 
-const windowCount = (launched: ElectronApplication): Promise<number> => launched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+const windowCount = (launched: ElectronApplication): Promise<number> => launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length);
 
 async function trayClick(launched: ElectronApplication, id: string): Promise<void> {
   await launched.evaluate(
@@ -83,7 +83,7 @@ test.describe("on Windows", () => {
     expect(bar.width - bar.end).toBeGreaterThan(100);
     expect(bar.height).toBeGreaterThanOrEqual((bar.title ?? 0) - 1);
     expect(Math.max(0, ...bar.parts)).toBeLessThanOrEqual(bar.end);
-    expect(await launched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMenuBarVisible())).toBe(false);
+    expect(await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isMenuBarVisible())).toBe(false);
 
     const devtools = await page.context().newCDPSession(page);
     await devtools.send("DOM.enable");
@@ -97,11 +97,11 @@ test.describe("on Windows", () => {
   test("a second start hands its link to the first, which opens the page, and ends", async () => {
     const userData = profile();
     const { launched, page, env } = await launch({ profile: userData });
-    await launched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize());
+    await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.minimize());
     expect(await startAgain(env, userData, [LINK])).toBe(0);
     await expect(page.getByTestId("screen-approvals")).toBeVisible();
     expect(await windowCount(launched)).toBe(1);
-    await expect.poll(() => launched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized())).toBe(false);
+    await expect.poll(() => launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isMinimized())).toBe(false);
   });
 
   test("the first start opens its own link", async () => {

@@ -9,8 +9,8 @@ import "./start-options"; // Before anything else of Studio's: it ends a package
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
-import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
+import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
+import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
@@ -46,6 +46,8 @@ import type { VoiceApproval } from "./voice-approval";
 import { createVoiceApprovalSetup } from "./voice-approval-setup";
 import type { VoiceApprovalSetup } from "./voice-approval-setup";
 import type { Voice } from "./voice";
+import { createStudioWindow } from "./studio-window";
+import type { StudioWindow } from "./studio-window";
 import { MAC_FRAME, followTheme, windowsFrame } from "./window-frame";
 import { isUninstallStart, runUninstall } from "./uninstall";
 
@@ -79,8 +81,8 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, dataDir: string, setup: Setup | undefined, owner: () => WebContents | undefined): void {
-  const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, dataDir: string, setup: Setup | undefined, owner: () => StudioWindow | undefined): void {
+  const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner()?.webContents;
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
   // allowlist's one dynamic input. Recorded from the request handler, read by the open handler.
@@ -292,8 +294,8 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.chooseFolder, async (event): Promise<string | null> => {
     if (!fromOwner(event)) throw new Error("refused");
     const options: OpenDialogOptions = { properties: ["openDirectory"] };
-    const parent = BrowserWindow.fromWebContents(event.sender);
-    const result = parent === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(parent, options);
+    const parent = owner();
+    const result = parent === undefined ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(parent, options);
     const [chosen] = result.filePaths;
     return result.canceled || chosen === undefined || !isAbsolute(chosen) ? null : chosen;
   });
@@ -315,13 +317,13 @@ const keychainVault: Vault = {
 };
 
 /** The renderer may never navigate away, open a window, or be granted a permission. */
-function lockDown(window: BrowserWindow): void {
+function lockDown(window: StudioWindow): void {
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
 }
 
 /** The right-click menu (`context-menu.ts`): built here from the event's own params, shown over the window. */
-function addContextMenu(window: BrowserWindow): void {
+function addContextMenu(window: StudioWindow): void {
   window.webContents.on("context-menu", (_event, params) => {
     const template = contextMenuTemplate(params, {
       // Reasons only: never the address. Electron 44's main-process `clipboard.writeText` returns a Promise (hence
@@ -347,7 +349,7 @@ async function main(): Promise<void> {
   const kept = WINDOWS && !usesFixtureKernel(process.env, app.isPackaged);
   const place = kept ? windowsKernelPlace(keeperDir()) : macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) });
   const kernel = createKernelConnection({ place, log });
-  let window: BrowserWindow | undefined;
+  let window: StudioWindow | undefined;
   const send = (channel: string, value: TalkEvent | PhraseTry | SetupState): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
@@ -414,9 +416,13 @@ async function main(): Promise<void> {
   };
   const shows = showsWindow(process.env, app.isPackaged);
 
-  const createWindow = (): BrowserWindow => {
+  const createWindow = (): StudioWindow => {
     const options = windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs"), WINDOWS ? windowsFrame() : MAC_FRAME);
-    const created = new BrowserWindow(played ? { ...options, webPreferences: { ...options.webPreferences, additionalArguments: [PLAYS_WINDOWS] } } : options);
+    // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
+    // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
+    const drawn = (): void => (shows ? created.show() : undefined);
+    const created = createStudioWindow(played ? { ...options, webPreferences: { ...options.webPreferences, additionalArguments: [PLAYS_WINDOWS] } } : options, drawn);
+    if (!shows) created.webContents.setBackgroundThrottling(false);
     if (WINDOWS) followTheme(created);
     lockDown(created);
     addContextMenu(created);
@@ -424,10 +430,6 @@ async function main(): Promise<void> {
     created.on("swipe", (_event, direction) => {
       if (direction === "left" || direction === "right") created.webContents.send(CHANNELS.historySwipe, direction === "left" ? "back" : "forward");
     });
-    // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
-    // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
-    if (shows) created.once("ready-to-show", () => created.show());
-    else created.webContents.setBackgroundThrottling(false);
     created.on("closed", () => {
       if (window === created) window = undefined;
       voice.stop();
@@ -438,7 +440,7 @@ async function main(): Promise<void> {
       if (details.isMainFrame && !details.isSameDocument) quiet("stopped");
     });
     created.webContents.on("render-process-gone", () => quiet("stopped"));
-    void created.loadFile(join(app.getAppPath(), "dist", "index.html"));
+    void created.webContents.loadFile(join(app.getAppPath(), "dist", "index.html"));
     window = created;
     return created;
   };
@@ -451,8 +453,9 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, approval, phrase, dataDir, setup, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, approval, phrase, dataDir, setup, () => window);
   const links = registerDeepLinks({
+    window: () => window,
     navigate: (route) => {
       showWindow();
       window?.webContents.send(CHANNELS.navigate, route);

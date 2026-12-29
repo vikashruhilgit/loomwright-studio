@@ -1,7 +1,7 @@
 // The hidden-window pin: only an unpackaged run with the env set to exactly
 // "1" hides the window; a packaged app always shows it.
 import { describe, expect, it } from "vitest";
-import { HIDDEN_WINDOW_ENV, hidesAppWindow, showsWindow } from "./hidden-window";
+import { HIDDEN_WINDOW_ENV, REAL_INPUT_ENV, hidesAppWindow, showsWindow } from "./hidden-window";
 
 describe("showsWindow", () => {
   it("hides the window only in an unpackaged run with the env set to 1; a packaged app always shows it", () => {
@@ -23,5 +23,10 @@ describe("hidesAppWindow", () => {
     expect(hidesAppWindow({ CI: "true" }, "win32")).toBe(false);
     expect(hidesAppWindow({}, "win32")).toBe(true);
     expect(hidesAppWindow({}, "darwin")).toBe(true);
+  });
+  it("shows it on a Mac only on GitHub, for the test with the real mouse", () => {
+    expect(hidesAppWindow({ CI: "true", GITHUB_ACTIONS: "true", [REAL_INPUT_ENV]: "1" }, "darwin")).toBe(false);
+    expect(hidesAppWindow({ CI: "true", GITHUB_ACTIONS: "true" }, "darwin")).toBe(true);
+    expect(hidesAppWindow({ CI: "true", [REAL_INPUT_ENV]: "1" }, "darwin")).toBe(true);
   });
 });

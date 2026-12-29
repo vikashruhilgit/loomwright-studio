@@ -655,7 +655,7 @@ test("a merge approval in the flat payload shape draws no merge card: the kernel
 /** Both themes of one merge-card state, to the committed phase 8 dir with `PHASE8_POLISH_EVIDENCE=1`, else to the per-test dir. */
 async function shootMerge(page: Page, state: (typeof MERGE_STATES)[number], testInfo: TestInfo): Promise<void> {
   // Taller than the default window, so the card, the payload and the decision buttons are all in one shot.
-  await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1180, 1240));
+  await app?.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1180, 1240));
   await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeGreaterThanOrEqual(1200);
   const grounds: string[] = [];
   for (const theme of THEMES) {
