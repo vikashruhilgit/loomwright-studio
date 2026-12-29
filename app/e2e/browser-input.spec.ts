@@ -112,6 +112,9 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
     await input.key("a");
     await input.right(spot);
     await studio.waitForTimeout(500);
+    // It opened Studio's own menu, which has the keyboard until it is closed.
+    await input.key("Escape");
+    await studio.waitForTimeout(300);
     return { noticed: await inPage("n"), top };
   };
 
