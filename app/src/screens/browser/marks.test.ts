@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { EMPTY, again, back, bend, isMark, standing, withMark, wordsOf } from "./marks";
+import { EMPTY, again, back, bend, fitting, isMark, standing, withMark, wordsOf } from "./marks";
 import type { Mark } from "./marks";
 
 const box = (x: number): Mark => ({ tip: "box", ink: "red", from: [0, 0], to: [x, 40] });
@@ -29,4 +29,16 @@ it("a click is no line, no box and no arrow", () => {
   expect(isMark({ tip: "pen", ink: "red", path: [[5, 5]] })).toBe(false);
   expect(isMark({ tip: "pen", ink: "red", path: [[5, 5], [30, 30], [5, 5]] })).toBe(true);
   expect(wordsOf([box(5), { tip: "text", ink: "blue", at: [1, 1], words: "Move this", room: 90 }])).toEqual(["Move this"]);
+});
+
+it("a picture is made only as small as it takes for no model to make it anew", () => {
+  expect(fitting(1_200, 832)).toBe(1);
+  for (const [width, height] of [[1_568, 1_000], [2_400, 1_300], [900, 1_900]] as const) {
+    const size = fitting(width, height);
+    const [w, h] = [Math.round(width * size), Math.round(height * size)];
+    expect(Math.max(w, h)).toBeLessThanOrEqual(1_568);
+    const tokens = Math.ceil(w / 28) * Math.ceil(h / 28);
+    expect(tokens).toBeLessThanOrEqual(1_568);
+    expect(tokens).toBeGreaterThan(1_400);
+  }
 });

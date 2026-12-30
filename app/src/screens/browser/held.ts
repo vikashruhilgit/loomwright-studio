@@ -44,6 +44,8 @@ export interface Held {
   readonly drawings: readonly PickedDrawing[];
   /** What is being drawn with the tool in use, not added yet. */
   readonly drawing: Drawing;
+  /** The picture it is drawn on, and of which page. A drawing never moves to another one. */
+  readonly on: { readonly address: string; readonly still: Still } | undefined;
   /** The owner wanted to end with that still there, and is asked. */
   readonly leaving: boolean;
 }
@@ -53,8 +55,8 @@ interface Store {
   readonly change: (next: Partial<Held>) => void;
   readonly subscribe: (listener: () => void) => () => void;
 }
-const NONE: Held = { tool: undefined, parts: [], gaps: [], drawings: [], drawing: EMPTY, leaving: false };
-const DONE = { tool: undefined, drawing: EMPTY, leaving: false } as const;
+const NONE: Held = { tool: undefined, parts: [], gaps: [], drawings: [], drawing: EMPTY, on: undefined, leaving: false };
+const DONE = { tool: undefined, drawing: EMPTY, on: undefined, leaving: false } as const;
 const stores = new WeakMap<StudioBridge, Store>();
 let last = 0;
 
@@ -101,8 +103,17 @@ export function useHeld(api: StudioBridge, tab: number, address: string | undefi
 
 export const hold = (api: StudioBridge, tab: number, name: HoldTool | undefined): void => storeOf(api).change(name === undefined ? DONE : { tool: { tab, name }, leaving: false });
 /** Ends it, unless something is drawn that wasn't added: then the owner is asked first. */
-export const leave = (api: StudioBridge, tab: number): void => (standing(storeOf(api).now.drawing).length === 0 ? hold(api, tab, undefined) : storeOf(api).change({ leaving: true }));
+/** `address`: where the page is now. If it went elsewhere there is nothing left to draw on. */
+export const leave = (api: StudioBridge, tab: number, address: string | undefined): void => (standing(storeOf(api).now.drawing).length === 0 || storeOf(api).now.on?.address !== address ? hold(api, tab, undefined) : storeOf(api).change({ leaving: true }));
 export const stay = (api: StudioBridge): void => storeOf(api).change({ leaving: false });
+/** The picture that waits with something drawn on it, for when the owner comes back to it. */
+export function waiting(api: StudioBridge): Held["on"] {
+  const { on, drawing } = storeOf(api).now;
+  return drawing.marks.length === 0 ? undefined : on;
+}
+export const drawOn = (api: StudioBridge, on: NonNullable<Held["on"]>): void => storeOf(api).change({ on });
+/** Whether that drawing is still the one on the sheet. */
+export const isDrawing = (api: StudioBridge, tab: number, drawing: Drawing): boolean => storeOf(api).now.tool?.tab === tab && storeOf(api).now.drawing === drawing;
 export const draw = (api: StudioBridge, drawing: Drawing): void => storeOf(api).change({ drawing });
 export const addDrawing = (api: StudioBridge, drawing: Omit<PickedDrawing, "id">): void => storeOf(api).change({ drawings: [...storeOf(api).now.drawings, { ...drawing, id: (last += 1) }], drawing: EMPTY });
 export const addPart = (api: StudioBridge, part: Omit<PickedPart, "id">): void => storeOf(api).change({ parts: [...storeOf(api).now.parts, { ...part, id: (last += 1) }] });

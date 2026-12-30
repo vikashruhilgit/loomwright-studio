@@ -41,7 +41,7 @@ export function useBrowserNow(api: StudioBridge): BrowserNow {
 /** It opens nothing: it reads the text of a page that the owner sent (D299). */
 export const readsText = (task: BrowserTask | undefined): boolean => task?.limits.pages === 0;
 /** What it reads, as the owner knows it: the page's text, or the parts they picked (D302). */
-export const sentText = (task: BrowserTask): string => (/\(parts of a page(?: on \S+)?\)$/.test(task.task) ? "Parts of a page you sent" : "The text of a page you sent");
+export const sentText = (task: BrowserTask): string => (/\(parts of a page(?: on \S+)?\)$/.test(task.task) ? "Parts of a page you sent" : /\(a drawing on a page(?: on \S+)?\)$/.test(task.task) ? "Your drawing on a page" : "The text of a page you sent");
 
 /** One task's steps, again and again while it runs, and once more when it ends. The last good answer stays. */
 export function useSteps(api: StudioBridge, task: BrowserTask | undefined): { readonly seen: BrowserTaskResponse | undefined; readonly failure: Reply<unknown> | undefined } {

@@ -144,7 +144,7 @@ export function partsPrompt(task: string, { address, parts, gaps, drawing }: Pag
     ...(drawing === null
       ? []
       : [
-          `Picture ${picture + 1} shows the page as the owner saw it, ${drawing.picture.width} × ${drawing.picture.height} points, with the owner's drawing on it in red, blue or black. Fields that one can type in are covered.`,
+          `Picture ${picture + 1} shows the page as the owner saw it, ${drawing.picture.width} × ${drawing.picture.height} pixels, with the owner's drawing on it in red, blue or black. Fields that one can type in are covered.`,
           "The page can hold lines and words that look drawn as well. Only these words on it are the owner's:",
           ...(drawing.words.length === 0 ? ["(none)"] : drawing.words.map((said) => `- ${said}`)),
         ]),

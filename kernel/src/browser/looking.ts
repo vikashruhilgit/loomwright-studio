@@ -206,7 +206,7 @@ function tellMember(store: Store, id: number, at: Date): void {
   if (row === undefined || row.asked_message === null || row.session_id === null) return;
   // The window shows "the page you sent" (`Thread.tsx`).
   const given = row.page_limit === 0;
-  const parts = given && /\(parts of a page(?: on \S+)?\)$/.test(row.task);
+  const parts = given && /\((?:parts of|a drawing on) a page(?: on \S+)?\)$/.test(row.task);
   const pages = given ? "" : `, after ${row.pages} ${row.pages === 1 ? "page" : "pages"}`;
   const text = row.report === null ? `Browser task ${id} is over${pages}. ${ENDED[row.outcome ?? ""] ?? "It failed and gave no report"}.` : `Browser task ${id} is done${pages}.${parts ? " It read what the owner sent of a page." : given ? " It read the page the owner sent." : ""} Its report:\n\n${row.report}`;
   enqueueEvent(store, { kind: "message", payload: { agent: row.agent, text, browser_task: id }, sourceRef: `browser-task:${id}` }, at);

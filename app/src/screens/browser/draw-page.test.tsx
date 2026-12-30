@@ -9,22 +9,25 @@ import { AskWright } from "./AskWright";
 import { HeldPage, HoldButtons } from "./HeldPage";
 import type { Mark } from "./marks";
 
-const drawn = vi.hoisted(() => ({ marks: [] as readonly unknown[], fails: false }));
-vi.mock("./marks", async (real) => ({ ...(await real<object>()), drawnOn: async (_still: unknown, marks: readonly unknown[]) => ((drawn.marks = marks), drawn.fails ? null : { type: "image/jpeg", data: "RFJBV04=", width: 800, height: 500 }) }));
+const drawn = vi.hoisted(() => ({ marks: [] as readonly unknown[], fails: false, wait: Promise.resolve() as Promise<void> }));
+vi.mock("./marks", async (real) => ({ ...(await real<object>()), drawnOn: async (_still: unknown, marks: readonly unknown[]) => ((drawn.marks = marks), await drawn.wait, drawn.fails ? null : { type: "image/jpeg", data: "RFJBV04=", width: 800, height: 500 }) }));
 
 const tab = (more: Partial<OwnTab> = {}): OwnTab => ({ id: 1, address: "https://harbourbooks.example/winter", title: "", loading: false, page: true, back: false, forward: false, trouble: null, ...more });
 const STILL: OwnPageStill = { ok: true, picture: "data:image/png;base64,UElYRUxT", width: 800, height: 500, scale: 1, parts: [] };
 let fake: FakeBridge;
 let api: StudioBridge;
 let tell: (state: OwnTabsState) => void;
+let state: OwnTabsState;
 beforeEach(() => {
+  state = { tabs: [tab()], open: 1, keyboard: false };
   drawn.fails = false;
+  drawn.wait = Promise.resolve();
   fake = fakeBridge();
   fake.route("GET /browser/tasks", () => ok({ running: null, tasks: [] }));
   fake.route("GET /agents", () => ok({ agents: [{ id: "wright", display_name: "Wright" }] }));
   fake.route("GET /agents/:id/edit", () => ok({ values: { browser: { access: "public" } } }));
   fake.route("POST /browser/read-parts", () => ok({ task: 7, message: 40 }));
-  const own = { get: async () => ({ tabs: [tab()], open: 1, keyboard: false }), act: async () => undefined, place: async () => true, still: async () => STILL, onState: (listener: typeof tell) => ((tell = listener), () => undefined) };
+  const own = { get: async () => state, act: async () => undefined, place: async () => true, still: async () => STILL, onState: (listener: typeof tell) => ((tell = (next) => listener((state = next))), () => undefined) };
   api = { ...fake.bridge, ownTabs: own as unknown as OwnTabsBridge };
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -154,4 +157,91 @@ it("goes with its tab, and is offered at no other address", async () => {
   rerender(<All />);
   act(() => tell({ tabs: [tab({ kept: true })], open: 1, keyboard: false }));
   expect(page.queryByRole("button", { name: "Ask Wright" })).toBeTruthy();
+});
+
+const WAS = "The page, with 1 thing drawn on it";
+it("a drawing stays on the picture it was made on, also when the owner comes back after the page went elsewhere", async () => {
+  const { rerender } = await open();
+  await drag([10, 10], [60, 40]);
+  // Another screen, or a page that failed: the held page is gone from the window meanwhile.
+  rerender(<HoldButtons api={api} tab={tab()} />);
+  rerender(<All />);
+  expect(things()).toBe(WAS);
+  rerender(<HoldButtons api={api} tab={tab()} />);
+  rerender(<All at={tab({ address: "https://harbourbooks.example/other" })} />);
+  expect(page.queryByTestId("draw-sheet")).toBeNull();
+  expect(page.getByTestId("held-bar").textContent).toContain("The page has gone elsewhere.");
+  expect(page.queryByRole("button", { name: "Add picture" })).toBeNull();
+  await act(async () => void fireEvent.keyDown(document.body, { key: "Escape" }));
+  expect(page.queryByTestId("held")).toBeNull();
+  await press(ROW);
+  expect(things()).toBe("The page, with 0 things drawn on it");
+});
+
+it("the button that ends the typing doesn't become the one that adds", async () => {
+  await open();
+  await press("Text");
+  await drag([200, 120]);
+  const field = page.getByLabelText("Your words on the page");
+  await act(async () => void fireEvent.change(field, { target: { value: "Up" } }));
+  const done = page.getByRole("button", { name: "Done" });
+  await act(async () => void fireEvent.blur(field));
+  expect(page.getByRole("button", { name: "Add picture" })).not.toBe(done);
+  expect(done.isConnected).toBe(false);
+});
+
+it("a line has its end, however fast the moves come", async () => {
+  await open();
+  await press("Box");
+  const at = (clientX: number, clientY: number): object => ({ clientX, clientY, button: 0 });
+  await act(async () => {
+    fireEvent.pointerDown(sheet(), at(100, 100));
+    fireEvent.pointerMove(sheet(), at(200, 150));
+    fireEvent.pointerUp(sheet(), at(300, 200));
+  });
+  await press("Add picture");
+  expect(drawn.marks).toEqual([{ tip: "box", ink: "red", from: [100, 100], to: [300, 200] }]);
+});
+
+it("words nobody could see are not words", async () => {
+  await open();
+  await write("\u200b\uf8ff");
+  expect(things()).toBe("The page, with 0 things drawn on it");
+  await write("Up\uf8ff here");
+  await press("Add picture");
+  expect((drawn.marks as readonly Mark[]).map((mark) => mark.tip === "text" && mark.words)).toEqual(["Up here"]);
+});
+
+it("while the picture is made nothing more is drawn, and it goes nowhere if the owner left", async () => {
+  const { rerender } = await open();
+  await drag([10, 10], [60, 40]);
+  let made: () => void = () => undefined;
+  drawn.wait = new Promise((done) => (made = done));
+  await press("Add picture");
+  await drag([10, 60], [60, 90]);
+  await act(async () => void fireEvent.keyDown(document.body, { key: "Escape" }));
+  expect(things()).toBe(WAS);
+  act(() => tell({ tabs: [tab(), tab({ id: 2 })], open: 2, keyboard: false }));
+  rerender(<All at={tab({ id: 2 })} />);
+  await press(ROW);
+  await drag([10, 10], [60, 40]);
+  await act(async () => made());
+  expect(things()).toBe(WAS);
+  expect(page.queryByRole("button", { name: "Ask Wright, 1 added" })).toBeNull();
+});
+
+it("what goes is no longer waiting, also when the owner closed the box meanwhile", async () => {
+  let answer: () => void = () => undefined;
+  const wait = new Promise<void>((done) => (answer = done));
+  fake.route("POST /browser/read-parts", async () => (await wait, ok({ task: 7, message: 40 })));
+  await open();
+  await drag([10, 10], [60, 40]);
+  await press("Add picture");
+  await press("Ask Wright, 1 added");
+  await act(async () => void fireEvent.change(page.getByLabelText("Your question about this page"), { target: { value: "Better?" } }));
+  await press("Send");
+  await act(async () => void fireEvent.pointerDown(document.body));
+  expect(page.queryByTestId("ask-items")).toBeNull();
+  await act(async () => answer());
+  expect(page.queryByRole("button", { name: "Ask Wright, 1 added" })).toBeNull();
 });
