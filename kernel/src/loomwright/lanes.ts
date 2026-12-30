@@ -903,6 +903,15 @@ async function endPhases(deps: StopLaneDeps, row: LaneTableRow, before: readonly
   return { ended: words(live.filter((p) => !left.includes(p))), left: words(left) };
 }
 
+/** Whether the lane's own process or one of its phases runs, or can't be read. Signals nothing. */
+export function laneMayRun(row: LaneTableRow, ps: PsRead): boolean {
+  try {
+    return laneProcAlive(row, ps) || phaseProcsOf(row).some((p) => phaseProcAlive(row, p, ps));
+  } catch {
+    return true;
+  }
+}
+
 /** What a lane stop did. */
 export interface LaneStopOutcome {
   readonly lane: string;

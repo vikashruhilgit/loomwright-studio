@@ -58,7 +58,7 @@ import { LANE_OWNER_STOPPED_STATE } from "./lane-owner-stop.js";
 import { requestWake } from "./wake-supervisor.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { readLaneWatchdog, waitKeysOf } from "./lane-watchdog.js";
-import { LANE_STOP_EVENT, openLaneRuns } from "./lane-watch.js";
+import { LANE_AUTH_EVENT, LANE_STOP_EVENT, openLaneRuns } from "./lane-watch.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import type { LaneRunRow } from "./lane-watch.js";
 
@@ -272,7 +272,7 @@ export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
   for (const id of runSessionsOf(store, run)) {
     const reason = endReason(store, id);
     if (reason !== null && STOPPED_REASONS.includes(reason)) return `${reason}: session ${id}`;
-    const stopped = store.prepare<[string, number, number], number>("SELECT 1 FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? LIMIT 1").pluck().get(LANE_STOP_EVENT, id, run.id);
+    const stopped = store.prepare<[string, string, number, number], number>("SELECT 1 FROM events WHERE kind IN (?, ?) AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? LIMIT 1").pluck().get(LANE_STOP_EVENT, LANE_AUTH_EVENT, id, run.id);
     if (stopped !== undefined) return `lanes_stopped: session ${id}`;
   }
   const coord = deps.getSession(run.coordinator_session);
