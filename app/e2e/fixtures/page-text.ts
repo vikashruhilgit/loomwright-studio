@@ -1,6 +1,8 @@
 // A made-up page for "Let Wright read this page" (D299). SEEN: on the page for its reader, so it goes. TYPED: in something one can type
 // in. HIDDEN: on the page, but not shown. FRAME and CLOSED: parts that Studio doesn't read. Only the first may be in the text.
-export const TEXT_PAGE = `<body style="font:16px serif"><h1>SEEN heading</h1><p>SEEN one <b>SEEN bold</b> end</p><p>SEEN price <s>£9</s></p>
+export const TEXT_PAGE = `<body style="font:16px serif">
+<p>SEEN card <span style="-webkit-text-security:disc">HIDDEN dots</span></p>
+<div style="position:relative"><textarea style="position:absolute;inset:0;color:transparent;background:none"></textarea><pre>TYPED and drawn beneath the field</pre></div><h1>SEEN heading</h1><p>SEEN one <b>SEEN bold</b> end</p><p>SEEN price <s>£9</s></p>
 <div contenteditable>TYPED rich</div><div contenteditable="plaintext-only">TYPED plain</div><div contenteditable><p>TYPED deep <span>TYPED span</span></p><p contenteditable=false>TYPED island</p></div>
 <textarea>TYPED area</textarea><input value="TYPED input"><input type=hidden value="TYPED hidden"><div role=textbox>TYPED role</div><select><option>TYPED option</select>
 <div style="display:none">HIDDEN none</div><div style="visibility:hidden">HIDDEN vis <span style="visibility:visible">SEEN again</span></div><div style="opacity:0">HIDDEN op</div><div style="opacity:.02">HIDDEN op02</div>

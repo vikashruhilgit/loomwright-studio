@@ -2495,38 +2495,47 @@ describe("the text of the open page, for the owner to send (D299)", () => {
 
   it("is read once, in a world of its own, and only of the tab that is open", async () => {
     const contents = await on();
-    expect(await browser.read(tab()?.id)).toEqual({ ok: true, site: "tidewater.example", text: "High tide at 9", words: 4, cut: false });
+    expect(await browser.read(tab()?.id, AT)).toEqual({ ok: true, site: "tidewater.example", text: "High tide at 9", words: 4, cut: false });
     expect(contents.read).toHaveLength(1);
     expect(contents.read[0]).not.toBe(0);
-    for (const id of [99, "1", undefined, null]) expect(await browser.read(id)).toEqual({ ok: false, why: "unread" });
+    for (const id of [99, "1", undefined, null]) expect(await browser.read(id, AT)).toEqual({ ok: false, why: "unread" });
     const id = tab()?.id;
     browser.act({ do: "wright" });
-    expect(await browser.read(id)).toEqual({ ok: false, why: "unread" });
+    expect(await browser.read(id, AT)).toEqual({ ok: false, why: "unread" });
     expect(contents.read).toHaveLength(1);
   });
 
   it("asks nothing of a page whose site forbids it", async () => {
     const contents = await on("https://www.linkedin.com/feed/");
-    expect(await browser.read(tab()?.id)).toEqual({ ok: false, why: "forbidden" });
+    expect(await browser.read(tab()?.id, "https://www.linkedin.com/feed/")).toEqual({ ok: false, why: "forbidden" });
     expect(contents.read).toEqual([]);
   });
 
   it("counts for nothing when the page went elsewhere, broke, or answers nothing meanwhile", async () => {
     const contents = await on();
     contents.answer = async () => ((contents.url = "https://other.example/"), page()());
-    expect(await browser.read(tab()?.id)).toEqual({ ok: false, why: "unread" });
+    expect(await browser.read(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
     contents.url = AT;
     contents.answer = async () => ((contents.url = "https://www.linkedin.com/"), page()());
-    expect(await browser.read(tab()?.id)).toEqual({ ok: false, why: "forbidden" });
+    expect(await browser.read(tab()?.id, AT)).toEqual({ ok: false, why: "forbidden" });
     contents.url = AT;
     contents.answer = () => Promise.reject(new Error("High tide"));
-    expect(await browser.read(tab()?.id)).toEqual({ ok: false, why: "unread" });
+    expect(await browser.read(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
     vi.useFakeTimers();
     contents.answer = () => new Promise(() => undefined);
-    const stuck = browser.read(tab()?.id);
+    const stuck = browser.read(tab()?.id, AT);
     await vi.advanceTimersByTimeAsync(5_000);
     vi.useRealTimers();
     expect(await stuck).toEqual({ ok: false, why: "unread" });
+  });
+
+  it("isn't read when the tab shows another page than the owner was shown, also of the same site", async () => {
+    const contents = await on("https://mail.example/inbox?token=1");
+    for (const shown of [AT, "https://mail.example/", "https://mail.example/inbox?token=1", undefined, 7]) expect(await browser.read(tab()?.id, shown)).toEqual({ ok: false, why: "unread" });
+    expect(contents.read).toEqual([]);
+    contents.answer = async () => ((contents.url = "https://mail.example/other"), page({ address: "https://mail.example/inbox" })());
+    expect(await browser.read(tab()?.id, "https://mail.example/inbox")).toEqual({ ok: false, why: "unread" });
+    expect(contents.read).toHaveLength(1);
   });
 
   it("is never read of a kept tab", async () => {
@@ -2535,7 +2544,7 @@ describe("the text of the open page, for the owner to send (D299)", () => {
     browser.move(id, "kept");
     await settled();
     for (const made of electron.made) made.answer = page();
-    expect(await browser.read(id)).toEqual({ ok: false, why: "unread" });
+    expect(await browser.read(id, AT)).toEqual({ ok: false, why: "unread" });
     expect(electron.made.flatMap((made) => made.read)).toEqual([]);
     expect(contents.read).toEqual([]);
   });

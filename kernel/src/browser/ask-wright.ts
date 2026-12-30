@@ -44,8 +44,11 @@ export function maySend(raw: unknown): raw is string {
 export const PAGE_TEXT_MAX = 60_000;
 
 const words = new Intl.Segmenter("en", { granularity: "word" });
-/** Also right for a language that puts no spaces between its words. */
-export const countWords = (text: string): number => [...words.segment(text)].filter((part) => part.isWordLike === true).length;
+/**
+ * How much text it is, in words, also for a language that puts no spaces between them. Signs and endless "words" count by their length,
+ * so that a page can't make much look like little.
+ */
+export const countWords = (text: string): number => Math.max([...words.segment(text)].filter((part) => part.isWordLike === true).length, Math.ceil(text.length / 12));
 
 const refuse = (status: number, error: string, message: string): ContributedRouteResponse => ({ status, body: { error, message } });
 

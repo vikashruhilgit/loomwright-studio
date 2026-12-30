@@ -165,10 +165,10 @@ describe("asking", () => {
 describe("the text of the page (D299)", () => {
   const TEXT = "Harbour Books\nNew Year's Eve, 9 to 2";
   const READ: OwnPageText = { ok: true, site: "harbourbooks.example", text: TEXT, words: 243, cut: false };
-  let reads: number[];
+  let reads: unknown[];
   const given = (answer: () => Promise<OwnPageText>): void => {
     reads = [];
-    const ownTabs: OwnTabsBridge = { get: async () => ({ tabs: [], open: 1, keyboard: false }), act: async () => undefined, place: async () => true, onState: () => () => undefined, read: (id) => (reads.push(id), answer()) };
+    const ownTabs: OwnTabsBridge = { get: async () => ({ tabs: [], open: 1, keyboard: false }), act: async () => undefined, place: async () => true, onState: () => () => undefined, read: (id, address) => (reads.push([id, address]), answer()) };
     api = { ...fake.bridge, ownTabs };
     fake.route("POST /browser/read-page", () => ok({ task: 7, message: 40 }));
   };
@@ -181,7 +181,7 @@ describe("the text of the page (D299)", () => {
   it("the address is chosen at first; the text is read once and goes only when the owner picks it and presses, as it was shown", async () => {
     given(async () => READ);
     await open();
-    expect(reads).toEqual([1]);
+    expect(reads).toEqual([[1, SHOP]]);
     expect([radio(ADDRESS).checked, radio(PAGE).checked]).toEqual([true, false]);
     expect(document.body.textContent).toContain("The text of this whole page goes to Claude, about 240 words.");
     expect(page.queryByTestId("ask-text")).toBeNull();
@@ -198,7 +198,7 @@ describe("the text of the page (D299)", () => {
     expect(posted()).toEqual([{ question: "When is it open?", site: "harbourbooks.example", text: shown, cut: false }]);
     expect(sent()).toEqual([]);
     expect(page.getByRole("status").textContent).toBe("Wright reads the text now. The answer comes in Chat.");
-    expect(reads).toEqual([1]);
+    expect(reads).toEqual([[1, SHOP]]);
   });
 
   it("the address still goes alone when the owner leaves it chosen", async () => {
@@ -258,7 +258,17 @@ describe("the text of the page (D299)", () => {
     fireEvent.click(page.getByRole("button", { name: "Close" }));
     expect(document.body.textContent).not.toContain("New Year's Eve");
     await act(async () => void fireEvent.click(page.getByRole("button", { name: "Ask Wright" })));
-    expect(reads).toEqual([1, 1]);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("is refused in plain words when it is over the owner's own limit", async () => {
+    given(async () => READ);
+    fake.route("POST /browser/read-page", () => refused(409, { error: "text_over_limit", message: "x" }));
+    await open();
+    fireEvent.change(field(), { target: { value: "When?" } });
+    fireEvent.click(radio(PAGE));
+    await act(async () => void fireEvent.click(send()));
+    expect(page.getByRole("alert").textContent).toContain("longer than the tokens you allow");
   });
 
   it("a refusal keeps the question and the text, and never repeats the text", async () => {

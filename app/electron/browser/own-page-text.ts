@@ -14,8 +14,8 @@ export const TEXT_WORLD = 2301;
 /** As the kernel takes it (`PAGE_TEXT_MAX`). */
 export const PAGE_TEXT_MAX = 60_000;
 
-const NEVER = "script, style, noscript, template, textarea, input, select, option, datalist, iframe, frame, object, embed, svg, canvas, audio, video, [contenteditable]:not([contenteditable=false i]), [role=textbox i], [role=searchbox i], [role=combobox i], [role=spinbutton i]";
-const PASSWORD = "input[type=password i], input[autocomplete~=current-password i], input[autocomplete~=new-password i]";
+const NEVER = "script, style, noscript, template, textarea, input, select, option, datalist, iframe, frame, object, embed, svg, canvas, audio, video, [contenteditable]:not([contenteditable=false i]), [role=textbox i], [role=searchbox i], [role=combobox i], [role=spinbutton i], .monaco-editor, .CodeMirror, .cm-editor, .ace_editor";
+const PASSWORD = "input[type=password i], input[name*=passw i]:not([type=hidden i]), input[id*=passw i]:not([type=hidden i]), input[autocomplete~=current-password i], input[autocomplete~=new-password i]";
 
 export const PAGE_TEXT_SCRIPT = `(() => {
 const MAX = ${PAGE_TEXT_MAX};
@@ -26,11 +26,17 @@ const [kids, kind] = [getter(Node, "childNodes"), getter(Node, "nodeType")];
 const [shadow, tag] = [getter(Element, "shadowRoot"), getter(Element, "localName")];
 const [editable, editContext] = [getter(HTMLElement, "isContentEditable"), getter(HTMLElement, "editContext")];
 const [is, box, has] = [method(Element, "matches"), method(Element, "getBoundingClientRect"), method(Element, "hasAttribute")];
-const all = (root, what) => [...(root === document ? Document : DocumentFragment).prototype.querySelectorAll.call(root, what)];
+const all = (root, what) => [...(kind(root) === 9 ? Document : DocumentFragment).prototype.querySelectorAll.call(root, what)];
 const root = from("documentElement");
 if (root === null || from("body") === null || from("designMode") === "on") return { address: from("URL"), text: "", cut: false, password: false };
 
-const password = (within) => all(within, ${JSON.stringify(PASSWORD)}).length > 0 || all(within, "*").some((e) => shadow(e) && password(shadow(e)));
+// Also one that is drawn as dots without being of that type, and in a frame of the same site. Another site's frame can't be looked into.
+const inner = getter(HTMLIFrameElement, "contentDocument");
+const password = (within) => all(within, ${JSON.stringify(PASSWORD)}).length > 0 || all(within, "*").some((e) => {
+  if (tag(e) === "input") return getComputedStyle(e).webkitTextSecurity !== "none";
+  const more = shadow(e) ?? (tag(e) === "iframe" ? inner(e) : null);
+  return more !== null && more !== undefined && password(more);
+});
 
 const pen = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
 const colours = new Map();
@@ -46,7 +52,7 @@ const colour = (name) => {
   }
   return rgba;
 };
-const alike = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < 40;
+const alike = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < 60;
 
 const ALL = [-Infinity, -Infinity, Infinity, Infinity];
 const meet = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
@@ -68,6 +74,18 @@ const behind = (at, ink) => {
   return grounds.some(([where, c]) => (c === undefined || !alike(c, ink)) && some(meet(at, where)));
 };
 
+// Some editors draw what is typed as ordinary text, under a field that can't be seen itself. What lies under such a field was typed.
+const fields = [];
+const find = (within) => { for (const e of all(within, "*")) {
+  if (is(e, "textarea, input:not([type=checkbox i], [type=radio i], [type=file i], [type=button i], [type=submit i], [type=reset i], [type=image i], [type=range i], [type=color i], [type=hidden i])")) {
+    const s = getComputedStyle(e);
+    if (Number(s.opacity) < 0.1 || colour(s.webkitTextFillColor)[3] < 0.1) fields.push(place(box(e)));
+  } else if (shadow(e)) find(shadow(e));
+} };
+find(document);
+const typed = (at) => { const [x, y] = [(at[0] + at[2]) / 2, (at[1] + at[3]) / 2]; return fields.some((f) => some(f) && x >= f[0] && x <= f[2] && y >= f[1] && y <= f[3]); };
+const view = [0, 0, window.innerWidth, window.innerHeight];
+
 let out = "";
 let last;
 const range = new Range();
@@ -80,7 +98,7 @@ const say = (t, s) => {
   const lines = range.getClientRects();
   if (lines.length === 0 || lines[0].height < 5) return;
   const at = meet(meet(place(range.getBoundingClientRect()), page), s.box);
-  if (!some(at)) return;
+  if (!some(at) || typed(at)) return;
   if (!s.painted && (s.ink[3] < 0.1 || (s.ground !== undefined && alike(s.ink, s.ground) && !behind(at, s.ink)))) return;
   out += last === s.block ? words : "\\n" + words;
   last = s.block;
@@ -88,12 +106,14 @@ const say = (t, s) => {
 const into = (e, s) => {
   if (is(e, ${JSON.stringify(NEVER)}) || editable(e) === true || (e instanceof HTMLElement && (editContext(e) ?? null) !== null)) return undefined;
   const c = getComputedStyle(e);
-  if (c.display === "none" || c.contentVisibility === "hidden" || (c.webkitUserModify || "read-only") !== "read-only") return undefined;
+  if (c.display === "none" || c.contentVisibility === "hidden" || (c.webkitUserModify || "read-only") !== "read-only" || c.webkitTextSecurity !== "none") return undefined;
   const opacity = s.opacity * Number(c.opacity) * Number(/opacity\\(([\\d.]+)\\)/.exec(c.filter)?.[1] ?? 1);
   if (opacity < 0.1) return undefined;
   const loose = c.position === "absolute" || c.position === "fixed";
-  if ((loose && c.clip !== "auto") || /^(?:inset\\((?:[5-9]\\d|100)(?:\\.\\d+)?%|(?:circle|ellipse)\\(0)/.test(c.clipPath)) return undefined;
-  let mine = c.position === "fixed" ? ALL : c.position === "absolute" ? s.above : s.box;
+  if ((loose && c.clip !== "auto") || /^(?:inset\\((?:[5-9]\\d|100)(?:\\.\\d+)?%|(?:circle|ellipse)\\(0|polygon\\((?:0(?:px|%)? 0(?:px|%)?(?:, )?)+\\))/.test(c.clipPath)) return undefined;
+  if (c.backfaceVisibility === "hidden" && c.transform !== "none" && new DOMMatrix(c.transform).m33 < 0) return undefined;
+  // Scrolling doesn't bring what is fixed outside of the window into it.
+  let mine = c.position === "fixed" ? (s.above === ALL ? view : ALL) : c.position === "absolute" ? s.above : s.box;
   // What the outermost two clip is the window itself, and the owner scrolls that.
   if (e !== root && e !== from("body") && c.display !== "contents" && c.overflow !== "visible" && !c.display.startsWith("inline ") && c.display !== "inline") {
     const edge = meet(mine, place(box(e)));
@@ -129,11 +149,20 @@ return { address: from("URL"), text: out.slice(0, MAX + 1), cut: out.length > MA
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
-/** As the kernel's `cleanText`, which refuses a text that still has any of them. */
-const HIDING = /[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
+// These two are as in the kernel's `cleanText`, which refuses a text that they would still change.
+/**
+ * Characters that a reader can't see, or that reorder the ones they can: every one Unicode calls ignorable or a format, private ones and
+ * the empty braille cell. Kept are the few that change how a visible neighbour is drawn, and only there: the joiners within an emoji or
+ * a script that needs them, the choice of an emoji's look, and the Arabic number signs, which are visible.
+ */
+const HIDING =
+  /(?<joiner>(?<=\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)\u200d(?=\p{Extended_Pictographic})|(?<=[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}])[\u200c\u200d](?=[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}])|(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?<=[0-9#*])\ufe0f(?=\u20e3)|[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2])|[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}\p{Cs}\u2800]/gu;
+/** More marks on one letter than any language writes. They would lie over each other, so nobody could tell how many there are. */
+const MARKS = /(\p{M}{8})\p{M}+/gu;
 
 const segments = new Intl.Segmenter("en", { granularity: "word" });
-const countWords = (text: string): number => [...segments.segment(text)].filter((part) => part.isWordLike === true).length;
+/** As the kernel's. */
+const countWords = (text: string): number => Math.max([...segments.segment(text)].filter((part) => part.isWordLike === true).length, Math.ceil(text.length / 12));
 const urlOf = (raw: unknown): URL | null => (typeof raw === "string" ? URL.parse(raw) : null);
 const no = (why: Extract<OwnPageText, { ok: false }>["why"]): OwnPageText => ({ ok: false, why });
 
@@ -144,20 +173,27 @@ export function mayNotRead(address: string): OwnPageText | undefined {
   return forbiddenSite(url.hostname) === undefined ? undefined : no("forbidden");
 }
 
+/** Whether `address` is the page the owner was shown, without what follows `?` or `#`. */
+export function isPage(address: string, shown: unknown): boolean {
+  const url = urlOf(address);
+  return url !== null && url.origin + url.pathname === shown;
+}
+
 /** What the script answered of the page at `address`, cleaned. */
 export function cleanPageText(raw: unknown, address: string): OwnPageText {
   if (typeof raw !== "object" || raw === null) return no("unread");
   const { address: said, text, cut, password } = raw as Record<string, unknown>;
   const [url, own] = [urlOf(address), urlOf(said)];
-  // The page moved on to another site while it was read.
-  if (url === null || own?.origin !== url.origin || typeof text !== "string") return no("unread");
+  // The page moved on while it was read.
+  if (url === null || own === null || !isPage(own.href, url.origin + url.pathname) || typeof text !== "string") return no("unread");
   if (password !== false) return no("password");
   const clean = text
     .slice(0, PAGE_TEXT_MAX)
     .replace(/[\ud800-\udbff]$/, "")
     .replace(/\r\n?/g, "\n")
     .replace(CONTROL, "")
-    .replace(HIDING, "")
+    .replace(HIDING, "$<joiner>")
+    .replace(MARKS, "$1")
     .replace(/[^\S\n]+/g, " ")
     .replace(/ ?\n[\n ]*/g, "\n")
     .trim();

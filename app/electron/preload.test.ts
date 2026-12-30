@@ -66,12 +66,12 @@ describe("the preload bridge", () => {
     await own.get?.();
     await own.act?.({ do: "new" }, "more");
     await own.place?.(null, "none");
-    await own.read?.(1, "more");
+    await own.read?.(1, "https://shop.example/", "more");
     expect(electron.invoked.splice(before)).toEqual([
       { channel: "studio:own-tabs:get", args: [] },
       { channel: "studio:own-tabs:act", args: [{ do: "new" }] },
       { channel: "studio:own-tabs:place", args: [null, "none"] },
-      { channel: "studio:own-tabs:read", args: [1] },
+      { channel: "studio:own-tabs:read", args: [1, "https://shop.example/"] },
     ]);
   });
 

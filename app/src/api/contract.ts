@@ -6056,8 +6056,8 @@ export interface OwnTabsBridge {
   act(action: OwnTabsAction): Promise<void>;
   /** Where the open tab's page goes, or null, and what lies over that place. Answers whether the page is there. */
   place(place: WindowPlace | null, cover: PageCover): Promise<boolean>;
-  /** Reads the open tab's page once, for the owner to see. Never a kept tab's. Optional: a window without it offers only the address. */
-  read?(tab: number): Promise<OwnPageText>;
+  /** Reads the open tab's page once, for the owner to see, if it is still the one at `address`. Never a kept tab's. Optional: a window without it offers only the address. */
+  read?(tab: number, address: string): Promise<OwnPageText>;
   onState(listener: (state: OwnTabsState) => void): () => void;
 }
 

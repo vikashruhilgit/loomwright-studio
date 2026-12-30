@@ -209,6 +209,9 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   const { pages, tokens, pauseMs, minutes } = params.limits;
   const most = BROWSER_LIMIT_MAX;
   if (!whole(pages, params.given === undefined ? 1 : 0, most.pages) || !whole(tokens, 1, most.tokens) || !whole(pauseMs, 0, most.pause_seconds * 1_000) || !whole(minutes, 1, most.minutes) || params.model.trim() === "") return refuse("limits_not_set", "The browser's limits and model aren't set, so no browser task starts.");
+  // The first call to the model already brings the whole text, and the count of tokens can only stop the next one. Three bytes a token
+  // is more than most text takes.
+  if (params.given !== undefined && Buffer.byteLength(params.given.text, "utf8") / 3 > tokens) return refuse("text_over_limit", "The page's text is longer than the tokens the owner allows for one browser task.");
   const held = await (deps.machineHeld ?? machineHeld)();
   if (held.length > 0) return refuse("machine_busy", `This ${words().computer} is over the level you set for new work (${held.join(", ")}), so no browser task starts now.`);
   if (isKillSwitchEngaged(store)) return refuse("kill_switch", "The kill switch is on, so no browser task starts.");
@@ -546,9 +549,16 @@ function recordReport(ctx: ContributedToolContext, report: string): { readonly r
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 // eslint-disable-next-line no-control-regex
 const CONTROL_BUT_LINES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
-/** Characters that hide or reorder text (as `integrations/email/tools.ts`). */
-const HIDING = /[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
-export const cleanText = (value: unknown): string => (typeof value === "string" ? value.replace(/\r\n?/g, "\n").replace(CONTROL_BUT_LINES, "").replace(HIDING, "") : "");
+/**
+ * Characters that a reader can't see, or that reorder the ones they can: every one Unicode calls ignorable or a format, private ones and
+ * the empty braille cell. Kept are the few that change how a visible neighbour is drawn, and only there: the joiners within an emoji or
+ * a script that needs them, the choice of an emoji's look, and the Arabic number signs, which are visible.
+ */
+const HIDING =
+  /(?<joiner>(?<=\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)\u200d(?=\p{Extended_Pictographic})|(?<=[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}])[\u200c\u200d](?=[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}])|(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?<=[0-9#*])\ufe0f(?=\u20e3)|[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2])|[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}\p{Cs}\u2800]/gu;
+/** More marks on one letter than any language writes. They would lie over each other, so nobody could tell how many there are. */
+const MARKS = /(\p{M}{8})\p{M}+/gu;
+export const cleanText = (value: unknown): string => (typeof value === "string" ? value.replace(/\r\n?/g, "\n").replace(CONTROL_BUT_LINES, "").replace(HIDING, "$<joiner>").replace(MARKS, "$1") : "");
 const cleanLine = (value: unknown, max = 2_000): string => cleanText(value).replace(/\s+/g, " ").trim().slice(0, max);
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 

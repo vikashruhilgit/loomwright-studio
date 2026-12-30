@@ -371,9 +371,9 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     return ownTabs?.put(place, cover) ?? false;
   });
-  ipcMain.handle(CHANNELS.ownTabsRead, async (event, tab: unknown): Promise<OwnPageText> => {
+  ipcMain.handle(CHANNELS.ownTabsRead, async (event, tab: unknown, address: unknown): Promise<OwnPageText> => {
     if (!fromOwner(event)) throw new Error("refused");
-    return ownTabs?.read(tab) ?? { ok: false, why: "unread" };
+    return ownTabs?.read(tab, address) ?? { ok: false, why: "unread" };
   });
   // The sites the owner stays signed in to (D283).
   ipcMain.handle(CHANNELS.keptTabsGet, async (event): Promise<KeptTabsState> => {

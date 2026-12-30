@@ -38,7 +38,8 @@ export const leftOut = (tab: OwnTab): boolean => /[?#]./.test(tab.address);
 const REFUSED: Readonly<Record<string, string>> = {
   busy: "The browser is on another task. It does one at a time, so nothing was sent.",
   site_not_listed: "Wright may only open the sites you listed, and this isn't one of them. You can change the list in Team, under Edit. Nothing was sent.",
-  stopped: "It was stopped before Wright began.",
+  stopped: "It was stopped. What you sent may have reached Claude already.",
+  text_over_limit: "This page is longer than the tokens you allow for one browser task. You can change that in Team, under Edit. Nothing was sent.",
   ask_model: "You want to pick the model for each task, and Studio can't ask you here yet. Name one in your question, such as “use Sonnet for this”. Nothing was sent.",
 };
 
@@ -110,13 +111,13 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
       setOff(none);
       // Not read for nothing.
       if (none || api.ownTabs?.read === undefined) return;
-      const got = await api.ownTabs.read(tab).catch((): OwnPageText => ({ ok: false, why: "unread" }));
+      const got = await api.ownTabs.read(tab, address).catch((): OwnPageText => ({ ok: false, why: "unread" }));
       if (!over) setText(got);
     });
     return () => {
       over = true;
     };
-  }, [api, tab]);
+  }, [api, tab, address]);
   useEffect(() => (field.current ?? box.current)?.focus(), [off, sent]);
   useEffect(() => {
     const away = (event: Event): void => {

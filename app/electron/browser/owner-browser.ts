@@ -20,7 +20,7 @@ import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
-import { PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, mayNotRead } from "./own-page-text";
+import { PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
 import { placeIn } from "./place-in";
 import { siteAt } from "./signed-in";
 import { addressFor, isSearch } from "./typed";
@@ -90,7 +90,7 @@ export interface OwnerBrowser {
   /** Where the open tab's page goes, in the window's own pixels, or null; and what Studio draws over it (`PageCover`). Answers whether it is there. */
   readonly put: (place: unknown, cover: unknown) => boolean;
   /** The text of the page in the open tab, for the window alone. Never of a kept tab. */
-  readonly read: (tab: unknown) => Promise<OwnPageText>;
+  readonly read: (tab: unknown, address: unknown) => Promise<OwnPageText>;
   /** The swipe between pages. False when no page of the owner's is on screen. */
   readonly swipe: (way: "back" | "forward") => boolean;
   /** Call it for each window of Studio. */
@@ -1160,21 +1160,24 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (cover === "dialog" && keyboard === "page") giveKeyboardBack(true);
       return there;
     },
-    read: async (id) => {
+    read: async (id, address) => {
       const tab = byId(open);
       const page = tab?.page;
       const unread: OwnPageText = { ok: false, why: "unread" };
       if (tab === undefined || tab.id !== id || tab.store !== stores.own || tab.trouble?.instead === true || page === undefined || page.contents.isDestroyed()) return unread;
-      const no = mayNotRead(page.contents.getURL());
+      const before = page.contents.getURL();
+      const no = mayNotRead(before);
       if (no !== undefined) return no;
+      // A page can lead the tab elsewhere between the owner's click and this. Then it isn't the one they were shown.
+      if (!isPage(before, address)) return unread;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<undefined>((done) => (timer = setTimeout(done, READ_MS, undefined)));
       const raw: unknown = await Promise.race([page.contents.executeJavaScriptInIsolatedWorld(TEXT_WORLD, [{ code: PAGE_TEXT_SCRIPT }]).catch(() => undefined), late]);
       clearTimeout(timer);
       if (tab.page !== page || page.contents.isDestroyed()) return unread;
       // Where it is now: the text counts only if it came from there.
-      const address = page.contents.getURL();
-      return mayNotRead(address) ?? cleanPageText(raw, address);
+      const after = page.contents.getURL();
+      return mayNotRead(after) ?? (isPage(after, address) ? cleanPageText(raw, after) : unread);
     },
     swipe: (way) => {
       const tab = byId(open);
