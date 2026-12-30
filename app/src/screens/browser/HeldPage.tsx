@@ -14,7 +14,7 @@ import { GAPS_MAX, NOTE_MAX, PARTS_MAX, addGap, addPart, between, gapName, gapWa
 import type { HoldTool, Measured, Still } from "./held";
 
 /** The size of the card, and how far it stays from the edges, the bar and what it is about. */
-const CARD = { width: 292, height: 176, edge: 12, bar: 60 };
+const CARD = { width: 304, height: 176, edge: 12, bar: 60 };
 const HINTS: Readonly<Record<HoldTool, string>> = {
   select: "Click a part of the page. The page is held still.",
   measure: "Drag from one thing to another. Only the numbers are kept.",

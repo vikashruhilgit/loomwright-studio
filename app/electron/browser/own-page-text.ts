@@ -83,9 +83,9 @@ const cover = (within) => { for (const e of all(within, "*")) {
       const more = place(all.getBoundingClientRect());
       if (more[2] > more[0]) at = [Math.min(at[0], more[0]), Math.min(at[1], more[1]), Math.max(at[2], more[2]), Math.max(at[3], more[3])];
     }
-    // What scrolled out of its box isn't drawn. One that isn't bound to the box is covered as it lies.
+    // What scrolled out of its box isn't drawn. One that isn't bound to the box is covered as it lies, and so is one in a box that cuts only one way.
     let on = e;
-    for (let up = parent(e); up !== null && !/absolute|fixed/.test(getComputedStyle(on).position); up = parent(on = up)) if (up !== root && up !== from("body") && getComputedStyle(up).overflow !== "visible") at = meet(at, place(box(up)));
+    for (let up = parent(e); up !== null && !/absolute|fixed/.test(getComputedStyle(on).position); up = parent(on = up)) if (up !== root && up !== from("body") && /hidden|auto|scroll/.test(getComputedStyle(up).overflow)) at = meet(at, place(box(up)));
     at = meet(at, view);
     if (at[2] > at[0] && at[3] > at[1] && covers.push(at) > 2000) throw LATE;
   }
