@@ -459,6 +459,16 @@ test("what another site chose isn't the owner's choice after a lock: its window,
   expect(signedIn("/landed"), "sent on after a lock").toBe(false);
   await lockAndBack(`${SHOP}landed`);
   expect(signedIn("/landed"), "after a second lock").toBe(false);
+
+  // Back to the owner's own page is the owner's, before and after.
+  const typed = await led("basket");
+  await act({ do: "back", tab: typed });
+  await there(typed, MAIL);
+  await act({ do: "back", tab: typed });
+  await there(typed, `${SHOP}first`);
+  expect(signedIn("/first")).toBe(true);
+  await lockAndBack(`${SHOP}first`);
+  expect(signedIn("/first"), "the owner's own page").toBe(true);
   // Chromium itself held the sign-in back each time.
   expect(before).toEqual(["the owner's Back: 1 asked, not signed in", "the page's own way back: 1 asked, not signed in", "a reload that is sent on: not signed in"]);
 });
