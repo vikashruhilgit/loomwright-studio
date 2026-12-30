@@ -12,7 +12,7 @@
 import { WebContentsView, session } from "electron";
 import type { BaseWindow, Input, Session, WebContents } from "electron";
 import { OWN_TAB_REASONS } from "../../src/api/contract";
-import type { OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState } from "../../src/api/contract";
+import type { OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState, SearchEngine } from "../../src/api/contract";
 import type { StudioWindow } from "../studio-window";
 import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup } from "./addresses";
@@ -92,6 +92,8 @@ export interface OwnerBrowserOptions {
   readonly tell: (state: OwnTabsState) => void;
   /** The right-click menu in a page. */
   readonly menu: (contents: WebContents) => void;
+  /** Where typed words go, asked for each search. */
+  readonly search: () => SearchEngine;
   readonly lookup?: Lookup;
   readonly testPort?: (host: string) => number | undefined;
   readonly platform?: NodeJS.Platform;
@@ -155,7 +157,7 @@ const refuse = (address: string): BrowserReason | undefined => refuseAddress(add
 const told = (reason: BrowserReason | OwnTabReason): OwnTabReason => OWN_TAB_REASONS.find((known) => known === reason) ?? "could-not-load";
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
@@ -643,7 +645,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     if (what === "open") {
       // The window shows a very long address cut; pressing Enter on it means the whole one.
       const unchanged = words === tab.address.slice(0, LONGEST_ADDRESS) && words !== "";
-      const address = unchanged ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words) : undefined;
+      const address = unchanged ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words, search()) : undefined;
       if (address === undefined) return;
       next = { tab: tab.id, ofPage: false, arrived: false };
       // The page may have chosen the address that stands there, so Enter alone doesn't take it into the kept store. Out of it, it may.

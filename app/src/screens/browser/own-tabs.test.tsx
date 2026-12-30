@@ -110,13 +110,13 @@ describe("the list", () => {
 });
 
 describe("the row", () => {
-  it("a new tab is ready to be typed in, and Enter opens the words", () => {
+  it("a new tab is ready to be typed in, and Enter opens the words", async () => {
     draw({ tabs: [tab(1)], open: 1 });
     expect(document.activeElement).toBe(field());
     fireEvent.change(field(), { target: { value: " winter boats " } });
     fireEvent.submit(field());
     expect(did).toEqual([{ do: "open", tab: 1, words: "winter boats" }]);
-    expect(page.getByTestId("own-new").textContent).toContain("Words go to DuckDuckGo.");
+    await waitFor(() => expect(page.getByTestId("own-new").textContent).toContain("Words go to DuckDuckGo."));
   });
 
   it("shows where the page is, the whole address once it is pressed, and Escape puts it back", () => {

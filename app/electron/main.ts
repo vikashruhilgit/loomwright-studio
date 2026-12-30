@@ -465,7 +465,12 @@ async function main(): Promise<void> {
   const browser = setUpBrowser(process.env, app.isPackaged);
   const browserLink = createBrowserLink({ kernel, browser });
   const ownTabs = mayHaveOwnTabs(app.isPackaged, process.platform)
-    ? setUpOwnerBrowser(process.env, app.isPackaged, { window: () => window, tell: (state) => send(CHANNELS.ownTabsState, state), menu: (contents) => addContextMenu(contents, () => window) })
+    ? setUpOwnerBrowser(process.env, app.isPackaged, {
+        window: () => window,
+        tell: (state) => send(CHANNELS.ownTabsState, state),
+        menu: (contents) => addContextMenu(contents, () => window),
+        search: () => prefs.searchEngine(),
+      })
     : undefined;
   const talkLimits = createTalkLimits(voiceDir);
   const talkTone = createTalkTone(voiceDir);

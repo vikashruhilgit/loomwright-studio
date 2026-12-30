@@ -5893,6 +5893,10 @@ export type ThemePreference = "system" | "light" | "dark";
 
 export type BrowserTaskPlace = "background" | "window";
 
+/** Where words typed in the owner's own tabs go (D263). A short list, because whatever stands here gets every search. The first is the default. */
+export const SEARCH_ENGINES = ["duckduckgo", "google", "bing", "brave", "ecosia"] as const;
+export type SearchEngine = (typeof SEARCH_ENGINES)[number];
+
 /** The app's own preferences, as the main process reports them. */
 export interface AppPreferences {
   /**
@@ -5906,6 +5910,8 @@ export interface AppPreferences {
   readonly theme: ThemePreference;
   /** Where a browser task starts (D230). Absent reads as `background`. */
   readonly browserTasks?: BrowserTaskPlace;
+  /** Absent reads as the first of `SEARCH_ENGINES`. */
+  readonly searchEngine?: SearchEngine;
   /**
    * Only in `set`'s answer, when the change could not be written to disk: it holds until the app quits (D240). The
    * system's own code for why (`ENOSPC`), or `unknown`; never a path.
@@ -5919,6 +5925,7 @@ export interface AppPreferencesPatch {
   readonly notifications?: boolean;
   readonly theme?: ThemePreference;
   readonly browserTasks?: BrowserTaskPlace;
+  readonly searchEngine?: SearchEngine;
 }
 
 /** `window.api.prefs`: three calls over three owner-only IPC channels. The renderer sends no path and names no channel. */

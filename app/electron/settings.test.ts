@@ -322,6 +322,11 @@ describe("a patch from the renderer", () => {
   it("knows where a browser task starts, and a wrong value there loses nothing else", () => {
     expect(validatePatch({ browserTasks: "window" })).toEqual({ browserTasks: "window" });
     expect(validatePatch({ browserTasks: "elsewhere" })).toBeUndefined();
+    expect(validatePatch({ searchEngine: "ecosia" })).toEqual({ searchEngine: "ecosia" });
+    // A free address would get every search.
+    for (const searchEngine of ["https://search.example/?q=", "constructor", 1]) expect(validatePatch({ searchEngine })).toBeUndefined();
+    expect(parseStoredPreferences('{"notifications":true,"theme":"dark","searchEngine":"brave"}')).toEqual({ notifications: true, theme: "dark", searchEngine: "brave" });
+    expect(parseStoredPreferences('{"notifications":true,"theme":"dark","searchEngine":"https://search.example/"}')).toEqual({ notifications: true, theme: "dark" });
     expect(parseStoredPreferences('{"notifications":false,"theme":"dark","browserTasks":"window"}')).toEqual({ notifications: false, theme: "dark", browserTasks: "window" });
     expect(parseStoredPreferences('{"notifications":false,"theme":"dark","browserTasks":7}')).toEqual({ notifications: false, theme: "dark" });
   });

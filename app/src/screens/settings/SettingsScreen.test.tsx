@@ -891,3 +891,17 @@ describe("where a browser task starts", () => {
     expect(screen.queryByTestId(IDS.browser)).toBeNull();
   });
 });
+
+describe("the search engine", () => {
+  it("is DuckDuckGo until the owner picks another, and needs no browser task", async () => {
+    const kernel = createKernel();
+    kernel.fake.bridge.ownTabs = { get: async () => ({ tabs: [], open: null, keyboard: false }), act: async () => undefined, place: async () => false, onState: () => () => undefined };
+    render(<SettingsScreen api={kernel.fake.bridge} registry={kernel.registry} />);
+    const group = await screen.findByRole("group", { name: "Search engine", hidden: true });
+    expect(within(group).getAllByRole("button", { hidden: true }).map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([["DuckDuckGo", "true"], ["Google", "false"], ["Bing", "false"], ["Brave", "false"], ["Ecosia", "false"]]);
+    fireEvent.click(within(group).getByRole("button", { name: "Brave", hidden: true }));
+    await waitFor(() => expect(within(group).getByRole("button", { name: "Brave", hidden: true }).getAttribute("aria-pressed")).toBe("true"));
+    expect(kernel.fake.prefsSets).toEqual([{ searchEngine: "brave" }]);
+    expect(screen.queryByRole("radio", { name: "In the background", hidden: true })).toBeNull();
+  });
+});

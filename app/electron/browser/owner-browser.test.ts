@@ -111,7 +111,7 @@ beforeEach(() => {
   const own = (window = studio());
   told = [];
   names = {};
-  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
+  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
   browser.attend(window as unknown as StudioWindow);
 });
 
@@ -729,7 +729,7 @@ describe("the keyboard", () => {
 
   it("on Windows the menus' key is Control, and what types a letter with it is typing", async () => {
     window = studio();
-    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
     browser.attend(window as unknown as StudioWindow);
     const contents = await opened();
     browser.put(PLACE, "none");
@@ -782,6 +782,7 @@ describe("the two stores", () => {
       window: () => own as unknown as StudioWindow,
       tell: (state) => void told.push(state),
       menu: () => undefined,
+      search: () => "ecosia",
       platform: "darwin",
       lookup: async (host) => (await slow[host], [{ address: names[host] ?? "1.1.1.1", family: 4 }]),
       mostPlaces: 10,
