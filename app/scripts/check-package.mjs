@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Reads the built Studio app and fails if a door that D244 shut is open again. `npm run package` ends with it, and CI's
-// `package-macos` job runs it on a build of its own.
+// `macos` job runs it on a build of its own.
 //
 //   node scripts/check-package.mjs [<path to the .app>] [--start]
 //
