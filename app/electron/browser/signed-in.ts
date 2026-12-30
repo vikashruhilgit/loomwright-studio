@@ -12,7 +12,7 @@
 // - Every call to the store has a limit. One that runs past it may still do its work later, so the store is given up for a new one.
 // - A site belongs to one entry of the list only, as its own or as one that its sign-in went through. Others can have gone through it too (`asks`).
 // - Nothing here is logged or told to the kernel: no cookie, no site, not even how many there are.
-import { getDomain } from "tldts";
+import { siteAt, siteOf } from "../../src/api/whose-site";
 import type { WalletAnswer, WalletHelper, WalletRefusal } from "../wallet/helper";
 import type { StudioBrowser } from "./browser";
 import { hostOf, sameCookie } from "./cookie-jar";
@@ -139,26 +139,12 @@ export interface SignedInOptions {
   readonly againMs?: number;
 }
 
+export { siteAt, siteOf };
+
 const DONE = Object.freeze({ ok: true } as const);
 const no = (why: WalletRefusal) => ({ ok: false, why }) as const;
 
-/**
- * Whose host it is: `shop.test` for `www.shop.test`, `shop.co.uk` for `www.shop.co.uk`, and `a.github.io` for itself, by the official
- * list of endings that others register names under. Chromium groups by the same list. Where a company isn't on it, its customers'
- * pages (`a.atlassian.net` and `b.atlassian.net`) count as one site.
- */
-export function siteOf(host: string): string {
-  const name = host.replace(/^\./, "");
-  // A dot at the end would make one site of all that have it.
-  if (host.includes(":") || name.split(".").includes("")) return host;
-  return getDomain(name, { allowPrivateDomains: true, validateHostname: false }) ?? name;
-}
 const ownerOf = (cookie: JarCookie): string => siteOf(hostOf(cookie));
-/** Undefined for anything that isn't a web address. */
-export function siteAt(address: string): string | undefined {
-  const url = URL.parse(address);
-  return url !== null && /^https?:$/.test(url.protocol) && !url.hostname.endsWith(".") ? siteOf(url.hostname) : undefined;
-}
 /** As the owner is shown it. */
 const nameAt = (address: string): string | undefined => URL.parse(address)?.hostname.replace(/^www\./, "");
 const entryOf = ({ site, since }: Pick<KeptSite, "site" | "since">): string => `${site} ${since}`;
