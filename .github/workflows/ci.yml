@@ -40,6 +40,10 @@ jobs:
           bash scripts/test-check-workflow-pins.sh
           bash scripts/check-workflow-pins.sh
 
+      # What the `app` job at the end of this file says: only passed counts as passed.
+      - name: Test the rule that every app job has to pass
+        run: bash scripts/test-jobs-passed.sh
+
       # Root TypeScript steps: dormant. They activate only if a package.json is
       # ever added at the repo root; there is none (the kernel lives in kernel/),
       # so they are skipped. The kernel steps further down key on
@@ -117,12 +121,18 @@ jobs:
             exit 1
           fi
 
-  # The fence around Studio's saved keys (D235) is macOS's own, so only a Mac can say whether it holds: every way in,
+  # What only a Mac can say, on one machine, because Macs are few and a pull request waits for each.
+  #
+  # First the fence around Studio's saved keys (D235), while nothing else has been installed or started: every way in,
   # tried with made-up secrets, and one session on the real CLI with a stand-in for the model. No token, no owner
   # Keychain: STUDIO_LIVE lets the Keychain try use a throwaway Keychain file of its own.
-  fence-macos:
+  #
+  # Then the packaged app, which keeps its side doors shut (D244): Electron's switches, the signature, the hardened
+  # runtime and each program's rights are read from a real build, which is then started once plainly and once with an
+  # option it must refuse.
+  macos:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,7 +142,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: kernel/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            kernel/package-lock.json
 
       - name: Install (kernel)
         working-directory: kernel
@@ -144,22 +156,15 @@ jobs:
           STUDIO_LIVE: "1"
         run: npx vitest run test/fence-attacks.test.ts test/fence-cli.test.ts test/fence-notes.test.ts
 
-  # The packaged app keeps its side doors shut (D244): Electron's switches, the signature, the hardened runtime and each
-  # program's rights are read from a real build, which is then started once plainly and once with an option it must
-  # refuse. Only a Mac can build and sign it.
-  package-macos:
-    runs-on: macos-26
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+      # The app is packaged as on a machine of its own: nothing of the fence's tests still runs, and a package that only
+      # the kernel has can't be found, so an app that needs one fails here.
+      - name: Leave nothing of the fence's tests for the app
+        run: |
+          if pgrep -fl '/tmp/sf[a-z]-' || launchctl list | grep 'studio\.fence'; then
+            echo "the fence's tests left something running" >&2
+            exit 1
+          fi
+          rm -rf kernel/node_modules
 
       - name: Install (app)
         working-directory: app
@@ -197,20 +202,18 @@ jobs:
           STUDIO_E2E_REAL_INPUT: "1"
         run: npx playwright test e2e/browser-input.spec.ts --workers=1
 
-  # The desktop app (app/): install, typecheck, unit tests, build, then the
-  # Playwright Electron smoke under xvfb. A sibling of `ci`, not a step in it,
-  # so the required check keeps its name. Most specs use the fixture kernel;
-  # one (e2e/phase-5-exit.spec.ts) runs a real kernel in-process, in the
-  # Playwright worker, with stand-in sessions, so the job installs kernel/ too.
+  # The desktop app (app/) in three jobs, siblings of `ci` and not steps in it, so the required check keeps its name.
   # Still no token, no Keychain and no real SDK.
-  app:
+  #
+  # `app-checks`: typecheck, unit tests, and the few screen tests that need a real mouse and keyboard.
+  app-checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node (app)
-        if: hashFiles('app/package.json') != ''
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -220,63 +223,129 @@ jobs:
             kernel/package-lock.json
 
       - name: Install (app)
-        if: hashFiles('app/package.json') != ''
         working-directory: app
         run: npm ci
 
       # The real-kernel e2e (and the app typecheck, which covers e2e/) imports
       # kernel/src and kernel/test, whose packages resolve from kernel/node_modules.
       - name: Install (kernel, for app e2e)
-        if: hashFiles('app/package.json') != ''
         working-directory: kernel
         run: npm ci
 
       - name: Typecheck (app)
-        if: hashFiles('app/package.json') != ''
         working-directory: app
         run: npm run typecheck
 
+      # A spec file that no machine of `app-e2e` runs would otherwise go unnoticed.
+      - name: Check that every screen test runs on exactly one machine
+        working-directory: app
+        run: node scripts/check-shards.ts
+
       - name: Test (app)
-        if: hashFiles('app/package.json') != ''
         working-directory: app
         run: npm test
 
       # A stuck or abandoned test run must end itself, workers included. Runs
       # looping tests on purpose; each case has its own limit.
       - name: Prove a stuck test run ends itself (app)
-        if: hashFiles('app/package.json') != ''
         working-directory: app
         run: node ../scripts/vitest-self-stop/prove.mjs
 
       - name: Build (app)
-        if: hashFiles('app/package.json') != ''
         working-directory: app
         run: npm run build
 
       # Electron 44 downloads its binary on first use; fetch it up front so a
       # download failure reads as one, not as a failed smoke.
       - name: Download Electron (app)
-        if: hashFiles('app/package.json') != ''
         working-directory: app
         run: node node_modules/electron/install.js
 
       # Ubuntu 24.04 restricts unprivileged user namespaces, which Chromium's
       # sandbox needs; the window keeps `sandbox: true`, so allow them rather
       # than run Electron with --no-sandbox.
-      - name: Smoke (app, Playwright Electron under xvfb)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
+      - name: Let Chromium's sandbox start
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           if ! command -v xvfb-run >/dev/null; then sudo apt-get update && sudo apt-get install -y xvfb; fi
-          xvfb-run --auto-servernum npm run e2e
 
       # With a window manager, or no window ever has the keyboard.
       - name: Studio's window, with a real mouse and keyboard
-        if: hashFiles('app/package.json') != ''
         working-directory: app
         env:
           STUDIO_E2E_REAL_INPUT: "1"
         run: |
           sudo apt-get update && sudo apt-get install -y xdotool openbox
           xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/window-mouse.spec.ts e2e/browser-input.spec.ts --workers=1'
+
+  # The Playwright Electron tests under xvfb, split over machines by Playwright itself. Most specs use the fixture
+  # kernel; one (e2e/phase-5-exit.spec.ts) runs a real kernel in-process, in the Playwright worker, with stand-in
+  # sessions, so the job installs kernel/ too. Each machine builds the app itself: that takes seconds. The list
+  # reporter writes how long each test took, which says when the parts are no longer even.
+  app-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node (app)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            kernel/package-lock.json
+
+      - name: Install (app)
+        working-directory: app
+        run: npm ci
+
+      # The real-kernel e2e (and the app typecheck, which covers e2e/) imports
+      # kernel/src and kernel/test, whose packages resolve from kernel/node_modules.
+      - name: Install (kernel, for app e2e)
+        working-directory: kernel
+        run: npm ci
+
+      - name: Build (app)
+        working-directory: app
+        run: npm run build
+
+      # Electron 44 downloads its binary on first use; fetch it up front so a
+      # download failure reads as one, not as a failed smoke.
+      - name: Download Electron (app)
+        working-directory: app
+        run: node node_modules/electron/install.js
+
+      # Ubuntu 24.04 restricts unprivileged user namespaces, which Chromium's
+      # sandbox needs; the window keeps `sandbox: true`, so allow them rather
+      # than run Electron with --no-sandbox.
+      - name: Let Chromium's sandbox start
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if ! command -v xvfb-run >/dev/null; then sudo apt-get update && sudo apt-get install -y xvfb; fi
+
+      - name: Smoke (app, Playwright Electron under xvfb)
+        working-directory: app
+        run: xvfb-run --auto-servernum npm run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=list
+
+  # One answer for the whole app. It runs even when a job before it failed, was cancelled or was skipped, because GitHub
+  # would skip it then, and a skipped check looks like a passed one.
+  app:
+    needs: [app-checks, app-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Every app job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: bash scripts/jobs-passed.sh
