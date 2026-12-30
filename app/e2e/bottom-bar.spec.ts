@@ -144,6 +144,8 @@ test("the bar starts with the fold button and Wright; nothing in it moves during
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x, y + by, { steps: 4 });
+    // Pulled down, the row stays inside the window.
+    if (place === "bar") await fits(page);
     await page.mouse.up();
     await expect(strip).toHaveAttribute("data-place", place);
     // The short move is over.
