@@ -434,10 +434,18 @@ export async function endSetupOrphans(deps: Pick<SetupCardDeps, "store" | "now" 
   for (const { payload_json } of settledCards(store)) {
     const { approval_id: id, workspace_id: workspace } = JSON.parse(payload_json) as { approval_id: number; workspace_id: number };
     for (const t of resumesOf(store, id)) {
-      if (t.outcome !== "starting" || memoryOf(store).starting.has(startKeyOf(id, t))) continue;
-      recordResume(store, id, t, "not_started", deps.now());
-      if (t.lane !== null && deps.lanes !== undefined) await endStoppedOrphan(store, workspace, { ...t, lane: t.lane }, t.said_at, deps.lanes, deps.now);
-      if (!store.isOpen) return;
+      const { starting } = memoryOf(store);
+      const key = startKeyOf(id, t);
+      if (t.outcome !== "starting" || starting.has(key)) continue;
+      // One look at a time, and written down after it: a kernel that ends in the middle leaves it to the next.
+      starting.add(key);
+      try {
+        const over = t.lane === null || deps.lanes === undefined || (await endStoppedOrphan(store, workspace, { ...t, lane: t.lane }, t.said_at, deps.lanes, deps.now));
+        if (!store.isOpen) return;
+        if (over) recordResume(store, id, t, "not_started", deps.now());
+      } finally {
+        starting.delete(key);
+      }
     }
   }
 }

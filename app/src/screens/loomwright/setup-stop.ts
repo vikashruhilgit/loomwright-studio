@@ -24,6 +24,13 @@ type Stopped = Pick<PausedRunView, "setup_stop" | "setup_cards" | "lane_runs">;
 
 const canWait = (stop: RunSetupStop): boolean => stop.why !== "cli_below_min" && stop.why !== "hooks_not_loaded";
 
+/** The same stop on a lane's own row, in a few words. */
+export function laneStopWords(stop: RunSetupStop): string {
+  if (stop.why === "cli_below_min") return "stopped, the Claude tool is too old";
+  if (stop.why === "hooks_not_loaded") return "stopped, Loomwright's checks didn't load";
+  return stop.why === "unreadable" ? "stopped, its setup couldn't be read" : "stopped, its setup changed";
+}
+
 /** What this run says of a setup stop, or undefined when it has none. */
 export function setupStopped(run: Stopped): SetupStopped | undefined {
   const cardFor = (lane: string | null, stop: RunSetupStop): number | undefined => (canWait(stop) ? run.setup_cards?.find((c) => c.lane === lane)?.card : undefined);

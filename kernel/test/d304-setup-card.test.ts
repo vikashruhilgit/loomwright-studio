@@ -25,7 +25,7 @@ import { parseSetupApproval } from "../src/loomwright/setup-review-parse.js";
 import { registerSetupReviews } from "../src/loomwright/setup-review.js";
 import { enqueueEvent } from "../src/loop/index.js";
 import { removeSavedWorkspace, restoreSavedWorkspace } from "../src/console/workspaces.js";
-import { engageKillSwitch } from "../src/api/kill-switch.js";
+import { engageKillSwitch, releaseKillSwitch } from "../src/api/kill-switch.js";
 import { OWNER_STOP_REASON } from "../src/loomwright/lane-owner-stop.js";
 import { stopOneLane } from "../src/loomwright/lane-page.js";
 import { LANE_STOP_EVENT, openLaneStop, stopRunLanes } from "../src/loomwright/lane-stops.js";
@@ -567,6 +567,7 @@ describe("what goes on", () => {
 
     const third = await begin("2026-12-30T11:10:00Z");
     appendEvent(store, SETUP_RESUMED, { sessionId: null, taskId: null }, { approval_id: third, run_id: RUN, lane: "L1", at: "2026-12-30T11:10:00Z", outcome: "starting" }, new Date(now).toISOString());
+    now += 181_000;
     await setupPass(held());
     expect([laneCalls.length, state(third)]).toEqual([4, "not_started"]);
   });
@@ -708,6 +709,8 @@ describe("what goes on", () => {
     };
     const LSTART = lstart(T0 - 30 * 60_000);
     const LATER = lstart(T0 + 60_000);
+    /** When L1's process started. */
+    let l1Start: string;
     let procs: Set<number>;
     let stop: StopLaneDeps;
     let plugin: string;
@@ -728,7 +731,7 @@ describe("what goes on", () => {
           laneCalls.push([...args]);
           await meanwhile();
           procs.add(4242);
-          tableRow(4242, LSTART);
+          tableRow(4242, l1Start);
           return { code: 0, stdout: "lane-launch: launched L1 (pid 4242, session s) resume r\n", stderr: "" };
         },
       },
@@ -739,9 +742,10 @@ describe("what goes on", () => {
     beforeEach(() => {
       procs = new Set();
       others = [];
+      l1Start = LSTART;
       stop = {
         run: async () => ({ code: 1, stdout: "lane-remove: refused: dirty working tree\n", stderr: "" }),
-        ps: (pid) => (procs.has(pid) ? { lstart: others.find((o) => o.pid === pid)?.start ?? LSTART, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir(pid === 77 ? "L2" : "L1")} x` } : undefined),
+        ps: (pid) => (procs.has(pid) ? { lstart: others.find((o) => o.pid === pid)?.start ?? (pid === 4242 ? l1Start : LSTART), command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir(pid === 77 ? "L2" : "L1")} x` } : undefined),
         signal: (pid) => void procs.delete(pid),
         sleep: async () => undefined,
       };
@@ -821,8 +825,9 @@ describe("what goes on", () => {
       meanwhile = async () => {
         ownerStop();
         await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
+        l1Start = lstart(now);
         procs.add(4242);
-        tableRow(4242, LSTART);
+        tableRow(4242, l1Start);
         store.close();
       };
       const id = await approveLane();
@@ -836,9 +841,13 @@ describe("what goes on", () => {
     });
 
     /** The kernel ends once Loomwright's start has made L1's process, before anything looked again. */
-    const kernelEnds = (): void => {
+    const l1Runs = (start = lstart(now)): void => {
+      l1Start = start;
       procs.add(4242);
-      tableRow(4242, LSTART);
+      tableRow(4242, l1Start);
+    };
+    const kernelEnds = (): void => {
+      l1Runs();
       store.close();
     };
     const nextKernel = (): void => {
@@ -905,14 +914,83 @@ describe("what goes on", () => {
         kernelEnds();
       };
       const id = await approveLane();
-      const anew = lstart(T0 + 3 * 3_600_000);
-      tableRow(4242, anew);
-      const { ps } = stop;
-      stop = { ...stop, ps: (pid) => (pid === 4242 && procs.has(pid) ? { lstart: anew, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir()} x` } : ps!(pid)) };
+      l1Runs(lstart(T0 + 3 * 3_600_000));
       nextKernel();
       now = T0 + 4 * 3_600_000;
       await setupPass(starting());
       expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([[4242], "not_started"]);
+    });
+
+    it("Loomwright's start outlived the kernel: the next one looks until the lane is there, and starts nothing", async () => {
+      withL2();
+      meanwhile = async () => {
+        ownerStop();
+        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
+        store.close();
+      };
+      const id = await approveLane();
+      procs.delete(4242);
+      tableRow(76, "x");
+      nextKernel();
+      now += 20_000;
+      await setupPass(starting());
+      expect([view(id).setup!.runs[0]!.state, stops().length]).toEqual(["starting", 1]);
+      now += 20_000;
+      l1Runs();
+      await setupPass(starting());
+      expect([[...procs], view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual([[], "not_started", 1]);
+    });
+
+    it("a start that never comes is over once its time is", async () => {
+      meanwhile = () => store.close();
+      const id = await approveLane();
+      procs.delete(4242);
+      tableRow(76, "x");
+      nextKernel();
+      now += 181_000;
+      await setupPass(starting());
+      expect([view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual(["not_started", 1]);
+    });
+
+    it("a kernel that ends in that look as well: the one after it looks again, and spares what the owner started since", async () => {
+      withL2();
+      meanwhile = async () => {
+        ownerStop();
+        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop, { now: () => new Date(now) });
+        kernelEnds();
+      };
+      const id = await approveLane();
+      others = [{ lane: "L2", pid: 77, start: LATER }];
+      procs.add(77);
+      now += 120_000;
+      l1Runs(l1Start);
+      nextKernel();
+      const { signal } = stop;
+      const dying = (): void => store.close();
+      stop = { ...stop, signal: dying };
+      await setupPass(starting()).catch(() => undefined);
+      stop = { ...stop, signal };
+      nextKernel();
+      expect(view(id).setup!.runs[0]!.state).toBe("starting");
+      // As when the stop was written and the kernel ended before the start's own word was.
+      await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop, { now: () => new Date(now), spare: { after: String(stops()[0]!.since), but: "L1" } });
+      now += 20_000;
+      await setupPass(starting());
+      expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([[77], "not_started"]);
+    });
+
+    it("Stop all that was released again: a lane the owner started since is left alone", async () => {
+      withL2();
+      meanwhile = async () => {
+        engageKillSwitch(store, new Date(now).toISOString());
+        await stopAllLanes(store, sessions, stop, () => new Date(now));
+        releaseKillSwitch(store, new Date(now + 1_000).toISOString());
+        others = [{ lane: "L2", pid: 77, start: LATER }];
+        procs.add(77);
+        now += 120_000;
+      };
+      await approveLane();
+      expect([...procs]).toEqual([77]);
     });
 
     /** The owner's Kill is through, and L2 runs again since. */

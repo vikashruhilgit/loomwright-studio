@@ -280,15 +280,16 @@ const stopAllMade = (store: Store, run: LaneRunRow, since: string): boolean =>
 /**
  * The stop of `run`'s lanes made at or after `at`, or still owed: the owner's Stop or Kill, Stop all, or a lane on a key.
  * What starts a lane by itself asks here before it, and again after it (D304). `tried`: when the latest stop that has
- * already looked at the lanes began, or null when none has. That one is still made, by the watch or by Stop all, which
+ * already looked at the lanes began (for one made once more, the first), or null when none has. That one is still made, by the watch or by Stop all, which
  * then finds every lane there is.
  */
 export function lanesStopSince(store: Store, run: LaneRunRow, at: string): { readonly mode: "stop" | "kill"; readonly why: string; readonly tried: string | null } | undefined {
   const last = store
     .prepare<[string, number, number], { id: number; at: string; payload_json: string }>("SELECT id, at, payload_json FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC LIMIT 1")
     .get(LANE_STOP_EVENT, run.coordinator_session, run.id);
-  const p = last === undefined ? {} : (JSON.parse(last.payload_json) as { mode?: unknown; why?: unknown; since?: unknown });
-  const began = last === undefined ? null : typeof p.since === "string" ? p.since : last.at;
+  const p = last === undefined ? {} : (JSON.parse(last.payload_json) as { mode?: unknown; why?: unknown; since?: unknown; spare?: { after?: unknown } });
+  const from = p.spare?.after ?? p.since;
+  const began = last === undefined ? null : typeof from === "string" ? from : last.at;
   const halt = killSwitchState(store);
   if (halt.since !== null) return { mode: "kill", why: "stop_all", tried: stopAllMade(store, run, halt.since) ? began : null };
   if (lastEvent(store, LANE_AUTH_EVENT, run) > (last?.id ?? 0)) return { mode: "kill", why: LANE_AUTH_EVENT, tried: null };

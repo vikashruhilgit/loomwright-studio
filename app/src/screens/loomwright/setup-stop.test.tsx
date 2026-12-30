@@ -56,6 +56,13 @@ describe("a run stopped for a changed setup", () => {
     expect(setupStopped(run({ setup_stop: undefined, setup_cards: [{ lane: "L1", card: 8 }], lane_runs: [lane("L1"), old] }))).toMatchObject({ waits: true, parts: [{ card: 8 }, { card: undefined, text: "Lane L2 stopped: the Claude tool on this computer is too old for Loomwright. Update it, then resume." }] });
   });
 
+  it("a lane's own row gives its own reason", () => {
+    const whys = ["drift", "unreadable", "cli_below_min", "hooks_not_loaded", "unknown"] as const;
+    draw(run({ setup_stop: undefined, setup_cards: [], lane_runs: whys.map((why, i) => ({ ...lane(`L${i + 1}`), setup_stop: { why, at: null } })) }));
+    const text = document.body.textContent;
+    for (const row of ["L1 · stopped, its setup changed", "L2 · stopped, its setup couldn't be read", "L3 · stopped, the Claude tool is too old", "L4 · stopped, Loomwright's checks didn't load", "L5 · stopped, its setup changed"]) expect(text).toContain(row);
+  });
+
   it("asks for no yes where a yes changes nothing", () => {
     const old = setupStopped(run({ setup_stop: { why: "cli_below_min", at: null }, setup_cards: undefined }));
     expect(old).toMatchObject({ waits: false, parts: [{ text: "This run stopped: the Claude tool on this computer is too old for Loomwright. Update it, then resume." }] });

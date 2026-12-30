@@ -55,7 +55,7 @@ import { Icon } from "../../components/icons";
 import { printable } from "../approvals/printable";
 import { HeldElsewhereLines } from "../loomwright/HeldElsewhereLines";
 import { SetupStopLines } from "../loomwright/SetupStopLines";
-import { setupStopped } from "../loomwright/setup-stop";
+import { laneStopWords, setupStopped } from "../loomwright/setup-stop";
 import { CLAIMED_ELSEWHERE } from "../loomwright/held-elsewhere";
 import { lanesLink } from "../loomwright/route";
 import { foldTries, putOffWords, rowCounts, triesWords } from "../loomwright/lane-tries";
@@ -356,7 +356,7 @@ type LaneCounts = NonNullable<PausedRunView["lane_counts"]>;
  * put off says so with why, and `tries` names the item's earlier lanes (`2 earlier tries: L18, L19`).
  */
 export function laneRowText(l: NonNullable<PausedRunView["lane_runs"]>[number], tries: readonly { readonly lane: string }[] = []): string {
-  const state = l.put_off === undefined && l.setup_stop !== undefined ? "stopped, its setup changed" : l.put_off === undefined ? printable(l.state).replace(/_/g, " ") : `${putOffWords(l.put_off)}: ${printable(l.put_off.reason)}`;
+  const state = l.put_off === undefined && l.setup_stop !== undefined ? laneStopWords(l.setup_stop) : l.put_off === undefined ? printable(l.state).replace(/_/g, " ") : `${putOffWords(l.put_off)}: ${printable(l.put_off.reason)}`;
   const earlier = tries.length === 0 ? "" : `${triesWords(tries.length)}: ${tries.map((t) => printable(t.lane)).join(", ")}`;
   return [printable(l.lane), state, l.pr === null ? "" : `PR: ${printable(l.pr)}`, earlier].filter((x) => x !== "").join(" · ");
 }
