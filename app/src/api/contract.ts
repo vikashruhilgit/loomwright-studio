@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d294"
+  | "d286" | "d287" | "d292" | "d294"
   | "brain"
   | "notifications"
   | "approvals"
@@ -390,7 +390,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
   { method: "GET", path: "/loomwright/workspaces/:id/pr-reviewers", origin: "d294" },
   { method: "GET", path: "/loomwright/doing", origin: "d286" },
-  { method: "GET", path: "/loomwright/doing/step", origin: "d286" },
+  { method: "GET", path: "/loomwright/doing/step", origin: "d292" },
   { method: "GET", path: "/loomwright/doing/ask", origin: "d287" },
   { method: "POST", path: "/loomwright/doing/ask", origin: "d287" },
   { method: "POST", path: "/loomwright/doing/ask/stop", origin: "d287" },
