@@ -266,9 +266,16 @@ test("Let Wright read this page: the owner sees the text, and it goes by the pre
   expect(JSON.stringify(asked)).not.toContain("77ab");
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
   await go("http://one.test/sign-in");
-  await expect(box()).toHaveAttribute("data-there", "");
-  await page.getByRole("button", { name: "Ask Wright" }).click();
-  await expect(page.getByText("Not on this page: it has a password field.")).toBeVisible();
+  // Until the new page is there, the one before it is asked about.
+  await expect(async () => {
+    await page.getByRole("button", { name: "Ask Wright" }).click();
+    try {
+      await expect(page.getByText("Not on this page: it has a password field.")).toBeVisible({ timeout: 1_000 });
+    } catch (error) {
+      await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
+      throw error;
+    }
+  }).toPass({ timeout: 10_000 });
   await expect(pick).toBeDisabled();
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
 });

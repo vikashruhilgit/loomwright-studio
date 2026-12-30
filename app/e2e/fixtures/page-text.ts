@@ -16,7 +16,10 @@ export const TEXT_PAGE = `<body style="font:16px serif">
 <div style="overflow:hidden;height:0"><div style="position:absolute">SEEN escaped</div></div><div style="display:contents"><span>SEEN contents</span></div><div hidden=until-found>HIDDEN until</div><p>SEEN wo<b>rd</b></p><pre>SEEN pre
   SEEN second</pre><button>SEEN button</button>
 <details><summary>SEEN summary</summary>HIDDEN details</details><div title="HIDDEN title" aria-label="HIDDEN aria">SEEN div</div><img alt="HIDDEN alt" src=""><!-- HIDDEN comment --><noscript>HIDDEN noscript</noscript><style>.x::after{content:"HIDDEN after"}</style><p class=x>SEEN x</p>
-<div id=h>SEEN slotted</div><iframe srcdoc="FRAME text"></iframe><div style="height:3000px"></div><p>SEEN far down</p>
+<div style="position:fixed;inset:0;overflow:auto;pointer-events:none"><p>SEEN app</p><div style="height:9000px"></div><p>SEEN bottom of the app</p><p style="position:absolute;left:-9999px">HIDDEN beside it</p></div>
+<div style="position:relative;height:60px"><textarea style="position:absolute;inset:0;width:100%;height:100%;opacity:0"></textarea><pre style="margin:0;height:60px;overflow:auto">TYPED first${"\\nTYPED more".repeat(30)}</pre></div>
+<div style="position:relative"><textarea readonly style="position:absolute;inset:0;width:100%;height:100%;opacity:0"></textarea><pre>SEEN code to read</pre></div><input type=submit id=forgot-password value="TYPED button">
+<div style="transform:translateZ(0)"><p style="height:4000px">SEEN moved</p><p style="position:fixed;bottom:0">SEEN foot of it</p></div><div id=h>SEEN slotted</div><iframe srcdoc="FRAME text"></iframe><div style="height:3000px"></div><p>SEEN far down</p>
 <script>const r=document.getElementById("h").attachShadow({mode:"open"});r.innerHTML="<p>SEEN shadow</p><div contenteditable>TYPED shadow</div><slot></slot>";
 class C extends HTMLElement{constructor(){super();this.attachShadow({mode:"closed"}).innerHTML="CLOSED shadow"}};customElements.define("c-c",C);document.body.append(new C());
 Range.prototype.getBoundingClientRect=()=>({width:9,height:9,left:1,top:1});Element.prototype.checkVisibility=()=>true;Element.prototype.matches=()=>false;</script></body>`;

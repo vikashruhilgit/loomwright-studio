@@ -483,7 +483,7 @@ describe("the owner sends the text of a page to Wright (D299)", () => {
 
   // The same list is in the app's `own-page-text.test.ts`, whose reader cleans the text before the owner sees it.
   it.each([
-    ["a\u00ad\u034f\u061c\u115f\u3164\uffa0\u180e\u2800\u200b\u200c\u200d\u206a\ufe00\u{e0100}\u{e01ef}\ufff9\u{1d173}\ue000b", "ab"],
+    ["a\u00ad\u034f\u061c\u115f\u3164\uffa0\u180e\u200b\u200c\u200d\u206a\ufe00\u{e0100}\u{e01ef}\ufff9\u{1d173}\ue000b", "ab"],
     ["a\u200cb\u200dc", "abc"],
     ["\u{1f469}\u200d\u200d\u{1f4bb} a\ufe0f\u200d\u{1f4bb}", "\u{1f469}\u{1f4bb} a\u{1f4bb}"],
     [`e${"\u0301".repeat(500)}x`, `e${"\u0301".repeat(8)}x`],

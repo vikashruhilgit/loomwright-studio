@@ -550,15 +550,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 // eslint-disable-next-line no-control-regex
 const CONTROL_BUT_LINES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 /**
- * Characters that a reader can't see, or that reorder the ones they can: every one Unicode calls ignorable or a format, private ones and
- * the empty braille cell. Kept are the few that change how a visible neighbour is drawn, and only there: the joiners within an emoji or
- * a script that needs them, the choice of an emoji's look, and the Arabic number signs, which are visible.
+ * Characters that a reader can't see, or that reorder the ones they can: every one Unicode calls ignorable or a format, and private ones.
+ * Kept are the Arabic number signs, which are visible, the flags of England, Scotland and Wales, and for now what `LINKING` looks at.
  */
 const HIDING =
-  /(?<joiner>(?<=\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)\u200d(?=\p{Extended_Pictographic})|(?<=[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}])[\u200c\u200d](?=[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}])|(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?<=[0-9#*])\ufe0f(?=\u20e3)|[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2])|[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}\p{Cs}\u2800]/gu;
+  /(?<kept>(?<=\u{1f3f4})\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f}|[\u200c\u200d\ufe0e\ufe0f\u180b-\u180d\u180f\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2])|[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}\p{Cs}]/gu;
 /** More marks on one letter than any language writes. They would lie over each other, so nobody could tell how many there are. */
-const MARKS = /(\p{M}{8})\p{M}+/gu;
-export const cleanText = (value: unknown): string => (typeof value === "string" ? value.replace(/\r\n?/g, "\n").replace(CONTROL_BUT_LINES, "").replace(HIDING, "$<joiner>").replace(MARKS, "$1") : "");
+const MARKS = /([\p{M}\u200c\u200d]{8})[\p{M}\u200c\u200d]+/gu;
+/**
+ * The few that change how a visible neighbour is drawn stay, and only there: the joiners in an emoji or a script that needs them, the
+ * choice of an emoji's look, and a Mongolian letter's form. This comes last, when their neighbours are the ones that stay.
+ */
+const LINKING =
+  /(?<kept>(?<=\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)\u200d(?=\p{Extended_Pictographic})|(?<=[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}\p{Script=Myanmar}]\p{M}*)(?:\u200d|\u200c(?=[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}\p{Script=Myanmar}]))|(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?<=[0-9#*])\ufe0f(?=\u20e3)|(?<=[\u1820-\u18aa])[\u180b-\u180d\u180f])|[\u200c\u200d\ufe0e\ufe0f\u180b-\u180d\u180f]/gu;
+/** The empty braille cell is a space to its readers. Cleaning a text twice changes nothing more. */
+const withoutHidden = (text: string): string => text.replaceAll("\u2800", " ").replace(HIDING, "$<kept>").replace(MARKS, "$1").replace(LINKING, "$<kept>");
+export const cleanText = (value: unknown): string => (typeof value === "string" ? withoutHidden(value.replace(/\r\n?/g, "\n").replace(CONTROL_BUT_LINES, "")) : "");
 const cleanLine = (value: unknown, max = 2_000): string => cleanText(value).replace(/\s+/g, " ").trim().slice(0, max);
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 
