@@ -463,6 +463,15 @@
   border-bottom: 1px solid var(--hairline);
   background: var(--attention-soft);
 }
+.own-note p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.own-note-acts {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
 .own-new,
 .own-trouble {
   align-self: center;

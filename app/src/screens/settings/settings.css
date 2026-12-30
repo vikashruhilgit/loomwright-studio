@@ -864,6 +864,9 @@
 }
 
 /* Where a browser task starts: two choices in one box. */
+.settings-box + .settings-browser {
+  margin-top: var(--space-4);
+}
 .settings-browser {
   min-width: 0;
 }

@@ -479,7 +479,13 @@ async function main(): Promise<void> {
   /** Set once the app is ready. */
   let signedIn: SignedInSites | undefined;
   const ownTabs = mayHaveOwnTabs(app.isPackaged, process.platform)
-    ? setUpOwnerBrowser(process.env, app.isPackaged, { window: () => window, tell: (state) => send(CHANNELS.ownTabsState, state), menu: (contents) => addContextMenu(contents, () => window) }, () => signedIn)
+    ? setUpOwnerBrowser(process.env, app.isPackaged, {
+        window: () => window,
+        tell: (state) => send(CHANNELS.ownTabsState, state),
+        menu: (contents) => addContextMenu(contents, () => window),
+        search: () => prefs.searchEngine(),
+        leave: (how) => (how === "quit" ? app.quit() : how === "hide" ? app.hide() : window?.minimize()),
+      }, () => signedIn)
     : undefined;
   const talkLimits = createTalkLimits(voiceDir);
   const talkTone = createTalkTone(voiceDir);

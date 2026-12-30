@@ -1,6 +1,6 @@
 // The owner's own tabs over a stand-in Electron: what they ask for, what is refused, and where the page lies. The real one is tried
 // in `e2e/own-tabs.spec.ts`.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudioWindow } from "../studio-window";
 
 type Listener = (...args: never[]) => unknown;
@@ -106,6 +106,7 @@ function studio() {
 let window: ReturnType<typeof studio>;
 let told: unknown[];
 let names: Record<string, string>;
+let left: string[];
 let browser: ReturnType<typeof createOwnerBrowser>;
 beforeEach(() => {
   electron.made.length = 0;
@@ -117,7 +118,8 @@ beforeEach(() => {
   const own = (window = studio());
   told = [];
   names = {};
-  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
+  left = [];
+  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
   browser.attend(window as unknown as StudioWindow);
 });
 
@@ -157,7 +159,7 @@ describe("tabs", () => {
     expect(electron.hooks.partitions).toEqual([["studio-own-tabs", { cache: false }]]);
     expect(electron.hooks.store.set.get("proxy")).toEqual({ mode: "fixed_servers", proxyRules: "http://127.0.0.1:4567", proxyBypassRules: "<-loopback>" });
     const decide = vi.fn();
-    (electron.hooks.store.set.get("request") as Listener)({} as never, "media" as never, decide as never);
+    (electron.hooks.store.set.get("request") as Listener)({} as never, "media" as never, decide as never, { isMainFrame: true } as never);
     expect(decide).toHaveBeenCalledWith(false);
     expect((electron.hooks.store.set.get("check") as () => boolean)()).toBe(false);
     expect((electron.hooks.store.set.get("device") as () => boolean)()).toBe(false);
@@ -470,6 +472,126 @@ describe("what a page may reach", () => {
   });
 });
 
+describe("what a page may copy", () => {
+  const COPY = "clipboard-sanitized-write";
+  type Contents = (typeof electron.made)[number];
+  const asks = (contents: Contents, permission = COPY, isMainFrame = true): boolean => {
+    const decide = vi.fn();
+    (electron.hooks.store.set.get("request") as Listener)(contents as never, permission as never, decide as never, { isMainFrame, requestingUrl: "https://tidewater.example/" } as never);
+    return decide.mock.calls[0]?.[0] as boolean;
+  };
+  const click = (contents: Contents): void => contents.emit("input-event", {}, { type: "mouseUp" });
+  const shownPage = async (): Promise<Contents> => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    return contents;
+  };
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("once after each click or Return, and never without one", async () => {
+    const contents = await shownPage();
+    expect(asks(contents)).toBe(false);
+    click(contents);
+    expect([asks(contents), asks(contents)]).toEqual([true, false]);
+    press(contents, { key: "Enter" });
+    expect([asks(contents), asks(contents)]).toEqual([true, false]);
+    for (const key of ["x", " "]) press(contents, { key });
+    expect(asks(contents)).toBe(false);
+  });
+  it("not when the press is two seconds ago", async () => {
+    const contents = await shownPage();
+    click(contents);
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 2_000);
+    expect(asks(contents)).toBe(false);
+  });
+  it("not from a frame, which doesn't use the press up", async () => {
+    const contents = await shownPage();
+    click(contents);
+    expect([asks(contents, COPY, false), asks(contents)]).toEqual([false, true]);
+  });
+  it("not the page a press led to, which can't open a window with it either", async () => {
+    const contents = await shownPage();
+    click(contents);
+    contents.emit("did-navigate-in-page", {}, "https://tidewater.example/#two", true);
+    expect(asks(contents)).toBe(true);
+    click(contents);
+    contents.emit("did-navigate", {}, "https://weather.example/");
+    expect(asks(contents)).toBe(false);
+    click(contents);
+    contents.emit("did-navigate", {}, "https://weather.example/two");
+    contents.openHandler({ url: "https://ferry.example/", disposition: "foreground-tab", referrer: { url: "", policy: "strict-origin-when-cross-origin" } } as never);
+    expect(browser.state().tabs).toHaveLength(1);
+    expect(tab()?.trouble).toEqual({ reason: "window", instead: false, site: "https://ferry.example" });
+  });
+  it("nor with a press that began in the page before", async () => {
+    const contents = await shownPage();
+    contents.emit("input-event", {}, { type: "mouseDown" });
+    contents.emit("did-navigate", {}, "https://weather.example/");
+    click(contents);
+    expect(asks(contents)).toBe(false);
+    contents.emit("input-event", {}, { type: "mouseDown" });
+    click(contents);
+    expect(asks(contents)).toBe(true);
+  });
+  it("nothing else, reading above all", async () => {
+    const contents = await shownPage();
+    click(contents);
+    for (const permission of ["clipboard-read", "deprecated-sync-clipboard-read", "media", "unknown"]) expect(asks(contents, permission)).toBe(false);
+    expect((electron.hooks.store.set.get("check") as () => boolean)()).toBe(false);
+  });
+  it("not while something lies over the page, nor from a tab that isn't the open one, nor after Studio left the screen", async () => {
+    const contents = await shownPage();
+    for (const cover of ["over", "dialog"]) {
+      click(contents);
+      browser.put(PLACE, cover);
+      expect(asks(contents)).toBe(false);
+      browser.put(PLACE, "none");
+    }
+    click(contents);
+    browser.put(null, "none");
+    expect(asks(contents)).toBe(false);
+    browser.put(PLACE, "none");
+    click(contents);
+    const other = await opened("https://weather.example/");
+    expect([asks(contents), asks(other)]).toEqual([false, false]);
+  });
+});
+
+describe("the keys for leaving", () => {
+  it("quit, hide and minimise work while a page has the keyboard, and the page never sees them", async () => {
+    const contents = await opened();
+    for (const key of ["q", "H", "m"]) expect(press(contents, { key, meta: true })).toBe(true);
+    expect(left).toEqual(["quit", "hide", "minimise"]);
+  });
+  it("a key held down is one press, and with another key it is the page's", async () => {
+    const contents = await opened();
+    expect(press(contents, { key: "q", meta: true, isAutoRepeat: true })).toBe(true);
+    for (const more of [{}, { meta: true, shift: true }, { meta: true, alt: true }, { control: true }]) expect(press(contents, { key: "q", ...more })).toBe(false);
+    expect(left).toEqual([]);
+  });
+  it("the rest of a long press is dropped in Studio too, where the question on quitting takes the keyboard", async () => {
+    await opened();
+    const inStudio = (input: Record<string, unknown>): boolean => press(window.webContents as unknown as (typeof electron.made)[number], input);
+    expect(inStudio({ key: "q", meta: true, isAutoRepeat: true })).toBe(true);
+    expect(inStudio({ key: "q", meta: true })).toBe(false);
+    expect(inStudio({ key: "q", isAutoRepeat: true })).toBe(false);
+  });
+  it("Windows has one for minimising alone", async () => {
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", leave: (how) => void left.push(how), platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    const contents = await opened();
+    for (const key of ["q", "h"]) expect(press(contents, { key, control: true })).toBe(false);
+    expect(press(contents, { key: "m", control: true })).toBe(true);
+    expect(left).toEqual(["minimise"]);
+  });
+
+  it("Linux has none for hiding, because Electron hides an app only on the Mac", async () => {
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", leave: (how) => void left.push(how), platform: "linux", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    const contents = await opened();
+    expect(["q", "h", "m"].map((key) => press(contents, { key, meta: true }))).toEqual([true, false, true]);
+    expect(left).toEqual(["quit", "minimise"]);
+  });
+});
+
 describe("a window a page opens", () => {
   const open = (contents: (typeof electron.made)[number], url: string, disposition = "foreground-tab"): unknown => contents.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url, disposition } as never);
 
@@ -502,6 +624,120 @@ describe("a window a page opens", () => {
     contents.emit("input-event", {}, { type: "mouseUp" });
     open(contents, "https://weather.example/", "background-tab");
     expect(browser.state()).toMatchObject({ open: 1, tabs: [{ id: 1 }, { id: 2 }] });
+  });
+
+  describe("without the owner's press", () => {
+    const line = { reason: "window", instead: false, site: "https://weather.example" };
+    const openIt = (site: unknown = line.site): void => browser.act({ do: "open-window", tab: 1, site });
+    const later = (ms: number): void => void vi.spyOn(performance, "now").mockReturnValue(performance.now() + ms);
+    afterEach(() => void vi.restoreAllMocks());
+
+    it("is held back and said, and opens at the owner's word", async () => {
+      const contents = await opened();
+      open(contents, "https://weather.example/today?token=1");
+      expect(browser.state().tabs).toHaveLength(1);
+      expect(tab()?.trouble).toEqual(line);
+      later(600);
+      openIt();
+      await settled();
+      expect(browser.state()).toMatchObject({ open: 2, tabs: [{ id: 1, trouble: null }, { id: 2 }] });
+      expect(electron.made.at(-1)?.loads).toEqual(["https://weather.example/today?token=1"]);
+      openIt();
+      expect(browser.state().tabs).toHaveLength(2);
+    });
+
+    it("no other window takes its place while the line stands, also after a press in the page", async () => {
+      const contents = await opened();
+      open(contents, "https://weather.example/");
+      open(contents, "https://other.example/");
+      contents.emit("input-event", {}, { type: "mouseUp" });
+      later(3_000);
+      open(contents, "https://other.example/");
+      expect(tab()?.trouble).toEqual(line);
+    });
+
+    it("only the site the owner saw opens, and not in the first moment", async () => {
+      const contents = await opened();
+      open(contents, "https://weather.example/");
+      openIt();
+      later(600);
+      openIt("https://other.example");
+      openIt(null);
+      expect(browser.state().tabs).toHaveLength(1);
+      openIt();
+      expect(browser.state().tabs).toHaveLength(2);
+    });
+
+    it("Not now takes the line away for good, until the owner presses something in the page", async () => {
+      const contents = await opened();
+      open(contents, "https://weather.example/");
+      browser.act({ do: "dismiss", tab: 1 });
+      later(3_000);
+      openIt();
+      open(contents, "https://weather.example/");
+      expect(browser.state().tabs).toMatchObject([{ trouble: null }]);
+      contents.emit("input-event", {}, { type: "mouseUp" });
+      later(3_000);
+      open(contents, "https://weather.example/");
+      expect(tab()?.trouble).toEqual(line);
+    });
+
+    it("is gone with the page that wanted it, and an address that isn't the web's isn't offered", async () => {
+      const contents = await opened();
+      open(contents, "http://localhost:4317/");
+      open(contents, "javascript:0");
+      open(contents, "");
+      expect(tab()?.trouble).toBeNull();
+      open(contents, "https://weather.example/");
+      contents.emit("did-navigate", {}, "https://tidewater.example/two");
+      later(600);
+      openIt();
+      expect(browser.state().tabs).toMatchObject([{ trouble: null }]);
+    });
+
+    it("asking hides no refusal, and doesn't take the place of one", async () => {
+      const contents = await opened();
+      open(contents, "https://weather.example/");
+      electron.hooks.store.emit("will-download", { preventDefault: () => undefined }, {}, contents);
+      expect(tab()?.trouble).toEqual({ reason: "download", instead: false });
+      contents.emit("input-event", {}, { type: "mouseUp" });
+      later(3_000);
+      open(contents, "https://weather.example/");
+      expect(tab()?.trouble).toEqual({ reason: "download", instead: false });
+    });
+
+    it("only a web page with a name a site can have is offered", async () => {
+      const contents = await opened();
+      for (const url of ["ws://weather.example/", `https://${"a.".repeat(200)}example/`]) open(contents, url);
+      expect(tab()?.trouble).toBeNull();
+    });
+
+    it("when the page takes its line away, no page takes a click for a moment, and not again and again", async () => {
+      const contents = await opened();
+      browser.put(PLACE, "none");
+      const above = (): boolean => window.views.length === 2 && window.views[1] !== "studio";
+      open(contents, "https://weather.example/");
+      expect(above()).toBe(true);
+      contents.emit("did-navigate", {}, "https://tidewater.example/two");
+      expect(above()).toBe(false);
+      later(600);
+      browser.put(PLACE, "none");
+      expect(above()).toBe(true);
+      contents.emit("input-event", {}, { type: "mouseUp" });
+      later(2_100);
+      open(contents, "https://weather.example/");
+      contents.emit("did-navigate", {}, "https://tidewater.example/three");
+      expect(above()).toBe(true);
+    });
+
+    it("past the most tabs the owner is told so", async () => {
+      const contents = await opened();
+      for (let i = 1; i < MOST_TABS; i += 1) browser.act({ do: "new" });
+      open(contents, "https://weather.example/");
+      later(600);
+      openIt();
+      expect(tab()?.trouble).toEqual({ reason: "too-many-tabs", instead: false });
+    });
   });
 
   it("isn't opened on a refused address or past the most tabs", async () => {
@@ -735,7 +971,7 @@ describe("the keyboard", () => {
 
   it("on Windows the menus' key is Control, and what types a letter with it is typing", async () => {
     window = studio();
-    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", leave: () => undefined, platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
     browser.attend(window as unknown as StudioWindow);
     const contents = await opened();
     browser.put(PLACE, "none");
@@ -778,11 +1014,13 @@ describe("the keyboard", () => {
 describe("the two stores", () => {
   /** Kept: shop.example and mail.example. A page's new tab stays kept only on the site it comes from. */
   const KEPT = /^https:\/\/(shop|mail)\.example\//;
+  const KEEPS_ENGINE = { on: false };
   let asked: unknown[][];
   let slow: Record<string, Promise<void>>;
   const used = vi.fn();
   beforeEach(() => {
     asked = [];
+    KEEPS_ENGINE.on = false;
     slow = {};
     used.mockClear();
     const own = window;
@@ -790,13 +1028,15 @@ describe("the two stores", () => {
       window: () => own as unknown as StudioWindow,
       tell: (state) => void told.push(state),
       menu: () => undefined,
+      search: () => "ecosia",
+      leave: () => undefined,
       platform: "darwin",
       lookup: async (host) => (await slow[host], [{ address: names[host] ?? "1.1.1.1", family: 4 }]),
       mostPlaces: 10,
       used,
       storeFor: (address, opener) => {
         asked.push([address, opener]);
-        const site = KEPT.exec(address)?.[0];
+        const site = KEPT.exec(address)?.[0] ?? (KEEPS_ENGINE.on && address.startsWith("https://www.ecosia.org/") ? "the engine" : undefined);
         return site !== undefined && (opener === undefined || KEPT.exec(opener)?.[0] === site) ? "kept" : "own";
       },
     });
@@ -827,7 +1067,7 @@ describe("the two stores", () => {
     expect([first, second].map((store) => (store?.set.get("proxy") as { proxyRules: string }).proxyRules)).toEqual(["http://127.0.0.1:4567", "http://127.0.0.1:4568"]);
     for (const store of [first, second]) {
       const decide = vi.fn();
-      (store?.set.get("request") as Listener)({} as never, "media" as never, decide as never);
+      (store?.set.get("request") as Listener)({} as never, "media" as never, decide as never, { isMainFrame: true } as never);
       expect(decide).toHaveBeenCalledWith(false);
       expect((store?.set.get("check") as () => boolean)()).toBe(false);
       expect((store?.set.get("device") as () => boolean)()).toBe(false);
@@ -854,6 +1094,25 @@ describe("the two stores", () => {
     await settled();
     expect(kept()).toEqual([undefined, undefined]);
     expect(asked).toEqual([]);
+  });
+
+  it("a window that was held back opens in the store a link from that page would, and is forgotten with the page", async () => {
+    const held = async (from: string, to: string): Promise<void> => {
+      const contents = await opened(from);
+      contents.openHandler({ referrer: { url: from, policy: "strict-origin-when-cross-origin" }, url: to, disposition: "foreground-tab" } as never);
+      const { open: tab, tabs } = browser.state();
+      expect(tabs.find((one) => one.id === tab)?.trouble?.reason).toBe("window");
+      vi.spyOn(performance, "now").mockReturnValue(performance.now() + 600);
+      browser.act({ do: "open-window", tab, site: new URL(to).origin });
+      vi.restoreAllMocks();
+      await settled();
+    };
+    await held("https://tidewater.example/", "https://shop.example/basket");
+    await held("https://shop.example/", "https://shop.example/basket");
+    await held("https://mail.example/", "https://weather.example/");
+    expect(kept()).toEqual([undefined, undefined, true, true, true, undefined]);
+    browser.end("kept");
+    expect(JSON.stringify(browser.state())).not.toContain("mail.example");
   });
 
   it("from a kept page the same site stays kept, and everything else opens as an ordinary tab", async () => {
@@ -901,6 +1160,88 @@ describe("the two stores", () => {
     browser.act({ do: "open", tab: 2, words: "https://weather.example/" });
     await settled();
     expect(kept()).toEqual([undefined, undefined]);
+  });
+
+  it("a held-back window goes when its tab moves to the other store, and a frame of another site gets no kept one", async () => {
+    const holds = (contents: (typeof electron.made)[number], url: string, opener: string): void => void contents.openHandler({ referrer: { url: opener, policy: "strict-origin-when-cross-origin" }, url, disposition: "foreground-tab" } as never);
+    const says = (id: number, site: string): void => {
+      vi.spyOn(performance, "now").mockReturnValue(performance.now() + 600);
+      browser.act({ do: "open-window", tab: id, site });
+      vi.restoreAllMocks();
+    };
+    const plain = await opened("https://news.example/");
+    holds(plain, "https://weather.example/", "https://news.example/");
+    expect(tab()?.trouble?.reason).toBe("window");
+    browser.move(1, "kept");
+    await settled();
+    (electron.made.at(-1) as (typeof electron.made)[number]).emit("did-navigate", {}, "https://news.example/");
+    expect([kept(), tab()?.trouble]).toEqual([[true], null]);
+    says(1, "https://weather.example");
+    expect(kept()).toEqual([true]);
+    const shop = await opened("https://shop.example/");
+    holds(shop, "https://shop.example/basket", "https://ads.example/");
+    says(2, "https://shop.example");
+    await settled();
+    expect(kept()).toEqual([true, true, undefined]);
+  });
+
+  it("words go to the search engine in an ordinary tab, also when the owner stays signed in to its site", async () => {
+    KEEPS_ENGINE.on = true;
+    const shop = await opened("https://shop.example/");
+    browser.act({ do: "open", tab: 1, words: "tide tables" });
+    await settled();
+    expect([shop.destroyed, kept(), tab()?.address]).toEqual([true, [undefined], "https://www.ecosia.org/search?q=tide%20tables"]);
+    browser.act({ do: "open", tab: 1, words: "www.ecosia.org" });
+    await settled();
+    expect(kept()).toEqual([true]);
+  });
+
+  it("after the open tab went with its store, no page takes a click for a moment, also when Studio lay over it", async () => {
+    await opened("https://weather.example/");
+    await opened("https://shop.example/");
+    browser.put(PLACE, "over");
+    browser.end("kept");
+    browser.put(PLACE, "none");
+    expect(browser.state().open).toBe(1);
+    expect(window.views.at(-1)).toBe("studio");
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 600);
+    browser.put(PLACE, "none");
+    vi.restoreAllMocks();
+    expect(window.views.at(-1)).not.toBe("studio");
+  });
+
+  it("a store that goes with the only tab costs no click: the owner may press \"locked tab\" at once", async () => {
+    browser.attend(window as unknown as StudioWindow);
+    await opened("https://shop.example/");
+    browser.put(PLACE, "over");
+    browser.end("kept");
+    const preventDefault = vi.fn();
+    (window.webContents as unknown as { emit: (name: string, ...given: unknown[]) => void }).emit("before-mouse-event", { preventDefault }, { type: "mouseDown" });
+    expect(preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("a store that goes while the owner is elsewhere in Studio costs no click there", async () => {
+    await opened("https://weather.example/");
+    await opened("https://shop.example/");
+    browser.put(null, "none");
+    browser.end("kept");
+    browser.put(PLACE, "none");
+    expect(window.views.at(-1)).not.toBe("studio");
+  });
+
+  it("a kept page copies by the same rule: once for a click in it, as the open tab", async () => {
+    const asks = (contents: (typeof electron.made)[number], permission = "clipboard-sanitized-write"): unknown => {
+      const decide = vi.fn();
+      (electron.hooks.stores.get("studio-kept-tabs")?.set.get("request") as Listener)(contents as never, permission as never, decide as never, { isMainFrame: true } as never);
+      return decide.mock.calls[0]?.[0];
+    };
+    const shop = await opened("https://shop.example/");
+    expect(asks(shop)).toBe(false);
+    shop.emit("input-event", {}, { type: "mouseUp" });
+    expect(["clipboard-read", "clipboard-sanitized-write", "clipboard-sanitized-write"].map((one) => asks(shop, one))).toEqual([false, true, false]);
+    shop.emit("input-event", {}, { type: "mouseUp" });
+    browser.end("kept");
+    expect(asks(shop)).toBe(false);
   });
 
   it("a page that moves itself stays where it is; an address the owner types may change the store, with a new page and no way back", async () => {
@@ -1111,6 +1452,12 @@ describe("the two stores", () => {
     expect(used).not.toHaveBeenCalled();
     shop.emit("input-event", {}, { type: "mouseMove" });
     expect(used).toHaveBeenCalledTimes(1);
+    // Also a key that Studio takes, and the mouse in a frame of another site: neither comes as an `input-event`.
+    press(plain, { key: "m", meta: true });
+    press(shop, { key: "m", meta: true });
+    expect(used).toHaveBeenCalledTimes(2);
+    shop.emit("before-mouse-event", { preventDefault: () => undefined }, { type: "mouseDown" });
+    expect(used).toHaveBeenCalledTimes(3);
   });
 
   it("hears a kept page only while it is in sight, sounds, and Studio is in front", async () => {

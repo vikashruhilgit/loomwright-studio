@@ -1,9 +1,19 @@
 // What the owner typed in the address field: an address to open, or words to search for (D263).
 import { isIP } from "node:net";
+import type { SearchEngine } from "../../src/api/contract";
 import { bareHost } from "./addresses";
 
-/** The owner's first choice of D263. Changing it comes with its setting. */
-const searchFor = (words: string): string => `https://duckduckgo.com/?q=${encodeURIComponent(words)}`;
+/** Each engine's own page for a search. The words go at the end. */
+const SEARCH_PAGES: Readonly<Record<SearchEngine, string>> = {
+  duckduckgo: "https://duckduckgo.com/?q=",
+  google: "https://www.google.com/search?q=",
+  bing: "https://www.bing.com/search?q=",
+  brave: "https://search.brave.com/search?q=",
+  ecosia: "https://www.ecosia.org/search?q=",
+};
+
+/** A search with this engine, which Studio makes of the owner's words. */
+export const isSearch = (address: string, engine: SearchEngine): boolean => address.startsWith(SEARCH_PAGES[engine]);
 
 /** Written like a place: `name.example`, `localhost`, a number address, each with or without a port. */
 function namesPlace(text: string): boolean {
@@ -29,7 +39,7 @@ function holdsName(address: string): boolean {
 }
 
 /** The address to open. A place on this computer stays an address, so that it is refused here and never sent to a search engine. */
-export function addressFor(typed: string): string | undefined {
+export function addressFor(typed: string, engine: SearchEngine): string | undefined {
   const text = typed.trim();
   if (text === "") return undefined;
   // `about:`, `file:`, `javascript:` and the like are kept as they are: the check that follows refuses them.
@@ -43,5 +53,5 @@ export function addressFor(typed: string): string | undefined {
   if (/^(?:~?\/|[a-z]:[\\/]|\\\\)/i.test(text)) return `file:${text}`;
   if (/^::1(?:[/?#]|$)/.test(text)) return "https://[::1]";
   if (isIP(text) === 6) return `https://[${text}]`;
-  return namesPlace(text) ? `https://${text}` : searchFor(text);
+  return namesPlace(text) ? `https://${text}` : SEARCH_PAGES[engine] + encodeURIComponent(text);
 }

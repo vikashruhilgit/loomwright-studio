@@ -1,7 +1,7 @@
 // The owner's own tabs as the window knows them (D263). The main process has them; this is the one copy the sidebar, the row and the
 // page all read, so they can't disagree. Nothing here goes to the kernel: no address, title or number of tabs.
 import { useSyncExternalStore } from "react";
-import type { OwnTab, OwnTabReason, OwnTabsAction, OwnTabsState, StudioBridge } from "../../api/contract";
+import type { OwnTab, OwnTabReason, OwnTabsAction, OwnTabsState, SearchEngine, StudioBridge } from "../../api/contract";
 import { WORDS } from "../../platform/words";
 
 const NONE: OwnTabsState = Object.freeze({ tabs: [], open: null, keyboard: false });
@@ -86,6 +86,8 @@ export function siteOf(address: string): string {
 }
 export const tabName = (tab: OwnTab): string => tab.title || siteOf(tab.address) || "New tab";
 
+export const ENGINE_NAMES: Readonly<Record<SearchEngine, string>> = { duckduckgo: "DuckDuckGo", google: "Google", bing: "Bing", brave: "Brave", ecosia: "Ecosia" };
+
 const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: string]>> = {
   "not-web": ["This isn't a web address", "Studio opens addresses that start with https:// or http://."],
   "private-address": [`This address is on ${WORDS.computer} or your own network`, "Studio doesn't open those, so that no web page can reach them through it."],
@@ -97,6 +99,8 @@ const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: st
   download: ["Studio can't download files yet", "Open the page in your other browser for that."],
   "not-a-page": ["Studio can't show PDF files yet", "Open the address in your other browser for that."],
   "outside-app": ["The page wanted to open another app", "Studio doesn't let pages do that."],
+  // Its line says where the window leads instead.
+  window: ["This page wants to open a window", "Studio opens it only if you say so."],
   "too-many-tabs": ["Studio keeps up to 30 tabs open", "Close one first."],
 };
 export const troubleText = (reason: OwnTabReason): readonly [title: string, more: string] => SENTENCES[reason];

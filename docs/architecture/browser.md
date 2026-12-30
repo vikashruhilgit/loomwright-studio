@@ -195,7 +195,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 - A page in an ordinary tab can't open a kept tab, whatever address it names.
 - What a kept page opens in a new tab stays kept only if `storeFor` says so. It is asked with the page or frame that opens it, as Chromium names it, so that a frame of another site can't pass for the page around it. Where Chromium names none, and for the rest, it is an ordinary tab without the kept cookies.
-- Only an address the owner types can move a tab to the other store. It gets a new page there and loses its way back. Enter on the address that already stands there never leads into the kept store, because the page may have chosen it.
+- Only an address the owner types, or "I'm signed in", can move a tab to the kept store. It gets a new page there and loses its way back. Words to search for always go to an ordinary tab, also when the owner stays signed in to the search engine's site. Enter on the address that already stands there never leads into the kept store, because the page may have chosen it.
 - A kept page that moves itself to another site stays in the kept store, so the separation isn't complete.
 - A tab that comes back after an unlock waits: nothing of it loads until the owner picks it, and it never comes forward by itself.
 - `end("kept")` closes the kept tabs and their proxy together. It doesn't empty the store: whoever does says so with `emptied`.
@@ -205,11 +205,16 @@ The main process also remembers which sites a store's pages and frames asked for
 | What a page can't have | How |
 |---|---|
 | An address on this computer or its own network | Refused before anything is asked for, for the page and all its parts, WebSockets too; names are looked up and judged again by the proxy when it connects |
-| Any permission or device, a certificate, a site password's pop-up | Refused without a question |
+| Any permission or device but copying, a certificate, a site password's pop-up | Refused without a question |
+| Copying by a page's own button | Text, formatted text and pictures, once for each click or Return of the owner's in that page, never in the one before it, within two seconds, while it is the open tab and nothing lies over it. Never for a frame. Reading what the owner copied, and formats a page makes up, are refused |
 | A download, a PDF, another app, a dialog of its own, a background worker | Refused; the first three are said, once until the owner presses something in that page |
 | Pages fetched or drawn ahead or packed by their site, floating video windows, and the windows that hand a site files or folders to read and write | Refused, or switched off in Chromium for these pages. A form's own "choose a file" works, as the owner picks the file |
-| A window | It becomes a tab beside it, only within two seconds of the owner's click or Enter in that page, and one for each |
+| A window | It becomes a tab beside it, only within two seconds of the owner's click or Enter in that page, not in the one before it, and one for each. Without that it is held back, and the owner is asked |
 | More than 30 tabs | The owner is told to close one |
+
+**What a page can do with the clipboard.** Copying needs a secure page, as in Chromium. Formatted text lands as the page wrote it, scripts included, and an SVG picture may too; a PNG picture lands as its pixels. Studio says yes once for each press, but isn't told what is copied or when it lands. A page can also copy in ways Chromium decides on without asking Studio, and could before that. So a page can replace what the owner copied after they click or copy in it: several times, and also some time later, as long as it is open. It can't see what they copied elsewhere, unless they paste it there. The ways without Studio's yes were tried in another Chromium, not in Studio.
+
+**A window that was held back** is said in one line above the page, with the site it leads to and "Open it" or "Not now". The line comes once until the owner presses something in the page, and only for a web address Studio may open. While it stands, the page can't put another window in its place, and "Open it" opens only the site the owner saw. It takes no press in its first half second, because it moves the page down under the owner's mouse. A new page takes the line away, and then nothing takes a click for half a second. A refusal takes the line's place, never the other way round. The line names the first address only: a site can pass the owner on, and the address row then shows where they are. A frame can ask too, and the line says "this page" all the same.
 
 Wright's closed list, `robots.txt` and limits of size and time don't apply here: they are about software that reads.
 
@@ -219,11 +224,11 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 **A page can't flood the window:** changes are told at most ten times a second, and only what changed. Pages are silent while Studio has no window; they end when Studio quits.
 
-**Keys.** While the page has the keyboard, the keys that Studio itself needs go to Studio (the screens, the command palette, Pause all, new tab, address, close, reload), and the menu key with `[` or `]` goes back or forward in the page. The page gets all others.
+**Keys.** While the page has the keyboard, the keys that Studio itself needs go to Studio (the screens, the command palette, Pause all, new tab, address, close, reload), and the menu key with `[` or `]` goes back or forward in the page. The keys for quitting, hiding and minimising are taken before the page sees them, so no page can keep them. On Windows that is the one for minimising, and on Linux, where only unpackaged runs have these tabs, not the one for hiding: Electron hides an app only on the Mac. A key held down is one press, also when the question on quitting takes the keyboard meanwhile. On a keyboard without Latin letters it isn't tried whether Studio knows these keys and its own. The page gets all others.
 
-**What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to DuckDuckGo.
+**What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to the search engine chosen in Settings, This Mac: DuckDuckGo unless the owner picks Google, Bing, Brave or Ecosia (`SEARCH_ENGINES`). The list is fixed, because whatever stands there gets every search.
 
-**Not built yet:** Ask Wright, the settings, the camera and microphone question, downloads, PDFs, full screen, and sign-in windows that must talk to the page that opened them.
+**Not built yet:** Ask Wright, the camera and microphone question, downloads, PDFs, full screen, and sign-in windows that must talk to the page that opened them.
 
 Tests: `owner-browser.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
 

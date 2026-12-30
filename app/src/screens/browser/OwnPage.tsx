@@ -3,13 +3,14 @@
 // (a dialog, the command palette, a message, a tip) the page goes below, and shows through the box.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
-import type { OwnTab, PageCover, StudioBridge, WindowPlace } from "../../api/contract";
+import { SEARCH_ENGINES } from "../../api/contract";
+import type { OwnTab, PageCover, SearchEngine, StudioBridge, WindowPlace } from "../../api/contract";
 import { modalOpen } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { EyeButton } from "./EyePopup";
-import { act, shownAddress, tabName, troubleText } from "./own-tabs";
+import { ENGINE_NAMES, act, shownAddress, tabName, troubleText } from "./own-tabs";
 
 const LOOK_EVERY_MS = 100;
 /** How far apart the points are that are looked at for something over the page. Nothing Studio lays there is smaller. */
@@ -123,6 +124,23 @@ function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTa
         ) : null}
       </section>
     );
+  const { site } = tab.trouble;
+  if (site !== undefined)
+    return (
+      <div className="own-note" role="alert" data-testid="own-note">
+        <p>
+          <b>{title}.</b> It leads to {shownAddress(site)}
+        </p>
+        <div className="own-note-acts">
+          <Button size="row" onClick={() => act(api, { do: "open-window", tab: tab.id, site })}>
+            Open it
+          </Button>
+          <Button size="row" onClick={() => act(api, { do: "dismiss", tab: tab.id })}>
+            Not now
+          </Button>
+        </div>
+      </div>
+    );
   return (
     <div className="own-note" role="alert" data-testid="own-note">
       <p>
@@ -136,9 +154,20 @@ function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTa
 }
 
 function NewTab({ api }: { readonly api: StudioBridge }) {
+  const [engine, setEngine] = useState<SearchEngine | undefined>(undefined);
+  useEffect(() => {
+    let over = false;
+    api.prefs?.get().then(
+      (prefs) => !over && setEngine(prefs.searchEngine ?? SEARCH_ENGINES[0]),
+      () => undefined,
+    );
+    return () => {
+      over = true;
+    };
+  }, [api]);
   return (
     <section className="own-new" data-testid="own-new">
-      <p>Words go to DuckDuckGo. An address opens the page.</p>
+      <p>Words go to {engine === undefined ? "your search engine" : ENGINE_NAMES[engine]}. An address opens the page.</p>
       <p>These pages are yours: Wright can&apos;t see them. When you quit Studio they close, and sites forget you{api.keptTabs === undefined ? "" : ", except those you stay signed in to"}.</p>
     </section>
   );

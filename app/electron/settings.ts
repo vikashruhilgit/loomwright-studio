@@ -22,7 +22,8 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { app, nativeTheme, shell } from "electron";
-import type { AppPreferences, AppPreferencesPatch, BrowserTaskPlace, ThemePreference } from "../src/api/contract";
+import { SEARCH_ENGINES } from "../src/api/contract";
+import type { AppPreferences, AppPreferencesPatch, BrowserTaskPlace, SearchEngine, ThemePreference } from "../src/api/contract";
 import { writeAtomically } from "./write-atomically";
 
 export const PREFS_DIR_ENV = "STUDIO_APP_PREFS_DIR";
@@ -39,6 +40,8 @@ export interface StoredPreferences {
   readonly theme: ThemePreference;
   /** Where a browser task starts (D230). Absent is the background: a file from before this setting has none. */
   readonly browserTasks?: BrowserTaskPlace;
+  /** Absent is the first engine (D263). */
+  readonly searchEngine?: SearchEngine;
 }
 
 export const DEFAULT_PREFERENCES: StoredPreferences = Object.freeze({ notifications: true, theme: "system" });
@@ -60,6 +63,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isTheme = (value: unknown): value is ThemePreference => typeof value === "string" && (THEMES as readonly string[]).includes(value);
 
 const isTaskPlace = (value: unknown): value is BrowserTaskPlace => value === "background" || value === "window";
+const isSearchEngine = (value: unknown): value is SearchEngine => (SEARCH_ENGINES as readonly unknown[]).includes(value);
 
 /** Reads `prefs.json`'s text: the defaults for anything that is not exactly a valid file. */
 export function parseStoredPreferences(text: string | undefined): StoredPreferences {
@@ -71,20 +75,21 @@ export function parseStoredPreferences(text: string | undefined): StoredPreferen
     return DEFAULT_PREFERENCES;
   }
   if (!isRecord(parsed) || typeof parsed.notifications !== "boolean" || !isTheme(parsed.theme)) return DEFAULT_PREFERENCES;
-  return { notifications: parsed.notifications, theme: parsed.theme, ...(isTaskPlace(parsed.browserTasks) ? { browserTasks: parsed.browserTasks } : {}) };
+  return { notifications: parsed.notifications, theme: parsed.theme, ...(isTaskPlace(parsed.browserTasks) ? { browserTasks: parsed.browserTasks } : {}), ...(isSearchEngine(parsed.searchEngine) ? { searchEngine: parsed.searchEngine } : {}) };
 }
 
-const PATCH_KEYS = ["launchAtLogin", "notifications", "theme", "browserTasks"] as const;
+const PATCH_KEYS = ["launchAtLogin", "notifications", "theme", "browserTasks", "searchEngine"] as const;
 
 /** A patch the renderer sent, or `undefined` when it is anything but known keys with valid values. Never throws. */
 export function validatePatch(patch: unknown): AppPreferencesPatch | undefined {
   if (!isRecord(patch)) return undefined;
   for (const key of Object.keys(patch)) if (!(PATCH_KEYS as readonly string[]).includes(key)) return undefined;
-  const { launchAtLogin, notifications, theme, browserTasks } = patch;
+  const { launchAtLogin, notifications, theme, browserTasks, searchEngine } = patch;
   if (launchAtLogin !== undefined && typeof launchAtLogin !== "boolean") return undefined;
   if (notifications !== undefined && typeof notifications !== "boolean") return undefined;
   if (theme !== undefined && !isTheme(theme)) return undefined;
   if (browserTasks !== undefined && !isTaskPlace(browserTasks)) return undefined;
+  if (searchEngine !== undefined && !isSearchEngine(searchEngine)) return undefined;
   // A key that is present must carry a value: `{ theme: undefined }` is not a patch.
   for (const key of Object.keys(patch)) if (patch[key] === undefined) return undefined;
   return {
@@ -92,6 +97,7 @@ export function validatePatch(patch: unknown): AppPreferencesPatch | undefined {
     ...(notifications === undefined ? {} : { notifications }),
     ...(theme === undefined ? {} : { theme }),
     ...(browserTasks === undefined ? {} : { browserTasks }),
+    ...(searchEngine === undefined ? {} : { searchEngine }),
   };
 }
 
@@ -144,6 +150,8 @@ export interface Preferences {
   get(): Promise<AppPreferences>;
   /** `patch` is untrusted: a patch that is not known keys with valid values changes nothing. */
   set(patch: unknown): Promise<AppPreferences>;
+  /** Where the owner's searches go, as last chosen. The first engine until `load` is done. */
+  searchEngine(): SearchEngine;
   /** Opens the data dir the main process resolved. Takes no argument on purpose. */
   revealDataDir(): Promise<boolean>;
 }
@@ -238,10 +246,12 @@ export function createPreferences(options: PreferencesOptions): Preferences {
     notifications: stored.notifications,
     theme: stored.theme,
     ...(stored.browserTasks === undefined ? {} : { browserTasks: stored.browserTasks }),
+    ...(stored.searchEngine === undefined ? {} : { searchEngine: stored.searchEngine }),
   });
 
   return {
     load,
+    searchEngine: () => stored.searchEngine ?? SEARCH_ENGINES[0],
     async get() {
       await load();
       return snapshot();
@@ -253,10 +263,11 @@ export function createPreferences(options: PreferencesOptions): Preferences {
         if (valid === undefined) return snapshot();
         if (valid.launchAtLogin !== undefined) await setLoginItem(valid.launchAtLogin);
         const place = valid.browserTasks ?? stored.browserTasks;
-        const next: StoredPreferences = { notifications: valid.notifications ?? stored.notifications, theme: valid.theme ?? stored.theme, ...(place === undefined ? {} : { browserTasks: place }) };
+        const engine = valid.searchEngine ?? stored.searchEngine;
+        const next: StoredPreferences = { notifications: valid.notifications ?? stored.notifications, theme: valid.theme ?? stored.theme, ...(place === undefined ? {} : { browserTasks: place }), ...(engine === undefined ? {} : { searchEngine: engine }) };
         let why: string | undefined;
-        const chosen = valid.notifications !== undefined || valid.theme !== undefined || valid.browserTasks !== undefined;
-        if (next.notifications !== stored.notifications || next.theme !== stored.theme || next.browserTasks !== stored.browserTasks || (unsaved && chosen)) {
+        const chosen = valid.notifications !== undefined || valid.theme !== undefined || valid.browserTasks !== undefined || valid.searchEngine !== undefined;
+        if (next.notifications !== stored.notifications || next.theme !== stored.theme || next.browserTasks !== stored.browserTasks || next.searchEngine !== stored.searchEngine || (unsaved && chosen)) {
           // The theme first: it takes effect at once, before the file is written.
           nativeTheme.themeSource = next.theme;
           stored = next;

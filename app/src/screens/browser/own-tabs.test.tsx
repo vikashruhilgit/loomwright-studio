@@ -110,13 +110,13 @@ describe("the list", () => {
 });
 
 describe("the row", () => {
-  it("a new tab is ready to be typed in, and Enter opens the words", () => {
+  it("a new tab is ready to be typed in, and Enter opens the words", async () => {
     draw({ tabs: [tab(1)], open: 1 });
     expect(document.activeElement).toBe(field());
     fireEvent.change(field(), { target: { value: " winter boats " } });
     fireEvent.submit(field());
     expect(did).toEqual([{ do: "open", tab: 1, words: "winter boats" }]);
-    expect(page.getByTestId("own-new").textContent).toContain("Words go to DuckDuckGo.");
+    await waitFor(() => expect(page.getByTestId("own-new").textContent).toContain("Words go to DuckDuckGo."));
   });
 
   it("shows where the page is, the whole address once it is pressed, and Escape puts it back", () => {
@@ -251,6 +251,15 @@ describe("when there is no page", () => {
     expect(page.getByTestId("own-page")).toBeTruthy();
     fireEvent.click(within(page.getByTestId("own-note")).getByRole("button", { name: "OK" }));
     expect(did).toEqual([{ do: "dismiss", tab: 1 }]);
+  });
+
+  it("a window that was held back says where it leads, and the owner opens it or doesn't", () => {
+    draw({ tabs: [{ ...BOATS, trouble: { reason: "window", instead: false, site: "https://harbour-map.example" } }], open: 1 });
+    const note = page.getByTestId("own-note");
+    expect(note.textContent).toContain("This page wants to open a window. It leads to harbour-map.example");
+    fireEvent.click(within(note).getByRole("button", { name: "Open it" }));
+    fireEvent.click(within(note).getByRole("button", { name: "Not now" }));
+    expect(did).toEqual([{ do: "open-window", tab: 1, site: "https://harbour-map.example" }, { do: "dismiss", tab: 1 }]);
   });
 
   it("there are words for every reason", () => {
