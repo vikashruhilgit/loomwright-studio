@@ -45,7 +45,7 @@ export const mayKeepSignIns = (isPackaged: boolean, platform: NodeJS.Platform): 
 /** The owner's tabs. Nothing starts until the owner opens an address. No one else gets hold of it. `signedIn` says which of them are kept. */
 export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, given: Pick<OwnerBrowserOptions, "window" | "tell" | "menu" | "search" | "leave">, signedIn: () => SignedInSites | undefined): OwnerBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  const options: OwnerBrowserOptions = { ...given, storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", used: () => signedIn()?.used() };
+  const options: OwnerBrowserOptions = { ...given, storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", mayFollow: (from, to, byLink) => signedIn()?.mayFollow(from, to, byLink) ?? false, used: () => signedIn()?.used() };
   const tabs = createOwnerBrowser(seam === undefined ? options : { ...options, lookup: seam.lookup, testPort: seam.testPort });
   if (seam !== undefined) (globalThis as Record<string, unknown>)[OWN_TABS_TEST_HANDLE] = tabs;
   return tabs;
