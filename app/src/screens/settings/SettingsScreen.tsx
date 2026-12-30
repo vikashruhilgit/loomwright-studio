@@ -55,6 +55,7 @@ import {
   themeDescription,
 } from "./model";
 import { KernelUpdateRow } from "../../shell/KernelUpdate";
+import { StuckSection } from "../health/StuckSection";
 import { PowerSection } from "../power/PowerSection";
 import { FenceSection } from "./FenceSection";
 import { BrowserSection } from "./BrowserSection";
@@ -70,7 +71,7 @@ import { ThreadsSection } from "./ThreadsSection";
 import { WrightAccessSection } from "./WrightAccessSection";
 import { MISSING_TOOLS_HEADING, WRIGHT_SETTINGS_FILE, type WrightToolsView, missingToolWords, toolPolicyStatusText, wrightToolsSummary } from "./tool-policy";
 import { prefFailureToast } from "./prefs-failure";
-import { useSettingsRead, usePreferences } from "./useSettings";
+import { useNotificationsSwitch, useSettingsRead, usePreferences } from "./useSettings";
 import { WorkspacesSection } from "./WorkspacesSection";
 import "./settings.css";
 import { platform } from "../../platform/platform";
@@ -164,6 +165,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
   }, [live, unanswered, refetch]);
 
   const { prefs, change, reveal: revealFolder } = preferences;
+  const notifications = useNotificationsSwitch(api, view?.notificationsOn, refetch);
   const prefsReady = preferences.available && prefs !== undefined;
   const reveal = useCallback(async () => {
     if (offline) return;
@@ -172,21 +174,21 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
 
   // Palette commands: registered while mounted, read through a ref so a handler is never stale. The two toggles'
   // titles name the action they would take, so the screen registers again when a switch changes.
-  const state = useRef({ offline, prefsReady, prefs, reveal, change });
-  state.current = { offline, prefsReady, prefs, reveal, change };
+  const state = useRef({ offline, prefsReady, prefs, reveal, change, notifications });
+  state.current = { offline, prefsReady, prefs, reveal, change, notifications };
   const loginOn = prefs?.launchAtLogin.enabled;
-  const notificationsOn = prefs?.notifications;
+  const notificationsOn = notifications.on;
   useEffect(
     () =>
       registry.register(
         SETTINGS_OWNER,
         settingsCommands(
-          () => ({ offline: state.current.offline, prefsReady: state.current.prefsReady }),
+          () => ({ offline: state.current.offline, prefsReady: state.current.prefsReady, notificationsReady: state.current.notifications.on !== undefined }),
           () => ({
             setTheme: (theme) => said(state.current.change("theme", { theme })),
             reveal: () => state.current.reveal(),
             toggleLogin: () => said(state.current.change("login", { launchAtLogin: state.current.prefs?.launchAtLogin.enabled !== true })),
-            toggleNotifications: () => said(state.current.change("notifications", { notifications: state.current.prefs?.notifications !== true })),
+            toggleNotifications: () => said(state.current.notifications.set(state.current.notifications.on !== true)),
           }),
           { launchAtLogin: loginOn, notifications: notificationsOn },
         ),
@@ -285,7 +287,6 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
             <h2 className="settings-label" id="settings-h-app">
               This app
             </h2>
-            <span className="settings-cap">Kept in the app's own settings, not in the kernel</span>
           </div>
           {unavailable ? (
             <p className="settings-notice" data-tone={preferences.available ? "danger" : "neutral"} role={preferences.available ? "alert" : undefined} data-testid={preferences.available ? IDS.prefsError : IDS.prefsUnavailable}>
@@ -316,15 +317,15 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
               <span className="settings-ttext">
                 <b>Notifications</b>
                 <span className="settings-cap">{NOTIFICATIONS_DESCRIPTION}</span>
-                <NotSaved failure={preferences.failures.notifications} />
+                <NotSaved failure={notifications.failure} />
               </span>
               <Switch
-                checked={prefs?.notifications === true}
-                label={`Notifications is ${prefs?.notifications === true ? "on" : "off"}`}
-                busy={preferences.busy.has("notifications")}
-                disabled={controlsOff}
+                checked={notifications.on === true}
+                label={`Notifications is ${notifications.on === true ? "on" : "off"}`}
+                busy={notifications.busy}
+                disabled={offline || notifications.on === undefined}
                 testId={IDS.notifications}
-                onToggle={() => void change("notifications", { notifications: prefs?.notifications !== true })}
+                onToggle={() => void notifications.set(notifications.on !== true)}
               />
             </li>
             <li>
@@ -355,6 +356,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         </section>
         <BrowserSection api={api} preferences={preferences} />
         <PowerSection api={api} offline={offline} active={show("mac")} />
+        <StuckSection api={api} offline={offline} active={show("mac")} />
         </div>
         <div hidden={!show("talk")}>
           {platform() === "windows" ? (

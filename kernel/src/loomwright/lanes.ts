@@ -36,6 +36,7 @@ import { execFileSync } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { held } from "../loop/holds.js";
 import { execWorkSync, signalWork, spawnWork } from "../sessions/work-user.js";
 
 /** Loomwright's lane script under an install. */
@@ -588,7 +589,7 @@ export const PS_TIMEOUT_MS = 5_000;
 /** Runs `/bin/ps` with `args`, as `execFileSync` does: its stdout, or a throw carrying `status`, `signal`, `code`, `stdout`. */
 export type PsExec = (args: readonly string[]) => string;
 
-const realPsExec: PsExec = (args) => execFileSync("/bin/ps", [...args], { encoding: "utf8", timeout: PS_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] });
+const realPsExec: PsExec = (args) => held("ps", () => execFileSync("/bin/ps", [...args], { encoding: "utf8", timeout: PS_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] }));
 
 /**
  * A `PsRead` over `exec`: one `ps -ww -o lstart= -o command= -p <pid>` (one process spawn, not two: it runs on the
@@ -614,8 +615,32 @@ export function psReadWith(exec: PsExec): PsRead {
   };
 }
 
-/** The real read. */
+/** The real read, made now: what a signal, a relaunch or any other act on a lane rests on. */
 export const psRead: PsRead = psReadWith(realPsExec);
+
+/** How long `psShared` keeps what it read. */
+export const PS_SHARED_MS = 1_000;
+
+/**
+ * `read`, its answer about a pid shared for `PS_SHARED_MS`: the passes of one loop tick ask about the same lanes, and each
+ * read holds the loop. Only for what is shown or waited for, never before a signal. A lane that starts has a new pid, so
+ * it is always read; one that just ended may read as running for that second. A failed read is not kept.
+ */
+export function psSharedWith(read: PsRead, now: () => number = () => performance.now()): PsRead {
+  const kept = new Map<number, { readonly until: number; readonly seen: ReturnType<PsRead> }>();
+  return (pid) => {
+    const at = now();
+    const had = kept.get(pid);
+    if (had !== undefined && at < had.until) return had.seen;
+    for (const [p, k] of kept) if (at >= k.until) kept.delete(p);
+    const seen = read(pid);
+    kept.set(pid, { until: at + PS_SHARED_MS, seen });
+    return seen;
+  };
+}
+
+/** `psRead`, shared. */
+export const psShared: PsRead = psSharedWith(psRead);
 
 /** Whitespace folded, as Loomwright's `_trim_ws` compares `lstart`. */
 const fold = (s: string): string => s.replace(/\s+/g, " ").trim();
@@ -783,7 +808,7 @@ export function runFileWorkFinished(text: string): boolean {
 export function readLanesOf(
   checkout: string,
   parentRunId: string,
-  ps: PsRead = psRead,
+  ps: PsRead = psShared,
   nowMs: number = Date.now(),
 ): { readonly live: LiveLane[]; readonly states: readonly { readonly lane: string; readonly state: LaneKernelState; readonly answer_held?: true }[]; readonly counts: LaneCounts | null } | undefined {
   const table = readLaneTable(checkout, parentRunId);
@@ -833,7 +858,7 @@ export function readLanesOf(
 }
 
 /** The lanes of `parentRunId` still in flight (`readLanesOf`'s `live`); `[]` with no table, `undefined` when unreadable. */
-export function liveLanesOf(checkout: string, parentRunId: string, ps: PsRead = psRead, nowMs: number = Date.now()): LiveLane[] | undefined {
+export function liveLanesOf(checkout: string, parentRunId: string, ps: PsRead = psShared, nowMs: number = Date.now()): LiveLane[] | undefined {
   return readLanesOf(checkout, parentRunId, ps, nowMs)?.live;
 }
 
@@ -901,6 +926,15 @@ async function endPhases(deps: StopLaneDeps, row: LaneTableRow, before: readonly
     await deps.sleep(500);
   }
   return { ended: words(live.filter((p) => !left.includes(p))), left: words(left) };
+}
+
+/** Whether the lane's own process or one of its phases runs, or can't be read. Signals nothing. */
+export function laneMayRun(row: LaneTableRow, ps: PsRead): boolean {
+  try {
+    return laneProcAlive(row, ps) || phaseProcsOf(row).some((p) => phaseProcAlive(row, p, ps));
+  } catch {
+    return true;
+  }
 }
 
 /** What a lane stop did. */

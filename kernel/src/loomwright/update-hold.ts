@@ -450,7 +450,7 @@ export function cancelUpdateHold(deps: PluginUpdateDeps): HoldAnswer {
 // ---- 3 and 4. Install, then lift -------------------------------------------------------------------------------------
 
 /** What one tick of the hold did. */
-export type HoldTick = { readonly kind: "none" } | { readonly kind: "waiting"; readonly reason: string } | { readonly kind: "installing" } | { readonly kind: "lifted"; readonly reason: string };
+export type HoldTick = { readonly kind: "none" } | { readonly kind: "waiting"; readonly reason: string; readonly blocked?: true } | { readonly kind: "installing" } | { readonly kind: "lifted"; readonly reason: string };
 
 /**
  * One tick of the hold (the Loomwright due work's): with a hold on and the kill switch released, start the update at
@@ -503,6 +503,7 @@ export function updateHoldDue(deps: PluginUpdateDeps): HoldTick {
     return {
       kind: "waiting",
       reason: check.blockers.map((b) => b.text).join("; "),
+      blocked: true,
     };
   const home = (deps.homeDir ?? homedir)();
   const installed = readInstalledVersion(deps.installedPluginsPath ?? defaultInstalledPluginsJsonPath(home)).version;

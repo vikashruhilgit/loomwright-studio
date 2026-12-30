@@ -58,7 +58,7 @@ import { LANE_OWNER_STOPPED_STATE } from "./lane-owner-stop.js";
 import { requestWake } from "./wake-supervisor.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { readLaneWatchdog, waitKeysOf } from "./lane-watchdog.js";
-import { LANE_STOP_EVENT, openLaneRuns } from "./lane-watch.js";
+import { LANE_AUTH_EVENT, LANE_STOP_EVENT, openLaneRuns } from "./lane-watch.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import type { LaneRunRow } from "./lane-watch.js";
 
@@ -272,7 +272,7 @@ export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
   for (const id of runSessionsOf(store, run)) {
     const reason = endReason(store, id);
     if (reason !== null && STOPPED_REASONS.includes(reason)) return `${reason}: session ${id}`;
-    const stopped = store.prepare<[string, number, number], number>("SELECT 1 FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? LIMIT 1").pluck().get(LANE_STOP_EVENT, id, run.id);
+    const stopped = store.prepare<[string, string, number, number], number>("SELECT 1 FROM events WHERE kind IN (?, ?) AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? LIMIT 1").pluck().get(LANE_STOP_EVENT, LANE_AUTH_EVENT, id, run.id);
     if (stopped !== undefined) return `lanes_stopped: session ${id}`;
   }
   const coord = deps.getSession(run.coordinator_session);
@@ -409,7 +409,7 @@ export function watchRunStall(store: Store, run: LaneRunRow, doc: WakeDoc, deps:
       now,
     );
     const said = message === undefined ? "The coordinator left no message Studio can read." : `The coordinator's last message, in plain words:\n${cleaned(ownerMessage(message.text), 3_000)}`;
-    recordNotification(store, { source: RUN_STALL_SOURCE, title: `Run ${run.parent_run_id} needs you: stopped for ${minutes} min with nothing coming`.slice(0, 200), body: `${said}\nCard ${card.id} in Approvals resumes the coordinator on your yes.`.slice(0, 4_000), sessionId: run.coordinator_session }, now);
+    recordNotification(store, { source: RUN_STALL_SOURCE, title: `Run ${run.parent_run_id} needs you: stopped for ${minutes} min with nothing coming`.slice(0, 200), body: `${said}\nCard ${card.id} in Approvals resumes the coordinator on your yes.`.slice(0, 4_000), sessionId: run.coordinator_session, about: { card: card.id, checkout: run.checkout, run: run.parent_run_id } }, now);
     appendEvent(store, RUN_STALL_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, stall: stall.id, step: "card", approval_id: card.id, quiet_minutes: minutes, message_from: message?.from ?? null }, at);
     return { lane_run: run.id, stall: stall.id, step: "card", approval_id: card.id };
   });

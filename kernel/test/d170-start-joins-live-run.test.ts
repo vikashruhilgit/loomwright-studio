@@ -147,7 +147,7 @@ function deps(o: { run?: ScriptRun; target?: Partial<CockpitTarget>; contract?: 
     now: () => T0,
     targetOf: (id) => (id === ws ? ({ workspace: { id: ws, path: workspace, repo: REPO }, installPath: install, contract: o.contract ?? contract(), ...o.target } satisfies CockpitTarget) : { error: "workspace_unknown", message: "no" }),
     sessions: {
-      startSession: () => Promise.reject(new Error("a page start never starts a session itself")),
+      startSession: () => Promise.reject(new Error("a page start never starts a session itself")), resumeSession: () => Promise.reject(new Error("never")),
       getSession: (id: number) => (id === COORD ? ({ id, status: coordinatorStatus } as never) : undefined),
     },
     wrightSettings: () => ({ model: "claude-wright", permissionMode: "default" }),
@@ -479,7 +479,7 @@ describe("owner only: the API server refuses a session's page start before routi
     cleanups.push(
       registerLoomwrightCockpit(store, {
         now: () => T0,
-        sessions: { startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+        sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
         wrightSettings: () => undefined,
         baseEnv: {},
         resolveInstall: () => ({ installPath: install, contract: { plugin_version: "18.3.0", commands: Object.keys(PINNED_COCKPIT_CONTRACTS["18.3.0"]!.commands).map((name) => ({ name })), cockpit: { reports: null, actions: [{ name: QUEUE_ADD_ACTION, report: null, script: "scripts/automate-queue.sh", args: [...QUEUE_ADD_ARGS], effect: "local-write", manual_only: true, never_from_host: false, needs_input: ["runfile", "items", "owner_command"], refuses: "…" }], setup: null, signals: null, command_effects_declared: false, dropped: [] } } as never }),

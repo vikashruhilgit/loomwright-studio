@@ -160,7 +160,7 @@ export function endDueHelpHolds(store: Store, now: Date): number[] {
         if (!endHelpHold(store, h.approval_id, "time_up", now)) return false;
         // The kernel can only say "may": the owner's settings are read again when the card is offered.
         const next = h.manager_waits ? "LW Manager may answer it again." : "It is still yours to answer.";
-        recordNotification(store, { source: NOTIFICATION_SOURCE, title: `Card ${h.approval_id} is still waiting`, body: `The time to read the help on question card ${h.approval_id} is over and it has no answer yet. ${next}` }, now);
+        recordNotification(store, { source: NOTIFICATION_SOURCE, title: `Card ${h.approval_id} is still waiting`, body: `The time to read the help on question card ${h.approval_id} is over and it has no answer yet. ${next}`, about: { card: h.approval_id } }, now);
         return true;
       }),
     )

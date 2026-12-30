@@ -286,10 +286,10 @@ export function draftingMessage(items: readonly ThreadItem[], approval: { readon
   return found === undefined ? undefined : { message: found.id, thread: threadOf(found), agent: found.agent, item: found };
 }
 
-// ---- which thread was summarized into which (per bridge, for the app's lifetime) -------------
+// ---- which thread was summarized into which --------------------------------------------------
 
-// The kernel exposes no `summarized_into` on read: this is what Start fresh's `202` (`from`, `thread`) and an
-// `already_started_fresh {summarized_into}` refusal said, kept like the composer's workspace memory.
+// The kernel says it with a thread's figures. Until they are read again, this is what Start fresh's `202` (`from`,
+// `thread`) and an `already_started_fresh {summarized_into}` refusal said, per bridge.
 const summarized = new WeakMap<StudioBridge, Map<string, number>>();
 
 function summarizedFor(api: StudioBridge): Map<string, number> {
@@ -305,8 +305,8 @@ export function rememberSummarized(api: StudioBridge, agent: string, from: numbe
   summarizedFor(api).set(`${agent} ${from}`, into);
 }
 
-export function summarizedInto(api: StudioBridge, agent: string, thread: number): number | undefined {
-  return summarizedFor(api).get(`${agent} ${thread}`);
+export function summarizedInto(api: StudioBridge, agent: string, thread: number, figures?: ThreadFigures): number | undefined {
+  return figures?.summarized_into ?? summarizedFor(api).get(`${agent} ${thread}`);
 }
 
 // ---- the open thread, for the ⌘K commands ---------------------------------------------------

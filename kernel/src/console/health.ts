@@ -8,6 +8,10 @@
 //           while a newer one is read (`HealthSampler`), so neither waits on a slow machine once one reading exists.
 //           GET /health/groups    {groups: GroupsReading, freshness}: the processes in groups, with what started each
 //                                  (D227); its own read, so it neither waits for machine-health.sh nor runs unasked
+//                                  and which processes look stuck (D303)
+//           GET /health/stuck     {stuck: StuckSetting}: the owner's minutes before a process looks stuck
+//           PUT /health/stuck     body {after_min: 5..240}, or {after_min: null} for the default: the owner's setting
+//                                  (403 session_refused from a kernel session)
 //           POST /health/kill     body {pid, started_at, cmd_hash}: the owner asks to kill a leftover; the kernel
 //                                  re-checks it and holds one approval card (`../health/kill.ts`), and answers
 //                                  {approval_id, deduped}, or 409 {error: gone|changed|not_offered, message}; the
@@ -16,7 +20,7 @@
 //           POST /health/hold     body {lane_run, verb: hold|release, reason?}: only when the active Loomwright has
 //                                  automate-hold.sh; calls it as the owner's command (403 session_refused from a kernel
 //                                  session)
-// The API server refuses both POSTs to a kernel-started session before the route runs (`isHealthActionWrite`, beside
+// The API server refuses these writes to a kernel-started session before the route runs (`isHealthActionWrite`, beside
 // every other owner-only write); each handler checks again, so neither depends on the other.
 //   due     settleKills: each decided kill card one step on (re-check, TERM, KILL after the grace)
 //
@@ -40,6 +44,7 @@ import { readHolds, runHold } from "../health/hold.js";
 import type { HoldRun } from "../health/hold.js";
 import { REAL_STORAGE_DEPS, claudeScratchRoots, janitorHasStorage, liveLoomwrightVersions, readStorage } from "../health/storage.js";
 import type { StorageReading } from "../health/storage.js";
+import { STUCK_AFTER_MAX, STUCK_AFTER_MIN, STUCK_PATH, isStuckMinutes, readStuckSetting, writeStuckSetting } from "../health/stuck.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
 
@@ -74,7 +79,7 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
   const snapshot = (req: ContributedRouteRequest) => sampler.snapshot(healthContextOf(req.store, lwOf(req)));
   // Each live run's hold costs one automate-hold.sh: read once for every reader, like the machine, never per request.
   const holdsFlight = new SingleFlight<HoldRun[]>({ minIntervalMs: options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, maxBackoffMs: HEALTH_MAX_BACKOFF_MS });
-  const groupReader = new GroupReader(deps);
+  const groupReader = new GroupReader(deps, sampler.busy);
   const groupsFlight = new SingleFlight<GroupsReading>({ minIntervalMs: options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, maxBackoffMs: HEALTH_MAX_BACKOFF_MS });
   const holdsOf = async (req: ContributedRouteRequest, install: string | null): Promise<HoldRun[]> =>
     install === null ? [] : (await holdsFlight.get(install, async () => ({ value: await readHolds(req.store, install, deps.exec), ok: true }))).value;
@@ -110,10 +115,31 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
       path: "/health/groups",
       async handler(req): Promise<ContributedRouteResponse> {
         const served = await groupsFlight.get("", async () => {
-          const value = await groupReader.read(healthContextOf(req.store, lwOf(req)));
+          const value = await groupReader.read(healthContextOf(req.store, lwOf(req)), readStuckSetting(req.store.dataDir).after_min);
           return { value, ok: value.note === null, note: value.note };
         });
         return { status: 200, body: { groups: served.value, freshness: { age_s: Math.round(served.ageMs / 1000), refreshing: served.refreshing, note: served.note } } };
+      },
+    },
+    {
+      method: "GET",
+      path: STUCK_PATH,
+      async handler(req): Promise<ContributedRouteResponse> {
+        return { status: 200, body: { stuck: readStuckSetting(req.store.dataDir) } };
+      },
+    },
+    {
+      method: "PUT",
+      path: STUCK_PATH,
+      async handler(req): Promise<ContributedRouteResponse> {
+        if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "When a process looks stuck is the owner's setting; a session can't change it." } };
+        const body = req.body as Record<string, unknown> | null;
+        const after = typeof body === "object" && body !== null && Object.keys(body).length === 1 ? body.after_min : undefined;
+        if (after !== null && !isStuckMinutes(after)) return { status: 400, body: { error: "invalid_body", message: `the body is {after_min}: a whole number from ${STUCK_AFTER_MIN} to ${STUCK_AFTER_MAX}, or null for the default` } };
+        const stuck = writeStuckSetting(req.store, after, req.now());
+        // The page must see the list by the new minutes, not the one kept from before.
+        groupsFlight.invalidate();
+        return { status: 200, body: { stuck } };
       },
     },
     {
@@ -183,9 +209,9 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
  * The one sampler the shipped part and the machine watch read (D70): `startKernel` registers it as the watch's source
  * (`healthWatchSource`, `setMachineHealthSource`), so the page and the watch never sample twice or disagree.
  */
-/** Whether `method path` is System health's kill or hold: refused to a kernel-started session by the API server (D70). */
+/** Whether `method path` is System health's kill, hold or stuck minutes: refused to a kernel-started session by the API server (D70). */
 export function isHealthActionWrite(method: string | undefined, path: string): boolean {
-  return method === "POST" && (path === "/health/kill" || path === "/health/hold");
+  return (method === "POST" && (path === "/health/kill" || path === "/health/hold")) || (method === "PUT" && path === STUCK_PATH);
 }
 
 export const HEALTH_SAMPLER = new HealthSampler(HEALTH_MIN_INTERVAL_MS);

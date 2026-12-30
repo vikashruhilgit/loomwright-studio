@@ -14,6 +14,7 @@ import type {
   SpawnOptions,
   SpawnedProcess,
 } from "@anthropic-ai/claude-agent-sdk";
+import { withQuiet } from "../notifications/switch.js";
 import { holdForLaneSlot } from "../automate/lane-slots.js";
 import { KERNEL_APPLIED_ACTIONS, MAX_APPROVAL_SUBJECT, getApproval, holdOrUseGrant, ownerAnswersOf, requestApproval } from "../approvals/store.js";
 import { relayWithdrawText, withdrawOwnerQuestions, withdrawnNote } from "../approvals/replace.js";
@@ -1257,7 +1258,7 @@ export class SessionManager {
     // The launch lookup runs only for on: the lane watch builds this env on every pass.
     const claim = row.playbook === null ? undefined : this.#storedPrClaim(row.playbook);
     const owners = claim === undefined ? undefined : claimOwnersFor(claim, claim === "on" ? this.#launchedRepoOf(id) : undefined);
-    return withHostSwitch(withClaimHolder(env, undefined, owners), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id));
+    return withQuiet(withHostSwitch(withClaimHolder(env, undefined, owners), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id)), this.#store.dataDir);
   }
 
   /**
@@ -1416,7 +1417,7 @@ export class SessionManager {
         effort: this.#effortOf(id, auth, params.model, params.effort),
         permissionMode,
         cwd: params.cwd,
-        env: withHostSwitch(withClaimHolder({ ...env, ...githubEnv }, claimHolder, claimOwners), loomwright.hostSwitch, stateDir),
+        env: withQuiet(withHostSwitch(withClaimHolder({ ...env, ...githubEnv }, claimHolder, claimOwners), loomwright.hostSwitch, stateDir), this.#store.dataDir),
         loomwrightPath,
         closeInputOnResult: params.closeInputOnResult ?? true,
         sessionOptions: from === undefined ? { sessionId: sdkSessionId } : { resume: sdkSessionId },
@@ -2458,7 +2459,7 @@ export class SessionManager {
       effort: ctx.effort,
       permissionMode: ctx.permissionMode,
       cwd: ctx.cwd,
-      env: withHostSwitch(withClaimHolder({ ...env, ...ctx.githubEnv }, ctx.claimHolder, ctx.claimOwners), ctx.hostSwitch, stateDir),
+      env: withQuiet(withHostSwitch(withClaimHolder({ ...env, ...ctx.githubEnv }, ctx.claimHolder, ctx.claimOwners), ctx.hostSwitch, stateDir), this.#store.dataDir),
       loomwrightPath: ctx.loomwrightPath,
       closeInputOnResult: ctx.closeInputOnResult,
       sessionOptions: { resume: ctx.sdkSessionId },

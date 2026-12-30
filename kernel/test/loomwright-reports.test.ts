@@ -25,7 +25,6 @@ import {
   REPORT_MAX_TIMEOUT_MS,
   REPORT_MIN_TIMEOUT_MS,
   cachedReportBodies,
-  dropReportSchedule,
   evaluateSignals,
   signalFingerprint,
   isHostModeUnsafe,
@@ -696,7 +695,6 @@ describe("the owner's schedule file: whole minutes ≥ 5 or null, owner-only, ke
       expect(setReportSchedule(dataDir, ws, 10, T0)).toMatchObject({ ok: false, error: "schedules_unreadable" });
       expect(readFileSync(join(dataDir, LOOMWRIGHT_SCHEDULES_FILE), "utf8")).toBe(text);
       expect(readReportSchedule(dataDir, ws)).toBeNull();
-      expect(dropReportSchedule(dataDir, ws.id)).toBe(false);
     }
   });
 
@@ -712,15 +710,6 @@ describe("the owner's schedule file: whole minutes ≥ 5 or null, owner-only, ke
     mkdirSync(join(dataDir, "config"), { recursive: true });
     writeFileSync(join(dataDir, LOOMWRIGHT_SCHEDULES_FILE), JSON.stringify({ [String(ws.id)]: { path: wsPath, interval_minutes: 2, set_at: "x" } }));
     expect(readReportSchedule(dataDir, ws)).toBeNull();
-  });
-
-  it("dropReportSchedule removes only that workspace's entry", () => {
-    const ws = saveWorkspace();
-    setReportSchedule(dataDir, ws, 5, T0);
-    setReportSchedule(dataDir, { id: 77, path: "/other" }, 6, T0);
-    expect(dropReportSchedule(dataDir, ws.id)).toBe(true);
-    expect(dropReportSchedule(dataDir, ws.id)).toBe(false);
-    expect(Object.keys(JSON.parse(readFileSync(join(dataDir, LOOMWRIGHT_SCHEDULES_FILE), "utf8")))).toEqual(["77"]);
   });
 });
 

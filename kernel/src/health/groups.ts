@@ -13,11 +13,13 @@
 // Privacy: no environment is ever read. Command lines are matched in memory; only a program's or a script's file name
 // leaves this file (`programName`), never another argument, because arguments can hold secrets.
 import { join } from "node:path";
-import { type LiveStudioSession, ownerOfCwd } from "./attribute.js";
+import { type LiveStudioSession, type StudioSelf, ownerOfCwd, studioPartOf } from "./attribute.js";
 import { parseLstart, parseTopMem } from "./parse.js";
 import type { PsRow } from "./parse.js";
 import { readCwds, readProcessTable } from "./sample.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
+import { STUCK_AFTER_DEFAULT_MIN } from "./stuck.js";
+import type { BusyFor, BusyWatch } from "./stuck.js";
 import { workHome, workStarter } from "../sessions/work-user.js";
 
 export type GroupStarter =
@@ -62,6 +64,36 @@ export interface ProcessGroup {
   readonly processes: readonly GroupMember[];
 }
 
+/** A process that looks stuck: what started it has ended, and it kept at least half a core busy for the owner's minutes or longer. */
+export interface StuckProcess {
+  readonly pid: number;
+  readonly started_at: string;
+  readonly name: string;
+  /** The test tool it belongs to, or null. */
+  readonly test: string | null;
+  /** The program that started it still runs, but what started that one has ended. */
+  readonly under_another: boolean;
+  /** How long it was busy without a break while the kernel watched, and the CPU time it used in that time. */
+  readonly busy_s: number;
+  readonly cpu_s: number;
+  /** `busy_s` goes back to the process's own start. */
+  readonly from_start: boolean;
+  /** Null when not known. */
+  readonly folder: string | null;
+  /** The key of its group. */
+  readonly group: string;
+}
+
+export interface StuckReading {
+  /** The owner's minutes. */
+  readonly after_min: number;
+  /** False when this computer doesn't give what the measure needs: then an empty list says nothing. */
+  readonly can_tell: boolean;
+  /** How many look stuck; `processes` holds at most `STUCK_LISTED_MAX`, the longest busy first. */
+  readonly count: number;
+  readonly processes: readonly StuckProcess[];
+}
+
 export interface GroupsReading {
   readonly schema_version: 1;
   readonly at: string;
@@ -69,6 +101,7 @@ export interface GroupsReading {
   readonly groups: readonly ProcessGroup[];
   /** Every process in no listed group. */
   readonly rest: { readonly count: number; readonly cpu_pct: number; readonly memory_mb: number };
+  readonly stuck: StuckReading;
   /** Why there are no groups, or null. */
   readonly note: string | null;
 }
@@ -76,6 +109,7 @@ export interface GroupsReading {
 export const GROUPS_TOP_N = 12;
 export const GROUP_MEMBERS_MAX = 40;
 export const FOLDER_LOOKUPS_MAX = 40;
+export const STUCK_LISTED_MAX = 10;
 const FOLDERS_SHOWN_MAX = 3;
 /** `top` costs about 0.65 s of CPU, most of this reading's cost, so one answer serves this long. */
 export const FOOTPRINT_INTERVAL_MS = 30_000;
@@ -274,12 +308,16 @@ export interface GroupInput {
   /** The system's own memory figure per pid in MB, and when it was read: a process that may be younger (`ps` gives whole seconds) keeps its resident figure. */
   readonly footprints: { readonly atMs: number; readonly mb: ReadonlyMap<number, number> } | null;
   readonly nowMs: number;
+  /** Studio itself: never called stuck. */
+  readonly studio?: StudioSelf;
+  /** The owner's minutes and the busy watch; absent, nothing can be said. */
+  readonly stuck?: { readonly after_min: number; readonly can_tell: boolean; readonly busyFor: (row: PsRow) => BusyFor | null };
 }
 
 export interface GroupPlan {
   /** The pids whose folders the listed groups need, at most `FOLDER_LOOKUPS_MAX`. */
   readonly lookups: readonly number[];
-  readonly finish: (cwds: ReadonlyMap<number, string>, titleOf: (pid: number, startedAtMs: number) => string | null, checkouts: readonly string[]) => Pick<GroupsReading, "groups" | "rest">;
+  readonly finish: (cwds: ReadonlyMap<number, string>, titleOf: (pid: number, startedAtMs: number) => string | null, checkouts: readonly string[]) => Pick<GroupsReading, "groups" | "rest" | "stuck">;
 }
 
 const tenth = (n: number): number => Math.round(n * 10) / 10;
@@ -288,6 +326,7 @@ const tenth = (n: number): number => Math.round(n * 10) / 10;
 export function planGroups(input: GroupInput): GroupPlan {
   const { footprints } = input;
   const drafts = new Map<string, Draft>();
+  const stuck: { readonly row: PsRow; readonly place: Place; readonly busy: BusyFor; readonly group: string }[] = [];
   for (const [row, place] of placeAll(input.table, input.sessions, input.selfPid)) {
     const known = place.starter.kind !== "ended" && place.starter.kind !== "unknown";
     const kind = place.test !== null ? "tests" : KIND_OF[place.starter.kind];
@@ -296,6 +335,10 @@ export function planGroups(input: GroupInput): GroupPlan {
     if (draft === undefined) drafts.set(key, (draft = { key, kind, place, rows: [], tests: new Map() }));
     draft.rows.push(row);
     if (place.test !== null) draft.tests.set(place.test.row.pid, place.test.tool);
+    if (input.stuck === undefined || place.starter.kind !== "ended" || studioPartOf(row.pid, row.args, input.studio) !== null) continue;
+    const busy = input.stuck.busyFor(row);
+    const needS = input.stuck.after_min * 60;
+    if (busy !== null && busy.busy_s >= needS && input.nowMs - row.startedAtMs >= needS * 1000) stuck.push({ row, place, busy, group: key });
   }
   const system = (r: PsRow): number | undefined => (footprints !== null && r.startedAtMs + 1000 <= footprints.atMs ? footprints.mb.get(r.pid) : undefined);
   const memory = (r: PsRow): number => system(r) ?? r.rss_kb / 1024;
@@ -304,7 +347,7 @@ export function planGroups(input: GroupInput): GroupPlan {
   const all = [...drafts.values()].map((d) => ({ ...d, cpu: sum(d.rows, (r) => r.cpu_pct), mem: sum(d.rows, memory) }));
   const byCpu = [...all].sort((a, b) => b.cpu - a.cpu || b.mem - a.mem);
   const byMem = [...all].sort((a, b) => b.mem - a.mem);
-  const chosen = new Set([...all.filter((g) => g.kind === "tests"), ...byCpu.slice(0, GROUPS_TOP_N), ...byMem.slice(0, GROUPS_TOP_N)]);
+  const chosen = new Set([...all.filter((g) => g.kind === "tests" || stuck.some((s) => s.group === g.key)), ...byCpu.slice(0, GROUPS_TOP_N), ...byMem.slice(0, GROUPS_TOP_N)]);
   const listed = byCpu.filter((g) => chosen.has(g));
   const rest = all.filter((g) => !chosen.has(g));
 
@@ -312,7 +355,9 @@ export function planGroups(input: GroupInput): GroupPlan {
   const lead = (g: Draft): number => (g.kind === "tests" ? ([...g.tests.keys()][0] as number) : (g.place.starter.row ?? g.place.root).pid);
   const needs = listed.filter((g) => g.kind !== "app" && g.kind !== "studio");
   const sessionsOf = needs.flatMap((g) => (g.place.starter.row === undefined ? [] : [g.place.starter.row.pid]));
-  const lookups = [...new Set([...needs.map(lead), ...sessionsOf, ...needs.flatMap((g) => [...g.tests.keys()])])].slice(0, FOLDER_LOOKUPS_MAX);
+  stuck.sort((a, b) => b.busy.busy_s - a.busy.busy_s);
+  const stuckListed = stuck.slice(0, STUCK_LISTED_MAX);
+  const lookups = [...new Set([...stuckListed.map((s) => s.row.pid), ...needs.map(lead), ...sessionsOf, ...needs.flatMap((g) => [...g.tests.keys()])])].slice(0, FOLDER_LOOKUPS_MAX);
 
   return {
     lookups,
@@ -349,6 +394,21 @@ export function planGroups(input: GroupInput): GroupPlan {
         };
       }),
       rest: { count: rest.reduce((n, g) => n + g.rows.length, 0), cpu_pct: tenth(rest.reduce((n, g) => n + g.cpu, 0)), memory_mb: Math.round(rest.reduce((n, g) => n + g.mem, 0)) },
+      stuck: {
+        after_min: input.stuck?.after_min ?? STUCK_AFTER_DEFAULT_MIN,
+        can_tell: input.stuck?.can_tell ?? false,
+        count: stuck.length,
+        processes: stuckListed.map(({ row, place, busy, group }) => ({
+          pid: row.pid,
+          started_at: new Date(row.startedAtMs).toISOString(),
+          name: programName(row.args),
+          test: place.test?.tool ?? null,
+          under_another: place.root !== row,
+          ...busy,
+          folder: cwds.get(row.pid) ?? null,
+          group,
+        })),
+      },
     }),
   };
 }
@@ -373,11 +433,14 @@ export function sessionTitle(deps: Pick<HealthDeps, "readText" | "os">, pid: num
 /** Reads the groups, keeping the system's per-process memory figures for `FOOTPRINT_INTERVAL_MS`. One read at a time (the caller's `SingleFlight`). */
 export class GroupReader {
   readonly #deps: HealthDeps;
+  readonly #busy: BusyWatch | undefined;
   #footprints: GroupInput["footprints"] = null;
   #triedMs = -Infinity;
 
-  constructor(deps: HealthDeps) {
+  /** `busy`: the watch that says how long a process has been busy; without one nothing is called stuck. */
+  constructor(deps: HealthDeps, busy?: BusyWatch) {
     this.#deps = deps;
+    this.#busy = busy;
   }
 
   async #memory(): Promise<GroupInput["footprints"]> {
@@ -393,17 +456,23 @@ export class GroupReader {
     return this.#footprints;
   }
 
-  /** Never throws. */
-  async read(ctx: HealthContext): Promise<GroupsReading> {
+  #stuck(after_min: number): GroupInput["stuck"] {
+    const busy = this.#busy;
+    const nowMs = this.#deps.now().getTime();
+    return busy === undefined ? undefined : { after_min, can_tell: busy.canTell, busyFor: (row) => busy.busyFor(row, nowMs) };
+  }
+
+  /** Never throws. `stuckAfterMin`: the owner's minutes. */
+  async read(ctx: HealthContext, stuckAfterMin: number = STUCK_AFTER_DEFAULT_MIN): Promise<GroupsReading> {
     const deps = this.#deps;
     const footprints = await this.#memory();
     const now = deps.now();
-    const { table, note } = await readProcessTable(deps);
+    const { table, note } = await readProcessTable(deps, this.#busy);
     const at = now.toISOString();
-    if (table.length === 0) return { schema_version: 1, at, groups: [], rest: { count: 0, cpu_pct: 0, memory_mb: 0 }, note };
+    if (table.length === 0) return { schema_version: 1, at, groups: [], rest: { count: 0, cpu_pct: 0, memory_mb: 0 }, stuck: { after_min: stuckAfterMin, can_tell: false, count: 0, processes: [] }, note };
     // This read's own `ps` is not something using the Mac.
     const rows = table.filter((r) => !(r.ppid === deps.selfPid && /^\/bin\/ps(\s|$)/.test(r.args)));
-    const plan = planGroups({ table: rows, sessions: ctx.sessions, selfPid: deps.selfPid, footprints, nowMs: now.getTime() });
+    const plan = planGroups({ table: rows, sessions: ctx.sessions, selfPid: deps.selfPid, footprints, nowMs: now.getTime(), studio: ctx.studio, stuck: this.#stuck(stuckAfterMin) });
     const cwds = await readCwds(deps, plan.lookups);
     return { schema_version: 1, at, ...plan.finish(cwds, (pid, startedAtMs) => sessionTitle(deps, pid, startedAtMs), ctx.checkouts), note: null };
   }

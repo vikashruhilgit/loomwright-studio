@@ -728,6 +728,16 @@ describe("the open card", () => {
     await waitFor(() => expect(screen.getByTestId("task-detail").textContent).toContain("a /automate run is live · the next poll wakes it again"));
   });
 
+  it("D313: a failed run's card and row say why and when it is tried again", async () => {
+    const failed: PlaybookRun = {
+      id: 22, playbook: 3, version: 1, kind: "fire", status: "failed", item_ref: "github:o/r#49", item_revision: null, tokens: 120, session: null,
+      started: stamp(8), ended: stamp(6), why: "Studio stopped while it ran.", again: { at: null, how: null },
+    };
+    await mount({ runs: new Map([["task:9", [failed]]]) });
+    await openCard("task:9");
+    await waitFor(() => expect(screen.getByTestId("task-run-why").textContent).toBe("Studio stopped while it ran. It isn't tried again by itself."));
+  });
+
   it("28d: a task card whose session's run was deferred lists that run as deferred, with the reason", async () => {
     const run: PlaybookRun = {
       id: 22, playbook: 3, version: 1, kind: "fire", status: "deferred", item_ref: "github:o/r#49", item_revision: null, tokens: 120, session: null,

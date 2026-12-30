@@ -16,6 +16,7 @@ import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } 
 import { parseAdmission, readLoomwrightMachine } from "./loomwright-sample.js";
 import { PS_ARGS, parseDf, parseDfUsed, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "./parse.js";
 import type { PsRow } from "./parse.js";
+import type { BusyWatch } from "./stuck.js";
 import type { AdmissionReading, ComputerReading, DiskReading, HealthReading, LoadReading, LoomwrightHealthCapability, MemoryReading, MemoryUse, ProcessReading } from "./types.js";
 
 /** How many of the heaviest processes by CPU, and by RSS, are read (merged, so at most twice this). */
@@ -144,6 +145,8 @@ export interface HealthDeps {
   readonly now: () => Date;
   /** The whole computer's figures, or null when not known. Left out where what is read here is the whole computer. */
   readonly computer?: () => ComputerReading | null;
+  /** How long this computer was asleep since it started, in ms; undefined when it can't be read. */
+  readonly asleepSinceBoot?: () => number | undefined;
   /** The kernel's own pid: its `ps` and `lsof` children are left out of the table. */
   readonly selfPid: number;
 }
@@ -184,6 +187,9 @@ export const HOST_DEPS: HealthDeps = {
   get computer() {
     return host().machine.computer;
   },
+  get asleepSinceBoot() {
+    return host().power.asleepSinceBoot;
+  },
   get selfPid() {
     return host().machine.selfPid;
   },
@@ -197,6 +203,8 @@ export interface HealthContext {
   readonly studio?: StudioSelf;
   /** The active install's folder and version, or why there is none. */
   readonly loomwright: { readonly status: "ok"; readonly install_path: string; readonly version: string } | { readonly status: "absent" | "error"; readonly message: string };
+  /** Sees each process table read (`./stuck.ts`). */
+  readonly busy?: BusyWatch;
   /** Leave the process table out. `readHealth` honours it; the shared `HealthSampler` always reads the full table, so the Dock's summary and the page are one sample. */
   readonly withoutProcesses?: boolean;
 }
@@ -279,10 +287,12 @@ async function withUsed(deps: HealthDeps, disks: readonly DiskReading[]): Promis
   });
 }
 
-/** Every process once, or why not. */
-export async function readProcessTable(deps: HealthDeps): Promise<{ readonly table: PsRow[]; readonly note: string | null }> {
+/** Every process once, or why not. `busy` sees the table too (the stuck line, `./stuck.ts`). */
+export async function readProcessTable(deps: HealthDeps, busy?: BusyWatch): Promise<{ readonly table: PsRow[]; readonly note: string | null }> {
+  const startMs = deps.now().getTime();
   const ps = await deps.exec("/bin/ps", PS_ARGS);
   const table = parsePs(ps.stdout);
+  busy?.observe(table, startMs, deps.now().getTime(), () => deps.asleepSinceBoot?.());
   if (table.length === 0) return { table, note: `ps gave no process table${ps.message === "" ? "" : `: ${ps.message.slice(0, 200)}`}` };
   return { table, note: null };
 }
@@ -312,7 +322,7 @@ async function readAdmission(deps: HealthDeps, ctx: HealthContext): Promise<Admi
 }
 
 async function kernelProcesses(deps: HealthDeps, ctx: HealthContext): Promise<{ processes: ProcessReading[]; note: string | null }> {
-  const { table, note } = await readProcessTable(deps);
+  const { table, note } = await readProcessTable(deps, ctx.busy);
   if (table.length === 0) return { processes: [], note };
   const exclude = new Set(table.filter((r) => r.ppid === deps.selfPid && /(^|\/)(ps|lsof|df|sysctl)(\s|$)/.test(r.args)).map((r) => r.pid));
   const pids = topPids(table, PROCESS_TOP_N, exclude);

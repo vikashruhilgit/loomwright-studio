@@ -107,7 +107,7 @@ describe("the preload bridge", () => {
     expect(Object.keys(api).sort()).toEqual(["browser", "chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "quit", "request", "revealKernelLog", "talk", "talkPhrases", "voice", "voiceApproval"]);
     expect(Object.keys(api.voice as object).sort()).toEqual(["get", "more", "play", "set", "stop"]);
     expect(Object.keys(api.microphone as object).sort()).toEqual(["ask", "get", "openSettings"]);
-    expect(Object.keys(api.talk as object).sort()).toEqual(["cards", "hold", "limits", "onEvent", "setLimits", "setTone", "speak", "start", "stop", "stopCard", "tone"]);
+    expect(Object.keys(api.talk as object).sort()).toEqual(["cards", "hold", "limits", "mute", "onEvent", "setLimits", "setTone", "speak", "start", "stop", "stopCard", "tone"]);
     expect(Object.keys(api.talkPhrases as object).sort()).toEqual(["cancel", "check", "get", "listen", "onTry", "remove", "reset", "save"]);
     expect(Object.keys(api.feed as object).sort()).toEqual(["onFrame", "subscribe", "unsubscribe"]);
     expect(Object.keys(api.prefs as object).sort()).toEqual(["get", "revealDataDir", "set"]);

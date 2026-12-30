@@ -93,12 +93,29 @@ do {
   let own = "Two lanes are running, and lane three waits for you."
   let cases: [(String, String, CutIn.Meaning)] = [
     ("", own, .nothing), ("lane three waits", own, .own), ("Yeah.", own, .listening), ("mm-hm, lanes", own, .listening), ("Stop.", own, .stop),
-    ("lanes are running stop", own, .stop), ("aren running and lane three. Yeah.", own, .listening), ("Which one is oldest?", own, .words), ("Wait", own, .words), ("Approvals", own, .word),
+    ("lanes are running stop", own, .stop), ("aren running and lane three. Yeah.", own, .listening), ("Which one is oldest?", own, .words), ("Wait", own, .words), ("Mute.", own, .words), ("Approvals", own, .word),
     ("the lane stopped", "The lane stopped.", .own), ("lane stop", "The lane stopped.", .word), ("stop", "The lane stopped.", .stop), ("lanes are running in the glass so 64 is waiting", own + ANSWER[1], .own), ("shop stop", "The shop is open.", .word),
   ]
   for (heard, own, want) in cases { let got = CutIn.meaning(heard, own: own); test("words over the voice: \"\(heard)\" is \(want)", got == want, "\(got)") }
   test("its own words before the owner's are left out", CutIn.withoutEcho("lanes are running. Wait, open lane 34.", own: own) == "Wait, open lane 34." && CutIn.withoutEcho("running. Wait.", own: own) == "Wait." && CutIn.withoutEcho("lane three, is it done?", own: own) == "lane three, is it done?" && CutIn.withoutEcho("", own: own) == "")
   test("a \"stop\" spelt another way is still only stop", Listener.turn("Top.", stopped: true) == .turn("Stop") && Listener.turn("running stop. Thanks", stopped: true) == .turn("stop. Thanks") && Listener.turn("Top.", stopped: false) == .turn("Top."))
+}
+do {  // A muted talk (D310): the voice plays, and macOS says that this process has no microphone open. Nothing is said, so it is silent.
+  func mine(_ what: AudioObjectPropertySelector) -> Bool? {
+    var at = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var pid = getpid(), me = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &at, UInt32(MemoryLayout<pid_t>.size), &pid, &size, &me) == noErr, me != kAudioObjectUnknown else { return nil }
+    var on: UInt32 = 0
+    size = UInt32(MemoryLayout<UInt32>.size)
+    at.mSelector = what
+    return AudioObjectGetPropertyData(me, &at, 0, nil, &size, &on) == noErr ? on != 0 : nil
+  }
+  if let speaker = Speaker(Mouth { _ in }, lost: {}) {
+    var plays = false
+    for _ in 0..<40 where !plays { usleep(50_000); plays = mine(kAudioProcessPropertyIsRunningOutput) == true }
+    let hears = mine(kAudioProcessPropertyIsRunningInput)
+    withExtendedLifetime(speaker) { test("the voice of a muted talk plays, and opens no microphone", plays && hears == false, "plays \(plays), hears \(String(describing: hears))") }
+  } else { print("     no sound output here, so the voice of a muted talk wasn't checked") }
 }
 do {  // One sound again and again is nobody's sentence. Short answers and what people do repeat are.
   let nobody = ["yum yum yum", "Yum, yum, yum, yum.", "Black, black, black, black, black, black.", "ba da ba da", "Bababa", "um", "Uh, um.", "Hmm.", "ha ha ha", "ha..", "Oh, haha."]

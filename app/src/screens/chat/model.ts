@@ -4,7 +4,7 @@
 // Every kernel string is untrusted data (invariant 3): nothing here builds
 // markup or an `href` from one; the parsers only read the kernel's own fixed
 // phrasing (`retry at <ISO>`, `agent:<id>`).
-import type { ApiResult, Approval, KernelConnectionState, RosterEntry, RoutePath, StudioBridge, Trigger } from "../../api/contract";
+import type { BrainMessage, ApiResult, Approval, KernelConnectionState, RosterEntry, RoutePath, StudioBridge, Trigger } from "../../api/contract";
 import { getBridge } from "../../api/bridge";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import type { EventKind } from "../../components/EventCard/EventCard";
@@ -503,6 +503,62 @@ export function writeSeen(agent: string, id: number): void {
   for (const listener of [...seenListeners]) listener();
 }
 
+// ---- answers seen, per agent (D312) ---------------------------------------------------------
+//
+// An answer lands in the row of the message it answers, so a row that was seen says nothing about it: what is kept is
+// when the newest answer seen was written, by the kernel's clock. A thread nothing is kept for yet counts from the newest
+// answer there was when Studio first kept this, so no old conversation is marked.
+
+const ANSWER_PREFIX = "studio.chat.answerSeen.";
+const ANSWERS_FROM = "studio.chat.answersFrom";
+const answerMemory = new Map<string, string>();
+
+function keptAt(key: string): string | undefined {
+  try {
+    const stored = window.localStorage.getItem(key);
+    if (stored !== null) return stored;
+  } catch {
+    // No storage (or it refuses): the in-memory copy is the record.
+  }
+  return answerMemory.get(key);
+}
+
+function keepAt(key: string, at: string): void {
+  answerMemory.set(key, at);
+  try {
+    window.localStorage.setItem(key, at);
+  } catch {
+    // Kept in memory only.
+  }
+  seenVersion += 1;
+  for (const listener of [...seenListeners]) listener();
+}
+
+/** When the newest answer in `agent`'s own chat was written (any agent's, without one); "" when there is none. */
+export function newestAnswer(messages: readonly BrainMessage[] | undefined, agent?: string): string {
+  let newest = "";
+  for (const m of messages ?? []) {
+    if ((agent === undefined || m.agent === agent) && m.status === "replied" && (m.reply_text ?? "").trim() !== "" && m.updated_at > newest) newest = m.updated_at;
+  }
+  return newest;
+}
+
+/** The first messages read since Studio keeps this: every answer in them is an old one. */
+export function startAnswers(messages: readonly BrainMessage[]): void {
+  if (keptAt(ANSWERS_FROM) === undefined) keepAt(ANSWERS_FROM, newestAnswer(messages));
+}
+
+export function writeAnswerSeen(agent: string, at: string): void {
+  if (at > (keptAt(ANSWER_PREFIX + agent) ?? "")) keepAt(ANSWER_PREFIX + agent, at);
+}
+
+/** Whether `agent`'s chat holds an answer the owner has not seen. */
+export function answerUnread(messages: readonly BrainMessage[] | undefined, agent: string): boolean {
+  const from = keptAt(ANSWERS_FROM);
+  const seen = keptAt(ANSWER_PREFIX + agent) ?? "";
+  return from !== undefined && newestAnswer(messages, agent) > (seen > from ? seen : from);
+}
+
 export function subscribeSeen(listener: () => void): () => void {
   seenListeners.add(listener);
   return () => {
@@ -517,5 +573,6 @@ export function seenSnapshot(): number {
 /** Test-only: forget the in-memory copy. */
 export function resetSeenMemory(): void {
   seenMemory.clear();
+  answerMemory.clear();
   seenVersion += 1;
 }

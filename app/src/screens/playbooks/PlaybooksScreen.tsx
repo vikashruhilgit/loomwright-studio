@@ -303,7 +303,8 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const snapshot = useLiveStore(api);
   // hk-1: the kernel leaves archived playbooks out unless asked; "Show archived" reads the resource that has them.
   const [showArchived, setShowArchived] = useKept("playbooks:archived", false);
-  const playbooksRead = useResource(showArchived ? "archivedPlaybooks" : "playbooks", api);
+  const shownResource = showArchived ? "archivedPlaybooks" : "playbooks";
+  const playbooksRead = useResource(shownResource, api);
   const triggersRead = useResource("triggers", api);
   const approvalsRead = useResource("approvals", api);
   const agentsRead = useResource("agents", api);
@@ -543,7 +544,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
       );
     } else {
       state = "error";
-      body = <ErrorCard error={error} onRetry={() => liveStoreFor(api).refetch("playbooks")} />;
+      body = <ErrorCard error={error} onRetry={() => liveStoreFor(api).refetch(shownResource)} />;
     }
   } else if (playbooks.length === 0) {
     state = offline ? "unreachable" : "empty";

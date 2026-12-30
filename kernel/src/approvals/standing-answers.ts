@@ -42,7 +42,7 @@ import { OPTOUT_GATE, isOptoutGate } from "../loomwright/gate-optout-env.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { appendEvent } from "../loop/internal.js";
 import type { DueWorkContext } from "../loop/types.js";
-import { resolvedPath } from "../protected-paths.js";
+import { projectOfLaneRun } from "../loomwright/removed-project.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/index.js";
@@ -114,14 +114,11 @@ export function cardScope(store: Store, approvalId: number): { readonly workspac
   } catch {
     return undefined;
   }
-  // A lane's card: its run's checkout names the project; its coordinator session the playbook, if any.
+  // A lane's card: its run names the project; its coordinator session the playbook, if any.
   if (typeof payload.lane_run === "number") {
-    const lr = store.prepare<[number], { checkout: string; coordinator_session: number }>("SELECT checkout, coordinator_session FROM lane_runs WHERE id = ?").get(payload.lane_run);
+    const lr = store.prepare<[number], { coordinator_session: number }>("SELECT coordinator_session FROM lane_runs WHERE id = ?").get(payload.lane_run);
     if (lr === undefined) return undefined;
-    const ws = store
-      .prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id")
-      .all()
-      .find((w) => resolvedPath(w.path) === resolvedPath(lr.checkout));
+    const ws = projectOfLaneRun(store, payload.lane_run);
     if (ws === undefined) return undefined;
     return { workspaceId: ws.id, playbook: row.playbook ?? sessionPlaybook(store, lr.coordinator_session) };
   }
@@ -273,7 +270,7 @@ function skippedBefore(store: Store, approvalId: number): boolean {
  * with them, as the owner's standing answer. Returns the cards answered. Never throws for one card: a card that fails
  * is left for the Manager or the owner.
  */
-export function applyStandingAnswers(store: Store, now: Date, catalog: CatalogRead = readGateCatalog()): number[] {
+export function applyStandingAnswers(store: Store, now: Date, catalog: CatalogRead | (() => CatalogRead) = readGateCatalog): number[] {
   const any = store.prepare<[], number>("SELECT 1 FROM standing_answers WHERE revoked_at IS NULL LIMIT 1").pluck().get();
   if (any === undefined) return [];
   const rows = store
@@ -294,7 +291,7 @@ export function applyStandingAnswers(store: Store, now: Date, catalog: CatalogRe
       const picks = questions.map((q) => liveStandingAnswer(store, scope.workspaceId, scope.playbook, q.header.trim()));
       if (picks.some((p) => p === undefined)) continue;
       const chosen = picks as { id: number; answer: string; playbook: number | null }[];
-      const read = skipReason(store, row.id, questions, chosen, catalog);
+      const read = skipReason(store, row.id, questions, chosen, typeof catalog === "function" ? catalog() : catalog);
       const at = now.toISOString();
       if ("skip" in read) {
         if (!skippedBefore(store, row.id)) {

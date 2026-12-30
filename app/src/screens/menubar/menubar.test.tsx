@@ -23,6 +23,7 @@ import {
   MENUBAR_COMMANDS,
   MENUBAR_GROUP,
   MenubarHost,
+  LINK_RETRY_MS,
   ROUTE_DEDUPE_MS,
   actionEnabled,
   actionReached,
@@ -424,6 +425,35 @@ describe("notification links", () => {
     expect(window.location.hash).toBe("#/approvals/8");
   });
 
+  it("B6: a link pressed while the kernel is away waits for it, then opens; one the owner walked away from is dropped", async () => {
+    const m = await mount({ notifications: new Map([[7, notification(7, APPROVAL_SOURCE, "Approval 7: Bash")]]) }, { panel: false });
+    let away = true;
+    m.fake.route("GET /notifications/:id", () =>
+      away ? { ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } } : ok({ notification: m.kernel.notifications.get(7) }),
+    );
+    vi.useFakeTimers();
+    try {
+      m.navigate("notification/7");
+      await act(() => vi.advanceTimersByTimeAsync(LINK_RETRY_MS * 3));
+      expect(toasts()).toEqual([]);
+      expect(window.location.hash).toBe("");
+      away = false;
+      await act(() => vi.advanceTimersByTimeAsync(LINK_RETRY_MS));
+      expect(window.location.hash).toBe("#/approvals/7");
+
+      away = true;
+      m.advance(ROUTE_DEDUPE_MS);
+      m.navigate("notification/7");
+      await act(() => vi.advanceTimersByTimeAsync(LINK_RETRY_MS));
+      window.location.hash = "#/team";
+      away = false;
+      await act(() => vi.advanceTimersByTimeAsync(LINK_RETRY_MS * 3));
+      expect(window.location.hash).toBe("#/team");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a link to the approval already open tells the screen again (a hashchange), so it re-selects", async () => {
     const m = await mount({ notifications: new Map([[7, notification(7, APPROVAL_SOURCE, "Approval 7: Bash")]]) }, { panel: false });
     window.location.hash = "#/approvals/7";
@@ -437,6 +467,25 @@ describe("notification links", () => {
 });
 
 describe("linkTarget", () => {
+  it("B1: opens what the kernel says it is about: the waiting card, else the lane, the run, the project", () => {
+    const open = (about: unknown, source = "kernel:lw-manager", session?: unknown) => {
+      const to = linkTarget({ ok: true, status: 200, body: { notification: { source, title: "x" }, about, ...(session === undefined ? {} : { session }) } });
+      return to.kind === "open" ? to.hash : to.kind;
+    };
+    const run = { id: "automate-1", parallel: true };
+    expect(open({ card: { id: 9, pending: true }, project: 3, run, lane: "L2" })).toBe("#/approvals/9");
+    expect(open({ card: { id: 9, pending: false }, project: 3, run, lane: "L2" })).toBe("#/loomwright/3/lanes?run=automate-1&lane=L2");
+    expect(open({ card: null, project: 3, run, lane: null })).toBe("#/loomwright/3/lanes?run=automate-1");
+    expect(open({ card: null, project: 3, run: { ...run, parallel: false }, lane: null })).toBe("#/loomwright/3/runs?run=automate-1");
+    expect(open({ card: null, project: 3, run: null, lane: null })).toBe("#/loomwright/3/runs");
+    expect(open({ card: { id: 9, pending: false }, project: null, run: null, lane: null })).toBe("#/approvals/9");
+    // Nothing stands, or it is from before: the page its reason belongs to.
+    expect(open({ card: null, project: null, run, lane: "L2" })).toBe("#/approvals");
+    expect(open(undefined, "kernel:usage-alert")).toBe("#/budget/unusual");
+    expect(open(undefined, "kernel:session-background-cut", { id: 12, status: "completed" })).toBe("#/sessions/12");
+    expect(open({ card: { id: "9", pending: true }, project: "3", run: 1, lane: {} }, "kernel:run-join")).toBe("#/loomwright");
+  });
+
   it("maps only the closed list; anything else opens nothing", () => {
     const answer = (body: unknown): ApiResult<unknown> => ({ ok: true, status: 200, body });
     expect(linkTarget(answer({ notification: { source: APPROVAL_SOURCE, title: "Approval 12: Bash" } }))).toEqual({ kind: "open", hash: approvalHash(12) });
@@ -908,6 +957,11 @@ describe("the Recent list", () => {
     expect(delivered.querySelector(".status-meta")).toBeNull();
     // No row is an action button the panel's focus hand-off would walk.
     for (const row of recentRows()) expect(row.hasAttribute("data-action")).toBe(false);
+  });
+
+  it("D313: one recorded while notifications were off reads not shown, never failed", () => {
+    const row = recentItem({ ...notification(4, "trigger:4", "Playbook fired", "not_shown"), delivery_detail: "notifications are off" }, Date.now());
+    expect(row).toMatchObject({ status: "idle", statusLabel: "not shown", meta: "not shown · notifications are off" });
   });
 
   it("AC2: opening an approval's notification by click makes one GET /notifications/7, lands on #/approvals/7, and sends no POST", async () => {

@@ -4,6 +4,8 @@
 //
 // The kernel never starts git, gh or a script in a project any other way: git obeys settings kept in the project, and a
 // session could have written them (`test/work-user.test.ts` looks for one that does).
+import { basename } from "node:path";
+import { held } from "../loop/holds.js";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcess, ExecFileException, ExecFileOptionsWithStringEncoding, ExecFileSyncOptions, ExecFileSyncOptionsWithStringEncoding, SpawnOptions } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
@@ -126,6 +128,10 @@ type Limited = { readonly timeout: number };
 export function execWorkSync(file: string, args: readonly string[], options: ExecFileSyncOptionsWithStringEncoding & Limited, starter?: string): string;
 export function execWorkSync(file: string, args: readonly string[], options: ExecFileSyncOptions & Limited, starter?: string): string | Buffer;
 export function execWorkSync(file: string, args: readonly string[], options: ExecFileSyncOptions & Limited, starter = workStarter()): string | Buffer {
+  return held(`${basename(file)} ${args[0] === undefined ? "" : basename(args[0])}`.trim(), () => runWorkSync(file, args, options, starter));
+}
+
+function runWorkSync(file: string, args: readonly string[], options: ExecFileSyncOptions & Limited, starter: string | undefined): string | Buffer {
   if (starter === undefined) return execFileSync(file, [...args], options);
   try {
     return execFileSync("/bin/sh", ["-c", '"$@"; exit $?', "sh", starter, "timeout", "--kill-after=1", String(options.timeout / 1000), file, ...args], { ...crossing(options), timeout: options.timeout + 2_000 });

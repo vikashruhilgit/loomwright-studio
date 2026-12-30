@@ -25,7 +25,7 @@
 // Every string from the kernel (a name, a slug, an event's kind and payload, a cap status) is
 // untrusted data: a React text child, never markup.
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { StudioBridge } from "../../api/contract";
+import type { BudgetUsageResponse, StudioBridge } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
@@ -59,10 +59,10 @@ import { BUDGET_SECTION_HEADINGS, budgetSectionFromHash } from "./model";
 import { heldUsage, holdUsage } from "./last-usage";
 import { HistoryGlyph, Skeleton, WarnGlyph } from "./parts";
 import { setSubtitleState } from "./subtitle-state";
-import { AgentTable, DayTable, Inspector, Latest, PlaybookTable, ReasonTable } from "./Tables";
+import { AgentTable, DayTable, Inspector, Latest, PlaybookTable, ReasonTable, lastRead } from "./Tables";
 import { useAudit } from "./useAudit";
 import { UnusualUse } from "./UnusualUse";
-import { send, useFeedRefetch, useUsageRead } from "./useUsage";
+import { readUsage, send, useFeedRefetch, useUsageRead } from "./useUsage";
 import type { CapReadState } from "./Tables";
 import "./budget.css";
 import { navigation, useKept, usePlaceName } from "../../shell/navigation";
@@ -77,6 +77,15 @@ function isEditable(target: HTMLElement): boolean {
 }
 
 const latestBuild = (): Record<string, string> => latestQuery(LATEST_COUNT);
+
+/** How long a Read now whose end was not heard is waited for. */
+const READ_NOW_WAIT_MS = 120_000;
+
+/** When `provider`'s account was last read, as the usage says it. */
+function lastReadOf(usage: BudgetUsageResponse | undefined, provider: string): string | null {
+  const entry = usage?.cap_state.find((c) => c.provider === provider);
+  return entry === undefined ? null : lastRead(entry);
+}
 
 const READ: ReadStep = { action: "Read the usage", request: "GET /budget/usage" };
 
@@ -107,17 +116,43 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
   const readCapNow = useCallback(
     (provider: string) => {
       const put = (state: CapReadState): void => setCapReads((prev) => ({ ...prev, [provider]: state }));
+      const before = lastReadOf(read.lastOk, provider);
       put({ busy: true, note: null });
       void send<{ session: number }>(api, { method: "POST", path: "/budget/usage/read-now", body: { provider } }).then((reply) => {
-        if (reply.kind === "ok") put({ busy: false, note: `Reading now (session ${reply.body.session}). The card updates when it ends, in about half a minute.` });
+        if (reply.kind === "ok") put({ busy: true, note: "Reading now. It takes about half a minute.", session: reply.body.session, before, until: Date.now() + READ_NOW_WAIT_MS });
         else {
           const failure = replyFailed(reply, { action: "Read the usage limits now", request: "POST /budget/usage/read-now", undone: "no read started", check: "Look at when it was last read before you press it again." });
           put({ busy: false, note: failure.text, report: failure.report });
         }
       });
     },
-    [api],
+    [api, read.lastOk],
   );
+  // A started read says how it went: when its session ended, or after two minutes if that was never heard, the usage is
+  // read once more, and either it is newer than before or the read brought nothing.
+  const settling = useRef(new Set<number>());
+  const settle = useCallback(
+    (provider: string, session: number, before: string | null): void => {
+      if (settling.current.has(session)) return;
+      settling.current.add(session);
+      void readUsage(api).then((reply) => {
+        const now = reply.kind === "ok" ? lastReadOf(reply.body, provider) : null;
+        const note = reply.kind !== "ok" ? "Studio couldn't tell if the read worked. Look at when it was last read." : now !== null && now !== before ? "The read worked: these are the new figures." : "The read ended without new figures. Try Read now again.";
+        setCapReads((prev) => (prev[provider]?.session === session ? { ...prev, [provider]: { busy: false, note } } : prev));
+        refetchUsage();
+      });
+    },
+    [api, refetchUsage],
+  );
+  useEffect(() => {
+    const timers = Object.entries(capReads).flatMap(([provider, { session, before, until }]) => {
+      if (session === undefined) return [];
+      const ended = eventLog.some((e) => e.kind === "session_status" && "payload" in e && e.session_id === session && !["starting", "running", "stopping"].includes(String((e.payload as { readonly to?: unknown } | null)?.to)));
+      if (ended) settle(provider, session, before ?? null);
+      return ended ? [] : [window.setTimeout(() => settle(provider, session, before ?? null), Math.max(0, (until ?? 0) - Date.now()))];
+    });
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [capReads, eventLog, settle]);
   const [filter, setFilter] = useKept<AuditFilter>("budget:filter", NO_FILTER);
   const latestView = useAudit(api, { enabled: view === "overview", key: "latest", build: latestBuild });
 

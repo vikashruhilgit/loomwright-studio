@@ -3,6 +3,7 @@
 // (the launchd note in docs/OPEN_QUESTIONS.md "Subscription auth from the
 // SDK"; phase-1 backlog item .supervisor/requirements/phase-1/
 // 09-launchd-and-crash-resume.md) can be adjusted in one place.
+import { held } from "../loop/holds.js";
 import { execFileSync } from "node:child_process";
 
 /** Absolute path: no PATH lookup can substitute another binary. */
@@ -75,12 +76,14 @@ export class KeychainError extends Error {
 }
 
 const realExec: ExecFileSyncLike = (file, args, options) =>
-  execFileSync(file, [...args], {
-    encoding: options.encoding,
-    stdio: [...options.stdio],
-    timeout: options.timeout,
-    ...(options.input === undefined ? {} : { input: options.input }),
-  });
+  held("Keychain", () =>
+    execFileSync(file, [...args], {
+      encoding: options.encoding,
+      stdio: [...options.stdio],
+      timeout: options.timeout,
+      ...(options.input === undefined ? {} : { input: options.input }),
+    }),
+  );
 
 function numberOrNull(value: unknown): number | null {
   return typeof value === "number" ? value : null;

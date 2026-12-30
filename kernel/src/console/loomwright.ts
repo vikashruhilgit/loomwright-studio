@@ -113,6 +113,7 @@
 // Mechanism only (invariant 1). Value imports are CLI-safe: `./types.js`, `./workspaces.js` and the Loomwright engine
 // modules; the session manager is a type only (`EventSessions`), never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
+import { held } from "../loop/holds.js";
 import { setHelpHoldMinutes } from "../approvals/help-hold.js";
 import type { BaseEnv } from "../auth/types.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, DueWorkFn } from "../features/contribution.js";
@@ -297,7 +298,7 @@ export interface LoomwrightCockpitDeps {
   /** The kernel's Loomwright install settings (the session manager's own). */
   readonly loomwright?: LoomwrightInstallSettings;
   /** The session manager's start and read (type only). */
-  readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
+  readonly sessions: Pick<EventSessions, "startSession" | "resumeSession" | "getSession">;
   readonly runWaits?: CockpitActionDeps["runWaits"];
   /** Wright's model and permission mode, read at each command start; `undefined` starts nothing. */
   readonly wrightSettings: CockpitActionDeps["wrightSettings"];
@@ -362,6 +363,26 @@ interface Engine {
 }
 
 const ENGINES = new WeakMap<Store, Engine>();
+
+/**
+ * How long an update that something running stands in the way of waits before it looks again. The look (`updateCheck`)
+ * reads the run state of every saved project, so it isn't made on every tick; a safe point is still taken within seconds.
+ */
+export const UPDATE_BLOCKED_RECHECK_MS = 10_000;
+
+/** When each store's update was last found blocked. */
+const updateBlockedAt = new WeakMap<Store, number>();
+
+/** Run `look` unless the update was found blocked less than `UPDATE_BLOCKED_RECHECK_MS` ago (a clock that went back looks again). */
+export function updateLookDue<T extends { readonly blocked?: true } | object>(store: Store, now: Date, look: () => T): T | undefined {
+  const at = now.getTime();
+  const since = updateBlockedAt.get(store);
+  if (since !== undefined && at >= since && at - since < UPDATE_BLOCKED_RECHECK_MS) return undefined;
+  const found = held("update check", look);
+  if ("blocked" in found && found.blocked === true) updateBlockedAt.set(store, at);
+  else updateBlockedAt.delete(store);
+  return found;
+}
 
 /**
  * Register the cockpit engine for `store` (the kernel does, once, after its session manager reaped orphans), hand it
@@ -2102,7 +2123,7 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   // coordinator wake, stuck-lane watchdog, auto-resume scan or wave-merge fire, Ask-card settle, signal start or
   // unattended update. The lane watch and the owner's lane-question notices go on. The hold's own tick installs at the
   // first quiet point and lifts the hold; the next tick then does all of the above again.
-  const held = isUpdateHeld(engine.store.dataDir);
+  const onHold = isUpdateHeld(engine.store.dataDir);
   // D95: a gap in the ticks (the computer slept, or the kernel's ticks stopped) re-reads every live run at once: the
   // coordinator wake pass (lanes, the D87 watchdog, the D91 stall net) and the run-step check, which names the sleep on a
   // step death it finds. Kernel run steps are read on every tick, the update hold too (a death is recorded and told; the
@@ -2114,23 +2135,23 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   const unread = wakeUnread(engine.store);
   if (wake !== undefined) forceCoordinatorWakePass(engine.store);
   const slept = recentSystemWake(engine.store, now);
-  if (!unread) runStepsDue(
+  if (!unread) held("run steps", () => runStepsDue(
     engine.store,
     {
       getSession: (id) => engine.deps.sessions.getSession(id),
       now: engine.deps.now,
-      held,
+      held: onHold,
       // D110: a lane-wait relay's questions are read from the lane inbox with the install the lane-question pass uses.
       installOf: (id) => installOfSession(engine.store, id),
       ...(engine.actions.killSwitchEngaged === undefined ? {} : { killSwitchEngaged: engine.actions.killSwitchEngaged }),
       ...(slept?.kind === "sleep" ? { wokeFromSleep: { from: slept.from, to: slept.to } } : {}),
     },
     wake !== undefined,
-  );
+  ));
   // lq8 (D60): the lane watch (link, usage, billing check, stop on the owner's Stop / Kill), throttled; it never awaits a stop.
   if (engine.deps.lanes !== undefined) {
     const lanes = engine.deps.lanes;
-    laneWatchDue(engine.store, { getSession: (id) => engine.deps.sessions.getSession(id), stopSession: lanes.stopSession }, engine.deps.now());
+    held("lane watch", () => laneWatchDue(engine.store, { getSession: (id) => engine.deps.sessions.getSession(id), stopSession: lanes.stopSession }, engine.deps.now()));
     // A lane's question notifies the owner once, as the coordinator's held questions do (read off the tick, never awaited).
     // D63: a scope hold notifies only once the coordinator Studio wakes for it has left it to the owner.
     laneQuestionsDue(engine.store, {
@@ -2141,13 +2162,13 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     });
     // S5: a lane question's Approvals card the owner (or the Manager) answered is delivered to its lane, once (off the tick).
     // D93: not while the update hold is on: the answer's relaunch would start a lane; it is delivered once the hold lifts.
-    if (!held) laneCardsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
+    if (!onHold) laneCardsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
     // D63: a lane event that is the coordinator's (a scope hold, a stall, a park, a wave end, a merged wave) wakes the
     // run's coordinator once, as Loomwright's `lane-wait` would have (read off the tick, never awaited). D93: not while
     // the update hold is on (this pass also runs the D87 watchdog and the D69 wave-merge fire).
     // While that pass waits for the sleep, the cards the owner has decided are still handed on.
-    if (!held && unread) settleRunCards(engine.store, engine.deps.now());
-    if (!held && !unread) coordinatorWakeDue(engine.store, {
+    if (!onHold && unread) settleRunCards(engine.store, engine.deps.now());
+    if (!onHold && !unread) coordinatorWakeDue(engine.store, {
       installOf: (id) => installOfSession(engine.store, id),
       // Bug 6: a merged wave is fired through Loomwright's resumer, under its claim, with the coordinator's lane env.
       envOf: lanes.laneCommandEnv,
@@ -2161,24 +2182,24 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     // D119: the owner's lanes at once across all runs, kept through Loomwright's lane hold: release the oldest slot hold
     // while a slot is free, and slot-hold Loomwright's own load holds while full (read off the tick, never awaited). Not
     // while the update hold is on: a release starts a lane.
-    if (!held) laneSlotsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
-    if (!held) autoResumeDue(engine.store, {
+    if (!onHold) laneSlotsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), envOf: lanes.laneCommandEnv, now: engine.deps.now });
+    if (!onHold) autoResumeDue(engine.store, {
       activeInstall: (checkout) => activeInstallOf(engine, checkout),
       envOf: lanes.laneCommandEnv,
       now: engine.deps.now,
       ...(engine.actions.killSwitchEngaged === undefined ? {} : { killSwitchEngaged: engine.actions.killSwitchEngaged }),
     });
   }
-  if (held) {
-    updateHoldDue(pluginUpdateDeps(engine));
+  if (onHold) {
+    updateLookDue(engine.store, engine.deps.now(), () => updateHoldDue(pluginUpdateDeps(engine)));
     return;
   }
-  await settleCockpitApprovals(engine.actions);
+  await held("Ask cards", () => settleCockpitApprovals(engine.actions));
   await drainWaitingRelays(cockpitEngineFor(engine.store) ?? { actions: engine.actions });
   // One read of the saved folders for this pass: nothing below it waits, so every step sees the same folders.
   const saved = listSavedWorkspaces(engine.store);
   const listWorkspaces = (): readonly SavedWorkspace[] => saved;
-  const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces });
+  const due = held("report refreshes", () => runDueReportRefreshes({ ...engine.reports, listWorkspaces }));
   // D155: a report whose last run timed out runs again on its own (backoff, capped, only while Loomwright's machine-load
   // reads ok). Not awaited: the loop tick never waits on a report run.
   for (const pass of runDueReportRetries({ ...engine.reports, listWorkspaces }).passes) pass.done.catch(() => undefined);
@@ -2199,18 +2220,18 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
       })
       .catch(() => undefined);
   }
-  builtEvidenceDue(engine, saved);
+  held("built evidence", () => builtEvidenceDue(engine, saved));
   // D66: with the owner's unattended switch on, a pending Loomwright update installs at a safe point (off: reads nothing
   // more). Never awaited: the update runs its two commands in the background.
-  const update = unattendedUpdateDue({ ...pluginUpdateDeps(engine), paused: () => isPaused(engine.store) });
-  if (update.kind === "started") update.done.catch(() => undefined);
+  const update = updateLookDue(engine.store, engine.deps.now(), () => unattendedUpdateDue({ ...pluginUpdateDeps(engine), paused: () => isPaused(engine.store) }));
+  if (update?.kind === "started") update.done.catch(() => undefined);
   if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
   // D150: an approved card a command run's session raised continues that run (not while the kill switch is engaged).
-  continueRelayedCockpitRuns(engine.actions);
+  held("relayed cards", () => continueRelayedCockpitRuns(engine.actions));
   // D183: a page start whose add to the live run gave no answer (or met a busy run lock) tries the join again when due
   // (not while the update hold or the kill switch is on). Never awaited: an add can take minutes on a loaded machine.
   for (const t of joinRetriesDue(engine.actions)) t.catch(() => undefined);
-  await startSignalActions(engine, saved);
+  await held("signals", () => startSignalActions(engine, saved));
 }
 
 /** The loomwright part's one due work. */

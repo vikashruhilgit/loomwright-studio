@@ -242,7 +242,7 @@ export function parseLoomwrightMachine(stdout: string, table: readonly PsRow[], 
 }
 
 export async function readLoomwrightMachine(deps: HealthDeps, ctx: HealthContext, script: string): Promise<LoomwrightMachine> {
-  const [run, table] = await Promise.all([deps.exec("/bin/bash", [script, "--json"], { timeoutMs: MACHINE_HEALTH_TIMEOUT_MS }), ctx.withoutProcesses === true ? Promise.resolve({ table: [] as PsRow[], note: null }) : readProcessTable(deps)]);
+  const [run, table] = await Promise.all([deps.exec("/bin/bash", [script, "--json"], { timeoutMs: MACHINE_HEALTH_TIMEOUT_MS }), ctx.withoutProcesses === true ? Promise.resolve({ table: [] as PsRow[], note: null }) : readProcessTable(deps, ctx.busy)]);
   if (run.stdout.trim() === "") return { ok: false, reason: `Loomwright's machine-health.sh gave no answer${run.message === "" ? "" : `: ${run.message.slice(0, 200)}`}.` };
   return parseLoomwrightMachine(run.stdout, table.table, ctx, deps.now().getTime(), Math.round(deps.os.totalmem() / 1048576));
 }

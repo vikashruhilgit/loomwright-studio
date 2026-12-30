@@ -433,6 +433,7 @@ export function holdLoopedStep(store: Store, run: LaneRunRow, loop: StepLoop, no
           : `The kernel woke the run's coordinator ${loop.links.length} times in a row for ${loop.kind}, and each time it re-armed the step with nothing in the run moving (last report: ${oneLine(last.last_line ?? "no output", 600)}). It stopped waking the coordinator. Card ${card.id} in Approvals resumes it on your yes.`
         ).slice(0, 2_000),
         sessionId: last.session,
+        about: { card: card.id, checkout: run.checkout, run: run.parent_run_id },
       },
       now,
     );

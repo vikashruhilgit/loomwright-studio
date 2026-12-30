@@ -41,6 +41,8 @@ import {
   modeSavedText,
   wentOffline,
   runDeferredText,
+  runWaits,
+  runWhyText,
   runItemText,
   runKindWord,
   runTokensText,
@@ -57,6 +59,7 @@ import {
 import type { Read } from "./useHistory";
 import { type Notice, type PlaybookActions, PlaybookCrumb, PlaybookSwitch, RunStatus, SetBy, Skeleton, TurnOnNote, isArchived } from "./parts";
 import { LoadingLine } from "../../components/Loader/Loader";
+import { lastResultWords } from "../schedules/model";
 
 const STATE_TONE: Readonly<Record<string, BadgeTone>> = { on: "ok", draft: "attention", off: "neutral" };
 
@@ -142,7 +145,7 @@ function RunsSection({ playbookId, runs }: { readonly playbookId: number; readon
           {shown.map((run) => (
             <li key={run.id} data-testid={IDS.run} data-run={run.id}>
               <span>
-                <RunStatus status={run.status} />
+                <RunStatus status={runWaits(run) ? "waiting" : run.status} />
                 <b>{runKindWord(run.kind)}</b>
                 <span className="pb-spacer" />
                 <time className="pb-cap" dateTime={run.started}>
@@ -154,6 +157,11 @@ function RunsSection({ playbookId, runs }: { readonly playbookId: number; readon
               {runDeferredText(run) === "" ? null : (
                 <span className="pb-cap" data-testid="pb-run-deferred">
                   {runDeferredText(run)}
+                </span>
+              )}
+              {runWhyText(run, when) === "" ? null : (
+                <span className="pb-cap" data-testid="pb-run-why">
+                  {runWhyText(run, when)}
                 </span>
               )}
             </li>
@@ -414,7 +422,7 @@ export function PlaybookDetail({
             <dt>Next fire</dt>
             <dd className="pb-tn">{nextFire === null ? "not scheduled" : when(nextFire)}</dd>
             <dt>Last result</dt>
-            <dd>{trigger === undefined ? "none" : trigger.last_result === null ? "none yet" : safe(trigger.last_result)}</dd>
+            <dd>{trigger === undefined ? "none" : lastResultWords(trigger.last_result)}</dd>
             <dt>Owner</dt>
             <dd data-testid={IDS.owner}>
               {owner === undefined ? (

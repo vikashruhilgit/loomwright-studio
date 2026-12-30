@@ -941,6 +941,10 @@ describe("the words", () => {
     expect(turnEndWords(turn(1, { status: "failed", outcome: "budget" }))).toBe("It stopped with a problem: budget.");
     // D266: a turn that ended without words.
     expect(turnEndWords(turn(1, { status: "failed", outcome: "no reply came: the session ended without saying anything" }))).toBe("It stopped with a problem: no reply came: the session ended without saying anything.");
+    // D312: never a code, and never a session's bare status.
+    expect(turnEndWords(turn(1, { status: "failed", outcome: "session_not_started: kill_switch: the kill switch is engaged" }))).toBe("It stopped with a problem: the kill switch is engaged.");
+    expect(turnEndWords(turn(1, { status: "failed", outcome: "the session ended failed" }))).toBe("It stopped with a problem.");
+    expect(turnEndWords(turn(1, { status: "failed", outcome: "session_error" }))).toBe("It stopped with a problem.");
     expect(turnEndWords(turn(1, { status: "stopped" }))).toBe("Stopped before it answered.");
     expect(turnEndWords(turn(1))).toBeNull();
   });

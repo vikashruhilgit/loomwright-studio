@@ -4,6 +4,7 @@
 // the microphone can't outlive the talk. It also ends itself when its input closes, which covers Studio crashing or being force-quit.
 //
 //   wright-listener listen <model>   opens the microphone
+//   wright-listener speak            only speaks: the owner is muted (D310). It never touches the microphone
 //   wright-listener check <model>    says whether it could listen; never touches the microphone
 //
 // It writes no file and uses no network. After each answer it leaves one line of numbers in macOS's own log, never words or sound:
@@ -18,6 +19,7 @@ func tell(_ said: Said) { printing.withLock { FileHandle.standardOutput.write(Da
 func fail(_ why: String) -> Never { tell(.failed(why)); exit(1) }
 
 let numbers = Logger(subsystem: "wright-listener", category: "voice")
+nonisolated(unsafe) var speaker: Speaker?
 nonisolated(unsafe) var talk: (listener: Listener, microphone: Microphone)?
 let mouth = Mouth { v in
   tell(.voice(v))
@@ -32,6 +34,12 @@ let watch = Watch()
 endWhenInputCloses(mouth, watch)
 
 let args = CommandLine.arguments
+if args.count == 2, args[1] == "speak" {
+  speaker = Speaker(mouth, lost: { fail("sound") })
+  if speaker == nil { fail("sound") }
+  tell(.ready)
+  dispatchMain()
+}
 guard args.count == 3, ["listen", "check"].contains(args[1]) else { fail("start") }
 Task {
   guard let check = FinishCheck(file: URL(fileURLWithPath: args[2])) else { fail("model") }

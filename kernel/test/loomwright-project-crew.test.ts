@@ -227,7 +227,7 @@ describe("the project's Manager slot (lq2)", () => {
     cleanups.push(
       registerLoomwrightCockpit(store, {
         now: () => T0,
-        sessions: { startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+        sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
         wrightSettings: () => undefined,
         baseEnv: {},
         resolveInstall: () => ({ installPath: join(tmp, "lw"), contract: { plugin_version: "18.3.0", commands: [] } as never }),

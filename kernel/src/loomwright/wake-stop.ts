@@ -131,6 +131,7 @@ export function holdRepeatWake(store: Store, run: RunRef, keys: readonly string[
         title: `Stopped waking run ${run.parent_run_id} for "${key}"`.slice(0, 200),
         body: `"${key}" woke the run's coordinator ${wakes} times with its lanes unchanged, your limit of ${setting.times}. The kernel won't wake it for that again until a lane or wave changes. Nothing was stopped: open the run's Lanes page to look, Continue a lane, or Stop the run.`.slice(0, 4000),
         ...(run.coordinator_session === null ? {} : { sessionId: run.coordinator_session }),
+        about: { checkout: run.checkout, run: run.parent_run_id },
       },
       now,
     );

@@ -9,13 +9,13 @@
 // last `ok` view is kept until a newer one lands, so a refetch never empties the screen, and it is remembered
 // per bridge (`./lastKnown.ts`) so a screen that mounts again while the kernel is down starts from it.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppPreferences, AppPreferencesPatch, AwayResponse, SettingsResponse, StudioBridge } from "../../api/contract";
+import type { ApiResult, AppPreferences, AppPreferencesPatch, AwayResponse, NotificationsSwitch, SettingsResponse, StudioBridge } from "../../api/contract";
 import type { Failure } from "../../components/Failure/failure-model";
-import { keepFailure } from "../../components/Failure/failure-log";
+import { failed as failedCall, keepFailure } from "../../components/Failure/failure-log";
 import { NO_ANSWER_TEXT, NOT_READ, type Read, type Reply, nextRead, replyOf } from "../schedules/model";
 import { type PrefKey, prefFailure } from "./prefs-failure";
 import { getLastView, setLastView } from "./lastKnown";
-import { type SettingsView, viewReply } from "./model";
+import { type SettingsView, isRecord, viewReply } from "./model";
 
 /** `GET /settings`, as a reply holding the view of its known fields. */
 export async function readSettings(api: StudioBridge): Promise<Reply<SettingsView>> {
@@ -195,4 +195,47 @@ export function usePreferences(api: StudioBridge): Preferences {
   }, [bridge]);
 
   return { available: bridge !== undefined, prefs, failed, loginRefused, failures, busy, change, reveal };
+}
+
+export interface NotificationsSwitchState {
+  /** `undefined` while the kernel hasn't said. */
+  readonly on: boolean | undefined;
+  readonly busy: boolean;
+  /** The last change didn't go through, or nobody can tell. */
+  readonly failure: Failure | undefined;
+  readonly set: (on: boolean) => Promise<Failure | undefined>;
+}
+
+/** The owner's switch for every pop-up (D313), which the kernel keeps: `known` is `GET /settings`' word, `refetch` reads it again. */
+export function useNotificationsSwitch(api: StudioBridge, known: boolean | null | undefined, refetch: () => void): NotificationsSwitchState {
+  const [answered, setAnswered] = useState<boolean | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<Failure | undefined>(undefined);
+  const inFlight = useRef(false);
+  // A newer read of the settings wins over an older answer.
+  useEffect(() => setAnswered(undefined), [known]);
+  const set = useCallback(
+    async (on: boolean): Promise<Failure | undefined> => {
+      if (inFlight.current) return undefined;
+      inFlight.current = true;
+      setBusy(true);
+      let result: ApiResult<NotificationsSwitch> | undefined;
+      try {
+        result = await api.request<NotificationsSwitch>({ method: "PUT", path: "/settings/notifications", body: { on } });
+      } catch {
+        // `undefined`: it never left the app.
+      }
+      const reply = replyOf(result);
+      const now = reply.kind === "ok" && isRecord(reply.body) && typeof reply.body.on === "boolean" ? reply.body.on : undefined;
+      const wrong = now === undefined ? failedCall(result, { action: `Turn notifications ${on ? "on" : "off"}`, request: "PUT /settings/notifications", undone: "nothing was changed", check: "Open Settings again to see how it stands." }) : undefined;
+      if (now !== undefined) setAnswered(now);
+      setFailure(wrong);
+      inFlight.current = false;
+      setBusy(false);
+      refetch();
+      return wrong;
+    },
+    [api, refetch],
+  );
+  return { on: answered ?? known ?? undefined, busy, failure, set };
 }

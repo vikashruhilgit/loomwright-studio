@@ -96,6 +96,7 @@ import { enqueueEvent } from "../loop/queue.js";
 import type { EventContext, EventSessions } from "../loop/types.js";
 import { recordNotification } from "../notifications/record.js";
 import { cutShortWords, isSilent } from "../sessions/ending.js";
+import { hasEnded } from "../sessions/types.js";
 import type { SessionHandle, SessionStatus } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { wallClock } from "../triggers/cron.js";
@@ -309,36 +310,62 @@ function didSomething(store: Store, sessionId: number): boolean {
  * first two ways ends the run `deferred` instead (`{reason, deferrals}`: the
  * item's deferred runs under this playbook, this one included), which the
  * dedupe check never counts. Only a row still `running` moves. Never awaited
- * and never throws: the store may be closed by then (the row then stays `running`).
+ * and never throws: the store may be closed by then (`closeDeadRuns` then ends the row at the next start).
  */
 function attachEnding(store: Store, runId: number, handle: SessionHandle, now: () => Date): void {
   void Promise.all([handle.done, handle.result])
-    .then(([status, text]) => {
-      const done = status === "completed" || (status === "stopped" && stopRequested(store, handle.id));
-      const deferral = done ? deferralOf(store, handle.id) : undefined;
-      let ending: PlaybookRunStatus = done ? "done" : "failed";
-      const cut = done ? undefined : cutShortWords(store, handle.id);
-      let result: Record<string, unknown> | null = done ? null : { error: cut === undefined ? `session_${status}` : `session_cut_short: ${cut}` };
-      if (status === "completed" && deferral === undefined && isSilent(text)) {
-        if (didSomething(store, handle.id)) result = { note: "the session used its tools and reported nothing" };
-        else {
-          ending = "failed";
-          result = { error: "session_silent: the session ended without saying anything, and it did nothing" };
-        }
-      }
-      if (deferral !== undefined) {
-        const itemRef = store.prepare<[number], { playbook: number; item_ref: string | null }>("SELECT playbook, item_ref FROM playbook_runs WHERE id = ?").get(runId);
-        const earlier = itemRef?.item_ref == null ? 0 : deferralCount(store, itemRef.playbook, itemRef.item_ref);
-        ending = "deferred";
-        result = { reason: deferral.reason, deferrals: earlier + 1 };
-      }
-      store
-        .prepare("UPDATE playbook_runs SET status = ?, result_json = ?, tokens = ?, ended_at = ? WHERE id = ? AND status = 'running'")
-        .run(checkStatus(ending), result === null ? null : JSON.stringify(result), sessionTokens(store, handle.id), now().toISOString(), runId);
-    })
+    .then(([status, text]) => endRun(store, runId, handle.id, status, text, now()))
     .catch(() => {
       // The store is closed or the write failed: nothing else to do.
     });
+}
+
+/** `attachEnding`'s write. `text` undefined: nobody heard the session's last words (Studio stopped), so it is not called silent. */
+function endRun(store: Store, runId: number, sessionId: number, status: SessionStatus, text: string | null | undefined, now: Date): boolean {
+  const done = status === "completed" || (status === "stopped" && stopRequested(store, sessionId));
+  const deferral = done ? deferralOf(store, sessionId) : undefined;
+  let ending: PlaybookRunStatus = done ? "done" : "failed";
+  const cut = done ? undefined : cutShortWords(store, sessionId);
+  let result: Record<string, unknown> | null = done ? null : { error: cut === undefined ? `session_${status}` : `session_cut_short: ${cut}` };
+  if (status === "completed" && deferral === undefined && text !== undefined && isSilent(text)) {
+    if (didSomething(store, sessionId)) result = { note: "the session used its tools and reported nothing" };
+    else {
+      ending = "failed";
+      result = { error: "session_silent: the session ended without saying anything, and it did nothing" };
+    }
+  }
+  if (deferral !== undefined) {
+    const itemRef = store.prepare<[number], { playbook: number; item_ref: string | null }>("SELECT playbook, item_ref FROM playbook_runs WHERE id = ?").get(runId);
+    const earlier = itemRef?.item_ref == null ? 0 : deferralCount(store, itemRef.playbook, itemRef.item_ref);
+    ending = "deferred";
+    result = { reason: deferral.reason, deferrals: earlier + 1 };
+  }
+  return (
+    store
+      .prepare("UPDATE playbook_runs SET status = ?, result_json = ?, tokens = ?, ended_at = ? WHERE id = ? AND status = 'running'")
+      .run(checkStatus(ending), result === null ? null : JSON.stringify(result), sessionTokens(store, sessionId), now.toISOString(), runId).changes > 0
+  );
+}
+
+/**
+ * D313: end every `running` run whose session has ended (`hasEnded`), as its session's end would have (a dry run is
+ * always `failed`: its report was never kept). The kernel calls it at start-up, after the reap: a crash leaves such a
+ * row, and it blocks Archive. A run with no session stays (its queued event waits for a free place and runs it), and
+ * so does one whose session may still run. `only` looks at one run. Returns how many it ended.
+ */
+export function closeDeadRuns(store: Store, now: Date, only?: number): number {
+  const rows = store
+    .prepare<[], { id: number; kind: string; session_id: number; status: string }>(
+      "SELECT r.id, r.kind, r.session_id, s.status FROM playbook_runs r JOIN sessions s ON s.id = r.session_id WHERE r.status = 'running'",
+    )
+    .all();
+  let ended = 0;
+  for (const r of rows) {
+    if (!hasEnded(r.status) || (only !== undefined && r.id !== only)) continue;
+    if (r.kind === "dry_run") ended += store.prepare("UPDATE playbook_runs SET status = 'failed', result_json = ?, ended_at = ? WHERE id = ? AND status = 'running'").run(JSON.stringify({ error: "session_interrupted" }), now.toISOString(), r.id).changes;
+    else if (endRun(store, r.id, r.session_id, r.status as SessionStatus, undefined, now)) ended += 1;
+  }
+  return ended;
 }
 
 // ---- The playbook run (the brain hands a playbook's message here) ----------------
@@ -904,6 +931,8 @@ export async function handlePlaybookMessage(ctx: EventContext, deps: PlaybookRun
   // j. The session's id, then its ending (only the delivery that started it holds its handle).
   store.prepare("UPDATE playbook_runs SET session_id = ?, result_json = NULL WHERE id = ? AND status = 'running'").run(started.session_id, runId);
   if (handle !== undefined) attachEnding(store, runId, handle, deps.now);
+  // A replay after a crash: the session it names may have ended with the kernel that started it.
+  else closeDeadRuns(store, deps.now(), runId);
 }
 
 // ---- The owner's run now ---------------------------------------------------------

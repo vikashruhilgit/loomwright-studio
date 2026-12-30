@@ -3,7 +3,7 @@
 // rows with no secret anywhere (AC2), launch at login read back from the (fake) OS after a
 // relaunch and an honest "needs approval" (AC4), the theme changing at once through the main
 // process and kept on relaunch (AC5), Reveal in Finder opening the main process's own data dir
-// and the notifications preference kept on relaunch (AC6), the kernel going away while the
+// and the notifications switch, which the kernel keeps (AC6, D313), the kernel going away while the
 // screen holds data (AC7: `fixture.stop()`, "last known" in the title bar, the last data kept
 // across leaving Settings and coming back, `fixture.restart()` clearing it), the keyboard (AC8),
 // a live update that moves nothing already shown (AC9), the accessible names (AC10), and a light
@@ -105,7 +105,7 @@ function readJson<T>(name: string): T | undefined {
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as T) : undefined;
 }
 const osCalls = (): OsCalls | undefined => readJson<OsCalls>("os-calls.json");
-const storedPrefs = (): { notifications: boolean; theme: string } | undefined => readJson("prefs.json");
+const storedPrefs = (): { theme: string } | undefined => readJson("prefs.json");
 
 // ---- Launching ----------------------------------------------------------------------------------------------------------
 
@@ -415,7 +415,7 @@ test("AC5: the theme re-themes at once through the main process with no reload, 
   await byId(page, IDS.themeDark).click();
   await expect.poll(() => prefersDark(page)).toBe(true);
   // The theme takes effect before the file is written.
-  await expect.poll(() => storedPrefs()).toEqual({ notifications: true, theme: "dark" });
+  await expect.poll(() => storedPrefs()).toEqual({ theme: "dark" });
 
   // Relaunch over the same prefs dir: the first read of the media query, before any click, is dark.
   const again = await relaunch();
@@ -433,9 +433,9 @@ test("AC5: the theme re-themes at once through the main process with no reload, 
   await expect(byId(third, IDS.themeLight)).toHaveAttribute("aria-pressed", "true");
 });
 
-// ---- AC6: Reveal, and the notifications preference ---------------------------------------------------------------------------
+// ---- AC6: Reveal, and the notifications switch ---------------------------------------------------------------------------
 
-test("AC6: Reveal in Finder opens the main process's own data dir (never one the renderer names), and the notifications preference survives a relaunch", async () => {
+test("AC6: Reveal in Finder opens the main process's own data dir (never one the renderer names), and the notifications switch is the kernel's, so it survives a relaunch", async () => {
   const { fx, page } = await openPopulated();
   // The view shows the kernel's own account of its data dir; the main process opens the one it resolved, the fixture kernel's.
   expect(await textOf(page, IDS.dataDir)).toContain(fx.dataDir);
@@ -448,7 +448,7 @@ test("AC6: Reveal in Finder opens the main process's own data dir (never one the
   await showPane(page, "This Mac");
   await switchNamed(page, "Notifications is on").click();
   await expect(switchNamed(page, "Notifications is off")).toHaveAttribute("aria-checked", "false");
-  await expect.poll(() => storedPrefs()).toEqual({ notifications: false, theme: "system" });
+  expect(storedPrefs()).toBeUndefined();
   const again = await relaunch();
   await showPane(again, "This Mac");
   await expect(byId(again, IDS.notifications)).toBeEnabled();
@@ -500,9 +500,10 @@ test("AC7: when the kernel stops the shared band shows over the last data, 'last
   await expect(reveal).toHaveAttribute("title", "Needs the kernel");
   // Reveal follows the same `offline` as the Health mark, so the mark is checked after it (the subtitle can lead the screen's own flag).
   await expectHealthMarked();
-  // What needs only the app stays usable: the preferences are the main process's.
+  // What needs only the app stays usable: the preferences are the main process's. The kernel keeps the notifications.
   await showPane(page, "This Mac");
-  for (const id of [IDS.login, IDS.notifications, IDS.themeSystem, IDS.themeLight, IDS.themeDark]) await expect(byId(page, id)).toBeEnabled();
+  for (const id of [IDS.login, IDS.themeSystem, IDS.themeLight, IDS.themeDark]) await expect(byId(page, id)).toBeEnabled();
+  await expect(byId(page, IDS.notifications)).toBeDisabled();
   await switchNamed(page, "Launch at login is off").click();
   await expect(switchNamed(page, "Launch at login is on")).toHaveAttribute("aria-checked", "true");
   await byId(page, IDS.themeDark).click();

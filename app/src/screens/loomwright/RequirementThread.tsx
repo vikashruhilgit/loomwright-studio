@@ -40,11 +40,20 @@ export const REQUIREMENT_AGENT = "wright";
 
 const WRIGHT_AVATAR = <Avatar agent={{ id: REQUIREMENT_AGENT, name: "Wright" }} state="idle" size={24} />;
 
+/** A recorded end without the codes before its words ("session_error: …"), and without a session's bare status. */
+function endWords(outcome: string | null): string {
+  const words = (outcome ?? "").replace(/^(?:[a-z0-9]+(?:_[a-z0-9]+)+(?:: |$))+/, "").trim();
+  return /^the session ended [a-z_]+$/.test(words) ? "" : words;
+}
+
 /** A turn that ended without a reply, in words. */
 export function turnEndWords(turn: RequirementTurn): string | null {
   if (turn.status === "stopped") return "Stopped before it answered.";
   if (turn.status === "lost") return "This turn's session ended without a record (Studio restarted while it ran).";
-  if (turn.status === "failed") return `It stopped with a problem${turn.outcome === null || turn.outcome === "" ? "" : `: ${turn.outcome}`}.`;
+  if (turn.status === "failed") {
+    const why = endWords(turn.outcome);
+    return `It stopped with a problem${why === "" ? "" : `: ${why.replace(/[.]+$/, "")}`}.`;
+  }
   return null;
 }
 

@@ -165,7 +165,7 @@ test("AC4: a saved folder that has moved reads 'Missing' in words, never as read
   await expect(byId(rowOf(page, 1), IDS.state)).toHaveCount(0);
 });
 
-test("AC3: remove forgets the row only and shows it removed in place with Undo; Undo saves the path again", async () => {
+test("AC3: remove forgets the row only and shows it removed in place with Undo; Undo brings it back as it was", async () => {
   const { fx, page } = await open(SAVED);
   await page.getByRole("button", { name: `Remove ${FIXTURE_HOME}/src/studio-sandbox-old` }).click();
   const gone = byId(page, IDS.gone);

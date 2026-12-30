@@ -345,6 +345,9 @@ const LINK_TOAST: Omit<ToastItem, "id"> = {
   title: LINK_NOTHING_TITLE,
 };
 
+/** How often a link asks a kernel that is away again. */
+export const LINK_RETRY_MS = 1000;
+
 /** Navigate to `hash`; the same hash again still tells the screen (Approvals re-selects its id). */
 function openHash(hash: string): void {
   if (window.location.hash === hash) window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -407,7 +410,15 @@ function Host({ api, registry, queue, actions }: HostProps) {
         return;
       }
       const mine = linkSeq.current;
-      const result = await request(api, { method: "GET", path: "/notifications/:id", params: { id: route.id } });
+      const from = window.location.hash;
+      const read = (): Promise<ApiResult<unknown> | undefined> => request(api, { method: "GET", path: "/notifications/:id", params: { id: route.id } });
+      let result = await read();
+      // B6: a kernel that is away (it restarts) says nothing about the link. It waits, and is dropped once the owner goes elsewhere.
+      while (result?.ok === false && result.status === 0) {
+        await new Promise((done) => setTimeout(done, LINK_RETRY_MS));
+        if (!mounted.current || mine !== linkSeq.current || window.location.hash !== from) return;
+        result = await read();
+      }
       if (!mounted.current || mine !== linkSeq.current) return;
       const target = linkTarget(result);
       if (target.kind === "open") openHash(target.hash);

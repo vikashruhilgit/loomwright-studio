@@ -514,6 +514,27 @@
 .health-group-rest td:first-child {
   padding-left: calc(var(--space-2) + 14px + var(--space-1));
 }
+/* D303: a process that looks stuck, above the list. */
+.health-stuck {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.health-stuck > p {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.health-stuck strong {
+  margin-inline-start: var(--space-2);
+  font-weight: 600;
+}
+.health-stuck .health-text {
+  overflow-wrap: anywhere;
+}
 .health-members {
   margin: var(--space-3) 0 0;
   padding: 0;

@@ -9,7 +9,7 @@ import { PassThrough } from "node:stream";
 import type { HookCallback, HookInput, Options, SDKMessage, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import type { AuthProvider } from "../src/auth/index.js";
 import { vi } from "vitest";
-import type { CancelTimer, QueryFn, QueryHandle, SessionHandle, SessionManagerDeps, SessionRow, SessionStatus, SpawnFn, StartSessionParams } from "../src/sessions/index.js";
+import type { CancelTimer, QueryFn, QueryHandle, ResumeSessionParams, SessionHandle, SessionManagerDeps, SessionRow, SessionStatus, SpawnFn, StartSessionParams } from "../src/sessions/index.js";
 import { contractFixturePath } from "./fixtures/loomwright/helpers.js";
 
 export class FakeChild extends EventEmitter {
@@ -194,26 +194,38 @@ export function fakeSessions(o: FakeSessionsOptions = {}) {
  */
 export function fakeEventSessions(o: { readonly firstId?: number; readonly result?: string } = {}) {
   const started: StartSessionParams[] = [];
+  const resumed: (ResumeSessionParams & { readonly id: number })[] = [];
   const rows = new Map<number, SessionRow>();
   const ends = new Map<number, (status: SessionStatus) => void>();
   let next = o.firstId ?? 100;
   const result = o.result ?? "done";
+  const run = (id: number, agent: string | null): SessionHandle => {
+    rows.set(id, { id, agent, status: "running", sdk_session_id: `sdk-${id}` } as unknown as SessionRow);
+    let end!: (s: SessionStatus) => void;
+    const done = new Promise<SessionStatus>((r) => (end = r));
+    ends.set(id, (s) => {
+      rows.set(id, { ...(rows.get(id) as SessionRow), status: s });
+      end(s);
+    });
+    return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then((s) => (s === "completed" ? result : null)) };
+  };
   const sessions = {
+    // As the manager: only an ended session is continued, and only an interrupted or orphaned one is resumed.
     startSession: vi.fn(async (params: StartSessionParams): Promise<SessionHandle> => {
+      const from = params.continueFrom === undefined ? undefined : rows.get(params.continueFrom);
+      if (from?.status === "interrupted" || from?.status === "orphaned") throw Object.assign(new Error(`session ${from.id} is ${from.status}`), { code: "not_resumable" });
       started.push(params);
-      const id = next++;
-      rows.set(id, { id, agent: params.agent, status: "running" } as unknown as SessionRow);
-      let end!: (s: SessionStatus) => void;
-      const done = new Promise<SessionStatus>((r) => (end = r));
-      ends.set(id, (s) => {
-        rows.set(id, { ...(rows.get(id) as SessionRow), status: s });
-        end(s);
-      });
-      return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then((s) => (s === "completed" ? result : null)) };
+      return run(next++, params.agent);
+    }),
+    resumeSession: vi.fn(async (id: number, params: ResumeSessionParams): Promise<SessionHandle> => {
+      const row = rows.get(id);
+      if (row === undefined || (row.status !== "interrupted" && row.status !== "orphaned") || !row.sdk_session_id) throw Object.assign(new Error(`session ${id} is ${String(row?.status)}`), { code: "not_resumable" });
+      resumed.push({ id, ...params });
+      return run(id, row.agent);
     }),
     getSession: (id: number) => rows.get(id),
   };
-  return { sessions, started, rows, end: (id: number, s: SessionStatus) => ends.get(id)?.(s) };
+  return { sessions, started, resumed, rows, end: (id: number, s: SessionStatus) => ends.get(id)?.(s) };
 }
 
 /** A scheduler that runs callbacks on the next macrotask (bounded waits and kill rounds pass at once). */

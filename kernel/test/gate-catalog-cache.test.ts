@@ -85,3 +85,20 @@ it("readGateCatalog resolves the install and runs its script only when what each
   writeInstalledPlugins(plugins(), { "loomwright@atelier": [userEntry(two, "19.4.0")] });
   expect(read()).toEqual({ version: "19.4.0", codes: ["AUT-TWO"], resolved: 1, ran: ["one", "two"] });
 });
+
+it("D311: a catalog script that fails is not run again on every tick, and a fixed install is read at once", () => {
+  const runs = join(home, "fails");
+  const install = (name: string, version: string, body: string): string => {
+    const dir = join(home, name);
+    writeLoomwrightInstall(dir, { ...fixtureContract(), plugin_version: version });
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    writeFileSync(join(dir, "scripts", "lane-policy.sh"), `echo x >> '${runs}'\n${body}\n`);
+    writeInstalledPlugins(plugins(), { "loomwright@atelier": [userEntry(dir, version)] });
+    return dir;
+  };
+  install("bad", "19.5.0", "exit 3");
+  for (let tick = 0; tick < 5; tick++) expect(readGateCatalog().ok).toBe(false);
+  expect(readFileSync(runs, "utf8")).toBe("x\n");
+  install("good", "19.5.1", "printf 'AUT-OK\\tallowed\\tKeep|Drop\\tp\\n'");
+  expect(readGateCatalog().ok).toBe(true);
+});

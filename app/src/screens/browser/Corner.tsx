@@ -19,7 +19,7 @@ const LOOK_EVERY_MS = 100;
 const KEEP_CLEAR = [
   "[data-approval], [data-approval-id], .approvals-merge, .approvals-detail, .dialog-panel, .toast, .talk-strip, .loomwright-dashboard-full, [popover]",
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="alert"]',
-  '.chat-composer, input, textarea, select, [contenteditable="true"], .btn[data-variant="primary"], .btn[data-variant="danger"]',
+  '.chat-composer, .composer, input, textarea, select, [contenteditable="true"], .btn[data-variant="primary"], .btn[data-variant="danger"]',
 ].join(", ");
 /** Nor over a button that ends something or answers a question. */
 const ANSWERS = /^\W*(stop|kill|end|cancel|pause|retire|keep|discard|delete|remove|abandon|archive|clear|reset|revoke|turn off|send|allow|approve|accept|confirm|deny|reject|refuse|merge|yes|no|not now)\b/i;

@@ -2,7 +2,7 @@
 // connecting, and the links to GitHub.
 import type { ReactNode } from "react";
 import type { StudioBridge } from "../../api/contract";
-import { openExternalUrl } from "./actions";
+import { openLink } from "../../shell/open-link";
 import { GITHUB_APPS_TEXT, appPageUrl } from "./app-setup";
 import "./integrations.css";
 
@@ -163,7 +163,7 @@ export function ExternalLink({
       onClick={(event) => {
         event.preventDefault();
         onOpen?.();
-        void openExternalUrl(api, url);
+        void openLink(api, url);
       }}
     >
       <ExternalGlyph />

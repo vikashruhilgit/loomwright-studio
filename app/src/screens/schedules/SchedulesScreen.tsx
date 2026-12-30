@@ -51,6 +51,7 @@ import {
   entryName,
   iconOf,
   isPlaybookOff,
+  lastResultWords,
   newestScheduleEventId,
   safe,
   specLine,
@@ -166,7 +167,7 @@ function Detail({ trigger, name, now }: { readonly trigger: Trigger; readonly na
         <dt>Next fire</dt>
         <dd data-testid={IDS.detailNext}>{next}</dd>
         <dt>Last result</dt>
-        <dd>{trigger.last_result === null ? "none yet" : <span className="schedules-mono">{trigger.last_result}</span>}</dd>
+        <dd>{lastResultWords(trigger.last_result)}</dd>
         <dt>Owner</dt>
         <dd>{trigger.owning_agent}</dd>
       </dl>
@@ -229,8 +230,14 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
     refetchFires();
     refetchHistory();
   }, [refetchSchedule, refetchFires, refetchHistory]);
-  const refetchRef = useRef(refetchAll);
-  refetchRef.current = refetchAll;
+  // What the owner presses also asks for the triggers and the playbooks: their own reads can be the one that failed.
+  const refreshAll = useCallback(() => {
+    liveStoreFor(api).refetch("triggers");
+    liveStoreFor(api).refetch("playbooks");
+    refetchAll();
+  }, [api, refetchAll]);
+  const refetchRef = useRef(refreshAll);
+  refetchRef.current = refreshAll;
 
   // A live event refetches the schedule, every trigger's history and the open one.
   useFeedRefetch(newestScheduleEventId(eventLog), refetchAll);
@@ -324,7 +331,6 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
     const outcome = toggleOutcome(reply, confirmed, enabled);
     if (outcome.kind === "done") {
       // The kernel's `trigger_toggled` event would bring the same answer; asking now keeps the screen from waiting on the feed.
-      liveStoreFor(api).refetch("triggers");
       refetchRef.current();
     } else if (outcome.kind === "confirm") setConfirm({ id, name });
     else setRowErrors((prev) => ({ ...prev, [id]: outcome.failure }));
@@ -543,7 +549,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
       <div className="schedules-tbar">
         <span className="schedules-spacer" />
         {hasData ? (
-          <Button ref={refreshButton} size="row" variant="ghost" icon={<RefreshGlyph />} disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={refetchAll}>
+          <Button ref={refreshButton} size="row" variant="ghost" icon={<RefreshGlyph />} disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={refreshAll}>
             Refresh
           </Button>
         ) : null}

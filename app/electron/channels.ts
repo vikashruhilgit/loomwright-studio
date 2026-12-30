@@ -33,6 +33,8 @@ export const CHANNELS = Object.freeze({
   talkStop: "studio:talk:stop",
   /** Renderer -> main: put the talk on hold, which closes the microphone. Carries no argument. */
   talkHold: "studio:talk:hold",
+  /** `talk.mute()`: closes the microphone, and the talk goes on (D310). */
+  talkMute: "studio:talk:mute",
   /** Renderer -> main: when a talk goes on hold and ends (`talk-limits.ts`). Carries no argument. */
   talkLimitsGet: "studio:talk:limits:get",
   /** Renderer -> main: change that; the main process validates the patch. */
@@ -155,6 +157,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.talkStart,
   CHANNELS.talkStop,
   CHANNELS.talkHold,
+  CHANNELS.talkMute,
   CHANNELS.talkLimitsGet,
   CHANNELS.talkLimitsSet,
   CHANNELS.talkToneGet,

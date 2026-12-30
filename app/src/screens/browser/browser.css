@@ -1300,10 +1300,11 @@ textarea.ask-question {
 }
 .window.folded .tab-entry:is(:hover, :focus-visible)::after {
   content: attr(data-tip);
-  position: absolute;
+  position: fixed;
+  position-anchor: --rail-entry;
   z-index: 40;
-  left: calc(100% + var(--space-2));
-  top: 50%;
+  left: calc(anchor(right) + var(--space-2));
+  top: anchor(center);
   transform: translateY(-50%);
   padding: 2px var(--space-2);
   border-radius: var(--radius-sm);

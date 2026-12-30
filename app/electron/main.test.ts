@@ -14,6 +14,8 @@ const electron = vi.hoisted(() => {
     navigate?: (e: { preventDefault(): void }) => void;
     contextMenu?: (e: unknown, params: unknown) => void;
     loaded?: string;
+    /** How often its page was loaded again. */
+    reloads?: number;
     /** `nativeTheme.themeSource` at the moment this window was constructed. */
     themeAtCreation?: string;
   }[] = [];
@@ -115,6 +117,7 @@ vi.mock("./talk", async (original) => {
       electron.talk.opened += 1;
       return { close: () => void (electron.talk.open -= 1) };
     },
+    speak: () => ({ close: () => undefined, tell: () => undefined }),
   };
   return { ...real, macEars: () => ears, createTalk: (parts: Parameters<typeof real.createTalk>[0]) => real.createTalk({ ...parts, microphone: async () => "allowed" }) };
 });
@@ -138,12 +141,14 @@ vi.mock("electron", () => {
         isDestroyed: () => false,
         once: () => undefined,
         loadFile: async (path: string) => void (record.loaded = path),
+        reload: () => void (record.reloads = (record.reloads ?? 0) + 1),
       };
       record.contents = this.webContents;
     }
     setBounds(): void {}
     setBackgroundColor(): void {}
   }
+  const SCREEN = { id: 1, workArea: { x: 0, y: 25, width: 1440, height: 875 } };
   class BaseWindow {
     readonly contentView = { addChildView: (): void => undefined, on: (): void => undefined, getBounds: () => ({ x: 0, y: 0, width: 1180, height: 760 }) };
     constructor() {
@@ -229,6 +234,7 @@ vi.mock("electron", () => {
         return electron.picker.answer;
       },
     },
+    screen: { getPrimaryDisplay: () => SCREEN, getAllDisplays: () => [SCREEN] },
     nativeTheme: {
       on: () => undefined,
       get themeSource() {
@@ -354,6 +360,7 @@ describe("the main window", () => {
       "studio:talk:hold",
       "studio:talk:limits:get",
       "studio:talk:limits:set",
+      "studio:talk:mute",
       "studio:talk:speak",
       "studio:talk:start",
       "studio:talk:stop",
@@ -611,10 +618,9 @@ describe("the preferences channels", () => {
   });
 
   it("answers the window's get and applies its valid set", async () => {
-    await expect(call("studio:prefs:get", owner())).resolves.toEqual({ launchAtLogin: { enabled: false, status: "not-registered" }, notifications: true, theme: "dark" });
+    await expect(call("studio:prefs:get", owner())).resolves.toEqual({ launchAtLogin: { enabled: false, status: "not-registered" }, theme: "dark" });
     await expect(call("studio:prefs:set", owner(), { launchAtLogin: true, theme: "light" })).resolves.toEqual({
       launchAtLogin: { enabled: true, status: "enabled" },
-      notifications: true,
       theme: "light",
     });
     expect(electron.os.loginSets).toEqual([{ openAtLogin: true }]);
@@ -787,6 +793,13 @@ describe("the feed relay", () => {
   });
 });
 
+describe("a window whose page ended", () => {
+  it("B2: loads it again", () => {
+    for (const listener of electron.events.get("page render-process-gone") ?? []) listener({}, { reason: "crashed" });
+    expect(electron.windows[0]?.reloads).toBe(1);
+  });
+});
+
 describe("a talk's microphone", () => {
   const own = () => ({ sender: electron.windows[0]?.contents });
   const fire = (name: string, ...args: unknown[]): void => {
@@ -797,6 +810,7 @@ describe("a talk's microphone", () => {
   // `why`: what the window is told, when it didn't end the talk itself. Closing comes last: no window is left after it.
   it.each([
     ["hold", null, () => electron.handlers.get("studio:talk:hold")?.(own())],
+    ["mute", null, () => electron.handlers.get("studio:talk:mute")?.(own())],
     ["End talk", null, () => electron.handlers.get("studio:talk:stop")?.(own())],
     ["a reload", null, () => fire("page did-start-navigation", { isMainFrame: true, isSameDocument: false })],
     ["a crashed page", null, () => fire("page render-process-gone", {}, { reason: "crashed" })],

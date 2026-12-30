@@ -248,6 +248,9 @@ describe("POST /threads/:agent/:thread/start-fresh (AC4, AC8)", () => {
     expect(threadIdOf(store, body.message_id)).toBe(body.message_id);
     expect(threadLinks(store, first.id)?.summarized_into).toBe(body.message_id);
     expect(threadLinks(store, body.message_id)?.continued_from).toBe(first.id);
+    // D312: the page says it, so the app still knows after a restart.
+    const page = (await route(store, "GET", "/threads/:agent", { agent: "wright" })).body as { threads: { id: number; summarized_into: number | null }[] };
+    expect(page.threads.map((t) => [t.id, t.summarized_into])).toEqual([[first.id, body.message_id], [body.message_id, null]]);
 
     await tick(store, s.sessions);
     const prompt = s.starts.at(-1)?.prompt ?? "";

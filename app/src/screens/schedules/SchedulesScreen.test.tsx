@@ -981,3 +981,26 @@ describe("the ⌘K commands", () => {
     expect(command(kernel, "schedules.show-missed").enabled?.() ?? true).toBe(true);
   });
 });
+
+describe("D312", () => {
+  it("a trigger's last result is in words, never the kernel's code", async () => {
+    const setup = populated();
+    const kernel = createKernel({ ...setup });
+    kernel.triggers = kernel.triggers.map((t, i) => (i === 0 ? { ...t, last_result: "missed_kill_switch" } : t));
+    await mount(kernel);
+    await openTrigger();
+    expect(screen.getByTestId(IDS.detail).textContent).toContain("missed · kill switch");
+    expect(screen.getByTestId(IDS.detail).textContent).not.toContain("missed_kill_switch");
+  });
+
+  it("Refresh asks for the triggers again after their own read failed", async () => {
+    const kernel = createKernel({ ...populated() });
+    kernel.fake.route("GET /triggers", () => refused(500, { error: "store_error" }));
+    await mount(kernel);
+    const before = reads(kernel, "GET /triggers").length;
+    kernel.fake.route("GET /triggers", () => ok({ triggers: kernel.triggers }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(reads(kernel, "GET /triggers").length).toBeGreaterThan(before));
+    expect((await screen.findAllByTestId(IDS.select)).length).toBe(kernel.triggers.length);
+  });
+});

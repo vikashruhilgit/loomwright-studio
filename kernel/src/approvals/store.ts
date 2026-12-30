@@ -533,6 +533,7 @@ function recordApprovalNotice(store: Store, id: number, agent: string, sessionId
     store,
     {
       source: "kernel:approval",
+      about: { card: id },
       title: clip(`Approval ${id}: ${action}`, 199),
       body: `${agent} (${sessionId === null ? "held by the kernel, no session" : `session ${sessionId}`}) asks to: ${action}\nThe exact payload: studio approvals. Decide: studio approve ${id} once, or studio deny ${id}.`,
       sessionId,

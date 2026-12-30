@@ -1,4 +1,4 @@
-// The words that are Studio's own in a talk (D216, D221): "stop", "hold on" and "end the talk". They are acted on, never sent
+// The words that are Studio's own in a talk (D216, D221): "stop", "mute", "hold on" and "end the talk". They are acted on, never sent
 // on. The words that hold and end a talk are the owner's own choice (D277). The window (`talk.ts`) and the main process, while a card is read out (`electron/voice-approval.ts`), read them alike.
 import type { TalkPhrase, TalkPhrases } from "../api/contract";
 
@@ -55,6 +55,10 @@ function isOneOf(phrases: readonly TalkPhrase[], text: string): boolean {
 }
 export const isHold = (text: string, phrases: TalkPhrases): boolean => isOneOf(phrases.hold, text);
 export const isEnd = (text: string, phrases: TalkPhrases): boolean => isOneOf(phrases.end, text);
+/** Turns the microphone off (D310). Studio's own word, never one of the owner's. A saved phrase that is the same goes first. */
+export const MUTE = "mute";
+const MUTES: ReadonlySet<string> = new Set([MUTE]);
+export const isMute = (text: string): boolean => isOnly(MUTES, text) && !text.includes("?");
 
 // ---- a plain no or yes (D262) ----------------------------------------------------------------------
 

@@ -5,11 +5,17 @@
 // The value sets are closed here, in code (migration 11 has no SQL CHECK).
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
+import type { NotificationAbout } from "./about.js";
 import { sinceWrite } from "../store/since-write.js";
 
-/** `notifications.delivery_status`: `pending` until the delivery due work settles it, once. */
-export const NOTIFICATION_STATUSES = ["pending", "delivered", "failed", "unsupported"] as const;
+/** `notifications.delivery_status`: `pending` until the delivery due work settles it, once. `not_shown`: the owner's switch was off (`./switch.ts`). */
+export const NOTIFICATION_STATUSES = ["pending", "delivered", "failed", "unsupported", "not_shown"] as const;
 export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
+
+/** The work-step key of notification `id`'s one delivery. */
+export function deliveryStepKey(id: number): string {
+  return `notification:${id}:deliver`;
+}
 
 /** Every notification's deep link is this prefix plus its row id (the phase 5 app registers the scheme). */
 export const DEEP_LINK_PREFIX = "loomwright-studio://notifications/";
@@ -38,6 +44,8 @@ export interface NotificationInput {
   readonly body: string;
   /** The session the `notification_created` event is linked to (an agent's), if any. */
   readonly sessionId?: number | null;
+  /** What a press on it opens (D312). Absent: the app goes by the source. */
+  readonly about?: NotificationAbout;
 }
 
 /** A notification the record refuses (bad source, title or body): nothing was written. */
@@ -69,7 +77,7 @@ const COLUMNS = "id, source, title, body, deep_link, created_at, delivery_status
 /**
  * Record one notification: exactly one `pending` row whose `deep_link` is
  * `loomwright-studio://notifications/<its id>`, committed in one transaction
- * with one `notification_created` event (`{id, source}`, linked to
+ * with one `notification_created` event (`{id, source[, about]}`, linked to
  * `input.sessionId` when given). Delivery happens after the commit, on a later
  * loop tick (`deliver.ts`). Throws `InvalidNotificationError` before writing
  * anything when the source is not `trigger:<id>`, `agent:<name>` or
@@ -101,7 +109,7 @@ export function recordNotification(store: Store, input: NotificationInput, now: 
         .run(source, title, body, at).lastInsertRowid,
     );
     store.prepare("UPDATE notifications SET deep_link = ? WHERE id = ?").run(deepLinkFor(id), id);
-    appendEvent(store, "notification_created", { sessionId: input.sessionId ?? null, taskId: null }, { id, source }, at);
+    appendEvent(store, "notification_created", { sessionId: input.sessionId ?? null, taskId: null }, { id, source, ...(input.about === undefined ? {} : { about: input.about }) }, at);
     return getNotification(store, id) as NotificationRow;
   });
 }

@@ -13,6 +13,8 @@ export interface ScreenDefinition {
   readonly Component: ComponentType;
   /** A sidebar group the screen owns, shown after the entries (Chat's Crew group). */
   readonly SidebarSection?: ComponentType;
+  /** What the sidebar entry says beside its label (Chat's unread mark); it draws nothing while there is nothing to say. */
+  readonly NavMark?: ComponentType;
   /** A count line the title bar shows beside the title ("12 tasks"); a screen without one shows the title alone. */
   readonly Subtitle?: ComponentType;
   /** One low row of its own instead of the title bar (Browser). It holds the screen's `<h1>`, and `talk` must be drawn in it. */

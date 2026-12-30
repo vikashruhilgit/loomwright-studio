@@ -25,6 +25,7 @@
 // records one `due_work_failed` that loses neither.
 import type { DueWorkFn, FeatureContribution } from "../features/contribution.js";
 import { clip, errorMessage } from "../loop/internal.js";
+import type { Store } from "../store/store.js";
 import { triggersSubcommand } from "./cli.js";
 import { triggerRoutes } from "./routes.js";
 import { firePollTriggers } from "./poll.js";
@@ -57,6 +58,44 @@ export type { TriggerErrorCode, TriggerFireOutcome, TriggerResult, TriggerSpec, 
 export { MAX_POLL_ITEMS, POLL_FILTER_KEYS, POLL_SOURCES, fetchPollItems, firePollTriggers, githubConnectorState, parsePollSpec } from "./poll.js";
 export type { ConnectorState, Fetched, PollFireOutcome } from "./poll.js";
 
+/** The longest a tick waits for its polls: one that answers at once is told in that tick, a slow one never holds the loop. */
+export const POLL_TICK_WAIT_MS = 200;
+
+const pollsOut = new WeakMap<Store, { failed?: unknown }>();
+
+/**
+ * Run `poll`, one at a time per store, and wait for it `POLL_TICK_WAIT_MS` at most. The rest goes on beside the loop: what
+ * it finds is written in one transaction, which reads the trigger, the kill switch and the pauses again first. A failure
+ * that comes later is thrown by the next tick, so it is recorded as before.
+ */
+export async function pollsOffTick(store: Store, poll: () => Promise<unknown>): Promise<void> {
+  const out = pollsOut.get(store);
+  if (out !== undefined) {
+    if (!("failed" in out)) return;
+    pollsOut.delete(store);
+    throw out.failed;
+  }
+  const mine: { failed?: unknown } = {};
+  pollsOut.set(store, mine);
+  let late = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = poll().then(
+    () => void pollsOut.delete(store),
+    (err: unknown) => {
+      if (late) mine.failed = err;
+      else {
+        pollsOut.delete(store);
+        throw err;
+      }
+    },
+  );
+  try {
+    await Promise.race([work, new Promise<void>((resolve) => (timer = setTimeout(() => ((late = true), resolve()), POLL_TICK_WAIT_MS)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const triggersContribution: FeatureContribution = Object.freeze({
   name: "triggers",
   tools: triggerTools,
@@ -72,7 +111,7 @@ export const triggersContribution: FeatureContribution = Object.freeze({
         failures.push(err);
       }
       try {
-        await firePollTriggers(store, github, now());
+        await pollsOffTick(store, () => firePollTriggers(store, github, now()));
       } catch (err) {
         failures.push(err);
       }

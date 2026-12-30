@@ -12,6 +12,7 @@
 // Phase 8 item 17c: thread continuity (`ThreadControls.tsx`) draws each thread's
 // header, Reply, Summarize & start fresh with its ⓘ, the preview and the
 // composer's strip and chip, when the kernel's answer carries `threads`.
+import type { ReadStep } from "../../components/Failure/failure-model";
 import { ReadSentence, type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
@@ -55,6 +56,8 @@ import {
   resolveBridge,
   sentAlong,
   titleChipFor,
+  newestAnswer,
+  writeAnswerSeen,
   writeSeen,
 } from "./model";
 import type { MessagePart } from "./model";
@@ -314,6 +317,19 @@ function mergeItems(older: readonly ThreadItem[], current: readonly ThreadItem[]
   return out;
 }
 
+const READ_ARCHIVED: ReadStep = { action: "Read the archived crew", request: "GET /agents" };
+
+function ThreadUnavailable({ error, step, of }: { readonly error: Unread; readonly step: ReadStep; readonly of?: string }) {
+  return (
+    <div className="chat-empty chat-error" data-testid="chat-error">
+      <p className="chat-empty-title">The thread is unavailable.</p>
+      <ReadSentence latest={error} step={step} of={of} down={THREAD_DOWN}>
+        {(why) => <p className="chat-empty-note">{why}</p>}
+      </ReadSentence>
+    </div>
+  );
+}
+
 function Skeleton() {
   return (
     <Loading text="Loading the thread" testId="chat-loading" className="chat-skeleton">
@@ -334,9 +350,11 @@ interface AgentThreadProps {
   readonly agent: string;
   readonly roster: readonly RosterEntry[] | undefined;
   readonly approvals: readonly Approval[] | undefined;
+  /** An archived member (D312): its chat is only read. */
+  readonly archived?: boolean;
 }
 
-function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
+function AgentThread({ api, agent, roster, approvals, archived = false }: AgentThreadProps) {
   const thread = useResource(threadResource(agent), api);
   const playbooks = useResource("playbooks", api);
   const triggers = useResource("triggers", api);
@@ -427,7 +445,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   const addressed = useMemo(() => items.some((item) => item.type === "message" && item.reply_text?.includes("@") === true), [items]);
   const cursor = older === null ? (data?.next_before ?? null) : older.next;
   const pending = (data?.pending_approvals ?? []).filter((a) => a.requesting_agent === agent);
-  const continuity = useThreadContinuity({ api, agent, nameOf: (id) => nameOf(roster, id), data, items, focusComposer: () => inputRef.current?.focus() });
+  const continuity = useThreadContinuity({ api, agent, nameOf: (id) => nameOf(roster, id), data, items, focusComposer: () => inputRef.current?.focus(), readOnly: archived });
   const { threadIdOf } = continuity;
   // With threads on, each thread's messages sit together on one rail (a reply joins the thread it continues).
   const rows = useMemo(() => joinThreads(groupThreadRows(items.filter((item) => !isSentBack(item, agent))), (row) => (row.type === "skips" ? undefined : threadIdOf(row))), [items, agent, threadIdOf]);
@@ -500,12 +518,16 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
     focusComposer();
   });
 
-  // The thread is open: its newest message is seen.
+  // The thread is open: its newest message is seen, and so is every answer in it. An answer to a message too old for
+  // this page is one of them (it would mark the thread for good), so they are read off the messages, once the thread is up.
+  const sent = useResource("messages", api)?.data?.messages;
+  const up = data !== undefined;
   useEffect(() => {
     let newest = 0;
     for (const item of items) if (item.type === "message" && item.id > newest) newest = item.id;
     if (newest > 0) writeSeen(agent, newest);
-  }, [agent, items]);
+    if (up) writeAnswerSeen(agent, newestAnswer(sent, agent));
+  }, [agent, items, sent, up]);
 
   // Keep the end in view when new items land or a row changes (a queued row turning into a taller
   // reply bubble keeps the count), only if the owner was already there.
@@ -778,14 +800,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
 
   let body: ReactNode;
   if (data === undefined && thread?.error !== undefined) {
-    body = (
-      <div className="chat-empty chat-error" data-testid="chat-error">
-        <p className="chat-empty-title">The thread is unavailable.</p>
-        <ReadSentence latest={thread.error} step={READ_THREAD} of={agent} down={THREAD_DOWN}>
-          {(why) => <p className="chat-empty-note">{why}</p>}
-        </ReadSentence>
-      </div>
-    );
+    body = <ThreadUnavailable error={thread.error} step={READ_THREAD} of={agent} />;
   } else if (data === undefined) {
     body = <Skeleton />;
   } else if (items.length === 0 && pending.length === 0) {
@@ -898,7 +913,13 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
         {body}
       </div>
       {continuity.overlay}
-      <ChatComposer api={api} agent={agent} agentName={name} text={text} onTextChange={setText} inputRef={inputRef} answering={answeringSession(items)} cardWaits={pending.length > 0} {...continuity.composer} />
+      {archived ? (
+        <p className="chat-archived" data-testid="chat-archived">
+          {name} is archived, so this chat is only to read. To bring {name} back, tick Show archived in Team, pick {name} and press Restore.
+        </p>
+      ) : (
+        <ChatComposer api={api} agent={agent} agentName={name} text={text} onTextChange={setText} inputRef={inputRef} answering={answeringSession(items)} cardWaits={pending.length > 0} {...continuity.composer} />
+      )}
     </div>
   );
 }
@@ -911,6 +932,20 @@ export function ChatScreen({ api: apiProp }: ChatScreenProps) {
   const hash = useHash();
   const roster = agents?.data?.agents;
   const wanted = hashAgent(hash);
+  // The roster leaves archived members out: one it doesn't know is looked for among them before it is anything else (D312).
+  const missing = roster !== undefined && wanted !== undefined && wanted !== WRIGHT && !roster.some((a) => a.id === wanted);
+  const everyone = useResource(missing ? "archivedAgents" : "agents", api);
+  if (missing) {
+    const past = everyone?.data?.agents.find((a) => a.id === wanted && typeof a.archived_at === "string");
+    if (past !== undefined) return <AgentThread key={past.id} api={api} agent={past.id} roster={[...roster, past]} approvals={approvals?.data?.approvals} archived />;
+    if (everyone?.data === undefined) {
+      return (
+        <div className="chat" data-testid="screen-chat">
+          <div className="chat-scroll">{everyone?.error === undefined ? <Skeleton /> : <ThreadUnavailable error={everyone.error} step={READ_ARCHIVED} />}</div>
+        </div>
+      );
+    }
+  }
   // Only a roster id opens a specialist's thread; anything else is Wright's.
   const agent = wanted !== undefined && wanted !== WRIGHT && (roster ?? []).some((a) => a.id === wanted) ? wanted : WRIGHT;
   return <AgentThread key={agent} api={api} agent={agent} roster={roster} approvals={approvals?.data?.approvals} />;
