@@ -500,14 +500,17 @@ test("a page at a phone's width is as narrow as it says, also in a Studio made l
 test("Zoom changes one tab alone, also on its next page, in the corner and in a picture of it", async () => {
   await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1_240, 800));
   const sizes = (): Promise<number[]> => app.evaluate(async ({ webContents }) => Promise.all(webContents.getAllWebContents().filter((c) => c.getURL().startsWith("http")).sort((a, b) => a.id - b.id).map((c) => c.executeJavaScript("Math.round(devicePixelRatio * 100)") as Promise<number>)));
-  const wide = (): Promise<number> => inside<number>("window.innerWidth");
+  /** In the first of the two tabs, whichever is in front. */
+  const there = <T>(code: string): Promise<T> => app.evaluate(({ webContents }, script) => webContents.getAllWebContents().filter((c) => c.getURL().startsWith("http")).sort((a, b) => a.id - b.id)[0]?.executeJavaScript(script) as never, code);
+  const wide = (): Promise<number> => there<number>("window.innerWidth");
   for (const address of ["http://one.test/parts", "http://one.test/two"]) {
     await list().getByRole("button", { name: /^New tab/ }).click();
     await go(address);
-    await expect(box()).toHaveAttribute("data-there", "");
+    await expect(list().getByRole("button", { name: `Page ${new URL(address).pathname}`, exact: true })).toBeVisible();
   }
+  await expect.poll(async () => new Set(await sizes()).size).toBe(1);
+  await expect.poll(async () => (await sizes()).length).toBe(2);
   const [full = 0, other = 0] = await sizes();
-  expect(other).toBe(full);
   await list().getByRole("button", { name: "Page /parts", exact: true }).click();
   await expect(field()).toHaveValue(/parts$/);
   await expect(box()).toHaveAttribute("data-there", "");
@@ -538,8 +541,8 @@ test("Zoom changes one tab alone, also on its next page, in the corner and in a 
   await page.getByRole("button", { name: "Back to the page" }).click();
   await expect(box()).toHaveAttribute("data-there", "");
 
-  await inside("void location.assign('/two')");
-  await expect.poll(() => inside<string>("document.body.innerText.trim()")).toBe("Two");
+  await there("void location.assign('/two')");
+  await expect.poll(() => there<string>("document.body.innerText.trim()")).toBe("Two");
   await expect.poll(sizes).toEqual([full * 1.5, other]);
   await menu.click();
   await page.getByRole("button", { name: "150%, back to 100%" }).click();
