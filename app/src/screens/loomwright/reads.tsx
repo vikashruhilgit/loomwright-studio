@@ -11,6 +11,8 @@ export const READS = {
   "GET /automate/paused-runs": "Read the parked runs",
   "GET /automate/run-queue": "Read the run queue",
   "GET /detect": "Look for AIs on this computer",
+  "GET /loomwright/doing": "Read how Loomwright is doing",
+  "GET /loomwright/doing/ask": "Read the ask box",
   "GET /loomwright/machine-watch": "Read the machine watch",
   "GET /loomwright/overview": "Read the saved projects",
   "GET /loomwright/plugin-update": "Read the Loomwright update",

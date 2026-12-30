@@ -2,6 +2,7 @@
 // that nothing but the owner's own message counts as spoken. The hold on changes: `talk-access.test.ts`.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { CHAT_TOOL_FULL_NAMES } from "../src/brain/chats.js";
+import { CHOICES_LINES } from "../src/brain/choices.js";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -227,4 +228,30 @@ it("humour changes nothing else in the lines, comes before who is spoken to, and
       for (const part of ["in place of what was said about humour before", "At most one light remark", "never instead of the answer", "only true facts", "the question comes last", "errors, lost work, money, cards, changes you read back and private messages", "hurried or annoyed"]) expect(own).toContain(part);
     }
   }
+});
+
+describe("how to write a choice (D272)", () => {
+  const app = { client: "app" } as ContributedRouteRequest["caller"];
+  const askAs = (body: object, caller?: ContributedRouteRequest["caller"]) => brainRoutes.find((r) => r.path === "/ask")?.handler(request({ body, caller }));
+  const promptOf = async (text: string) => (await started()).find((s) => s.prompt.includes(text))?.prompt ?? "";
+
+  it("goes with what the owner typed to Wright in the app, right before their words", async () => {
+    await askAs({ text: "which day is best" }, app);
+    expect(await promptOf("which day is best")).toMatch(new RegExp(`## Choices\\n\\n${CHOICES_LINES.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\n## Message from the owner\\n\\nwhich day is best\\n$`));
+  });
+
+  it.each<[string, () => unknown]>([
+    ["words said aloud", () => askAs({ text: "which day is best", spoken: true }, app)],
+    ["the command line, or a caller nobody named", () => askAs({ text: "which day is best" })],
+    ["a card, a duty or an agent", () => enqueueEvent(store, { kind: "message", payload: { text: "which day is best", agent: "wright", trigger_id: 3, typed: true } }, NOW)],
+  ])("doesn't go with %s", async (_, send) => {
+    await send();
+    const prompt = await promptOf("which day is best");
+    expect(prompt).not.toBe("");
+    expect(prompt).not.toContain("## Choices");
+  });
+
+  it("is short: it goes with every typed message", () => {
+    expect(CHOICES_LINES.length).toBeLessThan(400);
+  });
 });

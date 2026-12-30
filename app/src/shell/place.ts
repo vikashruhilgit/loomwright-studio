@@ -78,7 +78,7 @@ export function placeOf(hash: string, item: PlaceItem | undefined): AskPlace | u
   }
   // The Loomwright page keeps what is open in its address.
   const route = parseLoomwrightHash(hash);
-  if (route.kind === "overview") return { screen };
+  if (route.kind !== "workspace") return { screen };
   const { run, lane, thread } = route.args;
   const open: PlaceItem | undefined =
     route.tab === "lanes" && lane !== undefined ? { kind: "lane", id: lane } : route.tab === "requirements" && thread !== undefined ? { kind: "conversation", id: thread } : undefined;

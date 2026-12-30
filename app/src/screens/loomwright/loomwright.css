@@ -17,6 +17,10 @@
   max-width: 960px;
   padding: var(--space-5);
 }
+.loomwright-doing-link {
+  display: flex;
+  justify-content: flex-end;
+}
 .loomwright-project {
   display: flex;
   flex-direction: column;
