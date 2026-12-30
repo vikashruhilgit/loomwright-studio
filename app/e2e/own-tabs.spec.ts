@@ -495,6 +495,48 @@ test("a page at a phone's width is as narrow as it says, also in a Studio made l
   await expect.poll(site).toEqual([full, false]);
 });
 
+test("a page in the corner is the same page drawn small, gives way to a dialog, and is whole again on the Browser screen", async () => {
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1_240, 800));
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThanOrEqual(1_100);
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts");
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  const wide = (): Promise<number> => inside<number>("window.innerWidth");
+  await expect.poll(wide).toBeGreaterThan(600);
+  const full = await wide();
+  await inside("void (window.resized = 0, addEventListener('resize', () => window.resized++))");
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: "Keep in a corner" }).click();
+
+  const corner = page.getByTestId("corner");
+  await expect(corner).toBeVisible();
+  await expect.poll(order).toEqual(["studio", "page"]);
+  const small = async (): Promise<readonly number[]> => {
+    const at = (await views()).at(-1)?.at;
+    const frame = await corner.boundingBox();
+    return [at?.width ?? 0, at?.height ?? 0, (at?.x ?? 0) - (frame?.x ?? 0), (at?.y ?? 0) - (frame?.y ?? 0)].map(Math.round);
+  };
+  expect(await small()).toEqual([360, 226, 0, 32]);
+  expect(Math.abs((await wide()) - full)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Command palette", exact: true }).click();
+  await expect.poll(order).toEqual(["studio"]);
+  await expect(corner).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(order).toEqual(["studio", "page"]);
+
+  // It is drawn small again after it went on by itself.
+  await inside("void location.assign('/two')");
+  await expect.poll(() => inside<string>("document.body.innerText.trim()")).toBe("Two");
+  await expect.poll(async () => Math.abs((await wide()) - full)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Back to the page" }).click();
+  await expect(corner).toHaveCount(0);
+  await expect(box()).toHaveAttribute("data-there", "");
+  await expect.poll(async () => Math.round((await views()).at(-1)?.at.width ?? 0)).toBe(Math.round((await box().boundingBox())?.width ?? 1));
+  await expect.poll(wide).toBe(full);
+});
+
 test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://two.test/private-marker-5d1c");

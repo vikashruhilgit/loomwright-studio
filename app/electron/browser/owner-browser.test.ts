@@ -102,6 +102,10 @@ const electron = vi.hoisted(() => {
     setAudioMuted(muted: boolean): void { this.muted = muted; this.did.push(muted ? "mute" : "unmute"); }
     isAudioMuted(): boolean { return this.muted; }
     isCurrentlyAudible(): boolean { return this.audible; }
+    /** How it is drawn: undefined as it is. */
+    small: { readonly scale: number; readonly viewSize: { readonly width: number; readonly height: number } } | undefined = undefined;
+    enableDeviceEmulation(how: { readonly scale: number; readonly viewSize: { readonly width: number; readonly height: number } }): void { this.small = how; this.did.push("small"); }
+    disableDeviceEmulation(): void { this.small = undefined; }
     close(): void { this.destroyed = true; }
   }
   const limits = new Map<FakeContents, Record<string, unknown>>();
@@ -2684,5 +2688,109 @@ describe("the open page held still, for the owner to pick parts of (D302)", () =
     for (const made of electron.made) made.answer = async () => laid();
     expect(await browser.still(id, AT)).toEqual({ ok: false, why: "unread" });
     expect(electron.made.flatMap((made) => made.pictures)).toEqual([]);
+  });
+});
+
+describe("the page in a corner (D307)", () => {
+  const CORNER = { x: 560, y: 300, width: 360, height: 226 };
+  /** Two tabs, the second in front and then in the corner of another screen. */
+  async function cornered(): Promise<readonly (typeof electron.made)[number][]> {
+    const [first, second] = [await opened(), await opened("https://weather.example/")];
+    browser.put(PLACE, "none");
+    browser.act({ do: "corner", tab: 2 });
+    browser.put(null, "none");
+    expect(browser.put(CORNER, "none", true)).toBe(true);
+    return [first, second] as never;
+  }
+  const mouse = (contents: (typeof electron.made)[number], type: string): boolean => {
+    let stopped = false;
+    contents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type, button: "left" });
+    return stopped;
+  };
+
+  it("is drawn as wide as it was, only smaller, and lies over Studio until the owner closes it", async () => {
+    const [, page] = await cornered();
+    const view = window.views.at(-1) as View;
+    expect([view.webContents, view.bounds]).toEqual([page, CORNER]);
+    expect(page?.small).toMatchObject({ viewSize: { width: 700, height: Math.round((226 * 700) / 360) }, scale: 360 / 700 });
+    expect(browser.state().corner).toEqual({ tab: 2, muted: false });
+    // Something must stay in sight there.
+    expect(browser.put(null, "none", true)).toBe(false);
+    expect(window.views).toEqual(["studio"]);
+    browser.put(CORNER, "none", true);
+    browser.act({ do: "corner-end", tab: 2 });
+    expect(window.views).toEqual(["studio"]);
+    expect(page?.small).toBeUndefined();
+    expect(browser.state()).not.toHaveProperty("corner");
+    expect(browser.put(CORNER, "none", true)).toBe(false);
+  });
+
+  it("is whole on the Browser screen, also before the window says that the corner is over", async () => {
+    const [, page] = await cornered();
+    browser.put(PLACE, "none");
+    expect((window.views.at(-1) as View).bounds).toEqual(PLACE);
+    expect(page?.small).toBeUndefined();
+  });
+
+  it("is drawn small again after it went on to another page", async () => {
+    const [, page] = await cornered();
+    const times = (): number => page?.did.filter((did) => did === "small").length ?? 0;
+    expect(times()).toBe(1);
+    page?.emit("did-navigate", {}, "https://weather.example/two");
+    expect(times()).toBe(2);
+  });
+
+  it("gets the wheel, no click and no key, and never the keyboard", async () => {
+    const [, page] = await cornered();
+    if (page === undefined) return;
+    expect(["mouseWheel", "mouseMove", "mouseDown", "mouseUp", "contextMenu"].map((type) => mouse(page, type))).toEqual([false, false, true, true, true]);
+    expect(press(page, { key: "a" })).toBe(true);
+    page.emit("focus");
+    expect(browser.state().keyboard).toBe(false);
+    expect(window.webContents.focused).toBeGreaterThan(0);
+    expect(browser.swipe("back")).toBe(false);
+    browser.act({ do: "corner-end", tab: 2 });
+    browser.put(PLACE, "none");
+    expect(mouse(page, "mouseDown")).toBe(false);
+  });
+
+  it("its sound can be turned off, and comes back with the page", async () => {
+    const [, page] = await cornered();
+    browser.act({ do: "corner-mute", tab: 2 });
+    expect([page?.muted, browser.state().corner?.muted]).toEqual([true, true]);
+    browser.act({ do: "corner-mute", tab: 1 });
+    expect(page?.muted).toBe(true);
+    browser.act({ do: "corner-end", tab: 2 });
+    expect(page?.muted).toBe(false);
+  });
+
+  it("only the open tab goes there, never one that stays signed in or has no page, and one at a time", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "corner", tab: 1 });
+    expect(browser.state()).not.toHaveProperty("corner");
+    browser.act({ do: "close", tab: 1 });
+    await opened();
+    await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    browser.act({ do: "corner", tab: 2 });
+    expect(browser.state()).not.toHaveProperty("corner");
+    browser.act({ do: "corner", tab: 3 });
+    browser.act({ do: "pick", tab: 2 });
+    browser.act({ do: "corner", tab: 2 });
+    expect(browser.state().corner?.tab).toBe(2);
+  });
+
+  it("ends with its page, its tab or the window", async () => {
+    for (const end of [(page: (typeof electron.made)[number]) => page.emit("render-process-gone"), () => browser.act({ do: "close", tab: browser.state().corner?.tab }), () => window.emit("close")]) {
+      const page = await opened();
+      browser.put(PLACE, "none");
+      browser.act({ do: "corner", tab: browser.state().open });
+      browser.put(null, "none");
+      browser.put(CORNER, "none", true);
+      expect(browser.state().corner).toBeDefined();
+      end(page);
+      expect(browser.state()).not.toHaveProperty("corner");
+      expect(window.views).toEqual(["studio"]);
+    }
   });
 });

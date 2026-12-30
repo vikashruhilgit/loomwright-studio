@@ -10,6 +10,7 @@ import { getBridge } from "./api/bridge";
 import { commandRegistry } from "./commands/registry";
 import type { CommandRegistry } from "./commands/registry";
 import type { ScreenDefinition, ScreenModule } from "./screens/types";
+import { Corner } from "./screens/browser/Corner";
 import { WindowsSetup } from "./screens/windows-setup/WindowsSetup";
 import { KernelBand, NotInstalledState } from "./shell/KernelStates";
 import { KernelUpdateBand } from "./shell/KernelUpdate";
@@ -153,6 +154,7 @@ function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly 
           )}
         </main>
         <Dock api={bridge} onGo={go} folded={folded} onToggleFold={toggleFold} />
+        {bridge.ownTabs === undefined ? null : <Corner api={bridge} screen={current.id} />}
       </div>
       <KeyboardHost registry={registry} onGo={go} />
     </ScreensContext.Provider>

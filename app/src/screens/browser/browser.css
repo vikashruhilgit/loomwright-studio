@@ -1006,6 +1006,50 @@ textarea.ask-question {
   color: var(--ink-secondary);
   font-size: 12px;
 }
+.page-menu hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+.page-menu-act {
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.page-menu-act:hover:not([aria-disabled]) {
+  background: var(--accent-soft);
+}
+.page-menu-act[aria-disabled] {
+  color: var(--ink-disabled);
+}
+/* The page in the corner (D307). The page itself lies over the part below the bar. */
+.corner {
+  position: fixed;
+  z-index: 5;
+  overflow: hidden;
+  border-radius: 10px 10px 0 0;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-3);
+}
+.corner > header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  color: var(--ink-secondary);
+}
+.corner > header > span {
+  flex: 1;
+  padding-left: 4px;
+  color: var(--ink);
+}
 .page-menu label:has(:focus-visible) {
   outline: 2px solid var(--focus);
 }

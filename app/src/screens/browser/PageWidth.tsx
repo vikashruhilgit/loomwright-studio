@@ -4,6 +4,7 @@ import type { RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { OwnTab, StudioBridge } from "../../api/contract";
 import { Glyph } from "../../components/Glyph";
+import { keepInCorner, useNoCorner } from "./Corner";
 import { MORE } from "./glyphs";
 import { NARROWEST, ROOM, WIDTHS, setWidth, useWidth } from "./page-width";
 import type { WidthName } from "./page-width";
@@ -30,6 +31,7 @@ export function WidthChip({ api, tab }: { readonly api: StudioBridge; readonly t
 export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
   const [open, setOpen] = useState(false);
   const { name } = useWidth(api, tab.id);
+  const noCorner = useNoCorner(tab);
   const all = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -79,6 +81,11 @@ export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly ta
             </div>
           </div>
           <p id={`${id}-help`}>Only the width changes. The site still sees a computer.</p>
+          <hr />
+          <button type="button" className="page-menu-act" aria-disabled={noCorner === undefined ? undefined : true} aria-describedby={noCorner === undefined ? undefined : `${id}-corner`} onClick={() => void (noCorner === undefined && keepInCorner(api, tab.id))}>
+            Keep in a corner
+          </button>
+          {noCorner === undefined ? null : <p id={`${id}-corner`}>{noCorner}</p>}
         </div>
       ) : null}
     </div>
