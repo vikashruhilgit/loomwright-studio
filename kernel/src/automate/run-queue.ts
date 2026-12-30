@@ -58,6 +58,7 @@ import { ENDED_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { removePickedList } from "./picked-list.js";
+import { pauseWords } from "./held-elsewhere.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { doubleDrainReason, pausedRuns, summarizeRuns } from "./run-state.js";
 import { AUTOMATE_RUN_KEY, AUTOMATE_RUN_SESSION_IDS } from "./run-sessions.js";
@@ -232,7 +233,7 @@ export function checkoutBusy(store: Store, checkout: string, launch: { readonly 
   // run that released the lock (an `awaiting_merge` park) does not hold the checkout: a new run starts beside it, as
   // the ticket playbooks rely on (phase 8 exit walk).
   const holder = summary.run_id === null ? blockingParkedRuns(state)[0] : undefined;
-  if (holder !== undefined) return `run_parked: ${holder.run_id} (${holder.reason ?? "paused"}) holds the run lock`;
+  if (holder !== undefined) return `run_parked: ${holder.run_id} (${pauseWords(holder.reason) ?? "paused"}) holds the run lock`;
   return `run_live: ${summary.run_id ?? "run lock held"}`;
 }
 

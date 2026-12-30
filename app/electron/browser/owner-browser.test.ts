@@ -1549,7 +1549,7 @@ describe("the two stores", () => {
     browser.act({ do: "open", tab: 1, words: "weather.example" });
     await settled();
     setProxy.mockRestore();
-    expect(electron.made.at(-1)?.loads).toEqual(["https://weather.example"]);
+    expect(electron.made.at(-1)?.loads).toEqual(["https://weather.example/"]);
     expect(proxy.closed).toBe(1);
   });
 
@@ -1589,6 +1589,16 @@ describe("the two stores", () => {
     says(2, "https://shop.example");
     await settled();
     expect(kept()).toEqual([true, true, undefined]);
+  });
+
+  it("an address typed without its path is the owner's also after it arrived, so its site gets all its cookies when the tab is kept", async () => {
+    const plain = await opened("https://news.example/");
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    await settled();
+    plain.emit("did-navigate", {}, "https://tidewater.example/");
+    browser.move(1, "kept");
+    await settled();
+    expect([kept(), electron.made.at(-1)?.loads, electron.made.at(-1)?.sentBy]).toEqual([[true], ["https://tidewater.example/"], ["owner"]]);
   });
 
   it("words go to the search engine in an ordinary tab, also when the owner stays signed in to its site", async () => {
@@ -1685,7 +1695,7 @@ describe("the two stores", () => {
     browser.act({ do: "open", tab: 1, words: "shop.example" });
     browser.act({ do: "open", tab: 1, words: "weather.example" });
     await settled();
-    expect(electron.made.map((contents) => contents.loads)).toEqual([["https://weather.example"]]);
+    expect(electron.made.map((contents) => contents.loads)).toEqual([["https://weather.example/"]]);
     expect(kept()).toEqual([undefined]);
     // One site is never judged by two spellings.
     expect(asked).toEqual([["https://shop.example/", undefined], ["https://weather.example/", undefined]]);

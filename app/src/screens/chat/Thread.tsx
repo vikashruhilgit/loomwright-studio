@@ -53,6 +53,7 @@ import {
   THREAD_DOWN,
   refId,
   resolveBridge,
+  pageSent,
   titleChipFor,
   writeSeen,
 } from "./model";
@@ -116,6 +117,19 @@ export function answeringSession(items: readonly ThreadItem[]): number | undefin
   return row?.session_id ?? undefined;
 }
 
+/** Under a page's address that the owner sent (D296), until what came of it stands below. That comes however the task ends. */
+function SentPage({ api, message, cut }: { readonly api: StudioBridge; readonly message: number; readonly cut: boolean }) {
+  const tasks = useResource("browserTasks", api)?.data;
+  const working = tasks?.tasks.some((task) => task.asked_message === message && task.status === "running") === true;
+  return working ? (
+    <p className="chat-state pending" role="status">
+      Wright is reading the page
+    </p>
+  ) : (
+    <p className="chat-state">This address went to Wright, to open in its own page, signed out.{cut ? " A part of it was left out, so Wright may have seen a different page." : ""}</p>
+  );
+}
+
 interface MessageViewProps {
   readonly api: StudioBridge;
   /** Called when the reply being written grows: keeps the end in view. */
@@ -139,6 +153,7 @@ interface MessageViewProps {
 function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit, links }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   const named = (id: string): string => nameOf(roster, id);
+  const page = pageSent(item);
   // What this agent asked another one: a line of the kernel's. The other one's chat has the rest.
   if (isAsked(item, agent)) {
     return (
@@ -150,6 +165,9 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
   let outcome: ReactNode = null;
   if (item.status === "replied" && item.spoken === true && isNotForWright(item.reply_text)) {
     outcome = <p className="chat-state">This didn't sound meant for Wright, so it stayed quiet.</p>;
+  } else if (page !== undefined) {
+    // A page's address the owner sent (D296): no session answers the question itself, what came of the task does, further down.
+    outcome = <SentPage api={api} message={item.id} cut={page.cut} />;
   } else if (item.status === "replied") {
     outcome = (
       <ChatBubble
@@ -220,7 +238,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
       ) : item.from_agent === null ? (
         <>
           {replyLabel === undefined ? null : <p className="chat-thread-replyto">{replyLabel}</p>}
-          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={item.text} />
+          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={page === undefined ? item.text : `${item.text}\n\n${page.address}`} />
           {item.place == null ? null : (
             <p className="chat-thread-replyto" data-testid="chat-sent-place">
               Wright was told you had open: {placeText(item.place)}
@@ -398,7 +416,9 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   usePlaceName(isWright ? undefined : `Chat with ${name}`);
   const entry = roster?.find((a) => a.id === agent);
   // A running session wins the title row; pending approvals ride along as the meta (`titleChipFor`).
-  const chip = titleChipFor(entry, approvals);
+  // A browser task counts as working at once: no roster event comes with its start.
+  const browsing = useResource("browserTasks", api)?.data?.tasks.some((task) => task.agent === agent && task.status === "running") === true;
+  const chip = titleChipFor(entry === undefined || !browsing ? entry : { ...entry, sessions_running: Math.max(1, entry.sessions_running) }, approvals);
   // Two agents of the same name: the header shows which one this thread is with.
   const idShown = sharedNames(roster ?? []).has(agent);
   const data: ThreadResponse | undefined = thread?.data;

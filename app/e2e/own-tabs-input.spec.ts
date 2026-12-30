@@ -277,7 +277,8 @@ test("a page can copy text, formatted text and a picture, once for each of the o
 
   // The page that a click leads to has no click of its own.
   await click('location.href = "/lands"');
-  await expect.poll(() => run<number>("tried.length", "/lands")).toBeGreaterThan(15);
+  // The poll may come before the page's own script has run: a call that throws ends a poll, so that counts as none yet.
+  await expect.poll(() => run<number>('typeof tried === "undefined" ? 0 : tried.length', "/lands")).toBeGreaterThan(15);
   const tried = await run<string[]>("tried", "/lands");
   expect(tried).not.toContain("yes");
   // Studio was asked: Chromium itself refuses a page without the keyboard in other words.

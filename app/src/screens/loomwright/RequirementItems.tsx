@@ -13,6 +13,8 @@ import { runIdOf, stateWords } from "./model";
 import { RequirementPreview } from "./RequirementPreview";
 import { type BuiltSign, type SharedItem, askedByRun, builtWords, doneWords, itemTitle, runItemWords, sendable } from "./requirement-groups";
 import { type ItemRow, localWords } from "./requirement-items";
+import type { OtherRunsOf } from "./other-runs";
+import { OtherRunsMark } from "./OtherRunsMark";
 import { automateRunLink } from "./route";
 import { useKept } from "../../shell/navigation";
 
@@ -52,6 +54,8 @@ export interface ItemContext {
   readonly ticks?: ItemTicks;
   /** D195: the open conversation a draft was already sent to, by the draft's path. */
   readonly sentIn?: (path: string) => { readonly title: string; readonly href: string } | null;
+  /** D295: the other runs an item is in; absent: no row has the mark. */
+  readonly otherRuns?: OtherRunsOf;
   /** A plan doc's count (`planWords`), or null for any other file. */
   readonly planCount?: (file: RequirementFile) => string | null;
 }
@@ -174,6 +178,8 @@ function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly
   // Worth a line only on an item still to do; on any other it is in the panel.
   const local = file === null || brief || item.group !== "todo" || item.place === "blocked" ? null : localWords(file);
   const { onDiscuss, ticks } = ctx;
+  // Not on a plan or a note: neither is ever an item of a run.
+  const others = file === null || item.group === "notes" ? [] : (ctx.otherRuns?.({ path: file.path, run: item.run, queued: item.place === "queued", open: item.group !== "done" }) ?? []);
   const sent = file === null ? null : (ctx.sentIn?.(file.path) ?? null);
   const tick = ticks === undefined || file === null || !(item.place === "ready" || sendable(item)) ? null : { box: ticks, path: file.path };
   return (
@@ -201,6 +207,7 @@ function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly
           {local === null ? null : <span className="lw-req-local">{local}</span>}
         </div>
         <div className="lw-req-row-side">
+          <OtherRunsMark api={ctx.api} runs={others} />
           {pr === null ? null : <PrLink api={ctx.api} repo={ctx.repo} pr={pr} />}
           {item.built === null ? null : <Badge tone="attention">Looks already built</Badge>}
           {badge === null ? null : <Badge tone={badge.tone}>{badge.words}</Badge>}

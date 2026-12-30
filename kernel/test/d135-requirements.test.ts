@@ -574,7 +574,7 @@ describe("the routes", () => {
     writeLocal(`${R}/draft.md`, "# A draft\n");
     const list = await handler("GET", "/loomwright/workspaces/:id/requirements")(req("GET", "", { id: String(ws) }));
     expect(list.status).toBe(200);
-    expect(list.body).toMatchObject({ workspace_id: ws, drafts: [{ path: `${R}/draft.md` }], threads: [] });
+    expect(list.body).toMatchObject({ workspace_id: ws, drafts: [{ path: `${R}/draft.md` }], holding_runs: [], threads: [] });
     const file = await handler("GET", "/loomwright/workspaces/:id/requirements/file")(req("GET", "", { id: String(ws) }, undefined, { path: `${R}/draft.md`, place: "checkout" }));
     expect(file).toMatchObject({ status: 200, body: { title: "A draft", text: "# A draft\n" } });
     expect((await handler("GET", "/loomwright/workspaces/:id/requirements/file")(req("GET", "", { id: String(ws) }, undefined, { path: "x", place: "elsewhere" }))).status).toBe(400);

@@ -27,6 +27,7 @@ import { ParkedRunCard, parkedRunKey, readPausedRuns, replyToRun, resumePausedRu
 import { avatarAgent } from "../tasks/TasksViews";
 import { type Reply, replyFailed } from "../schedules/model";
 import { moveQueuedRun, readLanes, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, send, setPaused, usePolledRead } from "./cockpit-api";
+import { plainPause } from "./held-elsewhere";
 import { timeText } from "./model";
 import { LaneRuns } from "./LaneRuns";
 import { waitingWords } from "./PageStart";
@@ -228,7 +229,7 @@ export function RunQueueTab(props: TabProps) {
                 {(here?.blocked_by ?? []).map((b) => (cards.some((r) => r.run_id === b.run_id) || inRows.includes(b.run_id) ? null : (
                   <p key={b.run_id} className="loomwright-item" data-testid="loomwright-queue-blocker">
                     <ClippedValue value={safe(b.run_id)} what="run id" mono />
-                    {` ${b.stranded ? "stranded" : "parked"}${b.reason === null ? "" : `: ${safe(b.reason)}`}`}
+                    {` ${b.stranded ? "stranded" : "parked"}${b.reason === null ? "" : `: ${safe(plainPause(b.reason))}`}`}
                   </p>
                 )))}
               </div>

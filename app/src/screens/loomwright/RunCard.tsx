@@ -20,6 +20,8 @@ import { SlowedLine } from "./slowed";
 import { itemKey, prWords, waveProgressText } from "./planRun";
 import type { PlanRunReads } from "./planRun";
 import { laneLink, lanesLink, workspaceLink } from "./route";
+import { HeldElsewhereLines } from "./HeldElsewhereLines";
+import { CLAIMED_ELSEWHERE } from "./held-elsewhere";
 import { cardLaneWords, cardRunning, itemsDone, lanesMergeAlone, parkedWords, planName, runName, runTimes, splitLanes } from "./runs-model";
 import type { CardLane, PlanRowView, RunCardView, RunNeed } from "./runs-model";
 import { useKept } from "../../shell/navigation";
@@ -56,7 +58,7 @@ function NeedLine({ api, workspace, need }: { readonly api: TabProps["api"]; rea
     <p className="lw-runs-need" data-testid="loomwright-run-need" data-kind={need.kind}>
       {need.kind === "parked" ? (
         <>
-          <span>{parkedWords(need)}</span> {queue("Resume in Queue")}
+          {need.reason === CLAIMED_ELSEWHERE && !need.stranded ? <HeldElsewhereLines held={need.held} /> : <span>{parkedWords(need)}</span>} {queue("Resume in Queue")}
         </>
       ) : need.kind === "question" ? (
         <>
@@ -212,7 +214,7 @@ export function RunCard({ api, workspace, pollMs, card, plan, reads, items, item
         <Chevron />
         Items, speed and timeline
       </button>
-      {open ? <RunOpened id={openedId} api={api} workspace={workspace} run={run} pollMs={pollMs} finished={false} /> : null}
+      {open ? <RunOpened id={openedId} api={api} workspace={workspace} run={run} pollMs={pollMs} finished={false} otherRuns={itemCtx.otherRuns} /> : null}
     </li>
   );
 }

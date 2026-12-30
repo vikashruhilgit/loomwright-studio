@@ -1,7 +1,7 @@
 // D188: the project page's one Runs tab, its facts and words (pure). What is a card (this checkout's unfinished runs),
 // what a card asks of the owner, which plans have something to start, and how each reads. Every value from a run file,
 // a plan doc or the kernel is untrusted text, passed through `safe`. Loomwright owns the states; nothing here decides one.
-import type { Approval, LanePutOff, LaneRunView, LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunDetailResponse, PausedRunView } from "../../api/contract";
+import type { Approval, HeldElsewhere, LanePutOff, LaneRunView, LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunDetailResponse, PausedRunView } from "../../api/contract";
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { answeredByWords, ownerQuestionsOf } from "../approvals/QuestionCard";
 import { safe } from "../settings/model";
@@ -158,7 +158,7 @@ export interface CardLane {
 export type RunNeed =
   | { readonly kind: "question"; readonly lane: string | null; readonly approval: number | null }
   | { readonly kind: "merge"; readonly lane: string | null; readonly pr: string | null; readonly wave?: true }
-  | { readonly kind: "parked"; readonly reason: string | null; readonly stranded: boolean };
+  | { readonly kind: "parked"; readonly reason: string | null; readonly stranded: boolean; /** D298 */ readonly held?: HeldElsewhere };
 
 export interface RunCardView {
   readonly run: Run;
@@ -204,9 +204,9 @@ export function runNeeds(run: Run, state: PlanRunState, lanes: readonly CardLane
   const waves = new Map((run.waves?.mode === "off" ? [] : (run.waves?.built ?? [])).map((b) => [b.wave ?? `pr:${b.pr}`, b]));
   for (const b of waves.values()) if (!b.merged) needs.push({ kind: "merge", lane: null, pr: `#${b.pr}`, wave: true });
   if (state.kind === "parked") {
-    const { pause_reason, pr, stranded } = state.run;
+    const { pause_reason, pr, stranded, held_elsewhere } = state.run;
     if (pause_reason === "awaiting_merge" && !needs.some((n) => n.kind === "merge")) needs.push({ kind: "merge", lane: null, pr });
-    else if (pause_reason !== "awaiting_merge") needs.push({ kind: "parked", reason: pause_reason, stranded });
+    else if (pause_reason !== "awaiting_merge") needs.push({ kind: "parked", reason: pause_reason, stranded, ...(held_elsewhere === undefined ? {} : { held: held_elsewhere }) });
   } else if (state.kind === "reading" && run.status !== "running") needs.push({ kind: "parked", reason: run.pause_reason, stranded: false });
   return needs;
 }

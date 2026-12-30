@@ -11,9 +11,12 @@ import { safe } from "../settings/model";
 import { AnswerItem } from "./ProjectSettings";
 import type { TabProps } from "./ProjectTabs";
 import { RunMetrics } from "./RunMetrics";
+import type { OtherRun, OtherRunsOf } from "./other-runs";
+import { OtherRunsMark } from "./OtherRunsMark";
 import { ItemReviewers, useRunReviewers } from "./RunReviewers";
 import type { ReviewersRead } from "./RunReviewers";
 import { readManagerAnswers, readRunDetail, usePolledRead } from "./cockpit-api";
+import { plainPause } from "./held-elsewhere";
 import { timeText } from "./model";
 import { Note, ReadNote } from "./parts";
 import { lanesLink } from "./route";
@@ -22,12 +25,13 @@ import type { Run } from "./runs-model";
 
 const CHECK_WORDS: Readonly<Record<LoomwrightRunItem["check"], string>> = { open: "Not done", done: "Done", skipped: "Skipped", abandoned: "Abandoned" };
 
-function ItemRow({ api, workspace, item, reviewers }: { readonly api: TabProps["api"]; readonly workspace: number; readonly item: LoomwrightRunItem; readonly reviewers: ReviewersRead }) {
+function ItemRow({ api, workspace, item, reviewers, others }: { readonly api: TabProps["api"]; readonly workspace: number; readonly item: LoomwrightRunItem; readonly reviewers: ReviewersRead; readonly others: readonly OtherRun[] }) {
   const own = item.prs.filter((pr) => pr.kind === "item");
   return (
     <li className="loomwright-item" data-testid="loomwright-automate-item" data-check={item.check} data-current={item.current ? "true" : undefined}>
       <span className="loomwright-quiet">{item.reason === null ? CHECK_WORDS[item.check] : `${CHECK_WORDS[item.check]}: ${safe(item.reason)}`}</span>
       <span className="loomwright-mono"> {safe(item.path)}</span>
+      <OtherRunsMark api={api} runs={others} />
       {item.current ? (
         <span className="loomwright-item-evidence" data-testid="loomwright-automate-current">
           {`Now: ${safe(item.current_status ?? "")}${item.branch === null ? "" : ` on ${safe(item.branch)}`}`}
@@ -119,7 +123,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
           <div>
             <dt className="loomwright-label">Current</dt>
             <dd className="loomwright-mono" data-testid="loomwright-run-current">
-              {detail.current.map((line) => safe(line)).join(" · ")}
+              {detail.current.map((line) => safe(plainPause(line))).join(" · ")}
             </dd>
           </div>
         )}
@@ -135,7 +139,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
           {detail.progress.map((step, index) => (
             <li key={index} className="loomwright-item" data-testid="loomwright-run-step">
               {step.at === null ? null : <span className="loomwright-quiet loomwright-mono">{timeText(step.at)}</span>}
-              <span>{` ${safe(step.text)}`}</span>
+              <span>{` ${safe(plainPause(step.text))}`}</span>
               {stepAnswerer(step) === null ? null : (
                 <span className="loomwright-quiet" data-testid="loomwright-run-step-answerer">{` ${stepAnswerer(step)}`}</span>
               )}
@@ -183,7 +187,7 @@ function LaneRuns({ api, workspace, run }: { readonly api: TabProps["api"]; read
 }
 
 /** Everything a run opens to. A live card already shows its id and lanes, so it leaves them out here. */
-export function RunOpened({ api, workspace, run, pollMs, finished, id }: { readonly api: TabProps["api"]; readonly workspace: number; readonly run: Run; readonly pollMs: number; readonly finished: boolean; readonly id: string }) {
+export function RunOpened({ api, workspace, run, pollMs, finished, id, otherRuns }: { readonly api: TabProps["api"]; readonly workspace: number; readonly run: Run; readonly pollMs: number; readonly finished: boolean; readonly id: string; /** D295: the other runs an item is in. */ readonly otherRuns?: OtherRunsOf }) {
   const reviewers = useRunReviewers(api, workspace, run);
   return (
     <div className="lw-runs-opened" id={id}>
@@ -197,7 +201,7 @@ export function RunOpened({ api, workspace, run, pollMs, finished, id }: { reado
       ) : (
         <ul className="loomwright-items" aria-label={`Items of ${safe(run.run_id)}`}>
           {run.items.map((item, index) => (
-            <ItemRow key={`${item.path}-${index}`} api={api} workspace={workspace} item={item} reviewers={reviewers} />
+            <ItemRow key={`${item.path}-${index}`} api={api} workspace={workspace} item={item} reviewers={reviewers} others={otherRuns?.({ path: item.path, run: run.run_id, open: item.check === "open" }) ?? []} />
           ))}
         </ul>
       )}

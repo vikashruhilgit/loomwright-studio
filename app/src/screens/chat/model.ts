@@ -151,6 +151,12 @@ export function specialists(roster: readonly RosterEntry[] | undefined): readonl
 
 // ---- agent state -----------------------------------------------------------------------
 
+/** The page a message sent to Wright (D296), or `undefined`: its address, and whether a part of that was left out. Its answer is a message of its own. As `pageSent` in `kernel/src/brain/messages.ts`. */
+export function pageSent(item: { readonly source: string; readonly status: string; readonly detail: string | null }): { readonly address: string; readonly cut: boolean } | undefined {
+  const [, cut, address] = (item.source === "ask" && item.status === "replied" && /^page_sent(_cut)?: (.+)$/.exec(item.detail ?? "")) || [];
+  return address === undefined ? undefined : { address, cut: cut !== undefined };
+}
+
 /** An agent's avatar state from the roster and the pending approvals. */
 export function agentAvatarState(agent: RosterEntry | undefined, approvals: readonly Approval[] | undefined): AvatarState {
   if (agent === undefined) return "idle";

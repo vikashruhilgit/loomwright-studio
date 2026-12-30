@@ -144,6 +144,15 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 
 **The report is a message of its own** with the source `browser:<id>`. It is queued in the transaction that ends the task, so a kernel that dies just then loses neither or both. It goes on in the chat that asked, from its newest answer. The agent reads it wrapped as data, after one line of the kernel's. It never counts as typed by the owner. A task that ends without a report says why in the same way: stopped, at a limit, or cut off because Studio stopped. In Chat the owner sees the kernel's line, with the report closed under it, as plain text.
 
+**From a page of the owner's** ([D296](../decisions/D296.md)): `POST /browser/ask-wright` (`ask-wright.ts`) takes a question and an address, from the window only.
+
+- The two stay apart. The question is the task; the address is named beside it as the site's words (`lookingPrompt`). Only the question can name a model.
+- It never goes through `POST /ask`, whose text counts as typed by the owner for a session that may hold their mail.
+- `maySend` refuses an address with a query, a fragment, a name or a password, or in another form than Chromium's. It doesn't cut one: what goes is what the owner was shown. The app leaves the query and fragment out before it shows the address (`addressToSend` in `AskWright.tsx`), and says with `cut` that it did.
+- A site that isn't on the owner's list is refused before a session is paid for.
+- The question becomes a message of a new chat in the transaction that records the started session, so a refusal leaves none. It has no session and no answer of its own: the report follows it, as above. Its `text` is the question alone, because whatever reads a message takes that for the owner's words. The address is in its `detail`, after `page_sent: `, or `page_sent_cut: ` when a part was left out (`pageSent` in `brain/messages.ts`). A quoted chat gives it as a note of Studio's, `GET /browser/tasks/:id` gives no `asked` for it, and there is no Reply under it.
+- If the session manager refuses, the address is taken out of the task's record again.
+
 **For the owner only,** a session is refused on all three:
 
 | Route | What it gives |
@@ -171,7 +180,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 ## Tests
 
-`e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. `kernel/test/browser-task-tool.test.ts` starts tasks from a chat and follows the report back. `e2e/browser-page.spec.ts` drives the Browser screen, the bottom bar and the menu bar against a stand-in kernel. No test reads a real site.
+`e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. `kernel/test/browser-task-tool.test.ts` starts tasks from a chat and from a page of the owner's, and follows the report back. `e2e/browser-page.spec.ts` drives the Browser screen, the bottom bar and the menu bar against a stand-in kernel. No test reads a real site.
 
 ## The Browser screen
 
@@ -189,7 +198,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 `app/electron/browser/owner-browser.ts` (D263). A browser for a person, apart from Wright's: it shares only the check of addresses (`addresses.ts`) and the kind of proxy (`guard-proxy.ts`), each with its own copy running. Built so far: open a tab, type an address or words to search for, back, forward, reload, close. It is on in every unpackaged run, and in the installed app on the Mac (`mayHaveOwnTabs`).
 
-**Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
+**Nobody but the owner's window hears of a tab,** unless the owner sends an address with "Ask Wright" ([above](#starting-a-task-from-chat)). Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
 
 **Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. A tab is kept only by the owner's word behind the eye ([the wallet](wallet.md#the-signed-in-sites)). In the installed app that is off (`mayKeepSignIns`), so there every tab is an ordinary one. The rules:
 
