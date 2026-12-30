@@ -992,6 +992,16 @@ describe("a window that can talk to the page that opened it", () => {
     expect([empty.destroyed, good.destroyed]).toEqual([true, false]);
   });
 
+  it("when such a window in front closes by itself, the page that comes forward takes no click for a moment", async () => {
+    const page = await opened();
+    const empty = opens(page, "");
+    void request(empty.id, "https://sign-in.example/nothing");
+    page.emit("did-navigate", {}, "https://tidewater.example/next");
+    empty.emit("did-stop-loading");
+    browser.put(PLACE, "none");
+    expect([browser.state().open, window.views.at(-1)]).toEqual([1, "studio"]);
+  });
+
   it("tried again after it failed, it gets a page of its own, which the one that opened it can't reach", async () => {
     const page = await opened();
     const made = opens(page, "https://sign-in.example/");

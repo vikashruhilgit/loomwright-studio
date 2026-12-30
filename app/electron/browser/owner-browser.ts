@@ -648,7 +648,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         if (page.startsFor !== undefined) return;
         tab.loading = false;
         // Nobody else would ever fill it.
-        if (page.left && isBare(tab)) return close(tab);
+        if (page.left && isBare(tab)) {
+          if (open === tab.id) steppedInAt = performance.now();
+          return close(tab);
+        }
         // Stopped, or answered with nothing, before there was a page.
         if (!page.there && tab.address !== "") tab.trouble ??= { reason: "could-not-load", instead: true };
       }),
