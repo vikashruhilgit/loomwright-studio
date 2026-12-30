@@ -138,12 +138,11 @@ export function lineParts(line: SetupReviewLine): LinePart[] {
 }
 
 /**
- * Whether a hidden part of a line may hold more than a key: in something that is run, words between separators. Loomwright
- * hides up to the next quote or comma, which can take a whole command along. Such a part has to be shown before Approve.
+ * Whether a hidden part of a line may hold more than a key: a space or a separator is in it. Loomwright hides up to the next
+ * quote or comma, which can take a command or a sentence along. Such a part has to be shown before Approve.
  */
-export function mayHideMore(c: Pick<SetupReviewChange, "kind" | "name">, line: SetupReviewLine): boolean {
-  if (!RUNS_PROGRAMS.includes(c.kind) && !/\.json$/i.test(c.name)) return false;
-  return lineParts(line).some((p) => p.hidden && /[;|&<>`\n]|\$\(|\$\{|\s\S+\s/.test(p.text));
+export function mayHideMore(line: SetupReviewLine): boolean {
+  return lineParts(line).some((p) => p.hidden && /[\s;|&<>`(){}]/.test(p.text));
 }
 
 const outline = (line: SetupReviewLine): string => lineParts(line).map((p) => (p.hidden ? "\u0000" : p.text)).join("");
@@ -203,7 +202,7 @@ export function setupWarnings(read: SetupReviewRead): SetupWarning[] {
   return [
     ...[...places].map(([place, names]): SetupWarning => ({ kind: "place", title: `It runs a program from ${place}`, names: [...names] })),
     ...(hosts.size === 0 ? [] : [{ kind: "address" as const, title: `It names ${hosts.size === 1 ? "a web address" : "web addresses"}: ${lineText([...hosts.keys()].join(", "))}`, names: [...new Set([...hosts.values()].flatMap((n) => [...n]))] }]),
-    ...(invisible.size === 0 ? [] : [{ kind: "invisible" as const, title: "It has characters you can't see, written out below as codes like \\xe2,", names: [...invisible] }]),
+    ...(invisible.size === 0 ? [] : [{ kind: "invisible" as const, title: "It has characters you can't see, or codes for them like \\xe2,", names: [...invisible] }]),
   ];
 }
 export const warningNames = (w: SetupWarning): string => list(w.names, 3);
@@ -212,7 +211,7 @@ export const warningNames = (w: SetupWarning): string => list(w.names, 3);
 export function lineKeys(read: SetupReviewRead): ReadonlySet<string> {
   return new Set(read.review.changes.flatMap((c, i) => (["added", "removed"] as const).flatMap((side) => (read.lines[i]?.[side] ?? []).map((l) => lineKey(c, side, l)))));
 }
-export const lineKey = (c: SetupReviewChange, side: "added" | "removed", l: SetupReviewLine): string => JSON.stringify([c.kind, c.scope, c.name, side, l.text]);
+export const lineKey = (c: SetupReviewChange, side: "added" | "removed", l: SetupReviewLine): string => JSON.stringify([c.kind, c.scope, c.name, c.label, side, l.text]);
 
 // ---- how it ended ---------------------------------------------------------------------------------------------------
 

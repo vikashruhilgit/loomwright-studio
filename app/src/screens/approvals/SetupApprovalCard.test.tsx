@@ -9,7 +9,7 @@ import { fakeBridge, ok } from "../../store/fake-bridge";
 import { ApprovalCard } from "../chat/cards";
 import { APPROVAL_COMMANDS, ApprovalsScreen } from "./ApprovalsScreen";
 import { ID, change, line, read, setupCard } from "./setup-fixture";
-import { changeName, notShownWords, lineParts, lineText, setupCardOf, setupTitle, setupWarnings, waitingSentence } from "./setup-approval";
+import { changeName, mayHideMore, notShownWords, lineParts, lineText, setupCardOf, setupTitle, setupWarnings, waitingSentence } from "./setup-approval";
 
 afterEach(() => {
   cleanup();
@@ -213,6 +213,12 @@ describe("its words", () => {
     expect(titles("https://a.test https://b.test https://c.test https://d.test https:\\/\\/e.test\\/x")).toContain("a.test, b.test, c.test, d.test, e.test");
     expect(changeName(change({ name: "<unprintable-path>", label: "my notes/é.md" }))).toBe("~/.claude/my notes/é.md");
     expect(notShownWords(change({ lines_added: 0, lines_removed: 0 }), { added: [], removed: [] })).toContain("only the end of the file");
+  });
+
+  it("asks for a look at every hidden part with a space or a separator in it, whatever file it is in", () => {
+    const all = (text: string, from: number) => mayHideMore(line(text, [from, text.length]));
+    expect([all("API_TOKEN=1 ~/x.sh", 10), all("token: is kept. Then do this", 7), all("KEY=a\tb", 4), all("KEY=a;b", 4)]).toEqual([true, true, true, true]);
+    expect(all("KEY=sk-test-1234", 4)).toBe(false);
   });
 
   it("cuts hidden parts by whole characters, whatever order they come in", () => {

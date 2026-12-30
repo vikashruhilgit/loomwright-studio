@@ -40,6 +40,8 @@ export const SETUP_PASS_MS = 20_000;
 export const RESUME_FOR_MS = 30 * 60_000;
 /** How long a lane that Loomwright held is left before the next try. */
 const HELD_AGAIN_MS = 60_000;
+/** How long after a read that failed in Studio itself the next one is. */
+const READ_AGAIN_MS = 10 * 60_000;
 const NO_REF = { sessionId: null, taskId: null };
 
 /** The card's payload. No file name and no line of a changed file is ever in it. */
@@ -83,7 +85,9 @@ interface Memory {
   /** Cards whose unanswered press this kernel has already looked into. */
   readonly rechecked: Set<number>;
   /** Cards that waited when another one was approved: read once more, that approval may have covered them. */
-  readonly maybeCovered: Set<number>;
+  readonly maybeCovered: Map<number, { readonly until: number; readonly next: number }>;
+  /** Projects whose last read failed in Studio, and when they are read again. */
+  readonly readAgain: Map<number, number>;
   /** Lanes being started now, and when a held one was last tried. */
   readonly starting: Set<string>;
   readonly heldAt: Map<string, number>;
@@ -91,7 +95,12 @@ interface Memory {
 const MEMORY = new WeakMap<Store, Memory>();
 function memoryOf(store: Store): Memory {
   let m = MEMORY.get(store);
-  if (m === undefined) MEMORY.set(store, (m = { lastPass: Number.NEGATIVE_INFINITY, passing: false, readFor: new Map(), shown: new Map(), approving: new Set(), rechecked: new Set(), maybeCovered: new Set(), starting: new Set(), heldAt: new Map() }));
+  if (m === undefined) {
+    MEMORY.set(store, (m = { lastPass: Number.NEGATIVE_INFINITY, passing: false, readFor: new Map(), shown: new Map(), approving: new Set(), rechecked: new Set(), maybeCovered: new Map(), readAgain: new Map(), starting: new Set(), heldAt: new Map() }));
+    // An approval just before the kernel ended: the cards that waited then are still to be read.
+    const last = store.prepare<[string], string>("SELECT max(at) FROM events WHERE kind = ? AND json_extract(payload_json, '$.outcome') = 'recorded'").pluck().get(SETUP_SETTLED);
+    if (typeof last === "string") for (const { row } of pendingSetupCards(store)) if (row.requested_at <= last) m.maybeCovered.set(row.id, { until: Date.parse(last) + RESUME_FOR_MS, next: 0 });
+  }
   return m;
 }
 
@@ -221,7 +230,12 @@ function pressUnanswered(store: Store, id: number, reviewId: string | null): boo
 
 /** Bring a waiting card in line with a fresh read of what it is about. */
 function applyRead(store: Store, row: ApprovalRow, review: SetupReview, now: Date): void {
-  const covered = memoryOf(store).maybeCovered.delete(row.id);
+  const { maybeCovered } = memoryOf(store);
+  const may = maybeCovered.get(row.id);
+  const covered = may !== undefined && now.getTime() <= may.until;
+  // A read that failed says nothing about it: once more later.
+  if (covered && review.state === "unreadable") maybeCovered.set(row.id, { ...may, next: now.getTime() + READ_AGAIN_MS });
+  else maybeCovered.delete(row.id);
   const facts = factsOf(review, true);
   if (facts !== null) return update(store, row, { ...cardOf(row), ...facts }, now);
   // No review at all says nothing about what was approved.
@@ -286,7 +300,7 @@ export async function approveSetupCard(deps: SetupPressDeps, id: number, reviewI
     if (outcome === "recorded") {
       settle(store, found.row, "recorded", deps.now());
       // The same change may have stopped runs of other projects: their cards are read again on the next pass.
-      for (const { row } of pendingSetupCards(store)) memory.maybeCovered.add(row.id);
+      for (const { row } of pendingSetupCards(store)) memory.maybeCovered.set(row.id, { until: deps.now().getTime() + RESUME_FOR_MS, next: 0 });
       memory.readFor.clear();
       memory.lastPass = Number.NEGATIVE_INFINITY;
     }
@@ -352,18 +366,20 @@ async function readProject(deps: SetupCardDeps, workspace: number, stopped: read
     const at = targetOf(store, card);
     if (at === undefined || memory.approving.has(row.id)) continue;
     const unanswered = !memory.rechecked.has(row.id) && pressUnanswered(store, row.id, card.review_id);
-    if (!unanswered && !memory.maybeCovered.has(row.id)) continue;
+    if (!unanswered && (memory.maybeCovered.get(row.id)?.next ?? Number.POSITIVE_INFINITY) > deps.now().getTime()) continue;
     memory.rechecked.add(row.id);
     const { review } = await reviews.readLines(at);
     if (getApproval(store, row.id)?.status === "pending" && !memory.approving.has(row.id)) applyRead(store, row, review, deps.now());
   }
   const bare = stopped.filter((s) => !cards.some((c) => covers(c.card, s)) && !goesOn(store, waitOf(s), deps.now()));
   // A stop that an approval starts again is looked at once more when it is still there afterwards.
-  if (!first || bare.length === 0) return;
+  if ((!first && deps.now().getTime() < (memory.readAgain.get(workspace) ?? Number.POSITIVE_INFINITY)) || bare.length === 0) return;
   memory.readFor.set(workspace, key);
   const project = basename(target.path);
   const { review } = await reviews.readLines(target);
   if (!store.isOpen) return;
+  if (review.state === "unreadable" && review.approved_file === null) memory.readAgain.set(workspace, deps.now().getTime() + READ_AGAIN_MS);
+  else memory.readAgain.delete(workspace);
   const facts = factsOf(review, checkIsOn(bare));
   if (facts !== null) return raise(store, { workspace_id: workspace, project, lane: null }, bare, facts, deps.now());
   if (review.state !== "none") return;

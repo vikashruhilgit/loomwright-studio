@@ -151,7 +151,7 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
   };
 
   const left = useMemo(() => {
-    const keys = (read?.review.changes ?? []).flatMap((c, i) => (read?.lines[i]?.added ?? []).filter((l) => mayHideMore(c, l)).map((l) => lineKey(c, "added", l)));
+    const keys = (read?.review.changes ?? []).flatMap((c, i) => (read?.lines[i]?.added ?? []).filter(mayHideMore).map((l) => lineKey(c, "added", l)));
     return new Set(keys.filter((k) => !showed.has(k)));
   }, [read, showed]);
   const mustShow = useMemo((): MustShow => ({ left, shown: (key) => setShowed((s) => new Set(s).add(key)) }), [left]);
@@ -205,7 +205,7 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
             Not now
           </Button>
         </div>
-        {canApprove && left.size > 0 && busy !== "open" ? <p data-testid="setup-must-show">{`${left.size === 1 ? "One hidden part" : `${left.size} hidden parts`} may hold more than a key. Press Show there first, then you can approve.`}</p> : null}
+        {canApprove && left.size > 0 && busy !== "open" ? <p data-testid="setup-must-show">{`${left.size === 1 ? "One hidden part" : `${left.size} hidden parts`} may hold more than a key. Press Show there first, then you can approve.${(read?.review.changes.length ?? 0) > PAGE ? " It may be further down a list that isn't shown whole." : ""}`}</p> : null}
         <p className="approvals-note">Only a press here approves this. Wright, LW Manager, lanes, voice and your phone can&apos;t.</p>
       </footer>
     </div>

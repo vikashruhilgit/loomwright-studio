@@ -117,6 +117,8 @@ const cardId = (): number => pendingSetupCards(store)[0]!.row.id;
 const view = (id: number): ApprovalView => approvalView(store, getApproval(store, id)!);
 const queued = (): string[] => store.prepare<[], string>(`SELECT json_extract(payload_json, '$.${AUTOMATE_RUN_KEY}.run_id') FROM event_queue WHERE status = 'pending' AND json_extract(payload_json, '$.${AUTOMATE_RUN_KEY}.kind') = 'resume' ORDER BY id`).pluck().all();
 
+const listen = (): (() => void) => registerSetupReviews({ store, now: () => new Date(now), installOf: () => install, projects: () => store.prepare<[], { workspace_id: number; path: string }>("SELECT id AS workspace_id, path FROM saved_workspaces ORDER BY id").all() });
+
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "studio-d304-")));
   install = join(tmp, "loomwright");
@@ -143,7 +145,7 @@ cat "$f"
   killed = false;
   laneCalls = [];
   setApprove(approval());
-  unregister = registerSetupReviews({ store, now: () => new Date(now), installOf: () => install, projects: () => store.prepare<[], { workspace_id: number; path: string }>("SELECT id AS workspace_id, path FROM saved_workspaces ORDER BY id").all() });
+  unregister = listen();
 });
 afterEach(() => {
   unregister();
@@ -518,7 +520,7 @@ describe("what goes on", () => {
     expect(view(id).setup!.runs.map((r) => [r.lane, r.state])).toEqual([["L1", "started"], ["L2", "started"]]);
   });
 
-  it("a lane Loomwright held is tried again a minute later; one held by the owner, or left in the middle, is the owner's", async () => {
+  it("a lane Loomwright held is tried again a minute later; one on hold isn't started, and one left in the middle is the owner's", async () => {
     let says = "HELD — L1 — load busy";
     const held = (): SetupCardDeps => ({ ...deps(), lanes: { ...deps().lanes!, run: async (_s, args) => (laneCalls.push([...args]), says === "" ? { code: 0, stdout: "lane-launch: launched L1 (pid 9, session s) resume r\n", stderr: "" } : { code: 4, stdout: `lane-launch: ${says}\n`, stderr: "" }) } });
     const state = (id: number): string => view(id).setup!.runs[0]!.state;
@@ -547,12 +549,37 @@ describe("what goes on", () => {
     await setupPass(held());
     now += 61_000;
     await setupPass(held());
-    expect([laneCalls.length, state(second)]).toEqual([3, "not_started"]);
+    expect([laneCalls.length, state(second)]).toEqual([4, "waiting"]);
+    now += 31 * 60_000;
+    await setupPass(held());
+    expect([laneCalls.length, state(second)]).toEqual([4, "not_started"]);
 
     const third = await begin("2026-12-30T11:10:00Z");
     appendEvent(store, SETUP_RESUMED, { sessionId: null, taskId: null }, { approval_id: third, run_id: RUN, lane: "L1", at: "2026-12-30T11:10:00Z", outcome: "starting" }, new Date(now).toISOString());
     await setupPass(held());
-    expect([laneCalls.length, state(third)]).toEqual([3, "not_started"]);
+    expect([laneCalls.length, state(third)]).toEqual([4, "not_started"]);
+  });
+
+  it("another project's card goes on after the approval too when a read of it failed, or the kernel ended in between", async () => {
+    const other = saveProject("other");
+    writeCrewSettings(store.dataDir, "mason", [project, other]);
+    writeRun(refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}x`), `${RUN}x`, other);
+    setReview(doc(), other);
+    const id = await opened();
+    setReview({ broken: true }, other);
+    await press("approve", id, { review_id: ID });
+    await pass();
+    expect(cards()).toHaveLength(1);
+    setReview(doc(NOTHING), other);
+    // A new kernel on the same data.
+    store.close();
+    unregister();
+    store = new Store({ dataDir: join(tmp, "data") });
+    unregister = listen();
+    now += 60_000;
+    await pass();
+    await pass();
+    expect(queued().sort()).toEqual([RUN, `${RUN}x`]);
   });
 
   it("a change taken back long after another approval was not approved by it", async () => {
