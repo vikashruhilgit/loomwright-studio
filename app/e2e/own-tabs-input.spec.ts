@@ -77,6 +77,7 @@ async function pageAt(page: Page, address: string): Promise<(down: number) => Pr
   await page.evaluate(() => void (window.location.hash = "#/browser"));
   await page.getByRole("list", { name: "Tabs" }).getByRole("button", { name: /^New tab/ }).click();
   const field = page.getByRole("textbox", { name: "Address or search" });
+  await expect(field).toHaveValue("");
   await field.fill(address);
   await field.press("Enter");
   const box = page.getByTestId("own-page");
@@ -304,6 +305,9 @@ test("a sign-in button in a frame of another site opens its window at the owner'
   await input.click(await at(0.5));
   await expect(list.getByRole("button", { name: "Page /sign-in", exact: true })).toBeVisible();
   await expect(page.getByTestId("own-page")).toHaveAttribute("data-there", "");
+  // Chromium drops a click on a page it hasn't drawn yet.
+  const drawn = (): Promise<number> => app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/sign-in"))?.executeJavaScript("performance.getEntriesByType('paint').length") as Promise<number>);
+  await expect.poll(drawn).toBeGreaterThan(0);
   await page.waitForTimeout(500);
   await input.click(await at(0.5));
   await expect(list.getByRole("button", { name: "Signed in as Ada", exact: true })).toBeVisible();

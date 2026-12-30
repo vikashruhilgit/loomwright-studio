@@ -122,6 +122,7 @@ test("a new window has every limit of the first page, whatever the page asks for
     expect(first).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, disableDialogs: true, ownStore: true });
     expect(made).toEqual(first);
     if (how !== "writes") {
+      await expect(tab("Page /sign-in")).toBeVisible();
       await expect(box()).toHaveAttribute("data-there", "");
       expect(await inside("/sign-in", `[typeof require, typeof window.documentPictureInPicture, typeof window.showOpenFilePicker, document.pictureInPictureEnabled, confirm("x"), opener !== null, open("http://one.test/next")]`)).toEqual(["undefined", "undefined", "undefined", false, false, how === "window", null]);
     }
@@ -222,6 +223,7 @@ test("a site gets the cookies it keeps from other sites only from the owner's ty
 test("a window from a page the owner has left opens behind the tab they went to", async () => {
   await type("http://one.test/leads");
   await list().getByRole("button", { name: /^New tab/ }).click();
+  await expect(field()).toHaveValue("");
   await type("http://one.test/shop");
   await tab("Page /leads").click();
   await press("/leads", "late");
