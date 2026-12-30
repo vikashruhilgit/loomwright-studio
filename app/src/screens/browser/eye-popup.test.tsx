@@ -220,6 +220,19 @@ describe("when things cross", () => {
     fireEvent.click(eye());
     expect(said()).toContain("Signed in on this page?");
   });
+  it("a sign-out that may have left something says so, without a name once it is locked", async () => {
+    await look(FERN);
+    let done = later();
+    await press("Sign out");
+    await done({ ok: true, left: true });
+    expect(said()).toContain("another of your tabs may still be signed in there");
+    done = later();
+    await press("Sign out");
+    kept = LOCKED;
+    acts(() => (tell({ tabs: [BOOKS], open: 1 }), changed()));
+    await done({ ok: true, left: true });
+    expect(toasts()).toEqual(["You may still be signed in to a site."]);
+  });
   it("a sign-out that failed is said although the lock has closed the tab", async () => {
     await look(FERN);
     const done = later();
@@ -385,6 +398,9 @@ describe("when things cross", () => {
     await look(BOOKS);
     expect(said()).toContain("The page loads once more");
     acts(() => tell({ tabs: [BOOKS, tab(3, "https://post.harbourbooks.example/")], open: 1 }));
+    // Another name under the same ending stays where it is.
+    expect(said()).toContain("The page loads once more");
+    acts(() => tell({ tabs: [BOOKS, tab(3, "https://www.harbourbooks.example/two")], open: 1 }));
     expect(said()).toContain("Your tabs of this site load once more, so send what you typed first.");
   });
 });

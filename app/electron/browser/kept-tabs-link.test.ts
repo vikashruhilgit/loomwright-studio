@@ -27,6 +27,10 @@ describe("the answers", () => {
     keep.mockResolvedValue({ kept: true, saved: false, left: true, also: ["mail.test"] });
     expect(await act()).toEqual({ ok: true, left: true, unsaved: true, also: ["mail.test"] });
   });
+  it("say when a sign-in may be left after signing out of one site", async () => {
+    const act = (left: boolean) => keptTabsAct(sitesOf({ signOutOf: async () => (left ? { ok: true, left } : { ok: true }) }), { do: "sign-out", name: "shop.test" });
+    expect([await act(false), await act(true)]).toEqual([{ ok: true }, { ok: true, left: true }]);
+  });
   it("tell a no of the owner's from a failure, and nothing finer", async () => {
     for (const [why, said] of [["cancelled", "cancelled"], ["refused", "refused"], ["locked_out", "failed"], ["unavailable", "failed"]] as const) {
       const sites = sitesOf({ unlock: async () => ({ ok: false, why }), signOutOfEverything: async () => ({ ok: false, why }) });

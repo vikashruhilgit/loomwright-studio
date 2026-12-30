@@ -18,6 +18,8 @@ The helper takes one line of JSON on its input and answers with one line, then e
 
 A call that fails answers with one of eight reasons (`WalletRefusal`), never with the system's own text. A file damaged on purpose can also crash the helper; that reads `failed`.
 
+**A program that can write inside the app can put itself in the helper's place** and gets what Studio gives it to lock away. It could replace all of Studio as well, so Studio doesn't check for it. Only Apple's paid certificate helps ([D291](../decisions/D291.md)).
+
 The helper keeps nothing between calls. After `open` Studio holds the secret, so locking again also means that whoever asked for it lets it go.
 
 ## The files
@@ -30,7 +32,7 @@ An item that is being written has a second file, `<name>.locked.new`, until it i
 
 ## The signed-in sites
 
-Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it, over the kept tabs of [the owner's browser](browser.md#the-owners-own-tabs). It is off in the installed app (`mayKeepSignIns`).
+Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md), [D291](../decisions/D291.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it, over the kept tabs of [the owner's browser](browser.md#the-owners-own-tabs). It is off in the installed app (`mayKeepSignIns`).
 
 **The screens** are behind the eye in the address field (`app/src/screens/browser/EyePopup.tsx`), with the locked tabs in the sidebar (`TabList.tsx`). They reach it through `window.api.keptTabs`, which exists only where it is on. `kept-tabs-link.ts` checks the window's words and cuts the answers down: names, whether something is locked, and how many tabs wait, never a cookie or a whole address. "I'm signed in" sends the name the owner saw, and is refused if the tab is on another host by then. A lock takes the names out of the window at once, before the helper is asked anything. What the owner pressed goes on when the pop-up is closed, and its result is then said in a message. After a lock such a message has no kept site's name either. Locking and signing out of everything never wait for another press. Before signing out of everything, the window stops Wright's browser task, for three seconds at most.
 
@@ -40,15 +42,15 @@ Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md). Code: `ap
 | `saveAgain` | no | after an answer without `saved` |
 | `unlock` | once, if anything is saved | brings the saved cookies back, and the tabs, which load when picked. `refused` can't be helped by asking again; signing out of everything clears the way |
 | `lock` | no | closes the kept tabs at once, empties the store, saves the last change |
-| `signOutOf` | no | one site: writes the file without it, closes its tabs and those that had been there, clears what it stored. If something may be left, it locks |
+| `signOutOf` | no | one site: writes the file without it, closes its tabs and those that had been there, clears what it stored. If something may be left, it locks. Its ordinary tabs close too, and that store is cleared of it; `left` says if something may be there |
 | `signOutOfEverything` | no | closes all the owner's tabs, empties every store and deletes the saved sign-ins. The next start deletes the public browser's folder too, with whatever it has stored since. A failure means that something may be left |
-| `storeFor` | no | which store an address opens in |
+| `storeFor`, `mayFollow` | no | which store an address opens in, and whether a kept tab stays kept where it is sent on to |
 
 `main.ts` calls `lock` when the screen locks, the Mac sleeps, another account comes to the front, and on quit. Quitting doesn't wait for the file: a change of the last five seconds can be lost.
 
 One locked file, `signed-in`, holds the list of kept sites and their lasting cookies. If it can't be written, the older one stays, and the next change or the lock tries again. If it would be over 4 MiB, the largest sites are left out. If Chromium's network process ends, its store is gone, so Studio locks without saving. A mark in the store (a cookie for `studio.invalid`, sent to nobody) tells an empty store from a lost one, so a lost one never replaces the file. A store that can't be emptied, or doesn't answer within ten seconds, is given up for a new one (`renew`).
 
-**The cookies** go through `cookie-jar.ts`: Chromium's debugging calls on a blank page of Studio's own, because Electron's cookie calls leave out which surrounding site a cookie is tied to.
+**The cookies** go through `cookie-jar.ts`: Chromium's debugging calls on a blank page of Studio's own (one in each store for a whole step, because a new page takes up to a second on a slow Mac), because Electron's cookie calls leave out which surrounding site a cookie is tied to.
 
 **Nobody else hears of it.** No site, address or number goes to the kernel or a log. `e2e/signed-in.spec.ts` looks for them there.
 

@@ -74,8 +74,7 @@ interface PopupProps {
   readonly onClose: (back: boolean) => void;
 }
 
-/** The last two names of a host. Near enough to say "your tabs" where there is more than one. */
-const endOf = (host: string): string => host.split(".").slice(-2).join(".");
+/** As the owner is shown it. Empty while the tab has no page of a site. */
 const hostOf = (tab: OwnTab): string => (tab.page && tab.trouble?.instead !== true && /^https?:/.test(tab.address) ? siteOf(tab.address) : "");
 
 function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
@@ -148,7 +147,7 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
     box.current?.focus();
     void pressKept(api, action, { tab, kept, host });
   };
-  const others = tabs.some((one) => one.id !== tab.id && one.kept !== true && host !== "" && endOf(hostOf(one)) === endOf(host));
+  const others = tabs.some((one) => one.id !== tab.id && one.kept !== true && host !== "" && hostOf(one) === host);
 
   return (
     <div
