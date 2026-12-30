@@ -23,7 +23,7 @@ export const notificationsContribution: FeatureContribution = Object.freeze({
 });
 
 export { NOTIFICATIONS_HELP, formatNotification, notificationsSubcommand, printable } from "./cli.js";
-export { DELIVERY_BATCH, createDeliveryDueWork, deliverPendingNotifications, deliveryDueWork, deliveryStepKey } from "./deliver.js";
+export { DELIVERY_BATCH, createDeliveryDueWork, deliverPendingNotifications, deliveryDueWork } from "./deliver.js";
 export {
   NOTIFIER_TIMEOUT_MS,
   OSASCRIPT_PATH,
@@ -45,6 +45,7 @@ export {
   MAX_NOTIFICATION_TITLE,
   NOTIFICATION_STATUSES,
   deepLinkFor,
+  deliveryStepKey,
   getNotification,
   isNotificationSource,
   listNotifications,
@@ -54,5 +55,6 @@ export {
 export type { NotificationInput, NotificationRow, NotificationStatus } from "./record.js";
 export { DEFAULT_NOTIFICATION_LIST, MAX_NOTIFICATION_LIST, notificationDetail, notificationRoutes } from "./routes.js";
 export type { NotificationDetail, NotificationSession, NotificationTrigger } from "./routes.js";
+export { NOTIFICATIONS_FILE, NOT_SHOWN_DETAIL, notificationsOn, setNotifications, withQuiet } from "./switch.js";
 export { notifyTool } from "./tool.js";
 export type { KernelNotifyResult } from "./tool.js";

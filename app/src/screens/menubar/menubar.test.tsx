@@ -910,6 +910,11 @@ describe("the Recent list", () => {
     for (const row of recentRows()) expect(row.hasAttribute("data-action")).toBe(false);
   });
 
+  it("D313: one recorded while notifications were off reads not shown, never failed", () => {
+    const row = recentItem({ ...notification(4, "trigger:4", "Playbook fired", "not_shown"), delivery_detail: "notifications are off" }, Date.now());
+    expect(row).toMatchObject({ status: "idle", statusLabel: "not shown", meta: "not shown · notifications are off" });
+  });
+
   it("AC2: opening an approval's notification by click makes one GET /notifications/7, lands on #/approvals/7, and sends no POST", async () => {
     const m = await mount({ notifications: new Map([[7, notification(7, APPROVAL_SOURCE, "Approval 7: Bash")]]) });
     await waitFor(() => expect(recentRows()).toHaveLength(1));

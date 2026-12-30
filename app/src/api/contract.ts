@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294"
+  | "d286" | "d287" | "d292" | "d294" | "d313"
   | "brain"
   | "notifications"
   | "approvals"
@@ -263,6 +263,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/settings", origin: "p7-item-08" },
   { method: "PUT", path: "/settings/auth-provider", origin: "d42" },
   { method: "PUT", path: "/settings/runs-auth-provider", origin: "lq8" },
+  { method: "PUT", path: "/settings/notifications", origin: "d313" },
   { method: "PUT", path: "/settings/api-key", origin: "d42" },
   { method: "GET", path: "/detect", origin: "d143" },
   { method: "POST", path: "/detect/refresh", origin: "d143" },
@@ -2604,6 +2605,8 @@ export interface SettingsResponse {
   readonly runs_provider?: { readonly in_use: string | null; readonly chosen: string | null } | null;
   readonly data_dir: string;
   readonly notifier: NotifierKind;
+  /** D313: whether Studio may show pop-ups at all, the owner's switch. Absent from an older kernel. */
+  readonly notifications_on?: boolean;
   /** The Loomwright install the adapter resolved, or why it did not. */
   readonly loomwright: LoomwrightAdapterStatus;
   /**
@@ -2989,6 +2992,7 @@ export interface ContractRouteMap {
   "GET /settings": Route<NoQuery, undefined, SettingsResponse>;
   "PUT /settings/auth-provider": Route<NoQuery, AuthProviderChoiceBody, AuthProviderChoiceResponse>;
   "PUT /settings/runs-auth-provider": Route<NoQuery, RunsProviderChoiceBody, RunsProviderChoiceResponse>;
+  "PUT /settings/notifications": Route<NoQuery, NotificationsSwitch, NotificationsSwitch>;
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
   "GET /detect": Route<NoQuery, undefined, DetectResponse>;
   "POST /detect/refresh": Route<NoQuery, undefined, DetectResponse>;
@@ -6273,8 +6277,6 @@ export interface AppPreferences {
    * `not-found`), else `null`; `enabled` can be `false` while `status` says `requires-approval`.
    */
   readonly launchAtLogin: { readonly enabled: boolean; readonly status: string | null };
-  /** The app's own notifications preference (kept in the app's `prefs.json`; the kernel's notifier does not read it). */
-  readonly notifications: boolean;
   readonly theme: ThemePreference;
   /** Where a browser task starts (D230). Absent reads as `background`. */
   readonly browserTasks?: BrowserTaskPlace;
@@ -6290,7 +6292,6 @@ export interface AppPreferences {
 /** What `prefs.set` accepts: known keys with valid values only. Anything else is refused whole and the state comes back unchanged. */
 export interface AppPreferencesPatch {
   readonly launchAtLogin?: boolean;
-  readonly notifications?: boolean;
   readonly theme?: ThemePreference;
   readonly browserTasks?: BrowserTaskPlace;
   readonly searchEngine?: SearchEngine;
@@ -6620,6 +6621,11 @@ export interface SignInRow {
 export interface SignInsResponse {
   readonly checked_at: string;
   readonly tools: readonly SignInRow[];
+}
+
+/** D313: `PUT /settings/notifications`, its body and its answer. A session's write is refused. */
+export interface NotificationsSwitch {
+  readonly on: boolean;
 }
 
 /** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */

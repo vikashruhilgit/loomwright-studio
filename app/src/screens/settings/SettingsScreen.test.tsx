@@ -53,6 +53,16 @@ function createKernel(settings: Kernel["settings"] = () => ok(settingsBody())): 
   const kernel: Kernel = { fake, registry: createCommandRegistry(), settings };
   fake.route("GET /status", () => ok(STATUS));
   fake.route("GET /settings", (req) => kernel.settings(req));
+  // The kernel keeps the notifications switch (D313): a read after a change says the new state.
+  fake.route("PUT /settings/notifications", (req) => {
+    const { on } = req.body as { on: boolean };
+    const before = kernel.settings;
+    kernel.settings = async (r) => {
+      const answer = await before(r);
+      return answer.ok ? { ...answer, body: { ...(answer.body as object), notifications_on: on } } : answer;
+    };
+    return ok({ on });
+  });
   return kernel;
 }
 
@@ -140,7 +150,6 @@ describe("the states", () => {
     expect(screen.getByRole("region", { name: "This app" })).toBeTruthy();
     // Only the Kernel section and the app section stay read-only; Claude's row holds the D42 choice.
     expect(screen.getAllByText("read-only")).toHaveLength(1);
-    expect(screen.getByText("Kept in the app's own settings, not in the kernel")).toBeTruthy();
   });
 
   it("a settings pane shows that section and hides the others", async () => {
@@ -438,7 +447,7 @@ describe("untrusted text", () => {
 describe("This app", () => {
   it("launch at login shows what the OS reports, as a labelled switch; a change sends the new value and shows the OS's read-back", async () => {
     const kernel = createKernel();
-    kernel.fake.prefsState = { launchAtLogin: { enabled: true, status: "enabled" }, notifications: true, theme: "system" };
+    kernel.fake.prefsState = { launchAtLogin: { enabled: true, status: "enabled" }, theme: "system" };
     await mount(kernel);
     showPane("This Mac");
     const login = screen.getByRole("switch", { name: "Launch at login is on" });
@@ -453,7 +462,7 @@ describe("This app", () => {
 
   it("a login item that needs approval is said as such, and the switch stays off", async () => {
     const kernel = createKernel();
-    kernel.fake.prefsState = { launchAtLogin: { enabled: false, status: "requires-approval" }, notifications: true, theme: "system" };
+    kernel.fake.prefsState = { launchAtLogin: { enabled: false, status: "requires-approval" }, theme: "system" };
     await mount(kernel);
     showPane("This Mac");
     expect(text(IDS.loginNote)).toContain("Needs your approval");
@@ -463,7 +472,7 @@ describe("This app", () => {
   it("a login item the OS will not turn on is said as refused, from the OS's own read-back", async () => {
     const kernel = createKernel();
     // The OS reads back "off" whatever is asked.
-    const refuse: AppPreferences = { launchAtLogin: { enabled: false, status: "not-registered" }, notifications: true, theme: "system" };
+    const refuse: AppPreferences = { launchAtLogin: { enabled: false, status: "not-registered" }, theme: "system" };
     kernel.fake.bridge.prefs = { get: async () => refuse, set: async () => refuse, revealDataDir: async () => true };
     await mount(kernel);
     showPane("This Mac");
@@ -477,18 +486,28 @@ describe("This app", () => {
 
   it("a login item macOS cannot find is said as such", async () => {
     const kernel = createKernel();
-    kernel.fake.prefsState = { launchAtLogin: { enabled: false, status: "not-found" }, notifications: true, theme: "system" };
+    kernel.fake.prefsState = { launchAtLogin: { enabled: false, status: "not-found" }, theme: "system" };
     await mount(kernel);
     expect(text(IDS.loginNote)).toContain("can't find");
   });
 
-  it("notifications is a labelled switch that sends the new value, and its copy says only that it is the app's own preference", async () => {
+  it("notifications is a labelled switch that sends the new value, and one line says what off means; the kernel keeps it", async () => {
     const kernel = await start();
     showPane("This Mac");
-    expect(screen.getByText("Kept as this app's own preference. The kernel's macOS notifications don't follow it yet.")).toBeTruthy();
+    expect(screen.getByText("Off: Studio shows no pop-ups. What needs you still waits here, with its marks.")).toBeTruthy();
     fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Notifications is off" })).toBeTruthy());
-    expect(kernel.fake.prefsSets).toEqual([{ notifications: false }]);
+    expect(kernel.fake.requestsTo("PUT /settings/notifications").map((r) => r.req.body)).toEqual([{ on: false }]);
+    expect(kernel.fake.prefsSets).toEqual([]);
+  });
+
+  it("notifications the kernel wouldn't change stay as they are, and the row says so", async () => {
+    const kernel = await start();
+    showPane("This Mac");
+    kernel.fake.route("PUT /settings/notifications", () => ({ ok: false, status: 500, body: { error: "internal" } }));
+    fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
+    await waitFor(() => expect(screen.getByTestId(IDS.notSaved)).toBeTruthy());
+    expect(screen.getByRole("switch", { name: "Notifications is on" })).toBeTruthy();
   });
 
   it("theme is a labelled group of three buttons with aria-pressed; a click sends the theme and the pressed one follows the read-back", async () => {
@@ -538,7 +557,9 @@ describe("This app", () => {
     render(<SettingsScreen api={kernel.fake.bridge} registry={kernel.registry} />);
     await screen.findByTestId(IDS.auth);
     expect(text(IDS.prefsUnavailable)).toBe("This window has no access to the app's own settings.");
-    for (const id of [...SWITCHES, IDS.themeSystem, IDS.themeLight, IDS.themeDark]) expect(button(id).disabled, id).toBe(true);
+    for (const id of [IDS.login, IDS.themeSystem, IDS.themeLight, IDS.themeDark]) expect(button(id).disabled, id).toBe(true);
+    // The kernel keeps this one (D313).
+    expect(button(IDS.notifications).disabled).toBe(false);
     expect(button(IDS.reveal).disabled).toBe(true);
   });
 
@@ -573,7 +594,7 @@ describe("This app", () => {
     expect(screen.getByTestId("failure-details").textContent).not.toContain("Nothing was done");
     expect(keep).toHaveBeenCalledWith(expect.objectContaining({ action: "Save the theme", happened: "no", code: "not_saved" }));
 
-    fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
+    fireEvent.click(button(IDS.login));
     await waitFor(() => expect(screen.getAllByTestId(IDS.notSaved)).toHaveLength(2));
     expect(screen.getAllByTestId(IDS.notSaved)[0]?.textContent).toBe("Studio can't tell if that was saved. Open Settings again to see how it stands.");
 
@@ -621,21 +642,20 @@ describe("This app", () => {
   });
 
   it("one change per control at a time: a second click while the first is in flight sends nothing", async () => {
-    let release: (value: AppPreferences) => void = () => undefined;
-    const held = new Promise<AppPreferences>((resolve) => {
+    let release: (value: ApiResult<unknown>) => void = () => undefined;
+    const held = new Promise<ApiResult<unknown>>((resolve) => {
       release = resolve;
     });
-    const set = vi.fn().mockReturnValue(held);
-    const kernel = createKernel();
-    kernel.fake.bridge.prefs = { ...(kernel.fake.bridge.prefs as object), set } as never;
-    await mount(kernel);
+    const kernel = await start();
+    kernel.fake.route("PUT /settings/notifications", () => held);
     showPane("This Mac");
     fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
     fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
-    expect(set).toHaveBeenCalledTimes(1);
+    expect(kernel.fake.requestsTo("PUT /settings/notifications")).toHaveLength(1);
     expect(screen.getByTestId(IDS.notifications).getAttribute("aria-busy")).toBe("true");
+    kernel.settings = () => ok({ ...settingsBody(), notifications_on: false });
     await act(async () => {
-      release({ launchAtLogin: { enabled: false, status: "not-registered" }, notifications: false, theme: "system" });
+      release(ok({ on: false }));
     });
     await waitFor(() => expect(screen.getByRole("switch", { name: "Notifications is off" }).getAttribute("aria-busy")).toBeNull());
   });
@@ -665,8 +685,9 @@ describe("the kernel unreachable", () => {
     // A click on a disabled Reveal sends nothing.
     fireEvent.click(button(IDS.reveal));
     expect(kernel.fake.reveals).toBe(0);
-    // The app's own preferences do not need the kernel.
-    for (const id of [...SWITCHES, IDS.themeSystem, IDS.themeLight, IDS.themeDark]) expect(button(id).disabled, id).toBe(false);
+    // The app's own preferences do not need the kernel; the notifications switch is the kernel's (D313).
+    expect(button(IDS.notifications).disabled).toBe(true);
+    for (const id of [IDS.login, IDS.themeSystem, IDS.themeLight, IDS.themeDark]) expect(button(id).disabled, id).toBe(false);
     fireEvent.click(button(IDS.themeDark));
     await waitFor(() => expect(button(IDS.themeDark).getAttribute("aria-pressed")).toBe("true"));
     expect(kernel.fake.prefsSets).toEqual([{ theme: "dark" }]);
@@ -835,7 +856,7 @@ describe("the ⌘K commands", () => {
     await act(async () => {
       await command(kernel, "settings.reveal-data").run();
     });
-    expect(kernel.fake.prefsSets).toEqual([{ theme: "dark" }, { launchAtLogin: true }, { notifications: false }]);
+    expect(kernel.fake.prefsSets).toEqual([{ theme: "dark" }, { launchAtLogin: true }]);
     expect(kernel.fake.reveals).toBe(1);
   });
 
@@ -856,19 +877,21 @@ describe("the ⌘K commands", () => {
     kernel.settings = () => UNREACHABLE;
     emit(kernel, "auth_token_expiring");
     await waitFor(() => expect(command(kernel, "settings.reveal-data").enabled?.()).toBe(false));
-    for (const id of ["settings.theme-dark", "settings.toggle-login", "settings.toggle-notifications"]) expect(command(kernel, id).enabled?.(), id).toBe(true);
+    for (const id of ["settings.theme-dark", "settings.toggle-login"]) expect(command(kernel, id).enabled?.(), id).toBe(true);
+    // The kernel keeps this one (D313).
+    expect(command(kernel, "settings.toggle-notifications").enabled?.()).toBe(false);
     await act(async () => {
       await command(kernel, "settings.reveal-data").run();
     });
     expect(kernel.fake.reveals).toBe(0);
   });
 
-  it("with no preferences bridge no command is enabled", async () => {
+  it("with no preferences bridge only the kernel's notifications switch is enabled", async () => {
     const kernel = createKernel();
     delete kernel.fake.bridge.prefs;
     render(<SettingsScreen api={kernel.fake.bridge} registry={kernel.registry} />);
     await screen.findByTestId(IDS.auth);
-    for (const c of kernel.registry.list()) expect(c.enabled?.(), c.id).toBe(false);
+    for (const c of kernel.registry.list()) expect(c.enabled?.(), c.id).toBe(c.id === "settings.toggle-notifications");
   });
 });
 

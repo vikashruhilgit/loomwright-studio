@@ -21,6 +21,8 @@
 // A row is settled once: the write is conditional on `pending`, so a `failed`
 // row gets exactly one `notification_delivery_failed` event, and no later
 // tick selects it again (D17: no retry loop).
+//
+// D313: while the owner's switch is off (`./switch.ts`) nothing is posted: a row ends `not_shown`, with no work step.
 import { host } from "../host/current.js";
 import { appendEvent, clip, errorMessage, NO_REF } from "../loop/internal.js";
 import { WorkStepFailedError, WorkStepInterruptedError, runStepAsync } from "../loop/steps.js";
@@ -28,15 +30,11 @@ import type { DueWorkContext } from "../loop/types.js";
 import type { Store } from "../store/store.js";
 import { postNotification } from "./notifier.js";
 import type { DeliveryOutcome, NotifierDeps } from "./notifier.js";
-import { getNotification, pendingNotificationIds } from "./record.js";
+import { deliveryStepKey, getNotification, pendingNotificationIds } from "./record.js";
+import { notificationsOn, settleNotShown } from "./switch.js";
 
 /** At most this many notifications are posted per tick; the rest wait for the next one. */
 export const DELIVERY_BATCH = 20;
-
-/** The work-step key of notification `id`'s one delivery. */
-export function deliveryStepKey(id: number): string {
-  return `notification:${id}:deliver`;
-}
 
 /** Whether the step's stored value is an outcome (a crash leftover from another build is not trusted blindly). */
 function isOutcome(value: unknown): value is DeliveryOutcome {
@@ -65,6 +63,7 @@ function settle(store: Store, id: number, outcome: DeliveryOutcome, at: string):
 async function deliverOne(store: Store, id: number, now: () => Date, deps: NotifierDeps | undefined): Promise<void> {
   const row = getNotification(store, id);
   if (row === undefined || row.delivery_status !== "pending") return;
+  if (!notificationsOn(store.dataDir) && settleNotShown(store, id)) return;
   let outcome: DeliveryOutcome;
   try {
     const stored = await runStepAsync(store, deliveryStepKey(id), () => (deps === undefined ? host().notices.post(row) : postNotification(row, store.dataDir, deps)), { now });

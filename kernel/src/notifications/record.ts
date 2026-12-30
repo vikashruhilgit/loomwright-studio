@@ -7,9 +7,14 @@ import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { sinceWrite } from "../store/since-write.js";
 
-/** `notifications.delivery_status`: `pending` until the delivery due work settles it, once. */
-export const NOTIFICATION_STATUSES = ["pending", "delivered", "failed", "unsupported"] as const;
+/** `notifications.delivery_status`: `pending` until the delivery due work settles it, once. `not_shown`: the owner's switch was off (`./switch.ts`). */
+export const NOTIFICATION_STATUSES = ["pending", "delivered", "failed", "unsupported", "not_shown"] as const;
 export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
+
+/** The work-step key of notification `id`'s one delivery. */
+export function deliveryStepKey(id: number): string {
+  return `notification:${id}:deliver`;
+}
 
 /** Every notification's deep link is this prefix plus its row id (the phase 5 app registers the scheme). */
 export const DEEP_LINK_PREFIX = "loomwright-studio://notifications/";

@@ -51,7 +51,7 @@ import type {
   DetectResponse,
   EventFrame,
   LoomwrightAdapterStatus,
-  NotifierKind,
+  NotificationsSwitch, NotifierKind,
   RosterEntry,
   RouteKey,
   SavedWorkspace,
@@ -286,6 +286,7 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
     provider: providerOf(options.state ?? "ok", clock()),
     data_dir: dataDir,
     notifier: "osascript",
+    notifications_on: true,
     loomwright: { status: "ok", install_path: "/Users/owner/.claude/plugins/cache/atelier/loomwright/17.22.0", plugin_version: "17.22.0", contract_schema_version: 1, host_switch: true },
   };
   let kernel: FixtureKernel | undefined;
@@ -309,6 +310,11 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
   const routes: Partial<Record<RouteKey, FixtureRoute>> = {
     "GET /status": () => ({ status: 200, body: cannedStatus() }),
     "GET /settings": settings,
+    "PUT /settings/notifications": ({ body }) => {
+      const { on } = body as NotificationsSwitch;
+      view = { ...view, notifications_on: on };
+      return { status: 200, body: { on } satisfies NotificationsSwitch };
+    },
     // The sidebar's Crew section reads these; nothing here is about them.
     "GET /agents": () => ({ status: 200, body: { agents: [] } }),
     "GET /approvals": () => ({ status: 200, body: { approvals: [] } }),
@@ -351,6 +357,7 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
         provider: change.state === undefined ? view.provider : providerOf(change.state, clock()),
         data_dir: change.data_dir ?? view.data_dir,
         notifier: change.notifier ?? view.notifier,
+        notifications_on: view.notifications_on ?? true,
         loomwright: change.loomwright ?? view.loomwright,
       };
       kernel?.appendEvent(event(kind, payload));
