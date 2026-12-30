@@ -541,6 +541,13 @@ test("Zoom changes one tab alone, also on its next page, in the corner and in a 
   await page.getByRole("button", { name: "Back to the page" }).click();
   await expect(box()).toHaveAttribute("data-there", "");
 
+  // Also on another site, and back on the first.
+  await go("http://two.test/two");
+  await expect.poll(() => there<string>("location.host")).toBe("two.test");
+  await expect.poll(sizes).toEqual([full * 1.5, other]);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.poll(() => there<string>("location.host")).toBe("one.test");
+  await expect.poll(sizes).toEqual([full * 1.5, other]);
   await there("void location.assign('/two')");
   await expect.poll(() => there<string>("document.body.innerText.trim()")).toBe("Two");
   await expect.poll(sizes).toEqual([full * 1.5, other]);
@@ -559,6 +566,8 @@ test("Open in my own browser gives it the address and nothing else, by the owner
   await go("http://one.test/two?q=1");
   await expect.poll(() => inside<string>("document.body.innerText.trim()")).toBe("Two");
   expect(await opened()).toEqual([]);
+  // The address has to have stood there for a moment.
+  await page.waitForTimeout(700);
   await page.getByRole("button", { name: "More for this page" }).click();
   await page.getByRole("button", { name: "Open in my own browser" }).click();
   await expect.poll(opened).toEqual([["http://one.test/two?q=1"]]);

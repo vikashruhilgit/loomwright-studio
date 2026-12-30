@@ -34,6 +34,9 @@ export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly ta
   const { name } = useWidth(api, tab.id);
   const noCorner = useNoCorner(tab);
   const now = `${tab.zoom ?? 100}%`;
+  /** Where the page was when the menu was opened. One that went on since is not what the owner means to open elsewhere. */
+  const [from, setFrom] = useState(tab.address);
+  const moved = from !== tab.address;
   const all = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -66,7 +69,10 @@ export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly ta
         button.current?.focus();
       }}
     >
-      <button ref={button} type="button" className="own-row-button" aria-haspopup="dialog" aria-expanded={open} aria-label="More for this page" title="More for this page" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="own-row-button" aria-haspopup="dialog" aria-expanded={open} aria-label="More for this page" title="More for this page" onClick={() => {
+          setFrom(tab.address);
+          setOpen(!open);
+        }}>
         <Glyph className="own-row-glyph">{MORE}</Glyph>
       </button>
       {open ? (
@@ -110,13 +116,17 @@ export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly ta
           <button
             type="button"
             className="page-menu-act"
+            aria-disabled={moved ? true : undefined}
+            aria-describedby={moved ? `${id}-moved` : undefined}
             onClick={() => {
+              if (moved) return;
               setOpen(false);
               act(api, { do: "outside", tab: tab.id, address: tab.address });
             }}
           >
             Open in my own browser
           </button>
+          {moved ? <p id={`${id}-moved`}>The page has moved on. Close this menu and open it again.</p> : null}
         </div>
       ) : null}
     </div>

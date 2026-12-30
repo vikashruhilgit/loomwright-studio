@@ -181,4 +181,18 @@ describe("Zoom and Open in my own browser (D314)", () => {
     expect(did.mock.calls).toEqual([...["in", "out", "reset"].map((way) => [{ do: "zoom", tab: 1, way }]), [{ do: "outside", tab: 1, address: "https://harbourbooks.example/" }]]);
     expect(page.queryByTestId("page-menu")).toBeNull();
   });
+
+  it("a page that goes on while the menu is open isn't opened elsewhere by the press that was meant for the last one", async () => {
+    const { rerender } = render(<OwnRow api={api} tab={tab()} />);
+    await more();
+    rerender(<OwnRow api={api} tab={tab({ address: "https://elsewhere.example/" })} />);
+    did.mockClear();
+    press("Open in my own browser");
+    expect(did).not.toHaveBeenCalled();
+    expect(page.getByTestId("page-menu").textContent).toContain("The page has moved on.");
+    await more();
+    await more();
+    press("Open in my own browser");
+    expect(did.mock.calls).toEqual([[{ do: "outside", tab: 1, address: "https://elsewhere.example/" }]]);
+  });
 });

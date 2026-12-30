@@ -2958,18 +2958,45 @@ describe("Zoom and Open in my own browser (D314)", () => {
 
   it("only the address that the owner sees goes to their own browser, and only of the page in front of them", async () => {
     outside.length = 0;
+    const later = (ms: number): void => void vi.spyOn(performance, "now").mockReturnValue(performance.now() + ms);
+    /** As the owner does it: they have seen the address for a while. */
+    const seen = async (): Promise<void> => {
+      await new Promise((done) => setTimeout(done, 150));
+      later(600);
+    };
+    const press = (address?: unknown, id = 1): void => browser.act({ do: "outside", tab: id, address });
     const contents = await opened("https://a.example/?q=1#part");
-    browser.act({ do: "outside", tab: 1, address: "https://a.example/" });
-    browser.act({ do: "outside", tab: 1 });
-    expect(outside).toEqual([]);
-    browser.act({ do: "outside", tab: 1, address: "https://a.example/?q=1#part" });
-    expect(outside).toEqual(["https://a.example/?q=1#part"]);
-    contents.emit("did-navigate", {}, "https://fails.example/");
-    browser.act({ do: "outside", tab: 1, address: "https://fails.example/" });
-    await settled();
+    // Not in the first moment: a page may have gone there just before the press. The owner is told.
+    press("https://a.example/?q=1#part");
     expect(only(1)?.trouble).toEqual({ reason: "no-other-browser", instead: false });
-    await opened("https://b.example/");
-    browser.act({ do: "outside", tab: 1, address: "https://fails.example/" });
+    await seen();
+    press("https://a.example/");
+    press();
+    expect(outside).toEqual([]);
+    press("https://a.example/?q=1#part");
+    expect(outside).toEqual(["https://a.example/?q=1#part"]);
+    vi.restoreAllMocks();
+
+    // Of a very long one the window shows the beginning. If the rest changes, it is another address all the same.
+    const long = `https://a.example/${"x".repeat(3_000)}`;
+    contents.emit("did-navigate", {}, long);
+    await seen();
+    contents.emit("did-navigate", {}, `${long}y`);
+    press(long.slice(0, 2_048));
+    expect(outside).toHaveLength(1);
+    vi.restoreAllMocks();
+
+    contents.emit("did-navigate", {}, "https://fails.example/");
+    await seen();
+    press("https://fails.example/");
+    await settled();
     expect(outside).toHaveLength(2);
+    expect(only(1)?.trouble).toEqual({ reason: "no-other-browser", instead: false });
+    vi.restoreAllMocks();
+    await opened("https://b.example/");
+    await seen();
+    press("https://fails.example/");
+    expect(outside).toHaveLength(2);
+    vi.restoreAllMocks();
   });
 });

@@ -288,6 +288,8 @@ interface Tab {
   title: string;
   loading: boolean;
   trouble: OwnTabTrouble | undefined;
+  /** The whole address it had when the window was last told of one, and since when. */
+  seen?: { readonly address: string; readonly at: number };
   /** How large its page is drawn. It outlives the page, as a tab gets a new one now and then. */
   zoom?: number;
   /** Loads once the owner picks it. */
@@ -398,6 +400,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     telling ??= setTimeout(() => {
       telling = undefined;
       toldAt = performance.now();
+      for (const tab of tabs) if (tab.seen?.address !== tab.address) tab.seen = { address: tab.address, at: toldAt };
       const now = state();
       const words = JSON.stringify(now);
       if (words === toldLast) return;
@@ -1185,8 +1188,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     }
     if (what === "outside") {
       const { address } = raw as Record<string, unknown>;
-      // Only a page the owner has in front of them, and only where they see that it is. Nothing but the address goes.
-      if (tab.id !== open || tab.page?.there !== true || typeof address !== "string" || address !== tab.address.slice(0, LONGEST_ADDRESS) || !/^https?:/i.test(tab.address) || refuse(tab.address) !== undefined) return;
+      // Only a page the owner has in front of them. Nothing but the address goes.
+      if (tab.id !== open || tab.page?.there !== true) return;
+      // Only the address they saw, and for long enough: a page can go elsewhere just as they press. The window shows a very long one cut,
+      // so the whole of it counts here.
+      const saw = address === tab.address.slice(0, LONGEST_ADDRESS) && tab.seen?.address === tab.address && performance.now() - tab.seen.at >= TOO_SOON_MS;
+      if (!saw || !/^https?:/i.test(tab.address) || refuse(tab.address) !== undefined) return note(tab, "no-other-browser");
       return void outside(tab.address).catch(() => note(byId(tab.id), "no-other-browser"));
     }
     if (what === "corner") {
