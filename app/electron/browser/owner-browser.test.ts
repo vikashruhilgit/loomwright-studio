@@ -1203,6 +1203,15 @@ describe("the two stores", () => {
     expect(window.views.at(-1)).not.toBe("studio");
   });
 
+  it("a store that goes while the owner is elsewhere in Studio costs no click there", async () => {
+    await opened("https://weather.example/");
+    await opened("https://shop.example/");
+    browser.put(null, "none");
+    browser.end("kept");
+    browser.put(PLACE, "none");
+    expect(window.views.at(-1)).not.toBe("studio");
+  });
+
   it("a kept page copies by the same rule: once for a click in it, as the open tab", async () => {
     const asks = (contents: (typeof electron.made)[number], permission = "clipboard-sanitized-write"): unknown => {
       const decide = vi.fn();
