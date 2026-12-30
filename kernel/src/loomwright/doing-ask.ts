@@ -3,7 +3,7 @@
 // - **Only the owner's press starts one**, every time, on the model they picked. Nothing polls, repeats or queues it.
 // - **It gets the page's figures and nothing else.** `askText` writes the view (`./doing.ts`) as numbered lines; the page
 //   shows that same text first, and the press carries its digest, so what is sent is what was seen. No path, no
-//   finding, and nothing of a trial is in it.
+//   finding text is in it, and of a trial only its state and counts.
 // - **It has no tools.** The policy names none, so nothing is offered and the gate refuses any call. The answer is text.
 // - **It is a session like any other** (agent Wright, start reason `owner_ask`): admission, Wright's limits, the usage
 //   count, the pause and the kill switch apply. It ends within `ASK_LIMIT_MS`.
@@ -20,6 +20,7 @@ import type { StopSessionOptions } from "../sessions/manager.js";
 import { AdmissionRefusedError } from "../sessions/types.js";
 import type { SessionHandle, SessionStatus, StartSessionParams, ToolPolicy } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
+import type { DoingLater, DoingMisses, DoingReviewers, DoingRounds, DoingStep, DoingSteps, DoingTrial } from "./doing-parts.js";
 import type { DoingFeature, DoingFeaturePart, DoingShare, DoingView } from "./doing.js";
 
 /** How long an ask may run before the kernel stops it. */
@@ -38,7 +39,7 @@ export const ASK_POLICY: ToolPolicy = Object.freeze({ allowedTools: Object.freez
 /** One line of the page's figures, as the model and the owner read it. */
 export interface DoingFigure {
   readonly id: string;
-  /** The feature it is about; null for the results of runs. */
+  /** The feature it is about; null for everything else on the page. */
   readonly feature: string | null;
   readonly text: string;
 }
@@ -80,6 +81,53 @@ function monthsText(p: DoingFeaturePart): string | null {
   return months.length < 2 ? null : months.map((m) => `${m.month} ${counted(p)} ${m.caught ?? "an unknown number"} of ${m.ran ?? "an unknown number of"} runs`).join("; ");
 }
 
+// The other parts' lines (`./doing-parts.ts`), one project at a time. A part with nothing recorded gives no line.
+
+const words = (id: string): string => oneLine(id).replace(/[_-]+/g, " ").trim();
+const listed = (each: readonly { readonly id: string; readonly count: number }[]): string => each.filter((c) => c.count > 0).map((c) => `${words(c.id)} ${c.count}`).join(", ");
+const some = (n: number | null): string => (n === null ? "an unknown number of" : String(n));
+
+function stepText(s: DoingStep, all: DoingSteps): string | null {
+  if (s.recorded === null || s.recorded === 0) return null;
+  const said = [`runs: ${listed(s.outcomes) || "not known"}`, `Loomwright's answer: ${words(s.answer)}`];
+  if (s.rule !== null && s.rule.expected !== null) said.push(`It expects: ${s.rule.expected}${s.rule.at_least === null ? "" : `, in at least ${Math.round(s.rule.at_least * 100)}% of runs`}. That held in ${some(s.met)} of ${some(s.judged)} runs it could judge${all.limits_chosen ? " (a chosen limit, not a measured one)" : ""}`);
+  if (s.asked !== null) said.push(`Asked the owner in ${s.asked.runs} of ${some(s.asked.of)} runs`);
+  if (s.repeated !== null) said.push(`Repeated in ${s.repeated.runs} of ${some(s.repeated.of)} runs`);
+  return said.map((t) => t.replace(/\.$/, "")).join(". ");
+}
+
+/** null: nothing on record. */
+function laterText(l: DoingLater): string | null {
+  if (l.runs === null || l.runs === 0 || l.with_problem === null) return null;
+  return `PR review confirmed a problem in ${l.with_problem} of ${l.runs} runs${l.share_percent === null ? " (too few for a share)" : ` (${l.share_percent}%)`}, ${some(l.confirmed)} problems in all, ${some(l.fixed)} fixed`;
+}
+
+function missText(m: DoingMisses): string[] {
+  const passed = laterText(m.passed);
+  const left = laterText(m.escalated);
+  return [...(passed === null ? [] : [`after self-review said pass, ${passed}`]), ...(left === null ? [] : [`after self-review ended with problems it knew of, which is not a miss, ${left}`])];
+}
+
+function roundText(r: DoingRounds): string[] {
+  const { rounds, causes } = r;
+  if (rounds.prs === null || rounds.prs === 0) return [];
+  const out = [`${rounds.prs} PRs on record: ${some(rounds.zero)} needed no round, ${some(rounds.one)} one, ${some(rounds.two)} two, ${some(rounds.three_or_more)} three or more${rounds.average === null ? "" : `, ${rounds.average} on average`}. ${r.merged.no_data === null ? "Merged PRs with no record: not known" : `${r.merged.no_data} merged PRs have no record`}`];
+  if (causes.with_cause !== null && causes.with_cause > 0) out.push(`causes named for ${causes.with_cause} rounds, not for ${some(causes.unknown)}: ${listed(causes.each)}${causes.oldest === null || causes.newest === null ? "" : `. They are from ${causes.oldest} to ${causes.newest}`}`);
+  return out;
+}
+
+function reviewerText(r: DoingReviewers): string[] {
+  const rows = r.reviewers.filter((v) => v.raised !== null).map((v) => `${words(v.role)} reviewer ${v.provider ?? "of an unknown provider"}, over ${some(v.runs)} runs where both ran: raised ${v.raised}, held up ${some(v.survived)}, rejected ${some(v.refuted)}, fixed ${some(v.fixed)}, raised only by it ${some(v.only_this)}`);
+  return rows.length === 0 ? [] : [...rows, ...(r.verdict.text === null ? [] : [`Loomwright's verdict on the second: ${r.verdict.text.replace(/\.$/, "")}`])];
+}
+
+/** State and counts only, whatever the report holds. */
+function trialText(t: DoingTrial): string[] {
+  if (t.status !== "ok" || t.judged === null || (t.judged === 0 && t.marked === 0)) return [];
+  const marks = t.marked === null || t.marked === 0 ? "none marked by the owner yet" : `${t.marked} marked by the owner: ${some(t.stops_right)} stops right, ${some(t.stops_wrong)} wrong, ${some(t.misses)} missed`;
+  return [`switched ${t.trial === "on" ? "on" : t.trial === "off" ? "off" : "to an unknown state"}, ${t.judged} requirements judged, ${marks}. Answer: ${t.answer ?? "none yet"}`];
+}
+
 /** The view's figures as numbered lines, in the page's order. Empty when there is nothing to have a view on. Pure. */
 export function doingFigures(view: DoingView): DoingFigure[] {
   const name = new Map(view.projects.map((p) => [p.workspace_id, p.repo?.split("/").pop() ?? p.path.split(/[\\/]/).filter((s) => s !== "").pop() ?? `project ${p.workspace_id}`]));
@@ -102,6 +150,14 @@ export function doingFigures(view: DoingView): DoingFigure[] {
       if (months !== null) lines.push({ feature: f.id, text: `${featureTitle(f)}, ${name.get(p.workspace_id)}, by month: ${months}` });
     }
   }
+  const add = (id: number, title: string, texts: readonly string[]): void => {
+    for (const text of texts) lines.push({ feature: null, text: `${title}, ${name.get(id)}: ${text}` });
+  };
+  for (const all of view.steps) for (const s of all.steps) add(all.workspace_id, `Step "${s.name ?? words(s.id)}"`, [stepText(s, all) ?? []].flat());
+  for (const m of view.misses) add(m.workspace_id, "Problems self-review left", missText(m));
+  for (const r of view.rounds) add(r.workspace_id, "PR review rounds", roundText(r));
+  for (const r of view.reviewers) add(r.workspace_id, "The two reviewers", reviewerText(r));
+  for (const t of view.trials) add(t.workspace_id, "Trial of the check before planning", trialText(t));
   return lines.map(({ feature, text }, i) => ({ id: `F${i + 1}`, feature, text: `${text}.` }));
 }
 
@@ -120,7 +176,7 @@ export function askText(view: DoingView, figures: readonly DoingFigure[]): strin
     ...(abouts.length === 0 ? [] : ["What each feature is for:", ...abouts]),
     ...(view.rules.length === 0 ? [] : ["How Loomwright decides a verdict:", ...view.rules]),
     `FIGURES ${id}>>>`,
-    "Not recorded yet, so say nothing about them: the steps of a run, trials, and the two reviewers side by side.",
+    "A part of Loomwright with no line above has nothing recorded yet, so say nothing about it.",
     `Say what these figures show about what helps, what does not, and what to improve. Give at most ${FINDINGS_MAX} findings, the most useful first. Few runs prove little: say so when it matters. Do not repeat a verdict as if it were your finding.`,
     'Answer with one JSON object and nothing else: {"findings":[{"finding":"...","why":"...","figures":["F1"]}]}',
     "finding: one short plain sentence. why: one or two short sentences. figures: the numbers of the lines it rests on; leave the list empty when it is a guess. Use only figures from the lines above.",

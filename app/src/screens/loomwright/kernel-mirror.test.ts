@@ -16,7 +16,8 @@ it("the page lets the owner send as many drafts as the kernel takes (D195)", () 
 });
 
 it("Refresh on How Loomwright is doing asks for the reports the kernel reads there (D286)", () => {
-  const kernel = readFileSync(`${KERNEL}/loomwright/doing.ts`, "utf8");
+  const kernel = readFileSync(`${KERNEL}/loomwright/doing.ts`, "utf8") + readFileSync(`${KERNEL}/loomwright/doing-parts.ts`, "utf8");
+  const listed = /export const DOING_REPORTS = \[([A-Z_, ]+)\]/.exec(kernel)?.[1]?.split(", ") ?? [];
   const name = (id: string): string | undefined => new RegExp(`export const ${id} = "([a-z-]+)"`).exec(kernel)?.[1];
-  expect([name("SCORECARD_REPORT"), name("LOOP_REPORT")]).toEqual([...DOING_REPORTS]);
+  expect(listed.map(name)).toEqual([...DOING_REPORTS]);
 });

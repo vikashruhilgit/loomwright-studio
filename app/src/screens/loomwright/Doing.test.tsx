@@ -62,7 +62,7 @@ const totals = (id: number, over: Partial<LoomwrightDoingTotals> = {}): Loomwrig
   notes: [],
   ...over,
 });
-const view = (over: Partial<LoomwrightDoingResponse> = {}): LoomwrightDoingResponse => ({ projects: [project(1)], workspace: null, totals: [totals(1)], features: [feature("risk_check", { name: "Risk check", about: "Marks risky changes." })], rules: [], ...over });
+const view = (over: Partial<LoomwrightDoingResponse> = {}): LoomwrightDoingResponse => ({ projects: [project(1)], workspace: null, totals: [totals(1)], features: [feature("risk_check", { name: "Risk check", about: "Marks risky changes." })], rules: [], steps: [], reviewers: [], misses: [], rounds: [], trials: [], ...over });
 
 function kernel(answer: LoomwrightDoingResponse | (() => ReturnType<typeof refused>)): FakeBridge {
   const fake = fakeBridge();
@@ -215,15 +215,14 @@ describe("the feature scorecard", () => {
 });
 
 describe("what isn't there", () => {
-  it("says steps, trials and reviewers are not recorded yet, and lists what isn't measured", async () => {
+  it("lists what isn't measured", async () => {
     await open(view());
-    for (const id of ["doing-steps", "doing-trials", "doing-reviewers"]) expect(screen.getByTestId(id).textContent, id).toContain("Not recorded yet");
-    expect(within(screen.getByTestId("doing-not-measured")).getAllByRole("listitem")).toHaveLength(6);
+    expect(within(screen.getByTestId("doing-not-measured")).getAllByRole("listitem")).toHaveLength(3);
   });
 
   it("names a report Loomwright has that this page can't show yet", async () => {
-    await open(view({ projects: [project(1, { new_reports: ["reviewer-scores"] })] }));
-    expect(screen.getByTestId("doing-new-reports").textContent).toContain("Reviewer scores");
+    await open(view({ projects: [project(1, { new_reports: ["lesson-results"] })] }));
+    expect(screen.getByTestId("doing-new-reports").textContent).toContain("Lesson results");
   });
 
   it("keeps a failed project's own row, with the reason", async () => {
@@ -234,7 +233,7 @@ describe("what isn't there", () => {
 });
 
 describe("Refresh", () => {
-  it("runs the page's two reports for the shown projects that have them, and nothing else", async () => {
+  it("runs the page's reports for the shown projects that have them, and nothing else", async () => {
     const lacks = project(2, { reports: project(2).reports.map((r) => (r.report === "loop-evidence" ? { ...r, declared: false } : r)) });
     const fake = await open(view({ projects: [project(1), lacks, project(3, { problem: "workspace_unavailable" })] }));
     await act(async () => {
