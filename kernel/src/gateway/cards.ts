@@ -13,7 +13,7 @@
 // against every `requestApproval` call site and the rail's hold by `gateway.test.ts`, so a new kind is a red test.
 //
 // Everything read here is untrusted data (invariant 3): it is only ever shown, as literal text.
-import { resolve } from "node:path";
+import { projectOfLaneRun } from "../loomwright/removed-project.js";
 import { OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, heldChoicesOf, DISK_CLEAN_CARD_SOURCE, EMAIL_SEND_CARD_SOURCE, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { ESCALATED_EVENT, questionSettings, runContextOf } from "../automate/question-routing.js";
@@ -189,12 +189,8 @@ export function managerAnswersFirst(store: Store, row: Pick<ApprovalRow, "reques
     const ctx = runContextOf(store, row.requesting_session);
     workspaceId = "error" in ctx ? undefined : ctx.workspaceId;
   } else if (isRecord(payload) && typeof payload.lane_run === "number") {
-    const checkout = store.prepare<[number], string>("SELECT checkout FROM lane_runs WHERE id = ?").pluck().get(payload.lane_run);
-    if (checkout !== undefined) {
-      const want = resolve(checkout);
-      const ws = store.prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id").all().find((w) => resolve(w.path) === want);
-      workspaceId = ws === undefined || projectManager(store, ws.id) === undefined ? undefined : ws.id;
-    }
+    const ws = projectOfLaneRun(store, payload.lane_run);
+    workspaceId = ws === undefined || projectManager(store, ws.id) === undefined ? undefined : ws.id;
   }
   return workspaceId !== undefined && questionSettings(store, workspaceId)?.auto_mode === true;
 }
