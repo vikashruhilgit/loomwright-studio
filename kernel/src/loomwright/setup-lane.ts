@@ -13,7 +13,7 @@ import { isLaneDirOf, laneScriptOf, psRead, realStopDeps, readLaneTable, readLan
 import type { PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { networkRetryOutcome } from "./lane-network-retry.js";
 import { stopIfOwnerStopped } from "./lane-page.js";
-import { stopRunLanes } from "./lane-stops.js";
+import { laneStopUnderWay, stopRunLanes } from "./lane-stops.js";
 import { lanesStopSince } from "./lane-watch.js";
 import type { LaneRunRow, LaneWatchSessions } from "./lane-watch.js";
 import { pageRunRemoved } from "./removed-project.js";
@@ -42,13 +42,16 @@ export type LaneRestart = "started" | "held" | "no";
  */
 async function stoppedMeanwhile(store: Store, run: LaneRunRow, lane: string, at: string, began: string, deps: SetupLaneDeps, now: () => Date): Promise<boolean> {
   const stop = deps.stop ?? realStopDeps;
+  // One under way read the lanes before this start was through, and is written down when it ends.
+  for (let work = laneStopUnderWay(store, run); work !== undefined; work = laneStopUnderWay(store, run)) await work;
   const all = lanesStopSince(store, run, at);
   if (all === undefined) return stopIfOwnerStopped(store, run, lane, deps.installOf(run.checkout), began, { now, stop });
+  if (!all.tried) return true;
   const sessions: Pick<LaneWatchSessions, "getSession"> = {
     getSession: (id) => store.prepare<[number], { status: string; loomwright_path: string | null; agent: string | null }>("SELECT status, loomwright_path, agent FROM sessions WHERE id = ?").get(id),
   };
-  // Recorded and tried again as any stop of the run is (D311), for this lane alone.
-  await stopRunLanes(store, sessions, run, all.mode, all.why, stop, { only: lane, now });
+  // The whole run was stopped, so the whole run is stopped once more: a record of this lane alone would read as the run's.
+  await stopRunLanes(store, sessions, run, all.mode, all.why, stop, { now });
   return true;
 }
 

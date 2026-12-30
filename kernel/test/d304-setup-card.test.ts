@@ -27,6 +27,7 @@ import { engageKillSwitch } from "../src/api/kill-switch.js";
 import { OWNER_STOP_REASON } from "../src/loomwright/lane-owner-stop.js";
 import { stopOneLane } from "../src/loomwright/lane-page.js";
 import { LANE_STOP_EVENT, openLaneStop, stopRunLanes } from "../src/loomwright/lane-stops.js";
+import { LANE_AUTH_EVENT, stopAllLanes, watchLanes } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow, LaneWatchSessions } from "../src/loomwright/lane-watch.js";
 import type { StopLaneDeps } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
@@ -616,6 +617,32 @@ describe("what goes on", () => {
     expect(queued()).toEqual([]);
   });
 
+  it("removed and brought back between two looks: what waited to start is over all the same (D313)", async () => {
+    writeRun(refusedRun());
+    setReview(doc());
+    const id = await opened();
+    await press("approve", id, { review_id: ID });
+    const old = idOf();
+    removeSavedWorkspace(store, old, new Date(now));
+    expect(restoreSavedWorkspace(store, old, tmp)?.ok).toBe(true);
+    await pass();
+    expect([queued(), view(id).setup!.runs[0]!.state]).toEqual([[], "not_started"]);
+  });
+
+  it("the project's card doesn't name a lane that has its own", async () => {
+    writeLanes({ L1: refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}-L1`) });
+    const folder = join(lanesRootOf(resolvedPath(project), RUN), "L1");
+    setReview(doc(NOTHING));
+    setReview(doc(), folder);
+    await pass();
+    expect(cards()).toMatchObject([{ lane: { lane: "L1" } }]);
+    setReview(doc({ review_id: ID2 }));
+    writeRun(refusedRun("drift", "2026-12-30T11:20:00Z", `${RUN}b`), `${RUN}b`);
+    await pass();
+    await pass();
+    expect(cards().map((c) => [c.lane?.lane ?? null, c.waiting.map((w) => [w.run_id, w.lane])])).toEqual([["L1", [[RUN, "L1"]]], [null, [[`${RUN}b`, null]]]]);
+  });
+
   it("a removed project's card ends, an Undo brings one back, and a project added at its folder gets none for its run (D313)", async () => {
     const old = idOf();
     pageSession(old, "2026-12-30T10:00:00.000Z");
@@ -676,11 +703,12 @@ describe("what goes on", () => {
     let procs: Set<number>;
     let stop: StopLaneDeps;
     let plugin: string;
+    let others: { lane: string; pid: number }[];
     /** What happens while Loomwright starts L1: before its process is in the lane table. */
     let meanwhile: () => Promise<void> | void;
-    const dir = (): string => join(lanesRootOf(resolvedPath(project), RUN), "L1");
+    const dir = (lane = "L1"): string => join(lanesRootOf(resolvedPath(project), RUN), lane);
     const tableRow = (pid: number, start: string): void =>
-      writeFileSync(join(project, ".supervisor", "automate", `${RUN}.lanes`), `#h\nL1\t${dir()}\tL1.md\t${RUN}-L1\t${pid}\t${start}\ts\tlaunched\t2026-12-30T10:00:00Z\t-\n`);
+      writeFileSync(join(project, ".supervisor", "automate", `${RUN}.lanes`), `#h\nL1\t${dir()}\tL1.md\t${RUN}-L1\t${pid}\t${start}\ts\tlaunched\t2026-12-30T10:00:00Z\t-\n${others.map((o) => `${o.lane}\t${dir(o.lane)}\t${o.lane}.md\t${RUN}-${o.lane}\t${o.pid}\t${LSTART}\ts\tlaunched\t2026-12-30T10:00:00Z\t-\n`).join("")}`);
     const starting = (): SetupCardDeps => ({
       ...deps(),
       lanes: {
@@ -698,13 +726,14 @@ describe("what goes on", () => {
       },
     });
     const run = (): LaneRunRow => store.prepare<[], LaneRunRow>("SELECT * FROM lane_runs").get()!;
-    const sessions = { getSession: () => ({ status: "stopped", loomwright_path: plugin, agent: "mason" }) } as unknown as LaneWatchSessions;
+    const sessions = { stopSession: async () => undefined, getSession: () => ({ status: "stopped", loomwright_path: plugin, agent: "mason" }) } as unknown as LaneWatchSessions;
 
     beforeEach(() => {
       procs = new Set();
+      others = [];
       stop = {
         run: async () => ({ code: 1, stdout: "lane-remove: refused: dirty working tree\n", stderr: "" }),
-        ps: (pid) => (procs.has(pid) ? { lstart: LSTART, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir()} x` } : undefined),
+        ps: (pid) => (procs.has(pid) ? { lstart: LSTART, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir(pid === 77 ? "L2" : "L1")} x` } : undefined),
         signal: (pid) => void procs.delete(pid),
         sleep: async () => undefined,
       };
@@ -720,6 +749,7 @@ describe("what goes on", () => {
       const id = cardId();
       await press("open", id);
       await press("approve", id, { review_id: ID });
+      if (others.length > 0) tableRow(76, "x");
       await setupPass(starting());
       return id;
     };
@@ -730,34 +760,98 @@ describe("what goes on", () => {
       expect([procs.size, view(id).setup!.runs[0]!.state]).toEqual([1, "started"]);
     });
 
-    it("the owner's Stop of the run", async () => {
+    /** L2 of the same run works on while L1 is started. */
+    const withL2 = (): void => {
+      others = [{ lane: "L2", pid: 77 }];
+      procs.add(77);
+    };
+    const ownerStop = (): void => {
+      appendEvent(store, "session_status", { sessionId: 846, taskId: null }, { reason: "owner_stop" }, new Date(now).toISOString());
+    };
+    /** Six passes of the lane watch, as the kernel makes them. */
+    const watch = async (): Promise<void> => {
+      for (let n = 0; n < 6; n++) {
+        now += 35_000;
+        watchLanes(store, sessions, new Date(now), stop);
+        for (let i = 0; i < 200; i++) await Promise.resolve();
+      }
+    };
+
+    it("the owner's Stop of the run ends the starting lane, and the others", async () => {
+      withL2();
       meanwhile = async () => {
-        appendEvent(store, "session_status", { sessionId: 846, taskId: null }, { reason: "owner_stop" }, new Date(now).toISOString());
+        ownerStop();
         await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
       };
       const id = await approveLane();
-      expect([procs.size, view(id).setup!.runs[0]!.state]).toEqual([0, "not_started"]);
+      expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([[], "not_started"]);
     });
 
-    it("Stop all", async () => {
+    it("the owner's Stop that the watch has not acted on yet: it still ends every lane", async () => {
+      withL2();
+      meanwhile = ownerStop;
+      const id = await approveLane();
+      expect(view(id).setup!.runs[0]!.state).toBe("not_started");
+      await watch();
+      expect([...procs]).toEqual([]);
+    });
+
+    it("a stop under way when the start is through, and one that joins it", async () => {
+      withL2();
+      let work: Promise<unknown> = Promise.resolve();
+      meanwhile = () => {
+        ownerStop();
+        const slow: StopLaneDeps = { ...stop, run: async (...a) => (await new Promise((r) => setTimeout(r, 60)), stop.run(...a)) };
+        work = stopRunLanes(store, sessions, run(), "stop", "owner_stop", slow);
+      };
+      await approveLane();
+      await work;
+      expect([...procs]).toEqual([]);
+    });
+
+    it("a stop still tried for another lane goes on, and tells the owner in the end", async () => {
+      withL2();
+      const obeys = stop.signal;
+      stop = { ...stop, signal: (pid, sig) => (pid === 77 ? undefined : obeys(pid, sig)) };
+      meanwhile = async () => {
+        ownerStop();
+        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
+      };
+      await approveLane();
+      expect([...procs]).toEqual([77]);
+      expect(openLaneStop(store, run())).toMatchObject({ left: ["L2"] });
+      await watch();
+      expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'lane_stop_gave_up'").pluck().get()).toBe(1);
+    });
+
+    it("Stop all, before it has come to the lanes or after", async () => {
+      withL2();
+      meanwhile = () => engageKillSwitch(store, new Date(now).toISOString());
+      await approveLane();
+      // Nothing is written that Stop all would take for its own.
+      expect(stops()).toEqual([]);
+      await stopAllLanes(store, sessions, stop, () => new Date(now));
+      expect([...procs]).toEqual([]);
+    });
+
+    it("Stop all that was through before the start is", async () => {
+      withL2();
       meanwhile = async () => {
         engageKillSwitch(store, new Date(now).toISOString());
-        await stopRunLanes(store, sessions, run(), "kill", "stop_all", stop);
+        await stopAllLanes(store, sessions, stop, () => new Date(now));
       };
       await approveLane();
-      expect(procs.size).toBe(0);
-      expect(stops()).toMatchObject([{ why: "stop_all" }, { why: "stop_all", mode: "kill", only: "L1", done: true }]);
+      expect([...procs]).toEqual([]);
+      expect(stops()).toMatchObject([{ why: "stop_all", done: true }, { why: "stop_all", mode: "kill", done: true }]);
     });
 
-    it("a lane that doesn't end at once is tried again as any stop is, and no other lane", async () => {
-      meanwhile = async () => {
-        appendEvent(store, "session_status", { sessionId: 846, taskId: null }, { reason: "owner_stop" }, new Date(now).toISOString());
-        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
-        stop = { ...stop, signal: () => undefined };
-      };
+    it("a lane on a key: the coordinator and every lane are ended by the watch", async () => {
+      withL2();
+      meanwhile = () => void appendEvent(store, LANE_AUTH_EVENT, { sessionId: 846, taskId: null }, { lane_run: run().id }, new Date(now).toISOString());
       await approveLane();
-      expect(stops().at(-1)).toMatchObject({ only: "L1", left: ["L1"], done: false, try: 1, mode: "stop" });
-      expect(openLaneStop(store, run())).toMatchObject({ only: "L1", left: ["L1"] });
+      expect(stops()).toEqual([]);
+      await watch();
+      expect([...procs]).toEqual([]);
     });
 
     it.each([["done before the start is", false], ["still under way when the start is done", true]])("the owner's Stop of that lane, %s", async (_what, slow) => {

@@ -20,7 +20,7 @@
 import { basename } from "node:path";
 import { OWNER, SETUP_APPROVAL_CARD_SOURCE, decideApproval, getApproval, requestApproval } from "../approvals/store.js";
 import type { ApprovalRow } from "../approvals/store.js";
-import { SETUP_LEFT, SETUP_RESUMED, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, resumesOf, sameWait } from "../approvals/setup-state.js";
+import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, recordResume, resumesOf, sameWait } from "../approvals/setup-state.js";
 import type { ResumeOutcome, SetupOutcome, SetupWait } from "../approvals/setup-state.js";
 import { latestRunSessionOf, runLaunchOf, runSessionAt } from "../automate/run-sessions.js";
 import { waitsForApproval } from "../automate/setup-stop.js";
@@ -354,9 +354,12 @@ export async function setupPass(deps: SetupCardDeps): Promise<void> {
   const reviews = setupReviewsOf(store);
   if (reviews === undefined || !store.isOpen) return;
   const { stopped, unread } = stoppedNow(store);
-  for (const { row, card } of pendingSetupCards(store)) {
+  const pending = pendingSetupCards(store);
+  for (const { row, card } of pending) {
     const target = reviews.targets().find((t) => t.workspace_id === card.workspace_id);
-    const waiting = stopped.filter((s) => covers(card, s));
+    // A lane with a card of its own waits for that one, whatever the project's card answers.
+    const own = (s: Stopped): boolean => card.lane === null && pending.some((c) => c.card.lane !== null && covers(c.card, s));
+    const waiting = stopped.filter((s) => covers(card, s) && !own(s));
     if (waiting.length > 0) update(store, row, { ...card, waiting: waiting.map(shownWait) }, deps.now());
     // A press under way decides for itself. A folder that can't be read now says nothing about its runs.
     else if (!memoryOf(store).approving.has(row.id) && (target === undefined || !unread.has(target.path))) settle(store, row, "over", deps.now());
@@ -414,10 +417,6 @@ async function readProject(deps: SetupCardDeps, workspace: number, stopped: read
 }
 
 // ---- What goes on --------------------------------------------------------------------------------------------------
-
-function recordResume(store: Store, approval: number, wait: SetupWait, outcome: ResumeOutcome, now: Date): void {
-  appendEvent(store, SETUP_RESUMED, NO_REF, { approval_id: approval, ...waitOf(wait), outcome }, now.toISOString());
-}
 
 /** Start each run and lane an approval was for, once. What can't start yet is tried again until `RESUME_FOR_MS`. */
 export async function resumeStopped(deps: SetupCardDeps): Promise<void> {

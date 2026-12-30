@@ -269,21 +269,23 @@ function lastEvent(store: Store, kind: string, run: LaneRunRow, since = ""): num
 
 /**
  * The stop of `run`'s lanes made at or after `at`, or still owed: the owner's Stop or Kill, Stop all, or a lane on a key.
- * What starts a lane by itself asks here before it, and again after it (D304).
+ * What starts a lane by itself asks here before it, and again after it (D304). `tried`: a try of it has already looked at
+ * the lanes. One that wasn't is still made, by the watch or by Stop all, which then finds every lane there is.
  */
-export function lanesStopSince(store: Store, run: LaneRunRow, at: string): { readonly mode: "stop" | "kill"; readonly why: string } | undefined {
-  if (killSwitchState(store).engaged) return { mode: "kill", why: "stop_all" };
+export function lanesStopSince(store: Store, run: LaneRunRow, at: string): { readonly mode: "stop" | "kill"; readonly why: string; readonly tried: boolean } | undefined {
+  const halt = killSwitchState(store);
+  if (halt.since !== null) return { mode: "kill", why: "stop_all", tried: lastEvent(store, LANE_STOP_EVENT, run, halt.since) > 0 };
   const stopped = lastEvent(store, LANE_STOP_EVENT, run);
-  if (lastEvent(store, LANE_AUTH_EVENT, run) > stopped) return { mode: "kill", why: LANE_AUTH_EVENT };
+  if (lastEvent(store, LANE_AUTH_EVENT, run) > stopped) return { mode: "kill", why: LANE_AUTH_EVENT, tried: false };
   // The owner's Stop of the coordinator that the watch hasn't acted on yet.
   const reason = stopped === 0 ? endReason(store, run.coordinator_session) : null;
-  if (reason === "owner_stop" || reason === "owner_kill") return { mode: reason === "owner_kill" ? "kill" : "stop", why: reason };
+  if (reason === "owner_stop" || reason === "owner_kill") return { mode: reason === "owner_kill" ? "kill" : "stop", why: reason, tried: false };
   const open = openLaneStop(store, run);
-  if (open !== undefined) return { mode: open.mode, why: open.why };
+  if (open !== undefined) return { mode: open.mode, why: open.why, tried: true };
   const since = lastEvent(store, LANE_STOP_EVENT, run, at);
   if (since === 0) return undefined;
   const p = JSON.parse(store.prepare<[number], string>("SELECT payload_json FROM events WHERE id = ?").pluck().get(since) as string) as { mode?: unknown; why?: unknown };
-  return { mode: p.mode === "kill" ? "kill" : "stop", why: String(p.why) };
+  return { mode: p.mode === "kill" ? "kill" : "stop", why: String(p.why), tried: true };
 }
 
 /**

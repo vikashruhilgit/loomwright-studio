@@ -138,11 +138,11 @@ export function lineParts(line: SetupReviewLine): LinePart[] {
 }
 
 /**
- * Whether a hidden part of a line may hold more than a key: a space or a separator is in it. Loomwright hides up to the next
+ * Whether a hidden part of a line may hold more than a key: a space, a separator or a letter no key has is in it. Loomwright hides up to the next
  * quote or comma, which can take a command or a sentence along. Such a part has to be shown before Approve.
  */
 export function mayHideMore(line: SetupReviewLine): boolean {
-  return lineParts(line).some((p) => p.hidden && /[\s;|&<>`(){}]/.test(p.text));
+  return lineParts(line).some((p) => p.hidden && /[^!-~]|[;|&<>`(){}]/.test(p.text));
 }
 
 const outline = (line: SetupReviewLine): string => lineParts(line).map((p) => (p.hidden ? "\u0000" : p.text)).join("");

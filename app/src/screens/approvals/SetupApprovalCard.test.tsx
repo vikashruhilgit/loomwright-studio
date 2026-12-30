@@ -215,9 +215,19 @@ describe("its words", () => {
     expect(notShownWords(change({ lines_added: 0, lines_removed: 0 }), { added: [], removed: [] })).toContain("only the end of the file");
   });
 
+  it("a line that is taken away counts too: its hidden part has to be shown before Approve", async () => {
+    const text = "Secrets: never push without asking";
+    mount(setupCard(), { reads: [read([[change(), [], [line(text, [9, text.length])]]])] });
+    const approve = (await screen.findByTestId("setup-approve")) as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    fireEvent.click(screen.getByText("Show"));
+    expect(approve.disabled).toBe(false);
+  });
+
   it("asks for a look at every hidden part with a space or a separator in it, whatever file it is in", () => {
     const all = (text: string, from: number) => mayHideMore(line(text, [from, text.length]));
     expect([all("API_TOKEN=1 ~/x.sh", 10), all("token: is kept. Then do this", 7), all("KEY=a\tb", 4), all("KEY=a;b", 4)]).toEqual([true, true, true, true]);
+    expect(all("token:先运行这个", 6)).toBe(true);
     expect(all("KEY=sk-test-1234", 4)).toBe(false);
   });
 

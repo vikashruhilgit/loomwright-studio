@@ -1,5 +1,6 @@
 // D304: what happened to a setup card, from its events (written by `../loomwright/setup-card.ts` alone): when the owner
 // left it for later, how it ended, and what became of each run it was for. A leaf: run ids, lanes and words of Studio's.
+import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 
 /** `approval_` so that the app reads its cards again when one is written. */
@@ -44,6 +45,22 @@ export function resumesOf(store: Store, id: number): (SetupWait & { readonly out
     .all(SETUP_RESUMED, id)
     .map((j) => JSON.parse(j) as SetupWait & { readonly outcome: ResumeOutcome })
     .filter((r, i, all) => all.findIndex((o) => sameWait(o, r)) === i);
+}
+
+export function recordResume(store: Store, approval: number, { run_id, lane, at }: SetupWait, outcome: ResumeOutcome, now: Date): void {
+  appendEvent(store, SETUP_RESUMED, { sessionId: null, taskId: null }, { approval_id: approval, run_id, lane, at, outcome }, now.toISOString());
+}
+
+/** D313: project `workspace` is being removed, so what an approval was still to start there is over, also after an Undo. */
+export function endSetupResumes(store: Store, workspace: number, now: Date): void {
+  const settled = store
+    .prepare<[string, number], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.workspace_id') = ? AND json_array_length(payload_json, '$.goes') > 0 ORDER BY id DESC LIMIT 50")
+    .all(SETUP_SETTLED, workspace);
+  for (const { payload_json } of settled) {
+    const { approval_id: id, goes } = JSON.parse(payload_json) as { approval_id: number; goes: readonly SetupWait[] };
+    const tried = resumesOf(store, id);
+    for (const g of goes) if (!tried.some((t) => sameWait(t, g) && t.outcome !== "held")) recordResume(store, id, g, "not_started", now);
+  }
 }
 
 const stateOf = (o: ResumeOutcome | undefined): SetupState["runs"][number]["state"] => (o === undefined || o === "held" ? "waiting" : o);

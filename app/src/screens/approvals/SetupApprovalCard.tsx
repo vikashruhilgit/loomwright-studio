@@ -151,7 +151,7 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
   };
 
   const left = useMemo(() => {
-    const keys = (read?.review.changes ?? []).flatMap((c, i) => (read?.lines[i]?.added ?? []).filter(mayHideMore).map((l) => lineKey(c, "added", l)));
+    const keys = (read?.review.changes ?? []).flatMap((c, i) => (["added", "removed"] as const).flatMap((side) => (read?.lines[i]?.[side] ?? []).filter(mayHideMore).map((l) => lineKey(c, side, l))));
     return new Set(keys.filter((k) => !showed.has(k)));
   }, [read, showed]);
   const mustShow = useMemo((): MustShow => ({ left, shown: (key) => setShowed((s) => new Set(s).add(key)) }), [left]);
@@ -308,7 +308,7 @@ function Change({ item: { change: c, lines }, folded, fresh }: { readonly item: 
   const isNew = (side: "added" | "removed", l: SetupReviewLine): boolean => fresh?.has(lineKey(c, side, l)) === true;
   const marked = (["added", "removed"] as const).some((side) => (lines?.[side] ?? []).some((l) => isNew(side, l)));
   const { left } = useContext(MustShowContext);
-  const [open, setOpen] = useState(!folded || marked || c.cannot_approve !== null || (lines?.added ?? []).some((l) => left.has(lineKey(c, "added", l))));
+  const [open, setOpen] = useState(!folded || marked || c.cannot_approve !== null || (["added", "removed"] as const).some((side) => (lines?.[side] ?? []).some((l) => left.has(lineKey(c, side, l)))));
   const changed = useMemo(() => (lines === undefined ? new Set<string>() : changedValues(lines)), [lines]);
   const hidden = notShownWords(c, lines);
   const head: ReactNode = (
