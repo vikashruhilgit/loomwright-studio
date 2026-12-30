@@ -418,25 +418,41 @@ async function readProject(deps: SetupCardDeps, workspace: number, stopped: read
 
 // ---- What goes on --------------------------------------------------------------------------------------------------
 
+const settledCards = (store: Store): { at: string; payload_json: string }[] =>
+  store
+    .prepare<[string], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_array_length(payload_json, '$.goes') > 0 ORDER BY id DESC LIMIT 50")
+    .all(SETUP_SETTLED);
+
+const startKeyOf = (id: number, g: SetupWait): string => JSON.stringify([id, waitOf(g)]);
+
+/**
+ * The starts begun by a kernel that ended before the answer: each may run, so it is never started again, and it is ended
+ * when it was stopped meanwhile. Also asked while the kill switch is on, when no pass is made.
+ */
+export async function endSetupOrphans(deps: Pick<SetupCardDeps, "store" | "now" | "lanes">): Promise<void> {
+  const { store } = deps;
+  for (const { payload_json } of settledCards(store)) {
+    const { approval_id: id, workspace_id: workspace } = JSON.parse(payload_json) as { approval_id: number; workspace_id: number };
+    for (const t of resumesOf(store, id)) {
+      if (t.outcome !== "starting" || memoryOf(store).starting.has(startKeyOf(id, t))) continue;
+      recordResume(store, id, t, "not_started", deps.now());
+      if (t.lane !== null && deps.lanes !== undefined) await endStoppedOrphan(store, workspace, { ...t, lane: t.lane }, t.said_at, deps.lanes, deps.now);
+      if (!store.isOpen) return;
+    }
+  }
+}
+
 /** Start each run and lane an approval was for, once. What can't start yet is tried again until `RESUME_FOR_MS`. */
 export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
   const { store } = deps;
-  const settled = store
-    .prepare<[string], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_array_length(payload_json, '$.goes') > 0 ORDER BY id DESC LIMIT 50")
-    .all(SETUP_SETTLED);
+  await endSetupOrphans(deps);
+  if (!store.isOpen) return;
+  const settled = settledCards(store);
   if (settled.length === 0) return;
   for (const { at, payload_json } of settled) {
     const { approval_id: id, goes, workspace_id: workspace } = JSON.parse(payload_json) as { approval_id: number; goes: readonly SetupWait[]; workspace_id: number };
     const tried = resumesOf(store, id);
     const memory = memoryOf(store);
-    const startKey = (g: SetupWait): string => JSON.stringify([id, waitOf(g)]);
-    // Begun by a kernel that ended before the answer: it may run, so it is never started again.
-    for (const t of tried) {
-      if (t.outcome !== "starting" || memory.starting.has(startKey(t))) continue;
-      recordResume(store, id, t, "not_started", deps.now());
-      if (t.lane !== null && deps.lanes !== undefined) await endStoppedOrphan(store, workspace, { ...t, lane: t.lane }, t.said_at, deps.lanes, deps.now);
-      if (!store.isOpen) return;
-    }
     const left = goes.filter((g) => !tried.some((t) => sameWait(t, g) && t.outcome !== "held"));
     if (left.length === 0) continue;
     const late = deps.now().getTime() - Date.parse(at) > RESUME_FOR_MS;
@@ -462,7 +478,7 @@ export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
         continue;
       }
       // Recorded first: a kernel that ends in the middle never starts the same lane twice.
-      const k = startKey(wait);
+      const k = startKeyOf(id, wait);
       if (deps.now().getTime() - (memory.heldAt.get(k) ?? Number.NEGATIVE_INFINITY) < HELD_AGAIN_MS) continue;
       memory.starting.add(k);
       try {

@@ -39,6 +39,12 @@ export interface RunLanesStopped {
   readonly error?: string;
 }
 
+/** What a stop made once more leaves alone (D304): what was started after `after`, the owner's own choice. `but` is the lane it is for. */
+export interface SparedLanes {
+  readonly after: string;
+  readonly but: string;
+}
+
 /** A stop that is not done: what its last try recorded. */
 export interface OpenLaneStop {
   readonly mode: "stop" | "kill";
@@ -50,6 +56,7 @@ export interface OpenLaneStop {
   readonly left: readonly string[];
   readonly lanes: readonly RunLaneOutcome[];
   readonly error: string | null;
+  readonly spare?: SparedLanes;
 }
 
 /** The latest stop of `run` under its coordinator, when it is not done and has tries left; else `undefined`. */
@@ -61,14 +68,14 @@ export function openLaneStop(store: Store, run: LaneRunRow): OpenLaneStop | unde
   const p = JSON.parse(last.payload_json) as Partial<Omit<OpenLaneStop, "at">> & { readonly done?: unknown };
   // A stop recorded before D311 has no `try`: it stays as it is.
   if (p.done !== false || typeof p.try !== "number" || p.try >= LANE_STOP_TRIES) return undefined;
-  return { mode: p.mode === "kill" ? "kill" : "stop", why: String(p.why), try: p.try, since: String(p.since), at: last.at, left: p.left ?? [], lanes: p.lanes ?? [], error: p.error ?? null };
+  return { mode: p.mode === "kill" ? "kill" : "stop", why: String(p.why), try: p.try, since: String(p.since), at: last.at, left: p.left ?? [], lanes: p.lanes ?? [], error: p.error ?? null, ...(p.spare === undefined ? {} : { spare: p.spare }) };
 }
 
 /** Whether the lane's recorded process started after `since` (`ps` gives whole seconds). An unreadable start is not later. */
-const startedAfter = (row: LaneTableRow, since: string): boolean => row.pid_start !== null && Date.parse(row.pid_start) > Date.parse(since) + 1_000;
+export const startedAfter = (row: LaneTableRow, since: string): boolean => row.pid_start !== null && Date.parse(row.pid_start) > Date.parse(since) + 1_000;
 
 /** Each run's stop under way, one at a time. */
-const inFlight = new WeakMap<Store, Map<number, { readonly mode: "stop" | "kill"; readonly retry: boolean; readonly work: Promise<RunLanesStopped> }>>();
+const inFlight = new WeakMap<Store, Map<number, { readonly mode: "stop" | "kill"; readonly retry: boolean; readonly spares: boolean; readonly work: Promise<RunLanesStopped> }>>();
 
 /** The stop of `run`'s lanes that is under way now, if any. It has already read which processes there are. */
 export function laneStopUnderWay(store: Store, run: LaneRunRow): Promise<RunLanesStopped> | undefined {
@@ -76,8 +83,7 @@ export function laneStopUnderWay(store: Store, run: LaneRunRow): Promise<RunLane
 }
 
 export interface StopRunOptions {
-  /** Leave alone what was started after `after`, a stop already made: the owner's own choice. `but` is the lane this one is for. */
-  readonly spare?: { readonly after: string; readonly but: string };
+  readonly spare?: SparedLanes;
   /** The stop this one tries again. */
   readonly again?: OpenLaneStop;
   /** Runs first (the coordinator's own kill, so that it starts no lane meanwhile); a failure of it is ignored. */
@@ -88,8 +94,8 @@ export interface StopRunOptions {
 /**
  * Stop `run`'s live lanes through Loomwright (`stopLane` per lane of its table that is not already removed), and append
  * one `lane_stop` event (`why`: `owner_stop`, `owner_kill`, `stop_all`, `lane_auth_not_cli_login`). A stop already under
- * way is joined, except by a Kill that meets a Stop, and by a new stop that meets a retry (which leaves out the lanes
- * started again since): those run after it. Answers the outcomes, and the error that ended it
+ * way is joined, except by a Kill that meets a Stop, and by a new stop that meets one which leaves out the lanes started
+ * again since (a retry, or one with `spare`): those run after it. Answers the outcomes, and the error that ended it
  * early; never throws.
  */
 export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, run: LaneRunRow, mode: "stop" | "kill", why: string, deps: StopLaneDeps = realStopDeps, options: StopRunOptions = {}): Promise<RunLanesStopped> {
@@ -99,9 +105,10 @@ export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "ge
     inFlight.set(store, runs);
   }
   const joined = runs.get(run.id);
-  if (joined !== undefined) return (mode === "kill" && joined.mode === "stop") || (joined.retry && options.again === undefined) ? joined.work.then(() => stopRunLanes(store, sessions, run, mode, why, deps, options)) : joined.work;
+  const leavesOut = joined !== undefined && options.again === undefined && (joined.retry || (joined.spares && options.spare === undefined));
+  if (joined !== undefined) return (mode === "kill" && joined.mode === "stop") || leavesOut ? joined.work.then(() => stopRunLanes(store, sessions, run, mode, why, deps, options)) : joined.work;
   const work = tryStop(store, sessions, run, mode, why, deps, options).finally(() => runs?.delete(run.id));
-  runs.set(run.id, { mode, retry: options.again !== undefined, work });
+  runs.set(run.id, { mode, retry: options.again !== undefined, spares: options.spare !== undefined, work });
   return work;
 }
 
@@ -109,6 +116,7 @@ async function tryStop(store: Store, sessions: Pick<LaneWatchSessions, "getSessi
   const now = options.now ?? (() => new Date());
   const { again } = options;
   const since = again?.since ?? now().toISOString();
+  const spare = options.spare ?? again?.spare;
   try {
     await options.before?.();
   } catch {
@@ -125,8 +133,7 @@ async function tryStop(store: Store, sessions: Pick<LaneWatchSessions, "getSessi
     const rows = (table ?? []).filter((r) => r.state !== "removed" && r.state !== "abandoned");
     // The lanes this try is for: all of them, unless an earlier try reached them all and only some are left.
     const mine = again === undefined || again.error !== null ? rows : rows.filter((r) => again.left.includes(r.lane));
-    const { spare } = options;
-    old = again === undefined ? mine.filter((r) => spare === undefined || r.lane === spare.but || !startedAfter(r, spare.after)) : mine.filter((r) => !startedAfter(r, since));
+    old = mine.filter((r) => (again === undefined || !startedAfter(r, since)) && (spare === undefined || r.lane === spare.but || !startedAfter(r, spare.after)));
     const path = sessions.getSession(run.coordinator_session)?.loomwright_path ?? null;
     if (path === null) throw new Error("the coordinator session's Loomwright install is not recorded");
     const install = readSessionLoomwright(path).installPath;
@@ -158,7 +165,7 @@ async function tryStop(store: Store, sessions: Pick<LaneWatchSessions, "getSessi
     store.transaction(() => {
       const ref = { sessionId: run.coordinator_session, taskId: null };
       const facts = { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout };
-      appendEvent(store, LANE_STOP_EVENT, ref, { ...facts, mode, why, try: nth, since, ...stopped, left, done }, at.toISOString());
+      appendEvent(store, LANE_STOP_EVENT, ref, { ...facts, mode, why, try: nth, since, ...(spare === undefined ? {} : { spare }), ...stopped, left, done }, at.toISOString());
       if (done || nth < LANE_STOP_TRIES) return;
       appendEvent(store, LANE_STOP_GAVE_UP_EVENT, ref, { ...facts, mode, why, tries: nth, left }, at.toISOString());
       const words = gaveUpWords(run.parent_run_id, why, nth, left);

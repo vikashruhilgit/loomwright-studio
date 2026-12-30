@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SETUP_APPROVAL_CARD_SOURCE, approvalView, decideApproval, forSession, getApproval, requestApproval } from "../src/approvals/store.js";
 import type { ApprovalView } from "../src/approvals/store.js";
 import { SETUP_RESUMED, eventForSession } from "../src/approvals/setup-state.js";
@@ -11,12 +11,14 @@ import { appendEvent } from "../src/loop/internal.js";
 import { VOICE_CARDS } from "../src/approvals/voice.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { SETUP_STOP_LINE, setupStopIn, setupStopWords, waitsForApproval } from "../src/automate/setup-stop.js";
+import { registerLoomwrightCockpit, setupOrphansDue } from "../src/console/loomwright.js";
 import { isSetupReviewAsk, setupReviewPart } from "../src/console/setup-review.js";
 import type { ContributedRouteRequest, ContributedRouteResponse, RouteCaller } from "../src/features/contribution.js";
 import { approvalCard } from "../src/gateway/cards.js";
 import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import { SETUP_REFUSED } from "../src/automate/setup-stop.js";
+import * as setupCards from "../src/loomwright/setup-card.js";
 import { pendingSetupCards, setupCardsDue, setupPass, setupStopHeld } from "../src/loomwright/setup-card.js";
 import type { SetupCard, SetupCardDeps } from "../src/loomwright/setup-card.js";
 import { parseSetupApproval } from "../src/loomwright/setup-review-parse.js";
@@ -27,7 +29,7 @@ import { engageKillSwitch } from "../src/api/kill-switch.js";
 import { OWNER_STOP_REASON } from "../src/loomwright/lane-owner-stop.js";
 import { stopOneLane } from "../src/loomwright/lane-page.js";
 import { LANE_STOP_EVENT, openLaneStop, stopRunLanes } from "../src/loomwright/lane-stops.js";
-import { LANE_AUTH_EVENT, stopAllLanes, watchLanes } from "../src/loomwright/lane-watch.js";
+import { LANE_AUTH_EVENT, LANE_WATCH_MS, laneStopsDue, startLaneStopTimer, stopAllLanes, watchLanes } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow, LaneWatchSessions } from "../src/loomwright/lane-watch.js";
 import type { StopLaneDeps } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
@@ -831,6 +833,154 @@ describe("what goes on", () => {
       await setupPass(starting());
       expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([[], "not_started"]);
       expect(laneCalls).toHaveLength(1);
+    });
+
+    /** The kernel ends once Loomwright's start has made L1's process, before anything looked again. */
+    const kernelEnds = (): void => {
+      procs.add(4242);
+      tableRow(4242, LSTART);
+      store.close();
+    };
+    const nextKernel = (): void => {
+      store = new Store({ dataDir: join(tmp, "data") });
+      unregister();
+      unregister = listen();
+    };
+
+    it("Stop all, and the kernel ended before the start was through: the next one ends the lane while the switch is on", async () => {
+      withL2();
+      meanwhile = async () => {
+        engageKillSwitch(store, new Date(now).toISOString());
+        await stopAllLanes(store, sessions, stop, () => new Date(now));
+        kernelEnds();
+      };
+      const id = await approveLane();
+      expect([...procs]).toEqual([4242]);
+      nextKernel();
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      let end = (): void => undefined;
+      try {
+        end = startLaneStopTimer(store, sessions, () => new Date(now), stop, () => setupCards.endSetupOrphans(starting()));
+        vi.advanceTimersByTime(LANE_WATCH_MS);
+        for (let i = 0; i < 300; i++) await Promise.resolve();
+      } finally {
+        end();
+        vi.useRealTimers();
+      }
+      expect([[...procs], view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual([[], "not_started", 1]);
+    });
+
+    it("the cockpit has that look ready for the kernel's timer", async () => {
+      meanwhile = kernelEnds;
+      const id = await approveLane();
+      nextKernel();
+      await setupOrphansDue(store);
+      expect(view(id).setup!.runs[0]!.state).toBe("starting");
+      const off = registerLoomwrightCockpit(store, {
+        now: () => new Date(now),
+        sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: () => Promise.reject(new Error("never")), getSession: () => undefined },
+        wrightSettings: () => undefined,
+        baseEnv: {},
+        resolveInstall: () => ({ installPath: plugin, contract: {} as never }),
+        reportRunner: async () => "{}",
+        setupRunner: async () => "",
+        gh: async () => "{}",
+        readRunState: () => ({ ok: true, runs: [], lock: { held: false, pid: null } }),
+        killSwitchEngaged: () => true,
+        lanes: { laneCommandEnv: () => ({}), stopSession: async () => undefined },
+      });
+      try {
+        await setupOrphansDue(store);
+      } finally {
+        off();
+      }
+      expect(view(id).setup!.runs[0]!.state).toBe("not_started");
+    });
+
+    it("a lane started anew while no kernel ran is not the one that was being started: it is left alone", async () => {
+      withL2();
+      meanwhile = async () => {
+        ownerStop();
+        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
+        kernelEnds();
+      };
+      const id = await approveLane();
+      const anew = lstart(T0 + 3 * 3_600_000);
+      tableRow(4242, anew);
+      const { ps } = stop;
+      stop = { ...stop, ps: (pid) => (pid === 4242 && procs.has(pid) ? { lstart: anew, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir()} x` } : ps!(pid)) };
+      nextKernel();
+      now = T0 + 4 * 3_600_000;
+      await setupPass(starting());
+      expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([[4242], "not_started"]);
+    });
+
+    /** The owner's Kill is through, and L2 runs again since. */
+    const killedAndL2Again = async (): Promise<void> => {
+      appendEvent(store, "session_status", { sessionId: 846, taskId: null }, { reason: "owner_kill" }, new Date(now).toISOString());
+      await stopRunLanes(store, sessions, run(), "kill", "owner_kill", stop, { now: () => new Date(now) });
+      others = [{ lane: "L2", pid: 77, start: LATER }];
+      procs.add(77);
+      now += 120_000;
+    };
+
+    it("Stop all while the lane is stopped once more: it doesn't settle for that, and ends and names the other lane too", async () => {
+      withL2();
+      let all: ReturnType<typeof stopAllLanes> | undefined;
+      meanwhile = async () => {
+        await killedAndL2Again();
+        const { run: script } = stop;
+        stop = { ...stop, run: async (...a) => {
+          if (all === undefined) {
+            engageKillSwitch(store, new Date(now).toISOString());
+            all = stopAllLanes(store, sessions, stop, () => new Date(now));
+          }
+          return script(...a);
+        } };
+      };
+      await approveLane();
+      const said = await all;
+      expect([...procs]).toEqual([]);
+      expect(said).toMatchObject([{ lanes: expect.arrayContaining([expect.objectContaining({ lane: "L2", outcome: "stopped" })]) }]);
+    });
+
+    it("Stop all cut short while the lane is stopped once more: that stop is not taken for it", async () => {
+      withL2();
+      meanwhile = async () => {
+        await killedAndL2Again();
+        const { run: script } = stop;
+        let halted = false;
+        stop = { ...stop, run: async (...a) => {
+          if (!halted) engageKillSwitch(store, new Date((now += 1_000)).toISOString());
+          halted = true;
+          return script(...a);
+        } };
+      };
+      await approveLane();
+      expect([...procs]).toEqual([77]);
+      now += 20_000;
+      laneStopsDue(store, sessions, new Date(now), stop);
+      for (let i = 0; i < 300; i++) await Promise.resolve();
+      expect([...procs]).toEqual([]);
+      // Once is enough.
+      const made = stops().length;
+      now += 20_000;
+      laneStopsDue(store, sessions, new Date(now), stop);
+      for (let i = 0; i < 300; i++) await Promise.resolve();
+      expect(stops()).toHaveLength(made);
+    });
+
+    it("the stop once more that failed before it reached a lane: its next try ends the lane, and still spares the other", async () => {
+      withL2();
+      meanwhile = async () => {
+        await killedAndL2Again();
+        store.prepare("UPDATE sessions SET loomwright_path = NULL WHERE id = 846").run();
+      };
+      await approveLane();
+      expect(stops().at(-1)).toMatchObject({ done: false, left: ["L1"], error: expect.any(String) });
+      await watch();
+      expect([...procs]).toEqual([77]);
+      expect(stops().at(-1)).toMatchObject({ done: true });
     });
 
     it("a stop under way when the start is through, and one that joins it", async () => {

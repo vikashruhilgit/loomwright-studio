@@ -36,7 +36,7 @@ import type { AuthProvider, AuthProviderDeps, BaseEnv } from "./auth/types.js";
 import { registerRoleUpgradeAudit } from "./brain/past-templates.js";
 import { Budget } from "./budget/index.js";
 import type { AgentLimitsLookup } from "./budget/index.js";
-import { registerLoomwrightCockpit } from "./console/loomwright.js";
+import { registerLoomwrightCockpit, setupOrphansDue } from "./console/loomwright.js";
 import { registerGateway } from "./gateway/gateway.js";
 import type { GatewayAdapter } from "./gateway/types.js";
 import { startLaneStopTimer, stopAllLanes } from "./loomwright/lane-watch.js";
@@ -739,7 +739,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       },
       { asleepMs: () => computer.power.asleepSinceBoot(), ...deps.loopLagDeps },
     );
-    stopLaneStopTimer = startLaneStopTimer(store, manager, now);
+    stopLaneStopTimer = startLaneStopTimer(store, manager, now, undefined, () => setupOrphansDue(store));
     if (!isKillSwitchEngaged(store)) eventLoop.start();
 
     const keychainWriter = deps.keychainWriter ?? computer.secrets;

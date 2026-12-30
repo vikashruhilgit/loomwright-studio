@@ -13,10 +13,13 @@ import { isLaneDirOf, laneScriptOf, psRead, realStopDeps, readLaneTable, readLan
 import type { PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { networkRetryOutcome } from "./lane-network-retry.js";
 import { stopIfOwnerStopped } from "./lane-one-stop.js";
-import { laneStopUnderWay, stopRunLanes } from "./lane-stops.js";
+import { laneStopUnderWay, startedAfter, stopRunLanes } from "./lane-stops.js";
 import { lanesStopSince } from "./lane-watch.js";
 import type { LaneRunRow, LaneWatchSessions } from "./lane-watch.js";
 import { pageRunRemoved } from "./removed-project.js";
+
+/** The most time a lane's start gets. */
+const LAUNCH_MS = 180_000;
 
 export interface SetupLaneDeps {
   readonly run?: ScriptRun;
@@ -50,20 +53,23 @@ async function stoppedMeanwhile(store: Store, run: LaneRunRow, lane: string, at:
   const sessions: Pick<LaneWatchSessions, "getSession"> = {
     getSession: (id) => store.prepare<[number], { status: string; loomwright_path: string | null; agent: string | null }>("SELECT status, loomwright_path, agent FROM sessions WHERE id = ?").get(id),
   };
-  // The whole run was stopped, so the whole run is stopped once more, but for what the owner started since: a record of this lane alone would read as the run's.
-  await stopRunLanes(store, sessions, run, all.mode, all.why, stop, { now, spare: { after: all.tried, but: lane } });
+  // The whole run was stopped, so the whole run is stopped once more, but for what the owner started since (while Stop all is on, that counts for nothing): a record of this lane alone would read as the run's.
+  await stopRunLanes(store, sessions, run, all.mode, all.why, stop, { now, ...(all.why === "stop_all" ? {} : { spare: { after: all.tried, but: lane } }) });
   return true;
 }
 
 /**
- * The same look for a start that a kernel ended in the middle of: `lane` of run `runId`, begun at `began`. Asked once, on
- * the next kernel's first pass, before anyone can have started the lane anew.
+ * The same look for a start that a kernel ended in the middle of: `wait`'s lane, begun at `began`. Asked once, by the next
+ * kernel. A process from after that start can have ended is not its own: the lane was started anew outside Studio.
  */
 export async function endStoppedOrphan(store: Store, workspace: number, wait: { readonly run_id: string; readonly lane: string; readonly at: string | null }, began: string, deps: SetupLaneDeps, now: () => Date): Promise<void> {
   try {
     const path = store.prepare<[number, number], string>("SELECT path FROM saved_workspaces WHERE id = ? UNION ALL SELECT path FROM removed_workspaces WHERE id = ? LIMIT 1").pluck().get(workspace, workspace);
     const run = path === undefined ? undefined : linkedRun(store, path, wait.run_id);
-    if (run !== undefined && run.settled_at === null) await stoppedMeanwhile(store, run, wait.lane, wait.at ?? "", began, deps, now);
+    if (run === undefined || run.settled_at !== null) return;
+    const row = readLaneTable(run.checkout, wait.run_id)?.find((t) => t.lane === wait.lane);
+    if (row !== undefined && startedAfter(row, new Date(Date.parse(began) + LAUNCH_MS).toISOString())) return;
+    await stoppedMeanwhile(store, run, wait.lane, wait.at ?? "", began, deps, now);
   } catch {
     // The run still says what it does, and its Stop is there to press again.
   }
@@ -87,7 +93,7 @@ export async function restartSetupLane(store: Store, checkout: string, runId: st
     if (row.state !== "held_for_load" && readLanesOf(run.checkout, runId, deps.ps ?? psRead)?.states.find((s) => s.lane === lane)?.state !== "stopped") return "no";
     const args = ["lane-launch", row.path, "--owner-command", run.owner_command, "--resume-run", row.run_id];
     const began = now().toISOString();
-    const out = await (deps.run ?? runScript)(laneScriptOf(deps.installOf(run.checkout)), args, { cwd: run.checkout, env: withoutGateOptout(deps.envOf(run.coordinator_session)), timeoutMs: 180_000 });
+    const out = await (deps.run ?? runScript)(laneScriptOf(deps.installOf(run.checkout)), args, { cwd: run.checkout, env: withoutGateOptout(deps.envOf(run.coordinator_session)), timeoutMs: LAUNCH_MS });
     const end = networkRetryOutcome(lane, out.code, out.stdout, out.stderr);
     // Loomwright may start a lane it held by itself, between the look above and this call.
     const started = end.ok || / — already running \(/.test(end.line ?? "");
