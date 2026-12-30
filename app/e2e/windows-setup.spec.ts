@@ -78,6 +78,16 @@ const PAGES: readonly (readonly [name: string, title: string, first: PlayedPc, o
   ["ready", "Set up Studio on this PC", ON],
   ["asking", "Waiting for your yes in Windows", pc(), ({ page }) => page.getByRole("button", { name: YES }).click()],
   ["turning-on", "Windows is turning the part on", { ...pc(), turned: "answered" }, ({ page }) => page.getByRole("button", { name: YES }).click()],
+  ["asking-long", "Windows still waits for a yes", pc(), async ({ page, set }) => {
+    await page.getByRole("button", { name: YES }).click();
+    await expect(heading(page, "Waiting for your yes in Windows")).toBeVisible();
+    set({ ...pc(), minutes_later: 4 });
+  }],
+  ["turning-on-long", "This takes longer than usual", { ...pc(), turned: "answered" }, async ({ page, set }) => {
+    await page.getByRole("button", { name: YES }).click();
+    await expect(heading(page, "Windows is turning the part on")).toBeVisible();
+    set({ ...pc(), turned: "answered", minutes_later: 11 });
+  }],
   ["said-no", "Set up Studio on this PC", { ...pc(), turned: { end: "refused" } }, async ({ page }) => {
     await page.getByRole("button", { name: YES }).click();
     await expect(page.getByRole("button", { name: "Ask again" })).toBeVisible();
@@ -147,6 +157,21 @@ test("one yes, a no in Windows, a copy that breaks off, and at the end Studio's 
   await expect(page.getByTestId("sidebar")).toBeVisible();
   await expect(page.getByTestId("windows-setup")).toHaveCount(0);
   expect(asked()).toEqual(["install", "install", "save", "bring in", "save", "bring in", "kernel", "don't open again", "forget"]);
+});
+
+test("Windows takes long: Check again only looks, and it goes on once the part is on, though Windows' program never ends", async () => {
+  const { page, set, asked } = await start({ ...pc(), turned: "answered" });
+  await page.getByRole("button", { name: YES }).click();
+  await expect(heading(page, "Windows is turning the part on")).toBeVisible();
+  set({ ...pc(), turned: "answered", minutes_later: 11 });
+  await expect(heading(page, "This takes longer than usual")).toBeFocused();
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByText(/^Studio looked at \d{1,2}:\d{2}.*: not on yet\.$/)).toBeVisible();
+  expect(asked()).toEqual(["install"]);
+  set({ ...ON, turned: "answered", minutes_later: 11, copy: 30 });
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "30");
+  expect(asked()).toEqual(["install", "save", "bring in"]);
 });
 
 test("after the restart it goes on by itself, and a PC that was put right goes on with Check again", async () => {

@@ -8,13 +8,21 @@ When the app opens, it looks for [Studio's Linux](studios-linux.md). If it is th
 
 1. **Look.** One read-only script, as an ordinary user: the Windows build, processor, memory, free space, virtualization and WSL. Nothing changes.
 2. **One yes.**
-3. **Turn on WSL,** or update one older than 2. Windows asks for an administrator and starts its own `wsl.exe --install --no-distribution`. Skipped when it is on.
+3. **Turn on WSL,** or update one older than 2. Windows asks for an administrator and starts its own `wsl.exe --install --no-distribution`. Skipped when it is on. Three minutes after an unanswered question, or ten after the yes, the page says that it takes long and what to do ([below](#when-windows-takes-long)).
 4. **Restart,** when Windows' services for it aren't there yet. Windows opens Studio once at the next sign-in, and it goes on without a second yes.
 5. **Bring in Studio's Linux** from `resources\studio-linux.tar.gz` in the installed app, into `%LOCALAPPDATA%\LoomwrightStudio\linux`, and run one command in it. When nothing moves for three minutes Studio gives up on it, also when a program of WSL's still holds its output.
 6. **Start the kernel** and wait until it answers, for 3½ minutes at most.
 7. **The accounts and the first project,** each of which can wait. This page talks to the kernel like any screen. A start after a quit comes back to it, until **Open Studio** or **Do this later**.
 
 Each step first looks at what is there, so trying again never repeats what is done.
+
+## When Windows takes long
+
+Studio can't see whether Windows is still at it, and may not end what runs as an administrator. So past the limit it stops nothing: the page changes, and Studio waits on. A slow one that works goes on by itself. The two limits are chosen, not measured.
+
+- **Check again** only looks at the PC. When the part is on, Studio goes on, also when Windows' own program never ends.
+- **No second one is begun** while the first still runs. A later try waits for that one.
+- **After Studio is quit** it doesn't know of the first one any more, and another yes makes Windows ask again. Windows lets only one installer work at a time, so the second should fail and can be tried again. That wasn't tried.
 
 ## The last page
 

@@ -7,6 +7,7 @@ import type { SetupBridge, SetupState, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { FailureInfo } from "../../components/Failure/Failure";
 import { keepFailure } from "../../components/Failure/failure-log";
+import { timeText } from "../../components/format";
 import { Accounts } from "./Accounts";
 import { Heading, MarkSign } from "./parts";
 import { type Row, blockWords, pcRows, stopWords } from "./words";
@@ -63,11 +64,12 @@ type PageState = Exclude<SetupState, { readonly step: "none" | "accounts" }>;
 function Page({ state, press }: { readonly state: PageState; readonly press: SetupBridge["press"] }) {
   const title = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
+  const long = state.step === "turning_on" ? state.long : undefined;
   // A new page is read out from its title. The copy's figures are not a new page.
   useEffect(() => {
     if (first.current) first.current = false;
     else title.current?.focus();
-  }, [state.step]);
+  }, [state.step, long !== undefined]);
 
   const failure = state.step === "failed" ? state.failure : undefined;
   useEffect(() => {
@@ -132,6 +134,25 @@ function Page({ state, press }: { readonly state: PageState; readonly press: Set
     case "turning_on": {
       const what = state.update ? "Update Linux on Windows" : TURN_ON;
       const later: readonly Row[] = [...(state.update ? [] : [{ mark: "next", title: RESTART } as const]), { mark: "next", title: PUT_IN }];
+      if (long !== undefined) {
+        const looked = long.looked === null ? undefined : timeText(new Date(long.looked), { hour: "2-digit", minute: "2-digit" });
+        return (
+          <>
+            {state.asking
+              ? heading("Windows still waits for a yes", "Windows' question may be behind this window, or a shield in the taskbar. Studio goes on by itself once it is answered.")
+              : heading("This takes longer than usual", "Windows may still be at it, so Studio stops nothing and goes on by itself when Windows is done.")}
+            <Rows rows={[{ mark: "now", title: what, note: looked === undefined ? "Windows hasn't said that it is done." : `Studio looked at ${looked}: not on yet.` }, ...later]} />
+            <List
+              title="What you can do"
+              steps={[
+                ...(state.asking ? ["*Look for the shield* in the taskbar, and answer it."] : ["*Look at the internet connection.* The part comes from Microsoft.", "*Wait a little more* if the connection is slow."]),
+                "*Restart the PC* if it stays like this. Save your work in your other apps first, and then open Studio again.",
+              ]}
+            />
+            {acts(button("Check again", "check", true), note("Looking changes nothing on this PC."))}
+          </>
+        );
+      }
       return state.asking ? (
         <>
           {heading("Waiting for your yes in Windows", "Windows is asking whether its own Linux part may make changes. The question may be behind this window.")}

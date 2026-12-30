@@ -19,11 +19,13 @@ export interface PlayedPc {
   /** How far the copy is, or why it stopped. */
   readonly copy?: number | { readonly why: SetupStop; readonly code: string; readonly said?: string };
   readonly kernel?: boolean;
+  /** How far the clock is ahead, for what comes only after minutes. */
+  readonly minutes_later?: number;
 }
 
 export const playedPcFile = (env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): string | undefined => (isPackaged ? undefined : env[PLAYED_PC_ENV] || undefined);
 
-export function playedPc(file: string): SetupPc {
+export function playedPc(file: string): SetupPc & { readonly now: () => number } {
   let last: PlayedPc = { reading: null };
   const now = async (): Promise<PlayedPc> => {
     try {
@@ -36,6 +38,7 @@ export function playedPc(file: string): SetupPc {
   const asked = (what: string): Promise<void> => appendFile(`${file}.asked`, `${what}\n`);
   let saved: SavedSetup | undefined | null = null;
   return {
+    now: () => Date.now() + (last.minutes_later ?? 0) * 60_000,
     linux: async () => (await now()).linux ?? "none",
     read: async () => (await now()).reading ?? undefined,
     freeGb: async () => (await now()).reading?.pc.free_gb ?? null,
