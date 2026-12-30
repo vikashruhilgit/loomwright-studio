@@ -10,6 +10,7 @@
 //   POST /loomwright/requirement-threads/:id/turns               the owner's reply ({text, spoken?}): a session continuing the last one
 //   POST /loomwright/requirement-threads/:id/add                 words the owner said while a spoken turn runs ({turn, text})
 //   POST /loomwright/requirement-threads/:id/close               the owner closes it (kept)
+//   POST /loomwright/requirement-threads/:id/reopen              the owner opens a closed one again; starts nothing
 //   POST /loomwright/requirement-threads/:id/close-drafts        D195: the owner closes the drafts its published requirements
 //                                                                cover ({drafts: [{path, became}]}); answers at once
 //
@@ -20,7 +21,7 @@
 //
 // Imports no Agent SDK and no session manager (the `studio` CLI loads the console).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { addToRequirementTurn, closeRequirementThread, closeThreadDrafts, getThread, listRequirementThreads, replyRequirementThread, requirementThreadView, startRequirementThread } from "../loomwright/requirement-threads.js";
+import { addToRequirementTurn, closeRequirementThread, closeThreadDrafts, getThread, listRequirementThreads, reopenRequirementThread, replyRequirementThread, requirementThreadView, startRequirementThread } from "../loomwright/requirement-threads.js";
 import type { RequirementThreadDeps } from "../loomwright/requirement-threads.js";
 import { readRequirementFile, requirementsView } from "../loomwright/requirements.js";
 import { startOutlook } from "../loomwright/actions.js";
@@ -39,6 +40,7 @@ export const REQUIREMENTS_ROUTES: readonly { readonly method: ContributedRoute["
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/add" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/reopen" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts" },
 ]);
 
@@ -70,7 +72,7 @@ const notFound = (what: string, raw: string | undefined): ContributedRouteRespon
 /** Whether `method path` starts or answers a requirements conversation: refused to a kernel-started session (D135). */
 export function isRequirementWrite(method: string | undefined, path: string): boolean {
   if (method !== "POST") return false;
-  return /^\/loomwright\/workspaces\/[^/]+\/requirements\/threads$/.test(path) || /^\/loomwright\/requirement-threads\/[^/]+\/(turns|add|close|close-drafts)$/.test(path);
+  return /^\/loomwright\/workspaces\/[^/]+\/requirements\/threads$/.test(path) || /^\/loomwright\/requirement-threads\/[^/]+\/(turns|add|close|reopen|close-drafts)$/.test(path);
 }
 
 type Handler = (deps: RequirementThreadDeps, req: ContributedRouteRequest) => Promise<ContributedRouteResponse> | ContributedRouteResponse;
@@ -154,6 +156,13 @@ const closeRoute = withDeps((deps, req) => {
   return closed.ok ? { status: 200, body: { thread: closed.thread.id, status: closed.thread.status } } : refusal(closed.error, closed.message);
 }, true);
 
+const reopenRoute = withDeps((deps, req) => {
+  const id = idParam(req.params.id);
+  if (id === undefined) return notFound("requirements conversation", req.params.id);
+  const opened = reopenRequirementThread(deps, id);
+  return opened.ok ? { status: 200, body: { thread: opened.thread.id, status: opened.thread.status } } : refusal(opened.error, opened.message);
+}, true);
+
 const closeDraftsRoute = withDeps((deps, req) => {
   const id = idParam(req.params.id);
   const thread = id === undefined ? undefined : getThread(req.store, id);
@@ -171,6 +180,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = {
   "POST /loomwright/requirement-threads/:id/turns": replyRoute,
   "POST /loomwright/requirement-threads/:id/add": addRoute,
   "POST /loomwright/requirement-threads/:id/close": closeRoute,
+  "POST /loomwright/requirement-threads/:id/reopen": reopenRoute,
   "POST /loomwright/requirement-threads/:id/close-drafts": closeDraftsRoute,
 };
 

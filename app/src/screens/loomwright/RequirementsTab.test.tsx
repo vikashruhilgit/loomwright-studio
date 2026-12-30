@@ -648,6 +648,7 @@ describe("a conversation", () => {
     expect(screen.getByTestId("lw-req-stop")).toBeTruthy();
     expect(screen.queryByTestId("lw-req-send")).toBeNull();
     expect((screen.getByTestId("lw-req-close") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("lw-req-bar-working").textContent).toBe("Working");
   });
 
   it("shows only its own sessions' cards, a question answerable in place", async () => {
@@ -868,10 +869,52 @@ describe("a conversation", () => {
     });
   });
 
-  it("a closed conversation has no reply box", async () => {
-    mount(convo(threadBody({ status: "closed", turns_list: [turn(1)], live_session: null })), { thread: "1" });
-    expect((await screen.findByTestId("lw-req-closed")).textContent).toMatch(/closed/);
-    expect(screen.queryByTestId("lw-req-reply-text")).toBeNull();
+  describe("closing and reopening", () => {
+    /** A chat whose state is the kernel's: the two routes change it, unless `refused`. */
+    function chat(status: "open" | "closed", refused = false) {
+      let now = status;
+      const pressed: string[] = [];
+      const fake = convo(threadBody());
+      fake.route("GET /loomwright/requirement-threads/:id", () => ok(threadBody({ status: now, turns_list: [turn(1)], live_session: null, last_turn: "done" })));
+      for (const [word, to] of [["close", "closed"], ["reopen", "open"]] as const) {
+        fake.route(`POST /loomwright/requirement-threads/:id/${word}`, () => {
+          pressed.push(word);
+          if (refused) return { ok: false, status: 409, body: { error: "turn_running", message: "Not now" } };
+          now = to;
+          return ok({ thread: 1, status: to });
+        });
+      }
+      mount(fake, { thread: "1" });
+      return pressed;
+    }
+
+    it("one press closes it, and Reopen lets it go on, with the keyboard still on the button", async () => {
+      const pressed = chat("open");
+      const close = await screen.findByRole("button", { name: "Close chat" });
+      expect(within(screen.getByTestId("lw-req-bar")).getByRole("link", { name: "Requirements" })).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: /close/i })).toEqual([close]);
+      expect(screen.queryByTestId("lw-req-bar-working")).toBeNull();
+      close.focus();
+      fireEvent.click(close);
+      const reopen = await screen.findByRole("button", { name: "Reopen" });
+      expect(document.activeElement).toBe(reopen);
+      expect(screen.getByTestId("lw-req-bar").textContent).toContain("Closed");
+      expect(screen.getByTestId("lw-req-closed").textContent).toBe("This chat is closed. Reopen it to go on.");
+      expect(screen.queryByTestId("lw-req-reply-text")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Close chat" })).toBeNull();
+      fireEvent.click(reopen);
+      expect(await screen.findByTestId("lw-req-reply-text")).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close chat" }));
+      expect(screen.queryByTestId("lw-req-closed")).toBeNull();
+      expect(pressed).toEqual(["close", "reopen"]);
+    });
+
+    it.each([["open", "Close chat", "nothing was closed"], ["closed", "Reopen", "the chat is still closed"]] as const)("when a press on the %s chat fails, it says so and nothing changes", async (status, name, words) => {
+      chat(status, true);
+      fireEvent.click(await screen.findByRole("button", { name }));
+      expect(await within(screen.getByTestId("lw-req-bar")).findByText(new RegExp(words, "i"))).toBeTruthy();
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    });
   });
 
   it("an unreadable thread id falls back to the list", async () => {

@@ -265,6 +265,14 @@ test("Requirements: a conversation shows the replies, its question and its publi
     expect([await right(".lw-req-replybox .composer"), await right(".lw-req-turns .chat-bubble--right .chat-bubble__bubble")], `at ${width}`).toEqual([tabs, tabs]);
     expect(await page.locator(".lw-req-reply-body").first().evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(680);
   }
+  // The row with Close chat stays right under the tabs while the chat scrolls, also where the tabs wrap.
+  for (const width of [1180, 700]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.getByTestId("lw-req-reply-text").scrollIntoViewIfNeeded();
+    const edge = (selector: string, side: "top" | "bottom"): Promise<number> => page.locator(selector).evaluate((el, s) => el.getBoundingClientRect()[s], side);
+    await expect.poll(async () => Math.abs((await edge(".lw-req-bar", "top")) - (await edge(".loomwright-tabs", "bottom"))), { message: `at ${width}` }).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId("lw-req-close")).toBeInViewport();
+  }
   await page.setViewportSize({ width: 1280, height: 2600 });
   await screenshots(page, "thread", testInfo);
 });
