@@ -15,6 +15,8 @@ import { SEEN, TEXT_PAGE } from "./fixtures/page-text";
 import { fetchAhead } from "./fixtures/fetch-ahead";
 
 const FORM = `<form method="post" action="/sent"><input name="q" value="1"></form>`;
+/** What is typed stands on a colour of its own, so that it can be looked for in a picture; so does a part that is no field. */
+const PARTS_PAGE = `<body style="margin:0;background:#fff;font:15px sans-serif" onpointerdown="window.pressed = 1" onpointermove="window.moved = 1"><section style="padding:20px;background:#eee"><button style="display:block;width:160px;height:40px;border:0;background:#00c800;color:#fff">Order it</button><textarea style="display:block;margin-top:20px;width:200px;height:40px;background:#ff00ff;color:#ff00ff">TYPED 77ab</textarea></section><h2 style="margin:50px 20px 0;height:30px">Below</h2>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -28,7 +30,7 @@ test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-tabs-"));
   output = "";
   asked = [];
-  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/text": TEXT_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
+  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/text": TEXT_PAGE, "/parts": PARTS_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
   const scene = browserScene("idle");
   kernel = await startFixtureKernel({
     routes: {
@@ -36,6 +38,7 @@ test.beforeEach(async () => {
       "GET /agents": () => ({ status: 200, body: scene.agents }),
       "GET /agents/:id/edit": ({ params }) => ({ status: 200, body: scene.edit(params.id ?? "") }),
       "POST /browser/read-page": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
+      "POST /browser/read-parts": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
       "POST /browser/ask-wright": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
     },
   });
@@ -63,6 +66,17 @@ async function go(address: string): Promise<void> {
 }
 /** Runs a script in the owner's page. */
 const inside = <T>(code: string): Promise<T> => app.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.executeJavaScript(script) as never, code);
+/** Makes Studio itself larger or smaller, as its View menu does. */
+async function zoom(factor: number): Promise<void> {
+  const was = await page.evaluate(() => devicePixelRatio);
+  const before = await app.evaluate(({ BaseWindow }, to) => {
+    const { webContents } = BaseWindow.getAllWindows()[0] as Electron.BrowserWindow;
+    const now = webContents.getZoomFactor();
+    webContents.setZoomFactor(to);
+    return now;
+  }, factor);
+  await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo((was * factor) / before, 2);
+}
 /** The views in Studio's window from the lowest: "page" for the owner's, with its rectangle. */
 const views = (): Promise<{ readonly what: string; readonly at: { x: number; y: number; width: number; height: number } }[]> =>
   app.evaluate(({ BaseWindow }) =>
@@ -134,6 +148,8 @@ test("this computer and its network can't be opened, however they are written or
   for (const address of [`127.0.0.1:${pages.port}`, `http://localhost:${pages.port}/`, `http://2130706433:${pages.port}/`, "http://inside.test/", "http://one.test/to-this-computer"]) {
     await go(address);
     await expect(page.getByTestId("own-trouble")).toContainText("or your own network");
+    // The line can still be the last address's. One that was looked up first stays in the field, and typing before it is there adds to it.
+    if (address.includes(".test/")) await expect(field()).toHaveValue(address);
   }
   await go("http://one.test/");
   await expect(box()).toHaveAttribute("data-there", "");
@@ -278,6 +294,268 @@ test("Let Wright read this page: the owner sees the text, and it goes by the pre
   }).toPass({ timeout: 10_000 });
   await expect(pick).toBeDisabled();
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
+});
+
+/** How many points of a picture are green, have the colour of what was typed, or that of the owner's blue. */
+const colours = (source: string): Promise<{ readonly width: number; readonly green: number; readonly typed: number; readonly drawn: number }> =>
+  page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+    const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
+    pen.drawImage(image, 0, 0);
+    const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
+    const found = { width: image.width, green: 0, typed: 0, drawn: 0 };
+    // A screen's own colours can shift them a little.
+    for (let i = 0; i < data.length; i += 4) {
+      const [r = 0, g = 0, b = 0] = data.subarray(i, i + 3);
+      if (g > 150 && r < 130 && b < 90) found.green += 1;
+      if (r > 170 && b > 170 && g < 110) found.typed += 1;
+      if (r < 90 && g < 120 && b > 170) found.drawn += 1;
+    }
+    return found;
+  }, source);
+
+test("Select and Measure: the page is held still with its field covered, learns nothing, and only what was added goes", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts?token=secret-77ab");
+  await expect.poll(order).toEqual(["studio", "page"]);
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  await page.getByRole("button", { name: "Select a part of the page" }).click();
+  const picture = page.getByTestId("held-picture");
+  await expect(picture).toBeVisible();
+  await expect.poll(order).toEqual(["page", "studio"]);
+  const whole = await colours((await picture.locator("img").getAttribute("src")) ?? "");
+  expect(whole.green).toBeGreaterThan(4_000);
+  expect(whole.typed).toBe(0);
+  // One point of the picture for each of the window's, so that things lie where they lay.
+  const [still, place] = [await picture.boundingBox(), await box().boundingBox()];
+  expect(Math.abs(whole.width - (place?.width ?? 0))).toBeLessThanOrEqual(1);
+  expect(Math.abs((still?.y ?? 0) - (place?.y ?? 0))).toBeLessThanOrEqual(1);
+
+  // The section, beside its button; then the button.
+  await picture.click({ position: { x: 300, y: 30 } });
+  const card = page.getByTestId("held-card");
+  await expect(card).toContainText("Section “Order it”");
+  await card.getByRole("button", { name: "Add", exact: true }).click();
+  await picture.click({ position: { x: 60, y: 40 } });
+  await expect(card).toContainText("160 × 40 points");
+  await page.getByLabel("Your note on this part").fill("Make it larger");
+  await card.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Measure" }).click();
+  await picture.dragTo(picture, { sourcePosition: { x: 60, y: 40 }, targetPosition: { x: 60, y: 205 } });
+  const gap = Number(/^\d+/.exec((await page.getByTestId("held-line").textContent()) ?? "")?.[0]);
+  expect(gap).toBe(await inside<number>("Math.round(document.querySelector('h2').getBoundingClientRect().top - document.querySelector('button').getBoundingClientRect().bottom)"));
+  await page.getByTestId("held-bar").getByRole("button", { name: "Add" }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect.poll(order).toEqual(["studio", "page"]);
+  expect(await inside("[window.pressed, window.moved].filter(Boolean).length")).toBe(0);
+  expect(asked).toEqual([]);
+
+  await page.getByRole("button", { name: "Ask Wright, 3 added" }).click();
+  await page.getByLabel("Your question about this page").fill("Is it large enough?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Wright looks at it now. The answer comes in Chat.")).toBeVisible();
+  const [sent] = asked as { readonly address: string; readonly parts: readonly { readonly kind: string; readonly text: string; readonly note: string; readonly picture: { readonly type: string; readonly data: string } }[]; readonly gaps: unknown }[];
+  expect(asked).toHaveLength(1);
+  expect(sent).toMatchObject({ address: "http://one.test/parts", parts: [{ kind: "section", text: "Order it", note: "" }, { kind: "button", text: "Order it", note: "Make it larger" }], gaps: [{ points: gap, way: "down" }] });
+  for (const { picture: part } of sent?.parts ?? []) {
+    const seen = await colours(`data:${part.type};base64,${part.data}`);
+    expect(seen.green).toBeGreaterThan(4_000);
+    expect(seen.typed).toBe(0);
+  }
+  expect(JSON.stringify(kernel.requests)).not.toMatch(/77ab|TYPED/);
+  await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
+});
+
+test("Select works in a Studio made larger, and makes no picture of a page with a frame it can't find", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts");
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  const select = page.getByRole("button", { name: "Select a part of the page" });
+  const picture = page.getByTestId("held-picture");
+  await zoom(1.25);
+  await select.click();
+  await expect(picture).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(picture).toBeVisible();
+  const whole = await colours((await picture.locator("img").getAttribute("src")) ?? "");
+  expect(Math.abs(whole.width - ((await box().boundingBox())?.width ?? 0))).toBeLessThanOrEqual(1);
+  expect(whole.green).toBeGreaterThan(2_000);
+  expect(whole.typed).toBe(0);
+  // In Studio's points: the button of 160 x 40 is smaller by as much as Studio is larger.
+  await picture.click({ position: { x: 48, y: 32 } });
+  await expect(page.getByTestId("held-card")).toContainText("Button “Order it”");
+  await page.getByRole("button", { name: "Done" }).click();
+  await zoom(1);
+
+  await inside("{ const at = document.createElement('div'); document.body.append(at); at.attachShadow({ mode: 'closed' }).append(document.createElement('iframe')); } 1");
+  await select.click();
+  await expect(page.getByTestId("held-bar")).toContainText("Not now: Studio couldn't read this page.");
+  await expect(picture).toHaveCount(0);
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect.poll(order).toEqual(["studio", "page"]);
+});
+
+test("Draw: the picture that goes is the page with its field covered and the owner's marks on it", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts");
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  await page.getByRole("button", { name: "Draw on a picture of the page" }).click();
+  const sheet = page.getByTestId("draw-sheet");
+  await expect(sheet).toBeVisible();
+  await expect.poll(order).toEqual(["page", "studio"]);
+  await page.getByRole("button", { name: "Blue" }).click();
+  await page.getByRole("button", { name: "Box", exact: true }).click();
+  await sheet.dragTo(sheet, { sourcePosition: { x: 300, y: 60 }, targetPosition: { x: 500, y: 160 } });
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await sheet.click({ position: { x: 320, y: 300 } });
+  await page.keyboard.type("Move this up here");
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveAttribute("aria-label", "The page, with 2 things drawn on it");
+  // Asked about before it is lost.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alert")).toHaveText("Throw your drawing away?");
+  await page.getByRole("button", { name: "Keep drawing" }).click();
+  await page.getByRole("button", { name: "Add picture" }).click();
+  await expect.poll(order).toEqual(["studio", "page"]);
+  expect(await inside("[window.pressed, window.moved].filter(Boolean).length")).toBe(0);
+  expect(asked).toEqual([]);
+
+  await page.getByRole("button", { name: "Ask Wright, 1 added" }).click();
+  await page.getByLabel("Your question about this page").fill("Is it better there?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Wright looks at it now. The answer comes in Chat.")).toBeVisible();
+  const [sent] = asked as { readonly drawing: { readonly words: unknown; readonly picture: { readonly type: string; readonly data: string } } }[];
+  expect(sent).toMatchObject({ parts: [], gaps: [], drawing: { words: ["Move this up here"] } });
+  const seen = await colours(`data:${sent?.drawing.picture.type};base64,${sent?.drawing.picture.data}`);
+  expect(seen.green).toBeGreaterThan(4_000);
+  expect(seen.typed).toBe(0);
+  expect(seen.drawn).toBeGreaterThan(1_000);
+  await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
+});
+
+test("a page at a phone's width is as narrow as it says, also in a Studio made larger, and still a computer's", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts");
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  const site = () => inside<readonly [number, boolean]>("[window.innerWidth, navigator.maxTouchPoints > 0 || /Mobile/.test(navigator.userAgent)]");
+  await expect.poll(async () => (await site())[0]).toBeGreaterThan(600);
+  const [full] = await site();
+  const menu = page.getByRole("button", { name: "More for this page" });
+  const choose = async (name: string): Promise<void> => {
+    await menu.click();
+    await page.getByTestId("page-menu").getByText(name, { exact: true }).click();
+    await page.keyboard.press("Escape");
+  };
+  await choose("Phone");
+  await expect(page.getByTestId("width-chip")).toHaveText("Phone, 390 wide");
+  await expect.poll(site).toEqual([390, false]);
+  await expect.poll(order).toEqual(["studio", "page"]);
+
+  // The picture of it is as narrow, and lies where the page lies.
+  await page.getByRole("button", { name: "Select a part of the page" }).click();
+  const picture = page.getByTestId("held-picture");
+  await expect(picture).toBeVisible();
+  const [still, place] = [await picture.boundingBox(), await box().boundingBox()];
+  expect(Math.abs((still?.x ?? 0) - (place?.x ?? 9))).toBeLessThanOrEqual(1);
+  expect(Math.abs((still?.width ?? 0) - 390)).toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: "Done" }).click();
+
+  await zoom(1.25);
+  await expect(page.getByTestId("width-chip")).toHaveText("Phone, 390 wide");
+  await expect.poll(async () => Math.abs((await site())[0] - 390)).toBeLessThanOrEqual(1);
+  await zoom(1);
+  // Studio is laid out again a moment later.
+  await expect.poll(async () => Math.round((await box().boundingBox())?.width ?? 0)).toBe(390);
+
+  // The computer's own mouse rests somewhere, without a button down. Where it lies over the window, Windows tells of it as soon as
+  // something moves there, and the drag ends. So the window goes from under it.
+  const away = await app.evaluate(({ BaseWindow, screen }) => {
+    const [window, mouse] = [BaseWindow.getAllWindows()[0] as Electron.BaseWindow, screen.getCursorScreenPoint()];
+    window.setPosition(mouse.x + 40, mouse.y + 40);
+    const [x = 0, y = 0] = window.getPosition();
+    return x > mouse.x || y > mouse.y;
+  });
+  // Elsewhere the window may not let itself be moved, but no such move comes there.
+  expect(away || process.platform !== "win32").toBe(true);
+
+  // Dragged over the page itself, which must not take the mouse.
+  const edge = await page.getByTestId("own-edge").boundingBox();
+  const [x, y] = [(edge?.x ?? 0) + 7, (edge?.y ?? 0) + 200];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(page.getByTestId("own-dragging")).toBeAttached();
+  await page.mouse.move(x - 15, y, { steps: 3 });
+  await expect.poll(order).toEqual(["page", "studio"]);
+  await page.mouse.move(x - 25, y, { steps: 3 });
+  await page.mouse.up();
+  await expect(page.getByTestId("width-chip")).toHaveText("Free, 340 wide");
+  await expect.poll(site).toEqual([340, false]);
+  await page.getByRole("button", { name: "Back to full width" }).click();
+  await expect.poll(site).toEqual([full, false]);
+});
+
+test("a page in the corner is the same page drawn small, gives way to a dialog, and is whole again on the Browser screen", async () => {
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1_240, 800));
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThanOrEqual(1_100);
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts");
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  const wide = (): Promise<number> => inside<number>("window.innerWidth");
+  await expect.poll(wide).toBeGreaterThan(600);
+  const full = await wide();
+  await inside("void (window.resized = 0, addEventListener('resize', () => window.resized++))");
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: "Keep in a corner" }).click();
+
+  const corner = page.getByTestId("corner");
+  await expect(corner).toBeVisible();
+  await expect.poll(order).toEqual(["studio", "page"]);
+  const small = async (): Promise<readonly number[]> => {
+    const at = (await views()).at(-1)?.at;
+    const frame = await corner.boundingBox();
+    return [at?.width ?? 0, at?.height ?? 0, (at?.x ?? 0) - (frame?.x ?? 0), (at?.y ?? 0) - (frame?.y ?? 0)].map(Math.round);
+  };
+  expect(await small()).toEqual([360, 226, 0, 32]);
+  expect(Math.abs((await wide()) - full)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Command palette", exact: true }).click();
+  await expect.poll(order).toEqual(["studio"]);
+  await expect(corner).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(order).toEqual(["studio", "page"]);
+
+  // It is drawn small again after it went on by itself.
+  await inside("void location.assign('/two')");
+  await expect.poll(() => inside<string>("document.body.innerText.trim()")).toBe("Two");
+  await expect.poll(async () => Math.abs((await wide()) - full)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Back to the page" }).click();
+  await expect(corner).toHaveCount(0);
+  await expect(box()).toHaveAttribute("data-there", "");
+  await expect.poll(async () => Math.round((await views()).at(-1)?.at.width ?? 0)).toBe(Math.round((await box().boundingBox())?.width ?? 1));
+  await expect.poll(wide).toBe(full);
+});
+
+test("a page that crashes in the corner takes nothing of Studio along, and is whole when it is loaded again", async () => {
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1_240, 800));
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/");
+  const wide = (): Promise<number> => inside<number>("window.innerWidth");
+  await expect.poll(wide).toBeGreaterThan(600);
+  const full = await wide();
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: "Keep in a corner" }).click();
+  await expect(page.getByTestId("corner")).toBeVisible();
+  await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.forcefullyCrashRenderer());
+  await expect(page.getByTestId("corner")).toHaveCount(0);
+  await expect.poll(order).toEqual(["studio"]);
+  await page.evaluate(() => void (window.location.hash = "#/browser"));
+  await go("http://one.test/");
+  await expect(box()).toHaveAttribute("data-there", "");
+  await expect.poll(wide).toBe(full);
 });
 
 test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {

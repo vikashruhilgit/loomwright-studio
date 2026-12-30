@@ -528,6 +528,369 @@
   font-size: 12px;
   line-height: 17px;
 }
+.hold-button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ask-count {
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+textarea.ask-question {
+  height: auto;
+  padding: 7px 10px;
+  line-height: 18px;
+  resize: none;
+}
+.eye-popup .ask-items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+.ask-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+}
+.ask-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 84px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+}
+.ask-thumb img {
+  max-width: 76px;
+  max-height: 44px;
+  object-fit: contain;
+}
+.ask-item-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.ask-item-words b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-item-words span,
+.ask-count-words {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 17px;
+}
+.ask-exact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 0;
+}
+.ask-exact img {
+  display: block;
+  max-width: 100%;
+  margin-top: 4px;
+}
+/* The page held still: its picture over the page's place, from the bottom up as a line above the page can push that down. */
+.browser:has(> .held) {
+  position: relative;
+}
+.held {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  font-size: 13px;
+  line-height: 18px;
+}
+/* The bar can be wider than a narrow page. */
+.held {
+  container-type: inline-size;
+  pointer-events: none;
+}
+/* With the drawing tools there is no room for the names. */
+@container (max-width: 700px) {
+  .held-bar:has(.draw-tools) .held-tools span {
+    display: none;
+  }
+}
+.held > * {
+  pointer-events: auto;
+}
+.held-sheet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.held-layer,
+.held-picture {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.held-picture {
+  outline: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.held-layer > img,
+.held-picture > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.held-part {
+  position: absolute;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+  /* On any ground of the page's. */
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--surface) 70%, transparent);
+  pointer-events: none;
+}
+.held-kind {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: -3px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.held-kind[data-inside] {
+  top: 0;
+  bottom: auto;
+}
+.held-card,
+.held-bar {
+  position: absolute;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+}
+.held-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: 12px;
+}
+.held-card h2 {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.held-card :is(h2, p),
+.held-bar p {
+  margin: 0;
+}
+.held-looks,
+.held-card .eye-top {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.held-bar {
+  bottom: 14px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 5px;
+  transform: translateX(-50%);
+}
+.held-bar p {
+  min-width: 0;
+  padding: 0 4px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.held-bar .btn {
+  flex: none;
+}
+.held-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+.held-tools :is(button, label) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 12px;
+}
+.held-tools :is(button[aria-pressed="true"], label[data-on]) {
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  color: var(--accent);
+}
+.held-glyph {
+  width: 14px;
+  height: 14px;
+}
+.draw-sheet {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.draw-sheet[data-tip="text"] {
+  cursor: text;
+}
+.draw-words {
+  position: absolute;
+  box-sizing: content-box;
+  height: 30px;
+  margin: 2px 0 0 -7px;
+  padding: 0 6px;
+  border: 1px dashed currentcolor;
+  border-radius: var(--radius-xs);
+  outline: 0;
+  background: #fff;
+  font: 600 18px -apple-system, "Segoe UI", system-ui, sans-serif;
+}
+.draw-tools,
+.draw-tools > div {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.draw-tools > div + div {
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--hairline);
+}
+.draw-tool,
+.draw-ink {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-secondary);
+}
+.draw-tool[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.draw-tool:disabled {
+  color: var(--ink-disabled);
+}
+.draw-ink > span {
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.draw-ink[aria-pressed="true"] > span {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+.held-line {
+  position: absolute;
+  background: var(--danger);
+  box-shadow: 0 0 0 1px var(--surface);
+  pointer-events: none;
+}
+.held-line[data-way="down"] {
+  width: 2px;
+  margin-left: -1px;
+}
+.held-line[data-way="across"] {
+  height: 2px;
+  margin-top: -1px;
+}
+.held-line::before,
+.held-line::after {
+  position: absolute;
+  background: var(--danger);
+  content: "";
+}
+.held-line[data-way="down"]::before,
+.held-line[data-way="down"]::after {
+  left: -4px;
+  width: 10px;
+  height: 2px;
+}
+.held-line[data-way="across"]::before,
+.held-line[data-way="across"]::after {
+  top: -4px;
+  width: 2px;
+  height: 10px;
+}
+.held-line[data-way="down"]::after {
+  bottom: 0;
+}
+.held-line[data-way="across"]::after {
+  right: 0;
+}
+.held-line span {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--danger);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+.held-line span[data-side="left"] {
+  right: 10px;
+  left: auto;
+}
+.held-line[data-way="across"] span {
+  top: auto;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.held-line[data-way="across"] span[data-under] {
+  top: 10px;
+  bottom: auto;
+}
 @media (max-width: 1000px) {
   .ask-wright-button span {
     display: none;
@@ -558,6 +921,138 @@
   min-height: 0;
   background: var(--surface);
 }
+/* Narrower than its place (D305): in the middle, with its edge to drag. The ground around it is its own, as the box is see-through. */
+.own-page[data-width] {
+  position: relative;
+  align-self: center;
+  box-shadow: 0 0 0 1px var(--border), 0 0 0 100vmax var(--surface-sunken);
+}
+.own-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% + 1px);
+  display: grid;
+  place-items: center;
+  width: 14px;
+  outline: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.own-edge::before {
+  width: 4px;
+  height: 44px;
+  border-radius: 2px;
+  background: var(--border-strong, var(--ink-disabled));
+  content: "";
+}
+.own-edge:is(:hover, :focus-visible)::before {
+  background: var(--accent);
+}
+.own-edge:focus-visible::before {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.own-dragging {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  cursor: ew-resize;
+}
+.width-chip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-right: var(--space-1);
+  padding: 0 4px 0 10px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+.width-chip button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+}
+.width-chip button:hover {
+  background: var(--surface);
+}
+.width-chip-glyph {
+  width: 11px;
+  height: 11px;
+}
+.eye-popup.page-menu {
+  width: min(330px, calc(100vw - 32px));
+  gap: 6px;
+}
+.page-menu-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.page-menu p {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.page-menu hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+.page-menu-act {
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.page-menu-act:hover:not([aria-disabled]) {
+  background: var(--accent-soft);
+}
+.page-menu-act[aria-disabled] {
+  color: var(--ink-disabled);
+}
+/* The page in the corner (D307). The page itself lies over the part below the bar. */
+.corner {
+  position: fixed;
+  z-index: 5;
+  overflow: hidden;
+  border-radius: 10px 10px 0 0;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-3);
+}
+.corner > header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  color: var(--ink-secondary);
+}
+.corner > header > span {
+  flex: 1;
+  padding-left: 4px;
+  color: var(--ink);
+}
+.page-menu label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+}
 /* While Studio draws something over the page, the page lies below the window and shows through its box. Everywhere else the ground
    stays: `.main` and `.content` lose theirs, and the box throws it around itself, under whatever stands beside it. A part of `.main`
    without a ground gets one (`:where`, so its own always wins). */
@@ -577,6 +1072,8 @@
   background: var(--ground);
 }
 .own-note {
+  /* Above the ground that a narrow page throws around itself. */
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;

@@ -10,7 +10,10 @@ import { commandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { AskWright } from "./AskWright";
+import { HeldPage, HoldButtons } from "./HeldPage";
 import { EyeButton } from "./EyePopup";
+import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
+import { ROOM, setShown, useWidth, useZoom } from "./page-width";
 import { ENGINE_NAMES, act, shownAddress, tabName, troubleText } from "./own-tabs";
 
 const LOOK_EVERY_MS = 100;
@@ -45,9 +48,18 @@ export function coverOf(box: Element, { x, y, width, height }: WindowPlace, mess
 }
 
 /** The empty box, and the page in it. `there`: the page is, so the box is see-through. */
-function PageBox({ api }: { readonly api: StudioBridge }) {
+function PageBox({ api, tab }: { readonly api: StudioBridge; readonly tab: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [there, setThere] = useState(false);
+  const { points } = useWidth(api, tab);
+  const zoom = useZoom(api);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el === null || typeof ResizeObserver === "undefined") return undefined;
+    const watch = new ResizeObserver(() => setShown(api, Math.round(el.getBoundingClientRect().width * zoom)));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [api, zoom]);
   useEffect(() => {
     const own = api.ownTabs;
     const el = box.current;
@@ -89,6 +101,8 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
     };
     const seen = new MutationObserver(soon);
     seen.observe(document.body, { childList: true, subtree: true });
+    const size = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(soon);
+    size?.observe(el);
     const events = ["resize", "pointerover", "focusin"] as const;
     for (const event of events) window.addEventListener(event, soon);
     return () => {
@@ -96,17 +110,23 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
       clearInterval(timer);
       cancelAnimationFrame(frame);
       seen.disconnect();
+      size?.disconnect();
       for (const event of events) window.removeEventListener(event, soon);
       void own.place(null, "none").catch(() => undefined);
     };
   }, [api]);
-  return <div ref={box} className="own-page" data-testid="own-page" data-there={there ? "" : undefined} />;
+  const width = points === undefined ? undefined : `min(100% - ${2 * ROOM}px, ${points / zoom}px)`;
+  return (
+    <div ref={box} className="own-page" data-testid="own-page" data-there={there ? "" : undefined} data-width={width} style={{ width }}>
+      {points === undefined ? null : <WidthEdge api={api} tab={tab} box={box} zoom={zoom} />}
+    </div>
+  );
 }
 
 function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
   if (tab.trouble === null) return null;
   const [title, more] = troubleText(tab.trouble.reason);
-  const again = tab.address !== "" && ["not-found", "could-not-load", "crashed", "bad-certificate"].includes(tab.trouble.reason);
+  const again = tab.address !== "" && ["not-found", "could-not-load", "stopped", "crashed", "bad-certificate"].includes(tab.trouble.reason);
   if (tab.trouble.instead)
     return (
       <section className="browser-card own-trouble" role="alert" data-testid="own-trouble">
@@ -179,7 +199,8 @@ export function OwnPage({ api, tab }: { readonly api: StudioBridge; readonly tab
   return (
     <>
       <Trouble api={api} tab={tab} />
-      {instead ? null : tab.page ? <PageBox key={tab.id} api={api} /> : tab.address === "" && tab.empty !== true ? <NewTab api={api} /> : <p className="browser-quiet own-opening">{tab.address === "" ? "Opening…" : `Opening ${shownAddress(tab.address)}…`}</p>}
+      {instead ? null : tab.page ? <PageBox key={tab.id} api={api} tab={tab.id} /> : tab.address === "" && tab.empty !== true ? <NewTab api={api} /> : <p className="browser-quiet own-opening">{tab.address === "" ? "Opening…" : `Opening ${shownAddress(tab.address)}…`}</p>}
+      {instead || !tab.page ? null : <HeldPage key={`held-${tab.id}`} api={api} tab={tab} />}
     </>
   );
 }
@@ -271,21 +292,32 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       ]),
     [api, id],
   );
+  // "Load again" stands where "Stop loading" was a moment ago: the second of two presses there was still meant for that.
+  const stopped = useRef(-Infinity);
+  const again = (): void => void (performance.now() - stopped.current >= 500 && act(api, { do: "reload", tab: id }));
+  // Studio says something in the page's place, so there is nothing to make narrower or keep.
+  const instead = tab.trouble?.instead === true;
   return (
     <header className="browser-row own-row" data-testid="own-row">
       <h1 className="vh">Browser</h1>
       <RowButton icon="back" label="Back" off={!tab.back} onPress={() => act(api, { do: "back", tab: id })} />
       <RowButton icon="forward" label="Forward" off={!tab.forward} onPress={() => act(api, { do: "forward", tab: id })} />
       {tab.loading ? (
-        <RowButton icon="stop" label="Stop loading" onPress={() => act(api, { do: "stop", tab: id })} />
+        <RowButton icon="stop" label="Stop loading" onPress={() => {
+          stopped.current = performance.now();
+          act(api, { do: "stop", tab: id });
+        }} />
       ) : (
-        <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={() => act(api, { do: "reload", tab: id })} />
+        <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={again} />
       )}
       <AddressField key={id} api={api} tab={tab} field={field} eye={<EyeButton api={api} tab={tab} />} />
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>
+      {instead ? null : <WidthChip api={api} tab={tab} />}
+      <HoldButtons key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
+      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} />}
       {talk}
     </header>
   );

@@ -11,16 +11,19 @@
 // - The open tab's page lies above Studio's own drawing, in its rectangle only, because the owner's mouse and keys must reach it.
 //   While Studio draws something over that rectangle, the page lies below it and gets no click, and under a dialog no key.
 import { createHash } from "node:crypto";
-import { WebContentsView, session, webContents } from "electron";
-import type { BaseWindow, HandlerDetails, Input, MouseInputEvent, Session, WebContents, WebFrameMain, WebPreferences, WindowOpenHandlerResponse } from "electron";
+import { WebContentsView, nativeImage, session, webContents } from "electron";
+import { CORNER_BAR } from "../../src/api/corner-size";
+import type { BaseWindow, HandlerDetails, Input, MouseInputEvent, Rectangle, Session, WebContents, WebFrameMain, WebPreferences, WindowOpenHandlerResponse } from "electron";
 import { OWN_TAB_REASONS } from "../../src/api/contract";
-import type { OwnPageText, OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState, SearchEngine } from "../../src/api/contract";
+import type { OwnPageStill, OwnPageText, OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState, SearchEngine } from "../../src/api/contract";
 import type { StudioWindow } from "../studio-window";
 import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
-import { PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
+import { atRest, coverUp, partsIn, readLaid } from "./own-page-still";
+import type { Laid } from "./own-page-still";
+import { PAGE_DRAWN_SCRIPT, PAGE_STILL_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
 import { placeIn } from "./place-in";
 import { siteAt } from "./signed-in";
 import { addressFor, isSearch } from "./typed";
@@ -51,6 +54,8 @@ const LONGEST_TYPED = 8_192;
 const LONGEST_TITLE = 200;
 /** A page that is stuck answers nothing. */
 const READ_MS = 5_000;
+/** How often a picture is tried of a page that doesn't come to rest. */
+const STILL_TRIES = 4;
 /** A new window counts as the owner's own only this soon after their click or key, and once for each. */
 const OWN_PRESS_MS = 2_000;
 const ABORTED = -3;
@@ -68,6 +73,9 @@ const LEAVING: Readonly<Record<string, Leaving>> = { q: "quit", h: "hide", m: "m
 const TOO_SOON_MS = 500;
 /** With the menus' key, never part of typing: Studio's own, hiding, leaving and quitting, and that key alone. */
 const NOT_TYPING = /^(?:[1-9jkltwr,hmq]|meta|control|shift|alt)$/;
+/** What a page in the corner gets of the mouse. */
+const UNKNOWN = "?";
+const WATCHES = /^mouse(?:Wheel|Move|Enter|Leave)$/;
 /** How long clicks are held back after a page closed itself, and how long until that can happen again. */
 const [HOLD_MS, HOLD_AGAIN_MS] = [500, 3_000];
 /** The owner may be in the middle of a double click for this long after a press. */
@@ -87,10 +95,12 @@ export interface OwnerBrowser {
   readonly state: () => OwnTabsState;
   /** What the window asks for. Anything it can't read is ignored. */
   readonly act: (raw: unknown) => void;
-  /** Where the open tab's page goes, in the window's own pixels, or null; and what Studio draws over it (`PageCover`). Answers whether it is there. */
-  readonly put: (place: unknown, cover: unknown) => boolean;
+  /** Where the open tab's page goes, in the window's own pixels, or null; and what Studio draws over it (`PageCover`). Answers whether it is there. `corner`: the same for the page in the corner, which nothing may lie over. */
+  readonly put: (place: unknown, cover: unknown, corner?: unknown) => boolean;
   /** The text of the page in the open tab, for the window alone. Never of a kept tab. */
   readonly read: (tab: unknown, address: unknown) => Promise<OwnPageText>;
+  /** A picture of what is in sight of it, with its fields covered, and its parts. As `read`. */
+  readonly still: (tab: unknown, address: unknown) => Promise<OwnPageStill>;
   /** The swipe between pages. False when no page of the owner's is on screen. */
   readonly swipe: (way: "back" | "forward") => boolean;
   /** Call it for each window of Studio. */
@@ -230,6 +240,12 @@ interface Page {
   used: boolean;
   /** The page that opened it went while this one was still loading. */
   left: boolean;
+  /** As it was last laid out on the Browser screen. The corner shows it as wide. */
+  size: { readonly width: number; readonly height: number } | undefined;
+  /** The corner's size it is drawn for now. UNKNOWN: it was, and another document came since. */
+  small: string | undefined;
+  /** It crashed, and nothing has come in its place yet. */
+  gone: boolean;
 }
 
 interface Way {
@@ -248,6 +264,8 @@ interface Sent {
   going: boolean;
   /** When its last page came. */
   arrived: number | undefined;
+  /** By the owner, before there was a page. */
+  stopped?: true;
 }
 
 /** A page sent it there, in a window that Chromium made. */
@@ -328,7 +346,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   const stores: Readonly<Record<TabStore, Store>> = { own: newStore("own"), kept: newStore("kept") };
   let wanted: unknown = null;
   let covered = false;
-  let shown: { readonly view: WebContentsView; readonly window: BaseWindow; covered: boolean } | undefined;
+  let shown: { readonly view: WebContentsView; readonly window: BaseWindow; covered: boolean; readonly small: boolean } | undefined;
+  /** The tab whose page is kept in a corner of Studio's other screens (D307), and the corner's place while there is one. */
+  let corner: { readonly tab: number; muted: boolean } | undefined;
+  let cornerAt: unknown = null;
+  /** Where the page in the corner just stood, and until when what is under it takes no press: one may have been meant for the page. */
+  let uncovered: { readonly at: Rectangle; readonly until: number } | undefined;
   /** Who had the keyboard last. */
   let keyboard: "page" | "studio" = "studio";
   /** The tab whose next page gets the keyboard: the owner just typed its address and has pressed nothing in Studio since. */
@@ -355,6 +378,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   const state = (): OwnTabsState => ({
     open: open ?? null,
     keyboard: keyboard === "page",
+    ...(corner === undefined ? {} : { corner: { ...corner } }),
     tabs: tabs.map(({ id, store, page, address, title, loading, trouble }): OwnTab => {
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
       return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}) };
@@ -372,6 +396,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }, Math.max(0, toldAt + TELL_EVERY_MS - performance.now()));
   };
   const changed = (): void => {
+    if (corner !== undefined && cornerPage() === undefined) endCorner();
     settle();
     tellSoon();
   };
@@ -380,8 +405,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
 
   function takeAway(): void {
     if (shown === undefined) return;
-    const { view, window } = shown;
+    const { view, window, small } = shown;
     shown = undefined;
+    if (small && !window.isDestroyed()) {
+      // Its bar goes too, and the owner may just be pressing something there.
+      const [at, bar] = [view.getBounds(), Math.ceil(CORNER_BAR * (studio()?.webContents.getZoomFactor() ?? 1))];
+      uncovered = { at: { ...at, y: at.y - bar, height: at.height + bar }, until: performance.now() + HOLD_MS };
+    }
     if (!window.isDestroyed()) window.contentView.removeChildView(view);
     if (keyboard === "page") giveKeyboardBack(true);
   }
@@ -398,31 +428,63 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (window !== undefined && !window.isDestroyed() && window.isFocused()) window.webContents.focus();
   }
 
-  /** Puts the open tab's page where the window wants it, or away. Safe to call at any time. */
+  // ---- the page in the corner --------------------------------------------------------------------------------------------
+
+  const mayBeInCorner = (tab: Tab | undefined): Page | undefined => (tab?.store === stores.own && tab.trouble?.instead !== true && tab.page?.there === true && !tab.page.contents.isDestroyed() ? tab.page : undefined);
+  const cornerPage = (): Page | undefined => (corner === undefined ? undefined : mayBeInCorner(byId(corner.tab)));
+  /** The page is in the corner now. It is there to be watched: it gets the wheel, no click and no key. */
+  const isSmall = (page: Page): boolean => shown?.small === true && shown.view === page.view;
+  function endCorner(): void {
+    const page = byId(corner?.tab)?.page;
+    corner = undefined;
+    cornerAt = null;
+    if (page === undefined || page.contents.isDestroyed()) return;
+    page.contents.setAudioMuted(false);
+    drawAs(page, undefined);
+  }
+  /** Draws the page as wide as it was, only smaller. Not by zooming: Chromium keeps that for the site, so the owner's other tabs would change too. */
+  function drawAs(page: Page, small: Rectangle | undefined): void {
+    const [now, size] = [small === undefined ? undefined : `${small.width} ${small.height}`, page.size];
+    // Of a page that crashed nothing is drawn, and asking for it could end Studio with it.
+    if (page.small === now || page.contents.isCrashed()) return;
+    page.small = now;
+    if (small === undefined || size === undefined) return page.contents.disableDeviceEmulation();
+    const scale = small.width / size.width;
+    page.contents.enableDeviceEmulation({ screenPosition: "desktop", screenSize: { width: 0, height: 0 }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: { width: size.width, height: Math.round(small.height / scale) }, scale });
+  }
+
+  /** Puts the open tab's page where the window wants it, or the one for the corner, or none. Safe to call at any time. */
   function settle(): boolean {
     const window = studio();
-    const tab = byId(open);
+    const small = wanted === null && corner !== undefined;
+    const tab = byId(small ? corner?.tab : open);
     const page = tab?.page;
-    const place = wanted === null || window === undefined || window.isDestroyed() ? undefined : placeIn(wanted, window.webContents.getZoomFactor(), window.getContentBounds());
+    const at = small ? cornerAt : wanted;
+    const place = at === null || window === undefined || window.isDestroyed() ? undefined : placeIn(at, window.webContents.getZoomFactor(), window.getContentBounds());
     const view = page?.there === true && !page.contents.isDestroyed() && (tab?.trouble?.instead ?? false) === false ? page.view : undefined;
     if (window === undefined || place === undefined || view === undefined) {
       takeAway();
       return false;
     }
-    if (shown !== undefined && (shown.view !== view || shown.window !== window)) takeAway();
+    if (shown !== undefined && (shown.view !== view || shown.window !== window || shown.small !== small)) takeAway();
     // It comes forward right where the owner may be clicking.
-    if (shown === undefined && performance.now() - steppedInAt < STEPS_IN_MS) {
+    if (!small && shown === undefined && performance.now() - steppedInAt < STEPS_IN_MS) {
       steppedInAt = -Infinity;
       holdClicksAgain();
     }
-    const below = covered || performance.now() < noClicksUntil;
+    const below = !small && (covered || performance.now() < noClicksUntil);
     if (shown?.covered !== below) {
       if (below) window.contentView.addChildView(view, 0);
       else window.contentView.addChildView(view);
-      shown = { view, window, covered: below };
+      shown = { view, window, covered: below, small };
     }
+    if (page !== undefined && !small) page.size = { width: place.width, height: place.height };
+    // Before it gets its place, so that it is never laid out as narrow as the corner.
+    if (page !== undefined) drawAs(page, small ? place : undefined);
     view.setBounds(place);
-    if (!below && next?.arrived === true && next.tab === open) {
+    // It is there again, so a press on its bar counts.
+    if (small) uncovered = undefined;
+    if (!small && !below && next?.arrived === true && next.tab === open) {
       next = undefined;
       if (window.isFocused()) page?.contents.focus();
       else held = page;
@@ -463,7 +525,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
    */
   function mayCopy(contents: WebContents): boolean {
     const page = tabs.find((tab) => tab.page?.contents === contents)?.page;
-    if (page === undefined || shown?.view !== page.view || shown.covered || performance.now() - page.copies >= OWN_PRESS_MS) return false;
+    if (page === undefined || shown?.view !== page.view || shown.covered || shown.small || performance.now() - page.copies >= OWN_PRESS_MS) return false;
     page.copies = -Infinity;
     return true;
   }
@@ -702,7 +764,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     // Given again for a window that Chromium made: with the page alone some of them are lost.
     const view = new WebContentsView({ ...(given === undefined ? {} : { webContents: given.contents }), webPreferences: limitsOf(store) });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false };
+    const page: Page = { view, contents, id: contents.id, there: false, gone: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -715,7 +777,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (home !== undefined && !home.isDestroyed()) giveTo(contents, home);
     contents.setWindowOpenHandler((asked) => {
       const { url, disposition, referrer, features } = asked;
-      const own = performance.now() - page.pressed < OWN_PRESS_MS;
+      const own = !isSmall(page) && performance.now() - page.pressed < OWN_PRESS_MS;
       page.pressed = -Infinity;
       if (!live()) return { action: "deny" };
       if (own && tab.store === stores.own && tabs.length < MOST_TABS && !TAKES_OVER.test(features) && (EMPTY.test(url) || refuse(url) === undefined)) return letOpen(tab, page, store, proxy, asked);
@@ -725,7 +787,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     });
     // Asked before the page gets it, too: `input-event` tells neither of a frame of another site nor of a key that Studio takes.
     const inUse = (): void => void (live() && tab.store === stores.kept && used());
-    contents.on("before-mouse-event", (_event, { type, button }) => {
+    contents.on("before-mouse-event", (event, { type, button }) => {
+      if (isSmall(page)) return void (WATCHES.test(type) || event.preventDefault());
       inUse();
       if (type === "mouseDown") {
         page.clicked = performance.now();
@@ -735,6 +798,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (type === "mouseUp" && button !== "right" && page.down !== "before") page.pressed = performance.now();
     });
     contents.on("input-event", (_event, input) => {
+      if (isSmall(page)) return;
       inUse();
       if (input.type === "mouseDown") {
         page.clicked = performance.now();
@@ -745,12 +809,14 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       page.down = "no";
     });
     contents.on("before-input-event", (event, input) => {
+      if (isSmall(page)) return event.preventDefault();
       inUse();
       onKey(event, input, tab);
     });
-    contents.on("before-mouse-event", (_event, { type, button }) => type === "mouseDown" && button !== "right" && usedPage(tab, page));
-    contents.on("before-input-event", (_event, input) => input.type === "keyDown" && !input.isAutoRepeat && !menuChord(input) && !MODIFIER.test(input.key) && usedPage(tab, page));
+    contents.on("before-mouse-event", (_event, { type, button }) => type === "mouseDown" && button !== "right" && !isSmall(page) && usedPage(tab, page));
+    contents.on("before-input-event", (_event, input) => !isSmall(page) && input.type === "keyDown" && !input.isAutoRepeat && !menuChord(input) && !MODIFIER.test(input.key) && usedPage(tab, page));
     contents.on("focus", () => {
+      if (isSmall(page)) return giveKeyboardBack(false);
       keyboard = "page";
       tellSoon();
     });
@@ -760,6 +826,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       setsOut(page, url);
     });
     contents.on("will-navigate", (event) => {
+      // Stopped between Studio's own step and the page's first move.
+      if (page.startsFor === event.url && tab.sent?.stopped === true) return event.preventDefault();
       // A frame that is gone by now may have been anybody's.
       setsOut(page, event.url, page.startsFor === event.url ? undefined : (event.initiator?.origin ?? "null"));
       if (mayMove(page, event.url, event.initiator)) stays(tab, event);
@@ -816,6 +884,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       tellSoon();
     });
     contents.on("did-navigate", (_event, address) => {
+      // The next page can have another process, which knows nothing of the size.
+      page.gone = false;
+      if (page.small !== undefined) page.small = UNKNOWN;
       if (page.startsFor !== undefined && EMPTY.test(address)) return;
       // A press was meant for the page it was in, not for the one it led to.
       page.pressed = page.copies = -Infinity;
@@ -832,7 +903,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         if (tab.sent !== undefined) tab.sent.arrived = performance.now();
       }
       // The line above the page goes, and the page moves up to where the owner may be about to press "Not now".
-      if (live() && tab.trouble?.reason === "window" && shown?.view === view && !shown.covered) holdClicksAgain();
+      if (live() && tab.trouble?.reason === "window" && shown?.view === view && !shown.covered && !shown.small) holdClicksAgain();
       // Another document stands here, so nobody is left who could fill the empty windows of the one before.
       if (live()) closeEmpty(page);
       update(() => {
@@ -876,6 +947,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     contents.on("render-process-gone", () => {
       if (!live()) return;
       page.startsFor = undefined;
+      page.gone = true;
       closeEmpty(page);
       trouble(tab, "crashed", true);
     });
@@ -884,7 +956,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (!live()) return;
       // Not for a page out of sight, nor again for the next one in a row unless the owner just clicked in it: they could keep the owner
       // from clicking.
-      if (shown?.view === view && !shown.covered) {
+      if (shown?.view === view && !shown.covered && !shown.small) {
         next = undefined;
         if (performance.now() - page.clicked < CLICKED_MS) holdClicks();
         else holdClicksAgain();
@@ -968,8 +1040,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }
     changed();
     const { ends } = into;
-    /** The tab is gone or went to the other store, or its store was ended meanwhile. */
-    const over = (): boolean => byId(tab.id) !== tab || tab.store !== into || into.ends !== ends;
+    /** The owner stopped it or sent the tab elsewhere, the tab is gone or went to the other store, or its store was ended meanwhile. */
+    const over = (): boolean => sent.stopped === true || tab.sent !== sent || byId(tab.id) !== tab || tab.store !== into || into.ends !== ends;
     try {
       const { store, proxy } = await start(into);
       if (over()) return;
@@ -1056,6 +1128,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     tab.page.noted = tab.page.asked = false;
     const history = tab.page.contents.navigationHistory;
     if ( !(way === "back" ? history.canGoBack() : history.canGoForward())) return;
+    // Where it was sent before no longer counts.
+    tab.page.startsFor = undefined;
     if (way === "back") history.goBack();
     else history.goForward();
   }
@@ -1077,6 +1151,29 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       return changed();
     }
     if (what === "close") return close(tab);
+    if (what === "corner") {
+      // Only the tab the owner has in front of them, and only by their press.
+      const page = mayBeInCorner(tab);
+      if (tab.id !== open || page?.size === undefined || corner?.tab === tab.id) return;
+      if (corner !== undefined) endCorner();
+      corner = { tab: tab.id, muted: false };
+      next = undefined;
+      // The last press in the page was for what it was then.
+      page.pressed = page.copies = -Infinity;
+      return changed();
+    }
+    if (what === "corner-end" || what === "corner-mute") {
+      if (corner?.tab !== tab.id) return;
+      if (what === "corner-mute") {
+        tab.page?.contents.setAudioMuted((corner.muted = !corner.muted));
+        return changed();
+      }
+      endCorner();
+      changed();
+      // The owner sees it go, so the next press is meant for what is there.
+      uncovered = undefined;
+      return undefined;
+    }
     if (what === "open") {
       // The window shows a very long address cut; pressing Enter on it means the whole one.
       const engine = search();
@@ -1105,7 +1202,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }
     if (what === "back" || what === "forward") return go(tab, what);
     if (tab.page?.contents.isDestroyed() === true) return;
-    if (what === "stop") return tab.page?.contents.stop();
+    if (what === "stop") {
+      // Said here, because Chromium tells of an end but not of whose doing it was. Without a page yet, `load` sees that it is over.
+      if (tab.loading && (tab.page?.there !== true || tab.page.gone) && tab.address !== "") {
+        if (tab.sent !== undefined) tab.sent.stopped = true;
+        tab.loading = false;
+        trouble(tab, "stopped", true);
+      }
+      return tab.page?.contents.stop();
+    }
     if (what === "dismiss" && tab.trouble?.instead === false) {
       tab.trouble = undefined;
       if (tab.page !== undefined) tab.page.heldBack = undefined;
@@ -1149,50 +1254,104 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     for (const { page } of tabs) if (page !== undefined && !page.contents.isDestroyed()) page.contents.setAudioMuted(muted);
   };
 
+  const asked = (page: Page, code: string): Promise<unknown> => page.contents.executeJavaScriptInIsolatedWorld(TEXT_WORLD, [{ code }]).catch(() => undefined);
+
+  /**
+   * Asks something of the open tab's page, for the window alone: never of a kept tab, nor where the site forbids it. What came counts
+   * only if the page is still the one at `address`. `limit` ends the wait for a page that is stuck.
+   */
+  async function ofPage<T>(id: unknown, address: unknown, ask: (page: Page, limit: <A>(answer: Promise<A>) => Promise<A | undefined>) => Promise<T>, read: (got: T, after: string) => OwnPageText | OwnPageStill): Promise<OwnPageText | OwnPageStill> {
+    const tab = byId(open);
+    const page = tab?.page;
+    const unread = { ok: false, why: "unread" } as const;
+    if (tab === undefined || tab.id !== id || tab.store !== stores.own || tab.trouble?.instead === true || page === undefined || page.contents.isDestroyed()) return unread;
+    const before = page.contents.getURL();
+    const no = mayNotRead(before);
+    if (no !== undefined) return no;
+    // A page can lead the tab elsewhere between the owner's click and this. Then it isn't the one they were shown.
+    if (!isPage(before, address)) return unread;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((done) => (timer = setTimeout(done, READ_MS, undefined)));
+    const got = await ask(page, (answer) => Promise.race([answer, late])).catch(() => undefined);
+    clearTimeout(timer);
+    if (got === undefined || tab.page !== page || page.contents.isDestroyed()) return unread;
+    // Where it is now: what came counts only if it came from there.
+    const after = page.contents.getURL();
+    return mayNotRead(after) ?? (isPage(after, address) ? read(got, after) : unread);
+  }
+
+  /** The page's picture with its fields covered, and its parts. Taken again when something moved meanwhile. */
+  async function takeStill(page: Page, limit: <A>(answer: Promise<A>) => Promise<A | undefined>): Promise<OwnPageStill> {
+    const laid = async (): Promise<Laid | Extract<OwnPageStill, { ok: false }>["why"]> => readLaid(await limit(asked(page, PAGE_STILL_SCRIPT)), page.contents.getURL());
+    const drawn = async (): Promise<boolean> => (await limit(asked(page, PAGE_DRAWN_SCRIPT))) === true;
+    if (!(await drawn())) return { ok: false, why: "unread" };
+    let before = await laid();
+    for (let tries = 0; tries < STILL_TRIES; tries++) {
+      if (typeof before === "string") return { ok: false, why: before };
+      // The picture can be of the frame before: that one must already show what was just said.
+      const window = studio();
+      if (window === undefined || window.isDestroyed() || !(await drawn())) return { ok: false, why: "unread" };
+      const taken = await limit(page.contents.capturePage());
+      const after = await laid();
+      if (taken === undefined || taken.isEmpty() || typeof after === "string") return { ok: false, why: typeof after === "string" ? after : "unread" };
+      // One that the page has and the script didn't find is in a part that the page keeps closed, so nothing says where.
+      if (page.contents.mainFrame.frames.length > after.frames) return { ok: false, why: "unread" };
+      if (atRest(before, after)) {
+        // In the points of Studio's window, which the owner can make larger.
+        const [bounds, zoom] = [page.view.getBounds(), window.webContents.getZoomFactor()];
+        // One pixel for each: what the owner sees here is what goes, and more would bring Claude nothing.
+        const picture = taken.resize({ width: Math.round(bounds.width / zoom), height: Math.round(bounds.height / zoom), quality: "best" });
+        const bytes = Buffer.from(picture.toBitmap());
+        const size = picture.getSize();
+        if (bytes.length !== size.width * size.height * 4) return { ok: false, why: "unread" };
+        coverUp(bytes, size, after);
+        return { ok: true, picture: nativeImage.createFromBitmap(bytes, size).toDataURL(), ...size, scale: (size.width / after.width) * after.scale, parts: partsIn(after, size) };
+      }
+      before = after;
+    }
+    return { ok: false, why: "unread" };
+  }
+
   return {
     state,
     act,
-    put: (place, cover) => {
+    put: (place, cover, inCorner) => {
+      if (inCorner === true) {
+        cornerAt = place ?? null;
+        return settle() && shown?.small === true;
+      }
+      // The owner is back on the Browser screen, where the page is whole.
+      const back = wanted === null && place !== null && place !== undefined && corner !== undefined;
+      if (back) {
+        endCorner();
+        tellSoon();
+      }
       wanted = place ?? null;
       // Anything but the one word that says it is free puts the page below.
       covered = cover !== "none";
-      const there = settle();
+      const there = settle() && shown?.small === false;
+      // The owner went there, so what they press is meant for this screen.
+      if (back) uncovered = undefined;
       if (cover === "dialog" && keyboard === "page") giveKeyboardBack(true);
       return there;
     },
-    read: async (id, address) => {
-      const tab = byId(open);
-      const page = tab?.page;
-      const unread: OwnPageText = { ok: false, why: "unread" };
-      if (tab === undefined || tab.id !== id || tab.store !== stores.own || tab.trouble?.instead === true || page === undefined || page.contents.isDestroyed()) return unread;
-      const before = page.contents.getURL();
-      const no = mayNotRead(before);
-      if (no !== undefined) return no;
-      // A page can lead the tab elsewhere between the owner's click and this. Then it isn't the one they were shown.
-      if (!isPage(before, address)) return unread;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<undefined>((done) => (timer = setTimeout(done, READ_MS, undefined)));
-      const raw: unknown = await Promise.race([page.contents.executeJavaScriptInIsolatedWorld(TEXT_WORLD, [{ code: PAGE_TEXT_SCRIPT }]).catch(() => undefined), late]);
-      clearTimeout(timer);
-      if (tab.page !== page || page.contents.isDestroyed()) return unread;
-      // Where it is now: the text counts only if it came from there.
-      const after = page.contents.getURL();
-      return mayNotRead(after) ?? (isPage(after, address) ? cleanPageText(raw, after) : unread);
-    },
+    read: async (id, address) => (await ofPage(id, address, (page, limit) => limit(asked(page, PAGE_TEXT_SCRIPT)), (raw, after) => cleanPageText(raw, after))) as OwnPageText,
+    still: async (id, address) => (await ofPage(id, address, takeStill, (taken) => taken)) as OwnPageStill,
     swipe: (way) => {
       const tab = byId(open);
-      if (shown === undefined || tab === undefined) return false;
+      if (shown === undefined || shown.small || tab === undefined) return false;
       if (!shown.covered) go(tab, way);
       return true;
     },
     attend: (window) => {
       const forget = (): void => {
         if (studio() !== window) return;
-        wanted = null;
+        wanted = cornerAt = null;
         takeAway();
       };
       // `close`, not `closed`: by then the window has taken the page with it.
       window.on("close", () => {
+        endCorner();
         forget();
         // Pages stay open without a window, but nobody could tell where a sound comes from.
         mute(true);
@@ -1221,7 +1380,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       // The second click of two that a page asked for, after it closed itself at the first.
       let withheld = false;
       window.webContents.on("before-mouse-event", (event, mouse) => {
-        if (mouse.type === "mouseDown") withheld = performance.now() < noClicksUntil;
+        if (mouse.type === "mouseDown") {
+          const { at, until } = uncovered ?? { at: undefined, until: -Infinity };
+          const under = at !== undefined && mouse.x >= at.x && mouse.x < at.x + at.width && mouse.y >= at.y && mouse.y < at.y + at.height;
+          withheld = performance.now() < noClicksUntil || (under && performance.now() < until);
+        }
         // A button let go is held back only with its press, or Studio would think it still down.
         if (withheld && (mouse.type === "mouseDown" || mouse.type === "mouseUp")) event.preventDefault();
       });
@@ -1242,7 +1405,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       });
     },
     stop: () => {
-      open = undefined;
+      open = corner = undefined;
       for (const store of Object.values(stores)) endStore(store);
       clearTimeout(telling);
       telling = undefined;

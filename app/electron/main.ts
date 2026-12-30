@@ -12,7 +12,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
-import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnPageText, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
+import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnPageStill, OwnPageText, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
@@ -378,13 +378,17 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     ownTabs?.act(action);
   });
-  ipcMain.handle(CHANNELS.ownTabsPlace, async (event, place: unknown, cover: unknown) => {
+  ipcMain.handle(CHANNELS.ownTabsPlace, async (event, place: unknown, cover: unknown, corner: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
-    return ownTabs?.put(place, cover) ?? false;
+    return ownTabs?.put(place, cover, corner) ?? false;
   });
   ipcMain.handle(CHANNELS.ownTabsRead, async (event, tab: unknown, address: unknown): Promise<OwnPageText> => {
     if (!fromOwner(event)) throw new Error("refused");
     return ownTabs?.read(tab, address) ?? { ok: false, why: "unread" };
+  });
+  ipcMain.handle(CHANNELS.ownTabsStill, async (event, tab: unknown, address: unknown): Promise<OwnPageStill> => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return ownTabs?.still(tab, address) ?? { ok: false, why: "unread" };
   });
   // The sites the owner stays signed in to (D283).
   ipcMain.handle(CHANNELS.keptTabsGet, async (event): Promise<KeptTabsState> => {

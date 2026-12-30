@@ -32,6 +32,7 @@ import { NO_REF, appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { AdmissionRefusedError } from "../sessions/types.js";
 import type { StopSessionOptions } from "../sessions/manager.js";
+import type { SessionPicture } from "../sessions/prompt.js";
 import type { SessionHandle, SessionStatus, StartSessionParams, ToolPolicy } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { askBrowser, closeBrowser, openBrowser } from "./link.js";
@@ -64,6 +65,16 @@ export interface LookingLimits {
   readonly minutes: number;
 }
 
+/** What the owner sends of a page of theirs (D299, D302), in place of looking. */
+export interface Given {
+  /** In the record, after the question: "the text of a page on …". */
+  readonly named: string;
+  readonly prompt: (task: string) => string;
+  /** About how many tokens the first call to the model takes with it, rather too many than too few. */
+  readonly tokens: number;
+  readonly pictures?: readonly SessionPicture[];
+}
+
 /** What the owner's own page said, as they were shown it. */
 export interface PageGiven {
   readonly site: string;
@@ -84,8 +95,8 @@ export interface LookingParams {
   readonly limits: LookingLimits;
   /** A page the owner sends along (D296), named to the session beside the task. The page's site chose its words, so they are never part of the owner's. */
   readonly page?: PageSent;
-  /** The text of a page the owner sends along (D299), in place of looking: then the page limit is 0. */
-  readonly given?: PageGiven;
+  /** The page limit is 0 then. */
+  readonly given?: Given;
   /**
    * The message it was asked for in (`brain_messages.id`): what came of it goes back there. Absent: to nobody. A function
    * writes that message, once the session has started and in the same transaction, so a refusal leaves nothing behind.
@@ -153,6 +164,8 @@ interface Live {
   tokens: number;
   /** Tokens by API call: the SDK repeats one call's usage on each of its messages. */
   readonly calls: Map<string, number>;
+  /** Pictures went along. They would go again with every further call. */
+  readonly pictures: boolean;
   answersLeft: number;
   /** When each site was last asked for a page. */
   readonly asked: Map<string, number>;
@@ -193,8 +206,9 @@ function tellMember(store: Store, id: number, at: Date): void {
   if (row === undefined || row.asked_message === null || row.session_id === null) return;
   // The window shows "the page you sent" (`Thread.tsx`).
   const given = row.page_limit === 0;
+  const parts = given && /\((?:parts of|a drawing on) a page(?: on \S+)?\)$/.test(row.task);
   const pages = given ? "" : `, after ${row.pages} ${row.pages === 1 ? "page" : "pages"}`;
-  const text = row.report === null ? `Browser task ${id} is over${pages}. ${ENDED[row.outcome ?? ""] ?? "It failed and gave no report"}.` : `Browser task ${id} is done${pages}.${given ? " It read the page the owner sent." : ""} Its report:\n\n${row.report}`;
+  const text = row.report === null ? `Browser task ${id} is over${pages}. ${ENDED[row.outcome ?? ""] ?? "It failed and gave no report"}.` : `Browser task ${id} is done${pages}.${parts ? " It read what the owner sent of a page." : given ? " It read the page the owner sent." : ""} Its report:\n\n${row.report}`;
   enqueueEvent(store, { kind: "message", payload: { agent: row.agent, text, browser_task: id }, sourceRef: `browser-task:${id}` }, at);
 }
 
@@ -209,9 +223,8 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   const { pages, tokens, pauseMs, minutes } = params.limits;
   const most = BROWSER_LIMIT_MAX;
   if (!whole(pages, params.given === undefined ? 1 : 0, most.pages) || !whole(tokens, 1, most.tokens) || !whole(pauseMs, 0, most.pause_seconds * 1_000) || !whole(minutes, 1, most.minutes) || params.model.trim() === "") return refuse("limits_not_set", "The browser's limits and model aren't set, so no browser task starts.");
-  // The first call to the model already brings the whole text, and the count of tokens can only stop the next one. Three bytes a token
-  // is more than most text takes.
-  if (params.given !== undefined && Buffer.byteLength(params.given.text, "utf8") / 3 > tokens) return refuse("text_over_limit", "The page's text is longer than the tokens the owner allows for one browser task.");
+  // The first call to the model already brings all of it, and the count of tokens can only stop the next one.
+  if (params.given !== undefined && params.given.tokens > tokens) return refuse("text_over_limit", "What the owner sends takes more tokens than they allow for one browser task.");
   const held = await (deps.machineHeld ?? machineHeld)();
   if (held.length > 0) return refuse("machine_busy", `This ${words().computer} is over the level you set for new work (${held.join(", ")}), so no browser task starts now.`);
   if (isKillSwitchEngaged(store)) return refuse("kill_switch", "The kill switch is on, so no browser task starts.");
@@ -221,11 +234,11 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   const id = Number(
     store
       .prepare("INSERT INTO browser_tasks (agent, task, model, model_by, sites_json, page_limit, token_limit, pause_ms, minute_limit, asked_message, status, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
-      .run(params.agent, params.given !== undefined ? `${task} (the text of a page on ${params.given.site})` : params.page === undefined ? task : `${task} (${params.page.address}${params.page.cut ? ", a part of it was left out" : ""})`, params.model, params.modelBy, params.sites === null ? null : JSON.stringify(params.sites), pages, tokens, pauseMs, minutes, typeof params.askedIn === "number" ? params.askedIn : null, deps.now().toISOString()).lastInsertRowid,
+      .run(params.agent, params.given !== undefined ? `${task} (${params.given.named})` : params.page === undefined ? task : `${task} (${params.page.address}${params.page.cut ? ", a part of it was left out" : ""})`, params.model, params.modelBy, params.sites === null ? null : JSON.stringify(params.sites), pages, tokens, pauseMs, minutes, typeof params.askedIn === "number" ? params.askedIn : null, deps.now().toISOString()).lastInsertRowid,
   );
   let settle!: Live["settle"];
   const ended = new Promise<LookingRow | undefined>((resolve) => (settle = resolve));
-  const live: Live = { id, deps, limits: params.limits, session: undefined, busy: false, pages: 0, tokens: 0, calls: new Map(), answersLeft: LAST_ANSWERS, asked: new Map(), site: undefined, links: new Map(), cancel: () => undefined, settle };
+  const live: Live = { id, deps, limits: params.limits, session: undefined, busy: false, pages: 0, tokens: 0, calls: new Map(), pictures: (params.given?.pictures?.length ?? 0) > 0, answersLeft: LAST_ANSWERS, asked: new Map(), site: undefined, links: new Map(), cancel: () => undefined, settle };
   lives.set(store, live);
   onHalt(store, (halt) => void end(store, live, "stopped", halt));
 
@@ -240,7 +253,8 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
       permissionMode: "default",
       cwd: store.dataDir,
       policy: params.given === undefined ? LOOKING_POLICY : READING_POLICY,
-      prompt: params.given === undefined ? lookingPrompt(task, params.limits, params.sites, params.page) : readingPrompt(task, params.given),
+      prompt: params.given === undefined ? lookingPrompt(task, params.limits, params.sites, params.page) : params.given.prompt(task),
+      ...(params.given?.pictures === undefined ? {} : { pictures: params.given.pictures }),
       closeInputOnResult: true,
       startReason: { kind: "other", detail: { browser_task: id } },
     });
@@ -372,6 +386,9 @@ export function lookingPrompt(task: string, limits: LookingLimits, sites: readon
 }
 
 /** The page may be one that only the owner can see, and the report goes on to a session with more tools. */
+/** Three bytes a token is more than most text takes. */
+export const pageGiven = (page: PageGiven): Given => ({ named: `the text of a page on ${page.site}`, prompt: (task) => readingPrompt(task, page), tokens: Math.ceil(Buffer.byteLength(page.text, "utf8") / 3) });
+
 export function readingPrompt(task: string, { text, cut }: PageGiven): string {
   return [
     "The owner of Studio has a web page open and asks you about it. You have the page's text, and one tool to report with. You can open nothing.",
@@ -540,7 +557,7 @@ function recordReport(ctx: ContributedToolContext, report: string): { readonly r
   ctx.store.prepare("UPDATE browser_tasks SET report = ? WHERE id = ?").run(cleanText(report).slice(0, REPORT_MAX), live.id);
   void end(ctx.store, live, "done", "reported");
   // It ends by itself now. One that doesn't would go on spending tokens.
-  live.cancel = (live.deps.schedule ?? unrefTimer)(() => void live.deps.sessions.stopSession(ctx.sessionId, { mode: "stop" }).catch(() => undefined), AFTER_REPORT_MS);
+  live.cancel = (live.deps.schedule ?? unrefTimer)(() => void live.deps.sessions.stopSession(ctx.sessionId, { mode: "stop" }).catch(() => undefined), live.pictures ? 0 : AFTER_REPORT_MS);
   return { recorded: true };
 }
 

@@ -21,11 +21,18 @@
 // - A session with the report tool alone reads it. A sentence on the page meant for Wright finds nothing there to use.
 // - The text is in that session's prompt and nowhere else. The message keeps the site and the number of words, and no answer,
 //   error or log of this route repeats any of it.
+//
+//   POST /browser/read-parts  {question, address, parts, gaps, drawing?}
+//
+// Parts of that page that the owner picked, each with a small picture, gaps they measured (D302), and a picture of the page with their drawing on it (D306): `./page-parts.ts`. They are
+// read in the same way and kept as little: the message keeps the site and how many there were.
+//
 // - Which pages are never offered (a password field, a site that forbids it) is the window's to know: `own-page-text.ts` there.
-import { ensureBrainMessage, pageReadDetail, pageSentDetail, updateBrainMessage } from "../brain/messages.js";
+import { ensureBrainMessage, pagePartsDetail, pageReadDetail, pageSentDetail, updateBrainMessage } from "../brain/messages.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { enqueueEvent } from "../loop/queue.js";
-import { TASK_MAX, cleanText } from "./looking.js";
+import { TASK_MAX, cleanText, pageGiven } from "./looking.js";
+import { partsGiven, readParts } from "./page-parts.js";
 import { startBrowserTask } from "./start.js";
 import type { BrowserTaskAsk } from "./start.js";
 
@@ -101,10 +108,21 @@ async function readPage(req: ContributedRouteRequest): Promise<ContributedRouteR
   // Refused, not cleaned: what goes must be what the owner was shown.
   if (typeof text !== "string" || text.trim() === "" || text.length > PAGE_TEXT_MAX || cleanText(text) !== text) return refuse(400, "bad_text", `text must be 1 to ${PAGE_TEXT_MAX} characters without hidden ones`);
   if (typeof cut !== "boolean") return refuse(400, "bad_cut", "cut must be true or false");
-  return start(req, question, { given: { site, text, cut } }, pageReadDetail({ site, words: countWords(text), cut }));
+  return start(req, question, { given: pageGiven({ site, text, cut }) }, pageReadDetail({ site, words: countWords(text), cut }));
+}
+
+async function readPageParts(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const { address, parts, gaps, drawing, question: asked } = bodyOf(req);
+  const question = questionOf(req, asked);
+  if (typeof question !== "string") return question;
+  if (address !== null && !maySend(address)) return refuse(400, "bad_address", "address must be null or a web address without a query, a fragment, a name or a password");
+  const read = readParts(parts, gaps, drawing);
+  if (read === undefined) return refuse(400, "bad_parts", "parts, gaps and drawing must be as Studio's window makes them");
+  return start(req, question, { given: partsGiven({ address, ...read }) }, pagePartsDetail({ site: address === null ? null : new URL(address).hostname, parts: read.parts.length, gaps: read.gaps.length, drawn: read.drawing !== null }));
 }
 
 export const askWrightRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "POST", path: "/browser/ask-wright", handler: askWright },
   { method: "POST", path: "/browser/read-page", handler: readPage },
+  { method: "POST", path: "/browser/read-parts", handler: readPageParts },
 ] satisfies ContributedRoute[]);

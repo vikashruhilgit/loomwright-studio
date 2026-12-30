@@ -1,14 +1,14 @@
 // The one way to start a browser task for a member (D230, step 5): by what the owner saved on that member's Edit form, read
 // now, so turning it Off holds from the next task on. The caller gives the task and at most a wish for a model; it can give
 // no limit, no site and no permission. `./looking.ts` runs what this lets through. A session asks through `./task-tool.ts`,
-// the owner's own press beside a page of theirs through `./ask-wright.ts` (D296, D299).
+// the owner's own press beside a page of theirs through `./ask-wright.ts` (D296, D299, D302).
 import { readAgentSettings } from "../agents/settings.js";
 import type { PageSent } from "../brain/messages.js";
 import type { ModelRow } from "../detect/models.js";
 import { chooseModel, typedMessageOf } from "./model-choice.js";
 import type { ModelChoice } from "./model-choice.js";
 import { startLooking } from "./looking.js";
-import type { LookingAnswer, LookingDeps, LookingParams, PageGiven } from "./looking.js";
+import type { Given, LookingAnswer, LookingDeps, LookingParams } from "./looking.js";
 
 export interface BrowserTaskAsk {
   readonly agent: string;
@@ -19,7 +19,7 @@ export interface BrowserTaskAsk {
   readonly session: number | "owner";
   readonly task: string;
   readonly page?: PageSent;
-  readonly given?: PageGiven;
+  readonly given?: Given;
   readonly wanted?: string | undefined;
   readonly models: readonly ModelRow[];
   /** The message it is asked for in: the report goes back there. */

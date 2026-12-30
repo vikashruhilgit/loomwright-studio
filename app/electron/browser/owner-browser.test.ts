@@ -1,6 +1,7 @@
 // The owner's own tabs over a stand-in Electron: what they ask for, what is refused, and where the page lies. The real one is tried
 // in `e2e/own-tabs.spec.ts`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { OwnPageStill } from "../../src/api/contract";
 import type { StudioWindow } from "../studio-window";
 
 type Listener = (...args: never[]) => unknown;
@@ -40,7 +41,7 @@ const electron = vi.hoisted(() => {
     constructor() { super(); made.push(this); }
     setWebRTCIPHandlingPolicy(policy: string): void { this.did.push(policy); }
     opener: object | null = null;
-    readonly mainFrame = { of: this, executeJavaScript: (code: string): Promise<void> => this.executeJavaScript(code) };
+    readonly mainFrame = { of: this, frames: [] as unknown[], executeJavaScript: (code: string): Promise<void> => this.executeJavaScript(code) };
     /** As Electron does it: the window is made at once, handed over, and only then goes anywhere. */
     setWindowOpenHandler(handler: Listener): void {
       this.openHandler = (asked) => {
@@ -75,7 +76,15 @@ const electron = vi.hoisted(() => {
     /** What the page's process answers to Studio's reader. */
     answer: () => Promise<unknown> = async () => undefined;
     readonly read: number[] = [];
-    executeJavaScriptInIsolatedWorld(world: number): Promise<unknown> { this.read.push(world); return this.answer(); }
+    /** Whether it says that it has drawn. */
+    drawn: () => Promise<unknown> = async () => true;
+    executeJavaScriptInIsolatedWorld(world: number, [script]: readonly { readonly code: string }[] = []): Promise<unknown> {
+      if (script?.code.startsWith("new Promise") === true) return this.drawn();
+      this.read.push(world); return this.answer(); }
+    /** A screen of twice the points. */
+    picture: () => Promise<unknown> = async () => image(200, 160);
+    readonly pictures: number[] = [];
+    capturePage(): Promise<unknown> { this.pictures.push(this.read.length); return this.picture(); }
     title = "";
     getTitle(): string { return this.title; }
     isLoading(): boolean { return false; }
@@ -93,6 +102,12 @@ const electron = vi.hoisted(() => {
     setAudioMuted(muted: boolean): void { this.muted = muted; this.did.push(muted ? "mute" : "unmute"); }
     isAudioMuted(): boolean { return this.muted; }
     isCurrentlyAudible(): boolean { return this.audible; }
+    /** How it is drawn: undefined as it is. */
+    small: { readonly scale: number; readonly viewSize: { readonly width: number; readonly height: number } } | undefined = undefined;
+    enableDeviceEmulation(how: { readonly scale: number; readonly viewSize: { readonly width: number; readonly height: number } }): void { this.small = how; this.did.push("small"); }
+    crashed = false;
+    isCrashed(): boolean { return this.crashed; }
+    disableDeviceEmulation(): void { this.small = undefined; this.did.push("whole"); }
     close(): void { this.destroyed = true; }
   }
   const limits = new Map<FakeContents, Record<string, unknown>>();
@@ -104,10 +119,20 @@ const electron = vi.hoisted(() => {
       limits.set(this.webContents, options.webPreferences);
     }
     setBounds(bounds: unknown): void { this.bounds = bounds; }
+    getBounds(): unknown { return this.bounds; }
   }
   return { Emitter, FakeStore, WebContentsView, made, hooks, limits };
 });
+/** A made-up picture: all white, four bytes a pixel. */
+const image = vi.hoisted(() => (width: number, height: number, bytes: Buffer = Buffer.alloc(width * height * 4, 255)): Record<string, unknown> => ({
+  isEmpty: () => width === 0,
+  getSize: () => ({ width, height }),
+  resize: (to: { width: number; height: number }) => image(to.width, to.height),
+  toBitmap: () => bytes,
+  toDataURL: () => `data:image/png;base64,${bytes.toString("base64")}`,
+}));
 vi.mock("electron", () => ({
+  nativeImage: { createFromBitmap: (bytes: Buffer, { width, height }: { width: number; height: number }) => image(width, height, bytes) },
   WebContentsView: electron.WebContentsView,
   webContents: { fromFrame: (frame: { of: unknown }) => frame.of },
   session: { fromPartition: (...args: unknown[]) => (electron.hooks.partitions.push(args), (electron.hooks.store = new electron.FakeStore()), electron.hooks.stores.set(args[0], electron.hooks.store), electron.hooks.store) },
@@ -396,6 +421,74 @@ describe("tabs", () => {
     contents.emit("did-navigate", {}, "https://tidewater.example/");
     contents.emit("did-fail-load", {}, -101, "", "https://tidewater.example/", true);
     expect(tab()).toMatchObject({ page: true, trouble: null });
+  });
+
+  it("a first page that the owner stops says that it was stopped, not that they may be offline", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    await settled();
+    const contents = electron.made[0] as (typeof electron.made)[number];
+    contents.emit("did-start-loading");
+    browser.act({ do: "stop", tab: 1 });
+    contents.emit("did-fail-provisional-load", {}, -3, "", "https://tidewater.example/", true);
+    contents.emit("did-stop-loading");
+    expect(tab()).toMatchObject({ loading: false, address: "https://tidewater.example/", trouble: { reason: "stopped", instead: true } });
+    browser.act({ do: "reload", tab: 1 });
+    await settled();
+    expect(tab()).toMatchObject({ trouble: null });
+    expect(contents.loads).toEqual(["https://tidewater.example/", "https://tidewater.example/"]);
+    contents.emit("did-stop-loading");
+    expect(tab()?.trouble?.reason).toBe("could-not-load");
+  });
+
+  it("Stop holds for the address before the last one too, and on the way from the empty page", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    browser.act({ do: "stop", tab: 1 });
+    await settled();
+    expect(electron.made.flatMap((one) => one.loads)).toEqual([]);
+    const contents = await opened("https://a.example/");
+    const id = tab(1)?.id;
+    contents.can = { back: true, forward: false };
+    contents.emit("did-navigate", {}, "https://b.example/");
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://b.example/", true);
+    let move = (): boolean => false;
+    contents.executeJavaScript = (async () => {
+      move = () => {
+        let stopped = false;
+        contents.emit("will-navigate", { url: "https://b.example/", initiator: contents.mainFrame, preventDefault: () => (stopped = true) });
+        return stopped;
+      };
+    }) as never;
+    browser.act({ do: "reload", tab: id });
+    await settled();
+    browser.act({ do: "stop", tab: id });
+    expect(move()).toBe(true);
+    // Going back is a new way, and ends as one.
+    browser.act({ do: "back", tab: id });
+    contents.emit("did-start-loading");
+    contents.emit("did-navigate", {}, "https://a.example/");
+    contents.emit("did-stop-loading");
+    expect(tab(1)).toMatchObject({ loading: false, trouble: null, address: "https://a.example/" });
+  });
+
+  it("a page that crashed, was loaded again and is stopped says that it was stopped", async () => {
+    const contents = await opened("https://a.example/");
+    contents.emit("render-process-gone");
+    browser.act({ do: "reload", tab: 1 });
+    contents.emit("did-start-loading");
+    browser.act({ do: "stop", tab: 1 });
+    expect(tab()).toMatchObject({ loading: false, trouble: { reason: "stopped", instead: true } });
+  });
+
+  it("one that is stopped before it could set out never sets out", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    browser.act({ do: "stop", tab: 1 });
+    await settled();
+    expect(electron.made.flatMap((one) => one.loads)).toEqual([]);
+    expect(tab()).toMatchObject({ loading: false, trouble: { reason: "stopped", instead: true } });
   });
 
   it("pages are silent while Studio has no window", async () => {
@@ -2547,5 +2640,255 @@ describe("the text of the open page, for the owner to send (D299)", () => {
     expect(await browser.read(id, AT)).toEqual({ ok: false, why: "unread" });
     expect(electron.made.flatMap((made) => made.read)).toEqual([]);
     expect(contents.read).toEqual([]);
+  });
+});
+
+describe("the open page held still, for the owner to pick parts of (D302)", () => {
+  const AT = "https://tidewater.example/";
+  const laid = (more: object = {}): object => ({ address: AT, password: false, width: 100, height: 80, scale: 1, frames: 1, covers: [[10, 10, 30, 20]], parts: [{ kind: "button", text: "Tide\ntable", at: [40, 40, 60, 50], width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15 }], ...more });
+  const on = async (...answers: unknown[]): Promise<(typeof electron.made)[number]> => {
+    const contents = await opened(AT);
+    contents.url = AT;
+    browser.put({ x: 0, y: 0, width: 100, height: 80 }, "over");
+    await settled();
+    contents.answer = async () => (answers.length > 1 ? answers.shift() : answers[0]);
+    return contents;
+  };
+  const pixel = (still: OwnPageStill, x: number, y: number): number[] => (still.ok ? [...Buffer.from(still.picture.split(",")[1] ?? "", "base64").subarray((y * still.width + x) * 4, (y * still.width + x) * 4 + 4)] : []);
+
+  it("is one picture in points with the fields covered, and the parts in it", async () => {
+    const contents = await on(laid());
+    const still = await browser.still(tab()?.id, AT);
+    expect(still).toMatchObject({ ok: true, width: 100, height: 80, scale: 1, parts: [{ kind: "button", text: "Tide table", width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15, at: { x: 40, y: 40, width: 20, height: 10 } }] });
+    for (const [x, y] of [[10, 10], [29, 19], [9, 9], [30, 20]] as const) expect(pixel(still, x, y)).toEqual([0x9a, 0x92, 0x8b, 0xff]);
+    for (const [x, y] of [[8, 10], [31, 10], [20, 8], [20, 21], [0, 0]] as const) expect(pixel(still, x, y)).toEqual([255, 255, 255, 255]);
+    // Asked before the picture and after it.
+    expect([contents.read.length, contents.pictures]).toEqual([2, [1]]);
+  });
+
+  it("is in the points of Studio's window when the owner made that larger", async () => {
+    await on(laid());
+    window.webContents.zoom = 1.25;
+    browser.put({ x: 0, y: 0, width: 100, height: 80 }, "over");
+    expect(await browser.still(tab()?.id, AT)).toMatchObject({ ok: true, width: 100, height: 80, scale: 1 });
+  });
+
+  it("isn't made while the page has a frame that couldn't be found", async () => {
+    const contents = await on(laid());
+    contents.mainFrame.frames = [{}];
+    expect(await browser.still(tab()?.id, AT)).toMatchObject({ ok: true });
+    contents.mainFrame.frames = [{}, {}];
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+  });
+
+  it("is taken only once the page has drawn what it says", async () => {
+    const contents = await on(laid());
+    const order: string[] = [];
+    contents.drawn = async () => (order.push("drawn"), true);
+    contents.answer = async () => (order.push("asked"), laid());
+    contents.picture = async () => (order.push("picture"), image(200, 160));
+    await browser.still(tab()?.id, AT);
+    expect(order).toEqual(["drawn", "asked", "drawn", "picture", "asked"]);
+    contents.drawn = async () => undefined;
+    contents.pictures.length = 0;
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+    expect(contents.pictures).toEqual([]);
+  });
+
+  it("is taken again when a field moved meanwhile, and given up when the page doesn't come to rest", async () => {
+    const moved = (n: number): object => laid({ covers: [[10, 10 + n, 30, 20 + n]] });
+    const contents = await on(moved(0), moved(5), moved(5));
+    const still = await browser.still(tab()?.id, AT);
+    expect(contents.pictures).toEqual([1, 2]);
+    expect([pixel(still, 20, 10)[0], pixel(still, 20, 24)[0]]).toEqual([255, 0x9a]);
+    let n = 0;
+    contents.answer = async () => moved(n++);
+    contents.pictures.length = 0;
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+    expect(contents.pictures).toHaveLength(4);
+    // A field that only then came.
+    contents.answer = async () => laid({ covers: Array.from({ length: n++ }, () => [1, 1, 5, 5]) });
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+  });
+
+  it("is not made of a page with a password, a forbidden one, a kept tab, another page or another tab", async () => {
+    const contents = await on(laid({ password: true }));
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "password" });
+    expect(contents.pictures).toEqual([]);
+    contents.answer = async () => laid();
+    for (const [id, address] of [[99, AT], [tab()?.id, "https://tidewater.example/other"], [tab()?.id, undefined]] as const) expect(await browser.still(id, address)).toEqual({ ok: false, why: "unread" });
+    contents.picture = async () => ((contents.url = "https://www.linkedin.com/"), image(200, 160));
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "forbidden" });
+    contents.url = AT;
+    for (const picture of [async () => image(0, 0), () => Promise.reject(new Error("High tide"))]) {
+      contents.picture = picture;
+      expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+    }
+    contents.pictures.length = 0;
+    const id = tab()?.id as number;
+    browser.move(id, "kept");
+    await settled();
+    for (const made of electron.made) made.answer = async () => laid();
+    expect(await browser.still(id, AT)).toEqual({ ok: false, why: "unread" });
+    expect(electron.made.flatMap((made) => made.pictures)).toEqual([]);
+  });
+});
+
+describe("the page in a corner (D307)", () => {
+  const CORNER = { x: 560, y: 300, width: 360, height: 226 };
+  /** Two tabs, the second in front and then in the corner of another screen. */
+  async function cornered(): Promise<readonly (typeof electron.made)[number][]> {
+    const [first, second] = [await opened(), await opened("https://weather.example/")];
+    browser.put(PLACE, "none");
+    browser.act({ do: "corner", tab: 2 });
+    browser.put(null, "none");
+    expect(browser.put(CORNER, "none", true)).toBe(true);
+    return [first, second] as never;
+  }
+  const mouse = (contents: (typeof electron.made)[number], type: string): boolean => {
+    let stopped = false;
+    contents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type, button: "left" });
+    return stopped;
+  };
+
+  it("is drawn as wide as it was, only smaller, and lies over Studio until the owner closes it", async () => {
+    const [, page] = await cornered();
+    const view = window.views.at(-1) as View;
+    expect([view.webContents, view.bounds]).toEqual([page, CORNER]);
+    expect(page?.small).toMatchObject({ viewSize: { width: 700, height: Math.round((226 * 700) / 360) }, scale: 360 / 700 });
+    expect(browser.state().corner).toEqual({ tab: 2, muted: false });
+    // Something must stay in sight there.
+    expect(browser.put(null, "none", true)).toBe(false);
+    expect(window.views).toEqual(["studio"]);
+    browser.put(CORNER, "none", true);
+    browser.act({ do: "corner-end", tab: 2 });
+    expect(window.views).toEqual(["studio"]);
+    expect(page?.small).toBeUndefined();
+    expect(browser.state()).not.toHaveProperty("corner");
+    expect(browser.put(CORNER, "none", true)).toBe(false);
+  });
+
+  it("is whole on the Browser screen, also before the window says that the corner is over", async () => {
+    const [, page] = await cornered();
+    browser.put(PLACE, "none");
+    expect((window.views.at(-1) as View).bounds).toEqual(PLACE);
+    expect(page?.small).toBeUndefined();
+    expect(browser.state()).not.toHaveProperty("corner");
+  });
+
+  it("is made whole also if it went on to another page while it was out of sight", async () => {
+    const [, page] = await cornered();
+    browser.put(null, "none", true);
+    page?.emit("did-navigate", {}, "https://weather.example/two");
+    browser.put(PLACE, "none");
+    expect(page?.did.filter((did) => did === "whole")).toHaveLength(1);
+  });
+
+  it("asks nothing of a page that crashed", async () => {
+    const [, page] = await cornered();
+    if (page === undefined) return;
+    page.crashed = true;
+    page.emit("render-process-gone");
+    expect(browser.state()).not.toHaveProperty("corner");
+    expect(page.did).not.toContain("whole");
+  });
+
+  it("a press just after it went by itself isn't Studio's, only where it was, and one after the owner closed it is", async () => {
+    const click = (x: number, y: number): boolean => {
+      let stopped = false;
+      window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type: "mouseDown", x, y });
+      return stopped;
+    };
+    await cornered();
+    browser.put(null, "none", true);
+    // The bar above it, 32 high, goes too.
+    expect([click(600, 400), click(100, 400), click(600, 269), click(600, 267)]).toEqual([true, false, true, false]);
+    // Back again: its bar takes presses at once.
+    browser.put(CORNER, "none", true);
+    expect(click(600, 280)).toBe(false);
+    browser.act({ do: "corner-end", tab: 2 });
+    expect(click(600, 400)).toBe(false);
+    browser.put(PLACE, "none");
+    browser.act({ do: "corner", tab: 2 });
+    browser.put(null, "none");
+    browser.put(CORNER, "none", true);
+    browser.put(PLACE, "none");
+    expect(click(600, 400)).toBe(false);
+  });
+
+  it("a press from before is no longer good for a copy or a window", async () => {
+    const page = await opened();
+    browser.put(PLACE, "none");
+    mouse(page, "mouseDown");
+    mouse(page, "mouseUp");
+    page.emit("input-event", {}, { type: "mouseDown" });
+    page.emit("input-event", {}, { type: "mouseUp" });
+    browser.act({ do: "corner", tab: 1 });
+    browser.put(null, "none");
+    browser.put(CORNER, "none", true);
+    expect(page.openHandler({ url: "https://weather.example/", disposition: "foreground-tab", referrer: { url: "", policy: "strict-origin-when-cross-origin" }, features: "" } as never)).toEqual({ action: "deny" });
+    expect(browser.state().tabs).toHaveLength(1);
+  });
+
+  it("is drawn small again after it went on to another page", async () => {
+    const [, page] = await cornered();
+    const times = (): number => page?.did.filter((did) => did === "small").length ?? 0;
+    expect(times()).toBe(1);
+    page?.emit("did-navigate", {}, "https://weather.example/two");
+    expect(times()).toBe(2);
+  });
+
+  it("gets the wheel, no click and no key, and never the keyboard", async () => {
+    const [, page] = await cornered();
+    if (page === undefined) return;
+    expect(["mouseWheel", "mouseMove", "mouseDown", "mouseUp", "contextMenu"].map((type) => mouse(page, type))).toEqual([false, false, true, true, true]);
+    expect(press(page, { key: "a" })).toBe(true);
+    page.emit("focus");
+    expect(browser.state().keyboard).toBe(false);
+    expect(window.webContents.focused).toBeGreaterThan(0);
+    expect(browser.swipe("back")).toBe(false);
+    browser.act({ do: "corner-end", tab: 2 });
+    browser.put(PLACE, "none");
+    expect(mouse(page, "mouseDown")).toBe(false);
+  });
+
+  it("its sound can be turned off, and comes back with the page", async () => {
+    const [, page] = await cornered();
+    browser.act({ do: "corner-mute", tab: 2 });
+    expect([page?.muted, browser.state().corner?.muted]).toEqual([true, true]);
+    browser.act({ do: "corner-mute", tab: 1 });
+    expect(page?.muted).toBe(true);
+    browser.act({ do: "corner-end", tab: 2 });
+    expect(page?.muted).toBe(false);
+  });
+
+  it("only the open tab goes there, never one that stays signed in or has no page, and one at a time", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "corner", tab: 1 });
+    expect(browser.state()).not.toHaveProperty("corner");
+    browser.act({ do: "close", tab: 1 });
+    await opened();
+    await opened("https://weather.example/");
+    browser.put(PLACE, "none");
+    browser.act({ do: "corner", tab: 2 });
+    expect(browser.state()).not.toHaveProperty("corner");
+    browser.act({ do: "corner", tab: 3 });
+    browser.act({ do: "pick", tab: 2 });
+    browser.act({ do: "corner", tab: 2 });
+    expect(browser.state().corner?.tab).toBe(2);
+  });
+
+  it("ends with its page, its tab or the window", async () => {
+    for (const end of [(page: (typeof electron.made)[number]) => page.emit("render-process-gone"), () => browser.act({ do: "close", tab: browser.state().corner?.tab }), () => window.emit("close")]) {
+      const page = await opened();
+      browser.put(PLACE, "none");
+      browser.act({ do: "corner", tab: browser.state().open });
+      browser.put(null, "none");
+      browser.put(CORNER, "none", true);
+      expect(browser.state().corner).toBeDefined();
+      end(page);
+      expect(browser.state()).not.toHaveProperty("corner");
+      expect(window.views).toEqual(["studio"]);
+    }
   });
 });

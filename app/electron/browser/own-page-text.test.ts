@@ -42,8 +42,9 @@ describe("a page's text", () => {
 
   it("is cleaned by the kernel's own rules", () => {
     const rules = (path: string): string[] | null => readFileSync(join(import.meta.dirname, path), "utf8").match(/^const (?:HIDING|MARKS|LINKING) =\s+.*$|withoutHidden = .*$/gm);
-    expect(rules("own-page-text.ts")).toHaveLength(4);
-    expect(rules("own-page-text.ts")).toEqual(rules("../../../kernel/src/browser/looking.ts"));
+    const ours = "../../src/api/hidden-characters.ts";
+    expect(rules(ours)).toHaveLength(4);
+    expect(rules(ours)).toEqual(rules("../../../kernel/src/browser/looking.ts"));
   });
 
   it.each(["\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}", "\u0645\u0650\u06cc\u200c\u062e", "\u0647\u200d.", "\u1000\u103a\u200c\u1000", "\u1820\u180b"])("leaves %s as it is written", (text) => {
