@@ -2,7 +2,7 @@
 // "Ask Wright" beside the owner's page (D296): what goes, when nothing can, and what is said after the press.
 import { act, cleanup, fireEvent, render, screen as page, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ApiResult, OwnTab, StudioBridge } from "../../api/contract";
+import type { ApiResult, OwnPageText, OwnTab, OwnTabsBridge, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { AskWright, addressToSend } from "./AskWright";
@@ -159,5 +159,117 @@ describe("asking", () => {
     fireEvent.pointerDown(document.body);
     expect(page.queryByTestId("ask-popup")).toBeNull();
     expect(sent()).toEqual([]);
+  });
+});
+
+describe("the text of the page (D299)", () => {
+  const TEXT = "Harbour Books\nNew Year's Eve, 9 to 2";
+  const READ: OwnPageText = { ok: true, site: "harbourbooks.example", text: TEXT, words: 243, cut: false };
+  let reads: number[];
+  const given = (answer: () => Promise<OwnPageText>): void => {
+    reads = [];
+    const ownTabs: OwnTabsBridge = { get: async () => ({ tabs: [], open: 1, keyboard: false }), act: async () => undefined, place: async () => true, onState: () => () => undefined, read: (id) => (reads.push(id), answer()) };
+    api = { ...fake.bridge, ownTabs };
+    fake.route("POST /browser/read-page", () => ok({ task: 7, message: 40 }));
+  };
+  const posted = (): unknown[] => fake.requestsTo("POST /browser/read-page").map((r) => r.req.body);
+  const radio = (name: string): HTMLInputElement => page.getByRole<HTMLInputElement>("radio", { name });
+  const ADDRESS = "Wright opens this address in its own page, signed out";
+  const PAGE = "Let Wright read this page";
+  const send = (): HTMLButtonElement => page.getByRole<HTMLButtonElement>("button", { name: "Send the text" });
+
+  it("the address is chosen at first; the text is read once and goes only when the owner picks it and presses, as it was shown", async () => {
+    given(async () => READ);
+    await open();
+    expect(reads).toEqual([1]);
+    expect([radio(ADDRESS).checked, radio(PAGE).checked]).toEqual([true, false]);
+    expect(document.body.textContent).toContain("The text of this whole page goes to Claude, about 240 words.");
+    expect(page.queryByTestId("ask-text")).toBeNull();
+    fireEvent.click(page.getByRole("button", { name: "See the text" }));
+    // Looking at it chooses nothing.
+    expect(radio(ADDRESS).checked).toBe(true);
+    const shown = page.getByTestId("ask-text").textContent;
+    expect(shown).toBe(TEXT);
+    fireEvent.change(field(), { target: { value: " When is it open? " } });
+    fireEvent.click(radio(PAGE));
+    expect(page.queryByRole("button", { name: "Send the address" })).toBeNull();
+    expect([posted(), sent()]).toEqual([[], []]);
+    await act(async () => void fireEvent.click(send()));
+    expect(posted()).toEqual([{ question: "When is it open?", site: "harbourbooks.example", text: shown, cut: false }]);
+    expect(sent()).toEqual([]);
+    expect(page.getByRole("status").textContent).toBe("Wright reads the text now. The answer comes in Chat.");
+    expect(reads).toEqual([1]);
+  });
+
+  it("the address still goes alone when the owner leaves it chosen", async () => {
+    given(async () => READ);
+    await open();
+    fireEvent.change(field(), { target: { value: "When?" } });
+    await act(async () => void fireEvent.click(button()));
+    expect(sent()).toEqual([{ question: "When?", address: SHOP, cut: false }]);
+    expect(posted()).toEqual([]);
+  });
+
+  it.each([
+    ["password", "Not on this page: it has a password field."],
+    ["forbidden", "Not on this site: it forbids reading by programs."],
+    ["empty", "Not on this page: Studio found no text on it."],
+    ["unread", "Not now: Studio couldn't read this page."],
+  ] as const)("can't be picked when the answer is %s, and says why", async (why, words) => {
+    given(async () => ({ ok: false, why }));
+    await open();
+    expect(page.getByText(words)).toBeTruthy();
+    expect([radio(PAGE).disabled, radio(ADDRESS).checked]).toEqual([true, true]);
+    expect(page.queryByRole("button", { name: "See the text" })).toBeNull();
+  });
+
+  it("can't be picked while the page is read, nor when the reading fails", async () => {
+    let fail = (): void => undefined;
+    given(() => new Promise((_, no) => (fail = () => no(new Error("gone")))));
+    await open();
+    expect(radio(PAGE).disabled).toBe(true);
+    await act(async () => fail());
+    expect(page.getByText("Not now: Studio couldn't read this page.")).toBeTruthy();
+  });
+
+  it("isn't read while Wright may not browse", async () => {
+    given(async () => READ);
+    fake.route("GET /agents/:id/edit", () => ok({ values: { browser: { access: "off" } } }));
+    await open();
+    expect(reads).toEqual([]);
+  });
+
+  it("goes also from a page whose address is too long to send, and a very long page says that only its beginning goes", async () => {
+    given(async () => ({ ...READ, words: 10_412, cut: true }));
+    await open(tab(`https://harbourbooks.example/${"a".repeat(1_100)}`));
+    expect(document.body.textContent).toContain("Its first 10,400 words or so go to Claude.");
+    fireEvent.change(field(), { target: { value: "When?" } });
+    expect(button().disabled).toBe(true);
+    fireEvent.click(radio(PAGE));
+    expect(page.queryByText("This address is too long to send.")).toBeNull();
+    await act(async () => void fireEvent.click(send()));
+    expect(posted()).toEqual([expect.objectContaining({ cut: true })]);
+  });
+
+  it("closing it drops the text, and the next opening reads the page again", async () => {
+    given(async () => READ);
+    await open();
+    fireEvent.click(page.getByRole("button", { name: "See the text" }));
+    fireEvent.click(page.getByRole("button", { name: "Close" }));
+    expect(document.body.textContent).not.toContain("New Year's Eve");
+    await act(async () => void fireEvent.click(page.getByRole("button", { name: "Ask Wright" })));
+    expect(reads).toEqual([1, 1]);
+  });
+
+  it("a refusal keeps the question and the text, and never repeats the text", async () => {
+    given(async () => READ);
+    fake.route("POST /browser/read-page", () => refused(409, { error: "busy", message: "x" }));
+    await open();
+    fireEvent.change(field(), { target: { value: "When?" } });
+    fireEvent.click(radio(PAGE));
+    await act(async () => void fireEvent.click(send()));
+    expect(page.getByRole("alert").textContent).toContain("The browser is on another task.");
+    expect([field().value, radio(PAGE).checked]).toEqual(["When?", true]);
+    expect(page.getByRole("alert").textContent).not.toContain("Harbour");
   });
 });

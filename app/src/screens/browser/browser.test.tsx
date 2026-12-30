@@ -410,3 +410,30 @@ describe("the page in the window", () => {
     expect(placeOf(box)).toBeNull();
   });
 });
+
+describe("a task that reads the text of a page the owner sent (D299)", () => {
+  const reads = (fields: Partial<BrowserTask> = {}): BrowserTask => task({ task: "When is it open? (the text of a page on harbourbooks.example)", limits: { pages: 0, tokens: 200_000, pause_seconds: 0, minutes: 10 }, pages: 0, ...fields });
+
+  it("says so in the row and offers Stop, but no page to show and no steps", async () => {
+    const fake = kernel([reads()], { wright: "public" }, []);
+    render(
+      <>
+        <BrowserRow api={fake.bridge} />
+        <TaskBody api={fake.bridge} />
+      </>,
+    );
+    expect(await page.findByText("The text of a page you sent")).toBeTruthy();
+    expect(page.getByTestId("browser-row").textContent).toContain("Wright is reading");
+    expect(page.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(page.queryByRole("button", { name: "Show it" })).toBeNull();
+    expect(page.queryByRole("region", { name: "What it did" })).toBeNull();
+    expect(document.body.textContent).not.toContain("0 pages");
+  });
+
+  it("afterwards says only what it used", async () => {
+    const fake = kernel([reads({ status: "done", outcome: "reported", ended_at: at })], { wright: "public" }, []);
+    render(<TaskBody api={fake.bridge} />);
+    expect(await page.findByText("1,000 tokens used")).toBeTruthy();
+    expect(page.queryByText("It opened no page.")).toBeNull();
+  });
+});

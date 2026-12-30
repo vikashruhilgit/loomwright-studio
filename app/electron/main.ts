@@ -12,7 +12,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
-import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
+import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnPageText, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
@@ -358,7 +358,7 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
       return updateOf === undefined ? { state: "none" } : updateOf(word);
     });
   }
-  // The owner's own tabs (D263). Addresses, titles and states go to Studio's window, never a page's content.
+  // The owner's own tabs (D263). Addresses, titles and states go to Studio's window. A page's text only when the owner asks Wright about it (D299).
   ipcMain.handle(CHANNELS.ownTabsGet, async (event): Promise<OwnTabsState> => {
     if (!fromOwner(event)) throw new Error("refused");
     return ownTabs?.state() ?? { tabs: [], open: null, keyboard: false };
@@ -370,6 +370,10 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.ownTabsPlace, async (event, place: unknown, cover: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
     return ownTabs?.put(place, cover) ?? false;
+  });
+  ipcMain.handle(CHANNELS.ownTabsRead, async (event, tab: unknown): Promise<OwnPageText> => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return ownTabs?.read(tab) ?? { ok: false, why: "unread" };
   });
   // The sites the owner stays signed in to (D283).
   ipcMain.handle(CHANNELS.keptTabsGet, async (event): Promise<KeptTabsState> => {

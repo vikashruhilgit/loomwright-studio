@@ -153,6 +153,13 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 - The question becomes a message of a new chat in the transaction that records the started session, so a refusal leaves none. It has no session and no answer of its own: the report follows it, as above. Its `text` is the question alone, because whatever reads a message takes that for the owner's words. The address is in its `detail`, after `page_sent: `, or `page_sent_cut: ` when a part was left out (`pageSent` in `brain/messages.ts`). A quoted chat gives it as a note of Studio's, `GET /browser/tasks/:id` gives no `asked` for it, and there is no Reply under it.
 - If the session manager refuses, the address is taken out of the task's record again.
 
+**The text of such a page** ([D299](../decisions/D299.md)): `POST /browser/read-page` takes a question, the site's name, the text and `cut`, from the window only. Everything above holds, with these differences:
+
+- `own-page-text.ts` in the app reads the page, once, when the pop-up opens, in a JavaScript world of its own. `cleanPageText` holds the answer to the limits and takes hidden characters out before the owner sees it. The kernel refuses a text that still has any.
+- It is a browser task with a page limit of 0 (`given` in `looking.ts`). `READING_POLICY` has the report tool alone, and `openBrowser` isn't called, so the app opens nothing.
+- The text is in the session's prompt, wrapped as data, and nowhere else. The message's `detail` is `page_read: <words> <site>`, or `page_read_cut: …` (`pageRead` in `brain/messages.ts`).
+- The app doesn't offer it on a page with a password field or on a site of `site-list.ts`, and never reads a kept tab. The kernel can't check that.
+
 **For the owner only,** a session is refused on all three:
 
 | Route | What it gives |
@@ -198,7 +205,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 `app/electron/browser/owner-browser.ts` (D263). A browser for a person, apart from Wright's: it shares only the check of addresses (`addresses.ts`) and the kind of proxy (`guard-proxy.ts`), each with its own copy running. Built so far: open a tab, type an address or words to search for, back, forward, reload, close. It is on in every unpackaged run, and in the installed app on the Mac (`mayHaveOwnTabs`).
 
-**Nobody but the owner's window hears of a tab,** unless the owner sends an address with "Ask Wright" ([above](#starting-a-task-from-chat)). Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
+**Nobody but the owner's window hears of a tab,** unless the owner sends an address or a text with "Ask Wright" ([above](#starting-a-task-from-chat)). Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
 
 **Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. A tab is kept only by the owner's word behind the eye ([the wallet](wallet.md#the-signed-in-sites)). In the installed app that is off (`mayKeepSignIns`), so there every tab is an ordinary one. The rules:
 
@@ -250,7 +257,7 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 **What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to the search engine chosen in Settings, This Mac: DuckDuckGo unless the owner picks Google, Bing, Brave or Ecosia (`SEARCH_ENGINES`). The list is fixed, because whatever stands there gets every search.
 
-**Not built yet:** Ask Wright, the camera and microphone question, downloads, PDFs, full screen, sign-in windows in tabs that stay signed in, and receipts or print views that a page writes into an empty window.
+**Not built yet:** the camera and microphone question, downloads, PDFs, full screen, sign-in windows in tabs that stay signed in, and receipts or print views that a page writes into an empty window.
 
 Tests: `owner-browser.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
 

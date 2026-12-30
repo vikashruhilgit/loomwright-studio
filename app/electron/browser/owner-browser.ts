@@ -1,7 +1,8 @@
 // The owner's own browser (D263): their tabs, beside Wright's browser (`browser.ts`) and apart from it. Nothing is shared but the
 // check of addresses and the kind of proxy, so nothing had to be loosened for Wright.
 //
-// - No session knows of it. It isn't given to `kernel-link.ts`, and it never logs. Titles and addresses go to Studio's window alone.
+// - No session knows of it. It isn't given to `kernel-link.ts`, and it never logs. Titles and addresses go to Studio's window alone, and so
+//   does a page's text, which is read only when the owner asks Wright about that page (`own-page-text.ts`).
 // - Its stores are in memory: no tab or cookie outlives Studio. What is saved of a kept one is `signed-in.ts`'s.
 // - Each tab has one of two stores, each with its own cookies and its own proxy: `own` for ordinary pages, `kept` for sites the owner
 //   stays signed in to. A page never changes store by itself, and no link leads from `own` to `kept`.
@@ -13,12 +14,13 @@ import { createHash } from "node:crypto";
 import { WebContentsView, session, webContents } from "electron";
 import type { BaseWindow, HandlerDetails, Input, MouseInputEvent, Session, WebContents, WebFrameMain, WebPreferences, WindowOpenHandlerResponse } from "electron";
 import { OWN_TAB_REASONS } from "../../src/api/contract";
-import type { OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState, SearchEngine } from "../../src/api/contract";
+import type { OwnPageText, OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState, SearchEngine } from "../../src/api/contract";
 import type { StudioWindow } from "../studio-window";
 import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
+import { PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, mayNotRead } from "./own-page-text";
 import { placeIn } from "./place-in";
 import { siteAt } from "./signed-in";
 import { addressFor, isSearch } from "./typed";
@@ -47,6 +49,8 @@ const MOST_PLACES = 5_000;
 export const MOST_TABS = 30;
 const LONGEST_TYPED = 8_192;
 const LONGEST_TITLE = 200;
+/** A page that is stuck answers nothing. */
+const READ_MS = 5_000;
 /** A new window counts as the owner's own only this soon after their click or key, and once for each. */
 const OWN_PRESS_MS = 2_000;
 const ABORTED = -3;
@@ -85,6 +89,8 @@ export interface OwnerBrowser {
   readonly act: (raw: unknown) => void;
   /** Where the open tab's page goes, in the window's own pixels, or null; and what Studio draws over it (`PageCover`). Answers whether it is there. */
   readonly put: (place: unknown, cover: unknown) => boolean;
+  /** The text of the page in the open tab, for the window alone. Never of a kept tab. */
+  readonly read: (tab: unknown) => Promise<OwnPageText>;
   /** The swipe between pages. False when no page of the owner's is on screen. */
   readonly swipe: (way: "back" | "forward") => boolean;
   /** Call it for each window of Studio. */
@@ -1153,6 +1159,22 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       const there = settle();
       if (cover === "dialog" && keyboard === "page") giveKeyboardBack(true);
       return there;
+    },
+    read: async (id) => {
+      const tab = byId(open);
+      const page = tab?.page;
+      const unread: OwnPageText = { ok: false, why: "unread" };
+      if (tab === undefined || tab.id !== id || tab.store !== stores.own || tab.trouble?.instead === true || page === undefined || page.contents.isDestroyed()) return unread;
+      const no = mayNotRead(page.contents.getURL());
+      if (no !== undefined) return no;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<undefined>((done) => (timer = setTimeout(done, READ_MS, undefined)));
+      const raw: unknown = await Promise.race([page.contents.executeJavaScriptInIsolatedWorld(TEXT_WORLD, [{ code: PAGE_TEXT_SCRIPT }]).catch(() => undefined), late]);
+      clearTimeout(timer);
+      if (tab.page !== page || page.contents.isDestroyed()) return unread;
+      // Where it is now: the text counts only if it came from there.
+      const address = page.contents.getURL();
+      return mayNotRead(address) ?? cleanPageText(raw, address);
     },
     swipe: (way) => {
       const tab = byId(open);

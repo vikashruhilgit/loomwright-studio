@@ -11,6 +11,7 @@ import type { FixtureKernel } from "./fixture-kernel";
 import { browserScene } from "./fixtures/browser-page";
 import { startOwnPages } from "./fixtures/own-pages";
 import type { OwnPages } from "./fixtures/own-pages";
+import { SEEN, TEXT_PAGE } from "./fixtures/page-text";
 import { fetchAhead } from "./fixtures/fetch-ahead";
 
 const FORM = `<form method="post" action="/sent"><input name="q" value="1"></form>`;
@@ -27,13 +28,14 @@ test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-tabs-"));
   output = "";
   asked = [];
-  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
+  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/text": TEXT_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
   const scene = browserScene("idle");
   kernel = await startFixtureKernel({
     routes: {
       "GET /browser/tasks": () => ({ status: 200, body: scene.tasks }),
       "GET /agents": () => ({ status: 200, body: scene.agents }),
       "GET /agents/:id/edit": ({ params }) => ({ status: 200, body: scene.edit(params.id ?? "") }),
+      "POST /browser/read-page": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
       "POST /browser/ask-wright": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
     },
   });
@@ -236,6 +238,39 @@ test("Ask Wright sends the question and the address the owner was shown, by the 
   expect(posts().slice(before.length)).toEqual(["/browser/ask-wright"]);
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
   await expect.poll(order).toEqual(["studio", "page"]);
+});
+
+test("Let Wright read this page: the owner sees the text, and it goes by the press, without what is typed or hidden", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/text?token=secret-77ab");
+  await expect.poll(order).toEqual(["studio", "page"]);
+  await inside("document.querySelector('textarea').value = 'TYPED now'; 1");
+  await page.getByRole("button", { name: "Ask Wright" }).click();
+  const pick = page.getByRole("radio", { name: "Let Wright read this page" });
+  await expect(pick).toBeEnabled();
+  await expect(pick).not.toBeChecked();
+  await page.getByRole("button", { name: "See the text" }).click();
+  const shown = (await page.getByTestId("ask-text").textContent()) ?? "";
+  expect(SEEN.length).toBeGreaterThan(15);
+  expect(SEEN.filter((words) => !shown.includes(words))).toEqual([]);
+  expect(shown.match(/(?:TYPED|HIDDEN|FRAME|CLOSED)[^\n]*/g)).toBeNull();
+  // What the page says from now on doesn't count.
+  await inside("document.body.prepend('LATER 77ab'); 1");
+  await page.getByLabel("Your question about this page").fill("What is on it?");
+  await pick.check();
+  expect(asked).toEqual([]);
+  expect(JSON.stringify(kernel.requests)).not.toContain("SEEN");
+  await page.getByRole("button", { name: "Send the text" }).click();
+  await expect(page.getByText("Wright reads the text now. The answer comes in Chat.")).toBeVisible();
+  expect(asked).toEqual([{ question: "What is on it?", site: "one.test", text: shown, cut: false }]);
+  expect(JSON.stringify(asked)).not.toContain("77ab");
+  await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
+  await go("http://one.test/sign-in");
+  await expect(box()).toHaveAttribute("data-there", "");
+  await page.getByRole("button", { name: "Ask Wright" }).click();
+  await expect(page.getByText("Not on this page: it has a password field.")).toBeVisible();
+  await expect(pick).toBeDisabled();
+  await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
 });
 
 test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {

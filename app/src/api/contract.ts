@@ -414,6 +414,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/browser/tasks/:id", origin: "d230" },
   { method: "POST", path: "/browser/tasks/:id/stop", origin: "d230" },
   { method: "POST", path: "/browser/ask-wright", origin: "d230" },
+  { method: "POST", path: "/browser/read-page", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
   { method: "PUT", path: "/power/keep-awake", origin: "d222" },
@@ -3102,6 +3103,7 @@ export interface ContractRouteMap {
   "GET /browser/tasks/:id": Route<NoQuery, undefined, BrowserTaskResponse>;
   "POST /browser/tasks/:id/stop": Route<NoQuery, undefined, { readonly stopped: boolean }>;
   "POST /browser/ask-wright": Route<NoQuery, AskWrightBody, AskWrightResponse>;
+  "POST /browser/read-page": Route<NoQuery, ReadPageBody, AskWrightResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
   "GET /approvals/:id/standing-answer": Route<NoQuery, undefined, CardStandingResponse>;
@@ -6040,12 +6042,22 @@ export interface WindowPlace {
 /** What Studio draws over the page: nothing, something the owner can leave alone, or a dialog, which also takes the keyboard. */
 export type PageCover = "none" | "over" | "dialog";
 
+/**
+ * The text of the page the owner has open, as it would go to Wright (D299), or why it can't: it has a password field, its site forbids
+ * reading by programs, it has no text, or it couldn't be read. A site's own words: text only, and to the kernel only by the owner's press.
+ */
+export type OwnPageText =
+  | { readonly ok: true; readonly site: string; readonly text: string; readonly words: number; /** The page is longer than what goes. */ readonly cut: boolean }
+  | { readonly ok: false; readonly why: "password" | "forbidden" | "empty" | "unread" };
+
 /** `window.api.ownTabs`. The main process has the pages; the window has what it draws around them. */
 export interface OwnTabsBridge {
   get(): Promise<OwnTabsState>;
   act(action: OwnTabsAction): Promise<void>;
   /** Where the open tab's page goes, or null, and what lies over that place. Answers whether the page is there. */
   place(place: WindowPlace | null, cover: PageCover): Promise<boolean>;
+  /** Reads the open tab's page once, for the owner to see. Never a kept tab's. Optional: a window without it offers only the address. */
+  read?(tab: number): Promise<OwnPageText>;
   onState(listener: (state: OwnTabsState) => void): () => void;
 }
 
@@ -7401,6 +7413,14 @@ export interface AskWrightBody {
   readonly question: string;
   readonly address: string;
   /** A part after `?` or `#` was left out, so Wright may see another page. */
+  readonly cut: boolean;
+}
+/** D299: `POST /browser/read-page`, the other way: the text of that page, as the owner was shown it. The kernel keeps none of it. */
+export interface ReadPageBody {
+  readonly question: string;
+  readonly site: string;
+  readonly text: string;
+  /** The page was longer, and only its beginning goes. */
   readonly cut: boolean;
 }
 export interface AskWrightResponse {

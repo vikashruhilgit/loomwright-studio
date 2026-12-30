@@ -18,7 +18,7 @@ import { LivePage } from "./LivePage";
 import { setPageView, useOnScreen, usePageView } from "./page-view";
 import type { BrowserPart } from "./part";
 import { act } from "./own-tabs";
-import { endedText, pageNow, pagesText, shortAddress, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
+import { endedText, pageNow, pagesText, readsText, shortAddress, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
 
 const go = (hash: string): void => {
   window.location.hash = hash;
@@ -29,14 +29,15 @@ export function BrowserRow({ api, talk }: { readonly api: StudioBridge; readonly
   const { seen } = useSteps(api, running);
   const stopping = useStopping(running?.id);
   const onScreen = useOnScreen();
+  const text = readsText(running);
   const page = onScreen === null ? pageNow(seen?.steps) : shortAddress(onScreen);
-  const view = usePageView(running?.id);
+  const view = usePageView(readsText(running) ? undefined : running?.id);
   return (
     <header className="browser-row" data-working={running === undefined ? undefined : ""} data-testid="browser-row">
       <h1 className="vh">Browser</h1>
       <WrightMark />
-      <b>{running === undefined ? "Wright" : page === undefined ? `${name} is starting` : `${name} is reading`}</b>
-      <span className="browser-row-address">{running === undefined ? "Not working in the browser" : page}</span>
+      <b>{running === undefined ? "Wright" : page === undefined && !text ? `${name} is starting` : `${name} is reading`}</b>
+      <span className="browser-row-address">{running === undefined ? "Not working in the browser" : text ? "The text of a page you sent" : page}</span>
       {talk}
       {running === undefined || view === undefined ? null : view === "background" ? (
         <button type="button" className="browser-row-act" onClick={() => setPageView(running.id, "page")}>
@@ -117,7 +118,10 @@ function Task({ api, task, name }: { readonly api: StudioBridge; readonly task: 
           {task.status === "done" ? "See the answer" : "Back to Chat"}
         </Button>
       </div>
-      {seen !== undefined ? (
+      {readsText(task) ? (
+        // It opened nothing, so there are no steps.
+        task.status === "running" ? null : <p className="browser-quiet">{countText(task.tokens)} tokens used</p>
+      ) : seen !== undefined ? (
         <Steps steps={seen.steps} task={shown} />
       ) : failure !== undefined ? (
         <ReadSentence latest={failure} step={{ action: "Read what the browser did", request: "GET /browser/tasks/:id" }} down="What it did shows here once the kernel is back.">
@@ -185,7 +189,7 @@ function Idle() {
 export function TaskBody({ api }: { readonly api: StudioBridge }) {
   const { known, running, newest, name, error } = useBrowserNow(api);
   const may = useAnyoneMay(api);
-  const view = usePageView(running?.id);
+  const view = usePageView(readsText(running) ? undefined : running?.id);
   if (!known) {
     return error === undefined ? (
       <Loading text="Reading the browser's tasks…">
