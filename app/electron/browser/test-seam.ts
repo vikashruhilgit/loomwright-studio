@@ -21,6 +21,8 @@ export interface BrowserTestSetup {
   readonly limits?: Partial<BrowserLimits>;
   /** For the signed-in sites: a program that stands in for the wallet's helper, and how long until they lock. */
   readonly wallet?: { readonly program: string; readonly idleMs?: number };
+  /** Lets the page into the window on a system that isn't in `PROVEN_ON`: for the test that proves it. */
+  readonly showAnywhere?: true;
 }
 
 export interface BrowserSeam {
@@ -29,6 +31,7 @@ export interface BrowserSeam {
   readonly siteCheck: SiteCheck | undefined;
   readonly limits: BrowserLimits;
   readonly wallet: BrowserTestSetup["wallet"];
+  readonly showAnywhere: boolean;
 }
 
 export function browserTestSeam(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): BrowserSeam | undefined {
@@ -54,5 +57,6 @@ export function browserTestSeam(env: Readonly<Record<string, string | undefined>
     siteCheck: allow === undefined ? undefined : async (address) => (allow.includes(new URL(address).hostname) ? { allowed: true } : { allowed: false, message: "Not on the test's list." }),
     limits: { ...LIMITS, ...setup.limits },
     wallet: setup.wallet,
+    showAnywhere: setup.showAnywhere === true,
   };
 }

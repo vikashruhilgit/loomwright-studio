@@ -12,6 +12,7 @@ import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup, Vet } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
+import { handsOff } from "./hands-off";
 import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrollScript, searchScript } from "./page-reader";
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
@@ -49,7 +50,10 @@ export interface StudioBrowser {
   follow(linkId: string): Promise<BrowserResult<PageInfo>>;
   /** Asks the page's own search box for `words`, by the address its form leads to: nothing is typed, and the page's code never runs. */
   search(words: string): Promise<BrowserResult<PageInfo>>;
-  /** Moves the live page into `window`, at `bounds`. Call again to move or resize it. It goes back by itself when the window closes. */
+  /**
+   * Moves the live page into `window`, at `bounds`. Call again to move or resize it. It goes back by itself when the window closes.
+   * Unless the owner uses the pages it fails until the first `open` is done, and whenever input can't be kept off the page.
+   */
   show(window: BaseWindow, bounds: Rectangle): BrowserResult<undefined>;
   hide(): BrowserResult<undefined>;
   /** From now on only these sites open, `www.` or not, also by a redirect or when a page moves itself. Null: any the site rules allow. */
@@ -70,7 +74,7 @@ export interface StudioBrowserOptions {
   readonly limits?: BrowserLimits;
   /** Where sites store things. Without `persist:` in front it is in memory only. */
   readonly partition?: string;
-  /** The owner types and clicks in its pages while they are shown, instead of only watching them. */
+  /** The owner types and clicks in its pages while they are shown. Otherwise they only watch: their mouse, wheel and keys never reach the page, and one that can't be kept so is never shown. */
   readonly used: boolean;
 }
 
@@ -94,6 +98,8 @@ interface Page {
   timer: NodeJS.Timeout | undefined;
   /** Set while the page is in Studio's window. */
   shownIn: { readonly window: BaseWindow; readonly leave: () => void } | undefined;
+  /** Input is kept off it. Only when the owner just watches. */
+  untouchable: boolean;
   /** The page's text is there and can be read. */
   ready: boolean;
   status: number;
@@ -265,23 +271,29 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       const address = withoutFragment(details.url);
       const passed = current.passed === address;
       current.passed = undefined;
-      void (passed ? Promise.resolve(undefined) : gate(address)).then(async (refusal) => {
-        if (refusal === undefined && page === current) {
-          if (redirected && current.move !== undefined) current.move.address = address;
-          else await beginMove(ses, current, details.id, address);
-        }
+      void (passed ? Promise.resolve(undefined) : gate(address)).then((refusal) => {
         if (page !== current) return answer({ cancel: true });
         if (refusal !== undefined) {
           current.refusal = refusal;
           refused(refusal.reason, refusal.site);
-        } else current.heading = hostOf(address);
+        }
         answer({ cancel: refusal !== undefined });
       });
     });
     ses.webRequest.onBeforeSendHeaders((details, answer) => {
       const what = unasked(details.requestHeaders);
       if (what === "worker") refused("background-worker");
-      answer({ cancel: what !== undefined });
+      if (what !== undefined) return answer({ cancel: true });
+      const current = page;
+      if (details.resourceType !== "mainFrame" || current === undefined) return answer({});
+      // Only here is it known that the page moves: a page fetched ahead looked the same until now.
+      const address = withoutFragment(details.url);
+      const redirected = current.move?.id === details.id;
+      if (redirected && current.move !== undefined) current.move.address = address;
+      void (redirected ? Promise.resolve() : beginMove(ses, current, details.id, address)).then(() => {
+        if (page === current) current.heading = hostOf(address);
+        answer({ cancel: page !== current });
+      });
     });
     // A move that led nowhere. The page that made it stays, and pays for what came in: counted apart until now, the two
     // together can be over the limit with nothing more to come.
@@ -401,7 +413,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     view.setBounds({ x: 0, y: 0, ...START_SIZE });
     const contents = view.webContents;
     lockContents(contents, proxy);
-    const made: Page = { keepsMouse: keepMouse(contents, home, used), view, contents, home, proxy, timer: undefined, shownIn: undefined, ready: false, status: 0, bytes: 0, move: undefined, cutOff: false, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
+    const made: Page = { keepsMouse: keepMouse(contents, home, used), view, contents, home, proxy, timer: undefined, shownIn: undefined, untouchable: false, ready: false, status: 0, bytes: 0, move: undefined, cutOff: false, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
     const live = (): boolean => page === made;
     const changed = (): void => {
       made.version += 1;
@@ -547,6 +559,14 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
         else end(why.reason);
         return why;
       }
+      if (!used && !target.untouchable) {
+        // Before `opened` is told: from then on the page may be shown.
+        const held = await within(limits.answerMs, "not-answering", handsOff(target.contents, () => {
+          target.untouchable = false;
+          if (page === target) hide();
+        }), "not-answering");
+        target.untouchable = held.ok && held.value;
+      }
       if (page !== target) return failure("crashed");
       target.ready = true;
       const info = { address: target.contents.getURL(), title: target.contents.getTitle(), status: target.status };
@@ -615,8 +635,8 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     },
     show(window, bounds) {
       const target = page;
-      // Rather no page than one that takes Studio's mouse, should an Electron come without the way to keep it (`window-mouse.ts`).
-      if (target === undefined || window.isDestroyed() || !target.keepsMouse()) return failure("no-page");
+      // Rather no page than one that takes the owner's input, or Studio's mouse, should an Electron come without the way to keep it (`window-mouse.ts`).
+      if (target === undefined || window.isDestroyed() || (!used && !target.untouchable) || !target.keepsMouse()) return failure("no-page");
       if (target.shownIn?.window !== window) {
         // `close`, not `closed`: by then the window has taken the page with it.
         const back = (): void => void hide();

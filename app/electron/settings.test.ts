@@ -319,7 +319,14 @@ describe("a patch from the renderer", () => {
     for (const patch of refused) expect(validatePatch(patch)).toBeUndefined();
   });
 
-  it("reads only the two known keys back from the file", () => {
+  it("knows where a browser task starts, and a wrong value there loses nothing else", () => {
+    expect(validatePatch({ browserTasks: "window" })).toEqual({ browserTasks: "window" });
+    expect(validatePatch({ browserTasks: "elsewhere" })).toBeUndefined();
+    expect(parseStoredPreferences('{"notifications":false,"theme":"dark","browserTasks":"window"}')).toEqual({ notifications: false, theme: "dark", browserTasks: "window" });
+    expect(parseStoredPreferences('{"notifications":false,"theme":"dark","browserTasks":7}')).toEqual({ notifications: false, theme: "dark" });
+  });
+
+  it("reads only the known keys back from the file", () => {
     expect(parseStoredPreferences('{"notifications":false,"theme":"dark","launchAtLogin":true}')).toEqual({ notifications: false, theme: "dark" });
   });
 });

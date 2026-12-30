@@ -22,7 +22,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { app, nativeTheme, shell } from "electron";
-import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../src/api/contract";
+import type { AppPreferences, AppPreferencesPatch, BrowserTaskPlace, ThemePreference } from "../src/api/contract";
 import { writeAtomically } from "./write-atomically";
 
 export const PREFS_DIR_ENV = "STUDIO_APP_PREFS_DIR";
@@ -37,6 +37,8 @@ export const THEMES: readonly ThemePreference[] = ["system", "light", "dark"];
 export interface StoredPreferences {
   readonly notifications: boolean;
   readonly theme: ThemePreference;
+  /** Where a browser task starts (D230). Absent is the background: a file from before this setting has none. */
+  readonly browserTasks?: BrowserTaskPlace;
 }
 
 export const DEFAULT_PREFERENCES: StoredPreferences = Object.freeze({ notifications: true, theme: "system" });
@@ -57,6 +59,8 @@ export interface FakeOsState {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isTheme = (value: unknown): value is ThemePreference => typeof value === "string" && (THEMES as readonly string[]).includes(value);
 
+const isTaskPlace = (value: unknown): value is BrowserTaskPlace => value === "background" || value === "window";
+
 /** Reads `prefs.json`'s text: the defaults for anything that is not exactly a valid file. */
 export function parseStoredPreferences(text: string | undefined): StoredPreferences {
   if (text === undefined) return DEFAULT_PREFERENCES;
@@ -67,25 +71,27 @@ export function parseStoredPreferences(text: string | undefined): StoredPreferen
     return DEFAULT_PREFERENCES;
   }
   if (!isRecord(parsed) || typeof parsed.notifications !== "boolean" || !isTheme(parsed.theme)) return DEFAULT_PREFERENCES;
-  return { notifications: parsed.notifications, theme: parsed.theme };
+  return { notifications: parsed.notifications, theme: parsed.theme, ...(isTaskPlace(parsed.browserTasks) ? { browserTasks: parsed.browserTasks } : {}) };
 }
 
-const PATCH_KEYS = ["launchAtLogin", "notifications", "theme"] as const;
+const PATCH_KEYS = ["launchAtLogin", "notifications", "theme", "browserTasks"] as const;
 
 /** A patch the renderer sent, or `undefined` when it is anything but known keys with valid values. Never throws. */
 export function validatePatch(patch: unknown): AppPreferencesPatch | undefined {
   if (!isRecord(patch)) return undefined;
   for (const key of Object.keys(patch)) if (!(PATCH_KEYS as readonly string[]).includes(key)) return undefined;
-  const { launchAtLogin, notifications, theme } = patch;
+  const { launchAtLogin, notifications, theme, browserTasks } = patch;
   if (launchAtLogin !== undefined && typeof launchAtLogin !== "boolean") return undefined;
   if (notifications !== undefined && typeof notifications !== "boolean") return undefined;
   if (theme !== undefined && !isTheme(theme)) return undefined;
+  if (browserTasks !== undefined && !isTaskPlace(browserTasks)) return undefined;
   // A key that is present must carry a value: `{ theme: undefined }` is not a patch.
   for (const key of Object.keys(patch)) if (patch[key] === undefined) return undefined;
   return {
     ...(launchAtLogin === undefined ? {} : { launchAtLogin }),
     ...(notifications === undefined ? {} : { notifications }),
     ...(theme === undefined ? {} : { theme }),
+    ...(browserTasks === undefined ? {} : { browserTasks }),
   };
 }
 
@@ -231,6 +237,7 @@ export function createPreferences(options: PreferencesOptions): Preferences {
     launchAtLogin: await readLoginItem(),
     notifications: stored.notifications,
     theme: stored.theme,
+    ...(stored.browserTasks === undefined ? {} : { browserTasks: stored.browserTasks }),
   });
 
   return {
@@ -245,10 +252,11 @@ export function createPreferences(options: PreferencesOptions): Preferences {
         const valid = validatePatch(patch);
         if (valid === undefined) return snapshot();
         if (valid.launchAtLogin !== undefined) await setLoginItem(valid.launchAtLogin);
-        const next: StoredPreferences = { notifications: valid.notifications ?? stored.notifications, theme: valid.theme ?? stored.theme };
+        const place = valid.browserTasks ?? stored.browserTasks;
+        const next: StoredPreferences = { notifications: valid.notifications ?? stored.notifications, theme: valid.theme ?? stored.theme, ...(place === undefined ? {} : { browserTasks: place }) };
         let why: string | undefined;
-        const chosen = valid.notifications !== undefined || valid.theme !== undefined;
-        if (next.notifications !== stored.notifications || next.theme !== stored.theme || (unsaved && chosen)) {
+        const chosen = valid.notifications !== undefined || valid.theme !== undefined || valid.browserTasks !== undefined;
+        if (next.notifications !== stored.notifications || next.theme !== stored.theme || next.browserTasks !== stored.browserTasks || (unsaved && chosen)) {
           // The theme first: it takes effect at once, before the file is written.
           nativeTheme.themeSource = next.theme;
           stored = next;

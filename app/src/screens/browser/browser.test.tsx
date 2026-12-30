@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen as page, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SCREENS, screenForHash } from "../../App";
-import type { BrowserStep, BrowserTask, BrowserTaskAsked } from "../../api/contract";
+import type { WindowPlace, BrowserStep, BrowserTask, BrowserTaskAsked } from "../../api/contract";
 import { readDraft, writeDraft } from "../../shell/navigation";
 import { NAV_GLYPHS, Sidebar } from "../../shell/Sidebar";
 import { placeName } from "../../shell/place-name";
@@ -13,6 +13,8 @@ import { menubarActions } from "../menubar/MenubarHost";
 import type { ScreenDefinition } from "../types";
 import { DockSign } from "./DockSign";
 import { BrowserScreen, browserNav, screen, shownParts } from "./index";
+import { placeOf } from "./OwnPage";
+import { openBrowser } from "./page-view";
 import type { BrowserPart } from "./part";
 import { TabList } from "./TabList";
 import { BrowserRow, TaskBody } from "./TaskPart";
@@ -240,5 +242,171 @@ describe("the words", () => {
     expect(pageNow([])).toBeUndefined();
     expect(endedText(task({ status: "stopped", outcome: "owner" }))).toBe("You stopped this");
     expect(endedText(task({ status: "failed", outcome: "toString" }))).toBe("It failed and gave no report");
+  });
+});
+
+describe("the page in the window", () => {
+  const RUN = [task()];
+  /** A main process that shows the page wherever it is told to, once `opened`. */
+  function shows(fake: FakeBridge, { can = true, waits = false, start }: { can?: boolean; waits?: boolean; start?: "window" } = {}) {
+    const placed: (WindowPlace | null)[] = [];
+    const listeners = new Set<(address: string | null) => void>();
+    const answers: string[] = [];
+    let ask = (): void => undefined;
+    fake.bridge.browser = {
+      can: async () => can,
+      place: async (place) => (placed.push(place), place !== null),
+      onShown: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
+    };
+    fake.bridge.quit = { waits: async () => waits, onAsked: (listener) => ((ask = listener), () => undefined), answer: async (how) => void answers.push(how) };
+    if (start !== undefined) fake.prefsState = { ...fake.prefsState, browserTasks: start };
+    return { placed, answers, shown: (address: string | null) => act(() => listeners.forEach((listener) => listener(address))), quit: () => act(() => ask()) };
+  }
+  function Everything({ api }: { readonly api: FakeBridge["bridge"] }) {
+    return (
+      <>
+        <BrowserRow api={api} />
+        <div className="content">
+          <TaskBody api={api} />
+        </div>
+        <DockSign api={api} />
+      </>
+    );
+  }
+  const BOX = { left: 240, top: 40, right: 1000, bottom: 700, x: 240, y: 40, width: 760, height: 660 } as DOMRect;
+  const real = Element.prototype.getBoundingClientRect;
+  beforeEach(() => void (Element.prototype.getBoundingClientRect = () => BOX));
+  afterEach(() => void (Element.prototype.getBoundingClientRect = real));
+  const row = () => within(page.getByTestId("browser-row"));
+
+  it("starts in the background; Show it brings it, and Move to background takes it away again", async () => {
+    const fake = kernel(RUN);
+    const { placed } = shows(fake);
+    render(<Everything api={fake.bridge} />);
+    fireEvent.click(await row().findByRole("button", { name: "Show it" }));
+    await waitFor(() => expect(placed).toEqual([{ x: 240, y: 40, width: 760, height: 660 }]));
+    await waitFor(() => expect(page.queryByText("Opening the page…")).toBeNull());
+    expect(page.queryByTestId("browser-task")).toBeNull();
+    fireEvent.click(row().getByRole("button", { name: "Move to background" }));
+    expect(placed.at(-1)).toBeNull();
+    expect(await page.findByTestId("browser-task")).toBeTruthy();
+    expect(row().getByRole("button", { name: "Show it" })).toBeTruthy();
+  });
+
+  it("What it did takes the page's place and gives it back", async () => {
+    const fake = kernel(RUN);
+    const { placed } = shows(fake);
+    render(<Everything api={fake.bridge} />);
+    fireEvent.click(await row().findByRole("button", { name: "Show it" }));
+    const list = row().getByRole("button", { name: "What it did" });
+    fireEvent.click(list);
+    expect(list.getAttribute("aria-pressed")).toBe("true");
+    expect(placed.at(-1)).toBeNull();
+    expect(await page.findByRole("region", { name: "What it did" })).toBeTruthy();
+    fireEvent.click(list);
+    await waitFor(() => expect(placed.at(-1)).not.toBeNull());
+  });
+
+  it("stays where it is while the owner is asked something over it", async () => {
+    const fake = kernel(RUN);
+    const { placed, answers, quit } = shows(fake);
+    render(<Everything api={fake.bridge} />);
+    fireEvent.click(await row().findByRole("button", { name: "Show it" }));
+    await waitFor(() => expect(placed).toHaveLength(1));
+    quit();
+    const card = page.getByRole("alertdialog", { name: "A browser task is still working" });
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close the window", "Quit anyway", "Cancel"]);
+    // Longer than the box is looked at again.
+    await act(async () => void (await new Promise((done) => setTimeout(done, 250))));
+    expect(placed).toHaveLength(1);
+    expect(page.getByTestId("browser-live").dataset.there).toBe("");
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    expect(answers).toEqual(["cancel"]);
+    expect(page.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("names the page that is really there, also when it moved itself", async () => {
+    const fake = kernel(RUN);
+    const { shown } = shows(fake);
+    render(<Everything api={fake.bridge} />);
+    fireEvent.click(await row().findByRole("button", { name: "Show it" }));
+    await page.findByTestId("browser-live");
+    shown("https://elsewhere.example/in");
+    expect(row().getByText("elsewhere.example/in")).toBeTruthy();
+    fireEvent.click(row().getByRole("button", { name: "Move to background" }));
+    expect(row().queryByText("elsewhere.example/in")).toBeNull();
+  });
+
+  it("asks about quitting in a window that opened after the question", async () => {
+    const fake = kernel(RUN);
+    shows(fake, { waits: true });
+    render(<Everything api={fake.bridge} />);
+    expect(await page.findByRole("alertdialog", { name: "A browser task is still working" })).toBeTruthy();
+  });
+
+  it("has no control where the page can't be shown, and never asks for it", async () => {
+    const fake = kernel(RUN);
+    const { placed } = shows(fake, { can: false, start: "window" });
+    window.location.hash = "#/chat";
+    render(<Everything api={fake.bridge} />);
+    expect(await page.findByTestId("browser-task")).toBeTruthy();
+    await act(async () => void (await new Promise((done) => setTimeout(done, 20))));
+    expect(row().getAllByRole("button").map((b) => b.textContent)).toEqual(["Stop"]);
+    expect(placed).toEqual([]);
+    expect(window.location.hash).toBe("#/chat");
+  });
+
+  it("set to start in the window: from Chat the window goes to it, but not while the owner is typing or is elsewhere", async () => {
+    for (const [hash, typing, goes] of [["#/chat", "", true], ["#/chat", "half a sent", false], ["#/team", "", false]] as const) {
+      window.location.hash = hash;
+      const fake = kernel(RUN);
+      const { placed } = shows(fake, { start: "window" });
+      const { unmount } = render(
+        <>
+          <input aria-label="box" defaultValue={typing} />
+          <Everything api={fake.bridge} />
+        </>,
+      );
+      page.getByLabelText("box").focus();
+      await row().findByRole("button", { name: "Move to background" });
+      expect(window.location.hash).toBe(goes ? "#/browser" : hash);
+      await waitFor(() => expect(placed).toHaveLength(1));
+      unmount();
+    }
+  });
+
+  it("the globe opens the page from any screen, also when pressed before the window knows the task", async () => {
+    const fake = kernel(RUN);
+    shows(fake);
+    window.location.hash = "#/team";
+    const { unmount } = render(<Everything api={fake.bridge} />);
+    fireEvent.click(await page.findByRole("button", { name: "Wright is using the browser" }));
+    expect(window.location.hash).toBe("#/browser");
+    expect(await row().findByRole("button", { name: "Move to background" })).toBeTruthy();
+    unmount();
+    openBrowser(fake.bridge, undefined);
+    render(<Everything api={fake.bridge} />);
+    expect(await row().findByRole("button", { name: "Move to background" })).toBeTruthy();
+  });
+
+  it("goes to Wright's tab, whichever of the owner's was open", () => {
+    const fake = kernel(RUN);
+    const acts: unknown[] = [];
+    fake.bridge.ownTabs = { get: async () => ({ tabs: [], open: null, keyboard: false }), act: async (action) => void acts.push(action), place: async () => false, onState: () => () => undefined };
+    openBrowser(fake.bridge, 7);
+    expect(acts).toEqual([{ do: "wright" }]);
+    expect(window.location.hash).toBe("#/browser");
+  });
+
+  it("stays inside the content's area when something above pushes it down", () => {
+    const at = (el: Element, rect: Partial<DOMRect>) => (el.getBoundingClientRect = () => rect as DOMRect);
+    const content = document.createElement("div");
+    content.className = "content";
+    const box = content.appendChild(document.createElement("div"));
+    at(content, { left: 200, top: 40, right: 1000, bottom: 700 });
+    at(box, { left: 200, top: 100, right: 1000, bottom: 760 });
+    expect(placeOf(box)).toEqual({ x: 200, y: 100, width: 800, height: 600 });
+    at(box, { left: 200, top: 700, right: 1000, bottom: 1_360 });
+    expect(placeOf(box)).toBeNull();
   });
 });

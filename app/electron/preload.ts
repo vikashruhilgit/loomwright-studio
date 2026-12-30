@@ -156,6 +156,16 @@ const api: StudioBridge = {
     // No argument: the main process opens its own data dir, never a path from here.
     revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
   },
+  browser: {
+    can: () => ipcRenderer.invoke(CHANNELS.browserCan) as Promise<boolean>,
+    place: (place: WindowPlace | null) => ipcRenderer.invoke(CHANNELS.browserPlace, place) as Promise<boolean>,
+    onShown: (listener: (address: string | null) => void) => listen(CHANNELS.browserShown, listener),
+  },
+  quit: {
+    waits: () => ipcRenderer.invoke(CHANNELS.quitWaits) as Promise<boolean>,
+    onAsked: (listener: () => void) => listen(CHANNELS.quitAsked, () => listener()),
+    answer: (how: "close" | "quit" | "cancel") => ipcRenderer.invoke(CHANNELS.quitAnswer, how) as Promise<void>,
+  },
   ...(WINDOWS ? windows : talking),
   ...(process.argv.includes(HAS_OWN_TABS) ? ownTabs : {}),
 };

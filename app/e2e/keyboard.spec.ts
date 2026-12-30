@@ -268,7 +268,7 @@ test("AC4: ? opens the Keyboard map from Tasks, its three tables match the keys,
   await expect(titleOf(page)).toHaveText("Keyboard map");
   await expect(byId(page, "titlebar-subtitle")).toHaveText("every shortcut and palette command");
   await expect(byId(page, KEYMAP.screen)).toBeFocused();
-  // It is no sidebar entry: twelve buttons, and the one marked is the screen it was opened from, Tasks.
+  // It is no sidebar entry: thirteen buttons, and the one marked is the screen it was opened from, Tasks.
   const nav = byId(page, "sidebar").getByRole("navigation", { name: "Screens" });
   await expect(nav.getByRole("button")).toHaveCount(13);
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);

@@ -57,6 +57,7 @@ import {
 import { KernelUpdateRow } from "../../shell/KernelUpdate";
 import { PowerSection } from "../power/PowerSection";
 import { FenceSection } from "./FenceSection";
+import { BrowserSection } from "./BrowserSection";
 import { LookSection } from "./LookSection";
 import { MicrophoneSection } from "./MicrophoneSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
@@ -352,6 +353,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
             <KernelUpdateRow api={api} />
           </ul>
         </section>
+        <BrowserSection api={api} preferences={preferences} />
         <PowerSection api={api} offline={offline} active={show("mac")} />
         </div>
         <div hidden={!show("talk")}>

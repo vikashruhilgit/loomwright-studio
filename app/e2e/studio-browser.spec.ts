@@ -189,6 +189,38 @@ test("moves into Studio's window and back without a reload, and survives that wi
   expect(requests.filter((r) => r === "site.test/")).toHaveLength(1);
 });
 
+test("the owner's wheel and keys never reach the page, while the task still scrolls it", async () => {
+  PAGES["site.test/"] = html(`<a href="/next">Next</a><div style="height:5000px"></div><script>window.n = 0; for (const kind of ["wheel", "keydown", "mousedown"]) addEventListener(kind, () => n++, true)</script>`);
+  PAGES["site.test/next"] = PAGES["site.test/"];
+  await start();
+  /** Input as Electron hands it to the page, over its middle. */
+  const poke = (ignore?: boolean): Promise<void> =>
+    (app as ElectronApplication).evaluate(async ({ webContents }, off) => {
+      const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"));
+      if (contents === undefined) throw new Error("no page");
+      if (off !== undefined) await contents.debugger.sendCommand("Input.setIgnoreInputEvents", { ignore: off });
+      contents.sendInputEvent({ type: "mouseWheel", x: 300, y: 300, deltaX: 0, deltaY: -300, canScroll: true });
+      contents.sendInputEvent({ type: "mouseDown", x: 300, y: 300, button: "left", clickCount: 1 });
+      contents.sendInputEvent({ type: "mouseUp", x: 300, y: 300, button: "left", clickCount: 1 });
+      contents.sendInputEvent({ type: "keyDown", keyCode: "a" });
+      await new Promise((done) => setTimeout(done, 500));
+    }, ignore);
+  await call("open", "http://site.test/");
+  expect(await show()).toBe(true);
+  await poke();
+  expect(await inPage("[n, scrollY]")).toEqual([0, 0]);
+  expect(await call("scroll", "down")).toMatchObject({ ok: true, value: { atEnd: false } });
+  expect(await inPage<number>("scrollY")).toBeGreaterThan(0);
+  // Still so on the next page.
+  await call("read");
+  await call("follow", "link-1");
+  await poke();
+  expect(await inPage("[n, scrollY]")).toEqual([0, 0]);
+  // The same input does arrive once Chromium is told to let it through.
+  await poke(false);
+  expect(await inPage<number>("n")).toBeGreaterThan(0);
+});
+
 test("a script whose page ends is told so, and why", async () => {
   PAGES["site.test/"] = html("ok");
   PAGES["site.test/slow"] = (_req, res) => void res.writeHead(200, { "Content-Type": "text/html" }).write(`<title>x</title>${"x".repeat(2_000)}`);
@@ -427,6 +459,8 @@ async function framesThatMovePage(): Promise<string[]> {
           if (press && word === undefined) {
             // `sendInputEvent` never reaches another site's frame; this takes a click's own road to whatever is under it.
             if (!contents.debugger.isAttached()) contents.debugger.attach();
+            // Wright's page takes no clicks at all; here one must land.
+            await contents.debugger.sendCommand("Input.setIgnoreInputEvents", { ignore: false });
             for (const type of ["mousePressed", "mouseReleased"]) await contents.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: 150, y: 100, button: "left", clickCount: 1 }).catch(() => undefined);
           }
           return { address: contents.getURL(), word };
@@ -478,7 +512,13 @@ test("a page is never fetched ahead of its opening", async () => {
   await call("open", "http://site.test/");
   // Chromium fetches ahead only for a page in sight.
   expect(await show()).toBe(true);
+  // Nor does the attempt count as leaving the page: what it was refused already isn't told a second time.
+  const knock = (): Promise<unknown> => inPage(`fetch("http://127.0.0.1:9/", { mode: "no-cors" }).catch(() => 1)`);
+  await knock();
+  await expect.poll(refusals).toEqual(["private-address"]);
   expect(await fetchAhead(app as ElectronApplication, "/next", { blocked: true })).toBe("PrefetchFailedNetError");
+  await knock();
+  expect(await refusals()).toEqual(["private-address"]);
   expect(purposes).toEqual([]);
   await inPage("setTimeout(() => { location = '/next' }, 0); 1");
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "moved", address: "http://site.test/next" });

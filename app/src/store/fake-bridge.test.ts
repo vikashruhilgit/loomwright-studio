@@ -16,4 +16,12 @@ describe("fakeBridge", () => {
     expect(fake.requests).toEqual([]);
     expect(await fake.bridge.request({ method: "POST", path: "/budget/alerts/:id/dismiss", params: { id: 2 } })).toEqual(ok({}));
   });
+
+  it("refuses a value the app's preferences don't know, and with it the whole patch", async () => {
+    const { bridge } = fakeBridge();
+    const before = await bridge.prefs?.get();
+    // @ts-expect-error not one of the two places a browser task works in
+    expect(await bridge.prefs?.set({ browserTasks: "corner", notifications: false })).toEqual(before);
+    expect(await bridge.prefs?.set({ browserTasks: "window" })).toEqual({ ...before, browserTasks: "window" });
+  });
 });

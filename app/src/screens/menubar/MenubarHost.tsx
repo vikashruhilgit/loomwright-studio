@@ -26,7 +26,7 @@
 // and renders nothing without one (`App.test.tsx` mounts it that way).
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import type { ApiRequest, ApiResult, StatusBody, StudioBridge } from "../../api/contract";
+import type { ApiRequest, ApiResult, BrowserTasksResponse, StatusBody, StudioBridge } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
 import type { Command, CommandRegistry } from "../../commands/registry";
 import { Dialog } from "../../components/Dialog/Dialog";
@@ -36,6 +36,7 @@ import { ToastStack } from "../../components/Toast/Toast";
 import type { ToastItem } from "../../components/Toast/Toast";
 import { liveStoreFor, useResource } from "../../store/react";
 import { printable } from "../approvals/printable";
+import { openBrowser } from "../browser/page-view";
 import { LINK_NOTHING_TITLE, linkTarget } from "./links";
 import { NOT_ALL_STOPPED, NOT_ALL_WAS_STOPPED, notStoppedFailure } from "./not-stopped";
 import { BROWSER_ROUTE, INVALID_LINK_ROUTE, notificationRoute, parseNavigateRoute } from "./state";
@@ -401,7 +402,8 @@ function Host({ api, registry, queue, actions }: HostProps) {
       }
       linkSeq.current += 1;
       if (route.kind === "browser") {
-        openHash("#/browser");
+        const tasks = liveStoreFor(api).getSnapshot().resources.get("browserTasks")?.data as BrowserTasksResponse | undefined;
+        openBrowser(api, tasks?.running ?? undefined);
         return;
       }
       const mine = linkSeq.current;

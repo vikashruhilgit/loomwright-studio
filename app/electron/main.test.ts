@@ -313,6 +313,8 @@ describe("the main window", () => {
 
   it("handles exactly the bridge's channels, and refuses a caller that is not its window", async () => {
     expect([...electron.handlers.keys()].sort()).toEqual([
+      "studio:browser:can",
+      "studio:browser:place",
       "studio:choose-folder",
       "studio:connection",
       "studio:feed:subscribe",
@@ -330,6 +332,8 @@ describe("the main window", () => {
       "studio:own-tabs:place",
       "studio:prefs:get",
       "studio:prefs:set",
+      "studio:quit:answer",
+      "studio:quit:waits",
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",

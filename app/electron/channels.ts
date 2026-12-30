@@ -81,6 +81,8 @@ export const CHANNELS = Object.freeze({
   homeDir: "studio:home-dir",
   /** Renderer -> main: the owner's folder picker (phase 8 item 18c); answers the chosen absolute path or `null`. Carries no argument. */
   chooseFolder: "studio:choose-folder",
+  /** Renderer -> main: where the page of a browser task goes in the window, or null for the background; the main process validates it. */
+  browserPlace: "studio:browser:place",
   /** Renderer -> main: where the first start on Windows is (`setup/`). Carries no argument. */
   setupGet: "studio:setup:get",
   /** Renderer -> main: one of `SETUP_ACTIONS`; the main process validates it. */
@@ -103,6 +105,16 @@ export const CHANNELS = Object.freeze({
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
   navigate: "studio:navigate",
+  /** Renderer -> main: whether this Studio may show that page at all. Carries no argument. */
+  browserCan: "studio:browser:can",
+  /** Renderer -> main: the owner's answer to the question on quit; anything unknown is Cancel. */
+  quitAnswer: "studio:quit:answer",
+  /** Main -> renderer: a browser task works, so ask before quitting. Carries nothing. */
+  quitAsked: "studio:quit:asked",
+  /** Renderer -> main: whether that question is waiting, for a window that has just opened. Carries no argument. */
+  quitWaits: "studio:quit:waits",
+  /** Main -> renderer: the address of that page while it is in the window, or null. Never its content. */
+  browserShown: "studio:browser:shown",
   /** Main -> renderer: one `TalkEvent`: words and states, never sound. */
   talkEvent: "studio:talk:event",
   /** Main -> renderer: one `PhraseTry`, while a phrase is being picked. */
@@ -156,6 +168,10 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.revealKernelLog,
   CHANNELS.homeDir,
   CHANNELS.chooseFolder,
+  CHANNELS.browserPlace,
+  CHANNELS.browserCan,
+  CHANNELS.quitAnswer,
+  CHANNELS.quitWaits,
   CHANNELS.setupGet,
   CHANNELS.setupPress,
   CHANNELS.kernelUpdateGet,

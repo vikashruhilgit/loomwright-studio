@@ -17,8 +17,12 @@ import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
 import { createBrowserLink } from "./browser/kernel-link";
-import { mayHaveOwnTabs, setUpBrowser, setUpOwnerBrowser, setUpSignedIn } from "./browser";
+import { createBrowserOnScreen } from "./browser/on-screen";
+import type { BrowserOnScreen } from "./browser/on-screen";
 import type { OwnerBrowser } from "./browser/owner-browser";
+import { createQuitQuestion } from "./browser/quit-question";
+import type { QuitQuestion } from "./browser/quit-question";
+import { mayHaveOwnTabs, mayShowPage, setUpBrowser, setUpOwnerBrowser, setUpSignedIn } from "./browser";
 import { CHANNELS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
@@ -90,7 +94,7 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, dataDir: string, setup: Setup | undefined, updateOf: ((word: "update" | "update start" | "update stop") => Promise<KernelUpdate>) | undefined, ownTabs: OwnerBrowser | undefined, owner: () => StudioWindow | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, onScreen: BrowserOnScreen, quitting: QuitQuestion, dataDir: string, setup: Setup | undefined, updateOf: ((word: "update" | "update start" | "update stop") => Promise<KernelUpdate>) | undefined, ownTabs: OwnerBrowser | undefined, owner: () => StudioWindow | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner()?.webContents;
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -135,6 +139,22 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.feedUnsubscribe, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     closeFeed();
+  });
+  ipcMain.handle(CHANNELS.browserPlace, async (event, place: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return onScreen.put(place);
+  });
+  ipcMain.handle(CHANNELS.browserCan, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return onScreen.can;
+  });
+  ipcMain.handle(CHANNELS.quitAnswer, async (event, answer: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    quitting.answer(answer);
+  });
+  ipcMain.handle(CHANNELS.quitWaits, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return quitting.waits();
   });
   // The one way out to the system browser. It answers `false` (never throws) for anything off the
   // allowlist, and for a kernel that is not connected, because the kernel's start page is only valid
@@ -419,7 +439,7 @@ async function main(): Promise<void> {
   const place = kept ? windowsKernelPlace(keeperDir()) : macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) });
   const kernel = createKernelConnection({ place, log });
   let window: StudioWindow | undefined;
-  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState): void => {
+  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState | string | null): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   // It starts the keeper once Studio's Linux is there. The keeper goes on when Studio is quit, and with it the kernel.
@@ -452,6 +472,17 @@ async function main(): Promise<void> {
   const ears = usesFakeOs(process.env, app.isPackaged)
     ? fakeEars(voiceDir)
     : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) });
+  const onScreen = createBrowserOnScreen({ can: mayShowPage(process.env, app.isPackaged, process.platform), browser, window: () => window, tell: (address) => send(CHANNELS.browserShown, address) });
+  const quitting = createQuitQuestion({
+    busy: browserLink.busy,
+    // A window that is still loading doesn't hear this, and asks by itself once it can draw the question (`quitWaits`).
+    ask: () => {
+      showWindow();
+      send(CHANNELS.quitAsked, null);
+    },
+    close: () => window?.close(),
+    quit: () => app.quit(),
+  });
   const phrases = createPhraseStore(voiceDir, usesFakeOs(process.env, app.isPackaged) ? fakeVaultThatAsks(() => existsSync(join(voiceDir(), "keychain-asks"))) : keychainVault);
   const approval = createVoiceApproval({
     kernel: (method, path, body) => kernel.voiceApproval(method, path, body),
@@ -515,14 +546,22 @@ async function main(): Promise<void> {
     });
     created.on("closed", () => {
       if (window === created) window = undefined;
+      onScreen.forget();
+      quitting.forget();
       voice.stop();
       quiet("stopped");
     });
-    // A page that reloads or crashes has lost its End talk button, so the talk ends with it.
+    // A page that reloads or crashes has lost its End talk button, so the talk ends with it. It has lost the frame of a
+    // browser task's page too, which would lie over whatever comes next.
     created.webContents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame && !details.isSameDocument) quiet("stopped");
+      if (!details.isMainFrame || details.isSameDocument) return;
+      quiet("stopped");
+      onScreen.forget();
     });
-    created.webContents.on("render-process-gone", () => quiet("stopped"));
+    created.webContents.on("render-process-gone", () => {
+      quiet("stopped");
+      onScreen.forget();
+    });
     void created.webContents.loadFile(join(app.getAppPath(), "dist", "index.html"));
     window = created;
     return created;
@@ -536,7 +575,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => window);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, onScreen, quitting, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => window);
   const links = registerDeepLinks({
     window: () => window,
     navigate: (route) => {
@@ -562,6 +601,7 @@ async function main(): Promise<void> {
   // The theme goes on before any window exists, so the first paint is already in the owner's theme.
   await prefs.load();
   void microphone.start();
+  powerMonitor.on("shutdown", () => quitting.pass());
   powerMonitor.on("suspend", () => quiet("asleep"));
   powerMonitor.on("lock-screen", () => quiet("locked"));
   // A screen that turns off without locking. Electron has no event of its own for it.
@@ -576,7 +616,8 @@ async function main(): Promise<void> {
     }, windows: WINDOWS });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`), browserAsked: browserLink.wake });
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
+    if (quitting.hold()) return event.preventDefault();
     browserLink.stop();
     ownTabs?.stop();
     void signedIn.lock();
@@ -591,7 +632,10 @@ async function main(): Promise<void> {
   // would be left to open Studio with, or to quit it.
   app.on("activate", showWindow);
   app.on("window-all-closed", () => {
-    if (process.platform !== "darwin" && !(WINDOWS && trayShown())) app.quit();
+    if (process.platform === "darwin" || (WINDOWS && trayShown())) return;
+    // The owner closed the last window, and here that ends Studio: there is nothing left to ask in.
+    quitting.pass();
+    app.quit();
   });
 }
 

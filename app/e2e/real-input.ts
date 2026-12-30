@@ -16,6 +16,9 @@ export type Key = keyof typeof KEYS;
 
 export interface RealInput {
   readonly click: (at: Spot) => Promise<void>;
+  readonly right: (at: Spot) => Promise<void>;
+  /** Down, five steps. */
+  readonly wheel: (at: Spot) => Promise<void>;
   readonly drag: (from: Spot, to: Spot) => Promise<void>;
   /** `held`: with the key that menus use, ⌘ on a Mac and Ctrl elsewhere. */
   readonly key: (key: Key, held?: "held") => Promise<void>;
@@ -28,6 +31,8 @@ export function realInput(): RealInput {
   if (process.platform === "linux") {
     return {
       click: ([x, y]) => run("xdotool", ["mousemove", x, y, "click", 1]),
+      right: ([x, y]) => run("xdotool", ["mousemove", x, y, "click", 3]),
+      wheel: ([x, y]) => run("xdotool", ["mousemove", x, y, "click", "--repeat", 5, "--delay", 40, 5]),
       drag: ([x, y], [toX, toY]) => {
         const steps = Array.from({ length: 10 }, (_, i) => ["mousemove", Math.round(x + ((toX - x) * (i + 1)) / 10), Math.round(y + ((toY - y) * (i + 1)) / 10), "sleep", 0.03]);
         return run("xdotool", ["mousemove", x, y, "mousedown", 1, "sleep", 0.2, ...steps.flat(), "sleep", 0.2, "mouseup", 1]);
@@ -41,6 +46,8 @@ export function realInput(): RealInput {
   const hands = (...args: (string | number)[]): Promise<void> => (windows ? run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(APP_DIR, "e2e", "windows-input.ps1"), ...args]) : run(tool, args));
   return {
     click: (at) => hands("click", ...at),
+    right: (at) => hands("right", ...at),
+    wheel: (at) => hands("wheel", ...at),
     drag: (from, to) => hands("drag", ...from, ...to),
     key: (key, held) => hands("key", KEYS[key][windows ? 1 : 0], ...(held === undefined ? [] : [windows ? "control" : "command"])),
   };
