@@ -111,6 +111,7 @@ describe("an ordinary tab", () => {
   it("names the site by its address, never by its title, and keeps it", async () => {
     await look(BOOKS);
     expect(said()).toContain("Studio can keep you signed in to harbourbooks.example, locked with your finger.");
+    expect(said()).toContain("If this site signs you in through another one, such as Google, someone at your computer may get back in through it without your finger.");
     expect(said()).not.toContain("Your bank");
     expect(said()).not.toContain("Asks for your finger first");
     await press("I'm signed in");

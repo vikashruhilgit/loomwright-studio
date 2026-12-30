@@ -155,7 +155,7 @@ export function siteOf(host: string): string {
 }
 const ownerOf = (cookie: JarCookie): string => siteOf(hostOf(cookie));
 /** Undefined for anything that isn't a web address. */
-function siteAt(address: string): string | undefined {
+export function siteAt(address: string): string | undefined {
   const url = URL.parse(address);
   return url !== null && /^https?:$/.test(url.protocol) && !url.hostname.endsWith(".") ? siteOf(url.hostname) : undefined;
 }
@@ -245,7 +245,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   let lastAsked: Promise<unknown> = Promise.resolve();
   let listed: readonly KeptSite[] = [];
   /** Where the tabs were that a lock closed. */
-  let parked: readonly string[] = [];
+  let parked: readonly { readonly address: string; readonly brought: boolean }[] = [];
   const listeners = new Set<() => void>();
   const tell = (): void => {
     for (const listener of listeners) listener();
@@ -356,7 +356,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const was = open;
     round += 1;
     open = false;
-    if (was) parked = [...tabs.tabs("kept").map(({ address }) => address).filter((address) => siteAt(address) !== undefined).map(plain), ...parked];
+    if (was) parked = [...tabs.tabs("kept").filter(({ address }) => siteAt(address) !== undefined).map(({ address, brought = false }) => ({ address: plain(address), brought })), ...parked];
     if (forget) parked = [];
     unlocking = undefined;
     clearTimeout(idle);
@@ -429,7 +429,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         // Only now, because `storeFor` needs the list. None loads before the owner picks it. What finds no room waits for the next unlock.
         const back = parked;
         parked = [];
-        parked = back.filter((address) => tabs.wait(address) === undefined);
+        parked = back.filter(({ address, brought }) => tabs.wait(address, brought) === undefined);
         tell();
         return DONE;
       } catch {
@@ -664,7 +664,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       return no("failed");
     }
     const names = namesOf([one]);
-    parked = parked.filter((address) => !names.has(siteAt(address) ?? ""));
+    parked = parked.filter(({ address }) => !names.has(siteAt(address) ?? ""));
     // Before the clearing, or a page would write its data back. Also those that have the site on their way back.
     tabs.close([
       ...ordinaryTabs(one),

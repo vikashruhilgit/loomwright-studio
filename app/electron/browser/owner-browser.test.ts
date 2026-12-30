@@ -1835,6 +1835,57 @@ describe("the two stores", () => {
     expect(electron.made.at(-1)?.loads).toHaveLength(1);
   });
 
+  it("tells which tab another site led to where it is, until the owner or that site itself leads it on", async () => {
+    const brought = (): boolean => browser.tabs("kept")[0]?.brought === true;
+    const contents = await opened("https://shop.example/");
+    const seen = [brought()];
+    const at = (address: string): void => {
+      contents.emit("did-navigate", {}, address);
+      seen.push(brought());
+    };
+    at("https://shop.example/list");
+    at("https://pay.example/");
+    at("https://shop.example/thanks");
+    // Loaded again, or in vain and then once more, it is still that site's doing.
+    at("https://shop.example/thanks");
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://shop.example/thanks", true);
+    at("https://shop.example/thanks");
+    expect(seen).toEqual([false, false, true, true, true, true]);
+    at("https://www.shop.example/list");
+    expect(brought()).toBe(false);
+    // The owner's own way to another kept site, whose link back finds nothing.
+    browser.act({ do: "open", tab: 1, words: "https://mail.example/" });
+    await settled();
+    at("https://mail.example/");
+    expect(brought()).toBe(false);
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://shop.example/", true);
+    expect(brought()).toBe(true);
+    // The owner's own Enter on it, and an address of theirs that the site sends on within itself.
+    browser.act({ do: "open", tab: 1, words: "https://shop.example/" });
+    await settled();
+    at("https://shop.example/");
+    expect(brought()).toBe(false);
+    at("https://pay.example/");
+    browser.act({ do: "open", tab: 1, words: "https://shop.example/" });
+    await settled();
+    at("https://shop.example/home");
+    expect(brought()).toBe(false);
+  });
+
+  it("a tab that another site had led there comes back from a lock as nobody's choice, any other as the owner's", async () => {
+    browser.wait("https://shop.example/a");
+    browser.wait("https://shop.example/b", true);
+    const loads = [];
+    for (const id of [1, 2]) {
+      browser.act({ do: "pick", tab: id });
+      await settled();
+      loads.push([electron.made.at(-1)?.loads, electron.made.at(-1)?.sentBy]);
+    }
+    expect(loads).toEqual([[["https://shop.example/a"], ["owner"]], [["https://shop.example/b"], ["nobody"]]]);
+    // Locked again before it was picked, or while it loads: still so.
+    expect(browser.tabs("kept").map((one) => one.brought)).toEqual([undefined, true]);
+  });
+
   it("tabs that wait count among the most there can be", () => {
     for (let i = 0; i < MOST_TABS; i += 1) expect(browser.wait("https://shop.example/")).toBeDefined();
     expect(browser.wait("https://shop.example/")).toBeUndefined();

@@ -202,6 +202,7 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
                 <p>
                   Studio can keep you signed in to <b>{host}</b>, locked with your finger. {others ? "Your tabs of this site load once more" : "The page loads once more"}, so send what you typed first.
                 </p>
+                <p className="eye-quiet">If this site signs you in through another one, such as Google, someone at your computer may get back in through it without your finger.</p>
                 <div className="eye-acts">
                   <Button size="row" variant="primary" loading={busy === "keep"} disabled={busy !== "keep" && (any || unread)} onClick={() => press({ do: "keep", tab: tab.id, host })}>
                     I&apos;m signed in

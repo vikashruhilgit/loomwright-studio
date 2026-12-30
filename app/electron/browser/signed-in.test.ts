@@ -80,13 +80,13 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
   };
   const kept = jarOf("kept", did);
   const own = jarOf("own", did);
-  let list: { id: number; address: string; store: TabStore; waiting?: true }[] = [];
+  let list: { id: number; address: string; store: TabStore; waiting?: true; brought?: true }[] = [];
   const been = new Map<number, ReadonlyMap<string, Visit> | undefined>();
   const origins: Record<TabStore, readonly string[] | undefined> = { own: [], kept: [] };
   let heard = false;
   const tabs = {
     act: vi.fn(),
-    tabs: (store: TabStore) => list.filter((tab) => tab.store === store).map(({ id, address }) => ({ id, address })),
+    tabs: (store: TabStore) => list.filter((tab) => tab.store === store).map(({ id, address, brought }) => ({ id, address, ...(brought ? { brought } : {}) })),
     visits: (id: number) => been.get(id),
     origins: (store: TabStore) => origins[store],
     emptied: vi.fn(),
@@ -103,7 +103,7 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
       list = list.map((tab) => (tab.id === id ? { ...tab, store: into } : tab));
       did.push(`tab ${id} moves`);
     }),
-    wait: vi.fn((address: string) => list.length >= 30 ? undefined : (list.push({ id: list.length + 100, address, store: sites.storeFor(address), waiting: true }), list.length + 99)),
+    wait: vi.fn((address: string, _brought?: boolean) => list.length >= 30 ? undefined : (list.push({ id: list.length + 100, address, store: sites.storeFor(address), waiting: true }), list.length + 99)),
     close: vi.fn((ids: readonly number[]) => {
       list = list.filter((tab) => !ids.includes(tab.id));
       did.push(`tabs ${ids.join()} close`);
@@ -281,6 +281,14 @@ describe("locking", () => {
     // The one that had strayed comes back as an ordinary tab.
     expect(list().map(({ address, store }) => [address, store])).toEqual([["https://shop.test/order", "kept"], ["https://elsewhere.test/", "own"]]);
     expect([tabs.act.mock.calls.length, sites.waiting()]).toEqual([0, 0]);
+  });
+  it("keeps in mind through the lock which of them another site had led there", async () => {
+    const { sites, tabs, list } = setUp([cookie()]);
+    await sites.unlock();
+    list().push({ id: 1, address: "https://shop.test/a", store: "kept" }, { id: 2, address: "https://shop.test/b?c", store: "kept", brought: true });
+    await sites.lock();
+    await sites.unlock();
+    expect(tabs.wait.mock.calls).toEqual([["https://shop.test/a", false], ["https://shop.test/b", true]]);
   });
   it("forgets them for another account, also after the screen had locked, and for signing out", async () => {
     for (const forget of [(s: ReturnType<typeof setUp>["sites"]) => s.lock(true), (s: ReturnType<typeof setUp>["sites"]) => s.signOutOfEverything()]) {
