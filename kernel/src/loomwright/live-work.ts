@@ -26,6 +26,7 @@
 import { z } from "zod";
 import { listApprovals } from "../approvals/store.js";
 import type { ApprovalView } from "../approvals/store.js";
+import { pauseWords } from "../automate/held-elsewhere.js";
 import type { RunHistoryRow } from "../automate/run-history.js";
 import { accessNotGiven, hasWrightAccess } from "../brain/access.js";
 import { wrapUntrusted } from "../brain/context.js";
@@ -118,7 +119,7 @@ function runRow(r: RunHistoryRow): Record<string, unknown> {
     run_id: r.run_id,
     title: text(r.title),
     status: r.status,
-    pause_reason: text(r.pause_reason),
+    pause_reason: text(pauseWords(r.pause_reason)),
     items_finished: r.checked,
     items: r.items.length,
     now_on: current === undefined ? null : { item: text(current.path), status: current.current_status, pull_requests: current.prs.map((p) => p.url) },

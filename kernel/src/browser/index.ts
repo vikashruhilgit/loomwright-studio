@@ -3,6 +3,7 @@
 // starts a task only to a turn that answers the owner, while the browser is on for that agent (`./task-tool.ts`).
 import type { FeatureContribution } from "../features/contribution.js";
 import { browserLinkRoutes } from "./link.js";
+import { askWrightRoutes } from "./ask-wright.js";
 import { browserTaskRoutes } from "./task-routes.js";
 
-export const browserContribution: FeatureContribution = Object.freeze({ name: "browser", routes: [...browserLinkRoutes, ...browserTaskRoutes] });
+export const browserContribution: FeatureContribution = Object.freeze({ name: "browser", routes: [...browserLinkRoutes, ...browserTaskRoutes, ...askWrightRoutes] });

@@ -97,6 +97,7 @@ import { OPTOUT_GATE, namesGateOptout } from "../loomwright/gate-optout-env.js";
 import type { QuestionScope } from "./prior-answers.js";
 import { runRulingsLines } from "./run-rulings.js";
 import { overlapFactLines, overlapFacts } from "./overlap-facts.js";
+import { CLAIMED_ELSEWHERE, pauseWords } from "./held-elsewhere.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { isRunFileDone } from "./run-state.js";
 import { resetRunStatesSeen, runStateChanges } from "./run-states-seen.js";
@@ -540,7 +541,9 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
       fence(last ?? "(nothing)"),
       ...workFactLines(store, id),
-      stalledLine(coming, laneWaitStepOf(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId, coming)),
+      isHeldElsewhere(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId)
+        ? HELD_ELSEWHERE_LINE
+        : stalledLine(coming, laneWaitStepOf(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId, coming)),
       ...ownerHeld,
       ...ownerStoppedLines(store, p.path),
       ...optoutStopLines(store, catalog, last),
@@ -767,6 +770,15 @@ export function laneWaitStepOf(store: Store, checkout: string, runId: string, co
   return openRunStepsOf(store, checkout, runId).some((s) => coming.includes(s.step) && stepKind(s.command) === "automate-lanes.sh lane-wait");
 }
 
+/** D298: what a wake says of a run whose every item left is being built in another run. */
+export const HELD_ELSEWHERE_LINE =
+  "This run did not fail and is not stalled: every item it has left is being built in another run. The owner resumes it once that run finishes, or resumes or retires that run first when it is paused or stopped itself. Never tell the owner it failed or is stalled.";
+
+function isHeldElsewhere(store: Store, checkout: string, runId: string): boolean {
+  const read = readActiveRunState(store, checkout);
+  return read.ok && read.runs.some((r) => r.run_id === runId && r.status === "paused" && r.pause_reason === CLAIMED_ELSEWHERE);
+}
+
 export function stalledLine(coming: string | undefined, laneWait = false): string {
   if (coming === undefined) {
     return (
@@ -811,7 +823,7 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
   let n = 0;
   const seen = runStateChanges(store, p.workspaceId, p.path, own, p.settings.set_at, now);
   for (const run of seen.changed) {
-    const what = run.status === "done" ? "finished" : `parked (${run.pause_reason ?? "no reason recorded"})`;
+    const what = run.status === "done" ? "finished" : `parked (${pauseWords(run.pause_reason) ?? "no reason recorded"})`;
     const ref = run.status === "done" ? `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:done` : `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:paused:${run.pause_reason ?? "none"}`;
     const followUps = run.status === "done" ? openPostMergeFollowUps(store, p.workspaceId, run.run_id) : [];
     const lines = [
@@ -823,6 +835,7 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
             `You waived ${followUps.length === 1 ? "a step" : `${followUps.length} steps`} in this run to validate after the merge (D65). Once the item's PR is merged, run each check; when one fails, draft a fix item (a requirement) for the owner and say so. Follow-up tasks:`,
             fence(followUps.map((f) => `task ${f.id}: ${f.validation}`).join("\n")),
           ]),
+      ...(run.status === "paused" && run.pause_reason === CLAIMED_ELSEWHERE ? [HELD_ELSEWHERE_LINE] : []),
       "Nothing else is asked of you. You may suggest which queued run should start next with kernel_run_next_suggest; only the owner changes the order, merges and resumes.",
     ];
     if (wake(store, p, ref, lines, now)) n++;

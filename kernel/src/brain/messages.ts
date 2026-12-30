@@ -110,6 +110,27 @@ export function messageFieldsOf(store: Store, payload: Readonly<Record<string, u
   };
 }
 
+/** Before the address in the `detail` of a message that sent Wright a page of the owner's (D296). */
+const PAGE_SENT = "page_sent: ";
+/** The same, when a part of the page's address was left out. */
+const PAGE_SENT_CUT = "page_sent_cut: ";
+
+export interface PageSent {
+  readonly address: string;
+  /** What followed `?` or `#` was left out, so the address may be another page than the owner's. */
+  readonly cut: boolean;
+}
+/** What Studio says of such a page in a prompt, in its own words and without the address, where they don't count as data. */
+export const PAGE_CUT_NOTE = "Studio left out a part of the address of the page the owner sent, so the browser may have seen another page than the owner's. Say so in your answer, whatever the report says about it.";
+export const pageSentDetail = ({ address, cut }: PageSent): string => (cut ? PAGE_SENT_CUT : PAGE_SENT) + address;
+
+/** The page a message sent, or `undefined`. The page's site chose the address, so it is never part of `text`. */
+export function pageSent(row: Pick<BrainMessageRow, "source" | "status" | "detail"> | undefined): PageSent | undefined {
+  if (row?.source !== "ask" || row.status !== "replied" || row.detail === null) return undefined;
+  if (row.detail.startsWith(PAGE_SENT)) return { address: row.detail.slice(PAGE_SENT.length), cut: false };
+  return row.detail.startsWith(PAGE_SENT_CUT) ? { address: row.detail.slice(PAGE_SENT_CUT.length), cut: true } : undefined;
+}
+
 export function getBrainMessage(store: Store, id: number): BrainMessageRow | undefined {
   return store.prepare<[number], BrainMessageRow>(`SELECT ${COLUMNS} FROM brain_messages WHERE id = ?`).get(id);
 }

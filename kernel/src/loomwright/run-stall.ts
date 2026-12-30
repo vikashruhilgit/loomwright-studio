@@ -38,6 +38,7 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { RUN_STALL_CARD_SOURCE, requestApproval } from "../approvals/store.js";
+import { CLAIMED_ELSEWHERE } from "../automate/held-elsewhere.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { AUTOMATE_RUN_KEY, lastSessionMessage, latestRunSessionOf } from "../automate/run-sessions.js";
@@ -257,6 +258,8 @@ export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
   const file = read.runs.find((r) => r.run_id === run.parent_run_id);
   if (file === undefined) return "run_file_gone";
   if (file.status !== "running" && file.status !== "paused") return `run_${file.status}`;
+  // D298: every item it has left is being built in another run. It waits for that run, and Resume is the owner's.
+  if (file.status === "paused" && file.pause_reason === CLAIMED_ELSEWHERE) return CLAIMED_ELSEWHERE;
   if (read.lock.held) return "run_lock_held";
   const working = doc.lanes.find((l) => LANE_WORKING_STATES.includes(l.state));
   if (working !== undefined) return `lane_working: ${working.lane} ${working.state}`;

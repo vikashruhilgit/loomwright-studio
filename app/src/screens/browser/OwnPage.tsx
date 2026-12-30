@@ -9,6 +9,7 @@ import { modalOpen } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
+import { AskWright } from "./AskWright";
 import { EyeButton } from "./EyePopup";
 import { ENGINE_NAMES, act, shownAddress, tabName, troubleText } from "./own-tabs";
 
@@ -284,6 +285,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>
+      <AskWright key={`ask-${id}`} api={api} tab={tab} />
       {talk}
     </header>
   );

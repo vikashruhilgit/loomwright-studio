@@ -13,6 +13,7 @@ import { messageUnfound, playbookCardHash, playbookFromHash } from "./model";
 import { WRIGHT_EMPTY } from "./Thread";
 import type { ThreadItem } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
+import { liveStoreFor } from "../../store/react";
 import { agent, approval, eventItem, kit, message, playbook, renderChat, resetChat, thread, trigger, go } from "./testkit";
 import type { Kit } from "./testkit";
 
@@ -637,6 +638,25 @@ describe("thread", () => {
     expect(stopped?.querySelector("details")).toBeNull();
     expect(view.container.querySelector("img[src=x]")).toBeNull();
     expect(screen.queryByText("You")).toBeNull();
+  });
+
+  it("a page's address that the owner sent says that Wright reads it, with no empty answer and nothing to reply to (D296)", async () => {
+    const k = kit({ threads: { wright: thread([message(1, { text: "When is it open?", detail: "page_sent: https://harbourbooks.example/", session_id: null, reply_text: null })], { threads: [{ thread_id: 1, agent: "wright", title: "When is it open?", renamed: false, messages: 1 }] as never }) } });
+    let status = "running";
+    k.fake.route("GET /browser/tasks", () => ok({ running: status === "running" ? 7 : null, tasks: [{ id: 7, agent: "wright", asked_message: 1, status }] }));
+    const view = await renderChat(k);
+    await screen.findByText("Wright is reading the page");
+    const head = (): string => document.querySelector(".chat-titlerow")?.textContent ?? "";
+    expect(head()).toContain("working");
+    status = "failed";
+    act(() => liveStoreFor(k.fake.bridge).refetch("browserTasks"));
+    await screen.findByText("This address went to Wright, to open in its own page, signed out.");
+    expect(head()).toContain("idle");
+    expect(screen.getByText("You")).not.toBeNull();
+    expect(view.container.textContent).toContain("https://harbourbooks.example/");
+    expect(view.container.textContent).not.toContain("page_sent");
+    expect(view.container.querySelectorAll('[data-message="1"] .chat-bubble').length).toBeLessThanOrEqual(1);
+    expect(screen.queryByRole("button", { name: /^Reply/ })).toBeNull();
   });
 
   it("a kernel approval decision (source approval:<id>) renders as the kernel's card, never the owner's bubble", async () => {

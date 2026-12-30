@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 const SRC = join(import.meta.dirname, "..");
 
 /** The classes that draw a text-entry control's edge (each sets a `border` in `var(--border)`, sits in a dialog, or sits in a form that draws it: the browser's address). */
-const CHROMED = ["field-control", "composer-input", "cp-input", "charter-ask-field", "memory-textarea", "own-address-input"] as const;
+const CHROMED = ["field-control", "composer-input", "cp-input", "charter-ask-field", "memory-textarea", "own-address-input", "ask-question"] as const;
 
 const NOT_TEXT = new Set(["checkbox", "radio", "hidden", "file", "range", "color"]);
 
@@ -55,6 +55,8 @@ describe("text-entry controls are visibly controls", () => {
     const composer = /\n\.composer \{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(composer).toMatch(/border:\s*1px solid var\(--border\)/);
     const memory = readFileSync(join(SRC, "screens/memory/memory.css"), "utf8");
+    const browser = readFileSync(join(SRC, "screens/browser/browser.css"), "utf8");
+    expect(/\n\.ask-question \{([^}]*)\}/.exec(browser)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
     expect(/\n\.memory-field \{([^}]*)\}/.exec(memory)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
   });
 });

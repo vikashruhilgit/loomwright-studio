@@ -20,10 +20,13 @@ let pages: OwnPages;
 let page: Page;
 let dir = "";
 let output = "";
+/** What was sent to Wright. */
+let asked: unknown[] = [];
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-tabs-"));
   output = "";
+  asked = [];
   pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
   const scene = browserScene("idle");
   kernel = await startFixtureKernel({
@@ -31,6 +34,7 @@ test.beforeEach(async () => {
       "GET /browser/tasks": () => ({ status: 200, body: scene.tasks }),
       "GET /agents": () => ({ status: 200, body: scene.agents }),
       "GET /agents/:id/edit": ({ params }) => ({ status: 200, body: scene.edit(params.id ?? "") }),
+      "POST /browser/ask-wright": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
     },
   });
   app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
@@ -209,6 +213,29 @@ test("a page that closes itself takes its tab along, a PDF is refused, and the n
   await expect(page.getByTestId("own-trouble")).toContainText("one.test/packed");
   await go("http://one.test/two");
   await expect(box()).toHaveAttribute("data-there", "");
+});
+
+test("Ask Wright sends the question and the address the owner was shown, by the press and not before", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/two?token=secret-77ab#part");
+  await expect.poll(order).toEqual(["studio", "page"]);
+  await page.getByRole("button", { name: "Ask Wright" }).click();
+  // The page lies beneath while the pop-up is open, so no click for the one reaches the other.
+  await expect.poll(order).toEqual(["page", "studio"]);
+  await expect(page.getByTestId("ask-address")).toHaveText("http://one.test/two");
+  await page.getByLabel("Your question about this page").fill("What is on it?");
+  // The page moves on by itself meanwhile.
+  await inside("history.pushState(0, '', '/moved-77ab'); 1");
+  await expect(field()).toHaveValue("http://one.test/moved-77ab");
+  const posts = (): string[] => kernel.requests.filter((request) => request.method !== "GET").map((request) => request.path);
+  const before = posts();
+  expect(before).not.toContain("/browser/ask-wright");
+  await page.getByRole("button", { name: "Send the address" }).click();
+  await expect(page.getByText("The answer comes in Chat.")).toBeVisible();
+  expect(asked).toEqual([{ question: "What is on it?", address: "http://one.test/two", cut: true }]);
+  expect(posts().slice(before.length)).toEqual(["/browser/ask-wright"]);
+  await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
+  await expect.poll(order).toEqual(["studio", "page"]);
 });
 
 test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {

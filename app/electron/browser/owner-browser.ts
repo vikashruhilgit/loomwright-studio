@@ -985,8 +985,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       // The window shows a very long address cut; pressing Enter on it means the whole one.
       const engine = search();
       const unchanged = words === tab.address.slice(0, LONGEST_ADDRESS) && words !== "";
-      const address = unchanged ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words, engine) : undefined;
-      if (address === undefined) return;
+      const wanted = unchanged ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words, engine) : undefined;
+      if (wanted === undefined) return;
+      // As Chromium writes it: `owns` is compared with where the page arrives, and "bank.example" arrives at "https://bank.example/".
+      const address = URL.parse(wanted)?.href ?? wanted;
       next = { tab: tab.id, ofPage: false, arrived: false };
       // Another way begins. Where the tab was before has nothing to do with where it goes now.
       if (!unchanged && refuse(address) === undefined) tab.visits = new Map([...tab.visits].map(([host, visit]) => [host, { ...visit, before: true }]));
