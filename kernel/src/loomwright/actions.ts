@@ -494,8 +494,8 @@ export interface CockpitActionDeps {
   readonly now: () => Date;
   /** The workspace and its resolved cockpit, or why there is none (`workspace_unknown`, an install that does not resolve). */
   readonly targetOf: (workspaceId: number) => CockpitTarget | { readonly error: string; readonly message: string };
-  /** The session manager's start and read (type only: never imported here). */
-  readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
+  /** The session manager's start, resume and read (type only: never imported here). */
+  readonly sessions: Pick<EventSessions, "startSession" | "resumeSession" | "getSession">;
   /** D259: why nothing without a box may start in this checkout now, or `undefined`. Absent: nothing waits. */
   readonly runWaits?: (checkout: string) => string | undefined;
   /** Wright's model and permission mode, read at each command start (the owner's settings); `undefined` starts nothing. */

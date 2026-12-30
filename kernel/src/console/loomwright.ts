@@ -297,7 +297,7 @@ export interface LoomwrightCockpitDeps {
   /** The kernel's Loomwright install settings (the session manager's own). */
   readonly loomwright?: LoomwrightInstallSettings;
   /** The session manager's start and read (type only). */
-  readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
+  readonly sessions: Pick<EventSessions, "startSession" | "resumeSession" | "getSession">;
   readonly runWaits?: CockpitActionDeps["runWaits"];
   /** Wright's model and permission mode, read at each command start; `undefined` starts nothing. */
   readonly wrightSettings: CockpitActionDeps["wrightSettings"];

@@ -509,7 +509,7 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
     unregister.push(
       registerLoomwrightCockpit(store, {
         now: () => new Date("2026-12-03T10:00:00.000Z"),
-        sessions: { startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+        sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
         wrightSettings: () => undefined,
         baseEnv: {},
         resolveInstall: () => ({ installPath: join(tmp, "install"), contract: contract as never }),

@@ -576,7 +576,7 @@ describe("GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics", () => {
     const contract = { plugin_name: "loomwright", plugin_version: "18.3.0", contract_schema_version: 1, agents: [], commands: [], skills: [], result_schemas: [], hooks: [], host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_HOST_STATE_DIR", effect: "e" } };
     unregister = registerLoomwrightCockpit(store, {
       now: () => NOW,
-      sessions: { startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+      sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
       wrightSettings: () => undefined,
       baseEnv: {},
       resolveInstall: () => ({ installPath: join(tmp, "install"), contract: contract as never }),

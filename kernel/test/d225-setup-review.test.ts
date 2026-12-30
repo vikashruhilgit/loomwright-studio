@@ -252,7 +252,7 @@ describe("who may ask", () => {
     const id = store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, 't', 't') RETURNING id").pluck().get(project) as number;
     unregister = registerLoomwrightCockpit(store, {
       now: () => T0,
-      sessions: { startSession: () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+      sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
       wrightSettings: () => undefined,
       baseEnv: { PATH: process.env.PATH },
       resolveInstall: () => ({ installPath: install, contract: {} as never }),
