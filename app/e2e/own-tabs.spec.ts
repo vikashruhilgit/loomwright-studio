@@ -17,6 +17,8 @@ import { fetchAhead } from "./fixtures/fetch-ahead";
 const FORM = `<form method="post" action="/sent"><input name="q" value="1"></form>`;
 /** What is typed stands on a colour of its own, so that it can be looked for in a picture; so does a part that is no field. */
 const PARTS_PAGE = `<body style="margin:0;background:#fff;font:15px sans-serif" onpointerdown="window.pressed = 1" onpointermove="window.moved = 1"><section style="padding:20px;background:#eee"><button style="display:block;width:160px;height:40px;border:0;background:#00c800;color:#fff">Order it</button><textarea style="display:block;margin-top:20px;width:200px;height:40px;background:#ff00ff;color:#ff00ff">TYPED 77ab</textarea></section><h2 style="margin:50px 20px 0;height:30px">Below</h2>`;
+/** Studio's own keys go by the Mac's, but for Windows. */
+const FIND_KEYS = process.platform === "win32" ? "Control+f" : "Meta+f";
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -30,7 +32,7 @@ test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-tabs-"));
   output = "";
   asked = [];
-  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/text": TEXT_PAGE, "/parts": PARTS_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
+  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/many": "<h1>Winter table</h1><p>See the table</p><p>Tables</p>", "/form": FORM, "/text": TEXT_PAGE, "/parts": PARTS_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
   const scene = browserScene("idle");
   kernel = await startFixtureKernel({
     routes: {
@@ -296,8 +298,8 @@ test("Let Wright read this page: the owner sees the text, and it goes by the pre
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
 });
 
-/** How many points of a picture are green, have the colour of what was typed, or that of the owner's blue. */
-const colours = (source: string): Promise<{ readonly width: number; readonly green: number; readonly typed: number; readonly drawn: number }> =>
+/** How many points of a picture are green, have the colour of what was typed, that of the owner's blue, or those of Find's marks. */
+const colours = (source: string): Promise<{ readonly width: number; readonly green: number; readonly typed: number; readonly drawn: number; readonly marked: number }> =>
   page.evaluate(async (src) => {
     const image = new Image();
     image.src = src;
@@ -306,13 +308,14 @@ const colours = (source: string): Promise<{ readonly width: number; readonly gre
     const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
     pen.drawImage(image, 0, 0);
     const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
-    const found = { width: image.width, green: 0, typed: 0, drawn: 0 };
+    const found = { width: image.width, green: 0, typed: 0, drawn: 0, marked: 0 };
     // A screen's own colours can shift them a little.
     for (let i = 0; i < data.length; i += 4) {
       const [r = 0, g = 0, b = 0] = data.subarray(i, i + 3);
       if (g > 150 && r < 130 && b < 90) found.green += 1;
       if (r > 170 && b > 170 && g < 110) found.typed += 1;
       if (r < 90 && g < 120 && b > 170) found.drawn += 1;
+      if (r > 240 && g > 140 && b < 60) found.marked += 1;
     }
     return found;
   }, source);
@@ -556,6 +559,64 @@ test("Zoom changes one tab alone, also on its next page, in the corner and in a 
   await menu.click();
   await page.getByRole("button", { name: "150%, back to 100%" }).click();
   await expect.poll(sizes).toEqual([full, other]);
+});
+
+test("Find marks the words in the page and counts them, in the page's own row, and tells nobody", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/many");
+  await expect.poll(() => inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Winter table");
+  const place = await box().boundingBox();
+  const seen = async (): Promise<number> => (await colours(await app.evaluate(async ({ webContents }) => (await webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.capturePage())?.toDataURL() ?? ""))).marked;
+  // Windows draws letters with coloured edges, and some of them look like a mark.
+  const plain = await seen();
+  await page.keyboard.press(FIND_KEYS);
+  const find = page.getByTestId("find-field");
+  await find.getByRole("textbox").fill("table");
+  await expect(find).toContainText("1 of 3");
+  expect(await box().boundingBox()).toEqual(place);
+  await find.getByRole("textbox").press("Enter");
+  await expect(find).toContainText("2 of 3");
+  await find.getByRole("button", { name: "The one before" }).click();
+  await expect(find).toContainText("1 of 3");
+  // Asked for again, it is there to be typed over, wherever the keyboard is.
+  const selected = (): Promise<string> => find.getByRole("textbox").evaluate((at: HTMLInputElement) => (document.activeElement === at ? at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0) : ""));
+  await page.keyboard.press(FIND_KEYS);
+  await expect.poll(selected).toBe("table");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(selected).toBe("");
+  await page.keyboard.press(FIND_KEYS);
+  await expect.poll(selected).toBe("table");
+
+  // The marks are in the page, and in no picture that is taken of it.
+  await expect.poll(seen).toBeGreaterThan(plain + 300);
+  for (const tool of ["Select a part of the page", "Draw on a picture of the page"]) {
+    if ((await find.count()) === 0) {
+      await page.keyboard.press(FIND_KEYS);
+      await find.getByRole("textbox").fill("table");
+    }
+    await expect(find).toContainText("1 of 3");
+    await expect.poll(seen).toBeGreaterThan(plain + 300);
+    await page.getByRole("button", { name: tool }).click();
+    // Whichever tool it is, it lies on the picture that was taken.
+    const picture = page.getByTestId("held-picture").or(page.getByTestId("draw-sheet")).locator("xpath=(. | ..)//img").first();
+    await expect(picture).toBeVisible();
+    await expect(find).toHaveCount(0);
+    expect((await colours((await picture.getAttribute("src")) ?? "")).marked).toBeLessThanOrEqual(plain);
+    await page.getByRole("button", { name: tool }).click();
+    await expect(picture).toHaveCount(0);
+  }
+  await page.keyboard.press(FIND_KEYS);
+  await find.getByRole("textbox").fill("harbour 77ab");
+  await expect(find).toContainText("Not found");
+  await find.getByRole("textbox").fill("two");
+  await expect(find).toContainText("Not found");
+  await inside("void location.assign('/two')");
+  await expect(find).toContainText("1 of 1");
+  await find.getByRole("textbox").press("Escape");
+  await expect(find).toHaveCount(0);
+  await expect.poll(() => app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL() ?? "")).toBe("http://one.test/two");
+  expect(JSON.stringify([kernel.requests, pages.asked])).not.toContain("77ab");
+  expect(output).not.toContain("77ab");
 });
 
 test("Open in my own browser gives it the address and nothing else, by the owner's press", async () => {

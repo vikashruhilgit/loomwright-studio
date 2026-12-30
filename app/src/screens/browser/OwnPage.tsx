@@ -10,7 +10,9 @@ import { commandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { AskWright } from "./AskWright";
+import { FindField } from "./FindField";
 import { HeldPage, HoldButtons } from "./HeldPage";
+import { useHeld } from "./held";
 import { EyeButton } from "./EyePopup";
 import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
 import { ROOM, setShown, useWidth, useZoom } from "./page-width";
@@ -303,6 +305,17 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
   const again = (): void => void (performance.now() >= notBefore.current && act(api, { do: "reload", tab: id }));
   // Studio says something in the page's place, so there is nothing to make narrower or keep.
   const instead = tab.trouble?.instead === true;
+  // A page held still is a picture.
+  const { tool } = useHeld(api, id, tab.address);
+  const canFind = tab.page && !instead && tool === undefined;
+  /** The tab whose page is being searched, and how often the owner asked for it. */
+  const [finding, setFinding] = useState<{ readonly tab: number; readonly asked: number } | undefined>(undefined);
+  const find = (): void => setFinding((now) => ({ tab: id, asked: (now?.asked ?? 0) + 1 }));
+  const isFinding = canFind && finding?.tab === id;
+  useEffect(() => {
+    if (!isFinding) setFinding(undefined);
+  }, [isFinding]);
+  useEffect(() => (canFind ? commandRegistry.register("browser-find", [{ id: "browser.find", title: "Find in this page", group: "Browser", shortcut: "⌘F", run: find }]) : undefined), [canFind, id]);
   return (
     <header className="browser-row own-row" data-testid="own-row">
       <h1 className="vh">Browser</h1>
@@ -320,10 +333,11 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>
+      {isFinding ? <FindField key={`find-${id}`} api={api} tab={tab} asked={finding.asked} onEnd={() => setFinding(undefined)} /> : null}
       {instead ? null : <WidthChip api={api} tab={tab} />}
       <HoldButtons key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
-      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} />}
+      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} onFind={canFind ? find : undefined} />}
       {talk}
     </header>
   );

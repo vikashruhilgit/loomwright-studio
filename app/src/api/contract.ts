@@ -6095,6 +6095,8 @@ export interface OwnTab {
   readonly kept?: true;
   /** How large its page is drawn, in percent. Missing at 100. */
   readonly zoom?: number;
+  /** What Find came to: which one the page shows, and how many there are. Missing while nothing is looked for or no answer is there yet. */
+  readonly found?: { readonly at: number; readonly of: number };
 }
 export interface OwnTabsState {
   readonly tabs: readonly OwnTab[];
@@ -6112,6 +6114,10 @@ export type OwnTabsAction =
   | { readonly do: "open"; readonly tab: number; readonly words: string }
   /** One step larger or smaller, or back to 100%. For this tab alone (D314). */
   | { readonly do: "zoom"; readonly tab: number; readonly way: "in" | "out" | "reset" }
+  /** Looks for the words in the page. `way`: goes on to the next one or the one before. */
+  | { readonly do: "find"; readonly tab: number; readonly words: string; readonly way?: "next" | "back" }
+  /** `back`: the page gets the keyboard. */
+  | { readonly do: "find-end"; readonly tab: number; readonly back?: true }
   /** Opens the page's address in the owner's own browser. `address` is the one the owner sees, so that another can't take its place under the press. */
   | { readonly do: "outside"; readonly tab: number; readonly address: string }
   /** The window that was held back. `site` is the one the owner saw, so that another can't take its place under the press. */

@@ -96,6 +96,9 @@ const electron = vi.hoisted(() => {
     readonly sizes: (string | number)[] = [];
     setZoomMode(mode: string): void { this.sizes.push(mode); }
     setZoomFactor(size: number): void { this.sizes.push(size); }
+    asks = 0;
+    findInPage(words: string, how: object): number { this.did.push(`find ${words} ${JSON.stringify(how)}`); return (this.asks += 1); }
+    stopFindInPage(what: string): void { this.did.push(`find-end ${what}`); }
     readonly rules: string[] = [];
     readonly owners: unknown[] = [];
     _setOwnerWindow(window: unknown): void { this.owners.push(window); }
@@ -2695,6 +2698,30 @@ describe("the open page held still, for the owner to pick parts of (D302)", () =
     expect([contents.read.length, contents.pictures]).toEqual([2, [1]]);
   });
 
+  it("has none of Find's marks: they go before the page is first looked at", async () => {
+    const contents = await on(laid());
+    browser.act({ do: "find", tab: tab()?.id, words: "tide" });
+    const ends = (): number => contents.did.filter((did) => did === "find-end clearSelection").length;
+    let first: number | undefined;
+    const { drawn } = contents;
+    contents.drawn = () => {
+      first ??= ends();
+      // Nor does a search begin meanwhile.
+      browser.act({ do: "find", tab: tab()?.id, words: "table" });
+      return drawn();
+    };
+    expect(await browser.still(tab()?.id, AT)).toMatchObject({ ok: true });
+    // What was typed meanwhile is looked for once the picture is done, unless Find was closed.
+    expect([first, ends(), contents.asks]).toEqual([1, 1, 2]);
+    contents.drawn = () => {
+      browser.act({ do: "find", tab: tab()?.id, words: "tables" });
+      browser.act({ do: "find-end", tab: tab()?.id });
+      return drawn();
+    };
+    await browser.still(tab()?.id, AT);
+    expect(contents.asks).toBe(2);
+  });
+
   it("is in the points of Studio's window when the owner made that larger", async () => {
     await on(laid());
     window.webContents.zoom = 1.25;
@@ -2922,8 +2949,9 @@ describe("the page in a corner (D307)", () => {
   });
 });
 
-describe("Zoom and Open in my own browser (D314)", () => {
+describe("Zoom, Find and Open in my own browser (D314)", () => {
   type Contents = (typeof electron.made)[number];
+  const answer = (contents: Contents, requestId: number, at: number, of: number, finalUpdate = true): void => contents.emit("found-in-page", {}, { requestId, activeMatchOrdinal: at, matches: of, finalUpdate });
   const chord = (contents: Contents, key: string): boolean => {
     let taken = false;
     contents.emit("before-input-event", { preventDefault: () => (taken = true) }, { type: "keyDown", key, meta: true, control: false, alt: false, shift: false, isAutoRepeat: false });
@@ -2948,12 +2976,80 @@ describe("Zoom and Open in my own browser (D314)", () => {
     expect(only(1)).not.toHaveProperty("zoom");
   });
 
-  it("a page that crashed isn't asked for another size", async () => {
+  it("Find looks in the open tab alone, goes on from one to the next, and tells only the last answer to the last question", async () => {
     const contents = await opened("https://a.example/");
+    browser.put(PLACE, "none");
+    browser.act({ do: "find", tab: 1, words: "ta" });
+    browser.act({ do: "find", tab: 1, words: "table" });
+    answer(contents, 1, 1, 9);
+    answer(contents, 2, 1, 1, false);
+    expect(only(1)).not.toHaveProperty("found");
+    answer(contents, 2, 1, 3);
+    expect(only(1)?.found).toEqual({ at: 1, of: 3 });
+    // The same again, as when the page finished loading, moves nothing.
+    browser.act({ do: "find", tab: 1, words: "table" });
+    expect(contents.asks).toBe(2);
+    browser.act({ do: "find", tab: 1, words: "table", way: "next" });
+    browser.act({ do: "find", tab: 1, words: "table", way: "back" });
+    for (const words of [3, "x".repeat(201)]) browser.act({ do: "find", tab: 1, words });
+    expect(contents.did.filter((did) => did.startsWith("find"))).toEqual([
+      'find ta {"forward":true,"findNext":true}',
+      'find table {"forward":true,"findNext":true}',
+      'find table {"forward":true,"findNext":false}',
+      'find table {"forward":false,"findNext":false}',
+    ]);
+    browser.act({ do: "find-end", tab: 1, back: true });
+    expect(contents.did.slice(-2)).toEqual(["find-end clearSelection", "focus"]);
+    answer(contents, 4, 2, 3);
+    expect(only(1)).not.toHaveProperty("found");
+    await opened("https://b.example/");
+    const before = contents.did.length;
+    browser.act({ do: "find", tab: 1, words: "table" });
+    expect(contents.did).toHaveLength(before);
+  });
+
+  it("Find begins anew where the page put other content under a new address, but not where the search itself moved the page", async () => {
+    const contents = await opened("https://a.example/one");
+    const goes = (address: string): void => contents.emit("did-navigate-in-page", {}, address, true);
+    const again = (): void => browser.act({ do: "find", tab: 1, words: "table" });
+    again();
+    answer(contents, 1, 1, 3);
+    goes("https://a.example/one?place=2");
+    again();
+    expect(contents.asks).toBe(1);
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1_100);
+    goes("https://a.example/one?place=2#part");
+    again();
+    expect(contents.asks).toBe(1);
+    goes("https://a.example/two");
+    expect(contents.did.at(-1)).toBe("find-end clearSelection");
+    expect(only(1)).not.toHaveProperty("found");
+    again();
+    expect(contents.asks).toBe(2);
+    vi.restoreAllMocks();
+  });
+
+  it("Find's key is Studio's, and with Shift it stays the page's", async () => {
+    const contents = await opened("https://a.example/");
+    const pressed = (shift: boolean): boolean => {
+      let taken = false;
+      contents.emit("before-input-event", { preventDefault: () => (taken = true) }, { type: "keyDown", key: shift ? "F" : "f", meta: true, control: false, alt: false, shift, isAutoRepeat: false });
+      return taken;
+    };
+    expect([pressed(false), pressed(true)]).toEqual([true, false]);
+  });
+
+  it("the next page starts without what was found on the last, and a page that crashed isn't asked", async () => {
+    const contents = await opened("https://a.example/");
+    browser.act({ do: "find", tab: 1, words: "table" });
+    answer(contents, 1, 1, 3);
+    contents.emit("did-navigate", {}, "https://a.example/next");
+    expect(only(1)).not.toHaveProperty("found");
     contents.crashed = true;
     contents.emit("render-process-gone");
-    browser.act({ do: "zoom", tab: 1, way: "in" });
-    expect(contents.sizes).toEqual(["isolated"]);
+    const [did, sizes] = [contents.did.length, contents.sizes.length];
+    for (const what of [{ do: "find", words: "x" }, { do: "find-end" }, { do: "zoom", way: "in" }]) browser.act({ ...what, tab: 1 });
+    expect([contents.did.length, contents.sizes.length]).toEqual([did, sizes]);
   });
 
   it("only the address that the owner sees goes to their own browser, and only of the page in front of them", async () => {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnTab, OwnTabsBridge, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
+import { commandRegistry } from "../../commands/registry";
 import { OwnPage, OwnRow } from "./OwnPage";
 
 const tab = (more: Partial<OwnTab> = {}): OwnTab => ({ id: 1, address: "https://harbourbooks.example/", title: "", loading: false, page: true, back: false, forward: false, trouble: null, ...more });
@@ -167,9 +168,53 @@ it("a press on Stop just as the page got ready doesn't load it again", () => {
   expect(did.mock.calls).toEqual([[{ do: "reload", tab: 1 }]]);
 });
 
-describe("Zoom and Open in my own browser (D314)", () => {
+describe("Find, Zoom and Open in my own browser (D314)", () => {
   const more = async (): Promise<void> => act(async () => void fireEvent.click(page.getByRole("button", { name: "More for this page" })));
   const press = (name: string | RegExp): boolean => fireEvent.click(page.getByRole("button", { name }));
+
+  it("Find opens from the menu, says which one of how many, and Esc gives the page the keyboard", async () => {
+    const { rerender } = render(<OwnRow api={api} tab={tab()} />);
+    await more();
+    press(/^Find in this page/);
+    expect(page.queryByTestId("page-menu")).toBeNull();
+    const field = page.getByRole<HTMLInputElement>("textbox", { name: "Find in this page" });
+    expect(document.activeElement).toBe(field);
+    did.mockClear();
+    fireEvent.change(field, { target: { value: "table" } });
+    expect(did).toHaveBeenLastCalledWith({ do: "find", tab: 1, words: "table" });
+    // Asked for again, its words are there to be typed over.
+    field.setSelectionRange(2, 2);
+    act(() => commandRegistry.list().find(({ id }) => id === "browser.find")?.run());
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 5]);
+    rerender(<OwnRow api={api} tab={tab({ found: { at: 2, of: 1_300 } })} />);
+    expect(page.getByTestId("find-field").textContent).toBe("2 of 1,300");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(did).toHaveBeenLastCalledWith({ do: "find", tab: 1, words: "table", way: "next" });
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(did).toHaveBeenLastCalledWith({ do: "find", tab: 1, words: "table", way: "back" });
+    rerender(<OwnRow api={api} tab={tab({ found: { at: 0, of: 0 } })} />);
+    expect(page.getByTestId("find-field").textContent).toBe("Not found");
+    expect((page.getByRole("button", { name: "The next one" }) as HTMLButtonElement).disabled).toBe(true);
+    did.mockClear();
+    // The next page is searched for the same.
+    rerender(<OwnRow api={api} tab={tab({ address: "https://harbourbooks.example/next" })} />);
+    expect(did.mock.calls).toEqual([[{ do: "find", tab: 1, words: "table" }]]);
+    did.mockClear();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(did.mock.calls[0]).toEqual([{ do: "find-end", tab: 1, back: true }]);
+    expect(page.queryByTestId("find-field")).toBeNull();
+  });
+
+  it("another tab has no Find open, and none comes back with the first", async () => {
+    const { rerender } = render(<OwnRow api={api} tab={tab()} />);
+    await more();
+    press(/^Find in this page/);
+    rerender(<OwnRow api={api} tab={tab({ id: 2 })} />);
+    expect(page.queryByTestId("find-field")).toBeNull();
+    expect(did).toHaveBeenLastCalledWith({ do: "find-end", tab: 1 });
+    rerender(<OwnRow api={api} tab={tab()} />);
+    expect(page.queryByTestId("find-field")).toBeNull();
+  });
 
   it("the menu shows the page's size and changes it, and opens the address elsewhere", async () => {
     render(<OwnRow api={api} tab={tab({ zoom: 125 })} />);
