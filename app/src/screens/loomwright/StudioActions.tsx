@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import type { LoomwrightActionRun, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
-import { RUN_STATUS_WORDS, runOutcomeWords } from "./ActionCard";
+import { RUN_STATUS_WORDS, runOutcomeWords, withLeftOut } from "./ActionCard";
 import { matchesSearch, plainReportName, timeText } from "./model";
 import { useKept } from "../../shell/navigation";
 
@@ -41,7 +41,7 @@ export function StudioActions({ runs, searching }: { readonly runs: readonly Loo
             <span className="loomwright-item-side">
               <Badge tone={STATUS_TONE[run.status] ?? "neutral"}>{RUN_STATUS_WORDS[run.status] ?? safe(run.status)}</Badge>
             </span>
-            {run.outcome === null ? null : <span className="loomwright-quiet loomwright-item-evidence">{runOutcomeWords(run.outcome)}</span>}
+            {run.outcome === null ? null : <span className="loomwright-quiet loomwright-item-evidence">{withLeftOut(run, runOutcomeWords(run.outcome))}</span>}
           </li>
         ))}
       </ul>

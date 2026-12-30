@@ -20,6 +20,7 @@ import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { POLL_MS, readActionRun, readManager, readParallelPrefill, setMode, startAction, usePolledRead } from "./cockpit-api";
+import { leftOutOf } from "./ActionCard";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 import { useKept } from "../../shell/navigation";
@@ -127,8 +128,9 @@ export function startRefusalText(error: string, message: string | undefined): st
   return START_REFUSALS[error];
 }
 
-/** What a Start answered, as the row shows it. */
-export type StartShown =
+/** What a Start answered, as the row shows it. `leftOut` (D293): the plan's items it did not take, and where they are. */
+export type StartShown = StartAnswer & { readonly leftOut?: string };
+type StartAnswer =
   | { readonly kind: "manual"; readonly text: string }
   | { readonly kind: "ask"; readonly approval: number | null }
   | { readonly kind: "queued"; readonly queueId: number | null; readonly text: string; readonly why?: string }
@@ -144,7 +146,13 @@ export type StartShown =
  * <id>, <manager>'s run — <why>` is a run queued behind the live one, with why it couldn't join; a plain `queued:` is as
  * before. Any other status is a problem shown as the kernel wrote it. Pure.
  */
-export function startShownOf(run: Pick<LoomwrightActionRun, "status" | "outcome">): StartShown {
+export function startShownOf(run: Pick<LoomwrightActionRun, "status" | "outcome"> & Partial<Pick<LoomwrightActionRun, "args">>): StartShown {
+  const answer = answerOf(run);
+  const leftOut = run.status === "done" ? leftOutOf(run) : undefined;
+  return leftOut === undefined ? answer : { ...answer, leftOut };
+}
+
+function answerOf(run: Pick<LoomwrightActionRun, "status" | "outcome">): StartAnswer {
   const outcome = run.outcome ?? "";
   if (run.status === "done" && outcome.startsWith("added: ")) return { kind: "added", text: safe(outcome.slice("added: ".length)) };
   if (run.status === "done" && outcome.startsWith("already: ")) return { kind: "already", text: safe(outcome.slice("already: ".length)) };
@@ -416,6 +424,7 @@ export function StartOutcome({ shown, queue }: { readonly shown: StartShown | nu
       {shown.kind === "queued" ? (shown.why === undefined ? queuedWords(shown, queue) : `Couldn't join the running run: ${shown.why} ${queuedWords(shown, queue)}`) : null}
       {shown.kind === "added" || shown.kind === "already" ? shown.text : null}
       {shown.kind === "problem" ? shown.text : null}
+      {shown.leftOut === undefined ? null : <span data-testid="loomwright-plan-start-left-out">{` ${shown.leftOut}`}</span>}
     </span>
   );
 }

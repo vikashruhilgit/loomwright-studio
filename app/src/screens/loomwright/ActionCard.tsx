@@ -87,6 +87,22 @@ export function runOutcomeWords(outcome: string): string {
   return safe(outcome);
 }
 
+/** D293: the kernel's sentence on what a plan start left out and where it is, or undefined when it took every item. Pure. */
+export function leftOutOf(run: { readonly args?: string | null }): string | undefined {
+  try {
+    const envelope = JSON.parse(run.args ?? "null") as { readonly left_out?: unknown } | null;
+    return typeof envelope?.left_out === "string" && envelope.left_out !== "" ? safe(envelope.left_out) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `words` with what the start left out after it (D293). Pure. */
+export function withLeftOut(run: Pick<LoomwrightActionRun, "args">, words: string): string {
+  const left = leftOutOf(run);
+  return left === undefined ? words : `${words.replace(/([^.…])$/, "$1.")} ${left}`;
+}
+
 /**
  * Start an action and follow its run: `start(body)` sends one `POST …/start`, and while the run is `running` or
  * `awaiting_approval` it is read again every `pollMs`. `onEnded` is called once the run settles, so the page can
@@ -173,7 +189,7 @@ function RunLine({ run, mode }: { readonly run: LoomwrightActionRun; readonly mo
   return (
     <span className="loomwright-run-line">
       <span data-testid="loomwright-run-status">{`Run ${run.id}: ${statusWords(run.status)}`}</span>
-      {run.outcome === null ? null : <span className="loomwright-quiet">{` · ${runOutcomeWords(run.outcome)}`}</span>}
+      {run.outcome === null ? null : <span className="loomwright-quiet">{` · ${withLeftOut(run, runOutcomeWords(run.outcome))}`}</span>}
       {mode === "ask" && run.approval_id !== null ? (
         <>
           {" · "}

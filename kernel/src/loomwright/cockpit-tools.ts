@@ -188,8 +188,18 @@ export const stateTool = defineTool({
 });
 
 /** The run fields the answer names: kernel values only (never the run's args or outcome text). */
+/** D293: what a plan start left out and where it is, so Wright can tell the owner; nothing when it took every item. */
+function leftOutOf(run: LoomwrightActionRunRow): { readonly left_out?: string } {
+  try {
+    const { left_out } = JSON.parse(run.args ?? "{}") as { left_out?: unknown };
+    return typeof left_out === "string" ? { left_out } : {};
+  } catch {
+    return {};
+  }
+}
+
 function runView(run: LoomwrightActionRunRow): Record<string, unknown> {
-  return { id: run.id, status: run.status, mode_at_start: run.mode_at_start, approval_id: run.approval_id, session_id: run.session_id, started_by: run.started_by };
+  return { id: run.id, status: run.status, mode_at_start: run.mode_at_start, approval_id: run.approval_id, session_id: run.session_id, started_by: run.started_by, ...leftOutOf(run) };
 }
 
 /**
