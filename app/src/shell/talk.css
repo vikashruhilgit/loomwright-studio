@@ -113,7 +113,6 @@
 .talk-strip[data-dragged] {
   z-index: 6;
   cursor: grabbing;
-  user-select: none;
 }
 .talk-bar {
   /* The room between the bar's icons. The words give way first; the buttons and "Muted" never do. */

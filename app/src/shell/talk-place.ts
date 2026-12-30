@@ -71,8 +71,9 @@ export function useTalkDrag(place: TalkPlace, moves: boolean): (event: ReactPoin
         if (by < DRAG_FROM || by < Math.abs(e.clientX - x)) return;
         drags = true;
         el.dataset.dragged = "";
-        window.getSelection()?.removeAllRanges();
       }
+      // The words stay selectable (`styles/selection.test.ts`), so what the hand selects on its way is let go.
+      window.getSelection()?.removeAllRanges();
       const shown = Math.min(Math.max(by, 0), DRAG_MOST);
       el.style.setProperty("--talk-drag", `${place === "bar" ? -shown : shown}px`);
     };
