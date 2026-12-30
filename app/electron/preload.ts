@@ -20,6 +20,7 @@ import type {
   KeptTabsLock,
   KeptTabsState,
   OwnTabsAction,
+  OwnPageStill,
   OwnPageText,
   OwnTabsState,
   PageCover,
@@ -141,6 +142,7 @@ const ownTabs: Pick<StudioBridge, "ownTabs"> = {
     act: (action: OwnTabsAction) => ipcRenderer.invoke(CHANNELS.ownTabsAct, action) as Promise<void>,
     place: (place: WindowPlace | null, cover: PageCover) => ipcRenderer.invoke(CHANNELS.ownTabsPlace, place, cover) as Promise<boolean>,
     read: (tab: number, address: string) => ipcRenderer.invoke(CHANNELS.ownTabsRead, tab, address) as Promise<OwnPageText>,
+    still: (tab: number, address: string) => ipcRenderer.invoke(CHANNELS.ownTabsStill, tab, address) as Promise<OwnPageStill>,
     onState: (listener: (state: OwnTabsState) => void) => listen(CHANNELS.ownTabsState, listener),
   },
 };

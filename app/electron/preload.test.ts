@@ -54,24 +54,26 @@ describe("the preload bridge", () => {
     expect(electron.exposed.map((e) => e.key)).toEqual(["api"]);
   });
 
-  it("has the owner's own tabs only where the main process says so, with just their five calls", async () => {
+  it("has the owner's own tabs only where the main process says so, with just their six calls", async () => {
     expect(bridge()).not.toHaveProperty("ownTabs");
     process.argv.push(HAS_OWN_TABS);
     vi.resetModules();
     await import("./preload");
     process.argv.pop();
     const own = (electron.exposed.pop()?.value as { ownTabs: Record<string, (...args: unknown[]) => unknown> }).ownTabs;
-    expect(Object.keys(own).sort()).toEqual(["act", "get", "onState", "place", "read"]);
+    expect(Object.keys(own).sort()).toEqual(["act", "get", "onState", "place", "read", "still"]);
     const before = electron.invoked.length;
     await own.get?.();
     await own.act?.({ do: "new" }, "more");
     await own.place?.(null, "none");
     await own.read?.(1, "https://shop.example/", "more");
+    await own.still?.(1, "https://shop.example/", "more");
     expect(electron.invoked.splice(before)).toEqual([
       { channel: "studio:own-tabs:get", args: [] },
       { channel: "studio:own-tabs:act", args: [{ do: "new" }] },
       { channel: "studio:own-tabs:place", args: [null, "none"] },
       { channel: "studio:own-tabs:read", args: [1, "https://shop.example/"] },
+      { channel: "studio:own-tabs:still", args: [1, "https://shop.example/"] },
     ]);
   });
 

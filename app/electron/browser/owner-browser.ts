@@ -11,16 +11,18 @@
 // - The open tab's page lies above Studio's own drawing, in its rectangle only, because the owner's mouse and keys must reach it.
 //   While Studio draws something over that rectangle, the page lies below it and gets no click, and under a dialog no key.
 import { createHash } from "node:crypto";
-import { WebContentsView, session, webContents } from "electron";
+import { WebContentsView, nativeImage, session, webContents } from "electron";
 import type { BaseWindow, HandlerDetails, Input, MouseInputEvent, Session, WebContents, WebFrameMain, WebPreferences, WindowOpenHandlerResponse } from "electron";
 import { OWN_TAB_REASONS } from "../../src/api/contract";
-import type { OwnPageText, OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState, SearchEngine } from "../../src/api/contract";
+import type { OwnPageStill, OwnPageText, OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState, SearchEngine } from "../../src/api/contract";
 import type { StudioWindow } from "../studio-window";
 import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
-import { PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
+import { atRest, coverUp, partsIn, readLaid } from "./own-page-still";
+import type { Laid } from "./own-page-still";
+import { PAGE_STILL_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
 import { placeIn } from "./place-in";
 import { siteAt } from "./signed-in";
 import { addressFor, isSearch } from "./typed";
@@ -51,6 +53,8 @@ const LONGEST_TYPED = 8_192;
 const LONGEST_TITLE = 200;
 /** A page that is stuck answers nothing. */
 const READ_MS = 5_000;
+/** How often a picture is tried of a page that doesn't come to rest. */
+const STILL_TRIES = 4;
 /** A new window counts as the owner's own only this soon after their click or key, and once for each. */
 const OWN_PRESS_MS = 2_000;
 const ABORTED = -3;
@@ -91,6 +95,8 @@ export interface OwnerBrowser {
   readonly put: (place: unknown, cover: unknown) => boolean;
   /** The text of the page in the open tab, for the window alone. Never of a kept tab. */
   readonly read: (tab: unknown, address: unknown) => Promise<OwnPageText>;
+  /** A picture of what is in sight of it, with its fields covered, and its parts. As `read`. */
+  readonly still: (tab: unknown, address: unknown) => Promise<OwnPageStill>;
   /** The swipe between pages. False when no page of the owner's is on screen. */
   readonly swipe: (way: "back" | "forward") => boolean;
   /** Call it for each window of Studio. */
@@ -1149,6 +1155,56 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     for (const { page } of tabs) if (page !== undefined && !page.contents.isDestroyed()) page.contents.setAudioMuted(muted);
   };
 
+  const asked = (page: Page, code: string): Promise<unknown> => page.contents.executeJavaScriptInIsolatedWorld(TEXT_WORLD, [{ code }]).catch(() => undefined);
+
+  /**
+   * Asks something of the open tab's page, for the window alone: never of a kept tab, nor where the site forbids it. What came counts
+   * only if the page is still the one at `address`. `limit` ends the wait for a page that is stuck.
+   */
+  async function ofPage<T>(id: unknown, address: unknown, ask: (page: Page, limit: <A>(answer: Promise<A>) => Promise<A | undefined>) => Promise<T>, read: (got: T, after: string) => OwnPageText | OwnPageStill): Promise<OwnPageText | OwnPageStill> {
+    const tab = byId(open);
+    const page = tab?.page;
+    const unread = { ok: false, why: "unread" } as const;
+    if (tab === undefined || tab.id !== id || tab.store !== stores.own || tab.trouble?.instead === true || page === undefined || page.contents.isDestroyed()) return unread;
+    const before = page.contents.getURL();
+    const no = mayNotRead(before);
+    if (no !== undefined) return no;
+    // A page can lead the tab elsewhere between the owner's click and this. Then it isn't the one they were shown.
+    if (!isPage(before, address)) return unread;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((done) => (timer = setTimeout(done, READ_MS, undefined)));
+    const got = await ask(page, (answer) => Promise.race([answer, late])).catch(() => undefined);
+    clearTimeout(timer);
+    if (got === undefined || tab.page !== page || page.contents.isDestroyed()) return unread;
+    // Where it is now: what came counts only if it came from there.
+    const after = page.contents.getURL();
+    return mayNotRead(after) ?? (isPage(after, address) ? read(got, after) : unread);
+  }
+
+  /** The page's picture with its fields covered, and its parts. Taken again when something moved meanwhile. */
+  async function takeStill(page: Page, limit: <A>(answer: Promise<A>) => Promise<A | undefined>): Promise<OwnPageStill> {
+    const laid = async (): Promise<Laid | Extract<OwnPageStill, { ok: false }>["why"]> => readLaid(await limit(asked(page, PAGE_STILL_SCRIPT)), page.contents.getURL());
+    let before = await laid();
+    for (let tries = 0; tries < STILL_TRIES; tries++) {
+      if (typeof before === "string") return { ok: false, why: before };
+      const { width, height } = page.view.getBounds();
+      const taken = await limit(page.contents.capturePage());
+      const after = await laid();
+      if (taken === undefined || taken.isEmpty() || typeof after === "string") return { ok: false, why: typeof after === "string" ? after : "unread" };
+      if (atRest(before, after)) {
+        // One pixel for each point: what the owner sees here is what goes, and more would bring Claude nothing.
+        const picture = taken.resize({ width, height, quality: "best" });
+        const bytes = Buffer.from(picture.toBitmap());
+        const size = picture.getSize();
+        if (bytes.length !== size.width * size.height * 4) return { ok: false, why: "unread" };
+        coverUp(bytes, size, after);
+        return { ok: true, picture: nativeImage.createFromBitmap(bytes, size).toDataURL(), ...size, parts: partsIn(after, size) };
+      }
+      before = after;
+    }
+    return { ok: false, why: "unread" };
+  }
+
   return {
     state,
     act,
@@ -1160,25 +1216,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (cover === "dialog" && keyboard === "page") giveKeyboardBack(true);
       return there;
     },
-    read: async (id, address) => {
-      const tab = byId(open);
-      const page = tab?.page;
-      const unread: OwnPageText = { ok: false, why: "unread" };
-      if (tab === undefined || tab.id !== id || tab.store !== stores.own || tab.trouble?.instead === true || page === undefined || page.contents.isDestroyed()) return unread;
-      const before = page.contents.getURL();
-      const no = mayNotRead(before);
-      if (no !== undefined) return no;
-      // A page can lead the tab elsewhere between the owner's click and this. Then it isn't the one they were shown.
-      if (!isPage(before, address)) return unread;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<undefined>((done) => (timer = setTimeout(done, READ_MS, undefined)));
-      const raw: unknown = await Promise.race([page.contents.executeJavaScriptInIsolatedWorld(TEXT_WORLD, [{ code: PAGE_TEXT_SCRIPT }]).catch(() => undefined), late]);
-      clearTimeout(timer);
-      if (tab.page !== page || page.contents.isDestroyed()) return unread;
-      // Where it is now: the text counts only if it came from there.
-      const after = page.contents.getURL();
-      return mayNotRead(after) ?? (isPage(after, address) ? cleanPageText(raw, after) : unread);
-    },
+    read: async (id, address) => (await ofPage(id, address, (page, limit) => limit(asked(page, PAGE_TEXT_SCRIPT)), (raw, after) => cleanPageText(raw, after))) as OwnPageText,
+    still: async (id, address) => (await ofPage(id, address, takeStill, (taken) => taken)) as OwnPageStill,
     swipe: (way) => {
       const tab = byId(open);
       if (shown === undefined || tab === undefined) return false;

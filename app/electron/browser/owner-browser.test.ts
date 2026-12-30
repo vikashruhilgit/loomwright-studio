@@ -1,6 +1,7 @@
 // The owner's own tabs over a stand-in Electron: what they ask for, what is refused, and where the page lies. The real one is tried
 // in `e2e/own-tabs.spec.ts`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { OwnPageStill } from "../../src/api/contract";
 import type { StudioWindow } from "../studio-window";
 
 type Listener = (...args: never[]) => unknown;
@@ -76,6 +77,10 @@ const electron = vi.hoisted(() => {
     answer: () => Promise<unknown> = async () => undefined;
     readonly read: number[] = [];
     executeJavaScriptInIsolatedWorld(world: number): Promise<unknown> { this.read.push(world); return this.answer(); }
+    /** A screen of twice the points. */
+    picture: () => Promise<unknown> = async () => image(200, 160);
+    readonly pictures: number[] = [];
+    capturePage(): Promise<unknown> { this.pictures.push(this.read.length); return this.picture(); }
     title = "";
     getTitle(): string { return this.title; }
     isLoading(): boolean { return false; }
@@ -104,10 +109,20 @@ const electron = vi.hoisted(() => {
       limits.set(this.webContents, options.webPreferences);
     }
     setBounds(bounds: unknown): void { this.bounds = bounds; }
+    getBounds(): unknown { return this.bounds; }
   }
   return { Emitter, FakeStore, WebContentsView, made, hooks, limits };
 });
+/** A made-up picture: all white, four bytes a pixel. */
+const image = vi.hoisted(() => (width: number, height: number, bytes: Buffer = Buffer.alloc(width * height * 4, 255)): Record<string, unknown> => ({
+  isEmpty: () => width === 0,
+  getSize: () => ({ width, height }),
+  resize: (to: { width: number; height: number }) => image(to.width, to.height),
+  toBitmap: () => bytes,
+  toDataURL: () => `data:image/png;base64,${bytes.toString("base64")}`,
+}));
 vi.mock("electron", () => ({
+  nativeImage: { createFromBitmap: (bytes: Buffer, { width, height }: { width: number; height: number }) => image(width, height, bytes) },
   WebContentsView: electron.WebContentsView,
   webContents: { fromFrame: (frame: { of: unknown }) => frame.of },
   session: { fromPartition: (...args: unknown[]) => (electron.hooks.partitions.push(args), (electron.hooks.store = new electron.FakeStore()), electron.hooks.stores.set(args[0], electron.hooks.store), electron.hooks.store) },
@@ -2547,5 +2562,67 @@ describe("the text of the open page, for the owner to send (D299)", () => {
     expect(await browser.read(id, AT)).toEqual({ ok: false, why: "unread" });
     expect(electron.made.flatMap((made) => made.read)).toEqual([]);
     expect(contents.read).toEqual([]);
+  });
+});
+
+describe("the open page held still, for the owner to pick parts of (D302)", () => {
+  const AT = "https://tidewater.example/";
+  const laid = (more: object = {}): object => ({ address: AT, password: false, width: 100, height: 80, covers: [[10, 10, 30, 20]], parts: [{ kind: "button", text: "Tide\ntable", at: [40, 40, 60, 50], width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15 }], ...more });
+  const on = async (...answers: unknown[]): Promise<(typeof electron.made)[number]> => {
+    const contents = await opened(AT);
+    contents.url = AT;
+    browser.put({ x: 0, y: 0, width: 100, height: 80 }, "over");
+    await settled();
+    contents.answer = async () => (answers.length > 1 ? answers.shift() : answers[0]);
+    return contents;
+  };
+  const pixel = (still: OwnPageStill, x: number, y: number): number[] => (still.ok ? [...Buffer.from(still.picture.split(",")[1] ?? "", "base64").subarray((y * still.width + x) * 4, (y * still.width + x) * 4 + 4)] : []);
+
+  it("is one picture in points with the fields covered, and the parts in it", async () => {
+    const contents = await on(laid());
+    const still = await browser.still(tab()?.id, AT);
+    expect(still).toMatchObject({ ok: true, width: 100, height: 80, parts: [{ kind: "button", text: "Tide table", width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15, at: { x: 40, y: 40, width: 20, height: 10 } }] });
+    for (const [x, y] of [[10, 10], [29, 19], [9, 9], [30, 20]] as const) expect(pixel(still, x, y)).toEqual([0x9a, 0x92, 0x8b, 0xff]);
+    for (const [x, y] of [[8, 10], [31, 10], [20, 8], [20, 21], [0, 0]] as const) expect(pixel(still, x, y)).toEqual([255, 255, 255, 255]);
+    // Asked before the picture and after it.
+    expect([contents.read.length, contents.pictures]).toEqual([2, [1]]);
+  });
+
+  it("is taken again when a field moved meanwhile, and given up when the page doesn't come to rest", async () => {
+    const moved = (n: number): object => laid({ covers: [[10, 10 + n, 30, 20 + n]] });
+    const contents = await on(moved(0), moved(5), moved(5));
+    const still = await browser.still(tab()?.id, AT);
+    expect(contents.pictures).toEqual([1, 2]);
+    expect([pixel(still, 20, 10)[0], pixel(still, 20, 24)[0]]).toEqual([255, 0x9a]);
+    let n = 0;
+    contents.answer = async () => moved(n++);
+    contents.pictures.length = 0;
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+    expect(contents.pictures).toHaveLength(4);
+    // A field that only then came.
+    contents.answer = async () => laid({ covers: Array.from({ length: n++ }, () => [1, 1, 5, 5]) });
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+  });
+
+  it("is not made of a page with a password, a forbidden one, a kept tab, another page or another tab", async () => {
+    const contents = await on(laid({ password: true }));
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "password" });
+    expect(contents.pictures).toEqual([]);
+    contents.answer = async () => laid();
+    for (const [id, address] of [[99, AT], [tab()?.id, "https://tidewater.example/other"], [tab()?.id, undefined]] as const) expect(await browser.still(id, address)).toEqual({ ok: false, why: "unread" });
+    contents.picture = async () => ((contents.url = "https://www.linkedin.com/"), image(200, 160));
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "forbidden" });
+    contents.url = AT;
+    for (const picture of [async () => image(0, 0), () => Promise.reject(new Error("High tide"))]) {
+      contents.picture = picture;
+      expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+    }
+    contents.pictures.length = 0;
+    const id = tab()?.id as number;
+    browser.move(id, "kept");
+    await settled();
+    for (const made of electron.made) made.answer = async () => laid();
+    expect(await browser.still(id, AT)).toEqual({ ok: false, why: "unread" });
+    expect(electron.made.flatMap((made) => made.pictures)).toEqual([]);
   });
 });

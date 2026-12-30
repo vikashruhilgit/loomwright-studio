@@ -1,0 +1,29 @@
+// What Studio makes of a page's own answer for a still (D302). The script itself needs a real page: `e2e/own-tabs.spec.ts`.
+import { describe, expect, it } from "vitest";
+import { partsIn, readLaid } from "./own-page-still";
+import type { Laid } from "./own-page-still";
+
+const AT = "https://harbourbooks.example/hours?token=1";
+const PART = { kind: "text", text: "Open 9 to 6", at: [10, 10, 110, 30], width: 100, height: 20, ink: "#222222", ground: null, letters: 15 };
+const answer = (more: object = {}): object => ({ address: AT, password: false, width: 1_000, height: 800, covers: [], parts: [PART], ...more });
+
+describe("a page's still", () => {
+  it.each([
+    ["nothing", null],
+    ["another page", answer({ address: "https://harbourbooks.example/other" })],
+    ["no size", answer({ width: 0 })],
+    ["covers that aren't places", answer({ covers: [[1, 2, 3]] })],
+    ["a cover without an end", answer({ covers: [[1, 2, 3, Infinity]] })],
+    ["too many covers", answer({ covers: Array.from({ length: 2_001 }, () => [1, 2, 3, 4]) })],
+    ["no parts", answer({ parts: undefined })],
+  ])("is none with %s", (_, raw) => expect(readLaid(raw, AT)).toBe("unread"));
+
+  it("is none where the page can't say that it asks for no password", () => expect([readLaid(answer({ password: undefined }), AT), readLaid(answer({ password: true }), AT)]).toEqual(["password", "password"]));
+
+  it("keeps only parts of a known kind, with plain texts and colours, within the picture", () => {
+    const of = (...parts: unknown[]): ReturnType<typeof partsIn> => partsIn(readLaid(answer({ parts }), AT) as Laid, { width: 500, height: 400 });
+    expect(of(PART)).toEqual([{ kind: "text", text: "Open 9 to 6", width: 100, height: 20, ink: "#222222", ground: null, letters: 15, at: { x: 5, y: 5, width: 50, height: 10 } }]);
+    expect(of({ ...PART, kind: "the owner's order" }, { ...PART, text: 7 }, { ...PART, at: [1] }, { ...PART, width: NaN }, { ...PART, at: [2_000, 10, 2_100, 30] }, null)).toEqual([]);
+    expect(of({ ...PART, text: ` a\u200b\n b\u2028${"c".repeat(600)}`, ink: "red;", ground: 7, letters: "x", at: [-50, -50, 5_000, 5_000] })).toMatchObject([{ text: `a b ${"c".repeat(496)}`, ink: null, ground: null, letters: null, at: { x: 0, y: 0, width: 500, height: 400 } }]);
+  });
+});
