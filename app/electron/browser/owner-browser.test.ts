@@ -1002,6 +1002,20 @@ describe("a window that can talk to the page that opened it", () => {
     expect([browser.state().open, window.views.at(-1)]).toEqual([1, "studio"]);
   });
 
+  it("one that is still loading ends with the page's tab, and one that shows a page or says why it failed stays", async () => {
+    const page = await opened();
+    const waiting = opens(page, "");
+    void request(waiting.id, "https://slow.example/");
+    waiting.emit("did-start-loading");
+    const good = opens(page, "https://news.example/");
+    good.emit("did-navigate", {}, "https://news.example/");
+    const failed = opens(page, "https://wrong.example/");
+    failed.url = "https://wrong.example/";
+    failed.emit("did-fail-provisional-load", {}, -105, "", "https://wrong.example/", true);
+    browser.act({ do: "close", tab: 1 });
+    expect([waiting.destroyed, good.destroyed, failed.destroyed]).toEqual([true, false, false]);
+  });
+
   it("tried again after it failed, it gets a page of its own, which the one that opened it can't reach", async () => {
     const page = await opened();
     const made = opens(page, "https://sign-in.example/");

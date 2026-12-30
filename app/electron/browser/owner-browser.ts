@@ -739,7 +739,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         const { webContents: contents } = options as { readonly webContents: WebContents };
         const from = contents.opener === null ? undefined : opener;
         opener.led ||= from !== undefined;
-        const tab = addTab(after.store, after, disposition !== "background-tab", EMPTY.test(url) ? "" : url);
+        const tab = addTab(stores.own, after, disposition !== "background-tab", EMPTY.test(url) ? "" : url);
         tab.loading = true;
         tab.page = makePage(tab, store, proxy, { contents, from });
         if (tab.address === "") sayEmpty(tab, tab.page);
@@ -755,11 +755,14 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (tab.page === page && isEmpty(tab) && byId(tab.id) === tab && tab.trouble === undefined) trouble(tab, "empty-window", true);
     }, EMPTY_MS);
   }
-  /** The windows this page opened that are still empty: nobody else would ever fill them. */
-  function closeEmpty(from: Page): void {
+  /**
+   * The windows this page opened that are still empty: nobody else would ever fill them. `gone`: the page is ended, not only on to the
+   * next one. Then those still loading go too, because what stands in them is that page's own and would outlive it.
+   */
+  function closeEmpty(from: Page, gone = false): void {
     for (const tab of tabs.filter((other) => other.page?.from === from)) {
       if (tab.page !== undefined) tab.page.left = true;
-      if (!isEmpty(tab) && !isBare(tab)) continue;
+      if (!isEmpty(tab) && !isBare(tab) && !(gone && tab.loading && tab.page?.there !== true)) continue;
       if (open === tab.id) steppedInAt = performance.now();
       close(tab);
     }
@@ -845,7 +848,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (page === undefined) return;
     if (shown?.view === page.view) takeAway();
     if (!page.contents.isDestroyed()) page.contents.close({ waitForBeforeUnload: false });
-    closeEmpty(page);
+    closeEmpty(page, true);
   }
   /** Who comes forward for a tab that goes: the next one, then the one before. Never one that waits, because only the owner's pick loads it. */
   function nextTo(id: number | undefined, stays: (tab: Tab) => boolean): number | undefined {
