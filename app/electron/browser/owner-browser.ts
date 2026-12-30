@@ -679,6 +679,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       update(() => {
         page.there = /^https?:/i.test(address);
         page.began ||= page.there;
+        // The tab went on. If another page sends it back there, that is no longer the owner's doing.
+        if (page.there && address !== tab.owns) tab.owns = undefined;
         page.heldBack = undefined;
         tab.address = page.there ? address : "";
         if (!page.there) sayEmpty(tab, page);

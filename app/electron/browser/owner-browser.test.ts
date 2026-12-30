@@ -1027,6 +1027,20 @@ describe("a window that can talk to the page that opened it", () => {
     expect([waiting.destroyed, good.destroyed, failed.destroyed]).toEqual([true, false, false]);
   });
 
+  it("an address the owner typed counts as theirs until the tab goes elsewhere, also if a page sends it back there", async () => {
+    const typed = "https://tidewater.example/";
+    for (const [goesOn, by] of [[false, "owner"], [true, "nobody"]] as const) {
+      const page = await opened(typed);
+      const id = browser.state().open ?? 0;
+      if (goesOn) page.emit("did-navigate", {}, "https://other.example/");
+      page.emit("did-start-navigation", { url: typed, isMainFrame: true, isSameDocument: false });
+      page.emit("did-fail-provisional-load", {}, -102, "", typed, true);
+      browser.act({ do: "reload", tab: id });
+      await settled();
+      expect([electron.made.at(-1)?.loads.at(-1), electron.made.at(-1)?.sentBy.at(-1)]).toEqual([typed, by]);
+    }
+  });
+
   it("tried again after it failed, it gets a page of its own, which the one that opened it can't reach", async () => {
     const page = await opened();
     const made = opens(page, "https://sign-in.example/");
