@@ -171,10 +171,11 @@ export function aboutWords(n: number): string {
 export function sentAlong(item: Parameters<typeof pageSent>[0]): { readonly line: string; readonly after: string } | undefined {
   const page = pageSent(item);
   if (page !== undefined) return { line: page.address, after: `This address went to Wright, to open in its own page, signed out.${page.cut ? " A part of it was left out, so Wright may have seen a different page." : ""}` };
-  const [, parts, gaps, where] = (item.source === "ask" && item.status === "replied" && /^page_parts: (\d+) (\d+) (\S+)$/.exec(item.detail ?? "")) || [];
+  const [, parts, gaps, drawn, where] = (item.source === "ask" && item.status === "replied" && /^page_parts: (\d+) (\d+)( drawn)? (\S+)$/.exec(item.detail ?? "")) || [];
   if (where !== undefined) {
     const some = (n: number, one: string, more: string): string | undefined => (n === 0 ? undefined : `${n} ${n === 1 ? one : more}`);
     const what = [some(Number(parts), "part", "parts"), some(Number(gaps), "distance", "distances")].filter(Boolean).join(" and ");
+    if (drawn !== undefined) return { line: `With your drawing on a page${where === "-" ? "" : ` on ${where}`}${what === "" ? "" : `, and ${what}`}`, after: `Wright was given the picture you drew on${what === "" ? "" : " and what you picked"}. Studio keeps none of it${where === "-" ? "" : ", only the site"}.` };
     return { line: `With ${what} of a page${where === "-" ? "" : ` on ${where}`}`, after: `Wright was given what you picked. Studio keeps only how many there were${where === "-" ? "" : " and the site"}.` };
   }
   const [, cut, words, site] = (item.source === "ask" && item.status === "replied" && /^page_read(_cut)?: (\d+) (\S+)$/.exec(item.detail ?? "")) || [];

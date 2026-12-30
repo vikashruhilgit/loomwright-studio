@@ -2,9 +2,9 @@
 import type { WindowPlace } from "../../api/contract";
 import type { Crop } from "./held";
 
-/** As the kernel takes them (`kernel/src/browser/page-parts.ts`): the longest side, and a fifth of what all may be together. */
+/** As the kernel takes them (`kernel/src/browser/page-parts.ts`): the longest side, and a fifth of what is left for all beside a drawing. */
 const SIDE_MAX = 1_568;
-const DATA_MAX = 175_000;
+const DATA_MAX = 90_000;
 
 /** Null where no picture small enough can be made. Then the part goes without one, and the owner sees that. */
 export async function cropOf(still: string, { x, y, width, height }: WindowPlace): Promise<Crop | null> {

@@ -2,6 +2,8 @@
 // alone: nothing of it leaves before Send, and it goes when its tab does.
 import { useSyncExternalStore } from "react";
 import type { OwnPageStill, OwnTabsState, PageGap, PagePart, PagePicture, StudioBridge, WindowPlace } from "../../api/contract";
+import { EMPTY, standing } from "./marks";
+import type { Drawing } from "./marks";
 import { watchOwnTabs } from "./own-tabs";
 
 /** As the kernel takes them (`kernel/src/browser/page-parts.ts`). */
@@ -9,7 +11,7 @@ export const PARTS_MAX = 5;
 export const GAPS_MAX = 10;
 export const NOTE_MAX = 500;
 
-export type HoldTool = "select" | "measure";
+export type HoldTool = "select" | "draw" | "measure";
 export type Still = Extract<OwnPageStill, { ok: true }>;
 export type StillPart = Still["parts"][number];
 export interface Crop extends PagePicture {
@@ -30,10 +32,20 @@ export interface PickedPart extends Added {
 export interface PickedGap extends Added {
   readonly gap: PageGap;
 }
+/** The page with the owner's drawing on it. One for a question. */
+export interface PickedDrawing extends Added {
+  readonly picture: Crop;
+  readonly words: readonly string[];
+}
 export interface Held {
   readonly tool: { readonly tab: number; readonly name: HoldTool } | undefined;
   readonly parts: readonly PickedPart[];
   readonly gaps: readonly PickedGap[];
+  readonly drawings: readonly PickedDrawing[];
+  /** What is being drawn with the tool in use, not added yet. */
+  readonly drawing: Drawing;
+  /** The owner wanted to end with that still there, and is asked. */
+  readonly leaving: boolean;
 }
 
 interface Store {
@@ -41,7 +53,8 @@ interface Store {
   readonly change: (next: Partial<Held>) => void;
   readonly subscribe: (listener: () => void) => () => void;
 }
-const NONE: Held = { tool: undefined, parts: [], gaps: [] };
+const NONE: Held = { tool: undefined, parts: [], gaps: [], drawings: [], drawing: EMPTY, leaving: false };
+const DONE = { tool: undefined, drawing: EMPTY, leaving: false } as const;
 const stores = new WeakMap<StudioBridge, Store>();
 let last = 0;
 
@@ -51,18 +64,18 @@ function storeOf(api: StudioBridge): Store {
   const listeners = new Set<() => void>();
   let unwatch: (() => void) | undefined;
   const look = ({ tabs, open }: OwnTabsState): void => {
-    const { tool, parts, gaps } = store.now;
+    const { tool, parts, gaps, drawings } = store.now;
     // A kept tab's page is never sent.
     const there = ({ tab }: { readonly tab: number }): boolean => tabs.some(({ id, kept }) => id === tab && kept !== true);
     const over = tool !== undefined && (tool.tab !== open || !there(tool));
-    if (over || !parts.every(there) || !gaps.every(there)) store.change({ tool: over ? undefined : tool, parts: parts.filter(there), gaps: gaps.filter(there) });
+    if (over || ![...parts, ...gaps, ...drawings].every(there)) store.change({ ...(over ? DONE : {}), parts: parts.filter(there), gaps: gaps.filter(there), drawings: drawings.filter(there) });
   };
   const store: Store = {
     now: NONE,
     change: (next) => {
       store.now = { ...store.now, ...next };
-      const { tool, parts, gaps } = store.now;
-      if (tool !== undefined || parts.length + gaps.length > 0) unwatch ??= watchOwnTabs(api, look);
+      const { tool, parts, gaps, drawings } = store.now;
+      if (tool !== undefined || parts.length + gaps.length + drawings.length > 0) unwatch ??= watchOwnTabs(api, look);
       else {
         unwatch?.();
         unwatch = undefined;
@@ -79,20 +92,25 @@ function storeOf(api: StudioBridge): Store {
 }
 
 /** The tool in use on this tab, and what was added of the page at `address`. */
-export function useHeld(api: StudioBridge, tab: number, address: string | undefined): { readonly tool: HoldTool | undefined; readonly parts: readonly PickedPart[]; readonly gaps: readonly PickedGap[] } {
+export function useHeld(api: StudioBridge, tab: number, address: string | undefined): { readonly tool: HoldTool | undefined; readonly parts: readonly PickedPart[]; readonly gaps: readonly PickedGap[]; readonly drawings: readonly PickedDrawing[]; readonly drawing: Drawing; readonly leaving: boolean } {
   const store = storeOf(api);
-  const { tool, parts, gaps } = useSyncExternalStore(store.subscribe, () => store.now);
+  const { tool, parts, gaps, drawings, drawing, leaving } = useSyncExternalStore(store.subscribe, () => store.now);
   const here = (added: Added): boolean => added.tab === tab && added.address === address;
-  return { tool: tool?.tab === tab ? tool.name : undefined, parts: parts.filter(here), gaps: gaps.filter(here) };
+  return { tool: tool?.tab === tab ? tool.name : undefined, parts: parts.filter(here), gaps: gaps.filter(here), drawings: drawings.filter(here), drawing, leaving };
 }
 
-export const hold = (api: StudioBridge, tab: number, name: HoldTool | undefined): void => storeOf(api).change({ tool: name === undefined ? undefined : { tab, name } });
+export const hold = (api: StudioBridge, tab: number, name: HoldTool | undefined): void => storeOf(api).change(name === undefined ? DONE : { tool: { tab, name }, leaving: false });
+/** Ends it, unless something is drawn that wasn't added: then the owner is asked first. */
+export const leave = (api: StudioBridge, tab: number): void => (standing(storeOf(api).now.drawing).length === 0 ? hold(api, tab, undefined) : storeOf(api).change({ leaving: true }));
+export const stay = (api: StudioBridge): void => storeOf(api).change({ leaving: false });
+export const draw = (api: StudioBridge, drawing: Drawing): void => storeOf(api).change({ drawing });
+export const addDrawing = (api: StudioBridge, drawing: Omit<PickedDrawing, "id">): void => storeOf(api).change({ drawings: [...storeOf(api).now.drawings, { ...drawing, id: (last += 1) }], drawing: EMPTY });
 export const addPart = (api: StudioBridge, part: Omit<PickedPart, "id">): void => storeOf(api).change({ parts: [...storeOf(api).now.parts, { ...part, id: (last += 1) }] });
 export const addGap = (api: StudioBridge, gap: Omit<PickedGap, "id">): void => storeOf(api).change({ gaps: [...storeOf(api).now.gaps, { ...gap, id: (last += 1) }] });
 export function takeOut(api: StudioBridge, ids: readonly number[]): void {
-  const { parts, gaps } = storeOf(api).now;
+  const { parts, gaps, drawings } = storeOf(api).now;
   const stays = ({ id }: Added): boolean => !ids.includes(id);
-  storeOf(api).change({ parts: parts.filter(stays), gaps: gaps.filter(stays) });
+  storeOf(api).change({ parts: parts.filter(stays), gaps: gaps.filter(stays), drawings: drawings.filter(stays) });
 }
 
 // ---- In words ------------------------------------------------------------------------------------------------------
@@ -159,8 +177,8 @@ export function between(a: WindowPlace, b: WindowPlace, scale: number): Measured
 }
 
 /** About how many tokens sending takes. The instructions and the report tool came to about 900 when it was measured. */
-export function aboutTokens(parts: readonly PickedPart[], gaps: readonly PickedGap[], question: string): number {
-  const words = parts.reduce((sum, { part, note }) => sum + 160 + part.text.length + note.length, question.length + gaps.length * 70);
-  const pictures = parts.reduce((sum, { picture }) => sum + (picture === null ? 0 : Math.ceil(picture.width / 28) * Math.ceil(picture.height / 28)), 0);
+export function aboutTokens(parts: readonly PickedPart[], gaps: readonly PickedGap[], drawings: readonly PickedDrawing[], question: string): number {
+  const words = parts.reduce((sum, { part, note }) => sum + 160 + part.text.length + note.length, question.length + gaps.length * 70 + drawings.reduce((sum, { words }) => sum + 330 + words.join("--").length, 0));
+  const pictures = [...parts, ...drawings].reduce((sum, { picture }) => sum + (picture === null ? 0 : Math.ceil(picture.width / 28) * Math.ceil(picture.height / 28)), 0);
   return Math.ceil((900 + words / 3 + pictures) / 100) * 100;
 }

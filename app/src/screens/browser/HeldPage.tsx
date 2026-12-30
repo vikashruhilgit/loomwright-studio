@@ -9,27 +9,35 @@ import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { NO_TEXT, addressToSend } from "./AskWright";
 import { cropOf } from "./crop";
-import { HIDDEN, MEASURE, SELECT } from "./glyphs";
-import { GAPS_MAX, NOTE_MAX, PARTS_MAX, addGap, addPart, between, gapName, gapWay, hold, partAt, partLooks, partName, useHeld } from "./held";
+import { DrawTools, HAND, Sheet } from "./Drawing";
+import { DRAW, HIDDEN, MEASURE, SELECT } from "./glyphs";
+import { GAPS_MAX, NOTE_MAX, PARTS_MAX, addDrawing, addGap, addPart, between, draw, gapName, gapWay, hold, leave, partAt, partLooks, partName, stay, useHeld } from "./held";
 import type { HoldTool, Measured, Still } from "./held";
+import { drawnOn, standing, wordsOf } from "./marks";
 
 /** The size of the card, and how far it stays from the edges, the bar and what it is about. */
 const CARD = { width: 304, height: 176, edge: 12, bar: 60 };
-const HINTS: Readonly<Record<HoldTool, string>> = {
+const GLYPHS = { select: SELECT, draw: DRAW, measure: MEASURE } as const;
+const NAMES = { select: "Select", draw: "Draw", measure: "Measure" } as const;
+const HINTS: Readonly<Record<Exclude<HoldTool, "draw">, string>> = {
   select: "Click a part of the page. The page is held still.",
   measure: "Drag from one thing to another. Only the numbers are kept.",
 };
 
-/** The button in the row. */
-export function HoldButton({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
+/** The two buttons in the row. */
+export function HoldButtons({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
   const address = addressToSend(tab);
   const { tool } = useHeld(api, tab.id, address);
   if (address === undefined || api.ownTabs?.still === undefined) return null;
-  return (
-    <button type="button" className="own-row-button hold-button" aria-pressed={tool !== undefined} aria-label="Select a part of the page" title="Select a part of the page" onClick={() => hold(api, tab.id, tool === undefined ? "select" : undefined)}>
-      <Glyph className="own-row-glyph">{SELECT}</Glyph>
-    </button>
-  );
+  return (["select", "draw"] as const).map((name) => {
+    const label = name === "select" ? "Select a part of the page" : "Draw on a picture of the page";
+    const on = tool === name || (name === "select" && tool === "measure");
+    return (
+      <button key={name} type="button" className={`own-row-button hold-button hold-${name}`} aria-pressed={on} aria-label={label} title={label} onClick={() => (on ? leave(api, tab.id) : hold(api, tab.id, name))}>
+        <Glyph className="own-row-glyph">{GLYPHS[name]}</Glyph>
+      </button>
+    );
+  });
 }
 
 export function HeldPage({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
@@ -43,14 +51,34 @@ function Holding({ api, tab, now, tool }: { readonly api: StudioBridge; readonly
   const [address] = useState(now ?? "");
   const gone = now !== address;
   const [still, setStill] = useState<OwnPageStill | undefined>(undefined);
-  const { parts, gaps } = useHeld(api, tab, address);
+  const { parts, gaps, drawings, drawing, leaving } = useHeld(api, tab, address);
+  const [hand, setHand] = useState(HAND);
+  const [adding, setAdding] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const drawn = standing(drawing);
+  const kept = drawn.length > 0;
   const [measured, setMeasured] = useState<Measured | undefined>(undefined);
   const box = useRef<HTMLDivElement>(null);
-  const end = useCallback(() => {
-    // The button that began it is still there; what had the keyboard here isn't.
-    document.querySelector<HTMLElement>(".hold-button")?.focus();
-    hold(api, tab, undefined);
-  }, [api, tab]);
+  /** `sure`: also with something drawn. */
+  const end = useCallback(
+    (sure = false) => {
+      if (sure) hold(api, tab, undefined);
+      else leave(api, tab);
+      // The button that began it is still there; what had the keyboard here isn't.
+      if (sure || !kept) document.querySelector<HTMLElement>(tool === "draw" ? ".hold-draw" : ".hold-select")?.focus();
+    },
+    [api, tab, tool, kept],
+  );
+  const addPicture = async (): Promise<void> => {
+    if (still?.ok !== true || adding) return;
+    setAdding(true);
+    const picture = await drawnOn(still, drawn).catch(() => null);
+    setAdding(false);
+    setFailed(picture === null);
+    if (picture === null) return;
+    addDrawing(api, { tab, address, picture, words: wordsOf(drawn) });
+    end(true);
+  };
   const choose = (name: HoldTool): void => {
     setMeasured(undefined);
     hold(api, tab, name);
@@ -63,17 +91,17 @@ function Holding({ api, tab, now, tool }: { readonly api: StudioBridge; readonly
       over = true;
     };
   }, [api, tab, address]);
-  // In a page of another size things lie elsewhere, so the picture no longer says where.
+  // In a page of another size things lie elsewhere, so the picture no longer says where. A drawing is the owner's work and stays: it is on the picture.
   useEffect(() => {
     const place = box.current?.parentElement?.querySelector(":scope > .own-page");
-    if (still?.ok !== true || !(place instanceof Element) || typeof ResizeObserver === "undefined") return undefined;
+    if (still?.ok !== true || kept || !(place instanceof Element) || typeof ResizeObserver === "undefined") return undefined;
     const watch = new ResizeObserver(([entry]) => {
       const size = entry?.contentRect;
       if (size !== undefined && (Math.abs(size.width - still.width) > 2 || Math.abs(size.height - still.height) > 2)) hold(api, tab, undefined);
     });
     watch.observe(place);
     return () => watch.disconnect();
-  }, [api, tab, still]);
+  }, [api, tab, still, kept]);
   useEffect(() => {
     const key = (event: globalThis.KeyboardEvent): void => {
       if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !modalOpen()) end();
@@ -92,6 +120,8 @@ function Holding({ api, tab, now, tool }: { readonly api: StudioBridge; readonly
             <div className="held-layer" data-testid="held-gone">
               <img src={still.picture} alt="" draggable={false} />
             </div>
+          ) : tool === "draw" ? (
+            <Sheet still={still} drawing={drawing} hand={hand} onDrawing={(next) => draw(api, next)} onHand={setHand} />
           ) : tool === "select" ? (
             <Selecting
               still={still}
@@ -111,17 +141,20 @@ function Holding({ api, tab, now, tool }: { readonly api: StudioBridge; readonly
       <div className="held-bar" role="toolbar" aria-label="Tools for this page" data-testid="held-bar">
         {gone ? (
           <p role="status">The page has gone elsewhere.</p>
+        ) : leaving ? (
+          <p role="alert">Throw your drawing away?</p>
         ) : still.ok ? (
           <>
             <div className="held-tools">
-              {(["select", "measure"] as const).map((name) => (
-                <button key={name} type="button" aria-pressed={tool === name} onClick={() => choose(name)}>
-                  <Glyph className="held-glyph">{name === "select" ? SELECT : MEASURE}</Glyph>
-                  {name === "select" ? "Select" : "Measure"}
+              {(["select", "draw", "measure"] as const).map((name) => (
+                <button key={name} type="button" aria-label={NAMES[name]} aria-pressed={tool === name} onClick={() => choose(name)}>
+                  <Glyph className="held-glyph">{GLYPHS[name]}</Glyph>
+                  <span>{NAMES[name]}</span>
                 </button>
               ))}
             </div>
-            <p role="status">{tool === "measure" && measured !== undefined ? (full ? "Ten distances are the most for one question." : `${gapName(measured.gap)} ${gapWay(measured.gap)}.`) : HINTS[tool]}</p>
+            {tool === "draw" ? <DrawTools drawing={drawing} hand={hand} onDrawing={(next) => draw(api, next)} onHand={setHand} /> : null}
+            {tool === "draw" && drawings.length === 0 && !failed ? null : <p role="status">{tool === "draw" ? (failed ? "Studio couldn't make this picture." : "One picture is the most for one question.") : tool === "measure" && measured !== undefined ? (full ? "Ten distances are the most for one question." : `${gapName(measured.gap)} ${gapWay(measured.gap)}.`) : HINTS[tool]}</p>}
             {tool === "measure" && measured !== undefined ? (
               <Button
                 size="row"
@@ -138,9 +171,24 @@ function Holding({ api, tab, now, tool }: { readonly api: StudioBridge; readonly
         ) : (
           <p role="status">{NO_TEXT[still.why]}</p>
         )}
-        <Button size="row" variant="primary" onClick={end}>
-          Done
-        </Button>
+        {leaving && !gone ? (
+          <>
+            <Button size="row" onClick={() => end(true)}>
+              Throw it away
+            </Button>
+            <Button size="row" variant="primary" onClick={() => stay(api)}>
+              Keep drawing
+            </Button>
+          </>
+        ) : tool === "draw" && kept && !gone ? (
+          <Button size="row" variant="primary" loading={adding} disabled={drawings.length > 0} onClick={() => void addPicture()}>
+            Add picture
+          </Button>
+        ) : (
+          <Button size="row" variant="primary" onClick={() => end(gone)}>
+            Done
+          </Button>
+        )}
       </div>
     </div>
   );

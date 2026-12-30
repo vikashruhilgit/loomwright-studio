@@ -283,8 +283,8 @@ test("Let Wright read this page: the owner sees the text, and it goes by the pre
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
 });
 
-/** How many points of a picture are green, and how many have the colour of what was typed. */
-const colours = (source: string): Promise<{ readonly width: number; readonly green: number; readonly typed: number }> =>
+/** How many points of a picture are green, have the colour of what was typed, or that of the owner's blue. */
+const colours = (source: string): Promise<{ readonly width: number; readonly green: number; readonly typed: number; readonly drawn: number }> =>
   page.evaluate(async (src) => {
     const image = new Image();
     image.src = src;
@@ -293,12 +293,13 @@ const colours = (source: string): Promise<{ readonly width: number; readonly gre
     const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
     pen.drawImage(image, 0, 0);
     const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
-    const found = { width: image.width, green: 0, typed: 0 };
+    const found = { width: image.width, green: 0, typed: 0, drawn: 0 };
     // A screen's own colours can shift them a little.
     for (let i = 0; i < data.length; i += 4) {
       const [r = 0, g = 0, b = 0] = data.subarray(i, i + 3);
       if (g > 150 && r < 130 && b < 90) found.green += 1;
       if (r > 170 && b > 170 && g < 110) found.typed += 1;
+      if (r < 90 && g < 120 && b > 170) found.drawn += 1;
     }
     return found;
   }, source);
@@ -383,6 +384,44 @@ test("Select works in a Studio made larger, and makes no picture of a page with 
   await expect(picture).toHaveCount(0);
   await page.getByRole("button", { name: "Done" }).click();
   await expect.poll(order).toEqual(["studio", "page"]);
+});
+
+test("Draw: the picture that goes is the page with its field covered and the owner's marks on it", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts");
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  await page.getByRole("button", { name: "Draw on a picture of the page" }).click();
+  const sheet = page.getByTestId("draw-sheet");
+  await expect(sheet).toBeVisible();
+  await expect.poll(order).toEqual(["page", "studio"]);
+  await page.getByRole("button", { name: "Blue" }).click();
+  await page.getByRole("button", { name: "Box", exact: true }).click();
+  await sheet.dragTo(sheet, { sourcePosition: { x: 300, y: 60 }, targetPosition: { x: 500, y: 160 } });
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await sheet.click({ position: { x: 320, y: 300 } });
+  await page.keyboard.type("Move this up here");
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveAttribute("aria-label", "The page, with 2 things drawn on it");
+  // Asked about before it is lost.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alert")).toHaveText("Throw your drawing away?");
+  await page.getByRole("button", { name: "Keep drawing" }).click();
+  await page.getByRole("button", { name: "Add picture" }).click();
+  await expect.poll(order).toEqual(["studio", "page"]);
+  expect(await inside("[window.pressed, window.moved].filter(Boolean).length")).toBe(0);
+  expect(asked).toEqual([]);
+
+  await page.getByRole("button", { name: "Ask Wright, 1 added" }).click();
+  await page.getByLabel("Your question about this page").fill("Is it better there?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Wright looks at it now. The answer comes in Chat.")).toBeVisible();
+  const [sent] = asked as { readonly drawing: { readonly words: unknown; readonly picture: { readonly type: string; readonly data: string } } }[];
+  expect(sent).toMatchObject({ parts: [], gaps: [], drawing: { words: ["Move this up here"] } });
+  const seen = await colours(`data:${sent?.drawing.picture.type};base64,${sent?.drawing.picture.data}`);
+  expect(seen.green).toBeGreaterThan(4_000);
+  expect(seen.typed).toBe(0);
+  expect(seen.drawn).toBeGreaterThan(1_000);
+  await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
 });
 
 test("a page at a phone's width is as narrow as it says, also in a Studio made larger, and still a computer's", async () => {

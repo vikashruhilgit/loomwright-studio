@@ -7,7 +7,7 @@ import { countText } from "../../components/format";
 import { Glyph } from "../../components/Glyph";
 import { MEASURE, WORLD } from "./glyphs";
 import { aboutTokens, gapName, gapWay, partLooks, partName, takeOut } from "./held";
-import type { Crop, PickedGap, PickedPart } from "./held";
+import type { Crop, PickedDrawing, PickedGap, PickedPart } from "./held";
 import { shownAddress } from "./own-tabs";
 
 const QUESTION_MAX = 500;
@@ -38,13 +38,14 @@ interface Props {
   readonly onUnname: () => void;
   readonly parts: readonly PickedPart[];
   readonly gaps: readonly PickedGap[];
+  readonly drawings: readonly PickedDrawing[];
   readonly question: string;
   readonly field: Ref<HTMLTextAreaElement>;
   readonly sending: boolean;
   readonly onQuestion: (question: string) => void;
 }
 
-export function PartsForm({ api, address, named, onUnname, parts, gaps, question, field, sending, onQuestion }: Props) {
+export function PartsForm({ api, address, named, onUnname, parts, gaps, drawings, question, field, sending, onQuestion }: Props) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
@@ -73,10 +74,13 @@ export function PartsForm({ api, address, named, onUnname, parts, gaps, question
         {gaps.map(({ id: one, gap }) => (
           <Item key={one} thumb={<Glyph className="own-row-glyph">{MEASURE}</Glyph>} name={gapName(gap)} more={`A distance you measured, ${gapWay(gap)}`} off={sending} onOut={() => takeOut(api, [one])} />
         ))}
+        {drawings.map(({ id: one, picture }) => (
+          <Item key={one} thumb={<img src={source(picture)} alt="" />} name="Picture with your drawing" more={`${picture.width} × ${picture.height}. Fields you can type in are covered`} off={sending} onOut={() => takeOut(api, [one])} />
+        ))}
         {named ? <Item thumb={<Glyph className="own-row-glyph">{WORLD}</Glyph>} name={shownAddress(address)} more="The address, without what follows ? or #" off={sending} onOut={onUnname} /> : null}
       </ul>
       <p className="ask-count-words">
-        About {countText(aboutTokens(parts, gaps, question))} tokens. If you are signed in, this includes what only you can see. It is read by a session that can only write a report.{" "}
+        About {countText(aboutTokens(parts, gaps, drawings, question))} tokens. If you are signed in, this includes what only you can see. It is read by a session that can only write a report.{" "}
         <button type="button" className="ask-see" aria-expanded={open} aria-controls={`${id}-see`} onClick={() => setOpen(!open)}>
           {open ? "Hide what goes" : "See exactly what goes"}
         </button>
@@ -99,6 +103,15 @@ export function PartsForm({ api, address, named, onUnname, parts, gaps, question
             <p key={one}>
               {gapName(gap)} {gapWay(gap)}
             </p>
+          ))}
+          {drawings.map(({ id: one, picture, words }) => (
+            <div key={one}>
+              <p>
+                <b>Picture with your drawing</b>, {picture.width} × {picture.height}
+              </p>
+              {words.length === 0 ? null : <p>You wrote on it: {words.join(" · ")}</p>}
+              <img src={source(picture)} alt="The page with your drawing on it" />
+            </div>
           ))}
         </div>
       ) : null}

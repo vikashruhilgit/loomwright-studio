@@ -639,8 +639,37 @@ describe("the owner sends parts of a page to Wright (D302)", () => {
     expect(await send({}, { "x-studio-client": "cli" })).toMatchObject({ status: 403 });
     expect(await send({ address: "https://harbourbooks.test/?a=1" })).toMatchObject({ status: 400, body: { error: "bad_address" } });
     expect(pictureTokens({ width: 1_200, height: 832 })).toBe(1_290);
-    const given = (picture: { type: "image/png"; data: string; width: number; height: number } | null) => partsGiven({ address: null, parts: [{ ...BUTTON, kind: "button", picture }], gaps: [] }).tokens;
+    const given = (picture: { type: "image/png"; data: string; width: number; height: number } | null) => partsGiven({ address: null, parts: [{ ...BUTTON, kind: "button", picture }], gaps: [], drawing: null }).tokens;
     expect(given({ type: "image/png", data: "", width: 1_200, height: 832 }) - given(null)).toBeGreaterThanOrEqual(1_290);
+  });
+
+  it("a picture of the page with the owner's drawing goes with their words apart from the page's, and leaves only that it was there", async () => {
+    const drawing = { picture: { type: "image/png", data: madeUpPng(400, 300).toString("base64") }, words: ["Move this\nup here"] };
+    const sent = await send({ parts: [], gaps: [], drawing });
+    expect(sent.status).toBe(202);
+    const reading = last();
+    const content = (reading.prompts[0] as unknown as { readonly message: { readonly content: readonly Record<string, unknown>[] } }).message.content;
+    expect(content[1]).toMatchObject({ source: { data: drawing.picture.data } });
+    expect(String(content[0]?.text)).toContain("Picture 1 shows the page as the owner saw it, 400 × 300 points");
+    expect(String(content[0]?.text)).toContain("Only these words on it are the owner's:\n- Move this up here\n");
+    expect(messages()[0]).toMatchObject({ detail: "page_parts: 0 0 drawn harbourbooks.test" });
+    await (toolsOf(reading).kernel_look_report as Tool).handler({ report: "Done." }, {});
+    await finish(reading, "");
+    expect(promptOf(await told(2))).toContain("the owner sent a picture of a page with their drawing on it along");
+    for (const gone of ["up here", drawing.picture.data.slice(0, 80)]) expect(everything()).not.toContain(gone);
+    // Beside a part, it is the picture after the part's.
+    expect(partsGiven({ address: null, parts: [{ ...BUTTON, kind: "button", picture: { type: "image/png", data: "", width: 10, height: 10 } }], gaps: [], drawing: { picture: { type: "image/png", data: "", width: 1_200, height: 832 }, words: [] } }).prompt("?")).toMatch(/Picture 1 shows it[\s\S]*Picture 2 shows the page[\s\S]*\(none\)/);
+  });
+
+  it.each([
+    ["without a picture", { picture: null, words: [] }],
+    ["with too many words", { picture: PICTURE, words: Array.from({ length: 21 }, () => "a") }],
+    ["with long words", { picture: PICTURE, words: ["a".repeat(201)] }],
+    ["with nothing for words", { picture: PICTURE, words: [" "] }],
+    ["with something more", { picture: PICTURE, words: [], html: "" }],
+  ])("refuses a drawing %s", async (_, drawing) => {
+    expect(await send({ drawing })).toMatchObject({ status: 400, body: { error: "bad_parts" } });
+    expect(fakes.calls).toEqual([]);
   });
 
   it("reads a JPEG's size", () => {

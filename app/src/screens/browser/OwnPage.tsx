@@ -10,7 +10,7 @@ import { commandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { AskWright } from "./AskWright";
-import { HeldPage, HoldButton } from "./HeldPage";
+import { HeldPage, HoldButtons } from "./HeldPage";
 import { EyeButton } from "./EyePopup";
 import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
 import { ROOM, setShown, useWidth, useZoom } from "./page-width";
@@ -307,7 +307,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>
       <WidthChip api={api} tab={tab} />
-      <HoldButton key={`hold-${id}`} api={api} tab={tab} />
+      <HoldButtons key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
       <PageMenu key={`more-${id}`} api={api} tab={tab} />
       {talk}

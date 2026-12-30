@@ -150,11 +150,13 @@ export interface PagePartsSent {
   readonly site: string | null;
   readonly parts: number;
   readonly gaps: number;
+  /** With a picture of the page that the owner drew on (D306). */
+  readonly drawn: boolean;
 }
-export const pagePartsDetail = ({ site, parts, gaps }: PagePartsSent): string => `page_parts: ${parts} ${gaps} ${site ?? "-"}`;
+export const pagePartsDetail = ({ site, parts, gaps, drawn }: PagePartsSent): string => `page_parts: ${parts} ${gaps}${drawn ? " drawn" : ""} ${site ?? "-"}`;
 export function pagePartsSent(row: Pick<BrainMessageRow, "source" | "status" | "detail"> | undefined): PagePartsSent | undefined {
-  const [, parts, gaps, site] = (row?.source === "ask" && row.status === "replied" && /^page_parts: (\d+) (\d+) (\S+)$/.exec(row.detail ?? "")) || [];
-  return site === undefined ? undefined : { site: site === "-" ? null : site, parts: Number(parts), gaps: Number(gaps) };
+  const [, parts, gaps, drawn, site] = (row?.source === "ask" && row.status === "replied" && /^page_parts: (\d+) (\d+)( drawn)? (\S+)$/.exec(row.detail ?? "")) || [];
+  return site === undefined ? undefined : { site: site === "-" ? null : site, parts: Number(parts), gaps: Number(gaps), drawn: drawn !== undefined };
 }
 
 /** What Studio must say of the page a message sent, by address or by text, or `undefined`. */

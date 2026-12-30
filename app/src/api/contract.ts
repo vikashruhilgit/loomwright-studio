@@ -7476,6 +7476,8 @@ export interface ReadPartsBody {
   readonly address: string | null;
   readonly parts: readonly (PagePart & { readonly note: string; readonly picture: PagePicture | null })[];
   readonly gaps: readonly PageGap[];
+  /** D306: the whole page with what the owner drew on it, and the words they wrote there. */
+  readonly drawing: { readonly picture: PagePicture; readonly words: readonly string[] } | null;
 }
 export interface AskWrightResponse {
   readonly task: number;

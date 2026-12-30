@@ -22,7 +22,7 @@ import { memberBrowserHash } from "../team/model";
 import { PartsForm } from "./AskParts";
 import { HIDDEN } from "./glyphs";
 import { takeOut, useHeld } from "./held";
-import type { PickedGap, PickedPart } from "./held";
+import type { PickedDrawing, PickedGap, PickedPart } from "./held";
 import { useBrowserNow } from "./task";
 
 /** As the kernel takes them (`kernel/src/browser/ask-wright.ts`). */
@@ -66,7 +66,7 @@ export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly t
   const button = useRef<HTMLButtonElement>(null);
   const now = addressToSend(tab);
   const picked = useHeld(api, tab.id, page?.address ?? now);
-  const count = picked.parts.length + picked.gaps.length;
+  const count = picked.parts.length + picked.gaps.length + picked.drawings.length;
   const close = useCallback((back: boolean): void => {
     setPage(undefined);
     if (back) button.current?.focus();
@@ -83,7 +83,7 @@ export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly t
           </b>
         )}
       </button>
-      {page === undefined ? null : <AskPopup api={api} tab={page.tab} address={page.address} cut={page.cut} parts={picked.parts} gaps={picked.gaps} button={button} onClose={close} />}
+      {page === undefined ? null : <AskPopup api={api} tab={page.tab} address={page.address} cut={page.cut} parts={picked.parts} gaps={picked.gaps} drawings={picked.drawings} button={button} onClose={close} />}
     </div>
   );
 }
@@ -96,12 +96,13 @@ interface PopupProps {
   /** What the owner picked of this page. */
   readonly parts: readonly PickedPart[];
   readonly gaps: readonly PickedGap[];
+  readonly drawings: readonly PickedDrawing[];
   readonly button: { readonly current: HTMLButtonElement | null };
   /** `back`: the button gets the keyboard. */
   readonly onClose: (back: boolean) => void;
 }
 
-function AskPopup({ api, tab, address, cut, parts, gaps, button, onClose }: PopupProps) {
+function AskPopup({ api, tab, address, cut, parts, gaps, drawings, button, onClose }: PopupProps) {
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const shown = useRef<HTMLDivElement>(null);
@@ -118,7 +119,7 @@ function AskPopup({ api, tab, address, cut, parts, gaps, button, onClose }: Popu
   const [named, setNamed] = useState(true);
   const id = useId();
   const { running } = useBrowserNow(api);
-  const picked = parts.length + gaps.length > 0;
+  const picked = parts.length + gaps.length + drawings.length > 0;
   /** What was sent last, for its words. */
   const gone = useRef<readonly number[]>([]);
   const [did, setDid] = useState<"address" | "text" | "parts">("address");
@@ -171,7 +172,7 @@ function AskPopup({ api, tab, address, cut, parts, gaps, button, onClose }: Popu
     setDid(what);
     try {
       result = picked
-        ? await api.request<AskWrightResponse>({ method: "POST", path: "/browser/read-parts", body: { question: words, address: named ? address : null, parts: parts.map(({ part, note, picture }) => ({ ...part, note, picture: picture === null ? null : { type: picture.type, data: picture.data } })), gaps: gaps.map(({ gap }) => gap) } satisfies ReadPartsBody })
+        ? await api.request<AskWrightResponse>({ method: "POST", path: "/browser/read-parts", body: { question: words, address: named ? address : null, parts: parts.map(({ part, note, picture }) => ({ ...part, note, picture: picture === null ? null : { type: picture.type, data: picture.data } })), gaps: gaps.map(({ gap }) => gap), drawing: drawings.map(({ picture, words: drawn }) => ({ picture: { type: picture.type, data: picture.data }, words: drawn }))[0] ?? null } satisfies ReadPartsBody })
         : given === undefined
           ? await api.request<AskWrightResponse>({ method: "POST", path: "/browser/ask-wright", body: { question: words, address, cut } satisfies AskWrightBody })
           : await api.request<AskWrightResponse>({ method: "POST", path: "/browser/read-page", body: { question: words, site: given.site, text: given.text, cut: given.cut } satisfies ReadPageBody });
@@ -182,7 +183,7 @@ function AskPopup({ api, tab, address, cut, parts, gaps, button, onClose }: Popu
     const store = liveStoreFor(api);
     for (const name of ["browserTasks", "thread:wright", "messages"] as const) store.refetch(name);
     if (result?.ok === true) {
-      gone.current = [...parts, ...gaps].map((one) => one.id);
+      gone.current = [...parts, ...gaps, ...drawings].map((one) => one.id);
       return setSent(result.body.message);
     }
     setTrouble(failed(result, { ...(what === "parts" ? { action: "Send parts of a page to Wright", request: "POST /browser/read-parts" as const } : given === undefined ? { action: "Send a page's address to Wright", request: "POST /browser/ask-wright" as const } : { action: "Send a page's text to Wright", request: "POST /browser/read-page" as const }), undone: "nothing was sent", check: "Look in Chat before you send it again.", refused: (code) => (what === "parts" && code === "text_over_limit" ? "This is more than the tokens you allow for one browser task. You can take something out, or change that in Team, under Edit. Nothing was sent." : Object.hasOwn(REFUSED, code) ? REFUSED[code] : undefined) }).text);
@@ -266,7 +267,7 @@ function AskPopup({ api, tab, address, cut, parts, gaps, button, onClose }: Popu
               }}
             >
               {picked ? (
-                <PartsForm api={api} address={address} named={named} onUnname={() => setNamed(false)} parts={parts} gaps={gaps} question={question} field={field} sending={sending} onQuestion={setQuestion} />
+                <PartsForm api={api} address={address} named={named} onUnname={() => setNamed(false)} parts={parts} gaps={gaps} drawings={drawings} question={question} field={field} sending={sending} onQuestion={setQuestion} />
               ) : (
                 <>
                   <input ref={field} className="ask-question" type="text" aria-label="Your question about this page" placeholder="What do you want to know?" maxLength={QUESTION_MAX} value={question} readOnly={sending} onChange={(event) => setQuestion(event.currentTarget.value)} />

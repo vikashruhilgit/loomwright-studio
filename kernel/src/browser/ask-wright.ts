@@ -22,9 +22,9 @@
 // - The text is in that session's prompt and nowhere else. The message keeps the site and the number of words, and no answer,
 //   error or log of this route repeats any of it.
 //
-//   POST /browser/read-parts  {question, address, parts, gaps}
+//   POST /browser/read-parts  {question, address, parts, gaps, drawing?}
 //
-// Parts of that page that the owner picked, each with a small picture, and gaps they measured (D302): `./page-parts.ts`. They are
+// Parts of that page that the owner picked, each with a small picture, gaps they measured (D302), and a picture of the page with their drawing on it (D306): `./page-parts.ts`. They are
 // read in the same way and kept as little: the message keeps the site and how many there were.
 //
 // - Which pages are never offered (a password field, a site that forbids it) is the window's to know: `own-page-text.ts` there.
@@ -112,13 +112,13 @@ async function readPage(req: ContributedRouteRequest): Promise<ContributedRouteR
 }
 
 async function readPageParts(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
-  const { address, parts, gaps, question: asked } = bodyOf(req);
+  const { address, parts, gaps, drawing, question: asked } = bodyOf(req);
   const question = questionOf(req, asked);
   if (typeof question !== "string") return question;
   if (address !== null && !maySend(address)) return refuse(400, "bad_address", "address must be null or a web address without a query, a fragment, a name or a password");
-  const read = readParts(parts, gaps);
-  if (read === undefined) return refuse(400, "bad_parts", "parts and gaps must be as Studio's window makes them");
-  return start(req, question, { given: partsGiven({ address, ...read }) }, pagePartsDetail({ site: address === null ? null : new URL(address).hostname, parts: read.parts.length, gaps: read.gaps.length }));
+  const read = readParts(parts, gaps, drawing);
+  if (read === undefined) return refuse(400, "bad_parts", "parts, gaps and drawing must be as Studio's window makes them");
+  return start(req, question, { given: partsGiven({ address, ...read }) }, pagePartsDetail({ site: address === null ? null : new URL(address).hostname, parts: read.parts.length, gaps: read.gaps.length, drawn: read.drawing !== null }));
 }
 
 export const askWrightRoutes: readonly ContributedRoute[] = Object.freeze([

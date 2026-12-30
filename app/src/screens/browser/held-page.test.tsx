@@ -6,7 +6,7 @@ import type { OwnPageStill, OwnTab, OwnTabsBridge, OwnTabsState, StudioBridge } 
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { AskWright } from "./AskWright";
-import { HeldPage, HoldButton } from "./HeldPage";
+import { HeldPage, HoldButtons } from "./HeldPage";
 import { aboutTokens, between, colourName, partAt, partLooks, partName } from "./held";
 import type { StillPart } from "./held";
 
@@ -50,7 +50,7 @@ afterEach(() => {
 
 const All = ({ at = tab() }: { readonly at?: OwnTab }) => (
   <>
-    <HoldButton api={api} tab={at} />
+    <HoldButtons api={api} tab={at} />
     <AskWright api={api} tab={at} />
     <HeldPage api={api} tab={at} />
   </>
@@ -107,7 +107,7 @@ describe("picking a part", () => {
     await ask("Can it match?");
     expect(read).not.toHaveBeenCalled();
     await press("Send");
-    expect(went()).toEqual([{ question: "Can it match?", address: SHOP, parts: [{ kind: "button", text: "See the winter table", width: 169, height: 37, ink: "#ffffff", ground: "#24536b", letters: 15, note: "Too pale next to the header", picture: { type: "image/png", data: "UElYRUxT" } }], gaps: [] }]);
+    expect(went()).toEqual([{ question: "Can it match?", address: SHOP, parts: [{ kind: "button", text: "See the winter table", width: 169, height: 37, ink: "#ffffff", ground: "#24536b", letters: 15, note: "Too pale next to the header", picture: { type: "image/png", data: "UElYRUxT" } }], gaps: [], drawing: null }]);
     expect(page.getByRole("status").textContent).toBe("Wright looks at it now. The answer comes in Chat.");
     // What went no longer waits, and the page isn't read for that.
     expect(page.getByRole("button", { name: "Ask Wright" })).toBeTruthy();
@@ -182,7 +182,7 @@ describe("measuring", () => {
     await ask("Is that too much?");
     expect(within(page.getByTestId("ask-items")).getByText("A distance you measured, from top to bottom")).toBeTruthy();
     await press("Send");
-    expect(went()).toEqual([{ question: "Is that too much?", address: SHOP, parts: [], gaps: [{ points: 60, way: "down" }] }]);
+    expect(went()).toEqual([{ question: "Is that too much?", address: SHOP, parts: [], gaps: [{ points: 60, way: "down" }], drawing: null }]);
   });
 
   it("two clicks or two presses of Enter do as well, and things in one another have no space between them", async () => {
@@ -299,6 +299,6 @@ describe("in words and numbers", () => {
 
   it("counts a picture's tokens by its size", () => {
     const one = (width: number, height: number) => [{ id: 1, tab: 1, address: SHOP, part: STILL.parts[1] as StillPart, note: "", picture: { type: "image/png", data: "", width, height } as const }];
-    expect(aboutTokens(one(1_200, 832), [], "Why?") - aboutTokens(one(28, 28), [], "Why?")).toBe(1_300);
+    expect(aboutTokens(one(1_200, 832), [], [], "Why?") - aboutTokens(one(28, 28), [], [], "Why?")).toBe(1_300);
   });
 });

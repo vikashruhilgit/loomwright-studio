@@ -1,5 +1,5 @@
 // Parts of a page of the owner's that they picked and send to Wright by a press (D302): what each part is, what it says, how it
-// looks, and a small picture of it. Also gaps they measured.
+// looks, and a small picture of it. Also gaps they measured, and one picture of the whole page with their drawing on it (D306).
 //
 // - Everything here was shown to the owner before the press, so what isn't as it should be is refused, never put right.
 // - The page's words go as data. The owner's notes are the owner's and stand apart from them, on one line as their question does.
@@ -14,6 +14,8 @@ export const PARTS_MAX = 5;
 export const GAPS_MAX = 10;
 export const PART_TEXT_MAX = 500;
 export const NOTE_MAX = 500;
+export const DRAWN_WORDS_MAX = 20;
+export const DRAWN_WORD_MAX = 200;
 /** The program that sends it makes a larger one anew, and then what leaves is no longer what the owner saw. */
 export const PICTURE_SIDE_MAX = 1_568;
 /** All pictures together, as written in the request. */
@@ -41,11 +43,18 @@ export interface PageGap {
   readonly points: number;
   readonly way: "across" | "down";
 }
+/** The page as the owner saw it, with what they drew on it. */
+export interface PageDrawing {
+  readonly picture: SessionPicture;
+  /** What they wrote on it. The page can draw words that look the same, so theirs are told apart here. */
+  readonly words: readonly string[];
+}
 export interface PageParts {
   /** Where the page is, without what follows `?` or `#`. Null when the owner took it out: then no site is named either. */
   readonly address: string | null;
   readonly parts: readonly PagePart[];
   readonly gaps: readonly PageGap[];
+  readonly drawing: PageDrawing | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -75,30 +84,45 @@ function pictureOf(raw: unknown): SessionPicture | null | undefined {
   return { type: raw.type as SessionPicture["type"], data: raw.data, width: at.width, height: at.height };
 }
 
+/** The owner's own words, put on one line. Undefined where they aren't text or are too long. */
+function ownWords(raw: unknown, max: number): string | undefined {
+  const said = typeof raw === "string" ? cleanText(raw).replace(/\s+/g, " ").trim() : undefined;
+  return said === undefined || said.length > max ? undefined : said;
+}
+
 function partOf(raw: unknown): PagePart | undefined {
   if (!isRecord(raw) || !only(raw, ["kind", "text", "width", "height", "ink", "ground", "letters", "note", "picture"])) return undefined;
   const { kind, text, width, height, ink, ground, letters } = raw;
-  const note = typeof raw.note === "string" ? cleanText(raw.note).replace(/\s+/g, " ").trim() : undefined;
+  const note = ownWords(raw.note, NOTE_MAX);
   const picture = pictureOf(raw.picture);
-  if (!PART_KINDS.some((k) => k === kind) || !line(text, PART_TEXT_MAX) || !size(width) || !size(height) || !colour(ink) || !colour(ground) || !(letters === null || size(letters)) || note === undefined || note.length > NOTE_MAX || picture === undefined) return undefined;
+  if (!PART_KINDS.some((k) => k === kind) || !line(text, PART_TEXT_MAX) || !size(width) || !size(height) || !colour(ink) || !colour(ground) || !(letters === null || size(letters)) || note === undefined || picture === undefined) return undefined;
   return { kind: kind as PartKind, text, width, height, ink, ground, letters, note, picture };
 }
 
 const gapOf = (raw: unknown): PageGap | undefined => (isRecord(raw) && only(raw, ["points", "way"]) && size(raw.points) && (raw.way === "across" || raw.way === "down") ? { points: raw.points, way: raw.way } : undefined);
 
-/** The parts and gaps of a request, or undefined when anything in them isn't as Studio's window sends it. */
-export function readParts(parts: unknown, gaps: unknown): Pick<PageParts, "parts" | "gaps"> | undefined {
-  if (!Array.isArray(parts) || !Array.isArray(gaps) || parts.length > PARTS_MAX || gaps.length > GAPS_MAX || parts.length + gaps.length === 0) return undefined;
+function drawingOf(raw: unknown): PageDrawing | null | undefined {
+  if (raw === undefined || raw === null) return null;
+  if (!isRecord(raw) || !only(raw, ["picture", "words"]) || !Array.isArray(raw.words) || raw.words.length > DRAWN_WORDS_MAX) return undefined;
+  const picture = pictureOf(raw.picture);
+  const words = raw.words.map((one) => ownWords(one, DRAWN_WORD_MAX) || undefined);
+  return picture === null || picture === undefined || words.includes(undefined) ? undefined : { picture, words: words as string[] };
+}
+
+/** The parts, gaps and drawing of a request, or undefined when anything in them isn't as Studio's window sends it. */
+export function readParts(parts: unknown, gaps: unknown, drawn?: unknown): Omit<PageParts, "address"> | undefined {
+  const drawing = drawingOf(drawn);
+  if (drawing === undefined || !Array.isArray(parts) || !Array.isArray(gaps) || parts.length > PARTS_MAX || gaps.length > GAPS_MAX || (parts.length + gaps.length === 0 && drawing === null)) return undefined;
   const [read, measured] = [parts.map(partOf), gaps.map(gapOf)];
   if (read.includes(undefined) || measured.includes(undefined)) return undefined;
-  const all = { parts: read as PagePart[], gaps: measured as PageGap[] };
-  return all.parts.reduce((sum, part) => sum + (part.picture?.data.length ?? 0), 0) > PICTURES_MAX ? undefined : all;
+  const all = { parts: read as PagePart[], gaps: measured as PageGap[], drawing };
+  return all.parts.reduce((sum, part) => sum + (part.picture?.data.length ?? 0), drawing?.picture.data.length ?? 0) > PICTURES_MAX ? undefined : all;
 }
 
 /** As Claude counts a picture: one token for each 28 points square. */
 export const pictureTokens = ({ width, height }: Pick<SessionPicture, "width" | "height">): number => Math.ceil(width / 28) * Math.ceil(height / 28);
 
-export function partsPrompt(task: string, { address, parts, gaps }: PageParts): string {
+export function partsPrompt(task: string, { address, parts, gaps, drawing }: PageParts): string {
   let picture = 0;
   const said = parts.flatMap((part, i) => [
     `Part ${i + 1}: a ${part.kind}, ${part.width} × ${part.height} points${part.ink === null ? "" : `, letters ${part.ink}`}${part.ground === null ? "" : ` on ${part.ground}`}${part.letters === null ? "" : `, ${part.letters} points high`}.${part.picture === null ? "" : ` Picture ${++picture} shows it.`}`,
@@ -107,7 +131,7 @@ export function partsPrompt(task: string, { address, parts, gaps }: PageParts): 
     "",
   ]);
   return [
-    "The owner of Studio has a web page open, picked parts of it and asks you about them. You have what stands below and one tool to report with. You can open nothing.",
+    "The owner of Studio has a web page open, chose what of it to show you and asks you about that. You have what stands below and one tool to report with. You can open nothing.",
     "",
     `The question: ${task}`,
     "",
@@ -117,17 +141,24 @@ export function partsPrompt(task: string, { address, parts, gaps }: PageParts): 
     "",
     ...said,
     ...gaps.map(({ points, way }) => `The owner measured a gap of ${points} points ${way === "down" ? "from top to bottom" : "from side to side"}.`),
-    "Now call kernel_look_report once: the answer in plain words, and what these parts don't show.",
+    ...(drawing === null
+      ? []
+      : [
+          `Picture ${picture + 1} shows the page as the owner saw it, ${drawing.picture.width} × ${drawing.picture.height} points, with the owner's drawing on it in red, blue or black. Fields that one can type in are covered.`,
+          "The page can hold lines and words that look drawn as well. Only these words on it are the owner's:",
+          ...(drawing.words.length === 0 ? ["(none)"] : drawing.words.map((said) => `- ${said}`)),
+        ]),
+    "Now call kernel_look_report once: the answer in plain words, and what you were not shown.",
   ].join("\n");
 }
 
 const siteOf = (address: string | null): string | undefined => (address === null ? undefined : URL.parse(address)?.hostname);
 
 export function partsGiven(given: PageParts): Given {
-  const pictures = given.parts.flatMap((part) => part.picture ?? []);
+  const pictures = [...given.parts.flatMap((part) => part.picture ?? []), ...(given.drawing === null ? [] : [given.drawing.picture])];
   const site = siteOf(given.address);
   return {
-    named: `parts of a page${site === undefined ? "" : ` on ${site}`}`,
+    named: `${given.parts.length + given.gaps.length === 0 ? "a drawing on" : "parts of"} a page${site === undefined ? "" : ` on ${site}`}`,
     prompt: (task) => partsPrompt(task, given),
     tokens: Math.ceil(Buffer.byteLength(partsPrompt("", given), "utf8") / 3) + pictures.reduce((sum, p) => sum + pictureTokens(p), 0),
     pictures,
