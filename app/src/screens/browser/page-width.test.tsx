@@ -103,7 +103,7 @@ it("dragging the edge keeps the page in the middle and its width free, within wh
   await choose("Phone");
   const edge = page.getByTestId("own-edge");
   const move = async (kind: "pointerDown" | "pointerMove" | "pointerUp", clientX: number): Promise<void> => {
-    await act(async () => void fireEvent[kind](edge, { clientX, button: 0 }));
+    await act(async () => void fireEvent[kind](edge, { clientX, button: 0, buttons: kind === "pointerUp" ? 0 : 1 }));
     grow();
   };
   await move("pointerMove", 1_000);
@@ -119,6 +119,12 @@ it("dragging the edge keeps the page in the middle and its width free, within wh
   expect(wide()).toBe(320);
   await move("pointerUp", 0);
   expect(page.queryByTestId("own-dragging")).toBeNull();
+  // Let go where Studio didn't see it.
+  await move("pointerDown", 700);
+  await act(async () => void fireEvent.lostPointerCapture(edge));
+  expect(page.getByTestId("own-dragging")).toBeTruthy();
+  await act(async () => void fireEvent.pointerMove(edge, { clientX: 900, buttons: 0 }));
+  expect([page.queryByTestId("own-dragging"), wide()]).toEqual([null, 320]);
   await act(async () => void fireEvent.keyDown(edge, { key: "ArrowRight" }));
   grow();
   expect(chip()).toBe("Free, 330 wide");

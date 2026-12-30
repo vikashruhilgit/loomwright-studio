@@ -1,5 +1,5 @@
 // The "···" menu in the owner's row with the page's width, the chip that says it isn't full, and the edge to drag (D305).
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { OwnTab, StudioBridge } from "../../api/contract";
@@ -93,6 +93,27 @@ export function WidthEdge({ api, tab, box, zoom }: { readonly api: StudioBridge;
   const now = shown ?? points ?? NARROWEST;
   const most = (): number => Math.max(NARROWEST, Math.floor(((box.current?.parentElement?.clientWidth ?? 0) - 2 * ROOM) * zoom));
   const to = (wide: number): void => setWidth(api, tab, "free", Math.min(most(), wide));
+  const drag = useRef<(event: PointerEvent) => void>(() => undefined);
+  useLayoutEffect(() => {
+    drag.current = (event) => {
+      const at = box.current?.getBoundingClientRect();
+      // The button can come up where Studio doesn't see it.
+      if (event.type !== "pointermove" || event.buttons === 0) setTaken(undefined);
+      else if (taken !== undefined && at !== undefined) to(2 * (event.clientX - taken - (at.left + at.right) / 2) * zoom);
+    };
+  });
+  const dragging = taken !== undefined;
+  useEffect(() => {
+    if (!dragging) return undefined;
+    // On the window, without holding on to the pointer: Windows takes that away when the page goes below, and the drag isn't over then.
+    const tell = (event: PointerEvent): void => drag.current(event);
+    window.addEventListener("pointermove", tell);
+    window.addEventListener("pointerup", tell);
+    return () => {
+      window.removeEventListener("pointermove", tell);
+      window.removeEventListener("pointerup", tell);
+    };
+  }, [dragging]);
   return (
     <>
       <div
@@ -115,15 +136,8 @@ export function WidthEdge({ api, tab, box, zoom }: { readonly api: StudioBridge;
           const at = box.current?.getBoundingClientRect();
           if (event.button !== 0 || at === undefined) return;
           event.preventDefault();
-          event.currentTarget.setPointerCapture?.(event.pointerId);
           setTaken(event.clientX - at.right);
         }}
-        onPointerMove={(event) => {
-          const at = box.current?.getBoundingClientRect();
-          if (taken !== undefined && at !== undefined) to(2 * (event.clientX - taken - (at.left + at.right) / 2) * zoom);
-        }}
-        onPointerUp={() => setTaken(undefined)}
-        onLostPointerCapture={() => setTaken(undefined)}
       />
       {/* Over everything while it is dragged, so that the page below doesn't take the mouse. */}
       {taken === undefined ? null : createPortal(<div className="own-dragging" data-testid="own-dragging" />, document.body)}
