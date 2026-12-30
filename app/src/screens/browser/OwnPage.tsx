@@ -178,7 +178,7 @@ export function OwnPage({ api, tab }: { readonly api: StudioBridge; readonly tab
   return (
     <>
       <Trouble api={api} tab={tab} />
-      {instead ? null : tab.page ? <PageBox key={tab.id} api={api} /> : tab.address === "" ? <NewTab api={api} /> : <p className="browser-quiet own-opening">Opening {shownAddress(tab.address)}…</p>}
+      {instead ? null : tab.page ? <PageBox key={tab.id} api={api} /> : tab.address === "" && tab.empty !== true ? <NewTab api={api} /> : <p className="browser-quiet own-opening">{tab.address === "" ? "Opening…" : `Opening ${shownAddress(tab.address)}…`}</p>}
     </>
   );
 }
@@ -256,7 +256,7 @@ function AddressField({ api, tab, field, eye }: { readonly api: StudioBridge; re
 export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly talk?: ReactNode }) {
   const field = useRef<HTMLInputElement>(null);
   const { id } = tab;
-  const empty = !tab.page && tab.address === "" && tab.trouble === null;
+  const empty = !tab.page && tab.address === "" && tab.trouble === null && tab.empty !== true;
   // A new tab is there to be typed in.
   useLayoutEffect(() => {
     if (empty) field.current?.focus();

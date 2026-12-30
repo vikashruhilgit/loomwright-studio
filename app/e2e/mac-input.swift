@@ -21,7 +21,10 @@ func send(_ event: CGEvent?) {
     usleep(30_000)
 }
 func mouse(_ type: CGEventType, _ button: CGMouseButton = .left) {
-    send(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: number(1), y: number(2)), mouseButton: button))
+    let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: number(1), y: number(2)), mouseButton: button)
+    // Said outright: after a key pressed with command, macOS may still count command as held, and a click with it opens a tab behind.
+    event?.flags = []
+    send(event)
 }
 
 switch given.first {

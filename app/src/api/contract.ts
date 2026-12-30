@@ -5973,7 +5973,7 @@ export interface StudioBridge {
 }
 
 /** Why a page of the owner's isn't there, or why something it asked for didn't happen. Fixed words: never a site's. */
-export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window"] as const;
+export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window", "empty-window"] as const;
 export type OwnTabReason = (typeof OWN_TAB_REASONS)[number];
 export interface OwnTabTrouble {
   readonly reason: OwnTabReason;
@@ -5994,6 +5994,8 @@ export interface OwnTab {
   readonly back: boolean;
   readonly forward: boolean;
   readonly trouble: OwnTabTrouble | null;
+  /** A window that a page opened without an address. Studio shows it once it has a page from the web. */
+  readonly empty?: true;
   /** It is in the store of the sites the owner stays signed in to. Its page may have moved to another site since. Missing for an ordinary tab. */
   readonly kept?: true;
 }

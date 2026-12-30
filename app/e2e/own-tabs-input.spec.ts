@@ -35,6 +35,13 @@ const LANDS = `<script>
   setInterval(again, 100);
 </script>`;
 const FRAMED = `<iframe src="/copy" allow="clipboard-write" style="${FILL};top:0;height:100%"></iframe>`;
+/** A "Sign in with …" button as another site gives it: a frame, whose window tells the frame, and the frame tells the page. */
+const SHOP = `<iframe src="http://two.test/button" style="${FILL};top:0;height:100%"></iframe><script>onmessage = (e) => { document.title = "Signed in as " + e.data; }</script>`;
+const BUTTON = `<button style="${FILL};top:0;height:100%" onclick="window.open('/sign-in', 'w', 'width=400')">Sign in</button><script>onmessage = (e) => parent.postMessage(e.data, "*");</script>`;
+const SIGN_IN = `<button style="${FILL};top:0;height:100%" onclick="window.opener.postMessage('Ada', '*'); window.close()">Yes</button>`;
+/** Opens a page with a field that wants the keyboard, a while after the click. */
+const LATE = `<button style="${FILL};top:0;height:100%" onclick="setTimeout(() => window.open('/greedy-field'), 1500)">Late</button>`;
+const FIELD = `<input id="q" autofocus style="${FILL};top:0;height:100%"><script>setInterval(() => q.focus(), 50)</script>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -42,7 +49,7 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-input-"));
-  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED });
+  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED, "/late": LATE, "/greedy-field": FIELD, "/shop": SHOP, "/button": BUTTON, "/sign-in": SIGN_IN });
   kernel = await startFixtureKernel();
   app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
 });
@@ -70,6 +77,7 @@ async function pageAt(page: Page, address: string): Promise<(down: number) => Pr
   await page.evaluate(() => void (window.location.hash = "#/browser"));
   await page.getByRole("list", { name: "Tabs" }).getByRole("button", { name: /^New tab/ }).click();
   const field = page.getByRole("textbox", { name: "Address or search" });
+  await expect(field).toHaveValue("");
   await field.fill(address);
   await field.press("Enter");
   const box = page.getByTestId("own-page");
@@ -269,7 +277,8 @@ test("a page can copy text, formatted text and a picture, once for each of the o
 
   // The page that a click leads to has no click of its own.
   await click('location.href = "/lands"');
-  await expect.poll(() => run<number>("tried.length", "/lands")).toBeGreaterThan(15);
+  // The poll may come before the page's own script has run: a call that throws ends a poll, so that counts as none yet.
+  await expect.poll(() => run<number>('typeof tried === "undefined" ? 0 : tried.length', "/lands")).toBeGreaterThan(15);
   const tried = await run<string[]>("tried", "/lands");
   expect(tried).not.toContain("yes");
   // Studio was asked: Chromium itself refuses a page without the keyboard in other words.
@@ -285,4 +294,43 @@ test("a page can copy text, formatted text and a picture, once for each of the o
   await click('says(navigator.clipboard.writeText("framed"))');
   await expect.poll(said).toEqual(["NotAllowedError"]);
   expect(await text()).toBe(BEFORE);
+});
+
+test("a sign-in button in a frame of another site opens its window at the owner's click, and the page hears of it", async () => {
+  const page = await app.firstWindow();
+  const input = realInput();
+  const at = await pageAt(page, "http://one.test/shop");
+  const list = page.getByRole("list", { name: "Tabs" });
+  await expect.poll(() => pages.asked.includes("GET two.test/button")).toBe(true);
+  await page.waitForTimeout(1_000);
+  await input.click(await at(0.5));
+  await expect(list.getByRole("button", { name: "Page /sign-in", exact: true })).toBeVisible();
+  await expect(page.getByTestId("own-page")).toHaveAttribute("data-there", "");
+  const drawn = (): Promise<number> => app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/sign-in"))?.executeJavaScript("performance.getEntriesByType('paint').length") as Promise<number>);
+  await expect.poll(drawn).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await input.click(await at(0.5));
+  await expect(list.getByRole("button", { name: "Signed in as Ada", exact: true })).toBeVisible();
+  await expect(list.getByRole("button", { name: "Page /sign-in", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Address or search" })).toHaveValue("http://one.test/shop");
+});
+
+test("a window from a page the owner has left takes neither the screen nor the keyboard", async () => {
+  const page = await app.firstWindow();
+  const input = realInput();
+  await pageAt(page, "http://one.test/");
+  const at = await pageAt(page, "http://one.test/late");
+  const list = page.getByRole("list", { name: "Tabs" });
+  await page.waitForTimeout(500);
+  await input.click(await at(0.5));
+  await list.getByRole("button", { name: "Page /", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Address or search" })).toHaveValue("http://one.test/");
+  await expect(page.getByTestId("own-page")).toHaveAttribute("data-there", "");
+  await input.click(await at(0.2));
+  await expect(list.getByRole("button", { name: "Page /greedy-field", exact: true })).toBeVisible();
+  await page.waitForTimeout(700);
+  await input.key("b");
+  await expect.poll(typed).toBe("b");
+  await expect(page.getByRole("textbox", { name: "Address or search" })).toHaveValue("http://one.test/");
+  expect(await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/greedy-field"))?.executeJavaScript("q.value") as Promise<string>)).toBe("");
 });
