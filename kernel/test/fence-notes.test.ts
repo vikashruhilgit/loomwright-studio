@@ -1,5 +1,5 @@
 // D235, Loomwright runs: noted, never refused. The first half runs anywhere; the second asks macOS itself, with
-// made-up secrets in throwaway folders (CI's `fence-macos` job).
+// made-up secrets in throwaway folders (CI's `macos` job).
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
