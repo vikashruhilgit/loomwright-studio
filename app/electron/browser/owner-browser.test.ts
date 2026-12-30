@@ -893,6 +893,7 @@ describe("a window that can talk to the page that opened it", () => {
       const page = await opened();
       const id = browser.state().open ?? 0;
       const [empty, full] = [opens(page, ""), opens(page, "https://sign-in.example/")];
+      full.emit("did-navigate", {}, "https://sign-in.example/");
       goes(page, id);
       expect([empty.destroyed, full.destroyed]).toEqual([true, false]);
       for (const other of ids()) browser.act({ do: "close", tab: other });
@@ -1000,6 +1001,16 @@ describe("a window that can talk to the page that opened it", () => {
     empty.emit("did-stop-loading");
     browser.put(PLACE, "none");
     expect([browser.state().open, window.views.at(-1)]).toEqual([1, "studio"]);
+  });
+
+  it("one that is still loading stays when the page only goes on, and ends when the page closes itself", async () => {
+    const page = await opened();
+    const waiting = opens(page, "https://slow.example/");
+    waiting.emit("did-start-loading");
+    page.emit("did-navigate", {}, "https://tidewater.example/next");
+    expect(waiting.destroyed).toBe(false);
+    page.emit("destroyed");
+    expect(waiting.destroyed).toBe(true);
   });
 
   it("one that is still loading ends with the page's tab, and one that shows a page or says why it failed stays", async () => {
