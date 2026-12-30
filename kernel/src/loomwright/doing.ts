@@ -1,5 +1,5 @@
-// "How Loomwright is doing" (D286): one read-only view over the stored bodies of two Loomwright reports
-// (`feature-scorecard`, `loop-evidence`) across every saved project. The page draws it as it is.
+// "How Loomwright is doing" (D286): one read-only view over the stored bodies of Loomwright's reports
+// (`DOING_REPORTS`) across every saved project. The page draws it as it is.
 //
 // Studio scores nothing. A verdict, a reason, a name and an on/off state are Loomwright's own words, passed on; a
 // figure is a report's own count, or a sum of them. A verdict is never merged across projects: each one keeps the
@@ -13,20 +13,22 @@
 //   - ids missing or cut: shown apart. So is a project of an unknown repo that shares an id with another.
 // `loop-evidence` prints no run ids, so its figures are never added.
 //
+// The other five reports' parts (`./doing-parts.ts`) are each one project's own, never added, so ids don't matter there.
+//
 // Everything read here is untrusted report data: text is one line, cleaned and clipped, and never followed.
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { oneLine } from "../automate/text-rules.js";
+import { MISSES_REPORT, REVIEWERS_REPORT, ROUNDS_REPORT, STEPS_REPORT, TRIAL_REPORT, count, isRecord, monthOf, readMisses, readReviewers, readRounds, readSteps, readTrial, text } from "./doing-parts.js";
+import type { DoingMisses, DoingReviewers, DoingRounds, DoingSteps, DoingTrial, Raw } from "./doing-parts.js";
 
 export const SCORECARD_REPORT = "feature-scorecard";
 export const LOOP_REPORT = "loop-evidence";
-/** The reports this view reads, and the ones its Refresh runs. */
-export const DOING_REPORTS = [SCORECARD_REPORT, LOOP_REPORT] as const;
+/** The reports this view reads, and the ones its Refresh runs: in this order, the slow ones last. */
+export const DOING_REPORTS = [SCORECARD_REPORT, TRIAL_REPORT, REVIEWERS_REPORT, ROUNDS_REPORT, LOOP_REPORT, STEPS_REPORT, MISSES_REPORT] as const;
 
 /** Reports Studio shows elsewhere. A declared report outside these lists is named on the page, so a new one is never missed. */
 const SHOWN_ELSEWHERE: ReadonlySet<string> = new Set(["backlog", "janitor", "curation-status", "machine-load", "machine-health", "setup-status", "automation-profile.get", "routing-status", "fill-plan"]);
 
-const TEXT_MAX = 400;
 const FEATURES_MAX = 200;
 const MONTHS_MAX = 240;
 const NOTES_MAX = 20;
@@ -188,21 +190,18 @@ export interface DoingView {
   readonly features: readonly DoingFeature[];
   /** Loomwright's verdict rule in its own words; one per wording. */
   readonly rules: readonly string[];
+  /** Each project's own, for the ones whose report was read. Never added. */
+  readonly steps: readonly DoingSteps[];
+  readonly reviewers: readonly DoingReviewers[];
+  readonly misses: readonly DoingMisses[];
+  readonly rounds: readonly DoingRounds[];
+  readonly trials: readonly DoingTrial[];
 }
 
 // ---- Reading values -------------------------------------------------------------------------------------------------
 
-type Raw = Record<string, unknown>;
-const isRecord = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 const own = (raw: Raw, key: string): unknown => (Object.hasOwn(raw, key) ? raw[key] : undefined);
 
-function text(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const clean = oneLine(value);
-  return clean === "" ? null : clean.length > TEXT_MAX ? `${clean.slice(0, TEXT_MAX - 1)}…` : clean;
-}
-
-const count = (value: unknown): number | null => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
 /** `loop-evidence` prints every number as text; `-` is not recorded. */
 const countText = (value: unknown): number | null => (typeof value === "string" && /^[0-9]{1,9}$/.test(value) ? Number(value) : count(value));
 
@@ -261,7 +260,7 @@ function activityOf(raw: Raw, ran: number | null, onRecord: number | null): Doin
 
 function monthsOf(value: unknown): DoingMonth[] | null {
   if (!Array.isArray(value)) return null;
-  return value.filter(isRecord).slice(-MONTHS_MAX).map((m) => ({ month: typeof m.month === "string" && /^[0-9]{4}-[0-9]{2}$/.test(m.month) ? m.month : null, ran: count(m.ran), caught: count(m.caught) }));
+  return value.filter(isRecord).slice(-MONTHS_MAX).map((m) => ({ month: monthOf(m.month), ran: count(m.ran), caught: count(m.caught) }));
 }
 
 function partOf(workspaceId: number, raw: Raw): DoingFeaturePart {
@@ -394,6 +393,11 @@ export function doingView(inputs: readonly DoingProjectInput[], workspace: numbe
   const projects: DoingProject[] = [];
   const totals: DoingTotals[] = [];
   const rules: string[] = [];
+  const steps: DoingSteps[] = [];
+  const reviewers: DoingReviewers[] = [];
+  const misses: DoingMisses[] = [];
+  const rounds: DoingRounds[] = [];
+  const trials: DoingTrial[] = [];
   const features = new Map<string, { name: string | null; about: string | null; held: Held[] }>();
   for (const input of inputs) {
     const chosen = workspace === null || workspace === input.workspace_id;
@@ -402,6 +406,13 @@ export function doingView(inputs: readonly DoingProjectInput[], workspace: numbe
     const loopIn = find(LOOP_REPORT);
     const scorecard = readScorecard(input.workspace_id, scorecardIn.body);
     const loop = readTotals(input.workspace_id, loopIn.body);
+    /** Reads one report into its part, for a project on show. */
+    const own = <T>(name: string, read: (id: number, body: unknown) => T | null, into: T[]): DoingReport => {
+      const at = find(name);
+      const got = read(input.workspace_id, at.body);
+      if (chosen && got !== null) into.push(got);
+      return reportOf(at, got !== null);
+    };
     projects.push({
       workspace_id: input.workspace_id,
       path: input.path,
@@ -409,7 +420,15 @@ export function doingView(inputs: readonly DoingProjectInput[], workspace: numbe
       plugin_version: input.plugin_version,
       problem: input.problem,
       is_loomwright: input.is_loomwright,
-      reports: [reportOf(scorecardIn, scorecard !== null), reportOf(loopIn, loop !== null)],
+      reports: [
+        reportOf(scorecardIn, scorecard !== null),
+        own(TRIAL_REPORT, readTrial, trials),
+        own(REVIEWERS_REPORT, readReviewers, reviewers),
+        own(ROUNDS_REPORT, readRounds, rounds),
+        reportOf(loopIn, loop !== null),
+        own(STEPS_REPORT, readSteps, steps),
+        own(MISSES_REPORT, readMisses, misses),
+      ],
       plain_verdicts: scorecard === null ? null : scorecard.plain,
       new_reports: input.reports.filter((r) => r.declared && !SHOWN_ELSEWHERE.has(r.report) && !(DOING_REPORTS as readonly string[]).includes(r.report)).map((r) => r.report),
     });
@@ -422,5 +441,5 @@ export function doingView(inputs: readonly DoingProjectInput[], workspace: numbe
       features.set(f.id, { name: kept.name ?? f.name, about: kept.about ?? f.about, held: [...kept.held, { part: f.part, ids: f.ids, repo: input.repo }] });
     }
   }
-  return { projects, workspace, totals, rules, features: [...features].map(([id, f]) => ({ id, name: f.name, about: f.about, ...overProjects(f.held) })) };
+  return { projects, workspace, totals, rules, features: [...features].map(([id, f]) => ({ id, name: f.name, about: f.about, ...overProjects(f.held) })), steps, reviewers, misses, rounds, trials };
 }

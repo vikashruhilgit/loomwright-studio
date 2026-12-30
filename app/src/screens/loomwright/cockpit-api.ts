@@ -23,6 +23,7 @@ import type {
   LoomwrightDoingAskResponse,
   LoomwrightDoingAskStarted,
   LoomwrightDoingResponse,
+  LoomwrightDoingStepResponse,
   LoomwrightOverviewResponse,
   LoomwrightCatchUpResponse,
   LoomwrightReadinessRunResponse,
@@ -117,6 +118,9 @@ export const readOverview = (api: StudioBridge): Promise<Reply<LoomwrightOvervie
 /** D286: how Loomwright is doing, over every saved project or one, from its stored reports. */
 export const readDoing = (api: StudioBridge, project: number | null): Promise<Reply<LoomwrightDoingResponse>> =>
   send(api, { method: "GET", path: "/loomwright/doing", ...(project === null ? {} : { query: { workspace: String(project) } }) });
+
+/** D286: the runs behind one step of one project. */
+export const readDoingStep = (api: StudioBridge, project: number, step: string): Promise<Reply<LoomwrightDoingStepResponse>> => send(api, { method: "GET", path: "/loomwright/doing/step", query: { workspace: String(project), step } });
 
 /** D287: what a press would send, the ask that is running, and the last answer. */
 export const readDoingAsk = (api: StudioBridge, project: number | null): Promise<Reply<LoomwrightDoingAskResponse>> =>

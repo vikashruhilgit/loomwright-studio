@@ -5,6 +5,7 @@
 //                                                         schedule, readiness, what is running (lc-3)
 //   GET  /loomwright/doing[?workspace=<id>]               D286, read only: how Loomwright is doing, over every saved
 //                                                         workspace's stored reports, or one's (`../loomwright/doing.ts`)
+//   GET  /loomwright/doing/step?workspace=<id>&step=<id>  D292, read only: the runs behind one step of one workspace
 //   GET  /loomwright/workspaces/:id                       the same row plus each report's cached body (untrusted data)
 //                                                         and the action catalogue (lc-3, `../loomwright/catalogue.ts`)
 //   POST /loomwright/workspaces/:id/refresh               run its reports now ({reports?}): started / joined / skipped;
@@ -194,6 +195,7 @@ import type { GitHubClient, GitHubMergedPullReads } from "../integrations/types.
 import { createRepoPolicyClient } from "../integrations/github/repo-policy.js";
 import { readBuilt, readBuiltAfterBoard } from "../loomwright/built-evidence.js";
 import { askState, startAsk, stopAsk } from "../loomwright/doing-ask.js";
+import { STEPS_REPORT, readStepRuns } from "../loomwright/doing-parts.js";
 import { DOING_REPORTS, doingView, isLoomwrightSource } from "../loomwright/doing.js";
 import type { DoingProjectInput, DoingView } from "../loomwright/doing.js";
 import { ITEM_REFRESH_FILE, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../loomwright/item-refresh.js";
@@ -276,6 +278,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },
   { method: "GET", path: "/loomwright/doing" },
+  { method: "GET", path: "/loomwright/doing/step" },
   { method: "GET", path: "/loomwright/doing/ask" },
   { method: "POST", path: "/loomwright/doing/ask" },
   { method: "POST", path: "/loomwright/doing/ask/stop" },
@@ -706,6 +709,16 @@ function doingOf(engine: Engine, asked: string | undefined): DoingView | Contrib
 const doingRoute = withEngine((engine, req) => {
   const view = doingOf(engine, req.query.workspace);
   return "status" in view ? view : { status: 200, body: view };
+});
+
+/** The runs behind one step of one project (`run-steps`), read from its stored body when the owner opens the step. */
+const doingStepRoute = withEngine((engine, req) => {
+  const id = idParam(req.query.workspace);
+  const ws = id === undefined ? undefined : listSavedWorkspaces(engine.store).find((w) => w.id === id);
+  if (ws === undefined) return notFound("saved workspace", req.query.workspace ?? "");
+  const row = readReportResults(engine.store, ws.id).find((r) => r.report === STEPS_REPORT);
+  const runs = row === undefined ? null : readStepRuns(readCachedReportBody(engine.store.dataDir, row)?.body, req.query.step ?? "");
+  return runs === null ? notFound("recorded step", req.query.step ?? "") : { status: 200, body: { workspace_id: ws.id, step: req.query.step, runs } };
 });
 
 const doingAskRoute = withEngine((engine, req) => {
@@ -1960,6 +1973,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,
   "GET /loomwright/overview": overviewRoute,
   "GET /loomwright/doing": doingRoute,
+  "GET /loomwright/doing/step": doingStepRoute,
   "GET /loomwright/doing/ask": doingAskRoute,
   "POST /loomwright/doing/ask": doingAskWrite(true),
   "POST /loomwright/doing/ask/stop": doingAskWrite(false),

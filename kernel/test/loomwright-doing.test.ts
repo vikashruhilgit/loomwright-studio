@@ -181,7 +181,7 @@ describe("a project whose report failed", () => {
       ],
       null,
     );
-    expect(view.projects.map((p) => p.reports.map((r) => [r.result, r.reason, r.stale]))).toEqual([
+    expect(view.projects.map((p) => p.reports.filter((r) => r.report === "feature-scorecard" || r.report === "loop-evidence").map((r) => [r.result, r.reason, r.stale]))).toEqual([
       [["failed", "no answer in 60 s", false], ["unknown_shape", null, false]],
       [["failed", "exit 1", true], ["none", null, false]],
       [["none", null, false], ["none", null, false]],
@@ -220,7 +220,7 @@ describe("GET /loomwright/doing", () => {
     const handler = loomwrightPart.routes.find((r) => r.method === "GET" && r.path === "/loomwright/doing")!.handler;
     const ask = async (query: Record<string, string>) => handler({ params: {}, query, body: undefined, store: s, now: () => new Date(AT) } as ContributedRouteRequest);
     const all = await ask({});
-    expect(all).toMatchObject({ status: 200, body: { workspace: null, features: [{ together: { ran: 30, caught: 6 } }], projects: [{ workspace_id: id, plugin_version: "19.4.0", problem: null, reports: [{ result: "ok" }, { result: "none" }] }] } });
+    expect(all).toMatchObject({ status: 200, body: { workspace: null, features: [{ together: { ran: 30, caught: 6 } }], projects: [{ workspace_id: id, plugin_version: "19.4.0", problem: null, reports: DOING_REPORTS.map((report) => ({ report, result: report === "feature-scorecard" ? "ok" : "none" })) }] } });
     expect(await ask({ workspace: String(id) })).toMatchObject({ status: 200, body: { workspace: id } });
     expect(await ask({ workspace: "99" })).toMatchObject({ status: 404 });
     expect(await ask({ workspace: "x" })).toMatchObject({ status: 404 });

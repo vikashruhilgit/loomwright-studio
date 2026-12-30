@@ -17,9 +17,9 @@ import { safe } from "../settings/model";
 import { readableName, timeText } from "./model";
 
 /** The reports the page's Refresh asks the kernel to run. A test compares them with the kernel's own list. */
-export const DOING_REPORTS = ["feature-scorecard", "loop-evidence"] as const;
+export const DOING_REPORTS = ["feature-scorecard", "requirement-check", "reviewer-scores", "review-rounds", "loop-evidence", "run-steps", "self-review-misses"] as const;
 
-const REPORT_NAMES: Readonly<Record<string, string>> = { "feature-scorecard": "Feature scorecard", "loop-evidence": "Results of runs" };
+const REPORT_NAMES: Readonly<Record<string, string>> = { "feature-scorecard": "Feature scorecard", "loop-evidence": "Results of runs", "requirement-check": "Planning check", "reviewer-scores": "Reviewer scores", "review-rounds": "Review rounds", "run-steps": "Steps of a run", "self-review-misses": "Self-review misses" };
 
 export const reportName = (report: string): string => REPORT_NAMES[report] ?? readableName(safe(report));
 
@@ -193,11 +193,14 @@ export function apartText(features: readonly LoomwrightDoingFeature[]): string |
   return said.length === 0 ? null : said.join(" ");
 }
 
-/** What went wrong with one project's reports, each as a sentence; empty when nothing did. */
+/** The two reports the top figures and the scorecard stand on. The others' parts say themselves what went wrong. */
+const MAIN_REPORTS: ReadonlySet<string> = new Set(["feature-scorecard", "loop-evidence"]);
+
+/** What went wrong with one project's main reports, each as a sentence; empty when nothing did. */
 export function problemsOf(p: LoomwrightDoingProject): readonly string[] {
   if (p.problem === "workspace_unavailable") return ["Its folder can't be read."];
   if (p.problem === "loomwright_unavailable") return ["No Loomwright was found for it."];
-  return p.reports.flatMap((r) => {
+  return p.reports.filter((r) => MAIN_REPORTS.has(r.report)).flatMap((r) => {
     const name = reportName(r.report);
     if (r.result === "failed") return [`${name} failed: ${safe(r.reason ?? "no reason given").replace(/\.$/, "")}.${r.stale ? " The figures are from an earlier reading." : ""}`];
     if (r.result === "unknown_shape") return [`${name} is in a form Studio can't read.`];
