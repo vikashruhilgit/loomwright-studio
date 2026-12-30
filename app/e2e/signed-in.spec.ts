@@ -300,6 +300,15 @@ test("two kept sites that signed in through the same third can both go there aga
   }
 });
 
+/** The owner clicks beside everything in that page. */
+async function press(address: string): Promise<void> {
+  await studio().evaluate(({ webContents }, at) => {
+    const contents = webContents.getAllWebContents().find((c) => c.getURL() === at);
+    for (const type of ["mouseDown", "mouseUp"] as const) contents?.sendInputEvent({ type, x: 5, y: 300, button: "left", clickCount: 1 });
+  }, address);
+  await new Promise((done) => setTimeout(done, 200));
+}
+
 test("once the owner has pressed something, a kept page may lead elsewhere in its tab, also after an address that nothing came of", async () => {
   await start();
   const id = await signIn(SHOP);
@@ -308,14 +317,35 @@ test("once the owner has pressed something, a kept page may lead elsewhere in it
   await act({ do: "open", tab: id, words: `${SHOP}nothing` });
   await expect.poll(() => sent.some((one) => one.includes("/nothing"))).toBe(true);
   await there(id, at);
-  await studio().evaluate(({ webContents }, address) => {
-    const contents = webContents.getAllWebContents().find((c) => c.getURL() === address);
-    for (const type of ["mouseDown", "mouseUp"] as const) contents?.sendInputEvent({ type, x: 5, y: 300, button: "left", clickCount: 1 });
-  }, at);
-  await new Promise((done) => setTimeout(done, 200));
+  await press(at);
   await leave(at, `${MAIL}basket`);
   await there(id, `${MAIL}basket`);
   expect(await shown()).toEqual([`${MAIL}basket kept`]);
+});
+
+test("after a lock, a tab that another site led there isn't the owner's choice to the site, and their own tab is", async () => {
+  await start();
+  const id = await signIn(SHOP);
+  await new Promise((done) => setTimeout(done, 700));
+  await press(`${SHOP}sign-in`);
+  await leave(`${SHOP}sign-in`, MAIL);
+  await there(id, MAIL);
+  await leave(MAIL, `${SHOP}basket`);
+  await there(id, `${SHOP}basket`);
+  await go(SHOP);
+  expect(await shown()).toEqual([`${SHOP}basket kept`, `${SHOP} kept`]);
+  await call("lock");
+  expect(await call("unlock")).toEqual({ ok: true });
+  sent = [];
+  for (const { id: back, address } of (await state()).tabs) {
+    await act({ do: "pick", tab: back });
+    await there(back, address);
+  }
+  // The sign-in is one that a site gets only for what the owner chose.
+  expect(sent).toEqual(["shop.test/basket ", `shop.test/ lasting=${MARKER}`]);
+  // One click further, the site knows them again.
+  await leave(`${SHOP}basket`, `${SHOP}sign-in`);
+  await expect.poll(() => sent.at(-1)).toBe(`shop.test/sign-in lasting=${MARKER}`);
 });
 
 test("the screen's lock, sleep and another person's account lock it at once, and only the last forgets the tabs", async () => {
