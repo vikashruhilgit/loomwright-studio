@@ -263,7 +263,7 @@ export const runReportScript: ReportRunner = (script, args, cwd, options) =>
   });
 
 /** A rejected run's status and one-line reason. */
-function runFailure(err: unknown, maxBytes: number): { readonly status: ReportStatus; readonly reason: string } {
+function runFailure(err: unknown, maxBytes: number): { readonly status: Exclude<ReportStatus, "ok">; readonly reason: string } {
   const e = (typeof err === "object" && err !== null ? err : {}) as { killed?: unknown; signal?: unknown; code?: unknown; stderr?: unknown; message?: unknown };
   if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return { status: "unreadable", reason: `output larger than ${maxBytes} bytes` };
   if (e.killed === true || e.signal === "SIGTERM" || e.signal === "SIGKILL") return { status: "timeout", reason: "timed out" };
@@ -551,6 +551,29 @@ export function refreshReports(deps: ReportsDeps, workspace: ReportWorkspace, na
   return { ok: true, started, joined, skipped, done: Promise.all(waits).then(() => undefined) };
 }
 
+/** What one run of a report's script gave: its body when `ok`, else why not. */
+type Executed = { readonly status: "ok"; readonly body: unknown } | { readonly status: Exclude<ReportStatus, "ok">; readonly reason: string };
+
+/** The one place a report's script is started, for every caller: admitted by `isInsideResolved`, in host mode. Never rejects. */
+async function executeReport(deps: ReportsDeps, workspace: ReportWorkspace, install: ReportInstall, hostSwitch: LoomwrightHostSwitch, report: CockpitReport): Promise<Executed> {
+  const script = resolve(install.installPath, report.script);
+  if (!isInsideResolved(script, install.installPath)) return { status: "failed", reason: "script is outside the install" };
+  try {
+    const stateDir = join(deps.store.dataDir, LOOMWRIGHT_REPORTS_STATE_DIR, String(workspace.id));
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const out = await (deps.run ?? runReportScript)(script, report.args, workspace.path, {
+      env: reportEnv(deps.baseEnv ?? process.env, hostSwitch, stateDir),
+      timeoutMs: reportTimeoutMs(report.typical_seconds),
+      maxBytes: REPORT_MAX_OUTPUT_BYTES,
+    });
+    if (Buffer.byteLength(out, "utf8") > REPORT_MAX_OUTPUT_BYTES) return { status: "unreadable", reason: `output larger than ${REPORT_MAX_OUTPUT_BYTES} bytes` };
+    const parsed = parseReportOutput(out);
+    return parsed.ok ? { status: "ok", body: parsed.body } : { status: "unreadable", reason: parsed.reason };
+  } catch (err) {
+    return runFailure(err, REPORT_MAX_OUTPUT_BYTES);
+  }
+}
+
 /** One report run, start to recorded row. Never rejects: an unexpected error goes to `warn`. */
 async function runOne(
   deps: ReportsDeps,
@@ -562,43 +585,15 @@ async function runOne(
   startedAt: string,
 ): Promise<void> {
   const { store } = deps;
-  let finished: Finished;
-  let body: unknown;
-  const script = resolve(install.installPath, report.script);
-  if (!isInsideResolved(script, install.installPath)) {
-    finished = { status: "failed", reason: "script is outside the install" };
-  } else {
-    let stateDir: string;
-    try {
-      stateDir = join(store.dataDir, LOOMWRIGHT_REPORTS_STATE_DIR, String(workspace.id));
-      mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-      const out = await (deps.run ?? runReportScript)(script, report.args, workspace.path, {
-        env: reportEnv(deps.baseEnv ?? process.env, hostSwitch, stateDir),
-        timeoutMs: reportTimeoutMs(report.typical_seconds),
-        maxBytes: REPORT_MAX_OUTPUT_BYTES,
-      });
-      if (Buffer.byteLength(out, "utf8") > REPORT_MAX_OUTPUT_BYTES) {
-        finished = { status: "unreadable", reason: `output larger than ${REPORT_MAX_OUTPUT_BYTES} bytes` };
-      } else {
-        const parsed = parseReportOutput(out);
-        if (parsed.ok) {
-          body = parsed.body;
-          finished = { status: "ok", reason: null, resultPath: reportResultPath(workspace.id, report.name) };
-        } else {
-          finished = { status: "unreadable", reason: parsed.reason };
-        }
-      }
-    } catch (err) {
-      finished = runFailure(err, REPORT_MAX_OUTPUT_BYTES);
-    }
-  }
+  const ran = await executeReport(deps, workspace, install, hostSwitch, report);
+  let finished: Finished = ran.status === "ok" ? { status: "ok", reason: null, resultPath: reportResultPath(workspace.id, report.name) } : ran;
   try {
     if (!store.isOpen) return;
     // A workspace removed (or its id reused by another folder) while the run went on gets nothing.
     if (!stillSaved(store, workspace)) return;
     if (finished.resultPath !== undefined) {
       try {
-        writeFileAtomic(join(store.dataDir, finished.resultPath), JSON.stringify(body));
+        writeFileAtomic(join(store.dataDir, finished.resultPath), JSON.stringify(ran.status === "ok" ? ran.body : null));
       } catch (err) {
         finished = { status: "failed", reason: `result not written: ${messageOf(err)}` };
       }
@@ -632,23 +627,11 @@ export async function runInputReport(deps: ReportsDeps, workspace: ReportWorkspa
   const report = resolveInstallCockpit(install.contract, install.installPath, deps.store.dataDir).input_reports.find((r) => r.name === name);
   if (report === undefined || hostSwitch === null || isHostModeUnsafe(report, plugin_version, deps.unsafeReports)) return no("not_declared", `Loomwright ${plugin_version} has no report ${name} that Studio can run`);
   if (report.needs_input?.length !== 1 || report.needs_input[0] !== input || !report.args.includes(`<${input}>`)) return no("not_declared", `${name} takes another input than Studio knows`);
-  const script = resolve(install.installPath, report.script);
-  if (!isInsideResolved(script, install.installPath)) return no("report_failed", "script is outside the install");
+  const filled = { ...report, args: report.args.map((a) => (a === `<${input}>` ? value : a)) };
   let answer = no("report_failed", "the report did not run");
   await withSeat(deps, true, async () => {
-    try {
-      const stateDir = join(deps.store.dataDir, LOOMWRIGHT_REPORTS_STATE_DIR, String(workspace.id));
-      mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-      const out = await (deps.run ?? runReportScript)(script, report.args.map((a) => (a === `<${input}>` ? value : a)), workspace.path, {
-        env: reportEnv(deps.baseEnv ?? process.env, hostSwitch, stateDir),
-        timeoutMs: reportTimeoutMs(report.typical_seconds),
-        maxBytes: REPORT_MAX_OUTPUT_BYTES,
-      });
-      const parsed = parseReportOutput(out);
-      answer = parsed.ok ? { ok: true, body: parsed.body, plugin_version } : no("report_failed", clipReportReason(parsed.reason));
-    } catch (err) {
-      answer = no("report_failed", runFailure(err, REPORT_MAX_OUTPUT_BYTES).reason ?? "the report failed");
-    }
+    const ran = await executeReport(deps, workspace, install, hostSwitch, filled);
+    answer = ran.status === "ok" ? { ok: true, body: ran.body, plugin_version } : no("report_failed", clipReportReason(ran.reason));
   });
   return answer;
 }
