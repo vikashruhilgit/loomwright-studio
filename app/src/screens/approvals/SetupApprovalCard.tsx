@@ -307,8 +307,10 @@ function Group({ heading, items, folded, fresh }: { readonly heading: string; re
 function Change({ item: { change: c, lines }, folded, fresh }: { readonly item: Item; readonly folded: boolean; readonly fresh: ReadonlySet<string> | null }) {
   const isNew = (side: "added" | "removed", l: SetupReviewLine): boolean => fresh?.has(lineKey(c, side, l)) === true;
   const marked = (["added", "removed"] as const).some((side) => (lines?.[side] ?? []).some((l) => isNew(side, l)));
-  const { left } = useContext(MustShowContext);
-  const [open, setOpen] = useState(!folded || marked || c.cannot_approve !== null || (["added", "removed"] as const).some((side) => (lines?.[side] ?? []).some((l) => left.has(lineKey(c, side, l)))));
+  const { left, shown: tell } = useContext(MustShowContext);
+  const unseen = [...new Set((["added", "removed"] as const).flatMap((side) => (lines?.[side] ?? []).map((l) => lineKey(c, side, l))))].filter((k) => left.has(k));
+  const [all, setAll] = useState(false);
+  const [open, setOpen] = useState(!folded || marked || c.cannot_approve !== null || unseen.length > 0);
   const changed = useMemo(() => (lines === undefined ? new Set<string>() : changedValues(lines)), [lines]);
   const hidden = notShownWords(c, lines);
   const head: ReactNode = (
@@ -334,9 +336,20 @@ function Change({ item: { change: c, lines }, folded, fresh }: { readonly item: 
         <>
           {c.cannot_approve === null ? null : <p className="setup-cannot">{cannotApproveWords(c.cannot_approve)}</p>}
           {hidden === undefined ? null : <p className="setup-hidden-note">{hidden}</p>}
+          {unseen.length < 2 ? null : (
+            <Button
+              size="row"
+              onClick={() => {
+                setAll(true);
+                unseen.forEach(tell);
+              }}
+            >
+              {`Show all ${unseen.length} hidden parts here`}
+            </Button>
+          )}
           <div className="setup-lines">
             {(["removed", "added"] as const).flatMap((side) =>
-              (lines?.[side] ?? []).map((l, i) => <Line key={`${side}:${i}`} line={l} side={side} id={lineKey(c, side, l)} fresh={isNew(side, l)} changed={valueChanged(l, changed)} />),
+              (lines?.[side] ?? []).map((l, i) => <Line key={`${side}:${i}`} line={l} side={side} id={lineKey(c, side, l)} all={all && mayHideMore(l)} fresh={isNew(side, l)} changed={valueChanged(l, changed)} />),
             )}
           </div>
         </>
@@ -345,8 +358,9 @@ function Change({ item: { change: c, lines }, folded, fresh }: { readonly item: 
   );
 }
 
-function Line({ id, line, side, fresh, changed }: { readonly id: string; readonly line: SetupReviewLine; readonly side: "added" | "removed"; readonly fresh: boolean; readonly changed: boolean }) {
-  const [shown, setShown] = useState(false);
+function Line({ id, line, side, all, fresh, changed }: { readonly id: string; /** The whole file's were shown at once. */ readonly all: boolean; readonly line: SetupReviewLine; readonly side: "added" | "removed"; readonly fresh: boolean; readonly changed: boolean }) {
+  const [own, setOwn] = useState<boolean>();
+  const shown = own ?? all;
   const { left, shown: tell } = useContext(MustShowContext);
   const more = left.has(id);
   const parts = lineParts(line);
@@ -360,7 +374,7 @@ function Line({ id, line, side, fresh, changed }: { readonly id: string; readonl
         {line.cut ? <span className="setup-value">cut short</span> : null}
         {parts.some((p) => p.hidden) ? (
           <button type="button" className="setup-show" onClick={() => {
-              setShown((s) => !s);
+              setOwn(!shown);
               tell(id);
             }}>
             {shown ? "Hide" : "Show"}

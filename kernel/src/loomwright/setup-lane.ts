@@ -12,7 +12,7 @@ import type { Store } from "../store/store.js";
 import { isLaneDirOf, laneScriptOf, psRead, realStopDeps, readLaneTable, readLanesOf, runScript } from "./lanes.js";
 import type { PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { networkRetryOutcome } from "./lane-network-retry.js";
-import { stopIfOwnerStopped } from "./lane-page.js";
+import { stopIfOwnerStopped } from "./lane-one-stop.js";
 import { laneStopUnderWay, stopRunLanes } from "./lane-stops.js";
 import { lanesStopSince } from "./lane-watch.js";
 import type { LaneRunRow, LaneWatchSessions } from "./lane-watch.js";
@@ -46,21 +46,38 @@ async function stoppedMeanwhile(store: Store, run: LaneRunRow, lane: string, at:
   for (let work = laneStopUnderWay(store, run); work !== undefined; work = laneStopUnderWay(store, run)) await work;
   const all = lanesStopSince(store, run, at);
   if (all === undefined) return stopIfOwnerStopped(store, run, lane, deps.installOf(run.checkout), began, { now, stop });
-  if (!all.tried) return true;
+  if (all.tried === null) return true;
   const sessions: Pick<LaneWatchSessions, "getSession"> = {
     getSession: (id) => store.prepare<[number], { status: string; loomwright_path: string | null; agent: string | null }>("SELECT status, loomwright_path, agent FROM sessions WHERE id = ?").get(id),
   };
-  // The whole run was stopped, so the whole run is stopped once more: a record of this lane alone would read as the run's.
-  await stopRunLanes(store, sessions, run, all.mode, all.why, stop, { now });
+  // The whole run was stopped, so the whole run is stopped once more, but for what the owner started since: a record of this lane alone would read as the run's.
+  await stopRunLanes(store, sessions, run, all.mode, all.why, stop, { now, spare: { after: all.tried, but: lane } });
   return true;
 }
+
+/**
+ * The same look for a start that a kernel ended in the middle of: `lane` of run `runId`, begun at `began`. Asked once, on
+ * the next kernel's first pass, before anyone can have started the lane anew.
+ */
+export async function endStoppedOrphan(store: Store, workspace: number, wait: { readonly run_id: string; readonly lane: string; readonly at: string | null }, began: string, deps: SetupLaneDeps, now: () => Date): Promise<void> {
+  try {
+    const path = store.prepare<[number, number], string>("SELECT path FROM saved_workspaces WHERE id = ? UNION ALL SELECT path FROM removed_workspaces WHERE id = ? LIMIT 1").pluck().get(workspace, workspace);
+    const run = path === undefined ? undefined : linkedRun(store, path, wait.run_id);
+    if (run !== undefined && run.settled_at === null) await stoppedMeanwhile(store, run, wait.lane, wait.at ?? "", began, deps, now);
+  } catch {
+    // The run still says what it does, and its Stop is there to press again.
+  }
+}
+
+const linkedRun = (store: Store, checkout: string, runId: string): LaneRunRow | undefined =>
+  store
+    .prepare<[string, string], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE checkout = ? AND parent_run_id = ?")
+    .get(resolvedPath(checkout), runId);
 
 /** Start `lane` of the linked run `runId` again, which stopped for its setup at `at`. */
 export async function restartSetupLane(store: Store, checkout: string, runId: string, lane: string, at: string | null, deps: SetupLaneDeps, now: () => Date): Promise<LaneRestart> {
   try {
-    const run = store
-      .prepare<[string, string], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE checkout = ? AND parent_run_id = ?")
-      .get(resolvedPath(checkout), runId);
+    const run = linkedRun(store, checkout, runId);
     if (run === undefined || run.settled_at !== null || run.owner_command === "") return "no";
     // D313: nothing of a removed project starts. D311: nor does a lane that was stopped since, or whose stop is still tried.
     if (pageRunRemoved(store, run.coordinator_session) || lanesStopSince(store, run, at ?? "") !== undefined) return "no";

@@ -224,6 +224,19 @@ describe("its words", () => {
     expect(approve.disabled).toBe(false);
   });
 
+  it("shows all such parts of one file with one press, and no key", async () => {
+    const more = (t: string) => line(`token ${t} and more`, [6, 6 + t.length + 9]);
+    mount(setupCard(), { reads: [read([[change(), [more("one"), more("two"), line("KEY=abc", [4, 7])], []], [change({ name: "b.md", label: "b.md" }), [more("three")], []]])] });
+    const approve = (await screen.findByTestId("setup-approve")) as HTMLButtonElement;
+    fireEvent.click(screen.getByText("Show all 2 hidden parts here"));
+    expect(document.body.textContent).toContain("two and more");
+    expect(document.body.textContent).not.toContain("KEY=abc");
+    // The other file's is still to be shown.
+    expect(approve.disabled).toBe(true);
+    expect(screen.queryByText(/^Show all/)).toBeNull();
+    expect(screen.getByTestId("setup-must-show").textContent).toContain("One hidden part");
+  });
+
   it("asks for a look at every hidden part with a space or a separator in it, whatever file it is in", () => {
     const all = (text: string, from: number) => mayHideMore(line(text, [from, text.length]));
     expect([all("API_TOKEN=1 ~/x.sh", 10), all("token: is kept. Then do this", 7), all("KEY=a\tb", 4), all("KEY=a;b", 4)]).toEqual([true, true, true, true]);

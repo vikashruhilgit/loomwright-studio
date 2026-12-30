@@ -34,7 +34,7 @@ import type { SetupLines, SetupRefusal, SetupReview, SetupReviewRead } from "./s
 import { setupReviewsOf } from "./setup-review.js";
 import type { SetupTarget } from "./setup-review.js";
 import { projectOfLaneRun, projectOfRun } from "./removed-project.js";
-import { laneFolderOf, restartSetupLane } from "./setup-lane.js";
+import { endStoppedOrphan, laneFolderOf, restartSetupLane } from "./setup-lane.js";
 import type { SetupLaneDeps } from "./setup-lane.js";
 
 /** How often the runs are looked at. */
@@ -431,7 +431,12 @@ export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
     const memory = memoryOf(store);
     const startKey = (g: SetupWait): string => JSON.stringify([id, waitOf(g)]);
     // Begun by a kernel that ended before the answer: it may run, so it is never started again.
-    for (const t of tried) if (t.outcome === "starting" && !memory.starting.has(startKey(t))) recordResume(store, id, t, "not_started", deps.now());
+    for (const t of tried) {
+      if (t.outcome !== "starting" || memory.starting.has(startKey(t))) continue;
+      recordResume(store, id, t, "not_started", deps.now());
+      if (t.lane !== null && deps.lanes !== undefined) await endStoppedOrphan(store, workspace, { ...t, lane: t.lane }, t.said_at, deps.lanes, deps.now);
+      if (!store.isOpen) return;
+    }
     const left = goes.filter((g) => !tried.some((t) => sameWait(t, g) && t.outcome !== "held"));
     if (left.length === 0) continue;
     const late = deps.now().getTime() - Date.parse(at) > RESUME_FOR_MS;

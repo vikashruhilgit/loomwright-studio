@@ -76,6 +76,8 @@ export function laneStopUnderWay(store: Store, run: LaneRunRow): Promise<RunLane
 }
 
 export interface StopRunOptions {
+  /** Leave alone what was started after `after`, a stop already made: the owner's own choice. `but` is the lane this one is for. */
+  readonly spare?: { readonly after: string; readonly but: string };
   /** The stop this one tries again. */
   readonly again?: OpenLaneStop;
   /** Runs first (the coordinator's own kill, so that it starts no lane meanwhile); a failure of it is ignored. */
@@ -123,7 +125,8 @@ async function tryStop(store: Store, sessions: Pick<LaneWatchSessions, "getSessi
     const rows = (table ?? []).filter((r) => r.state !== "removed" && r.state !== "abandoned");
     // The lanes this try is for: all of them, unless an earlier try reached them all and only some are left.
     const mine = again === undefined || again.error !== null ? rows : rows.filter((r) => again.left.includes(r.lane));
-    old = again === undefined ? mine : mine.filter((r) => !startedAfter(r, since));
+    const { spare } = options;
+    old = again === undefined ? mine.filter((r) => spare === undefined || r.lane === spare.but || !startedAfter(r, spare.after)) : mine.filter((r) => !startedAfter(r, since));
     const path = sessions.getSession(run.coordinator_session)?.loomwright_path ?? null;
     if (path === null) throw new Error("the coordinator session's Loomwright install is not recorded");
     const install = readSessionLoomwright(path).installPath;

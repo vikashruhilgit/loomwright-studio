@@ -34,8 +34,8 @@ import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { isRunId } from "../automate/run-state.js";
-import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneMayRun, laneScriptOf, parentRunFileOf, parseLaneStatus, psShared, readLaneTable, readLanesOf, realStopDeps, runScript, shownLaneState, stopLane } from "./lanes.js";
-import type { LaneCounts, LaneKernelState, LaneStopOutcome, LaneTableRow, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
+import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psShared, readLaneTable, readLanesOf, runScript, shownLaneState } from "./lanes.js";
+import type { LaneCounts, LaneKernelState, LaneStopOutcome, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -59,8 +59,11 @@ import type { LaneFill } from "./lane-fill.js";
 export { laneFillOf } from "./lane-fill.js";
 export type { LaneFill, LaneFillSlot } from "./lane-fill.js";
 import type { WakeDoc } from "./coordinator-wake.js";
-import { LANE_OWNER_STOPPED_STATE, ownerStopSince, placeOwnerStop, releaseOwnerStop, withOwnerStop, withOwnerStopReleased } from "./lane-owner-stop.js";
-import type { HoldResult, OwnerStopTarget } from "./lane-owner-stop.js";
+import { LANE_OWNER_STOPPED_STATE, ownerStopSince, releaseOwnerStop, withOwnerStop, withOwnerStopReleased } from "./lane-owner-stop.js";
+import type { OwnerStopTarget } from "./lane-owner-stop.js";
+import { LANE_STOP_OWNER_EVENT, laneStopAskedAt, stopTracked } from "./lane-one-stop.js";
+import type { OwnerHoldView } from "./lane-one-stop.js";
+export { LANE_STOP_OWNER_EVENT } from "./lane-one-stop.js";
 import { laneWaitPurpose } from "./lane-watchdog.js";
 import { laneAsleepOf, laneAtWork, laneLastStart, slowedOf } from "./slowed.js";
 import type { LaneAsleep, Slowed } from "./slowed.js";
@@ -79,9 +82,6 @@ import type { LaneEnd } from "./lane-end.js";
 import { countsWithTries, readLaneTries } from "./lane-tries.js";
 import type { LanePutOff } from "./lane-tries.js";
 export type { LaneEnd, LaneEndBlocker, LaneEndOutcome, LaneItemFate } from "./lane-end.js";
-
-/** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
-export const LANE_STOP_OWNER_EVENT = "lane_stop_owner";
 
 /** Whether `method path` is the owner's Stop or (D123) Continue on one lane: refused to a marked session by the API server. */
 export function isLaneStopWrite(method: string | undefined, path: string): boolean {
@@ -216,11 +216,6 @@ export interface LaneOwnerStop {
   readonly detail: string;
   readonly held: boolean;
 }
-
-/** The Stops this kernel is carrying out now, `<lane run id>:<lane>` to when each was asked. A restart ends them. */
-const stopsInFlight = new WeakMap<Store, Map<string, string>>();
-/** The work of those stops, by the same key. */
-const stopWork = new WeakMap<Store, Map<string, Promise<unknown>>>();
 
 /** Loomwright's words for a lane whose process ended before its work did: what a stop leaves behind. */
 const ENDED_EARLY: ReadonlySet<string> = new Set(["stalled", "died", "drain_died", "failed", "gone"]);
@@ -673,7 +668,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     const pr = lw?.pr ?? null;
     // One the owner stopped waits for exactly that, whatever the coordinator is doing (D208).
     const continueView = lw?.owner_stopped === true && r.settled_at === null ? ({ state: "ready", why: null } as const) : lw !== undefined && r.settled_at === null && lw.state !== null && CONTINUABLE_LANE_STATES.includes(lw.state) ? (resumeNow ??= continueStateOf(store, r)) : null;
-    const ownerStop = ownerStopOf({ inFlight: stopsInFlight.get(store)?.get(`${r.id}:${name}`), heldSince: lw?.owner_stopped === true && r.settled_at === null ? ownerStopSince(r.checkout, r.parent_run_id, name) : undefined, stop: ownerStops.get(name), pidStart: row?.pid_start ?? null, kernelState: kernelStates.get(name) ?? null, state: lw?.state ?? null });
+    const ownerStop = ownerStopOf({ inFlight: laneStopAskedAt(store, r.id, name), heldSince: lw?.owner_stopped === true && r.settled_at === null ? ownerStopSince(r.checkout, r.parent_run_id, name) : undefined, stop: ownerStops.get(name), pidStart: row?.pid_start ?? null, kernelState: kernelStates.get(name) ?? null, state: lw?.state ?? null });
     const holds = readHolds(r.checkout, r.parent_run_id, row);
     const kernelState = kernelStates.get(name) ?? null;
     const inFlight = kernelState === "running" || kernelState === "awaiting_input" || kernelState === "resuming";
@@ -877,9 +872,6 @@ export function laneStopInputOf(body: unknown): LaneStopInput | { readonly error
   return { parent_run_id: b.parent_run_id, lane: b.lane };
 }
 
-/** Whether the stopped lane stays stopped until the owner continues it, or why it may be started again. */
-export type OwnerHoldView = { readonly held: true } | { readonly held: false; readonly why: string };
-
 /**
  * Stop one lane of linked run `input.parent_run_id` in `checkout` through the existing `stopLane` (mode `stop`, never a
  * kill), and append one `lane_stop_owner` event naming its outcome. Refused for an unlinked run, a
@@ -906,66 +898,6 @@ export async function stopOneLane(
   if (row === undefined) return { ok: false, error: "lane_unknown", message: `${input.parent_run_id} has no lane ${input.lane}` };
   if (row.state === "removed" || row.state === "abandoned") return { ok: false, error: "lane_not_live", message: `${input.lane} is already ${row.state}` };
   // Named while it runs: Loomwright's own stop may take three minutes, and the page must say so, not "stalled".
-  const inFlight = stopsInFlight.get(store) ?? new Map<string, string>();
-  stopsInFlight.set(store, inFlight);
-  const key = `${r.id}:${input.lane}`;
-  if (inFlight.has(key)) return { ok: false, error: "lane_stopping", message: `${input.lane} is already stopping` };
+  if (laneStopAskedAt(store, r.id, input.lane) !== undefined) return { ok: false, error: "lane_stopping", message: `${input.lane} is already stopping` };
   return { ok: true, ...(await stopTracked(store, r, install, row, deps)) };
-}
-
-/** `stopAndRecord`, named as under way until it ends. */
-async function stopTracked(store: Store, r: LaneRunRow, install: string, row: LaneTableRow, deps: Parameters<typeof stopAndRecord>[4]): ReturnType<typeof stopAndRecord> {
-  const inFlight = stopsInFlight.get(store) ?? new Map<string, string>();
-  stopsInFlight.set(store, inFlight);
-  const works = stopWork.get(store) ?? new Map<string, Promise<unknown>>();
-  stopWork.set(store, works);
-  const key = `${r.id}:${row.lane}`;
-  inFlight.set(key, deps.now().toISOString());
-  const work = stopAndRecord(store, r, install, row, deps);
-  works.set(key, work);
-  try {
-    return await work;
-  } finally {
-    inFlight.delete(key);
-    works.delete(key);
-  }
-}
-
-/**
- * Stop `lane` again when the owner stopped it while the kernel was starting it, since `began` (D304): their Stop read the
- * lane before its new process was on the table, so it found nothing to end. Answers whether they had stopped it.
- */
-export async function stopIfOwnerStopped(store: Store, r: LaneRunRow, lane: string, install: string, began: string, deps: { readonly now: () => Date; readonly stop?: StopLaneDeps }): Promise<boolean> {
-  const work = stopWork.get(store)?.get(`${r.id}:${lane}`);
-  const recorded = store
-    .prepare<[string, number, string, string], number>("SELECT 1 FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND at >= ? LIMIT 1")
-    .pluck()
-    .get(LANE_STOP_OWNER_EVENT, r.id, lane, began);
-  if (work === undefined && recorded === undefined && ownerStopSince(r.checkout, r.parent_run_id, lane) === undefined) return false;
-  await work?.catch(() => undefined);
-  // Read now, so that the process this start made is the one that is ended.
-  const row = readLaneTable(r.checkout, r.parent_run_id)?.find((t) => t.lane === lane);
-  if (row !== undefined && row.state !== "removed" && row.state !== "abandoned" && laneMayRun(row, (deps.stop ?? realStopDeps).ps)) await stopTracked(store, r, install, row, deps);
-  return true;
-}
-
-/** The owner's hold, `stopLane`, then its `lane_stop_owner` event, which names the launch it ended (`pid_start`). */
-async function stopAndRecord(store: Store, r: LaneRunRow, install: string, row: LaneTableRow, deps: { readonly now: () => Date; readonly run?: ScriptRun; readonly stop?: StopLaneDeps }): Promise<{ readonly outcome: LaneStopOutcome; readonly hold: OwnerHoldView | null }> {
-  const target: OwnerStopTarget = { run: deps.run ?? deps.stop?.run ?? runScript, install, checkout: r.checkout, parentRunId: r.parent_run_id, lane: row.lane };
-  const placed: HoldResult = await placeOwnerStop(target);
-  const outcome = await stopLane(deps.stop ?? realStopDeps, install, r.checkout, r.parent_run_id, row, "stop");
-  if (placed.ok && outcome.outcome === "removed") await releaseOwnerStop(target);
-  const hold: OwnerHoldView | null = outcome.outcome === "removed" ? null : placed.ok ? { held: true } : { held: false, why: placed.why };
-  try {
-    appendEvent(
-      store,
-      LANE_STOP_OWNER_EVENT,
-      { sessionId: r.coordinator_session, taskId: null },
-      { lane_run: r.id, parent_run_id: r.parent_run_id, checkout: r.checkout, mode: "stop", by: "owner", lane: outcome.lane, outcome: outcome.outcome, detail: outcome.detail, pid_start: row.pid_start, ...(hold === null ? {} : { held: hold.held, ...(hold.held ? {} : { hold_why: hold.why }) }) },
-      deps.now().toISOString(),
-    );
-  } catch {
-    // The stop ran either way.
-  }
-  return { outcome, hold };
 }

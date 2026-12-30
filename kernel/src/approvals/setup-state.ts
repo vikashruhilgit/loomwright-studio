@@ -38,12 +38,11 @@ export interface SetupState {
 export const sameWait = (a: SetupWait, b: SetupWait): boolean => a.run_id === b.run_id && a.lane === b.lane && a.at === b.at;
 
 /** What became of each stop card `id` was settled for, the last word on each. */
-export function resumesOf(store: Store, id: number): (SetupWait & { readonly outcome: ResumeOutcome })[] {
+export function resumesOf(store: Store, id: number): (SetupWait & { readonly outcome: ResumeOutcome; readonly said_at: string })[] {
   return store
-    .prepare<[string, number], string>("SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC")
-    .pluck()
+    .prepare<[string, number], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC")
     .all(SETUP_RESUMED, id)
-    .map((j) => JSON.parse(j) as SetupWait & { readonly outcome: ResumeOutcome })
+    .map((e) => ({ ...(JSON.parse(e.payload_json) as SetupWait & { readonly outcome: ResumeOutcome }), said_at: e.at }))
     .filter((r, i, all) => all.findIndex((o) => sameWait(o, r)) === i);
 }
 

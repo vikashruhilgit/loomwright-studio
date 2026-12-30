@@ -699,16 +699,22 @@ describe("what goes on", () => {
   });
 
   describe("a Stop pressed while an approved lane is starting wins (D311)", () => {
-    const LSTART = "Wed Dec 30 12:00:00 2026";
+    /** A process start as `ps` writes it, in this computer's own time. */
+    const lstart = (ms: number): string => {
+      const d = new Date(ms).toString();
+      return `${d.slice(0, 10)} ${d.slice(16, 24)} ${d.slice(11, 15)}`;
+    };
+    const LSTART = lstart(T0 - 30 * 60_000);
+    const LATER = lstart(T0 + 60_000);
     let procs: Set<number>;
     let stop: StopLaneDeps;
     let plugin: string;
-    let others: { lane: string; pid: number }[];
+    let others: { lane: string; pid: number; start?: string }[];
     /** What happens while Loomwright starts L1: before its process is in the lane table. */
     let meanwhile: () => Promise<void> | void;
     const dir = (lane = "L1"): string => join(lanesRootOf(resolvedPath(project), RUN), lane);
     const tableRow = (pid: number, start: string): void =>
-      writeFileSync(join(project, ".supervisor", "automate", `${RUN}.lanes`), `#h\nL1\t${dir()}\tL1.md\t${RUN}-L1\t${pid}\t${start}\ts\tlaunched\t2026-12-30T10:00:00Z\t-\n${others.map((o) => `${o.lane}\t${dir(o.lane)}\t${o.lane}.md\t${RUN}-${o.lane}\t${o.pid}\t${LSTART}\ts\tlaunched\t2026-12-30T10:00:00Z\t-\n`).join("")}`);
+      writeFileSync(join(project, ".supervisor", "automate", `${RUN}.lanes`), `#h\nL1\t${dir()}\tL1.md\t${RUN}-L1\t${pid}\t${start}\ts\tlaunched\t2026-12-30T10:00:00Z\t-\n${others.map((o) => `${o.lane}\t${dir(o.lane)}\t${o.lane}.md\t${RUN}-${o.lane}\t${o.pid}\t${o.start ?? LSTART}\ts\tlaunched\t2026-12-30T10:00:00Z\t-\n`).join("")}`);
     const starting = (): SetupCardDeps => ({
       ...deps(),
       lanes: {
@@ -733,7 +739,7 @@ describe("what goes on", () => {
       others = [];
       stop = {
         run: async () => ({ code: 1, stdout: "lane-remove: refused: dirty working tree\n", stderr: "" }),
-        ps: (pid) => (procs.has(pid) ? { lstart: LSTART, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir(pid === 77 ? "L2" : "L1")} x` } : undefined),
+        ps: (pid) => (procs.has(pid) ? { lstart: others.find((o) => o.pid === pid)?.start ?? LSTART, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir(pid === 77 ? "L2" : "L1")} x` } : undefined),
         signal: (pid) => void procs.delete(pid),
         sleep: async () => undefined,
       };
@@ -794,6 +800,37 @@ describe("what goes on", () => {
       expect(view(id).setup!.runs[0]!.state).toBe("not_started");
       await watch();
       expect([...procs]).toEqual([]);
+    });
+
+    it("a lane the owner started again after their Stop, while the start was still under way, is left alone", async () => {
+      withL2();
+      meanwhile = async () => {
+        ownerStop();
+        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop, { now: () => new Date(now) });
+        others = [{ lane: "L2", pid: 77, start: LATER }];
+        procs.add(77);
+      };
+      await approveLane();
+      expect([...procs]).toEqual([77]);
+    });
+
+    it("the kernel ended between the Stop and the end of the start: the next one ends the lane", async () => {
+      withL2();
+      meanwhile = async () => {
+        ownerStop();
+        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
+        procs.add(4242);
+        tableRow(4242, LSTART);
+        store.close();
+      };
+      const id = await approveLane();
+      expect([...procs]).toEqual([4242]);
+      store = new Store({ dataDir: join(tmp, "data") });
+      unregister();
+      unregister = listen();
+      await setupPass(starting());
+      expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([[], "not_started"]);
+      expect(laneCalls).toHaveLength(1);
     });
 
     it("a stop under way when the start is through, and one that joins it", async () => {
