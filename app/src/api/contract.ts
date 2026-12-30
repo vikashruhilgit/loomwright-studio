@@ -6077,6 +6077,8 @@ export interface OwnTabsBridge {
   read?(tab: number, address: string): Promise<OwnPageText>;
   /** A picture of the open tab's page as it is in sight, and its parts, under the same conditions. */
   still?(tab: number, address: string): Promise<OwnPageStill>;
+  /** How much larger Studio's window is drawn than its pages are. */
+  zoom?(): number;
   onState(listener: (state: OwnTabsState) => void): () => void;
 }
 

@@ -12,6 +12,8 @@ import { Glyph } from "../../components/Glyph";
 import { AskWright } from "./AskWright";
 import { HeldPage, HoldButton } from "./HeldPage";
 import { EyeButton } from "./EyePopup";
+import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
+import { ROOM, setShown, useWidth, useZoom } from "./page-width";
 import { ENGINE_NAMES, act, shownAddress, tabName, troubleText } from "./own-tabs";
 
 const LOOK_EVERY_MS = 100;
@@ -46,9 +48,18 @@ export function coverOf(box: Element, { x, y, width, height }: WindowPlace, mess
 }
 
 /** The empty box, and the page in it. `there`: the page is, so the box is see-through. */
-function PageBox({ api }: { readonly api: StudioBridge }) {
+function PageBox({ api, tab }: { readonly api: StudioBridge; readonly tab: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [there, setThere] = useState(false);
+  const { points } = useWidth(api, tab);
+  const zoom = useZoom(api);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el === null || typeof ResizeObserver === "undefined") return undefined;
+    const watch = new ResizeObserver(() => setShown(api, Math.round(el.getBoundingClientRect().width * zoom)));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [api, zoom]);
   useEffect(() => {
     const own = api.ownTabs;
     const el = box.current;
@@ -90,6 +101,8 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
     };
     const seen = new MutationObserver(soon);
     seen.observe(document.body, { childList: true, subtree: true });
+    const size = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(soon);
+    size?.observe(el);
     const events = ["resize", "pointerover", "focusin"] as const;
     for (const event of events) window.addEventListener(event, soon);
     return () => {
@@ -97,11 +110,17 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
       clearInterval(timer);
       cancelAnimationFrame(frame);
       seen.disconnect();
+      size?.disconnect();
       for (const event of events) window.removeEventListener(event, soon);
       void own.place(null, "none").catch(() => undefined);
     };
   }, [api]);
-  return <div ref={box} className="own-page" data-testid="own-page" data-there={there ? "" : undefined} />;
+  const width = points === undefined ? undefined : `min(100% - ${2 * ROOM}px, ${points / zoom}px)`;
+  return (
+    <div ref={box} className="own-page" data-testid="own-page" data-there={there ? "" : undefined} data-width={width} style={{ width }}>
+      {points === undefined ? null : <WidthEdge api={api} tab={tab} box={box} zoom={zoom} />}
+    </div>
+  );
 }
 
 function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
@@ -180,7 +199,7 @@ export function OwnPage({ api, tab }: { readonly api: StudioBridge; readonly tab
   return (
     <>
       <Trouble api={api} tab={tab} />
-      {instead ? null : tab.page ? <PageBox key={tab.id} api={api} /> : tab.address === "" && tab.empty !== true ? <NewTab api={api} /> : <p className="browser-quiet own-opening">{tab.address === "" ? "Opening…" : `Opening ${shownAddress(tab.address)}…`}</p>}
+      {instead ? null : tab.page ? <PageBox key={tab.id} api={api} tab={tab.id} /> : tab.address === "" && tab.empty !== true ? <NewTab api={api} /> : <p className="browser-quiet own-opening">{tab.address === "" ? "Opening…" : `Opening ${shownAddress(tab.address)}…`}</p>}
       {instead || !tab.page ? null : <HeldPage key={`held-${tab.id}`} api={api} tab={tab} />}
     </>
   );
@@ -287,8 +306,10 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>
+      <WidthChip api={api} tab={tab} />
       <HoldButton key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
+      <PageMenu key={`more-${id}`} api={api} tab={tab} />
       {talk}
     </header>
   );

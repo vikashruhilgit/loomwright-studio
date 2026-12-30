@@ -621,6 +621,18 @@ textarea.ask-question {
   font-size: 13px;
   line-height: 18px;
 }
+/* The bar can be wider than a narrow page. */
+.held {
+  pointer-events: none;
+}
+.held > * {
+  pointer-events: auto;
+}
+.held-sheet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
 .held-layer,
 .held-picture {
   position: absolute;
@@ -722,7 +734,7 @@ textarea.ask-question {
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
 }
-.held-tools button {
+.held-tools :is(button, label) {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -735,7 +747,7 @@ textarea.ask-question {
   font: inherit;
   font-size: 12px;
 }
-.held-tools button[aria-pressed="true"] {
+.held-tools :is(button[aria-pressed="true"], label[data-on]) {
   background: var(--surface);
   box-shadow: var(--shadow-1);
   color: var(--accent);
@@ -839,6 +851,94 @@ textarea.ask-question {
   min-height: 0;
   background: var(--surface);
 }
+/* Narrower than its place (D305): in the middle, with its edge to drag. The ground around it is its own, as the box is see-through. */
+.own-page[data-width] {
+  position: relative;
+  align-self: center;
+  box-shadow: 0 0 0 1px var(--border), 0 0 0 100vmax var(--surface-sunken);
+}
+.own-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% + 1px);
+  display: grid;
+  place-items: center;
+  width: 14px;
+  outline: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.own-edge::before {
+  width: 4px;
+  height: 44px;
+  border-radius: 2px;
+  background: var(--border-strong, var(--ink-disabled));
+  content: "";
+}
+.own-edge:is(:hover, :focus-visible)::before {
+  background: var(--accent);
+}
+.own-edge:focus-visible::before {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.own-dragging {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  cursor: ew-resize;
+}
+.width-chip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-right: var(--space-1);
+  padding: 0 4px 0 10px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+.width-chip button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+}
+.width-chip button:hover {
+  background: var(--surface);
+}
+.width-chip-glyph {
+  width: 11px;
+  height: 11px;
+}
+.eye-popup.page-menu {
+  width: min(330px, calc(100vw - 32px));
+  gap: 6px;
+}
+.page-menu-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.page-menu p {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.page-menu label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+}
 /* While Studio draws something over the page, the page lies below the window and shows through its box. Everywhere else the ground
    stays: `.main` and `.content` lose theirs, and the box throws it around itself, under whatever stands beside it. A part of `.main`
    without a ground gets one (`:where`, so its own always wins). */
@@ -858,6 +958,8 @@ textarea.ask-question {
   background: var(--ground);
 }
 .own-note {
+  /* Above the ground that a narrow page throws around itself. */
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;

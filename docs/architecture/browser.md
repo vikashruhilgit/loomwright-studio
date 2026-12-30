@@ -215,6 +215,8 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 **Nobody but the owner's window hears of a tab,** unless the owner sends an address or a text with "Ask Wright" ([above](#starting-a-task-from-chat)). Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
 
+**The page's width** ([D305](../decisions/D305.md)) is Studio's window's alone: `page-width.ts` keeps one per tab, and `PageBox` in `OwnPage.tsx` makes the page's box as wide. The main process lays the page over that box as always, and knows of no width. Studio's own zoom (`ownTabs.zoom`) is taken out, because pages aren't drawn with it. While the edge is dragged, an empty layer lies over everything, so that the page goes below and doesn't take the mouse.
+
 **Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. A tab is kept only by the owner's word behind the eye ([the wallet](wallet.md#the-signed-in-sites)). In the installed app that is off (`mayKeepSignIns`), so there every tab is an ordinary one. The rules:
 
 - A page in an ordinary tab can't open a kept tab, whatever address it names.

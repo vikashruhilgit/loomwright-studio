@@ -385,6 +385,53 @@ test("Select works in a Studio made larger, and makes no picture of a page with 
   await expect.poll(order).toEqual(["studio", "page"]);
 });
 
+test("a page at a phone's width is as narrow as it says, also in a Studio made larger, and still a computer's", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts");
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  const site = () => inside<readonly [number, boolean]>("[window.innerWidth, navigator.maxTouchPoints > 0 || /Mobile/.test(navigator.userAgent)]");
+  const [full] = await site();
+  const menu = page.getByRole("button", { name: "More for this page" });
+  const choose = async (name: string): Promise<void> => {
+    await menu.click();
+    await page.getByTestId("page-menu").getByText(name, { exact: true }).click();
+    await page.keyboard.press("Escape");
+  };
+  await choose("Phone");
+  await expect(page.getByTestId("width-chip")).toHaveText("Phone, 390 wide");
+  await expect.poll(site).toEqual([390, false]);
+  await expect.poll(order).toEqual(["studio", "page"]);
+
+  // The picture of it is as narrow, and lies where the page lies.
+  await page.getByRole("button", { name: "Select a part of the page" }).click();
+  const picture = page.getByTestId("held-picture");
+  await expect(picture).toBeVisible();
+  const [still, place] = [await picture.boundingBox(), await box().boundingBox()];
+  expect(Math.abs((still?.x ?? 0) - (place?.x ?? 9))).toBeLessThanOrEqual(1);
+  expect(Math.abs((still?.width ?? 0) - 390)).toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: "Done" }).click();
+
+  const zoom = (factor: number): Promise<void> => app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(to), factor);
+  await zoom(1.25);
+  await expect(page.getByTestId("width-chip")).toHaveText("Phone, 390 wide");
+  await expect.poll(async () => Math.abs((await site())[0] - 390)).toBeLessThanOrEqual(1);
+  await zoom(1);
+
+  // Dragged over the page itself, which must not take the mouse.
+  const edge = await page.getByTestId("own-edge").boundingBox();
+  const [x, y] = [(edge?.x ?? 0) + 7, (edge?.y ?? 0) + 200];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 15, y, { steps: 3 });
+  await expect.poll(order).toEqual(["page", "studio"]);
+  await page.mouse.move(x - 25, y, { steps: 3 });
+  await page.mouse.up();
+  await expect(page.getByTestId("width-chip")).toHaveText("Free, 340 wide");
+  await expect.poll(site).toEqual([340, false]);
+  await page.getByRole("button", { name: "Back to full width" }).click();
+  await expect.poll(site).toEqual([full, false]);
+});
+
 test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://two.test/private-marker-5d1c");

@@ -3,7 +3,7 @@
 // method forwards to the main process over IPC; the main process makes the
 // API call with the Keychain token, which never crosses this bridge. Nothing
 // here hands the renderer `ipcRenderer`, a channel name, or any Node API.
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type { IpcRendererEvent } from "electron";
 import type {
   ApiRequest,
@@ -143,6 +143,7 @@ const ownTabs: Pick<StudioBridge, "ownTabs"> = {
     place: (place: WindowPlace | null, cover: PageCover) => ipcRenderer.invoke(CHANNELS.ownTabsPlace, place, cover) as Promise<boolean>,
     read: (tab: number, address: string) => ipcRenderer.invoke(CHANNELS.ownTabsRead, tab, address) as Promise<OwnPageText>,
     still: (tab: number, address: string) => ipcRenderer.invoke(CHANNELS.ownTabsStill, tab, address) as Promise<OwnPageStill>,
+    zoom: () => webFrame.getZoomFactor(),
     onState: (listener: (state: OwnTabsState) => void) => listen(CHANNELS.ownTabsState, listener),
   },
 };

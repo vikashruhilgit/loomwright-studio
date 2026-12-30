@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+// How wide the owner's page is drawn (D305): the menu, the chip, the edge, and that nobody but this window learns of it.
+import { act, cleanup, fireEvent, render, screen as page } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { OwnTab, OwnTabsBridge, StudioBridge } from "../../api/contract";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import type { FakeBridge } from "../../store/fake-bridge";
+import { OwnPage, OwnRow } from "./OwnPage";
+
+const tab = (more: Partial<OwnTab> = {}): OwnTab => ({ id: 1, address: "https://harbourbooks.example/", title: "", loading: false, page: true, back: false, forward: false, trouble: null, ...more });
+/** The place for the page: from 200 to 1200 of the window. */
+const PLACE = { left: 200, width: 1_000 };
+let zoom = 1;
+let fake: FakeBridge;
+let api: StudioBridge;
+let did: ReturnType<typeof vi.fn>;
+let grow: () => void;
+
+const wide = (): number => {
+  const said = /min\(100% - 40px, ([\d.]+)px\)/.exec(page.getByTestId("own-page").dataset["width"] ?? "")?.[1];
+  return said === undefined ? PLACE.width : Math.min(PLACE.width - 40, Number(said));
+};
+beforeEach(() => {
+  zoom = 1;
+  fake = fakeBridge();
+  fake.route("GET /browser/tasks", () => ok({ running: null, tasks: [] }));
+  did = vi.fn(async () => undefined);
+  const own = { get: async () => ({ tabs: [tab()], open: 1, keyboard: false }), act: did, place: async () => true, onState: () => () => undefined, zoom: () => zoom };
+  api = { ...fake.bridge, ownTabs: own as unknown as OwnTabsBridge };
+  document.elementFromPoint = () => page.queryByTestId("own-page");
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  const seen = new Set<() => void>();
+  grow = () => act(() => seen.forEach((tell) => tell()));
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly tell: () => void) {}
+    observe(): void { seen.add(this.tell); }
+    disconnect(): void { seen.delete(this.tell); }
+  });
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(PLACE.width);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (!this.classList.contains("own-page")) return new DOMRect(0, 0, 1_200, 800);
+    const width = wide();
+    return new DOMRect(PLACE.left + (PLACE.width - width) / 2, 40, width, 700);
+  });
+  vi.stubGlobal("DOMRect", class {
+    readonly right: number; readonly bottom: number; readonly left: number; readonly top: number;
+    constructor(readonly x: number, readonly y: number, readonly width: number, readonly height: number) { [this.left, this.top, this.right, this.bottom] = [x, y, x + width, y + height]; }
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const All = ({ at = tab() }: { readonly at?: OwnTab }) => (
+  <>
+    <OwnRow api={api} tab={at} />
+    <OwnPage api={api} tab={at} />
+  </>
+);
+const choose = async (name: string): Promise<void> => {
+  if (page.queryByTestId("page-menu") === null) await act(async () => void fireEvent.click(page.getByRole("button", { name: "More for this page" })));
+  await act(async () => void fireEvent.click(page.getByRole("radio", { name })));
+  grow();
+};
+const chip = (): string | undefined => page.queryByTestId("width-chip")?.textContent ?? undefined;
+
+it("the menu sets the page's width, and the chip says it and takes it back", async () => {
+  render(<All />);
+  grow();
+  expect([chip(), page.queryByTestId("own-edge")]).toEqual([undefined, null]);
+  await choose("Phone");
+  expect([wide(), chip()]).toEqual([390, "Phone, 390 wide"]);
+  await choose("Tablet");
+  expect([wide(), chip()]).toEqual([820, "Tablet, 820 wide"]);
+  expect(page.getByTestId("page-menu").textContent).toContain("Only the width changes. The site still sees a computer.");
+  await act(async () => void fireEvent.keyDown(page.getByTestId("page-menu"), { key: "Escape" }));
+  expect(page.queryByTestId("page-menu")).toBeNull();
+  await act(async () => void fireEvent.click(page.getByRole("button", { name: "Back to full width" })));
+  expect([wide(), chip()]).toEqual([PLACE.width, undefined]);
+  // It is nobody else's business.
+  expect(did).not.toHaveBeenCalled();
+  expect(fake.requests.filter(({ req }) => req.method !== "GET")).toEqual([]);
+});
+
+it("counts in the page's points when Studio itself is drawn larger, and says what there is room for", async () => {
+  zoom = 1.25;
+  render(<All />);
+  await choose("Phone");
+  expect([wide(), chip()]).toEqual([312, "Phone, 390 wide"]);
+  zoom = 0.8;
+  act(() => void window.dispatchEvent(new Event("resize")));
+  grow();
+  expect([wide(), chip()]).toEqual([487.5, "Phone, 390 wide"]);
+  await choose("Tablet");
+  // 1025 of Studio's points would be needed, and there are 960.
+  expect([wide(), chip()]).toEqual([960, "Tablet, 768 wide"]);
+});
+
+it("dragging the edge keeps the page in the middle and its width free, within what fits", async () => {
+  render(<All />);
+  await choose("Phone");
+  const edge = page.getByTestId("own-edge");
+  const move = async (kind: "pointerDown" | "pointerMove" | "pointerUp", clientX: number): Promise<void> => {
+    await act(async () => void fireEvent[kind](edge, { clientX, button: 0 }));
+    grow();
+  };
+  await move("pointerMove", 1_000);
+  expect(chip()).toBe("Phone, 390 wide");
+  // Taken 5 points beside the page's right side, at 895.
+  await move("pointerDown", 900);
+  expect(page.getByTestId("own-dragging")).toBeTruthy();
+  await move("pointerMove", 950);
+  expect([wide(), chip()]).toEqual([490, "Free, 490 wide"]);
+  await move("pointerMove", 3_000);
+  expect(wide()).toBe(960);
+  await move("pointerMove", 0);
+  expect(wide()).toBe(320);
+  await move("pointerUp", 0);
+  expect(page.queryByTestId("own-dragging")).toBeNull();
+  await act(async () => void fireEvent.keyDown(edge, { key: "ArrowRight" }));
+  grow();
+  expect(chip()).toBe("Free, 330 wide");
+  expect(edge.getAttribute("aria-valuenow")).toBe("330");
+});
+
+it("each tab has its own width, and a tab without a page has no menu", async () => {
+  const { rerender } = render(<All />);
+  await choose("Phone");
+  rerender(<All at={tab({ id: 2 })} />);
+  grow();
+  expect(chip()).toBeUndefined();
+  rerender(<All at={tab({ page: false, address: "" })} />);
+  expect([chip(), page.queryByRole("button", { name: "More for this page" })]).toEqual([undefined, null]);
+  rerender(<All />);
+  grow();
+  expect(chip()).toBe("Phone, 390 wide");
+});

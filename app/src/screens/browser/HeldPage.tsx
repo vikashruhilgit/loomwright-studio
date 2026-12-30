@@ -85,17 +85,29 @@ function Holding({ api, tab, now, tool }: { readonly api: StudioBridge; readonly
   if (still === undefined) return null;
   const full = gaps.length >= GAPS_MAX;
   return (
-    <div ref={box} className="held" style={still.ok ? { width: still.width, height: still.height } : undefined} data-testid="held">
-      {!still.ok ? null : gone ? (
-        <div className="held-layer" data-testid="held-gone">
-          <img src={still.picture} alt="" draggable={false} />
+    <div ref={box} className="held" style={still.ok ? { height: still.height } : undefined} data-testid="held">
+      {!still.ok ? null : (
+        <div className="held-sheet" style={{ width: still.width, left: `max(0px, (100% - ${still.width}px) / 2)` }}>
+          {gone ? (
+            <div className="held-layer" data-testid="held-gone">
+              <img src={still.picture} alt="" draggable={false} />
+            </div>
+          ) : tool === "select" ? (
+            <Selecting
+              still={still}
+              full={parts.length >= PARTS_MAX}
+              onAdd={async (index, note) => {
+                const part = still.parts[index];
+                if (part === undefined) return;
+                const { at, ...what } = part;
+                addPart(api, { tab, address, part: what, note, picture: await cropOf(still.picture, at).catch(() => null) });
+              }}
+            />
+          ) : (
+            <Measuring still={still} measured={measured} onMeasure={setMeasured} />
+          )}
         </div>
-      ) : tool === "select" ? <Selecting still={still} full={parts.length >= PARTS_MAX} onAdd={async (index, note) => {
-        const part = still.parts[index];
-        if (part === undefined) return;
-        const { at, ...what } = part;
-        addPart(api, { tab, address, part: what, note, picture: await cropOf(still.picture, at).catch(() => null) });
-      }} /> : <Measuring still={still} measured={measured} onMeasure={setMeasured} />}
+      )}
       <div className="held-bar" role="toolbar" aria-label="Tools for this page" data-testid="held-bar">
         {gone ? (
           <p role="status">The page has gone elsewhere.</p>
