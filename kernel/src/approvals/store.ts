@@ -1206,9 +1206,9 @@ export const KERNEL_HELD_CHOICES: Readonly<Record<string, readonly [HeldCardChoi
   [RUN_LOGIN_CARD_SOURCE]: [{ label: "Retry", decision: "once" }, { label: "Leave it", decision: "deny" }],
   // D220: the yes sends exactly the email on the card, once. The other email cards' answers are `emailChoicesOf`'s.
   [EMAIL_SEND_CARD_SOURCE]: [{ label: "Send", decision: "once" }, { label: "Don't send", decision: "deny" }],
-  // D96: the yes sends the Manager's recommendation as the owner's reply; the no leaves the question to the owner.
   // D304: drawn by the card itself. These two words answer nothing: `decideApproval` refuses both.
   [SETUP_APPROVAL_CARD_SOURCE]: [{ label: "Approve", decision: "once" }, { label: "Not now", decision: "deny" }],
+  // D96: the yes sends the Manager's recommendation as the owner's reply; the no leaves the question to the owner.
   [MANAGER_ESCALATION_CARD_SOURCE]: [{ label: "Send its recommendation", decision: "once" }, { label: "I'll answer it", decision: "deny" }],
 } satisfies Record<string, readonly [HeldCardChoice, HeldCardChoice]>);
 
