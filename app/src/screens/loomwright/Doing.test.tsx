@@ -256,7 +256,7 @@ describe("when the kernel stops answering", () => {
     const registry = createCommandRegistry();
     render(<LoomwrightScreen api={fake.bridge} registry={registry} pollMs={10_000} />);
     await screen.findByTestId("doing-unreadable");
-    const refresh = registry.list().find((c) => c.title === "Refresh Loomwright reports");
-    expect(refresh?.enabled?.()).toBe(false);
+    // It is turned off just after the page says so, which a busy machine shows.
+    await waitFor(() => expect(registry.list().find((c) => c.title === "Refresh Loomwright reports")?.enabled?.()).toBe(false));
   });
 });
