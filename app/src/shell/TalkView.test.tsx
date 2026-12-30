@@ -9,7 +9,7 @@ import type { MicrophoneState, StudioBridge, TalkEvent, TalkSpeak, TalkStart } f
 import { createCommandRegistry } from "../commands/registry";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import { GAP_MS, NEEDS_YOU } from "./talk";
-import { READ_MS } from "./talk-place";
+import { DRAG_FROM, DRAG_MOVES, READ_MS } from "./talk-place";
 import { TALK_LINES, talkOf } from "./TalkView";
 
 beforeEach(() => {
@@ -59,6 +59,7 @@ describe("a talk", () => {
     await t.press("Start talk");
     expect(screen.getByTestId("talk-mic").textContent).toBe("Talking: microphone on");
     expect(strip()?.textContent).toContain("Getting ready");
+    expect(screen.queryByRole("button", { name: /mute|microphone/i })).toBeNull();
     await t.hear({ t: "ready" });
     expect(strip()?.textContent).toContain("Listening");
     expect(screen.queryByRole("button", { name: "Talk to Wright" })).toBeNull();
@@ -174,10 +175,10 @@ describe("a talk", () => {
     await t.hear({ t: "ready" });
     await t.press("Put on hold");
     expect(screen.getByTestId("talk-mic").textContent).toBe("On hold: microphone off");
-    expect(strip()?.textContent).toMatch(/On hold.*Microphone off.*Wright kept its place\. Nothing you say is heard\./);
+    expect(strip()?.querySelector(".talk-words")?.textContent).toBe("Microphone off. Wright kept its place.");
     expect(strip()?.querySelector(".wright-figure")?.getAttribute("data-pose")).toBe("muted");
     expect(strip()?.querySelector(".talk-level")).toBeNull();
-    for (const carryOn of [() => fireEvent.click(within(strip() as HTMLElement).getByRole("button", { name: "Carry on" })), cmdJ, () => fireEvent.click(screen.getByRole("button", { name: "Carry on listening" }))]) {
+    for (const carryOn of [...[0, 1].map((n) => () => fireEvent.click(within(strip() as HTMLElement).getAllByRole("button", { name: "Carry on" })[n] as HTMLElement)), cmdJ]) {
       carryOn();
       await t.settle();
       await t.hear({ t: "ready" });
@@ -229,21 +230,61 @@ describe("a talk", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Start talk" }));
   });
 
-  it("the pin moves it to its own row and back, keeps the focus, and is remembered", async () => {
+  it("the arrow moves it to its own row and back, keeps the focus, and is remembered", async () => {
     const t = await show();
     await t.press("Start talk");
     await t.hear({ t: "ready" });
     await t.press("Give the talk its own row");
     expect([strip()?.dataset.place, screen.getByTestId("dock").contains(strip())]).toEqual(["row", false]);
     expect(strip()?.querySelector(".wright-figure")).not.toBeNull();
-    const pin = screen.getByRole("button", { name: "Put the talk in the bottom bar" });
-    expect([document.activeElement === pin, pin.getAttribute("aria-pressed")]).toEqual([true, "true"]);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Put it in the bottom bar" }));
     cleanup();
     const again = await show();
     await again.press("Start talk");
     expect(strip()?.dataset.place).toBe("row");
-    await again.press("Put the talk in the bottom bar");
+    await again.press("Put it in the bottom bar");
     expect(strip()?.dataset.place).toBe("bar");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Give the talk its own row" }));
+  });
+
+  it("dragged far enough it moves; a shaky hand on Mute or End, a drag sideways, the wrong way or ended with Esc doesn't", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    const at = (type: string, x: number, y: number) => new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    const button = (name: string) => within(strip() as HTMLElement).getByRole("button", { name });
+    /** Pressed on `on`, moved, let go there; the click follows, as in the browser. */
+    const drag = (on: Element, x: number, y: number, esc = false) => {
+      fireEvent(on, at("pointerdown", 100, 100));
+      fireEvent(window, at("pointermove", 100 + x, 100 + y));
+      const dragged = strip()?.dataset.dragged !== undefined;
+      const left = esc ? fireEvent.keyDown(document.body, { key: "Escape" }) : true;
+      fireEvent(window, at("pointerup", 100 + x, 100 + y));
+      fireEvent(on, at("click", 100 + x, 100 + y));
+      return [dragged, left, strip()?.dataset.place, strip()?.dataset.dragged];
+    };
+    expect(drag(button("Mute"), 0, -(DRAG_FROM - 1))).toEqual([false, true, "bar", undefined]);
+    // That was a press.
+    expect(talkOf(t.api).snapshot().muted).toBe(true);
+    await t.settle();
+    expect(drag(button("End talk"), 0, -(DRAG_MOVES - 1))).toEqual([true, true, "bar", undefined]);
+    await t.settle();
+    expect(drag(button("End talk"), 80, -40)).toEqual([false, true, undefined, undefined]);
+    // Sideways it isn't a drag, so that one ended the talk.
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    const words = () => strip()?.querySelector(".talk-words") as Element;
+    expect(drag(words(), 0, 40)).toEqual([false, true, "bar", undefined]);
+    expect(drag(button("End talk"), 0, -60, true)).toEqual([true, false, "bar", undefined]);
+    await t.settle();
+    expect(drag(button("Mute"), 0, -DRAG_MOVES)).toEqual([true, true, "row", undefined]);
+    await t.settle();
+    expect(talkOf(t.api).snapshot()).toMatchObject({ phase: "on", muted: false });
+    expect(drag(words(), 0, DRAG_MOVES)).toEqual([true, true, "bar", undefined]);
+    await t.settle();
+    // The next press is a press.
+    await t.press("Mute");
+    expect(talkOf(t.api).snapshot().muted).toBe(true);
   });
 
   it("muted it says so, in words, and the button turns the microphone on again", async () => {
@@ -272,6 +313,8 @@ describe("a talk", () => {
     await t.press("Start talk");
     await t.hear({ t: "keychain" });
     expect(strip()?.dataset.place).toBe("row");
+    // There to be read, it stays there.
+    expect(screen.queryByRole("button", { name: "Put it in the bottom bar" })).toBeNull();
     await t.hear({ t: "ready" });
     expect(strip()?.dataset.place).toBe("bar");
     await t.hear({ t: "card", s: "reading", id: 7, now: "An email to ana at example dot org.", rest: "It says: Saturday works." });
@@ -298,7 +341,9 @@ describe("a talk", () => {
     await act(async () => talkOf(t.api).waits([1, 2].map((id) => ({ id, session: null, answer: null }))));
     await act(async () => void (await vi.advanceTimersByTimeAsync(3 * GAP_MS)));
     expect(t.spoken.filter((s) => s.t === "say").map((s) => s.t === "say" && s.text)).toEqual([NEEDS_YOU]);
-    expect(strip()?.textContent).toContain(NEEDS_YOU);
+    expect(strip()?.querySelector(".talk-words")?.textContent).toBe("Wright: Something needs you, in Approvals");
+    await t.press("Give the talk its own row");
+    expect(strip()?.querySelector(".talk-words")?.textContent).toBe(`Wright: ${NEEDS_YOU}`);
   });
 
   it("the kill switch ends it", async () => {

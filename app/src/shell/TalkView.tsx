@@ -1,5 +1,5 @@
 // The talk with Wright, on every screen (D216, D221, D310): Start in the title bar (⌘J), the talk itself inside the bottom bar or,
-// pinned, in a slim row of its own above it, Wright's icon for the bottom bar, and a panel when a talk can't start. The rules are
+// moved there, in a slim row of its own above it, Wright's icon for the bottom bar, and a panel when a talk can't start. The rules are
 // `talk.ts`'s.
 //
 // What has to be read (a card, macOS's question, a problem) opens the row by itself, and it closes after. Each part reads only what it draws,
@@ -25,7 +25,7 @@ import { ON_SCREEN } from "./talk-with";
 import type { RequirementChat } from "./talk-with";
 import { WrightFigure, WrightMark } from "./WrightFigure";
 import type { WrightPose } from "./WrightFigure";
-import { focusAfter, pinnedOf, setPinned, takeFocus, useTalkRow } from "./talk-place";
+import { focusAfter, moveTalk, movedNow, pinnedOf, takeFocus, useTalkDrag, useTalkRow } from "./talk-place";
 import type { TalkPlace } from "./talk-place";
 import { ariaKeys, showKeys } from "../platform/keys";
 import "./talk.css";
@@ -80,14 +80,6 @@ function VoiceIcon() {
   return (
     <Glyph className="talk-glyph">
       <path d="M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
-    </Glyph>
-  );
-}
-
-function PauseIcon() {
-  return (
-    <Glyph className="talk-glyph">
-      <path d="M9 5v14M15 5v14" />
     </Glyph>
   );
 }
@@ -151,6 +143,8 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   const keychain = useTalk(talk, (s) => s.keychain);
   const chat = useTalk(talk, (s) => s.chat);
   const muted = useTalk(talk, (s) => s.muted);
+  const boxed = useTalk(talk, (s) => s.boxed);
+  const pinned = useSyncExternalStore(pinnedOf.subscribe, pinnedOf.read);
   const killed = useLiveStore(api).status?.kill_switch.engaged === true;
 
   useEffect(
@@ -159,9 +153,10 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
         { id: "talk.toggle", title: phase === "off" ? "Start talk with Wright" : named(held ? "Carry on talking with Wright" : "End talk with Wright", chat), group: "Wright", shortcut: "⌘J", keywords: ["voice", "speak", "microphone"], run: () => talk.toggle() },
         ...(phase === "on" ? [{ id: "talk.mute", title: muted ? "Unmute yourself" : "Mute yourself", group: "Wright", keywords: ["mute", "unmute", "microphone"], run: () => talk.mic() }] : []),
         ...(phase === "on" ? [{ id: "talk.hold", title: "Put the talk on hold", group: "Wright", keywords: ["pause", "microphone"], run: () => talk.hold() }] : []),
+        ...(phase !== "off" && !boxed ? [{ id: "talk.move", title: pinned ? "Put the talk in the bottom bar" : "Give the talk its own row", group: "Wright", keywords: ["move", "bar", "row", "talk"], run: () => moveTalk(pinned ? "bar" : "row") }] : []),
         ...(held ? [{ id: "talk.end", title: named("End talk with Wright", chat), group: "Wright", keywords: ["voice", "stop"], run: () => talk.stop() }] : []),
       ]),
-    [registry, talk, phase, held, muted, chat],
+    [registry, talk, phase, held, muted, chat, boxed, pinned],
   );
   // The kill switch stops everything, this too.
   useEffect(() => {
@@ -434,14 +429,15 @@ function Answered({ says, boxed }: { readonly says: readonly string[]; readonly 
   );
 }
 
-/** What the talk shows. `level` stands where the owner is heard. */
-export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
+/** What the talk shows. `level` stands where the owner is heard. `bar`: there is room for a few words only. */
+export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string, bar = false): Shown {
   const shown = doingOf(s, level, holdPhrase);
   if (s.phase !== "on" || s.card !== null) return shown;
-  const words = s.notice !== null ? s.notice : s.cutShort !== "" ? <span className="talk-quiet">Not sent, because you muted first: “{s.cutShort}”</span> : shown.words;
-  if (!s.muted) return { ...shown, words };
+  const says = s.notice === null ? null : <><span className="talk-quiet">Wright: </span>{bar ? "Something needs you, in Approvals" : s.notice}</>;
+  const words = says ?? (s.cutShort !== "" ? <span className="talk-quiet">Not sent, because you muted first: “{s.cutShort}”</span> : shown.words);
+  if (!s.muted) return says === null ? { ...shown, words } : { ...shown, pose: "speak", icon: <VoiceIcon />, hint: undefined, words };
   // Muted, nothing can be said, so nothing tells the owner what to say. A state that needs their eye goes with the words.
-  const tells = shown.hint !== undefined && !/\bsay\b|^Take your/i.test(shown.hint) ? shown.hint : "Your microphone is off";
+  const tells = shown.hint !== undefined && !/\bsay\b|^Take your/i.test(shown.hint) ? shown.hint : undefined;
   return {
     ...shown,
     pose: shown.pose === "listen" ? "muted" : shown.pose,
@@ -459,11 +455,11 @@ function doingOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
   const there = chat === null ? "in Chat" : "in the chat";
   const by = chat === null ? <span className="talk-quiet">Wright: </span> : null;
   if (s.keychain) return { pose: "idle", icon: busy, state: `${WORDS.system} is asking`, hint: "Microphone off", words: `It asks if Studio may use the ${WORDS.keyStore}, where the key to your approval phrase is. The talk starts once you answer. End talk stops waiting.`, tone: "soon" };
-  if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
+  if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", hint: "Wait a moment before you speak", words: <span className="talk-quiet">Getting ready…</span> };
   if (s.phase === "hold") {
     const went = s.working !== null ? of("Wright finishes its answer meanwhile, and tells you when you carry on.") : of("Wright kept its place.");
-    const heard = s.trying ? of("Wright hears nothing you say.") : s.muted ? "You stay muted when you carry on." : "Nothing you say is heard.";
-    return { pose: "muted", icon: <PauseIcon />, state: "On hold", hint: s.trying ? "Microphone on, only for your phrase" : "Microphone off", words: <span className="talk-quiet">{HELD[s.held ?? "asked"]}{went} {heard}</span>, tone: "held" };
+    const mic = s.trying ? "Microphone on, only for your phrase." : "Microphone off.";
+    return { pose: "muted", icon: null, state: "On hold", words: <span className="talk-quiet">{mic} {HELD[s.held ?? "asked"]}{went}{s.muted ? " You stay muted when you carry on." : ""}</span>, tone: "held" };
   }
   if (s.card !== null) return shownCard(s.card, level);
   if (s.holdsAt !== null) return { pose: "listen", icon: level, state: "Quiet", hint: "Say anything to go on", words: <>On hold in <Countdown until={s.holdsAt} /></>, tone: "soon" };
@@ -505,7 +501,7 @@ function doingOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
     case "stopped":
       return { ...listening, hint: "Stopped", words: <span className="talk-quiet">Studio does nothing until you speak again.</span> };
     default:
-      return { ...listening, words: <span className="talk-quiet">{chat === null ? s.muted ? "You can't be heard. Wright finishes, and its answers are still read aloud." : "Go ahead. Ask about what's on your screen." : s.muted ? "You can't be heard. The product owner's answers are still read aloud." : "Go ahead. Explain it in pieces, and say “that's all” when you're done."}</span> };
+      return { ...listening, words: <span className="talk-quiet">{chat === null ? s.muted ? "Wright can't hear you" : "Go ahead. Ask about what's on your screen." : s.muted ? "The product owner can't hear you" : "Go ahead. Explain it in pieces, and say “that's all” when you're done."}</span> };
   }
 }
 
@@ -536,7 +532,8 @@ function reads(s: TalkState): true | object | null {
 export function TalkStrip({ api, place }: { readonly api: StudioBridge; readonly place: TalkPlace }) {
   const talk = talkOf(api);
   const state = useTalk(talk, steadyOf);
-  const at = useTalkRow(reads(state));
+  const { at, moves } = useTalkRow(reads(state));
+  const drag = useTalkDrag(place, moves);
   const card = place === "row" && state.card !== null && state.card.s !== "sending";
   // Esc keeps the card back, wherever the cursor is.
   useEffect(() => {
@@ -553,14 +550,15 @@ export function TalkStrip({ api, place }: { readonly api: StudioBridge; readonly
   // A requirement chat's own message box shows its talk.
   if (state.phase === "off" || state.boxed || at !== place) return null;
   const { chat } = state;
-  const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />, talk.holdPhrase);
+  const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />, talk.holdPhrase, place === "bar");
   const held = state.phase === "hold";
   const row = place === "row";
   // The moving bars say that Studio listens, and the words the rest. These the owner has to see.
   const seen = held || state.muted || tone !== undefined || state.keychain || state.card !== null;
   const press = held ? "Carry on" : "Put on hold";
   return (
-    <section className={row ? "talk-strip talk-row" : "talk-strip talk-bar"} aria-label={named("Talk with Wright", chat)} data-testid="talk-strip" data-place={place} data-tone={tone} data-muted={state.muted ? "" : undefined} data-reads={seen && !held && reads(state) !== null ? "" : undefined}>
+    <section className={row ? "talk-strip talk-row" : "talk-strip talk-bar"} aria-label={named("Talk with Wright", chat)} data-testid="talk-strip" data-place={place} data-tone={tone} data-muted={state.muted ? "" : undefined} data-reads={seen && !held && reads(state) !== null ? "" : undefined} data-moved={movedNow() ? "" : undefined} onPointerDown={drag}>
+      {moves ? <MoveButton place={place} /> : null}
       {!row ? null : state.phase === "starting" ? (
         <WrightFigure pose={pose} />
       ) : (
@@ -591,43 +589,51 @@ export function TalkStrip({ api, place }: { readonly api: StudioBridge; readonly
             </Glyph>
           </a>
         )}
-        <TalkButtons talk={talk} place={place} />
+        <TalkButtons talk={talk} />
       </span>
     </section>
   );
 }
 
-/** Pin, microphone and end: icons, each with its words on hover. */
-function TalkButtons({ talk, place }: { readonly talk: Talk; readonly place: TalkPlace }) {
-  const pinned = useSyncExternalStore(pinnedOf.subscribe, pinnedOf.read);
-  const phase = useTalk(talk, (s) => s.phase);
-  const pin = useRef<HTMLButtonElement>(null);
-  const end = useRef<HTMLButtonElement>(null);
+/** A thin line on the talk's top edge. Pointed at, or reached with the keyboard, it is an arrow that moves the talk (D310). */
+const MOVES: Readonly<Record<TalkPlace, readonly [to: TalkPlace, words: string]>> = { bar: ["row", "Give the talk its own row"], row: ["bar", "Put it in the bottom bar"] };
+function MoveButton({ place }: { readonly place: TalkPlace }) {
+  const button = useRef<HTMLButtonElement>(null);
   // The button that was pressed is gone, so the focus goes to the one that took its place.
   useEffect(() => {
-    if (takeFocus("pin")) pin.current?.focus();
+    if (takeFocus("move")) button.current?.focus();
+  }, []);
+  const [to, words] = MOVES[place];
+  return (
+    <button
+      ref={button}
+      type="button"
+      className="dock-btn talk-move"
+      aria-label={words}
+      data-tip={words}
+      onClick={() => {
+        focusAfter("move");
+        moveTalk(to);
+      }}
+    >
+      <span className="talk-tab">
+        <Glyph className="talk-glyph">
+          <path d={to === "row" ? "m5 15 7-7 7 7" : "m5 9 7 7 7-7"} />
+        </Glyph>
+      </span>
+    </button>
+  );
+}
+
+/** Microphone and end: icons, each with its words on hover. */
+function TalkButtons({ talk }: { readonly talk: Talk }) {
+  const phase = useTalk(talk, (s) => s.phase);
+  const end = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
     if (takeFocus("end")) end.current?.focus();
   }, []);
-  const words = pinned ? "Put the talk in the bottom bar" : "Give the talk its own row";
   return (
     <>
-      <button
-        ref={pin}
-        type="button"
-        className="dock-btn talk-pin"
-        aria-pressed={pinned}
-        aria-label={words}
-        data-tip={words}
-        onClick={() => {
-          // Open for something to read, it stays where it is.
-          setPinned(!pinned);
-          if ((pinned ? "bar" : "row") !== place) focusAfter("pin");
-        }}
-      >
-        <Glyph className="dock-glyph">
-          <path d="M12 17v5M9 10.8V4h6v6.8l3 3.2v3H6v-3z" />
-        </Glyph>
-      </button>
       <MicButton talk={talk} />
       <button
         ref={end}
@@ -647,17 +653,27 @@ function TalkButtons({ talk, place }: { readonly talk: Talk; readonly place: Tal
   );
 }
 
-/** Mute (D310): the microphone really closes, and the talk goes on. */
+/** Mute (D310): the microphone really closes, and the talk goes on. On hold the same button carries on, still muted if it was. */
 export function MicButton({ talk }: { readonly talk: Talk }) {
   const phase = useTalk(talk, (s) => s.phase);
   const muted = useTalk(talk, (s) => s.muted);
   const held = phase === "hold";
   // Being opened again after a mute, a press keeps it closed.
   const opens = phase === "starting" && !muted;
-  const words = held ? (muted ? "Unmute and carry on" : "Carry on listening") : opens ? "The microphone is opening" : muted ? "Unmute" : "Mute";
+  const was = useRef(false);
+  if (!opens) was.current = true;
+  // A talk that begins has nothing to mute yet. One that carries on keeps its button, and the focus on it.
+  if (opens && !was.current) return null;
+  const words = held ? "Carry on" : opens ? "The microphone is opening" : muted ? "Unmute" : "Mute";
   return (
     <button type="button" className="dock-btn talk-mute" data-off={muted || held ? "" : undefined} aria-disabled={opens ? true : undefined} aria-label={words} data-tip={words} onClick={() => talk.mic()}>
-      <MicIcon off={muted || held} />
+      {held ? (
+        <Glyph className="talk-glyph">
+          <path d="M8 5v14l11-7z" fill="currentColor" />
+        </Glyph>
+      ) : (
+        <MicIcon off={muted} />
+      )}
     </button>
   );
 }

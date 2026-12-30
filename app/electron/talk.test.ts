@@ -381,13 +381,17 @@ describe("mute (D310)", () => {
     expect([t.told.at(-1), t.mute.open, t.talk.on()]).toEqual([{ t: "ended", why: "longest" }, 0, false]);
   });
 
-  it("the real one starts the helper with `speak` and no model, and a test's records no open microphone", async () => {
+  // A shell script stands in for the helper, and the real one is a Mac program.
+  it.skipIf(process.platform === "win32")("the real one starts the helper with `speak` and no model", async () => {
     const helper = join(dir, "wright-listener");
     writeFileSync(helper, `#!/bin/sh\necho "$@" > "${dir}/args"\ncat > /dev/null\n`);
     chmodSync(helper, 0o755);
     const real = macEars({ platform: "darwin", arch: "arm64", macos: "26.0", dir }).speak({ line: () => undefined, gone: () => undefined });
     await vi.waitFor(() => expect(readFileSync(join(dir, "args"), "utf8")).toBe("speak\n"));
     real.close();
+  });
+
+  it("a test's stand-in that only speaks records no open microphone", () => {
     const fake = fakeEars(() => dir);
     fake.speak({ line: () => undefined, gone: () => undefined }).close();
     expect(existsSync(join(dir, "talk-calls.json"))).toBe(false);

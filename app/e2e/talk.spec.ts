@@ -293,7 +293,7 @@ test('"hold on" turns the microphone off and keeps the place; Carry on, ⌘J and
   await expect.poll(() => said().length).toBe(2);
   hears({ t: "voice", s: "on", n: 1, i: 0 }, { t: "voice", s: "cut", n: 1 }, { t: "turn", text: "Hold on." });
   await expect(page.getByTestId("talk-mic")).toHaveText("On hold: microphone off");
-  await expect(strip(page)).toContainText("Nothing you say is heard.");
+  await expect(strip(page)).toContainText("Microphone off. Wright kept its place.");
   await expect.poll(mic).toEqual(["open", "close"]);
   await shots(page, info.outputDir, "on-hold", HOLD);
   // Said while it is on hold: nobody hears it.

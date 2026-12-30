@@ -59,7 +59,8 @@ async function shot(page: Page, name: string, outputDir: string, bar = false): P
 async function fits(page: Page): Promise<void> {
   const seen = await page.getByTestId("dock").evaluate((bar) => {
     const box = bar.getBoundingClientRect();
-    const buttons = [...bar.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+    // The talk's arrow lies over the edge, and icons that are folded into the menu aren't seen.
+    const buttons = [...bar.querySelectorAll("button")].filter((b) => !b.matches(".talk-move") && getComputedStyle(b).visibility !== "hidden").map((b) => b.getBoundingClientRect());
     return {
       inside: buttons.every((b) => b.left >= box.left && b.right <= box.right && b.top >= box.top && b.bottom <= box.bottom),
       apart: buttons.every((b, i) => i === 0 || b.left >= (buttons[i - 1] as DOMRect).right),
@@ -124,16 +125,31 @@ test("the bar starts with the fold button and Wright; nothing in it moves during
   await wright.click();
   await expect(strip).toContainText("Listening");
 
-  // Pinned, the talk has a slim row of its own, and the bar is as it was.
-  const pin = strip.locator(".talk-pin");
-  await pin.click();
+  // Its arrow gives the talk a slim row of its own, and the bar is as it was.
+  const arrow = strip.locator(".talk-move");
+  await strip.hover({ position: { x: 60, y: 14 } });
+  await expect(arrow.locator("svg")).toBeVisible();
+  await arrow.click();
   await expect(strip).toHaveAttribute("data-place", "row");
-  await expect(pin).toBeFocused();
   expect((await strip.boundingBox())?.height).toBeLessThanOrEqual(46);
   expect(await lefts(page)).toEqual(before);
   await fits(page);
-  await pin.click();
+  await arrow.click();
   await expect(strip).toHaveAttribute("data-place", "bar");
+  // Dragged by its End button, up and down again: it moves, and the talk goes on.
+  for (const [place, by] of [["row", -40], ["bar", 40]] as const) {
+    const end = await strip.getByRole("button", { name: "End talk" }).boundingBox();
+    if (end === null) throw new Error("no End button");
+    const [x, y] = [end.x + end.width / 2, end.y + end.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + by, { steps: 4 });
+    await page.mouse.up();
+    await expect(strip).toHaveAttribute("data-place", place);
+    // The short move is over.
+    await page.waitForTimeout(250);
+  }
+  await expect(strip).toContainText("Listening");
 
   // The smallest window, during a talk, open and folded.
   await page.setViewportSize(SMALLEST);
@@ -142,7 +158,17 @@ test("the bar starts with the fold button and Wright; nothing in it moves during
   await fold.click();
   await fits(page);
   await fold.click();
+  // Zoomed in, the budget icons are one button. Nothing leaves the bar, and they come back.
+  const more = dock.getByRole("button", { name: /^Budget/ });
+  await expect(more).toHaveCount(0);
+  await page.setViewportSize({ width: 520, height: 560 });
+  await more.click();
+  await expect(dock.getByRole("menuitem")).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  expect(await dock.evaluate((bar) => Math.max(...[...bar.querySelectorAll("button")].filter((b) => getComputedStyle(b).visibility !== "hidden").map((b) => b.getBoundingClientRect().right)) <= window.innerWidth)).toBe(true);
   await page.setViewportSize(USUAL);
+  await expect(more).toHaveCount(0);
   appendFileSync(join(dir, "talk-fake.jsonl"), `${JSON.stringify({ t: "turn", text: "End the talk." })}\n`);
   await expect(strip).toHaveCount(0);
   await expect(wright).toHaveAttribute("aria-label", "Talk to Wright");

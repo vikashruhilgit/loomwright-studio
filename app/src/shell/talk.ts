@@ -382,10 +382,10 @@ export class Talk {
     return true;
   }
 
-  /** The button with the microphone: muted, and back. On hold it carries on, heard. */
+  /** The button with the microphone: muted, and back. On hold it carries on, muted if it was. */
   mic(): void {
     const { phase, muted } = this.#state;
-    if (phase === "hold") void this.carryOn(true);
+    if (phase === "hold") void this.carryOn();
     else if (phase === "on" && muted) void this.#open("mute");
     else this.mute();
   }

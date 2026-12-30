@@ -309,6 +309,72 @@ input[type="range"],
   padding-left: var(--space-1);
   border-left: 1px solid var(--hairline);
 }
+/* No room for the four budget icons (`DockBudget.tsx`): one button. They stay to be measured, unseen. */
+.dock-budget {
+  position: relative;
+}
+.dock-budget-icons {
+  display: inline-flex;
+}
+.dock-budget[data-folded] > .dock-budget-icons {
+  position: absolute;
+  left: 0;
+  visibility: hidden;
+}
+.dock-more {
+  position: relative;
+  display: inline-flex;
+}
+.dock-more > [aria-expanded="true"] {
+  background: var(--surface-sunken);
+}
+.dock-more > .dock-btn[aria-expanded="true"]::after {
+  content: none;
+}
+.dock-menu {
+  position: absolute;
+  z-index: 40;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  min-width: 200px;
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
+}
+.dock-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 5px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+}
+.dock-menu button:hover,
+.dock-menu button:focus-visible {
+  background: var(--surface-sunken);
+}
+.dock-menu .dock-badge {
+  margin-left: auto;
+}
+/* After that the words of the browser's sign get shorter. Its Stop never goes. */
+.dock > .dock-browser {
+  flex: 0 1 auto;
+  min-width: 84px;
+}
+.dock > .dock-browser > .dock-browser-open {
+  min-width: 24px;
+}
+.dock > .dock-browser > .dock-browser-open > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .main {
   position: relative;

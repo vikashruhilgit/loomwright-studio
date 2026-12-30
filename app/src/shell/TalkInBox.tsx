@@ -83,7 +83,7 @@ export function TalkingBox({ api, stop }: { readonly api: StudioBridge; /** Stop
             Stop
           </Button>
         )}
-        <MicButton talk={talk} />
+        {state.phase === "hold" ? null : <MicButton talk={talk} />}
         <Button size="row" variant="secondary" onClick={() => talk.stop()}>
           End talk
         </Button>

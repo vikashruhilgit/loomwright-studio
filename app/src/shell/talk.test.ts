@@ -1832,8 +1832,10 @@ describe("mute (D310)", () => {
     }
     // The microphone was opened once, at the start.
     expect([t.mic.starts, t.mic.mutes]).toEqual([1, 5]);
-    // On hold the microphone's own button is the way back to being heard.
+    // On hold the microphone's place carries on, still muted. Then it is the way back to being heard.
     t.talk.hold();
+    t.talk.mic();
+    expect(t.talk.snapshot()).toMatchObject({ phase: "on", muted: true });
     t.talk.mic();
     await t.settle();
     await t.hear({ t: "ready" });
