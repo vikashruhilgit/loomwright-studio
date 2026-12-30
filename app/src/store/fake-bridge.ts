@@ -4,6 +4,7 @@
 // main process's answer, `feed.subscribe` answers `connected` before the
 // socket proves itself, and frames (including the close) arrive through
 // `onFrame`.
+import { SEARCH_ENGINES } from "../api/contract";
 import type {
   ApiRequest,
   ApiResult,
@@ -69,7 +70,8 @@ export function fakeBridge(initial: KernelConnectionState = { state: "connected"
       const known = typeof patch === "object" && patch !== null && Object.keys(patch).every((k) => k === "launchAtLogin" || k === "notifications" || k === "theme" || k === "browserTasks" || k === "searchEngine");
       const { launchAtLogin, notifications, theme, browserTasks, searchEngine } = known ? patch : ({} as AppPreferencesPatch);
       const valid =
-        known && (launchAtLogin === undefined || typeof launchAtLogin === "boolean") && (notifications === undefined || typeof notifications === "boolean") && (theme === undefined || THEME_PREFERENCES.includes(theme));
+        known && (launchAtLogin === undefined || typeof launchAtLogin === "boolean") && (notifications === undefined || typeof notifications === "boolean") && (theme === undefined || THEME_PREFERENCES.includes(theme)) &&
+        (browserTasks === undefined || browserTasks === "background" || browserTasks === "window") && (searchEngine === undefined || SEARCH_ENGINES.includes(searchEngine));
       if (valid) {
         fake.prefsState = {
           launchAtLogin: launchAtLogin === undefined ? fake.prefsState.launchAtLogin : { enabled: launchAtLogin, status: launchAtLogin ? "enabled" : "not-registered" },
