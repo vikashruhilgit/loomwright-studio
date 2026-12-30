@@ -740,6 +740,11 @@ describe("D161's usage-check sentences", () => {
   });
 });
 
+it("D303: says when the owner changed the minutes before a process looks stuck", () => {
+  expect(auditSentence("stuck_process_set", { after_min: 20 }, refs())).toBe("You set a process to look stuck after 20 minutes.");
+  expect(auditSentence("stuck_process_set", { after_min: null }, refs())).toBe("You set the minutes before a process looks stuck back to the default.");
+});
+
 it("D222: says what the owner chose for keep awake, and why it ended", () => {
   const say = (kind: string, payload: unknown): string | undefined => AUDIT_SENTENCES[kind]?.(payload as never, undefined as never);
   expect(say("keep_awake_set", { choice: "hour" })).toBe("You set the Mac to stay awake for 1 hour.");
