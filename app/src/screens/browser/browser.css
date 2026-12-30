@@ -410,6 +410,87 @@
 .eye-all:hover {
   text-decoration: underline;
 }
+/* "Ask Wright", at the other end of the row, and what it opens. */
+.ask-wright {
+  position: relative;
+  flex: none;
+}
+.ask-wright-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--row-height);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+.ask-wright-button:is(:hover, [aria-expanded="true"]) {
+  background: var(--accent-soft);
+}
+.ask-wright-button .wright-mark {
+  width: 18px;
+  height: 18px;
+}
+.eye-popup.ask-popup {
+  right: 0;
+  left: auto;
+  width: min(380px, calc(100vw - 32px));
+  gap: 10px;
+}
+.ask-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ask-top .own-row-button {
+  margin: -4px -6px -4px 0;
+}
+.ask-popup .eye-top {
+  font-size: 12px;
+}
+.ask-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.ask-question {
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.ask-way {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+.ask-way b {
+  font-weight: 600;
+}
+.ask-way p {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 17px;
+}
+@media (max-width: 1000px) {
+  .ask-wright-button span {
+    display: none;
+  }
+}
 .own-address-input {
   flex: 1;
   min-width: 0;

@@ -119,7 +119,7 @@ import { buildContext, isOwnerSource, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
 import { JOINED_LINES, JOIN_RECHECK_MS, joinedOf, wasJoined } from "./join.js";
 import { ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
-import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, getBrainMessage, messageFieldsOf, messageSourceOf, updateBrainMessage } from "./messages.js";
+import { FINAL_MESSAGE_STATUSES, PAGE_CUT_NOTE, ensureBrainMessage, getBrainMessage, messageFieldsOf, messageSourceOf, pageSent, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow } from "./messages.js";
 import { messagePlaceOf, placeSection } from "./place.js";
 import { voiceApprovalOn } from "../approvals/voice.js";
@@ -539,7 +539,9 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const managerWake = isManagerWakeRef(event.sourceRef);
     // D222: read now, not when the wake was queued: it may have waited for hours.
     const wording = managerWake ? `${row.text}\n${macState(store, now())}` : row.text;
-    const answerOf = (path: AnswerPath): { answer?: string } => (asked !== undefined ? { answer: answerLead(store, row, asked, path) } : question ? { answer: questionLead(row) } : {});
+    // D296: what came of a page the owner sent, when a part of its address had been left out.
+    const pageCut = browserTask !== undefined && thread?.continues != null && pageSent(getBrainMessage(store, thread.continues))?.cut === true;
+    const answerOf = (path: AnswerPath): { answer?: string } => (asked !== undefined ? { answer: answerLead(store, row, asked, path) } : question ? { answer: questionLead(row) } : pageCut ? { answer: ` ${PAGE_CUT_NOTE}` } : {});
     const contextOf = (extra: Pick<ContextInput, "history" | "resumed" | "answer"> & Partial<Pick<ContextInput, "studio" | "spoken">>): string =>
       buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...spokenOf(lines), ...choices, ...extra });
     /** The prompt of a message that resumes its conversation: in a talk, without what that already says (D262). */
