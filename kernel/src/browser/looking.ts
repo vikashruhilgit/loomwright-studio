@@ -204,13 +204,16 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   const id = Number(
     store
       .prepare("INSERT INTO browser_tasks (agent, task, model, model_by, sites_json, page_limit, token_limit, pause_ms, minute_limit, asked_message, status, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
-      .run(params.agent, params.page === undefined ? task : `${task} (${params.page.address})`, params.model, params.modelBy, params.sites === null ? null : JSON.stringify(params.sites), pages, tokens, pauseMs, minutes, typeof params.askedIn === "number" ? params.askedIn : null, deps.now().toISOString()).lastInsertRowid,
+      .run(params.agent, params.page === undefined ? task : `${task} (${params.page.address}${params.page.cut ? ", a part of it was left out" : ""})`, params.model, params.modelBy, params.sites === null ? null : JSON.stringify(params.sites), pages, tokens, pauseMs, minutes, typeof params.askedIn === "number" ? params.askedIn : null, deps.now().toISOString()).lastInsertRowid,
   );
   let settle!: Live["settle"];
   const ended = new Promise<LookingRow | undefined>((resolve) => (settle = resolve));
   const live: Live = { id, deps, limits: params.limits, session: undefined, busy: false, pages: 0, tokens: 0, calls: new Map(), answersLeft: LAST_ANSWERS, asked: new Map(), site: undefined, links: new Map(), cancel: () => undefined, settle };
   lives.set(store, live);
   onHalt(store, (halt) => void end(store, live, "stopped", halt));
+
+  /** The page the owner sent doesn't stay in the record of a task that didn't start (D296). */
+  const forget = (): void => void (params.page !== undefined && store.prepare("UPDATE browser_tasks SET task = ? WHERE id = ?").run(task, id));
 
   let handle: SessionHandle;
   try {
@@ -227,13 +230,13 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   } catch (err) {
     const reason = err instanceof AdmissionRefusedError ? err.reason : "not_started";
     if (lives.get(store) === live) await end(store, live, "failed", reason);
-    // Nothing went, so the address the owner sent doesn't stay either (D296).
-    if (params.page !== undefined) store.prepare("UPDATE browser_tasks SET task = ? WHERE id = ?").run(task, id);
+    forget();
     return refuse(reason, `Studio can't start a browser task now (${reason}).`);
   }
   live.session = handle.id;
   if (lives.get(store) !== live) {
     // Stopped while it started.
+    forget();
     await deps.sessions.stopSession(handle.id, { mode: "stop" }).catch(() => undefined);
     return refuse("stopped", "The browser task was stopped.");
   }

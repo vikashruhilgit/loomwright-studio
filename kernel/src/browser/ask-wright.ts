@@ -1,6 +1,6 @@
 // "Ask Wright about this page" (D296): the owner sends the address of a page of theirs, with a question, by a press.
 //
-//   POST /browser/ask-wright  {question, address, cut?}
+//   POST /browser/ask-wright  {question, address, cut}
 //
 // - The question is the owner's, the address is the site's. They stay apart to the end: the address reaches no session as the
 //   owner's words. Never a `POST /ask`, whose text counts as typed by the owner for a session that may hold their mail.
@@ -37,8 +37,8 @@ async function askWright(req: ContributedRouteRequest): Promise<ContributedRoute
   const question = typeof body.question === "string" ? body.question.replace(/\s+/g, " ").trim() : "";
   if (question === "" || question.length > TASK_MAX) return { status: 400, body: { error: "bad_question", message: `question must be 1 to ${TASK_MAX} characters` } };
   if (!maySend(address)) return { status: 400, body: { error: "bad_address", message: `address must be a web address of at most ${ADDRESS_MAX} characters without a query, a fragment, a name or a password` } };
-  if (body.cut !== undefined && typeof body.cut !== "boolean") return { status: 400, body: { error: "bad_address", message: "cut must be true or false" } };
-  const page = { address, cut: body.cut === true };
+  if (typeof body.cut !== "boolean") return { status: 400, body: { error: "bad_cut", message: "cut must be true or false" } };
+  const page = { address, cut: body.cut };
   const { store, sessions, now } = req;
   if (sessions === undefined) return { status: 503, body: { error: "not_available", message: "This kernel starts no sessions." } };
 

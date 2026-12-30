@@ -7,8 +7,10 @@ import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-a
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentSettingsPath } from "../src/agents/settings.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
+import { PAGE_CUT_NOTE } from "../src/brain/messages.js";
 import type { BrainMessageRow } from "../src/brain/messages.js";
-import { exchangesText, getMessageThread, threadMessages } from "../src/brain/threads.js";
+import { threadSummaryRelativePath } from "../src/brain/memory.js";
+import { exchangesText, getMessageThread, referenceHistory, threadMessages } from "../src/brain/threads.js";
 import { lookingRow, recoverLooking } from "../src/browser/looking.js";
 import { BROWSER_TASK_FULL_NAME, BROWSER_TASK_TOOL_NAME } from "../src/browser/task-tool.js";
 import type { DetectorView } from "../src/detect/detector.js";
@@ -270,7 +272,7 @@ describe("the owner's routes", () => {
 
 describe("the owner sends a page to Wright (D296)", () => {
   const PAGE = "https://harbourbooks.test/opening-hours";
-  const send = (body: object, headers: Record<string, string> = {}) => http("POST", "/browser/ask-wright", { question: "When is it open on New Year's Eve?", address: PAGE, ...body }, headers);
+  const send = (body: object, headers: Record<string, string> = {}) => http("POST", "/browser/ask-wright", { question: "When is it open on New Year's Eve?", address: PAGE, cut: false, ...body }, headers);
   const count = (table: string): unknown => kernel.store.prepare(`SELECT count(*) FROM ${table}`).pluck().get();
 
   it("starts a session with the six looks only, told the question and the address apart, and the answer comes in a new chat", async () => {
@@ -342,12 +344,17 @@ describe("the owner sends a page to Wright (D296)", () => {
     await (toolsOf(looking).kernel_look_report as Tool).handler({ report: "It closes at 4 pm." }, {});
     await finish(looking, "");
     const back = await told(2);
-    expect(promptOf(back)).toContain("the browser may have seen another page than the owner's");
+    expect(lookingRow(kernel.store, 1)?.task).toContain("a part of it was left out");
+    // In Studio's own words, before the report and outside what is wrapped as data.
+    expect(promptOf(back)).toContain(`A page may have shaped its words. ${PAGE_CUT_NOTE}`);
+    mkdirSync(join(kernel.store.dataDir, "memory", "wright", "threads"), { recursive: true });
+    writeFileSync(join(kernel.store.dataDir, "memory", threadSummaryRelativePath("wright", 1)), "The shop closes at 4 pm.");
+    expect(referenceHistory(kernel.store, { thread: 1, use: "summary" })).toMatchObject({ ok: true, history: { heading: expect.stringContaining(PAGE_CUT_NOTE) } });
     await finish(back, "It closes at 4 pm.");
     await expect.poll(() => messages()[1]).toMatchObject({ status: "replied" });
     await send({});
     expect(promptOf(last())).not.toContain("another page");
-    expect(await send({ cut: "yes" })).toMatchObject({ status: 400 });
+    for (const cut of ["yes", undefined]) expect(await send({ cut })).toMatchObject({ status: 400, body: { error: "bad_cut" } });
   });
 
   it("a refusal by the session manager leaves the address nowhere", async () => {

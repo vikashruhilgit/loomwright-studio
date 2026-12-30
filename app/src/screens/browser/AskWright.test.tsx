@@ -104,6 +104,8 @@ describe("asking", () => {
     address.scrollIntoView = () => void (bottom = 440);
     await act(async () => void fireEvent.submit(button().form as HTMLFormElement));
     expect([sent(), bottom]).toEqual([[], 440]);
+    // `false`: the key's default, which submits, was held back.
+    expect([fireEvent.keyDown(field(), { key: "Enter", repeat: true }), fireEvent.keyDown(field(), { key: "Enter" })]).toEqual([false, true]);
     await act(async () => void fireEvent.submit(button().form as HTMLFormElement));
     expect(sent()).toHaveLength(1);
   });

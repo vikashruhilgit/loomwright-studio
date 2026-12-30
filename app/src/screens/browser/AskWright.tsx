@@ -176,6 +176,10 @@ function AskPopup({ api, address, cut, button, onClose }: PopupProps) {
           ) : (
             <form
               className="ask-form"
+              // A held Enter would send what its first press only brought into view.
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && event.repeat) event.preventDefault();
+              }}
               onSubmit={(event) => {
                 event.preventDefault();
                 void send();
