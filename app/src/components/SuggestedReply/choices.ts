@@ -3,7 +3,8 @@
 // What Loomwright guarantees (its plain-language rule, 19.3.0 `skills/plain-language/SKILL.md`, which `/product-owner`
 // must follow): a report opens with a short summary whose last part is `Your decision:`, at the start of its own line and
 // `none` when nothing waits on the owner; then a heading named `Details`. How the choices under it are written is NOT
-// guaranteed: Studio asks for it with each typed message (`CHOICES_NOTE` in `kernel/src/loomwright/requirement-threads.ts`),
+// guaranteed: Studio asks for it with each typed message (`CHOICES_NOTE` in `kernel/src/loomwright/requirement-threads.ts`, and
+// `CHOICES_LINES` in `kernel/src/brain/choices.ts` for Wright's own chat),
 // and only the one clear shape is read: a single list right after that line, or after a heading of the same words, each
 // item led by its words in bold. Anything else offers nothing.
 //

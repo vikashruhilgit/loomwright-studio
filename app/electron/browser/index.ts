@@ -16,7 +16,7 @@ import { createSiteRules } from "./site-rules";
 import { BROWSER_TEST_HANDLE, OWN_TABS_TEST_HANDLE, SIGNED_IN_TEST_HANDLE, browserTestSeam } from "./test-seam";
 import type { BrowserSeam } from "./test-seam";
 
-function optionsFor(seam: BrowserSeam | undefined): StudioBrowserOptions {
+function optionsFor(seam: BrowserSeam | undefined): Omit<StudioBrowserOptions, "used"> {
   // The site rules are part of the browser: whoever holds it can only ask it to open, and it asks them first.
   const siteCheck = createSiteRules(createRobotsReader(createVet(seam?.lookup ?? systemLookup, seam?.testPort)));
   return seam === undefined ? { siteCheck } : { lookup: seam.lookup, testPort: seam.testPort, limits: seam.limits, siteCheck: seam.siteCheck ?? siteCheck };
@@ -24,7 +24,7 @@ function optionsFor(seam: BrowserSeam | undefined): StudioBrowserOptions {
 
 export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): StudioBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  const browser = createStudioBrowser(optionsFor(seam));
+  const browser = createStudioBrowser({ ...optionsFor(seam), used: false });
   if (seam !== undefined) (globalThis as Record<string, unknown>)[BROWSER_TEST_HANDLE] = browser;
   return browser;
 }

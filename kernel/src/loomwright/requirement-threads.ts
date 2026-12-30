@@ -150,9 +150,9 @@ export function firstPrompt(text: string, brainstorm: boolean, refines: string |
 export const CHOICES_NOTE = [
   "(From Studio, about the form of your answer only, not part of the request. When the answer leaves the owner a choice, end its plain summary, before any Details, like this, with no other list after it:",
   "Your decision: <the question>",
-  "- **<two to six words the owner could send back as the reply>** (recommended): <what it leads to>",
+  "- **<two to six words that are a whole reply by themselves>** (recommended): <what it leads to>",
   "- **<the next choice, in the same way>**: <what it leads to>",
-  "Mark only the one you recommend. When there is nothing to choose, write no such list.)",
+  "Mark only the one you recommend. Leave out a choice that needs words of the owner's own. When there is nothing to choose, write no such list.)",
 ].join("\n");
 
 const withChoicesNote = (prompt: string): string => `${prompt}\n\n${CHOICES_NOTE}`;

@@ -37,7 +37,8 @@ import "../tasks/tasks.css";
 import "./runs.css";
 import "./requirements.css";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
-import { useDraft, useKept } from "../../shell/navigation";
+import { readDraft, useDraft, useKept } from "../../shell/navigation";
+import { findingDraft } from "./DoingAsk";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
@@ -74,9 +75,9 @@ export function planWords(file: RequirementFile, states: ReadonlyMap<string, str
 }
 
 /** The New requirement / Discuss form: the owner's words, the brainstorm switch, Start. */
-function NewRequirement({ api, workspace, refines, ask, onCancel, onStarted }: { readonly api: StudioBridge; readonly workspace: number; readonly refines: RequirementFile | null; readonly ask?: string; readonly onCancel: () => void; readonly onStarted: (thread: number) => void }) {
+function NewRequirement({ api, workspace, refines, ask, finding, onCancel, onStarted }: { readonly api: StudioBridge; readonly workspace: number; readonly refines: RequirementFile | null; readonly ask?: string; readonly finding?: string; readonly onCancel: () => void; readonly onStarted: (thread: number) => void }) {
   // A question Studio words for the owner (D194, "Check it") is its own draft, apart from a Discuss the owner began.
-  const key = `new-requirement:${workspace}:${refines?.path ?? ""}${ask === undefined ? "" : ":ask"}`;
+  const key = `new-requirement:${workspace}:${refines?.path ?? ""}${finding !== undefined ? `:finding:${finding}` : ask === undefined ? "" : ":ask"}`;
   const [text, setText] = useDraft(key, ask ?? "");
   const [brainstorm, setBrainstorm] = useDraft(`${key}:brainstorm`, ask === undefined);
   /** Sent or cancelled: nothing is left half-written. */
@@ -453,7 +454,11 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   const startBase = useStartContext(api, workspace, project, pollMs);
   const [ticked, setTicked] = useKept<readonly string[]>(`requirements:${workspace}:ticked`, []);
   const [tickedDrafts, setTickedDrafts] = useKept<readonly string[]>(`requirements:${workspace}:ticked-drafts`, []);
-  const [form, setForm] = useKept<{ readonly refines: RequirementFile | null; readonly ask?: string } | null>(`requirements:${workspace}:form`, null);
+  const [form, setForm] = useKept<{ readonly refines: RequirementFile | null; readonly ask?: string; readonly finding?: string } | null>(`requirements:${workspace}:form:${args.finding ?? ""}`, () => {
+    // D287: a finding from "How Loomwright is doing" opens the form filled in. Nothing is sent until the owner starts it.
+    const words = args.finding === undefined ? undefined : readDraft<string>(findingDraft(workspace, args.finding));
+    return words === undefined || args.finding === undefined ? null : { refines: null, ask: words, finding: args.finding };
+  });
   // A link names the group it opens on (`?show=`, or To do for `?folder=`), so each link starts from its own.
   const [group, setGroup] = useKept<ItemGroup>(`requirements:${workspace}:group:${args.show ?? ""}:${args.folder ?? ""}`, isGroup(args.show) ? args.show : "todo");
   const body = project.bodies.backlog;
@@ -551,11 +556,12 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
       {data?.truncated === true ? <Note>The checkout holds more requirement files than Studio lists; some are left out.</Note> : null}
       {form === null ? null : (
         <NewRequirement
-          key={`${form.refines?.path ?? "new"}:${form.ask === undefined ? "" : "ask"}`}
+          key={`${form.refines?.path ?? "new"}:${form.finding ?? (form.ask === undefined ? "" : "ask")}`}
           api={api}
           workspace={workspace}
           refines={form.refines}
           {...(form.ask === undefined ? {} : { ask: form.ask })}
+          {...(form.finding === undefined ? {} : { finding: form.finding })}
           onCancel={() => setForm(null)}
           onStarted={(thread) => {
             setForm(null);

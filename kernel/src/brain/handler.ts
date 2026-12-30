@@ -112,6 +112,7 @@ import { relayRequirementDecision } from "../loomwright/requirement-threads.js";
 import { endLiveReply, writeLiveReply } from "../api/live-replies.js";
 import { wrightAccessTools } from "./access.js";
 import { CHAT_TOOL_FULL_NAMES, mayWriteTo, mayWriteToAny } from "./chats.js";
+import { CHOICES_LINES, wantsChoices } from "./choices.js";
 import { CHAT_BUSY, CHAT_BUSY_RECHECK_MS, answerLead, askedOf, chatAsNow, chatBusy, finish, isChatQuestion, joinChat, questionLead, recordNewConversation, settleStranded } from "./answers.js";
 import type { AnswerPath } from "./answers.js";
 import { buildContext, isOwnerSource, loomwrightSummaryOf } from "./context.js";
@@ -527,6 +528,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // What the owner had open when they wrote (D216), read from the row's own queued payload, so a replay keeps it.
     const place = messagePlaceOf(store, row);
     const placeOf = place === null ? {} : { place: placeSection(store, place) };
+    const choices = wantsChoices(store, agent, row) ? { choices: CHOICES_LINES } : {};
     const around = spoken ? messageAroundOf(store, row) : undefined;
     const lines = spokenLines(voiceApprovalOn(store.dataDir), messageHumourOf(store, row));
     // Only an answered message surely has its prompt in the conversation.
@@ -539,7 +541,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const wording = managerWake ? `${row.text}\n${macState(store, now())}` : row.text;
     const answerOf = (path: AnswerPath): { answer?: string } => (asked !== undefined ? { answer: answerLead(store, row, asked, path) } : question ? { answer: questionLead(row) } : {});
     const contextOf = (extra: Pick<ContextInput, "history" | "resumed" | "answer"> & Partial<Pick<ContextInput, "studio" | "spoken">>): string =>
-      buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...spokenOf(lines), ...extra });
+      buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...spokenOf(lines), ...choices, ...extra });
     /** The prompt of a message that resumes its conversation: in a talk, without what that already says (D262). */
     const resumedContext = (): string => contextOf({ resumed: true, ...answerOf("resumed"), ...refs, ...(known === undefined ? {} : { studio: studioSince(known, studio), ...spokenOf(SPOKEN_AGAIN) }) });
     const refs = plan === undefined || plan.references.length === 0 ? {} : { history: plan.references };

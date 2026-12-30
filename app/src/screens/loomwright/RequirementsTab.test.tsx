@@ -13,6 +13,8 @@ import { liveStoreFor } from "../../store/react";
 import { heldStep } from "../approvals/held-step.fixture";
 import { ITEMS_PAGE } from "./RequirementItems";
 import { EarlierReading, LastReadsProvider } from "./last-reads";
+import { writeDraft } from "../../shell/navigation";
+import { findingDraft } from "./DoingAsk";
 import { RequirementsTab, planWords, threadState, waitingSessions } from "./RequirementsTab";
 import { turnEndWords } from "./RequirementThread";
 import { threadApprovals } from "./waiting-cards";
@@ -183,6 +185,24 @@ describe("the Requirements list", () => {
     fireEvent.click(screen.getByTestId("lw-req-start"));
     await waitFor(() => expect(window.location.hash).toBe("#/loomwright/5/requirements?thread=7"));
     expect(fake.sent).toEqual([{ text: "Let people tag notes", brainstorm: true }]);
+  });
+
+  it("opens filled in with a finding from How Loomwright is doing, and starts it only on the owner's press (D287)", async () => {
+    writeDraft(findingDraft(5, "ask-3-1"), "Risk check is worth keeping.");
+    const fake = kernel();
+    mount(fake, { finding: "ask-3-1" });
+    const box = within(await screen.findByTestId("lw-req-new")).getByRole("textbox") as HTMLTextAreaElement;
+    expect(box.value).toBe("Risk check is worth keeping.");
+    fireEvent.change(box, { target: { value: "Risk check is worth keeping. Say why." } });
+    expect(fake.requests.filter((r) => r.req.method === "POST")).toEqual([]);
+    fireEvent.click(screen.getByTestId("lw-req-start"));
+    await waitFor(() => expect(fake.requests.filter((r) => r.req.method === "POST").map((r) => (r.req.body as { text: string }).text)).toEqual(["Risk check is worth keeping. Say why."]));
+  });
+
+  it("opens no form for a finding whose words are gone", async () => {
+    mount(kernel(), { finding: "ask-9-9" });
+    await screen.findByTestId("lw-req-new-open");
+    expect(screen.queryByTestId("lw-req-new")).toBeNull();
   });
 
   it("Discuss refines the file it was opened from, without brainstorm when unticked", async () => {
