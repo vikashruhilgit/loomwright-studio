@@ -184,6 +184,8 @@ import type { PullDeps } from "../loomwright/ready-pull.js";
 import { parseUnattendedBody, pluginUpdateView, setUnattendedUpdate, startPluginUpdate, unattendedUpdateDue } from "../loomwright/plugin-update.js";
 import { isPaused } from "./pause.js";
 import type { PluginUpdateDeps, UpdateRunner } from "../loomwright/plugin-update.js";
+import { endSetupOrphans, setupCardsDue } from "../loomwright/setup-card.js";
+import type { SetupCardDeps } from "../loomwright/setup-card.js";
 import { cancelUpdateHold, holdView, isUpdateHeld, startUpdateHold, stopForHold, updateHoldDue } from "../loomwright/update-hold.js";
 import { checkLoomwrightVersion } from "../loomwright/version-note.js";
 import { setMergeOverlapReader } from "../automate/merge-check.js";
@@ -2115,6 +2117,16 @@ async function startSignalActions(engine: Engine, workspaces: readonly SavedWork
   }
 }
 
+/** What starting and ending a lane after an approval of its setup needs; nothing where the kernel starts no lanes. */
+const setupLanesOf = (engine: Engine): Pick<SetupCardDeps, "lanes"> =>
+  engine.deps.lanes === undefined ? {} : { lanes: { installOf: (path: string) => engine.resolveInstall(path).installPath, envOf: engine.deps.lanes.laneCommandEnv } };
+
+/** D304: end what an earlier kernel was starting when Stop all came. For the lane-stop timer: no due work runs while the switch is on. */
+export async function setupOrphansDue(store: Store): Promise<void> {
+  const engine = ENGINES.get(store);
+  if (engine !== undefined) await endSetupOrphans({ store, now: engine.deps.now, ...setupLanesOf(engine) });
+}
+
 /** The cockpit's due work: settle decided Ask cards, the owner's scheduled refreshes, then signal starts. */
 async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   const engine = ENGINES.get(ctx.store);
@@ -2231,6 +2243,14 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   // D183: a page start whose add to the live run gave no answer (or met a busy run lock) tries the join again when due
   // (not while the update hold or the kill switch is on). Never awaited: an add can take minutes on a loaded machine.
   for (const t of joinRetriesDue(engine.actions)) t.catch(() => undefined);
+  // D304: a run Loomwright stopped for a changed setup gets its card, and goes on after the owner's approval. Never
+  // awaited: reading a setup can take half a minute.
+  held("setup cards", () => setupCardsDue({
+    store: engine.store,
+    now: engine.deps.now,
+    mayStart: () => !(engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))() && !isUpdateHeld(engine.store.dataDir),
+    ...setupLanesOf(engine),
+  }))?.catch(() => undefined);
   await held("signals", () => startSignalActions(engine, saved));
 }
 

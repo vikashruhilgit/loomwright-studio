@@ -24,6 +24,7 @@
 // - the kill switch: engaged, nothing is launched; the lane command env without the guard opt-out (D156 is separate);
 // - one `lane_network_retry` event with the outcome, which the Lanes page shows on the lane (`networkRetryOf`).
 
+import { asOwnerStart } from "../approvals/setup-state.js";
 import { appendEvent } from "../loop/internal.js";
 import { withoutGateOptout } from "./gate-optout-env.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -160,7 +161,7 @@ export async function retryLaneNetwork(store: Store, checkout: string, input: Ne
   if (inFlight.has(key)) return { ok: false, error: "retry_in_flight", message: `a Retry of ${input.lane} is already running` };
   inFlight.add(key);
   try {
-    return await retryOnce(store, r, input, deps);
+    return await asOwnerStart(store, r.parent_run_id, input.lane, deps.now, () => retryOnce(store, r, input, deps), (out) => out.ok);
   } finally {
     inFlight.delete(key);
   }

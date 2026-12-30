@@ -80,6 +80,12 @@ const forAgent = (r: SentenceRefs, id: string | undefined): string => (id === un
 /** "Approval 7" when the payload names its id, else "An approval" / "A standing approval". */
 const numbered = (noun: string, id: string | undefined): string =>
   id === undefined ? `${/^[aeiou]/.test(noun) ? "An" : "A"} ${noun}` : `${noun.charAt(0).toUpperCase()}${noun.slice(1)} ${id}`;
+/** A card for changed setup (D304), as a sentence starts with it unless `first` is false. */
+const setupCard = (payload: unknown, first = true): string => {
+  const id = reader(payload)("approval_id");
+  const name = id === undefined ? "a setup card" : `setup card ${id}`;
+  return first ? `${name.charAt(0).toUpperCase()}${name.slice(1)}` : name;
+};
 const agentOf = (r: SentenceRefs, id: string | undefined, fallback: string): string => (id === undefined ? fallback : r.agent(id));
 
 /** The playbook an event names, by `playbook` (a slug) or `playbook_id` (a number), else its slug field. */
@@ -281,6 +287,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
         .join("; ");
       return `The kernel withdrew ${g("id") === undefined ? "a question card" : `approval ${g("id")}`}: every lane question it relayed is settled${each === "" ? "" : ` (${each})`}${withText(g("action"), " · ")}.`;
     }
+    // D304: a setup card with nothing left to answer; `approval_setup_settled` says why.
+    if (g("withdrawn_question")?.startsWith("setup_") === true) return `The kernel closed ${g("id") === undefined ? "a setup card" : `setup card ${g("id")}`} without an answer.`;
     // D217: the owner gave the access in Settings while its card still asked for it.
     if (fields(p).settled_elsewhere === true) return `The kernel withdrew ${g("id") === undefined ? "a card" : `approval ${g("id")}`}: you settled what it asked in Settings.`;
     const chose = answeredByClause(fields(p).answered_by);
@@ -355,6 +363,48 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   approval_hold_lifted: (p) => {
     const g = reader(p);
     return `You let auto mode answer ${g("id") === undefined ? "a question card" : `question card ${g("id")}`} again${withText(g("client"), " · in ")}.`;
+  },
+  // D304: a card for changed setup or instruction files (`kernel/src/loomwright/setup-card.ts`). It never names a file, and
+  // the live feed carries only the card's number, so each sentence is also true without the rest.
+  approval_setup_updated: (p) => `${setupCard(p)} was updated: what changed is different now.`,
+  approval_setup_left: (p) => `You left ${setupCard(p, false)} for later.`,
+  approval_setup_started: (p) => `You pressed Approve on ${setupCard(p, false)}. Loomwright checks everything again before it records that.`,
+  approval_setup_tried: (p) => {
+    const card = setupCard(p, false);
+    const became: Readonly<Record<string, string>> = {
+      recorded: `Loomwright recorded your approval of ${card}.`,
+      partly: `Loomwright recorded only a part of ${card}, so it still waits for you and nothing started.`,
+      moved: `Something changed again before your approval of ${card}, so nothing was approved.`,
+      refused: `Loomwright refused the approval of ${card}, so nothing was approved.`,
+      unknown: `Loomwright gave no clear answer to your approval of ${card}. Studio reads the setup again to find out.`,
+    };
+    const outcome = reader(p)("outcome");
+    return outcome !== undefined && Object.hasOwn(became, outcome) ? (became[outcome] as string) : `Loomwright answered your approval of ${card}.`;
+  },
+  approval_setup_settled: (p) => {
+    const card = setupCard(p);
+    const became: Readonly<Record<string, string>> = {
+      recorded: `${card} was approved by you.`,
+      covered: `${card} closed: another approval of yours covered it.`,
+      matches: `${card} closed: nothing is different any more. Nothing was approved.`,
+      over: `${card} closed: nothing waits for it any more.`,
+    };
+    const outcome = reader(p)("outcome");
+    return outcome !== undefined && Object.hasOwn(became, outcome) ? (became[outcome] as string) : `${card} closed.`;
+  },
+  approval_setup_resumed: (p) => {
+    const g = reader(p);
+    const run = g("run_id") === undefined ? "a run" : `run ${g("run_id")}`;
+    const what = g("lane") === undefined ? run : `lane ${g("lane")} of ${run}`;
+    const became: Readonly<Record<string, string>> = {
+      starting: `Studio is starting ${what} again`,
+      held: `Loomwright held ${what} back for now, so Studio tries again`,
+      started: `Studio started ${what} again`,
+      moved_on: `Studio did not start ${what}, since it had already moved on`,
+      not_started: `Studio did not start ${what} again. Resume it yourself`,
+    };
+    const outcome = g("outcome");
+    return `After your answer to ${setupCard(p, false)}: ${outcome !== undefined && Object.hasOwn(became, outcome) ? became[outcome] : "Studio looked again at what waited for it"}.`;
   },
   approval_grant_revoked: (p) => {
     const g = reader(p);

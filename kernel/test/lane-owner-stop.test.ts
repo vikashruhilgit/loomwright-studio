@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
+import { recordResume, resumesOf } from "../src/approvals/setup-state.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../src/automate/launch.js";
 import { answerRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
@@ -307,6 +308,34 @@ describe("only the owner brings it back", () => {
     await stopped();
     expect(await relaunchLaneGuardOff(store, checkout, { parent_run_id: RUN, lane: "L35" }, { activeInstall: () => install, envOf: () => ({}), killSwitchEngaged: () => false, now: () => NOW, run: lw, ps: () => undefined })).toMatchObject({ ok: true });
     expect(existsSync(holdFile("L35"))).toBe(false);
+  });
+});
+
+describe("each way the owner starts a lane tells the look for an approved start that its kernel didn't see through (D304)", () => {
+  const WAIT = { run_id: RUN, lane: "L35", at: null };
+  const began = (): string | undefined => resumesOf(store, 7)[0]?.said_at;
+  const kernelDeps = () => ({ activeInstall: () => install, envOf: () => ({}), killSwitchEngaged: () => false, now: () => NOW, run: lw, ps: () => undefined });
+  const at = { parent_run_id: RUN, lane: "L35" };
+  const tell = () => tellLane(store, checkout, { ...at, note: "go on" }, { ...kernelDeps(), dataDir });
+
+  it.each([
+    ["Continue", () => continueOneLane(store, checkout, at, laneDeps())],
+    ["a note", tell],
+    ["the guard-off relaunch", () => relaunchLaneGuardOff(store, checkout, at, kernelDeps())],
+  ])("%s", async (_what, start) => {
+    reason = `process gone — lane-launch --resume-run ${RUN}-L35`;
+    recordResume(store, 7, WAIT, "starting", STOPPED_AT);
+    recordResume(store, 7, { ...WAIT, lane: "L34" }, "starting", STOPPED_AT);
+    await stopped();
+    expect(await start()).toMatchObject({ ok: true });
+    expect(resumesOf(store, 7).map((r) => [r.lane, r.outcome, r.said_at])).toEqual([["L35", "starting", NOW.toISOString()], ["L34", "starting", STOPPED_AT.toISOString()]]);
+  });
+
+  it("one that starts nothing changes nothing", async () => {
+    recordResume(store, 7, WAIT, "starting", STOPPED_AT);
+    await stopped();
+    expect(await relaunchLaneGuardOff(store, checkout, at, { ...kernelDeps(), killSwitchEngaged: () => true })).toMatchObject({ ok: false });
+    expect(began()).toBe(STOPPED_AT.toISOString());
   });
 });
 

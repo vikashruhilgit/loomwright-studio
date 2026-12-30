@@ -48,6 +48,8 @@ import { countsWithTries, readLaneTries } from "../loomwright/lane-tries.js";
 import type { LanePutOff } from "../loomwright/lane-tries.js";
 import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
 import { CLAIMED_ELSEWHERE, heldElsewhere, heldItemsOf } from "./held-elsewhere.js";
+import { setupStopIn } from "./setup-stop.js";
+import type { SetupStop } from "./setup-stop.js";
 import type { HeldElsewhere, HeldItem } from "./held-elsewhere.js";
 import { oneLine } from "./text-rules.js";
 
@@ -109,6 +111,8 @@ export interface RunFile {
   readonly lane_runs?: readonly RunLane[];
   /** D298: with `pause_reason: claimed_elsewhere`, what its last park line says is held, and by which run. */
   readonly held?: readonly HeldItem[];
+  /** D304: only while Loomwright stopped it for its setup. */
+  readonly setup_stop?: SetupStop;
 }
 
 /**
@@ -125,6 +129,8 @@ export interface RunLane {
   readonly pr: string | null;
   /** D184, display only: the lane was put off, not lost (`../loomwright/lane-tries.ts`). `state` still says `abandoned`. */
   readonly put_off?: LanePutOff;
+  /** D304: only while Loomwright stopped the lane for its setup, and nothing runs it now. */
+  readonly setup_stop?: SetupStop;
 }
 
 /** The lanes of `run` in flight, `[]` when none (or the field is absent). */
@@ -259,7 +265,9 @@ export function parseRunFile(runId: string, text: string): RunFile | undefined {
   if (!first.startsWith(RUN_FILE_TITLE)) return undefined;
   const pause_reason = pauseReasonOf(lines);
   const held = pause_reason === CLAIMED_ELSEWHERE ? heldItemsOf(lines) : [];
-  return { run_id: runId, title: clean(first.slice(RUN_FILE_TITLE.length)), status: statusOf(lines), current: currentOf(lines), pause_reason, ...(held.length === 0 ? {} : { held }) };
+  const status = statusOf(lines);
+  const stop = setupStopIn(lines, status, pause_reason);
+  return { run_id: runId, title: clean(first.slice(RUN_FILE_TITLE.length)), status, current: currentOf(lines), pause_reason, ...(held.length === 0 ? {} : { held }), ...(stop === undefined ? {} : { setup_stop: stop }) };
 }
 
 /** Whether `pid` names a live process (`kill -0`: a process we may not signal is alive too). */
@@ -587,6 +595,7 @@ function withLanes(
               state: clean(file === undefined ? (kernel ?? row.state ?? "unknown") : file.status === "done" ? "done" : (file.current?.status ?? file.status)),
               pr: file?.current?.pr ?? null,
               ...(putOff === undefined ? {} : { put_off: putOff }),
+              ...(file?.setup_stop === undefined || kernel !== "stopped" ? {} : { setup_stop: file.setup_stop }),
             };
           });
     return { ...run, ...(lane === undefined ? {} : { lane_of: lane }), ...(laneRuns === undefined ? {} : { lane_runs: laneRuns }) };
@@ -662,6 +671,8 @@ export interface PausedRun {
   readonly parked_lanes: readonly { readonly lane: string; readonly state: string }[];
   /** D298: only while every item it has left is in another run: which run has what, and what that run is doing. */
   readonly held_elsewhere?: HeldElsewhere;
+  /** D304: only while Loomwright stopped the run itself for its setup (`lane_runs` says it for a lane). */
+  readonly setup_stop?: SetupStop;
 }
 
 /**
@@ -723,6 +734,7 @@ function pausedRunOf(r: RunFile, stranded: boolean): PausedRun {
     lane_counts: r.lane_counts ?? null,
     lane_runs: r.lane_runs ?? [],
     parked_lanes: parkedLanesOf(r),
+    ...(r.setup_stop === undefined || (r.status === "running" && !stranded) ? {} : { setup_stop: r.setup_stop }),
   };
 }
 

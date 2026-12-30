@@ -3,6 +3,7 @@
 // `lane-launch --resume-run`. Never a real Loomwright, lane process or model: the lane script, `ps` and the install are
 // fakes. The live case it answers: run automate-2026-12-17-202218 lane L6 (PR vikashruhilgit/loomwright#1253), whose
 // `pr-claim.sh renew-if-due` exited 12 with `unreadable reason=error connecting to api.github.com` and parked for ~6 h.
+import { recordResume, resumesOf } from "../src/approvals/setup-state.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,8 +136,11 @@ describe("Studio reads Loomwright's network state, and only when Loomwright repo
 describe("the owner's Retry runs Loomwright's own resume for the lane, once", () => {
   it("runs lane-launch --resume-run <the lane's run id>, without any guard opt-out, and records it", async () => {
     const { run, calls } = script(l6Parked("exhausted", 3));
+    recordResume(env.store, 7, { run_id: RUN, lane: "L6", at: null }, "starting", new Date(0));
     const out = await retryLaneNetwork(env.store, env.checkout, { parent_run_id: RUN, lane: "L6" }, deps(run));
     expect(out).toEqual({ ok: true, line: LAUNCHED.trim() });
+    // The look for an approved start that its kernel didn't see through begins at this Retry (D304).
+    expect(Date.parse(resumesOf(env.store, 7)[0]!.said_at)).toBeGreaterThan(0);
     const l = launches(calls);
     expect(l).toHaveLength(1);
     expect(l[0]?.args).toEqual(["lane-launch", laneDir("L6"), "--owner-command", OWNER_COMMAND, "--resume-run", `${RUN}-L6`]);

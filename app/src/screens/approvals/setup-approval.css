@@ -1,0 +1,194 @@
+/* The setup card (D304): docs/design/evidence/setup-approval/. Colour, type and spacing come only from tokens.css. */
+.setup-approval {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 720px;
+  color: var(--ink);
+}
+.setup-approval p {
+  margin: 0;
+}
+/* Kept in the page for a screen reader while it has nothing to say, without its gap. */
+.setup-approval > [role="status"]:empty {
+  margin-bottom: calc(-1 * var(--space-4));
+}
+.setup-approval header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.setup-band {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--attention-soft);
+  overflow-wrap: anywhere;
+}
+.setup-band b {
+  color: var(--attention);
+  font-weight: 600;
+}
+.setup-group {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+.setup-group h3 {
+  margin: 0;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  font-size: inherit;
+  font-weight: 600;
+}
+.setup-group > button {
+  margin: var(--space-2) var(--space-4);
+}
+.setup-change {
+  border-top: 1px solid var(--hairline);
+}
+.setup-group h3 + .setup-change {
+  border-top: 0;
+}
+.setup-head {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.setup-head {
+  cursor: pointer;
+}
+button.setup-head:hover {
+  background: var(--surface-sunken);
+}
+button.setup-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.setup-name {
+  min-width: 0;
+  font-family: var(--type-mono-family);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.setup-word {
+  color: var(--ink-secondary);
+}
+.setup-counts {
+  margin-left: auto;
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.setup-counts [data-side="added"] {
+  color: var(--ok);
+}
+.setup-counts [data-side="removed"] {
+  color: var(--danger);
+}
+.setup-approval .setup-hidden-note,
+.setup-approval .setup-cannot {
+  padding: 0 var(--space-4) var(--space-2);
+  color: var(--ink-secondary);
+}
+.setup-approval .setup-cannot {
+  color: var(--attention);
+}
+.setup-lines {
+  font-family: var(--type-mono-family);
+  font-size: 12px;
+  line-height: 19px;
+}
+.setup-line {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  border-left: 3px solid transparent;
+}
+.setup-line[data-side="added"] {
+  background: var(--diff-add-soft);
+}
+.setup-line[data-side="removed"] {
+  background: var(--diff-del-soft);
+}
+.setup-line[data-new] {
+  border-left-color: var(--attention);
+}
+.setup-sign {
+  text-align: center;
+  font-weight: 600;
+}
+.setup-line[data-side="added"] .setup-sign {
+  color: var(--ok);
+}
+.setup-line[data-side="removed"] .setup-sign {
+  color: var(--danger);
+}
+.setup-text {
+  padding-right: var(--space-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.setup-value {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-family: var(--type-caption-family);
+}
+.setup-show {
+  margin-left: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-family: var(--type-caption-family);
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.setup-if {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+.setup-if dt {
+  font-weight: 600;
+}
+.setup-if dd {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+.setup-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0 var(--space-5);
+  border-top: 1px solid var(--hairline);
+  background: var(--ground);
+}
+.setup-runs {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+}
+@container approvals-detail (max-width: 460px) {
+  .setup-if {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-if dd {
+    margin-bottom: var(--space-2);
+  }
+}

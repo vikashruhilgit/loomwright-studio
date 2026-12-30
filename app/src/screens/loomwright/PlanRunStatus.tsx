@@ -14,6 +14,8 @@ import { safe } from "../settings/model";
 import { blockText, laneFraming, ParkedRunCard, parkedLanesText, resumeFailure, RunReply, SessionReport, sessionReportHead } from "../tasks/ParkedRunCard";
 import type { AvatarAgent } from "../../components/Avatar/Avatar";
 import { HeldElsewhereLines } from "./HeldElsewhereLines";
+import { SetupStopLines } from "./SetupStopLines";
+import { setupStopped } from "./setup-stop";
 import { CLAIMED_ELSEWHERE } from "./held-elsewhere";
 import { laneTallyText, waveProgressText } from "./planRun";
 import type { PlanRunState } from "./planRun";
@@ -102,6 +104,8 @@ export function PlanRunBody({ state, plan, start, calls, workspace }: { readonly
   const progress = waveProgressText(state.waves);
   const listed = state.kind === "parked" ? state.run : state.paused;
   const message = listed?.last_session?.message ?? null;
+  const setupStop = listed === undefined || listed === null ? undefined : setupStopped(listed);
+  const whole = setupStop?.whole === true;
   return (
     <div className="loomwright-plan-run" data-testid="loomwright-plan-run-body">
       {progress === null ? null : (
@@ -109,7 +113,12 @@ export function PlanRunBody({ state, plan, start, calls, workspace }: { readonly
           {progress}
         </p>
       )}
-      {state.kind === "parked" && !state.run.stranded && state.run.pause_reason === CLAIMED_ELSEWHERE ? (
+      {setupStop === undefined ? null : (
+        <p data-testid="loomwright-plan-run-setup">
+          <SetupStopLines stopped={setupStop} />
+        </p>
+      )}
+      {whole ? null : state.kind === "parked" && !state.run.stranded && state.run.pause_reason === CLAIMED_ELSEWHERE ? (
         <p data-testid="loomwright-plan-run-reason">
           <HeldElsewhereLines held={state.run.held_elsewhere} />
         </p>
@@ -117,7 +126,7 @@ export function PlanRunBody({ state, plan, start, calls, workspace }: { readonly
       {state.kind === "parked" && !state.run.stranded && state.run.pause_reason === null && laneFraming(state.run) === "parked" ? (
         <p className="loomwright-quiet" data-testid="loomwright-plan-run-reason">{`Its coordinator ended while its lanes wait for it: ${parkedLanesText(state.run.parked_lanes ?? [])}. Resume wakes the coordinator.`}</p>
       ) : null}
-      {state.kind === "parked" && state.run.stranded && state.run.pause_reason === null ? (
+      {!whole && state.kind === "parked" && state.run.stranded && state.run.pause_reason === null ? (
         <p className="loomwright-quiet" data-testid="loomwright-plan-run-reason">Stranded: its session ended mid-run and nothing is running it. Resume carries it on.</p>
       ) : null}
       {state.kind === "running" ? (
