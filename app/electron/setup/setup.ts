@@ -13,6 +13,11 @@ export const COPY_NEEDS_GB = 3;
 /** A first start of the kernel, with the keeper's own second try. */
 export const KERNEL_WITHIN_MS = 210_000;
 const CLEARED_WITHIN_MS = 20_000;
+/**
+ * From when on the page says that Windows takes long. Chosen, not measured. Nothing is stopped then: Studio can't see
+ * whether Windows is still at it, and may not end what runs as an administrator.
+ */
+export const LONG_MS = { asking: 3 * 60_000, working: 10 * 60_000 } as const;
 
 /** What was already said yes to, for the start after a restart or a quit. */
 export interface SavedSetup {
@@ -94,11 +99,24 @@ export function blockOf(pc: WindowsPc): SetupBlock | undefined {
   return pc.free_gb !== null && pc.free_gb < PC_NEEDS.free_gb ? "space" : undefined;
 }
 
+/** Windows turning its part on, from its question to its end. */
+interface AtIt {
+  asking: boolean;
+  readonly update: boolean;
+  /** When the question came, or its yes. */
+  since: number;
+  long: { readonly looked: string | null } | undefined;
+  end: Promise<TurnedOn> | undefined;
+}
+
 export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Setup {
   let state: SetupState = { step: "checking" };
   let looked: () => void = () => undefined;
   const firstLook = new Promise<void>((done) => (looked = done));
   let busy = false;
+  /** What Windows was asked to turn on, until it has ended. As long as it runs no second one is begun. */
+  let atIt: AtIt | undefined;
+  let checkNow = false;
 
   const at = (next: SetupState): void => {
     state = next;
@@ -130,8 +148,8 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
 
   async function turnOn(before: WindowsPc): Promise<void> {
     const update = before.linux === "old";
-    at({ step: "turning_on", asking: true, update });
-    const turned = await pc.turnOn(update ? "update" : "install", () => at({ step: "turning_on", asking: false, update }));
+    const turned = await turnedOn(update);
+    if (turned === "on") return bringIn();
     if (turned.end === "refused") return at({ step: "ready", pc: before, refused: true });
     if (turned.end === "failed") return fail({ at: "turn_on", why: "windows", code: "not_started", said: turned.said });
 
@@ -148,6 +166,46 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
     // It is on, and Windows' own older copy of it is all there is.
     if (update) return fail({ at: "turn_on", why: "windows", code: "still_old" });
     at({ step: "ready", pc: { ...reading.pc, linux: "old" }, refused: false });
+  }
+
+  function showAtIt({ asking, update, long }: AtIt): void {
+    at({ step: "turning_on", asking, update, ...(long === undefined ? {} : { long }) });
+  }
+
+  function askWindows(update: boolean): AtIt {
+    const asked: AtIt = { asking: true, update, since: now(), long: undefined, end: undefined };
+    asked.end = pc.turnOn(update ? "update" : "install", () => {
+      // From here on it is Windows' own work, which has its own time.
+      Object.assign(asked, { asking: false, since: now(), long: undefined });
+      if (state.step === "turning_on") showAtIt(asked);
+    });
+    const over = (): void => void (atIt = undefined);
+    asked.end.then(over, over);
+    return asked;
+  }
+
+  /** How Windows ended it, however long that takes. `on`: the owner had Studio look, and it is on already. */
+  async function turnedOn(update: boolean): Promise<TurnedOn | "on"> {
+    if (atIt !== undefined) Object.assign(atIt, { since: now(), long: undefined });
+    else atIt = askWindows(update);
+    const mine = atIt;
+    checkNow = false;
+    showAtIt(mine);
+    for (;;) {
+      const turned = await Promise.race([mine.end, sleep(1000)]);
+      if (turned !== undefined) return turned;
+      if (mine.long === undefined && now() - mine.since >= LONG_MS[mine.asking ? "asking" : "working"]) {
+        log(`Windows takes long to turn Linux on (${mine.asking ? "its question is open" : "said yes to"})`);
+        mine.long = { looked: null };
+        showAtIt(mine);
+      }
+      if (!checkNow) continue;
+      checkNow = false;
+      if ((await pc.read())?.pc.linux === "on") return "on";
+      if (mine.long === undefined) continue;
+      mine.long = { looked: new Date(now()).toISOString() };
+      showAtIt(mine);
+    }
   }
 
   /** Removes what a stopped copy left. Windows does that itself when the copy ends, and may need a moment. */
@@ -281,6 +339,10 @@ export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Set
       await firstLook;
       return state;
     },
-    press: (action) => alone(does[action]),
+    press: async (action) => {
+      // The step still runs, and looks by itself.
+      if (action === "check" && state.step === "turning_on" && state.long !== undefined) checkNow = true;
+      else await alone(does[action]);
+    },
   };
 }

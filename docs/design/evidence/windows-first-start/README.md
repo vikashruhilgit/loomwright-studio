@@ -9,6 +9,8 @@ The pictures are of the built app, against a played PC (`app/e2e/windows-setup.s
 | The one yes | ![](check-light.png) | ![](check-dark.png) |
 | Windows asks | ![](asking-light.png) | ![](asking-dark.png) |
 | Windows turns it on | ![](turning-on-light.png) | ![](turning-on-dark.png) |
+| Windows' question stays open | ![](asking-long-light.png) | ![](asking-long-dark.png) |
+| Windows takes long | ![](turning-on-long-light.png) | ![](turning-on-long-dark.png) |
 | The administrator said no | ![](said-no-light.png) | ![](said-no-dark.png) |
 | Restart | ![](restart-light.png) | ![](restart-dark.png) |
 | Studio's Linux | ![](linux-light.png) | ![](linux-dark.png) |
@@ -33,6 +35,7 @@ In one of Windows' contrast themes: [the one yes](check-contrast.png). The last 
 - Settings → Workspaces has the same list of projects, in place of **Add folder…**. The drawing said that all of it can be done later in Settings, and had no picture of that.
 - Reasons why a copy failed, and what to do when GitHub shows no project, weren't drawn.
 - While Windows works after the administrator's yes, there is a page that says so. The drawing had only the waiting one.
+- When Windows takes long there is a page that says so, with what to do. It wasn't drawn. Its pictures were taken in a browser without a window.
 - It says "quit Studio" where the drawing said "close", because closing the window doesn't end Studio.
 - A PC on which Windows' part is already on says so, and has a shorter list.
 

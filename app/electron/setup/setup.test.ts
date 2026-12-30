@@ -21,11 +21,13 @@ interface World {
   saved: SavedSetup | undefined;
   restarted: boolean;
   free: number | null;
-  turnOn: () => TurnedOn;
+  turnOn: (answered: () => void) => TurnedOn | Promise<TurnedOn>;
   bringIn: () => void;
   removeHalf: () => void;
   kernel: boolean;
 }
+
+const tick = (): Promise<void> => new Promise((done) => setImmediate(done));
 
 function play(start: Partial<World> = {}): { world: World; asked: string[]; steps: string[]; setup: Setup; state: () => Promise<SetupState>; quits: () => number } {
   const world: World = {
@@ -56,7 +58,7 @@ function play(start: Partial<World> = {}): { world: World; asked: string[]; step
     },
     turnOn: async (how, answered) => {
       asked.push(how);
-      const end = world.turnOn();
+      const end = await world.turnOn(answered);
       if (end.end === "ended") answered();
       return end;
     },
@@ -79,7 +81,7 @@ function play(start: Partial<World> = {}): { world: World; asked: string[]; step
     startKernel: () => void asked.push("kernel"),
     kernelRuns: async () => world.kernel,
   };
-  const setup = createSetup({ pc, tell: (state) => steps.push(state.step), quit: () => void (quits += 1), log: () => undefined, sleep: async (ms) => void (clock += ms), now: () => clock });
+  const setup = createSetup({ pc, tell: (state) => steps.push(state.step), quit: () => void (quits += 1), log: () => undefined, sleep: async (ms) => { clock += ms; await tick(); }, now: () => clock });
   return { world, asked, steps, setup, state: () => setup.get(), quits: () => quits };
 }
 
@@ -183,6 +185,100 @@ describe("the first start", () => {
     await setup.press("go");
     expect(asked.filter((a) => a === "install")).toHaveLength(2);
     expect((await state()).step).toBe("restart");
+  });
+
+  describe("Windows takes long to turn it on", () => {
+    const ended: TurnedOn = { end: "ended", code: 0 };
+    /** Presses the yes and leaves Windows at it, until the test says how it ends. */
+    async function begun(yes = true): Promise<ReturnType<typeof play> & { done: (how: TurnedOn) => void; pressed: Promise<void>; until: (is: (state: SetupState) => boolean) => Promise<SetupState> }> {
+      let done: (how: TurnedOn) => void = () => undefined;
+      const played = play({
+        turnOn: (answered) => {
+          if (yes) answered();
+          return new Promise((end) => (done = end));
+        },
+      });
+      await played.setup.begin();
+      const pressed = played.setup.press("go");
+      const until = async (is: (state: SetupState) => boolean): Promise<SetupState> => {
+        for (let i = 0; i < 5000; i += 1, await tick()) if (is(await played.state())) return played.state();
+        throw new Error(`still at ${JSON.stringify(await played.state())}`);
+      };
+      await until((s) => s.step === "turning_on" && s.asking !== yes);
+      return { ...played, done: (how) => done(how), pressed, until };
+    }
+    const long = (s: SetupState): boolean => s.step === "turning_on" && s.long !== undefined;
+
+    it("past the limit the page says so, and Windows is still waited for: a slow one that works goes on by itself", async () => {
+      const { done, pressed, until, asked, state } = await begun();
+      expect(await until(long)).toEqual({ step: "turning_on", asking: false, update: false, long: { looked: null } });
+      done(ended);
+      await pressed;
+      expect((await state()).step).toBe("restart");
+      expect(asked).toEqual(["install", "save", "open again"]);
+    });
+
+    it("Windows' question left open says so as well, and a late yes begins the time anew", async () => {
+      let say: () => void = () => undefined;
+      const played = play({ turnOn: (answered) => ((say = answered), new Promise(() => undefined)) });
+      await played.setup.begin();
+      void played.setup.press("go");
+      const seen = async (is: (s: SetupState) => boolean): Promise<void> => {
+        for (let i = 0; i < 5000; i += 1, await tick()) if (is(await played.state())) return;
+        throw new Error("never");
+      };
+      await seen((s) => long(s) && s.step === "turning_on" && s.asking);
+      say();
+      expect(await played.state()).toEqual({ step: "turning_on", asking: false, update: false });
+      await seen(long);
+    });
+
+    it("Check again only looks: Windows isn't asked a second time while it is still at it", async () => {
+      const { setup, until, asked, state } = await begun();
+      await until(long);
+      for (const press of ["go", "check", "check"] as const) await setup.press(press);
+      expect(await until((s) => s.step === "turning_on" && typeof s.long?.looked === "string")).toMatchObject({ step: "turning_on", asking: false });
+      expect(asked).toEqual(["install"]);
+      expect((await state()).step).toBe("turning_on");
+    });
+
+    it("Check again goes on when it is on, also when Windows' own program never ends", async () => {
+      const { setup, world, pressed, until, asked, state } = await begun();
+      await until(long);
+      world.reading = reading({ linux: "on" });
+      await setup.press("check");
+      await pressed;
+      expect((await state()).step).toBe("accounts");
+      expect(asked).toEqual(["install", "save", "bring in", "kernel", "don't open again"]);
+    });
+
+    it("a later try waits for the one that still runs, and begins no second", async () => {
+      const { setup, world, done, pressed, until, asked, state } = await begun();
+      await until(long);
+      world.reading = reading({ linux: "on" });
+      world.bringIn = () => {
+        world.reading = reading();
+        throw new SetupError("windows", "wsl_1");
+      };
+      await setup.press("check");
+      await pressed;
+      expect(await state()).toMatchObject({ step: "failed", failure: { at: "linux" } });
+      await setup.press("go");
+      expect((await state()).step).toBe("ready");
+      const again = setup.press("go");
+      await until((s) => s.step === "turning_on" && !s.asking);
+      done(ended);
+      await again;
+      expect((await state()).step).toBe("restart");
+      expect(asked.filter((a) => a === "install")).toHaveLength(1);
+    });
+
+    it("before the limit Check again does nothing", async () => {
+      const { setup, state } = await begun();
+      await setup.press("check");
+      await tick();
+      expect(await state()).toEqual({ step: "turning_on", asking: false, update: false });
+    });
   });
 
   it("a copy that stops: what it left is removed before the words come, and Try again begins a new one", async () => {

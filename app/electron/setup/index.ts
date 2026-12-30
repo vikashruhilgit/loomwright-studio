@@ -15,16 +15,16 @@ export const isSetupAction = (value: unknown): value is SetupAction => (SETUP_AC
 
 export function setUpWindows(deps: { readonly tell: (state: SetupState) => void; readonly log: (line: string) => void; readonly startKernel: () => void; readonly kernelRuns: () => Promise<boolean> }): Setup {
   const played = playedPcFile(process.env, app.isPackaged);
+  const playing = played === undefined ? undefined : playedPc(played);
   const pc =
-    played !== undefined
-      ? playedPc(played)
-      : windowsPc({
-          resources: process.resourcesPath,
-          program: app.isPackaged ? process.execPath : undefined,
-          emulated: app.runningUnderARM64Translation,
-          openExternal: (url) => shell.openExternal(url),
-          startKernel: deps.startKernel,
-          kernelRuns: deps.kernelRuns,
-        });
-  return createSetup({ pc, tell: deps.tell, log: deps.log, quit: () => app.quit(), sleep: (ms) => sleep(ms), now: Date.now });
+    playing ??
+    windowsPc({
+      resources: process.resourcesPath,
+      program: app.isPackaged ? process.execPath : undefined,
+      emulated: app.runningUnderARM64Translation,
+      openExternal: (url) => shell.openExternal(url),
+      startKernel: deps.startKernel,
+      kernelRuns: deps.kernelRuns,
+    });
+  return createSetup({ pc, tell: deps.tell, log: deps.log, quit: () => app.quit(), sleep: (ms) => sleep(ms), now: playing?.now ?? Date.now });
 }

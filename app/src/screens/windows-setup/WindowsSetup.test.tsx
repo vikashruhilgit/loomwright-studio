@@ -47,6 +47,20 @@ describe("the first start's window", () => {
     expect(screen.getByText("Studio")).toBeTruthy();
   });
 
+  it("Windows taking long has a page of its own, with what to do, and Check again only looks", async () => {
+    const { tell, press } = await open(Promise.resolve({ step: "turning_on", asking: false, update: false }));
+    expect(screen.queryByRole("button")).toBeNull();
+    tell({ step: "turning_on", asking: false, update: false, long: { looked: null } });
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "This takes longer than usual" }));
+    expect(screen.getByText("Windows hasn't said that it is done.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(press).toHaveBeenCalledExactlyOnceWith("check");
+    tell({ step: "turning_on", asking: false, update: false, long: { looked: "2026-12-30T10:00:00.000Z" } });
+    expect(screen.getByText(/^Studio looked at \d{1,2}:\d{2}.*: not on yet\.$/)).toBeTruthy();
+    tell({ step: "turning_on", asking: true, update: false, long: { looked: null } });
+    expect(screen.getByRole("heading", { level: 1, name: "Windows still waits for a yes" })).toBeTruthy();
+  });
+
   it("a newer state isn't undone by the first answer", async () => {
     let answer: (state: SetupState) => void = () => undefined;
     const { tell } = await open(new Promise((done) => (answer = done)));

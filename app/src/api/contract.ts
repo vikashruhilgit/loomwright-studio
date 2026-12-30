@@ -6269,8 +6269,11 @@ export type SetupState =
   /** Waits for the owner's one yes. `refused`: Windows' question was answered with no. */
   | { readonly step: "ready"; readonly pc: WindowsPc; readonly refused: boolean }
   | { readonly step: "blocked"; readonly pc: WindowsPc | null; readonly why: SetupBlock }
-  /** `asking`: Windows' question for an administrator is still open. */
-  | { readonly step: "turning_on"; readonly asking: boolean; readonly update: boolean }
+  /**
+   * `asking`: Windows' question for an administrator is still open. `long`: it takes longer than it should. Windows is
+   * still waited for, and `check` looks whether the part is on. `looked`: when that last found it wasn't, as ISO time.
+   */
+  | { readonly step: "turning_on"; readonly asking: boolean; readonly update: boolean; readonly long?: { readonly looked: string | null } }
   /** `refused`: Windows didn't restart when asked. */
   | { readonly step: "restart"; readonly refused: boolean }
   | { readonly step: "linux"; readonly percent: number }
