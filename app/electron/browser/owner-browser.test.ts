@@ -2977,12 +2977,12 @@ describe("Zoom and Open in my own browser (D314)", () => {
     expect(outside).toEqual(["https://a.example/?q=1#part"]);
     vi.restoreAllMocks();
 
-    // Of a very long one the window shows the beginning. If the rest changes, it is another address all the same.
+    // Of a very long one the window has only the beginning, so it isn't opened, however long it stood there.
     const long = `https://a.example/${"x".repeat(3_000)}`;
     contents.emit("did-navigate", {}, long);
     await seen();
-    contents.emit("did-navigate", {}, `${long}y`);
     press(long.slice(0, 2_048));
+    press(long);
     expect(outside).toHaveLength(1);
     vi.restoreAllMocks();
 
