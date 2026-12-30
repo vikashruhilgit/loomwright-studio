@@ -4,6 +4,7 @@
 // A module of its own so the brain handler (`../brain/handler.ts`) checks it without loading run-events' imports.
 
 import { baseWakeRef } from "./question-blocks.js";
+import { pageRunRemoved } from "../loomwright/removed-project.js";
 import type { Store } from "../store/store.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { laneTwinOf } from "./lane-twin.js";
@@ -127,6 +128,18 @@ export function stopMovedOn(store: Store, sessionId: number): string | undefined
   return held === undefined ? undefined : `session ${sessionId} now holds card ${held}`;
 }
 
+/** D313: the run session a Manager wake is about: its card's, its lane's coordinator, or the one that stopped. */
+function wokenForSession(store: Store, sourceRef: string): number | undefined {
+  const m = /^lw-manager-(question|approval|advise|lane|stop):([1-9]\d*)(?::|$)/.exec(sourceRef);
+  if (m === null) return undefined;
+  const id = Number(m[2]);
+  if (m[1] === "stop") return id;
+  const laneRun = (n: unknown): number | undefined => (typeof n === "number" ? store.prepare<[number], number>("SELECT coordinator_session FROM lane_runs WHERE id = ?").pluck().get(n) : undefined);
+  if (m[1] === "lane") return laneRun(id);
+  const card = store.prepare<[number], { session: number | null; lane_run: unknown }>("SELECT requesting_session AS session, CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lane_run') END AS lane_run FROM approvals WHERE id = ?").get(id);
+  return card?.session ?? laneRun(card?.lane_run);
+}
+
 /**
  * D78: why a Manager wake no longer stands when it is delivered (`stale_wake: <why>`), or `undefined`. A card's or an
  * approval's wake: the approval is no longer pending (or is gone), or the card is a lane question's twin. A lane question's: `laneQuestionSettled`. A stop's:
@@ -136,6 +149,8 @@ export function staleManagerWake(store: Store, ref: string | null): string | und
   if (ref === null) return undefined;
   // D100: a re-offer (`<ref>#reoffer:<block>`, `./question-blocks.ts`) stands or not as its original wake does.
   const sourceRef = baseWakeRef(ref);
+  const session = wokenForSession(store, sourceRef);
+  if (session !== undefined && pageRunRemoved(store, session)) return "stale_wake: the project was removed";
   const card = /^lw-manager-(question|approval):([1-9]\d*)$/.exec(sourceRef);
   if (card !== null) {
     const status = store.prepare<[number], string>("SELECT status FROM approvals WHERE id = ?").pluck().get(Number(card[2]));

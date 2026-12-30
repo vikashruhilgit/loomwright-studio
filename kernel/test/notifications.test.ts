@@ -41,7 +41,7 @@ import {
   recordNotification,
   spawnNotifier,
 } from "../src/notifications/index.js";
-import type { NotifierDeps, NotifierExec, NotifierRun } from "../src/notifications/index.js";
+import type { NotificationAbout, NotifierDeps, NotifierExec, NotifierRun } from "../src/notifications/index.js";
 import { spawnNotifierWith } from "../src/notifications/notifier.js";
 import type { Store } from "../src/store/index.js";
 import { contributedToolHandler } from "../src/tools/server.js";
@@ -684,6 +684,26 @@ describe("the API routes and studio notifications", () => {
     expect(await get("/notifications/abc")).toEqual({ status: 400, body: { error: "invalid_id" } });
     // The bearer token is required, as for every route.
     expect((await fetch(`http://127.0.0.1:${server.port}/notifications`)).status).toBe(401);
+  });
+
+  it("D312: a kernel notification answers what it is about: its card, project, run and lane, as they stand now", async () => {
+    const kernel = async (about?: NotificationAbout, sessionId?: number): Promise<unknown> => {
+      const { id } = record({ source: "kernel:lane-question", title: "t", body: "card 99 of run x", ...(about === undefined ? {} : { about }), ...(sessionId === undefined ? {} : { sessionId }) });
+      const { notification: _row, ...rest } = (await get(`/notifications/${id}`)).body as Record<string, unknown>;
+      return rest;
+    };
+    const card = Number(env.store.prepare("INSERT INTO approvals (requesting_agent, action, payload_json, requested_at, status) VALUES ('ada', 'a', '{}', '2026-10-02T10:00:00.000Z', 'pending')").run().lastInsertRowid);
+    env.store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (3, ?, NULL, '2026-10-02T10:00:00.000Z', '2026-10-02T10:00:00.000Z')").run(env.dataDir);
+    // One from before says nothing, and its words are never read.
+    expect(await kernel()).toEqual({});
+    expect(await kernel({ card, checkout: env.dataDir, run: "automate-1", lane: "L2" })).toEqual({ about: { card: { id: card, pending: true }, project: 3, run: { id: "automate-1", parallel: false }, lane: "L2" } });
+    env.store.prepare("UPDATE approvals SET status = 'approved' WHERE id = ?").run(card);
+    env.store.prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, 'automate-1', 1, 'ada', 'c', '2026-10-02T10:00:00.000Z')").run(env.dataDir);
+    expect(await kernel({ card, project: 3, run: "automate-1" })).toEqual({ about: { card: { id: card, pending: false }, project: 3, run: { id: "automate-1", parallel: true }, lane: null } });
+    // A project since removed, a card that never was and a run that can't be named are left out.
+    expect(await kernel({ card: 999, project: 4, run: "(run unknown)" })).toEqual({ about: { card: null, project: null, run: null, lane: null } });
+    const session = Number(env.store.prepare("INSERT INTO sessions (agent, status) VALUES ('wright', 'completed')").run().lastInsertRowid);
+    expect(await kernel(undefined, session)).toEqual({ session: { id: session, status: "completed" } });
   });
 
   it("studio notifications lists newest first with every control character escaped; --limit and --json", async () => {

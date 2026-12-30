@@ -22,15 +22,18 @@ import { OWNER, SETUP_APPROVAL_CARD_SOURCE, decideApproval, getApproval, request
 import type { ApprovalRow } from "../approvals/store.js";
 import { SETUP_LEFT, SETUP_RESUMED, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, resumesOf, sameWait } from "../approvals/setup-state.js";
 import type { ResumeOutcome, SetupOutcome, SetupWait } from "../approvals/setup-state.js";
+import { latestRunSessionOf, runLaunchOf, runSessionAt } from "../automate/run-sessions.js";
 import { waitsForApproval } from "../automate/setup-stop.js";
 import type { SetupStop } from "../automate/setup-stop.js";
 import { listPausedRuns, queueRunResume } from "../gui/paused-runs.js";
 import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
+import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import type { SetupLines, SetupRefusal, SetupReview, SetupReviewRead } from "./setup-review-parse.js";
 import { setupReviewsOf } from "./setup-review.js";
 import type { SetupTarget } from "./setup-review.js";
+import { projectOfLaneRun, projectOfRun } from "./removed-project.js";
 import { laneFolderOf, restartSetupLane } from "./setup-lane.js";
 import type { SetupLaneDeps } from "./setup-lane.js";
 
@@ -114,6 +117,19 @@ interface Stopped extends SetupWait {
   readonly agent: string;
 }
 
+/**
+ * Whether run `runId` is the saved project's that its folder is now (D313). A run started from the page of a project that
+ * was removed since isn't, also when its folder was added again: it gets no card there, and no approval starts it.
+ */
+function isOfProject(store: Store, { checkout, run_id: runId, workspace_id: workspace, at }: Stopped): boolean {
+  const lanes = store.prepare<[string, string], number>("SELECT id FROM lane_runs WHERE checkout = ? AND parent_run_id = ?").pluck().get(resolvedPath(checkout), runId);
+  if (lanes !== undefined) return projectOfLaneRun(store, lanes)?.id === workspace;
+  const session = latestRunSessionOf(store, checkout, runId) ?? (at === null ? undefined : runSessionAt(store, checkout, runId, at));
+  return projectOfRun(store, session === undefined ? undefined : runLaunchOf(store, session), checkout)?.id === workspace;
+}
+
+const isSaved = (store: Store, workspace: number): boolean => store.prepare<[number], number>("SELECT 1 FROM saved_workspaces WHERE id = ?").pluck().get(workspace) !== undefined;
+
 /** Every run and lane stopped for a setup an approval can clear, and the projects whose runs couldn't be read. */
 function stoppedNow(store: Store): { readonly stopped: readonly Stopped[]; readonly unread: ReadonlySet<string> } {
   const { runs, going, unreadable } = listPausedRuns(store);
@@ -123,7 +139,7 @@ function stoppedNow(store: Store): { readonly stopped: readonly Stopped[]; reado
     // A run that is stopped itself brings its lanes back when it goes on.
     if (waitsForApproval(r.setup_stop)) return [{ ...of, lane: null, at: r.setup_stop.at, why: r.setup_stop.why }];
     return r.lane_runs.flatMap((l) => (waitsForApproval(l.setup_stop) ? [{ ...of, lane: l.lane, at: l.setup_stop.at, why: l.setup_stop.why }] : []));
-  });
+  }).filter((s) => isOfProject(store, s));
   return { stopped, unread: new Set(unreadable.map((u) => u.checkout)) };
 }
 
@@ -178,7 +194,7 @@ function raise(store: Store, of: Pick<SetupCard, "workspace_id" | "project" | "l
   const title = facts.state === "unreadable" ? UNREAD_TITLE : TITLE;
   store.transaction(() => {
     const row = requestApproval(store, { agent: "Loomwright", sessionId: null, action: title, payload, source: "tool", notify: false }, now);
-    recordNotification(store, { source: "kernel:setup-approval", title, body: `Open card ${row.id} in Approvals to see what changed. Nothing runs again until you answer it there.` }, now);
+    recordNotification(store, { source: "kernel:setup-approval", title, body: `Open card ${row.id} in Approvals to see what changed. Nothing runs again until you answer it there.`, about: { card: row.id } }, now);
   });
 }
 
@@ -345,6 +361,9 @@ export async function setupPass(deps: SetupCardDeps): Promise<void> {
     // A press under way decides for itself. A folder that can't be read now says nothing about its runs.
     else if (!memoryOf(store).approving.has(row.id) && (target === undefined || !unread.has(target.path))) settle(store, row, "over", deps.now());
   }
+  // A project with no stop now is read anew for its next one, also when that is the same one after an Undo (D313).
+  const { readFor } = memoryOf(store);
+  for (const w of readFor.keys()) if (!stopped.some((s) => s.workspace_id === w)) readFor.delete(w);
   for (const workspace of new Set(stopped.map((s) => s.workspace_id))) {
     await readProject(deps, workspace, stopped.filter((s) => s.workspace_id === workspace));
     if (!store.isOpen) return;
@@ -419,6 +438,11 @@ export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
     const late = deps.now().getTime() - Date.parse(at) > RESUME_FOR_MS;
     const { stopped, unread } = stoppedNow(store);
     for (const wait of left) {
+      // Asked before each: a lane's start can take minutes. An Undo starts nothing that waited, so it is over for good.
+      if (!isSaved(store, workspace)) {
+        recordResume(store, id, wait, "not_started", deps.now());
+        continue;
+      }
       const now = stopped.find((s) => s.workspace_id === workspace && sameWait(s, wait));
       if (now === undefined && unread.size > 0 && !late) continue;
       if (now === undefined || late || (wait.lane !== null && deps.lanes === undefined)) {
@@ -439,7 +463,7 @@ export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
       memory.starting.add(k);
       try {
         recordResume(store, id, wait, "starting", deps.now());
-        const end = await restartSetupLane(store, now.checkout, now.run_id, now.lane, deps.lanes as SetupLaneDeps);
+        const end = await restartSetupLane(store, now.checkout, now.run_id, now.lane, now.at, deps.lanes as SetupLaneDeps);
         if (!store.isOpen) return;
         recordResume(store, id, wait, end === "started" ? "started" : end === "held" ? "held" : "not_started", deps.now());
         if (end === "held") memory.heldAt.set(k, deps.now().getTime());

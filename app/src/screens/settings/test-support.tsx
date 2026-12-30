@@ -47,6 +47,7 @@ export function settingsBody(o: Body = {}): Record<string, unknown> {
     },
     data_dir: o.dataDir ?? "/Users/owner/.loomwright-studio",
     notifier: o.notifier ?? "osascript",
+    notifications_on: true,
     loomwright: o.loomwright ?? { status: "ok", install_path: o.installPath ?? "/Users/owner/.claude/plugins/loomwright", plugin_version: "17.22.0", contract_schema_version: 1, host_switch: true },
     ...o.extra,
   };

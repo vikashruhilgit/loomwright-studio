@@ -173,6 +173,8 @@ export interface SettingsView {
   readonly dataDir: string;
   /** `terminal-notifier`, `osascript` or `none`; a word this build does not know is kept as inert text. */
   readonly notifier: string;
+  /** D313: whether Studio may show pop-ups; `null` from an older kernel. */
+  readonly notificationsOn?: boolean | null;
   readonly loomwright: { readonly ok: true; readonly installPath: string } | { readonly ok: false; readonly reason: string };
   readonly wrightTools?: WrightToolsView | null; // wa-c: `parseSettings` sets it, `null` for absent, null or malformed
   /** D134: whether this build carries the Slack app; `null` from an older kernel (or a malformed `build`). */
@@ -261,6 +263,7 @@ export function parseSettings(body: unknown): SettingsView | undefined {
     runsProvider: runsProviderOf(body.runs_provider),
     dataDir: safe(body.data_dir),
     notifier: typeof body.notifier === "string" ? safe(body.notifier) : "none",
+    notificationsOn: typeof body.notifications_on === "boolean" ? body.notifications_on : null,
     loomwright:
       loomwright.status === "ok" && typeof loomwright.install_path === "string"
         ? { ok: true, installPath: safe(loomwright.install_path) }
@@ -446,8 +449,8 @@ export function loginNote(launchAtLogin: AppPreferences["launchAtLogin"], refuse
 }
 
 export const LOGIN_DESCRIPTION = `Open Studio when you log in to this ${WORDS.computer}.`;
-/** Says only what the switch does: it is the app's own preference, which the kernel's notifier does not read (a departure from the mockup's caption, recorded in the evidence README). */
-export const NOTIFICATIONS_DESCRIPTION = `Kept as this app's own preference. The kernel's ${WORDS.system} notifications don't follow it yet.`;
+/** Under the switch, on or off (D313). */
+export const NOTIFICATIONS_DESCRIPTION = "Off: Studio shows no pop-ups. What needs you still waits here, with its marks.";
 
 /** What the Theme row says under its title for the theme in force. */
 const THEME_DESCRIPTIONS: Readonly<Record<AppPreferences["theme"], string>> = {
@@ -542,6 +545,7 @@ export const SETTINGS_KIND_PREFIXES: readonly string[] = ["auth_", "loomwright_"
 /** Whether `event` is one the screen reads again for. */
 export function isSettingsEvent(event: { readonly kind: string; readonly payload?: unknown }): boolean {
   if (SETTINGS_KIND_PREFIXES.some((prefix) => event.kind.startsWith(prefix))) return true;
+  if (event.kind === "notifications_set") return true;
   if (event.kind !== "notify" || !isRecord(event.payload)) return false;
   const reason = event.payload.reason;
   return typeof reason === "string" && SETTINGS_KIND_PREFIXES.some((prefix) => reason.startsWith(prefix));

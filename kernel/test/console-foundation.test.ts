@@ -142,6 +142,7 @@ describe("the console contribution", () => {
       "GET /workspaces",
       "POST /workspaces",
       "POST /workspaces/:id/remove",
+      "POST /workspaces/:id/restore",
       "GET /away",
       "PUT /away",
       "POST /away/off",
@@ -225,6 +226,8 @@ describe("the console contribution", () => {
       "GET /health",
       "GET /health/summary",
       "GET /health/groups",
+      "GET /health/stuck",
+      "PUT /health/stuck",
       "POST /health/kill",
       "GET /health/storage",
       "POST /health/hold",
@@ -262,8 +265,8 @@ describe("the console contribution", () => {
     ]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's five routes and D227's groups route and its one due work (settling kill cards), disk has D133's three routes and its one due work (settling clean cards), app-watch has D112's heartbeat and its one due work", () => {
-    expect(healthPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health", "GET /health/summary", "GET /health/groups", "POST /health/kill", "GET /health/storage", "POST /health/hold"]);
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's five routes and D227's groups route, D303's two stuck routes and its one due work (settling kill cards), disk has D133's three routes and its one due work (settling clean cards), app-watch has D112's heartbeat and its one due work", () => {
+    expect(healthPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health", "GET /health/summary", "GET /health/groups", "GET /health/stuck", "PUT /health/stuck", "POST /health/kill", "GET /health/storage", "POST /health/hold"]);
     expect(healthPart.dueWork).toHaveLength(1);
     expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart, setupReviewPart, fencePart, appFailuresPart, voiceApprovalPart, projectCopiesPart]);
     expect(CONSOLE_PARTS[13]).toBe(powerPart);
@@ -344,6 +347,7 @@ describe("the console contribution", () => {
       { method: "GET", path: "/workspaces" },
       { method: "POST", path: "/workspaces" },
       { method: "POST", path: "/workspaces/:id/remove" },
+      { method: "POST", path: "/workspaces/:id/restore" },
     ]);
     // D51's part: exactly the four away routes, the one verb and the one due work, and nothing else: no tools or handlers.
     expect(Object.keys(awayPart).sort()).toEqual(["dueWork", "handlers", "name", "routes", "subcommands", "tools"]);
@@ -510,7 +514,7 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
     unregister.push(
       registerLoomwrightCockpit(store, {
         now: () => new Date("2026-12-03T10:00:00.000Z"),
-        sessions: { startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+        sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
         wrightSettings: () => undefined,
         baseEnv: {},
         resolveInstall: () => ({ installPath: join(tmp, "install"), contract: contract as never }),

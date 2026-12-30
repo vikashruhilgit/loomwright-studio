@@ -22,6 +22,8 @@ import type { SetupCard, SetupCardDeps } from "../src/loomwright/setup-card.js";
 import { parseSetupApproval } from "../src/loomwright/setup-review-parse.js";
 import { registerSetupReviews } from "../src/loomwright/setup-review.js";
 import { enqueueEvent } from "../src/loop/index.js";
+import { removeSavedWorkspace, restoreSavedWorkspace } from "../src/console/workspaces.js";
+import { LANE_STOP_EVENT } from "../src/loomwright/lane-stops.js";
 import { resolvedPath } from "../src/protected-paths.js";
 import { Store } from "../src/store/store.js";
 import { makeCheckout, writeCrewSettings, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
@@ -580,6 +582,87 @@ describe("what goes on", () => {
     await pass();
     await pass();
     expect(queued().sort()).toEqual([RUN, `${RUN}x`]);
+  });
+
+  /** A run session of the project's page, begun at `at`. */
+  const pageSession = (workspace: number, at: string, id?: number): void => {
+    const session = id ?? Number(store.prepare("INSERT INTO sessions (agent, status, cwd, created_at) VALUES ('mason', 'completed', ?, ?)").run(project, at).lastInsertRowid);
+    const q = Number(store.prepare("INSERT INTO event_queue (kind, payload_json, status) VALUES ('message', ?, 'done')").run(JSON.stringify({ agent: "mason", [AUTOMATE_RUN_KEY]: { kind: "backlog", checkout: project, repo: "o/r", workspace_id: workspace, backlog: "x" } })).lastInsertRowid);
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: session }));
+  };
+  const idOf = (): number => store.prepare<[string], number>("SELECT id FROM saved_workspaces WHERE path = ?").pluck().get(project)!;
+  const addAgain = (): number => Number(store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, 'o/r', 't', 't')").run(project).lastInsertRowid);
+
+  it("nothing of a removed project goes on after its approval, also when its folder is added again or it comes back (D313)", async () => {
+    writeRun(refusedRun());
+    setReview(doc());
+    killed = true;
+    const id = await opened();
+    await press("approve", id, { review_id: ID });
+    await pass();
+    const old = idOf();
+    removeSavedWorkspace(store, old, new Date(now));
+    killed = false;
+    await pass();
+    expect([queued(), view(id).setup!.runs[0]!.state]).toEqual([[], "not_started"]);
+    expect(restoreSavedWorkspace(store, old, tmp)?.ok).toBe(true);
+    await pass();
+    expect(queued()).toEqual([]);
+  });
+
+  it("a removed project's card ends, an Undo brings one back, and a project added at its folder gets none for its run (D313)", async () => {
+    const old = idOf();
+    pageSession(old, "2026-12-30T10:00:00.000Z");
+    writeRun(refusedRun());
+    setReview(doc());
+    await opened();
+    removeSavedWorkspace(store, old, new Date(now));
+    await pass();
+    expect(cards()).toEqual([]);
+    expect(restoreSavedWorkspace(store, old, tmp)?.ok).toBe(true);
+    await pass();
+    expect(cards()).toHaveLength(1);
+    removeSavedWorkspace(store, old, new Date(now));
+    const again = addAgain();
+    await pass();
+    await pass();
+    expect(cards()).toEqual([]);
+    // A run of the new project does.
+    pageSession(again, "2026-12-30T11:30:00.000Z");
+    writeRun(refusedRun("drift", "2026-12-30T11:40:00Z"));
+    await pass();
+    expect(cards()).toMatchObject([{ workspace_id: again }]);
+  });
+
+  it("a removed project's lane isn't started for a project added at its folder (D313)", async () => {
+    writeLanes({ L1: refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}-L1`) });
+    const old = idOf();
+    pageSession(old, "2026-12-30T10:00:00.000Z", 846);
+    setReview(doc());
+    await pass();
+    expect(cards()).toHaveLength(1);
+    removeSavedWorkspace(store, old, new Date(now));
+    addAgain();
+    await pass();
+    await pass();
+    expect([cards(), laneCalls]).toEqual([[], []]);
+  });
+
+  it.each([
+    ["was stopped since", "2026-12-30T11:05:00.000Z", true, 0],
+    ["has a stop that is still tried", "2026-12-30T10:30:00.000Z", false, 0],
+    ["was stopped before, and ran again since", "2026-12-30T10:30:00.000Z", true, 1],
+  ])("a lane that %s: an approval is no word on a stop (D311)", async (_what, at, done, starts) => {
+    writeLanes({ L1: refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}-L1`) });
+    setReview(doc());
+    await pass();
+    const id = cardId();
+    await press("open", id);
+    const run = store.prepare("SELECT id FROM lane_runs").pluck().get();
+    appendEvent(store, LANE_STOP_EVENT, { sessionId: 846, taskId: null }, { lane_run: run, mode: "stop", why: "owner_stop", try: 1, since: at, lanes: [], left: done ? [] : ["L1"], done }, at);
+    await press("approve", id, { review_id: ID });
+    await pass();
+    expect([laneCalls.length, view(id).setup!.runs[0]!.state]).toEqual([starts, starts === 1 ? "started" : "not_started"]);
   });
 
   it("a change taken back long after another approval was not approved by it", async () => {

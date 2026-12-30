@@ -3,7 +3,7 @@
 // the token (sent once, never shown or kept), pair with a one-time code and link, then Remote mode, the text mode,
 // Unpair and Disconnect, each one call to the kernel. Over the scripted bridge of `test-support.tsx`; every value here
 // is invented fixture data.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApiRequest, TelegramChannelView } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
@@ -141,5 +141,40 @@ describe("Telegram on Integrations (D77 build 3)", () => {
     await waitFor(() => expect(screen.getByTestId(IDS.rowTelegram).textContent).toContain("Needs a new token"));
     select(IDS.rowTelegram);
     await waitFor(() => expect(screen.getByTestId(IDS.telegramPoll).textContent).toContain("Telegram no longer accepts this bot's token"));
+  });
+});
+
+describe("Telegram's page keeps up (D312)", () => {
+  it("shows a pairing the gateway reports, without a press", async () => {
+    const s = await start(STORED);
+    select(IDS.rowTelegram);
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toContain("One step left"));
+    s.view = PAIRED;
+    await act(async () => s.kernel.fake.emit({ type: "event", id: 1, at: "2026-12-13T10:00:00.000Z", kind: "gateway_channel_paired", session_id: null, task_id: null, payload: {} }));
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toContain("Connected to your phone"));
+  });
+
+  it("a setup it couldn't read offers Try again", async () => {
+    const kernel = createKernel({ connectors: () => ok({ connectors: [], mcp_connections: [] }) });
+    kernel.fake.route("GET /gateway", () => ok({ settings: { remote: false }, channels: [], open_messages: 0 }));
+    kernel.fake.route("GET /gateway/telegram", () => refused(500, { error: "keychain_failed", message: "the keychain didn't answer" }));
+    await mountScreen(kernel);
+    fireEvent.click(await screen.findByTestId(IDS.rowTelegram));
+    const again = await screen.findByTestId(IDS.telegramRetry);
+    kernel.fake.route("GET /gateway/telegram", () => ok({ telegram: PAIRED }));
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toContain("Connected to your phone"));
+  });
+
+  it("a code that ran out says so and offers a new one, and no longer waits for the phone", async () => {
+    const s = await start(STORED);
+    s.kernel.fake.route("POST /gateway/telegram/pair", () => ok({ telegram: s.view, pairing: { code: CODE, link: LINK, expires_at: new Date(Date.now() + 300).toISOString() } }));
+    select(IDS.rowTelegram);
+    fireEvent.click(await screen.findByTestId(IDS.telegramPair));
+    await screen.findByText("Waiting for your phone…");
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toContain("The code ran out before a phone answered. Make a new one."));
+    expect(screen.queryByText("Waiting for your phone…")).toBeNull();
+    expect(screen.queryByTestId(IDS.telegramOpenLink)).toBeNull();
+    expect(screen.getByTestId(IDS.telegramPair).textContent).toBe("New code");
   });
 });

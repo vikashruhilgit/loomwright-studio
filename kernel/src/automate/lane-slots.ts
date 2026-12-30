@@ -25,10 +25,11 @@
 // its first launch comes back through `lane-wait` (Loomwright's `hold_released` sends `--continue`, which needs a session).
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { pageRunRemoved } from "../loomwright/removed-project.js";
 import { appendEvent } from "../loop/internal.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
-import { firstLine, isLaneName, lanesRootOf, psRead, readLaneTable, readLanesOf, runScript } from "../loomwright/lanes.js";
+import { firstLine, isLaneName, lanesRootOf, psShared, readLaneTable, readLanesOf, runScript } from "../loomwright/lanes.js";
 import type { PsRead, ScriptRun } from "../loomwright/lanes.js";
 import { resolvedPath } from "../protected-paths.js";
 import { parseBashCommand } from "../sessions/shell-words.js";
@@ -183,7 +184,7 @@ function countedRuns(store: Store): LaneRunRow[] {
 }
 
 /** The lanes in flight on this machine: each counted run's live lanes, by lane run id. `undefined` when any can't be read. */
-export function lanesInFlight(store: Store, ps: PsRead = psRead, nowMs: number = Date.now()): { readonly count: number; readonly byRun: ReadonlyMap<number, ReadonlySet<string>> } | undefined {
+export function lanesInFlight(store: Store, ps: PsRead = psShared, nowMs: number = Date.now()): { readonly count: number; readonly byRun: ReadonlyMap<number, ReadonlySet<string>> } | undefined {
   const byRun = new Map<number, Set<string>>();
   let count = 0;
   for (const r of countedRuns(store)) {
@@ -267,7 +268,7 @@ export async function holdForLaneSlot(store: Store, command: string, deps: SlotD
     if (target === undefined) return { kind: "none", why: "not a lane of a linked run" };
     const script = join(dirname(call.script), "automate-hold.sh");
     if (!existsSync(script)) return { kind: "none", why: "this Loomwright has no automate-hold.sh" };
-    const flight = lanesInFlight(store, deps.ps ?? psRead, deps.now().getTime());
+    const flight = lanesInFlight(store, deps.ps ?? psShared, deps.now().getTime());
     if (flight === undefined) return { kind: "none", why: "the lanes in flight can't be read" };
     if (flight.byRun.get(target.run.id)?.has(target.lane) === true) return { kind: "none", why: "the lane is in flight" };
     if (flight.count < limit.lanes_at_once) return { kind: "none", why: "a slot is free" };
@@ -374,7 +375,7 @@ export async function laneSlotsPass(store: Store, deps: LaneSlotsDeps): Promise<
   const stamp = deps.now().toISOString();
   const limit = readLaneLimit(store.dataDir);
   const cap = limit.state === "set" ? limit.lanes_at_once : null;
-  const flight = lanesInFlight(store, deps.ps ?? psRead, deps.now().getTime());
+  const flight = lanesInFlight(store, deps.ps ?? psShared, deps.now().getTime());
   const held: (SlotHeldLane & { readonly run: LaneRunRow; readonly script: string })[] = [];
   const loadHeld: { run: LaneRunRow; lane: string; script: string }[] = [];
   const unread: string[] = [];
@@ -406,6 +407,8 @@ export async function laneSlotsPass(store: Store, deps: LaneSlotsDeps): Promise<
     held.sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
     for (const h of held) {
       if (cap !== null && inFlight !== null && inFlight >= cap) break;
+      // D313: a release starts the lane, so a removed project's lanes stay held until its Undo.
+      if (pageRunRemoved(store, h.run.coordinator_session)) continue;
       const args = ["release", runFileOf(h.checkout, h.parent_run_id), "--lane", h.lane, "--owner-command", slotOwnerCommand(cap)];
       let env: NodeJS.ProcessEnv;
       try {

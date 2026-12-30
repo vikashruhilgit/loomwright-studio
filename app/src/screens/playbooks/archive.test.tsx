@@ -119,3 +119,13 @@ describe("Playbooks: usage state and archive (hk-1)", () => {
     await waitFor(() => expect(screen.getByTestId("pb-archive-notice").textContent).toBe("Ticket runner was restored. It is still off."));
   });
 });
+
+it("Try again reads the list on show: the one with archived playbooks when they are shown (D312)", async () => {
+  const kernel = await start();
+  kernel.fake.route("GET /playbooks", (req) => (req.query?.archived === "1" ? refused(500, { error: "store_error" }) : ok({ playbooks: [LIVE] })));
+  fireEvent.click(screen.getByTestId("pb-show-archived"));
+  const again = await screen.findByTestId(IDS.retry);
+  kernel.fake.route("GET /playbooks", () => ok({ playbooks: [LIVE, OLD] }));
+  fireEvent.click(again);
+  await waitFor(() => expect(rowNames()).toContain("Old test"));
+});

@@ -73,8 +73,10 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
   const page = usePolledRead<LoomwrightWorkspaceResponse>(workspace === null ? "" : `workspace:${workspace}`, () => readWorkspace(api, workspace ?? 0), anyRunning, pollMs);
   const [refreshing, setRefreshing] = useState<ReadonlySet<number>>(new Set());
   const [catching, setCatching] = useState<ReadonlySet<number>>(new Set());
-  const [notice, setNotice] = useState<Told | undefined>(undefined);
-  const [noticeTone, setNoticeTone] = useState<"problem" | "note">("problem");
+  // What a Refresh or a Catch up said belongs to the page it was pressed on, also when it is answered after the owner left.
+  const [said, setSaid] = useState<{ readonly on: number | null; readonly notice: Told | undefined; readonly tone: "problem" | "note" } | undefined>(undefined);
+  const notice = said?.on === workspace ? said.notice : undefined;
+  const noticeTone = said?.tone ?? "problem";
   const root = useRef<HTMLElement>(null);
   const focusNext = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
@@ -105,12 +107,11 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
       setRefreshing((prev) => new Set([...prev].filter((id) => !fresh.includes(id))));
       const failed = replies.flatMap(({ reply }) => (reply.kind === "ok" ? [] : [replyFailed(reply, { action: "Read a project again", request: "POST /loomwright/workspaces/:id/refresh", undone: "nothing was read", check: "Look at when it was last read before you press it again." })]));
       const first = failed[0];
-      setNoticeTone("problem");
-      setNotice(first === undefined || failed.length === 1 ? first : { text: `For ${failed.length} projects: ${first.text}`, report: first.report });
+      setSaid({ on: workspace, tone: "problem", notice: first === undefined || failed.length === 1 ? first : { text: `For ${failed.length} projects: ${first.text}`, report: first.report } });
       overview.reload();
       page.reload();
     },
-    [api, refreshing, overview, page],
+    [api, refreshing, overview, page, workspace],
   );
 
   const catchUp = useCallback(
@@ -121,12 +122,12 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
       if (!mounted.current) return;
       setCatching((prev) => new Set([...prev].filter((n) => n !== id)));
       const failed = reply.kind !== "ok" || reply.body.projects.some((project) => project.refresh_error !== null);
-      setNoticeTone(failed ? "problem" : "note");
-      setNotice(reply.kind === "ok" ? { text: catchUpDoneText(reply.body) } : replyFailed(reply, { action: "Catch up a project", request: "POST /loomwright/workspaces/:id/catch-up", undone: "nothing was read", check: "Look at when it was last read before you press it again." }));
+      const told = reply.kind === "ok" ? { text: catchUpDoneText(reply.body) } : replyFailed(reply, { action: "Catch up a project", request: "POST /loomwright/workspaces/:id/catch-up", undone: "nothing was read", check: "Look at when it was last read before you press it again." });
+      setSaid({ on: workspace, tone: failed ? "problem" : "note", notice: told });
       overview.reload();
       page.reload();
     },
-    [api, catching, refreshing, overview, page],
+    [api, catching, refreshing, overview, page, workspace],
   );
 
   const refreshAll = (): void => void refresh((overview.read.lastOk?.workspaces ?? []).map((w) => w.workspace_id));

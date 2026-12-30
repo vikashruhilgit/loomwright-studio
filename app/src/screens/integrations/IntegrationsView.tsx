@@ -107,14 +107,12 @@ import type { Told } from "../../components/Failure/failure-model";
 
 // ---- Data ------------------------------------------------------------------------------------------
 
-/** The id of the newest `connector_status` event in the feed, 0 when none. */
-function newestConnectorEventId(eventLog: readonly { readonly id: number; readonly kind: string }[]): number {
-  for (let i = eventLog.length - 1; i >= 0; i -= 1) {
-    const e = eventLog[i];
-    if (e !== undefined && e.kind === "connector_status") return e.id;
-  }
-  return 0;
+/** The id of the newest event of the feed whose kind `is` one asked for, 0 when none. */
+function newestEventId(eventLog: readonly { readonly id: number; readonly kind: string }[], is: (kind: string) => boolean): number {
+  return eventLog.findLast((e) => is(e.kind))?.id ?? 0;
 }
+
+const newestConnectorEventId = (eventLog: readonly { readonly id: number; readonly kind: string }[]): number => newestEventId(eventLog, (kind) => kind === "connector_status");
 
 /**
  * `GET /connectors`: on mount, again when a `connector_status` event arrives,
@@ -353,7 +351,7 @@ function EmptyDetail({
   );
 }
 
-function UnknownDetail({ loading }: { readonly loading: boolean }) {
+function UnknownDetail({ loading, onRetry }: { readonly loading: boolean; readonly onRetry?: () => void }) {
   if (loading) {
     return (
       <Loading text="Reading the connectors…" testId={IDS.loading} className="integrations-detail">
@@ -368,6 +366,11 @@ function UnknownDetail({ loading }: { readonly loading: boolean }) {
       <div className="integrations-empty">
         <h2>Status unknown</h2>
         <p>Studio can't tell whether GitHub is connected until the kernel answers.</p>
+        {onRetry === undefined ? null : (
+          <Button variant="secondary" onClick={onRetry} data-testid={IDS.githubRetry}>
+            Try again
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -427,8 +430,8 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   // Phase 8: the pane the list selects, the MCP rows of the same connectors read, the one MCP connect and the repo policies.
   const [chosen, setSelected] = useKept<Pane | undefined>("integrations:selected", undefined);
   const mcpRows = mcpRowsOf(read.lastOk);
-  // D77 build 3: Telegram's setup, read once on mount (and after each of its writes).
-  const telegram = useTelegram(api);
+  // D77 build 3: Telegram's setup, read on mount, after each of its writes, and when the gateway says something changed.
+  const telegram = useTelegram(api, newestEventId(eventLog, (kind) => kind.startsWith("gateway_")), connection.state === "live");
   const hasData = read.lastOk !== undefined;
   const mcpConnected = (kind: McpConnectionKind) => (hasData ? mcpAccountsOf(mcpRows, kind).length > 0 : undefined);
   const connections: Connections = {
@@ -758,7 +761,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
 
   let githubDetail: ReactNode;
   if (view.phase === "loading" || settling) githubDetail = <UnknownDetail loading />;
-  else if (unknownNoData) githubDetail = <UnknownDetail loading={false} />;
+  else if (unknownNoData) githubDetail = <UnknownDetail loading={false} onRetry={refetch} />;
   else if (row === undefined) githubDetail = <EmptyDetail api={api} offline={offline} previousApp={previousApp} reconnectable={reconnectable} onConnect={() => openSheet("connect")} />;
   else
     githubDetail = (

@@ -6,7 +6,9 @@
 // setup commands, each sidebar entry registered as a palette command, and the shell's own "Keyboard map" command.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import { App, SCREENS } from "./App";
+import { PAGE_BROKE } from "./shell/ScreenBoundary";
 import type { KernelConnectionState, StudioBridge } from "./api/contract";
 import { createCommandRegistry } from "./commands/registry";
 
@@ -65,6 +67,42 @@ describe("the shell", () => {
       });
       expect(screen.getByTestId(`screen-${id}`)).toBeTruthy();
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(entry?.title);
+    }
+  });
+
+  it("B2: a broken page says so inside the window, with Try again; the sidebar and the other pages go on", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const team = SCREENS.find((s) => s.id === "team") as { Component: unknown };
+    const { Component } = team;
+    let broken = true;
+    const Real = Component as () => ReactNode;
+    team.Component = () => {
+      if (broken) throw new TypeError("x is undefined");
+      return <Real />;
+    };
+    try {
+      window.location.hash = "#/team";
+      await renderApp({ state: "connected", port: 1 });
+      expect(screen.getByTestId("page-broke").textContent).toContain(PAGE_BROKE);
+      expect(screen.getByTestId("sidebar")).toBeTruthy();
+      expect(screen.getByTestId("dock")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(screen.getByTestId("page-broke")).toBeTruthy();
+      await act(async () => {
+        window.location.hash = "#/memory";
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      expect(screen.queryByTestId("page-broke")).toBeNull();
+      await act(async () => {
+        window.location.hash = "#/team";
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      broken = false;
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Try again" })));
+      expect(screen.getByTestId("screen-team")).toBeTruthy();
+    } finally {
+      team.Component = Component;
+      vi.restoreAllMocks();
     }
   });
 

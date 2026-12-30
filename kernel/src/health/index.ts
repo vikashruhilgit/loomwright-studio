@@ -13,6 +13,7 @@ import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import type { LiveStudioSession } from "./attribute.js";
 import { readHealth } from "./sample.js";
 import { SingleFlight } from "./single-flight.js";
+import { BusyWatch } from "./stuck.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
 import type { MachineHealthSource, MachineSample } from "../automate/machine-health-source.js";
 import type { HealthReading, HealthSummary, MemoryPressure, ProcessReading } from "./types.js";
@@ -23,7 +24,7 @@ export type { ExecFn, ExecResult, HealthContext, HealthDeps, OsView } from "./sa
 export { attributeProcesses, commandHash, studioPartOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, topPids } from "./attribute.js";
 export { HOST_DEPS, MACHINE_HEALTH_TIMEOUT_MS, PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, lsofPath, readHealth, realExec } from "./sample.js";
 export { GroupReader } from "./groups.js";
-export type { GroupMember, GroupStarter, GroupsReading, ProcessGroup } from "./groups.js";
+export type { GroupMember, GroupStarter, GroupsReading, ProcessGroup, StuckProcess, StuckReading } from "./groups.js";
 export { SingleFlight } from "./single-flight.js";
 export type { ReadOutcome, Served, SingleFlightOptions } from "./single-flight.js";
 
@@ -78,6 +79,8 @@ const lwFailed = (r: HealthReading): boolean => r.source === "kernel" && r.loomw
 export class HealthSampler {
   readonly #deps: HealthDeps | undefined;
   readonly #flight: SingleFlight<HealthReading>;
+  /** What every process table read here adds to, and the groups' own reads too (`./stuck.ts`). */
+  readonly busy = new BusyWatch();
 
   constructor(minIntervalMs: number, deps?: HealthDeps, options: { readonly maxBackoffMs?: number; readonly clock?: () => number } = {}) {
     this.#deps = deps;
@@ -96,7 +99,7 @@ export class HealthSampler {
 
   /** The last good reading with its age; reads (and waits) only when there is none yet. Never throws. */
   async snapshot(ctx: HealthContext): Promise<HealthSnapshot> {
-    const full: HealthContext = { ...ctx, withoutProcesses: false };
+    const full: HealthContext = { ...ctx, withoutProcesses: false, busy: this.busy };
     const served = await this.#flight.get(ctx.loomwright.status === "ok" ? ctx.loomwright.install_path : "", async () => {
       const r = await readHealth(full, this.#deps);
       return lwFailed(r) ? { value: r, ok: false, note: r.fallback_reason } : { value: r, ok: true };

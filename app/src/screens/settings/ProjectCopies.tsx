@@ -8,7 +8,8 @@ import { FailureLine, FailureText } from "../../components/Failure/Failure";
 import type { Failure, FailureReport } from "../../components/Failure/failure-model";
 import { safeWords } from "../../components/Failure/failure-model";
 import { useLiveStore } from "../../store/react";
-import { fetchRepos, openExternalUrl } from "../integrations/actions";
+import { fetchRepos } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import { send } from "../loomwright/cockpit-api";
 import { NOT_READ, type Read, nextRead, replyFailed } from "../schedules/model";
 import { safe } from "./model";
@@ -140,7 +141,7 @@ export function ProjectCopyList({ api, copies: { read, readAgain } }: { readonly
       ) : (
         <div className="copies-none">
           <p>GitHub doesn't let Studio see any project yet.</p>
-          <Button size="row" onClick={() => void openExternalUrl(api, CHOOSE_ON_GITHUB)}>
+          <Button size="row" onClick={() => void openLink(api, CHOOSE_ON_GITHUB)}>
             Choose on GitHub
           </Button>
           <Button size="row" variant="ghost" disabled={busy.has("")} onClick={() => void lookAgain()}>

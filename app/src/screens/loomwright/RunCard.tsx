@@ -5,7 +5,7 @@
 import { useEffect, useRef } from "react";
 import { Badge } from "../../components/Badge/Badge";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
-import { openExternalUrl } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import { safe } from "../settings/model";
 import { approvalCardLink } from "../approvals/LaneQuestionAnswer";
 import { PlanItems } from "./PlanRows";
@@ -42,7 +42,7 @@ function PrMark({ api, pr }: { readonly api: TabProps["api"]; readonly pr: strin
   if (pr === null || words === null) return null;
   if (!/^https:\/\//.test(pr)) return <span>{words}</span>;
   return (
-    <button type="button" className="loomwright-link" title={safe(pr)} data-testid="loomwright-run-pr" onClick={() => void openExternalUrl(api, pr)}>
+    <button type="button" className="loomwright-link" title={safe(pr)} data-testid="loomwright-run-pr" onClick={() => void openLink(api, pr)}>
       {words}
     </button>
   );

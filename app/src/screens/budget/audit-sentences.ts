@@ -926,6 +926,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `${sessionNo(r)} wrote output (${from === to ? `entry ${from}` : `entries ${from}–${to}`}).`;
   },
   session_reap_deferred: (p, r) => `${sessionNo(r)} could not be reaped yet${withText(words(reader(p)("reason")), ": ")}.`,
+  notifications_set: (p) => `Notifications were turned ${fields(p).on === true ? "on" : "off"}.`,
   fence_set: (p) => (reader(p)("sessions") === "off" ? "The fence around Studio's saved keys was turned off." : "The fence around Studio's saved keys was turned on."),
   session_unfenced: (p, r) => {
     const why = reader(p)("reason");
@@ -1120,10 +1121,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   lane_stop: (p) => {
     const f = fields(p);
     const g = reader(p);
-    const lanes = Array.isArray(f.lanes) ? f.lanes.map((l) => fields(l)).map((l) => `${typeof l.lane === "string" ? l.lane : "a lane"} ${typeof l.outcome === "string" ? l.outcome : "unknown"}`) : [];
+    const lanes = Array.isArray(f.lanes) ? f.lanes.map((l) => fields(l)).map((l) => `${typeof l.lane === "string" ? l.lane : "a lane"} ${l.outcome === "started_again" ? "was started again after the stop and left running" : typeof l.outcome === "string" ? l.outcome : "unknown"}`) : [];
     // A lane whose stop failed, or that only got the signal, may still run: never "stopped".
     const sure = g("error") === undefined && !(Array.isArray(f.lanes) ? f.lanes : []).some((l) => ["failed", "term_sent"].includes(String(fields(l).outcome)));
-    return `The kernel ${sure ? "stopped" : "tried to stop"} the lanes of run ${g("parent_run_id") ?? ""} (${g("why") ?? "a stop"})${lanes.length === 0 ? "" : `: ${lanes.join(", ")}`}${withText(g("error"), "; ")}.`;
+    return `The kernel ${sure ? "stopped" : "tried to stop"} the lanes of run ${g("parent_run_id") ?? ""} (${g("why") ?? "a stop"})${lanes.length === 0 ? "" : `: ${lanes.join(", ")}`}${withText(g("error"), "; ")}${typeof f.try === "number" && f.try > 1 ? ` (try ${f.try})` : ""}.`;
+  },
+  // D311: the last try left a lane running, or could not check (`kernel/src/loomwright/lane-stops.ts`): `{tries, left}`.
+  lane_stop_gave_up: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const left = Array.isArray(f.left) ? f.left.filter((l): l is string => typeof l === "string") : [];
+    return `The kernel tried ${g("tries") ?? "several"} times to stop the lanes of run ${g("parent_run_id") ?? ""} and could not confirm ${left.length === 0 ? "that every lane stopped" : `that ${left.join(", ")} stopped`}, so it told you.`;
   },
   lane_auth_not_cli_login: (p) => {
     const g = reader(p);
@@ -1380,6 +1388,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   keep_awake_held: () => `Studio started to keep the ${WORDS.computer} awake.`,
   keep_awake_released: () => `Studio stopped keeping the ${WORDS.computer} awake.`,
+  // D303: the owner's minutes before a process looks stuck: `{after_min}` (null: back to the default).
+  stuck_process_set: (p) => {
+    const n = fields(p).after_min;
+    return typeof n === "number" ? `You set a process to look stuck after ${n} minutes.` : "You set the minutes before a process looks stuck back to the default.";
+  },
   run_stall_started: (p) => `Run${withText(reader(p)("parent_run_id"), " ")} went still: no lane working, nothing starting or running for it, and no card pending.`,
   run_stall_ended: (p) => {
     const g = reader(p);

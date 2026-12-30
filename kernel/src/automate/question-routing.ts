@@ -48,7 +48,7 @@
 // Every text here is untrusted data (question text, model output, ticket text): checked and shown, never run.
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
 import { readAgentSettings } from "../agents/settings.js";
@@ -82,9 +82,11 @@ import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 import { ownerStopSince, ownerStoppedAsked, ownerStoppedIn, ownerStoppedRefusal } from "../loomwright/lane-owner-stop.js";
 import { projectManager } from "../loomwright/project-crew.js";
+import { projectOfLaneRun, projectOfRun } from "../loomwright/removed-project.js";
 import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
+import type { NotificationAbout } from "../notifications/about.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
@@ -244,19 +246,9 @@ export interface RunContext {
   readonly manager: string;
 }
 
-/** The saved workspace a run launch belongs to: its `workspace_id` (a page run), else the saved workspace at its checkout. */
+/** The saved workspace a run launch belongs to (`projectOfRun`). */
 export function workspaceOfLaunch(store: Store, launch: RunLaunch): { id: number; path: string } | undefined {
-  const run = launch.run;
-  if (typeof run.workspace_id === "number") {
-    const row = store.prepare<[number], { id: number; path: string }>("SELECT id, path FROM saved_workspaces WHERE id = ?").get(run.workspace_id);
-    if (row !== undefined) return row;
-  }
-  if (typeof run.checkout !== "string") return undefined;
-  const want = resolve(run.checkout);
-  return store
-    .prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id")
-    .all()
-    .find((w) => resolve(w.path) === want);
+  return projectOfRun(store, launch);
 }
 
 /** The run a kernel run session belongs to and its project's Manager, or why not. */
@@ -479,8 +471,8 @@ function gate(store: Store, ctx: RunContext, agent: string, kind: string, catalo
   return { runId, settings: s };
 }
 
-function notifyOwner(store: Store, title: string, lines: readonly string[], at: Date): void {
-  recordNotification(store, { source: QUESTION_NOTIFICATION_SOURCE, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: lines.join("\n").slice(0, MAX_NOTIFICATION_BODY) }, at);
+function notifyOwner(store: Store, title: string, lines: readonly string[], about: NotificationAbout, at: Date): void {
+  recordNotification(store, { source: QUESTION_NOTIFICATION_SOURCE, about, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: lines.join("\n").slice(0, MAX_NOTIFICATION_BODY) }, at);
 }
 
 /** The prompt a turn-ending question's continuation carries: the Manager's answer, framed by the kernel. */
@@ -664,6 +656,7 @@ function holdContradiction(
     store,
     `${f.agent} left a run's question for you (it contradicts an earlier answer)`,
     [`Run ${f.runId}: ${f.where}`, ...proposedLines, ...differs.map((p) => `Earlier (answer ${p.id}, ${p.at}, ${p.by}${f.several ? `, ${p.kind}` : ""}): ${p.answer.slice(0, 500)}`), `Why it differs: ${why}`],
+    { project: f.workspaceId, run: f.runId, ...("approval_id" in f.ref ? { card: f.ref.approval_id } : "lane" in f.ref ? { lane: f.ref.lane } : {}) },
     now,
   );
   return { ok: true, applied: false, held: CONTRADICTS_PRIOR, escalated: true, prior_answers: ids, message: "not applied: it differs from an earlier answer in this run, so the owner decides; the question stays open for the owner" };
@@ -726,6 +719,7 @@ function holdOwnerOnly(
       ...(reason === "" ? [] : [`Why: ${reason.slice(0, 500)}`]),
       `${rule.line}${f.card === undefined ? "" : ` Card ${f.card} is held for you.`}`,
     ],
+    { card: f.card, project: f.workspaceId, run: f.runId, lane: f.lane },
     now,
   );
   return {
@@ -1006,7 +1000,7 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   };
   appendEvent(store, ANSWERED_EVENT, { sessionId: session, taskId: task ?? null }, record, at);
   const answerLines = one ? [`Run ${g.runId}: ${questions[0]?.question ?? ""}`, `Answer: ${label}`] : [`Run ${g.runId}:`, ...questions.map((q, i) => `Question ${i + 1} (${kinds[i] as string}): ${q.question.slice(0, 200)} Answer: ${labels[i] as string}`)];
-  notifyOwner(store, `${agent} answered ${kind} for you${auto ? " (auto mode)" : ""}`, [...answerLines, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
+  notifyOwner(store, `${agent} answered ${kind} for you${auto ? " (auto mode)" : ""}`, [...answerLines, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], { card: approvalId, project: ctx.workspaceId, run: g.runId }, now);
   return { ok: true, answered: "card", approval_id: approvalId, run_id: g.runId, ...(task === undefined ? {} : { follow_up_task: task }), ...fixResult(fix, input) };
 }
 
@@ -1048,7 +1042,7 @@ function answerStopQuestion(store: Store, callerSession: number, agent: string, 
   const task = extras.validation === undefined ? undefined : recordPostMergeFollowUp(store, { agent, callerSession, workspaceId: ctx.workspaceId, runId: g.runId, ref: `session:${sessionId}`, question, answer: answer.slice(0, 1000), validation: extras.validation, ...(extras.reason === undefined ? {} : { reason: extras.reason }) }, at);
   const record = { by: agent, kind: RUN_STOP_QUESTION, workspace_id: ctx.workspaceId, run_id: g.runId, session: sessionId, question, answer, citations: input.citations, ...priorRecord(prior.acks), ...extrasRecord(auto, extras, task) };
   appendEvent(store, ANSWERED_EVENT, { sessionId, taskId: task ?? null }, record, at);
-  notifyOwner(store, `${agent} answered a run's question for you${auto ? " (auto mode)" : ""}`, [`Run ${g.runId}: ${question.slice(0, 500)}`, `Answer: ${answer.slice(0, 1000)}`, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
+  notifyOwner(store, `${agent} answered a run's question for you${auto ? " (auto mode)" : ""}`, [`Run ${g.runId}: ${question.slice(0, 500)}`, `Answer: ${answer.slice(0, 1000)}`, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], { project: ctx.workspaceId, run: g.runId }, now);
   return { ok: true, answered: "stop_question", session_id: sessionId, queue_id: queued.id, run_id: g.runId };
 }
 
@@ -1087,14 +1081,6 @@ export interface LaneAnswerPathDeps {
   readonly now: () => Date;
 }
 
-/** The saved workspace a linked parallel run's checkout is. */
-function workspaceAt(store: Store, checkout: string): { id: number; path: string } | undefined {
-  return store
-    .prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id")
-    .all()
-    .find((w) => resolvedPath(w.path) === checkout);
-}
-
 /** The linked parallel run `parentRunId` whose project's Manager is `agent`, or why not. */
 function laneRunOf(store: Store, parentRunId: string, agent: string): { run: LaneRunRow; workspaceId: number; checkout: string } | ManagerResult {
   const rows = store
@@ -1103,7 +1089,7 @@ function laneRunOf(store: Store, parentRunId: string, agent: string): { run: Lan
   if (rows.length === 0) return no("lane_run_unknown", `no kernel-started parallel run ${parentRunId}`);
   let other: string | undefined;
   for (const run of rows) {
-    const ws = workspaceAt(store, run.checkout);
+    const ws = projectOfLaneRun(store, run.id);
     if (ws === undefined) continue;
     const manager = projectManager(store, ws.id)?.manager;
     if (manager === agent) return { run, workspaceId: ws.id, checkout: ws.path };
@@ -1343,7 +1329,7 @@ async function answerClaimedLaneQuestion(
   };
   appendEvent(store, ANSWERED_EVENT, { sessionId: lr.coordinator_session, taskId: task ?? null }, record, at);
   const answerLines = parts.length === 1 ? [`Answer: ${label}`] : parts.map((p, i) => `Part ${i + 1} (${p.kind}): ${(p.question ?? "").slice(0, 200)} Answer: ${labels[i] as string}`);
-  notifyOwner(store, `${agent} answered ${parts.map((p) => p.kind).join(" + ")} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, ...answerLines, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], now);
+  notifyOwner(store, `${agent} answered ${parts.map((p) => p.kind).join(" + ")} for lane ${q.lane}${auto ? " (auto mode)" : ""}`, [`Run ${lr.parent_run_id}, lane ${q.lane}: ${(q.question ?? "").slice(0, 500)}`, ...answerLines, answered.line, ...extrasLines(extras, task), ...input.citations.map((c) => `Source: ${c.file}: "${c.quote}"`)], { project: workspaceId, run: lr.parent_run_id, lane: q.lane }, now);
   return { ok: true, answered: "lane", lane: q.lane, run_id: lr.parent_run_id, line: answered.line, ...(answered.status === undefined ? {} : { status: answered.status }), ...(task === undefined ? {} : { follow_up_task: task }), ...(scopeHold && (input.note?.trim() ?? "") !== "" ? { note_not_sent: "a held lane's decision takes no note: Loomwright got the decision only; the note is in Studio's record" } : {}), ...fixResult(fix, input) };
 }
 
@@ -1413,7 +1399,7 @@ export function escalateRunQuestion(
         ? { id: laneCard, created: false }
         : requestEscalationCard(store, { manager: agent, workspace_id: found.workspaceId, run_id: found.run.parent_run_id, checkout: found.checkout, target, question: laneQuestionText(store, found.run.id, lane, tool_use_id), reason, ground: ground ?? null, ...carried }, now);
     appendEvent(store, ESCALATED_EVENT, { sessionId: found.run.coordinator_session, taskId: null }, { by: agent, workspace_id: found.workspaceId, run_id: found.run.parent_run_id, lane, tool_use_id, reason, ground: ground ?? null, card: card.id, ...escalationRecord(carried) }, now.toISOString());
-    notifyOwner(store, `${agent} left lane ${lane}'s question for you${why}`, [`Run ${found.run.parent_run_id}, lane ${lane}: approval ${card.id} waits in Approvals with the Manager's recommendation and evidence; answer it on the Lanes page.`, `Why: ${reason}`, ...recommendationLines(carried)], now);
+    notifyOwner(store, `${agent} left lane ${lane}'s question for you${why}`, [`Run ${found.run.parent_run_id}, lane ${lane}: approval ${card.id} waits in Approvals with the Manager's recommendation and evidence; answer it on the Lanes page.`, `Why: ${reason}`, ...recommendationLines(carried)], { card: card.id, project: found.workspaceId, run: found.run.parent_run_id, lane }, now);
     return { ok: true, escalated: true, approval_id: card.id, card_created: card.created };
   }
   const approval = input.approval_id === undefined ? undefined : getApproval(store, input.approval_id);
@@ -1450,7 +1436,7 @@ export function escalateRunQuestion(
         : ground === "explain_approval"
           ? `Approval ${input.approval_id} waits in Approvals: only you decide it.`
           : `Approval ${input.approval_id} waits in Approvals.`;
-  notifyOwner(store, ground === "explain_approval" ? `${agent} explains approval ${input.approval_id} for you` : `${agent} left a run's question for you${why}`, [where, `${ground === "explain_approval" ? "Explanation" : "Why"}: ${reason}`, ...recommendationLines(carried)], now);
+  notifyOwner(store, ground === "explain_approval" ? `${agent} explains approval ${input.approval_id} for you` : `${agent} left a run's question for you${why}`, [where, `${ground === "explain_approval" ? "Explanation" : "Why"}: ${reason}`, ...recommendationLines(carried)], { card: card?.id ?? input.approval_id, project: ctx.workspaceId, run: runId }, now);
   return { ok: true, escalated: true, ...(card === undefined ? {} : { approval_id: card.id, card_created: card.created }) };
 }
 
@@ -1627,7 +1613,7 @@ export function suggestRunNext(store: Store, callerSession: number, input: { que
   if (ws === undefined || projectManager(store, ws.id)?.manager !== agent) return no("not_the_manager", "only the run's project Manager suggests its order");
   const reason = input.reason.trim().slice(0, MAX_REASON);
   appendEvent(store, RUN_NEXT_EVENT, { sessionId: callerSession, taskId: null }, { by: agent, workspace_id: ws.id, queue_id: input.queue_id, reason }, now.toISOString());
-  notifyOwner(store, `${agent} suggests a run to start next`, [`Queued run ${input.queue_id} in ${ws.path}.`, `Why: ${reason}`, "Only you change the queue's order."], now);
+  notifyOwner(store, `${agent} suggests a run to start next`, [`Queued run ${input.queue_id} in ${ws.path}.`, `Why: ${reason}`, "Only you change the queue's order."], { project: ws.id }, now);
   return { ok: true, suggested: input.queue_id };
 }
 

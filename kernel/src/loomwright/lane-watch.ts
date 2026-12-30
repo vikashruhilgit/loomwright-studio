@@ -12,7 +12,8 @@
 //    (its coordinator and lanes) once, with one event and one notify.
 // 4. Stop: when the run's coordinator ended by the owner's Stop or Kill, its lanes are stopped through Loomwright's own
 //    commands (`../loomwright/lanes.ts` `stopLane`). `POST /stop-all` calls `stopAllLanes` itself (the loop is stopped
-//    then). Each stop appends one `lane_stop` event naming every lane's outcome.
+//    then). Each try appends one `lane_stop` event naming every lane's outcome, and one that left a lane running is tried
+//    again (`./lane-stops.ts`, D311).
 //
 // The watch runs as the loomwright part's due work, at most every `LANE_WATCH_MS`; a stop runs off the tick (never
 // awaited by it, one at a time per run), since `lane-remove` can take minutes.
@@ -21,11 +22,13 @@ import { existsSync, readdirSync, readFileSync, statSync, openSync, readSync, cl
 import { join } from "node:path";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
-import { readSessionLoomwright } from "../sessions/loomwright-path.js";
+import { killSwitchState } from "../api/kill-switch.js";
 import { isTerminalStatus } from "../sessions/types.js";
 import type { SessionStatus } from "../sessions/types.js";
-import { isLaneName, lanesRootOf, readLaneTable, realStopDeps, stopLane } from "./lanes.js";
-import type { LaneStopOutcome, StopLaneDeps } from "./lanes.js";
+import { isLaneName, lanesRootOf, realStopDeps } from "./lanes.js";
+import type { StopLaneDeps } from "./lanes.js";
+import { LANE_STOP_EVENT, LANE_STOP_RETRY_MS, openLaneStop, stopRunLanes } from "./lane-stops.js";
+import type { RunLanesStopped } from "./lane-stops.js";
 import { pendingOf, readStream, recordShares } from "../automate/lane-usage.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { liveRunSessions } from "../automate/run-queue.js";
@@ -34,7 +37,8 @@ import { isParallel, runFlagWords, runFlagsOf } from "../automate/run-flags.js";
 import { parallelParents } from "./parallel-parents.js";
 import { linkCoordinator, resumeOwnerCommand } from "./coordinator-link.js";
 
-export { parallelParents };
+export { LANE_STOP_EVENT, parallelParents, stopRunLanes };
+export type { RunLanesStopped };
 
 /** How often the watch reads (per store). */
 export const LANE_WATCH_MS = 15_000;
@@ -43,7 +47,6 @@ export const LANE_LOG_READ_MAX = 8 * 1024 * 1024;
 /** The only `apiKeySource` a lane may run on (D60). */
 export const LANE_LOGIN_KEY_SOURCE = "none";
 
-export const LANE_STOP_EVENT = "lane_stop";
 export const LANE_AUTH_EVENT = "lane_auth_not_cli_login";
 
 /** A linked parallel run. */
@@ -226,71 +229,20 @@ export function nonCliLoginSessions(store: Store, laneRun: number): { readonly c
     .all(laneRun, LANE_LOGIN_KEY_SOURCE);
 }
 
-/** Whether an event of `kind` already names `laneRun` (and, when given, `session`). */
-function seen(store: Store, kind: string, laneRun: number, session?: number): boolean {
+/** Whether an event of `kind` already names `laneRun`. */
+function seen(store: Store, kind: string, laneRun: number): boolean {
   return (
     store
-      .prepare<[string, number, number | null, number | null], number>(
-        "SELECT 1 FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? AND (? IS NULL OR session_id = ?) LIMIT 1",
-      )
+      .prepare<[string, number], number>("SELECT 1 FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? LIMIT 1")
       .pluck()
-      .get(kind, laneRun, session ?? null, session ?? null) !== undefined
+      .get(kind, laneRun) !== undefined
   );
 }
 
-/** Runs one stop of `run`'s lanes at a time per run (a second request joins the first). */
-const inFlight = new WeakMap<Store, Map<number, Promise<RunLanesStopped>>>();
-
-/** What a stop of one run's lanes did. `error`: why the lanes left out of `lanes` were never reached, so they may still run. */
-export interface RunLanesStopped {
-  readonly lanes: readonly LaneStopOutcome[];
-  readonly error?: string;
-}
-
-/**
- * Stop `run`'s live lanes through Loomwright (`stopLane` per lane of its table that is not already removed), and append
- * one `lane_stop` event with every outcome (`why`: `owner_stop`, `owner_kill`, `stop_all`, `lane_auth_not_cli_login`).
- * Answers the outcomes, and the error that ended it early; never throws.
- */
-export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, run: LaneRunRow, mode: "stop" | "kill", why: string, deps: StopLaneDeps = realStopDeps): Promise<RunLanesStopped> {
-  let runs = inFlight.get(store);
-  if (runs === undefined) {
-    runs = new Map();
-    inFlight.set(store, runs);
-  }
-  const joined = runs.get(run.id);
-  if (joined !== undefined) return joined;
-  const work = (async (): Promise<RunLanesStopped> => {
-    const outcomes: LaneStopOutcome[] = [];
-    let error: string | undefined;
-    try {
-      const path = sessions.getSession(run.coordinator_session)?.loomwright_path ?? null;
-      if (path === null) throw new Error("the coordinator session's Loomwright install is not recorded");
-      const install = readSessionLoomwright(path).installPath;
-      const table = readLaneTable(run.checkout, run.parent_run_id);
-      if (table === undefined) throw new Error("the lane table cannot be read");
-      for (const row of table) {
-        if (row.state === "removed" || row.state === "abandoned") continue;
-        outcomes.push(await stopLane(deps, install, run.checkout, run.parent_run_id, row, mode));
-      }
-    } catch (err) {
-      error = err instanceof Error ? err.message.split("\n")[0] : String(err);
-    }
-    try {
-      appendEvent(store, LANE_STOP_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, mode, why, lanes: outcomes, ...(error === undefined ? {} : { error }) }, new Date().toISOString());
-    } catch {
-      // The stop ran either way.
-    }
-    return { lanes: outcomes, ...(error === undefined ? {} : { error }) };
-  })().finally(() => runs?.delete(run.id));
-  runs.set(run.id, work);
-  return work;
-}
-
 /** Stop every open linked run's lanes (`POST /stop-all`). */
-export async function stopAllLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, deps: StopLaneDeps = realStopDeps): Promise<({ readonly parent_run_id: string } & RunLanesStopped)[]> {
+export async function stopAllLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, deps: StopLaneDeps = realStopDeps, now: () => Date = () => new Date()): Promise<({ readonly parent_run_id: string } & RunLanesStopped)[]> {
   const out: ({ readonly parent_run_id: string } & RunLanesStopped)[] = [];
-  for (const run of openLaneRuns(store)) out.push({ parent_run_id: run.parent_run_id, ...(await stopRunLanes(store, sessions, run, "kill", "stop_all", deps)) });
+  for (const run of openLaneRuns(store)) out.push({ parent_run_id: run.parent_run_id, ...(await stopRunLanes(store, sessions, run, "kill", "stop_all", deps, { now })) });
   return out;
 }
 
@@ -305,6 +257,84 @@ function endReason(store: Store, id: number): string | null {
   }
 }
 
+/** The id of `run`'s last event of `kind` under its coordinator session, or 0. */
+function lastEvent(store: Store, kind: string, run: LaneRunRow, since = ""): number {
+  return (
+    store
+      .prepare<[string, number, number, string], number>("SELECT id FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? AND at >= ? ORDER BY id DESC LIMIT 1")
+      .pluck()
+      .get(kind, run.coordinator_session, run.id, since) ?? 0
+  );
+}
+
+/**
+ * Whether `run`'s lanes were stopped at or after `at`, or a stop of them is still owed: the owner's Stop or Kill, Stop
+ * all, or a lane on a key. What starts a lane by itself asks here first (D304).
+ */
+export function lanesStoppedSince(store: Store, run: LaneRunRow, at: string): boolean {
+  if (openLaneStop(store, run) !== undefined || lastEvent(store, LANE_STOP_EVENT, run, at) > 0) return true;
+  const stopped = lastEvent(store, LANE_STOP_EVENT, run);
+  if (lastEvent(store, LANE_AUTH_EVENT, run) > stopped) return true;
+  // The owner's Stop of the coordinator that the watch hasn't acted on yet.
+  return stopped === 0 && ["owner_stop", "owner_kill"].includes(endReason(store, run.coordinator_session) ?? "");
+}
+
+/**
+ * Start the stop `run`'s lanes are owed, if any, off this pass: one never tried (the coordinator ended by the owner's Stop
+ * or Kill, a lane on a key, or the kill switch), or the next try of one that is not done (D311). Read from the ledger, so
+ * a stop a kernel restart cut short is still owed after it. Answers whether one is owed.
+ */
+function laneStopDue(store: Store, sessions: LaneWatchSessions, run: LaneRunRow, at: Date, deps: StopLaneDeps): boolean {
+  // A try can take minutes, so its record is dated when it ends: the next one waits from there.
+  const began = Date.now();
+  const now = (): Date => new Date(at.getTime() + Date.now() - began);
+  const coord = sessions.getSession(run.coordinator_session);
+  const ended = coord === undefined || isTerminalStatus(coord.status as SessionStatus);
+  const lastStop = lastEvent(store, LANE_STOP_EVENT, run);
+  // The kill switch: `stop-all` stops the lanes itself, once every session ended; this finishes one that was cut short.
+  const halt = killSwitchState(store);
+  if (halt.since !== null && ended && lastEvent(store, LANE_STOP_EVENT, run, halt.since) === 0) {
+    void stopRunLanes(store, sessions, run, "kill", "stop_all", deps, { now });
+    return true;
+  }
+  // A lane on a key: the coordinator is killed first, so that it starts no lane meanwhile.
+  const before = (): Promise<unknown> => (ended ? Promise.resolve() : sessions.stopSession(run.coordinator_session, { mode: "kill" }));
+  if (lastEvent(store, LANE_AUTH_EVENT, run) > lastStop) {
+    void stopRunLanes(store, sessions, run, "kill", LANE_AUTH_EVENT, deps, { now, before });
+    return true;
+  }
+  const again = openLaneStop(store, run);
+  if (again !== undefined && (ended || again.why === LANE_AUTH_EVENT)) {
+    if (at.getTime() - Date.parse(again.at) >= LANE_STOP_RETRY_MS) void stopRunLanes(store, sessions, run, again.mode, again.why, deps, { again, now, before });
+    return true;
+  }
+  const reason = ended && lastStop === 0 ? endReason(store, run.coordinator_session) : null;
+  if (reason !== "owner_stop" && reason !== "owner_kill") return false;
+  void stopRunLanes(store, sessions, run, reason === "owner_kill" ? "kill" : "stop", reason, deps, { now });
+  return true;
+}
+
+/** The stops every open run is owed (`laneStopDue`), without the rest of the watch: while the kill switch has the loop stopped. */
+export function laneStopsDue(store: Store, sessions: LaneWatchSessions, at: Date, deps: StopLaneDeps = realStopDeps): void {
+  for (const run of openLaneRuns(store)) laneStopDue(store, sessions, run, at, deps);
+}
+
+/**
+ * While the kill switch is on the loop is stopped, and the lane watch with it: this timer goes on with the lane stops
+ * then, a kernel started with the switch on included. Answers what ends it.
+ */
+export function startLaneStopTimer(store: Store, sessions: LaneWatchSessions, now: () => Date, deps: StopLaneDeps = realStopDeps): () => void {
+  const timer = setInterval(() => {
+    try {
+      if (killSwitchState(store).engaged) laneStopsDue(store, sessions, now(), deps);
+    } catch {
+      // The store can't be read now: the next turn reads it again.
+    }
+  }, LANE_WATCH_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 /** One pass of the watch (steps 1 to 4). Stops run off the pass; the pass never awaits them. */
 export function watchLanes(store: Store, sessions: LaneWatchSessions, at: Date, deps: StopLaneDeps = realStopDeps): void {
   linkLaneRuns(store, at);
@@ -317,19 +347,11 @@ export function watchLanes(store: Store, sessions: LaneWatchSessions, at: Date, 
       const payload = { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, sessions: bad.slice(0, 10) };
       appendEvent(store, LANE_AUTH_EVENT, ref, payload, at.toISOString());
       appendEvent(store, "notify", ref, { reason: LANE_AUTH_EVENT, ...payload }, at.toISOString());
-      void sessions.stopSession(run.coordinator_session, { mode: "kill" }).catch(() => undefined);
-      void stopRunLanes(store, sessions, run, "kill", LANE_AUTH_EVENT, deps);
-      continue;
     }
-    // Step 4: the coordinator ended by the owner's Stop or Kill: stop its lanes, once per coordinator session.
-    const coord = sessions.getSession(run.coordinator_session);
-    if (coord !== undefined && isTerminalStatus(coord.status as SessionStatus)) {
-      const reason = endReason(store, run.coordinator_session);
-      if ((reason === "owner_stop" || reason === "owner_kill") && !seen(store, LANE_STOP_EVENT, run.id, run.coordinator_session)) {
-        void stopRunLanes(store, sessions, run, reason === "owner_kill" ? "kill" : "stop", reason, deps);
-      }
-    }
-    // Settle: the parent run reads done and this pass added nothing new.
+    // Step 4, and the stop step 3 asks for.
+    const stopping = laneStopDue(store, sessions, run, at, deps);
+    // Settle: the parent run reads done, no stop of it is under way and this pass added nothing new.
+    if (stopping) continue;
     try {
       const text = readFileSync(join(run.checkout, ".supervisor", "automate", `${run.parent_run_id}.md`), "utf8");
       if (parseRunFile(run.parent_run_id, text)?.status === "done" && scanLaneRun(store, run, at) === 0) {

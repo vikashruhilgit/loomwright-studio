@@ -44,7 +44,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { appendEvent } from "../loop/internal.js";
-import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
+import { runLaunchOf } from "../automate/run-sessions.js";
+import { projectBlock } from "./removed-project.js";
 import type { Store } from "../store/store.js";
 import { LANE_WATCH_MS, openLaneRuns, parallelParents } from "./lane-watch.js";
 import { firstLine, runScript } from "./lanes.js";
@@ -58,8 +59,6 @@ export const AUTO_RESUME_FAILED_EVENT = "loomwright_auto_resume_failed";
 export const AUTO_RESUME_SCAN_MS = 5 * 60_000;
 /** One scan's ceiling: it may run `lane-launch` once per lane, each bounded by Loomwright. */
 export const AUTO_RESUME_TIMEOUT_MS = 10 * 60_000;
-/** The cockpit command whose Automate mode the scan respects (as D63's wake). */
-const AUTOMATE_ACTION = "automate";
 /** The most lines and characters per line kept from one scan. */
 const MAX_LINES = 50;
 const MAX_LINE = 300;
@@ -135,13 +134,11 @@ export type AutoResumeOutcome =
   | { readonly checkout: string; readonly ran: true; readonly trigger: AutoResumeTrigger; readonly installed: string | null; readonly exit: number | null; readonly lines: readonly string[] }
   | { readonly checkout: string; readonly ran: false; readonly why: string };
 
-/** The kernel's own off switches for `checkout` (the kill switch, Manual mode), or `undefined`. Reads only. */
-function blockOf(store: Store, checkout: string, deps: Pick<AutoResumeDeps, "killSwitchEngaged">): string | undefined {
+/** The kernel's own off switches for `target` (the kill switch, Manual mode, a removed project), or `undefined`. Reads only. */
+function blockOf(store: Store, target: AutoResumeTarget, deps: Pick<AutoResumeDeps, "killSwitchEngaged">): string | undefined {
   if ((deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)))()) return "kill_switch";
-  const want = resolve(checkout);
-  const ws = store.prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id").all().find((w) => resolve(w.path) === want);
-  if (ws !== undefined && readLoomwrightActionMode(store, ws.id, AUTOMATE_ACTION) === "manual") return "automate_mode_manual";
-  return undefined;
+  const project = runLaunchOf(store, target.coordinator_session)?.run.workspace_id;
+  return projectBlock(store, target.checkout, typeof project === "number" ? project : undefined);
 }
 
 /** The payload of the last `kind` event recorded for `checkout`, as text, for the repeat check. */
@@ -174,7 +171,7 @@ export async function scanCheckout(store: Store, target: AutoResumeTarget, trigg
   const at = (): string => deps.now().toISOString();
   let installed: string | null = null;
   try {
-    const block = blockOf(store, target.checkout, deps);
+    const block = blockOf(store, target, deps);
     if (block !== undefined) return { checkout: target.checkout, ran: false, why: block };
     const install = deps.activeInstall(target.checkout);
     if (install === undefined) {

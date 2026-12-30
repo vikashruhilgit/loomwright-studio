@@ -38,6 +38,8 @@ export interface SettingsCommandFlags {
   readonly offline: boolean;
   /** The preferences bridge answered (the app's own settings can be read and changed). */
   readonly prefsReady: boolean;
+  /** The kernel answered whether notifications are on (D313: the switch is the kernel's). */
+  readonly notificationsReady: boolean;
 }
 
 /** What the two toggles currently are (`undefined` before the preferences were read), for their titles. */
@@ -92,7 +94,7 @@ export function settingsCommands(flags: () => SettingsCommandFlags, handlers: ()
       title: toggleTitle("notifications", state.notifications),
       group: SETTINGS_GROUP,
       keywords: ["notify", "alerts", "banner"],
-      enabled: prefs,
+      enabled: () => flags().notificationsReady && !flags().offline,
       run: () => handlers().toggleNotifications(),
     },
   ];

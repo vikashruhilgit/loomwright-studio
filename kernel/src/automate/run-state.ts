@@ -43,7 +43,7 @@
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
-import { isLaneDirOf, isRunId, psRead, readLaneTable, readLanesOf, shownLaneState } from "../loomwright/lanes.js";
+import { isLaneDirOf, isRunId, psShared, readLaneTable, readLanesOf, shownLaneState } from "../loomwright/lanes.js";
 import { countsWithTries, readLaneTries } from "../loomwright/lane-tries.js";
 import type { LanePutOff } from "../loomwright/lane-tries.js";
 import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
@@ -452,7 +452,7 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
         continue;
       }
       // A lane table this cannot read fails the whole read closed: a run whose lanes may be working is never read idle.
-      const lanes = readLanesOf(checkout, runId, opts.ps ?? psRead, opts.nowMs ?? Date.now());
+      const lanes = readLanesOf(checkout, runId, opts.ps ?? psShared, opts.nowMs ?? Date.now());
       if (lanes === undefined) return { ok: false, reason: "lane_table_unreadable" };
       const table = readLaneTable(checkout, runId);
       if (table === undefined) return { ok: false, reason: "lane_table_unreadable" };

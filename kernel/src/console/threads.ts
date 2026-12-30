@@ -245,6 +245,8 @@ export interface ThreadFigures {
   readonly latest_reply_tokens: number | null;
   /** The summary file's size in tokens, an ESTIMATE (characters / 4, rounded up); null when the thread has no summary file. */
   readonly summary_estimated_tokens: number | null;
+  /** The thread this one was summarized into (`brain_threads.summarized_into`), null while it was not. */
+  readonly summarized_into: number | null;
 }
 
 /** An event card: one kernel-written line about one `events` row. */
@@ -530,6 +532,7 @@ export function threadFiguresOf(store: Store, thread: number): ThreadFigures {
     messages: counted.messages,
     latest_reply_tokens: counted.session === null ? null : (latestSessionContext(store, counted.session)?.tokens ?? null),
     summary_estimated_tokens: summaryChars === null ? null : Math.ceil(summaryChars / 4),
+    summarized_into: threadLinks(store, thread)?.summarized_into ?? null,
   };
 }
 

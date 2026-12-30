@@ -16,6 +16,7 @@ import type { BudgetAuth } from "../src/budget/index.js";
 import { admissionFor } from "../src/kernel.js";
 import { SessionManager } from "../src/sessions/index.js";
 import type { ResumeSessionParams } from "../src/sessions/index.js";
+import { setNotifications } from "../src/notifications/index.js";
 import { Store } from "../src/store/index.js";
 import { AUTH, insertSession, rateLimitEvent, testEnv } from "./budget-helpers.js";
 import type { TestEnv } from "./budget-helpers.js";
@@ -121,11 +122,19 @@ describe("the session manager runs each session on its own provider (D60)", () =
     // The lane command env follows the session's provider: a run's lanes inherit no key.
     expect(manager.laneCommandEnv(runH.id)).not.toHaveProperty("ANTHROPIC_API_KEY");
     expect(manager.laneCommandEnv(wrightH.id).ANTHROPIC_API_KEY).toBe("sk-ant-studio");
+    // D313: with the owner's notifications off, neither a new session nor a lane shows Loomwright's own banners.
+    expect(fakes.calls[0]?.options.env).not.toHaveProperty("LOOMWRIGHT_DESKTOP_NOTIFICATIONS");
+    setNotifications(store, false, new Date());
+    expect(manager.laneCommandEnv(runH.id).LOOMWRIGHT_DESKTOP_NOTIFICATIONS).toBe("0");
+    const quiet = await manager.startSession(startParams(tmp));
+    await vi.waitFor(() => expect(manager.getSession(quiet.id)?.status).toBe("running"));
+    expect(fakes.calls[2]?.options.env?.LOOMWRIGHT_DESKTOP_NOTIFICATIONS).toBe("0");
+    setNotifications(store, true, new Date());
     await manager.stopAll({ mode: "shutdown" });
     await runH.done;
     await manager.resumeSession(runH.id, { ...resume, cwd: tmp });
     await manager.stopAll();
-    expect(fakes.calls[2]?.options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(fakes.calls[3]?.options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
   });
 
   it("with no run provider, a run launch uses the session provider; a row recorded on a provider this kernel lacks is never resumed on another", async () => {

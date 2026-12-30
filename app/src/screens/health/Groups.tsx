@@ -13,6 +13,7 @@ import { useKept } from "../../shell/navigation";
 import { send, usePolledRead } from "../loomwright/cockpit-api";
 import { About } from "./About";
 import { KillControl } from "./HealthActions";
+import { Stuck } from "./Stuck";
 import { oldAge } from "./gauge-model";
 import { GROUPS_POLL_MS, GROUPS_REFRESHING_MS, MEMBERS_SHOWN, countText, formatCpu, groupFacts, groupTitle, groupsAbout, inLinux, linesOf, membersOf, processKey, programOf, starterText } from "./groups-model";
 import type { Line } from "./groups-model";
@@ -185,7 +186,7 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
       <div className="health-section-head">
         <h2 className="health-heading">{heading}</h2>
         <About label="About this list" testId={IDS.processesAbout}>
-          {groupsAbout()}
+          {groupsAbout(groups?.stuck?.after_min)}
         </About>
       </div>
       {none && latest === undefined ? <p className="health-detail">Reading the processes…</p> : null}
@@ -209,6 +210,7 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
         <OldList old={old} />
       )}
       {reading.processes_note === null ? null : <p className="health-detail">{`Leftovers could not be looked for: ${reading.processes_note}`}</p>}
+      {none ? null : <Stuck reading={groups.stuck} home={home} />}
       {lines.length + loose.length === 0 ? null : (
         <table className="health-table health-groups">
           <thead>

@@ -12,7 +12,9 @@ import type { Store } from "../store/store.js";
 import { isLaneDirOf, laneScriptOf, psRead, readLaneTable, readLanesOf, runScript } from "./lanes.js";
 import type { PsRead, ScriptRun } from "./lanes.js";
 import { networkRetryOutcome } from "./lane-network-retry.js";
+import { lanesStoppedSince } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
+import { pageRunRemoved } from "./removed-project.js";
 
 export interface SetupLaneDeps {
   readonly run?: ScriptRun;
@@ -31,13 +33,15 @@ export function laneFolderOf(checkout: string, runId: string, lane: string): str
 /** `held`: Loomwright said it started nothing for now: the computer is busy, or the lane is on hold. `no`: it didn't start it, or wasn't asked. */
 export type LaneRestart = "started" | "held" | "no";
 
-/** Start `lane` of the linked run `runId` again. */
-export async function restartSetupLane(store: Store, checkout: string, runId: string, lane: string, deps: SetupLaneDeps): Promise<LaneRestart> {
+/** Start `lane` of the linked run `runId` again, which stopped for its setup at `at`. */
+export async function restartSetupLane(store: Store, checkout: string, runId: string, lane: string, at: string | null, deps: SetupLaneDeps): Promise<LaneRestart> {
   try {
     const run = store
       .prepare<[string, string], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE checkout = ? AND parent_run_id = ?")
       .get(resolvedPath(checkout), runId);
     if (run === undefined || run.settled_at !== null || run.owner_command === "") return "no";
+    // D313: nothing of a removed project starts. D311: nor does a lane that was stopped since, or whose stop is still tried.
+    if (pageRunRemoved(store, run.coordinator_session) || lanesStoppedSince(store, run, at ?? "")) return "no";
     const row = readLaneTable(run.checkout, runId)?.find((t) => t.lane === lane);
     if (row === undefined || !isRunId(row.run_id) || !isLaneDirOf(row.path, run.checkout, runId)) return "no";
     // A lane that was held keeps that word until it starts.

@@ -5,7 +5,7 @@ import { type Failure, safeWords } from "../../components/Failure/failure-model"
 
 /** Sessions that were over before the stop (as `studio stop --all` reads them, `kernel/src/cli/index.ts`). */
 const ALREADY_ENDED: ReadonlySet<unknown> = new Set(["completed", "interrupted", "failed:auth"]);
-/** The lane outcomes that leave nothing running (`LaneStopOutcome`, `kernel/src/loomwright/lanes.ts`). */
+/** The lane outcomes that leave nothing running, so not `started_again` (`LaneStopOutcome`, `kernel/src/loomwright/lanes.ts`). */
 const LANE_STOPPED: ReadonlySet<unknown> = new Set(["removed", "stopped", "not_running"]);
 /** The most named in the sentence; the details name them all. */
 const MAX_NAMED = 3;

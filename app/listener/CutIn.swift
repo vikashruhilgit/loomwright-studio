@@ -9,7 +9,7 @@ enum CutIn {
   /// Said to show one is listening, not to say something.
   private static let listening = Set("yeah yes yep yup mm mmm mhm hm hmm huh uh um ah oh ok okay right sure i see".split(separator: " ").map(String.init))
   /// These end the voice by themselves; any other word needs a second one beside it.
-  private static let alone = Set(["wait", "no", "hold", "sorry", "wright"])
+  private static let alone = Set(["wait", "no", "hold", "sorry", "wright", "mute"])
 
   /// Words somebody refuses with, beside those.
   private static let refusing = Set("stop dont not nope nah never cancel leave hang wrong moment end finish".split(separator: " ").map(String.init))
