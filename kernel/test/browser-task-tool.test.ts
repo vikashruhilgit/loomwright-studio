@@ -650,12 +650,14 @@ describe("the owner sends parts of a page to Wright (D302)", () => {
     const reading = last();
     const content = (reading.prompts[0] as unknown as { readonly message: { readonly content: readonly Record<string, unknown>[] } }).message.content;
     expect(content[1]).toMatchObject({ source: { data: drawing.picture.data } });
-    expect(String(content[0]?.text)).toContain("Picture 1 shows the page as the owner saw it, 400 × 300 points");
+    expect(String(content[0]?.text)).toContain("Picture 1 shows the page as the owner saw it, 400 × 300 pixels");
     expect(String(content[0]?.text)).toContain("Only these words on it are the owner's:\n- Move this up here\n");
     expect(messages()[0]).toMatchObject({ detail: "page_parts: 0 0 drawn harbourbooks.test" });
     await (toolsOf(reading).kernel_look_report as Tool).handler({ report: "Done." }, {});
     await finish(reading, "");
-    expect(promptOf(await told(2))).toContain("the owner sent a picture of a page with their drawing on it along");
+    const back = promptOf(await told(2));
+    expect(back).toContain("It read what the owner sent of a page.");
+    expect(back).toContain("the owner sent a picture of a page with their drawing on it along");
     for (const gone of ["up here", drawing.picture.data.slice(0, 80)]) expect(everything()).not.toContain(gone);
     // Beside a part, it is the picture after the part's.
     expect(partsGiven({ address: null, parts: [{ ...BUTTON, kind: "button", picture: { type: "image/png", data: "", width: 10, height: 10 } }], gaps: [], drawing: { picture: { type: "image/png", data: "", width: 1_200, height: 832 }, words: [] } }).prompt("?")).toMatch(/Picture 1 shows it[\s\S]*Picture 2 shows the page[\s\S]*\(none\)/);

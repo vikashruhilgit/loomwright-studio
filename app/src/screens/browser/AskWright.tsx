@@ -184,6 +184,8 @@ function AskPopup({ api, tab, address, cut, parts, gaps, drawings, button, onClo
     for (const name of ["browserTasks", "thread:wright", "messages"] as const) store.refetch(name);
     if (result?.ok === true) {
       gone.current = [...parts, ...gaps, ...drawings].map((one) => one.id);
+      // Closed meanwhile, so nothing below will take them out.
+      if (box.current === null) takeOut(api, gone.current);
       return setSent(result.body.message);
     }
     setTrouble(failed(result, { ...(what === "parts" ? { action: "Send parts of a page to Wright", request: "POST /browser/read-parts" as const } : given === undefined ? { action: "Send a page's address to Wright", request: "POST /browser/ask-wright" as const } : { action: "Send a page's text to Wright", request: "POST /browser/read-page" as const }), undone: "nothing was sent", check: "Look in Chat before you send it again.", refused: (code) => (what === "parts" && code === "text_over_limit" ? "This is more than the tokens you allow for one browser task. You can take something out, or change that in Team, under Edit. Nothing was sent." : Object.hasOwn(REFUSED, code) ? REFUSED[code] : undefined) }).text);

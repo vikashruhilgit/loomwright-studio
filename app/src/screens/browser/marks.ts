@@ -13,7 +13,9 @@ export type Mark =
 /** As the kernel takes them (`kernel/src/browser/page-parts.ts`). */
 export const WORDS_MAX = 20;
 export const WORD_MAX = 200;
+/** A larger picture is made smaller on its way to some models: over this many points on a side, or this many tokens of 28 points square. */
 const SIDE_MAX = 1_568;
+const TOKENS_MAX = 1_568;
 const DATA_MAX = 450_000;
 
 export const LETTERS = 18;
@@ -86,12 +88,19 @@ export function paint(pen: CanvasRenderingContext2D, marks: readonly Mark[]): vo
   }
 }
 
+/** How much smaller a picture of this size has to be for Claude to get it as it is. */
+export function fitting(width: number, height: number): number {
+  let size = Math.min(1, SIDE_MAX / Math.max(width, height));
+  while (Math.ceil(Math.round(width * size) / 28) * Math.ceil(Math.round(height * size) / 28) > TOKENS_MAX) size *= 0.99;
+  return size;
+}
+
 /** The whole still with the marks on it, or null where none small enough can be made. */
 export async function drawnOn({ picture, width, height }: Pick<Still, "picture" | "width" | "height">, marks: readonly Mark[]): Promise<Crop | null> {
   const image = new Image();
   image.src = picture;
   await image.decode();
-  let size = Math.min(1, SIDE_MAX / Math.max(width, height));
+  let size = fitting(width, height);
   for (let tries = 0; tries < 4; tries++, size *= 0.8) {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * size));

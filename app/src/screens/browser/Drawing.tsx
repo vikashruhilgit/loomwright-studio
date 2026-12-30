@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
 import { Glyph } from "../../components/Glyph";
+import { ownLine } from "../../api/hidden-characters";
 import { DRAW } from "./glyphs";
 import type { Still } from "./held";
 import { INKS, LETTERS, WORDS_MAX, WORD_MAX, again, back, isMark, paint, standing, withMark, wordsOf } from "./marks";
@@ -26,11 +27,13 @@ interface Props {
   readonly hand: Hand;
   readonly onDrawing: (drawing: Drawing) => void;
   readonly onHand: (hand: Hand) => void;
+  /** The picture is being made: nothing more is drawn on it. */
+  readonly off: boolean;
 }
 
-export function DrawTools({ drawing, hand, onDrawing, onHand }: Props) {
+export function DrawTools({ drawing, hand, onDrawing, onHand, off }: Props) {
   const button = (label: string, glyph: ReactNode, press: () => void, more: { readonly pressed?: boolean; readonly off?: boolean } = {}): ReactNode => (
-    <button key={label} type="button" className="draw-tool" aria-label={label} title={label} aria-pressed={more.pressed} disabled={more.off} onClick={press}>
+    <button key={label} type="button" className="draw-tool" aria-label={label} title={label} aria-pressed={more.pressed} disabled={off || more.off} onClick={press}>
       <Glyph className="held-glyph">{glyph}</Glyph>
     </button>
   );
@@ -41,7 +44,7 @@ export function DrawTools({ drawing, hand, onDrawing, onHand }: Props) {
       </div>
       <div role="group" aria-label="Colour">
         {(Object.keys(INKS) as Ink[]).map((ink) => (
-          <button key={ink} type="button" className="draw-ink" aria-label={`${ink.charAt(0).toUpperCase()}${ink.slice(1)}`} title={`${ink.charAt(0).toUpperCase()}${ink.slice(1)}`} aria-pressed={hand.ink === ink} onClick={() => onHand({ ...hand, ink, hidden: false })}>
+          <button key={ink} type="button" className="draw-ink" aria-label={`${ink.charAt(0).toUpperCase()}${ink.slice(1)}`} title={`${ink.charAt(0).toUpperCase()}${ink.slice(1)}`} aria-pressed={hand.ink === ink} disabled={off} onClick={() => onHand({ ...hand, ink, hidden: false })}>
             <span style={{ background: INKS[ink] }} />
           </button>
         ))}
@@ -61,10 +64,12 @@ function spot(event: PointerEvent<HTMLElement>, { width, height }: Still): Spot 
   return [Math.max(0, Math.min(width, event.clientX - at.left)), Math.max(0, Math.min(height, event.clientY - at.top))];
 }
 
-export function Sheet({ still, drawing, hand, onDrawing, onHand }: Props & { readonly still: Still }) {
+export function Sheet({ still, drawing, hand, onDrawing, onHand, off, onTyping }: Props & { readonly still: Still; readonly onTyping: (typing: boolean) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const [now, setNow] = useState<Mark | undefined>(undefined);
+  /** The same at once: several moves can come before it is drawn again. */
+  const latest = useRef<Mark | undefined>(undefined);
   /** Where words are being typed. */
   const [at, setAt] = useState<Spot | undefined>(undefined);
   const [typed, setTyped] = useState("");
@@ -100,10 +105,18 @@ export function Sheet({ still, drawing, hand, onDrawing, onHand }: Props & { rea
   const end = (keep: boolean): void => {
     if (!writing.current) return;
     writing.current = false;
-    const words = typed.replace(/\s+/g, " ").trim();
+    const words = ownLine(typed);
     if (keep && at !== undefined && words !== "") onDrawing(withMark(drawing, { tip: "text", ink: hand.ink, at, words, room: still.width - 8 }));
     setAt(undefined);
     setTyped("");
+    onTyping(false);
+  };
+  const set = (mark: Mark | undefined): void => setNow((latest.current = mark));
+  const drawTo = (event: PointerEvent<HTMLElement>): void => {
+    const mark = latest.current;
+    if (mark === undefined || mark.tip === "text") return;
+    const here = spot(event, still);
+    set(mark.tip === "box" ? { ...mark, to: here } : { ...mark, path: [...mark.path, here] });
   };
   return (
     <div className="held-layer">
@@ -116,26 +129,28 @@ export function Sheet({ still, drawing, hand, onDrawing, onHand }: Props & { rea
         role="img"
         data-testid="draw-sheet"
         onPointerDown={(event) => {
-          if (event.button !== 0) return;
+          if (event.button !== 0 || off) return;
           event.preventDefault();
           if (hand.hidden) onHand({ ...hand, hidden: false });
           // A press beside the words ends them.
           if (at !== undefined) return end(true);
           const here = spot(event, still);
-          if (hand.tip === "text") return full ? undefined : setAt(here);
+          if (hand.tip === "text") {
+            if (full) return;
+            onTyping(true);
+            return setAt(here);
+          }
           event.currentTarget.setPointerCapture?.(event.pointerId);
-          setNow(hand.tip === "box" ? { tip: "box", ink: hand.ink, from: here, to: here } : { tip: hand.tip, ink: hand.ink, path: [here] });
+          set(hand.tip === "box" ? { tip: "box", ink: hand.ink, from: here, to: here } : { tip: hand.tip, ink: hand.ink, path: [here] });
         }}
-        onPointerMove={(event) => {
-          if (now === undefined || now.tip === "text") return;
-          const here = spot(event, still);
-          setNow(now.tip === "box" ? { ...now, to: here } : { ...now, path: [...now.path, here] });
+        onPointerMove={drawTo}
+        onPointerUp={(event) => {
+          drawTo(event);
+          const mark = latest.current;
+          if (mark !== undefined && isMark(mark)) onDrawing(withMark(drawing, mark));
+          set(undefined);
         }}
-        onPointerUp={() => {
-          if (now !== undefined && isMark(now)) onDrawing(withMark(drawing, now));
-          setNow(undefined);
-        }}
-        onPointerCancel={() => setNow(undefined)}
+        onPointerCancel={() => set(undefined)}
       />
       {at === undefined ? null : (
         <input
