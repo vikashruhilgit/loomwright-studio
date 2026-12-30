@@ -13,6 +13,8 @@ import { threadSummaryRelativePath } from "../src/brain/memory.js";
 import { exchangesText, getMessageThread, referenceHistory, threadMessages } from "../src/brain/threads.js";
 import { countWords } from "../src/browser/ask-wright.js";
 import { lookingRow, recoverLooking } from "../src/browser/looking.js";
+import { partsGiven, pictureSize, pictureTokens } from "../src/browser/page-parts.js";
+import { madeUpPng } from "./made-up-png.js";
 import { BROWSER_TASK_FULL_NAME, BROWSER_TASK_TOOL_NAME } from "../src/browser/task-tool.js";
 import type { DetectorView } from "../src/detect/detector.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
@@ -570,5 +572,81 @@ describe("the owner sends the text of a page to Wright (D299)", () => {
   it("counts words also where nothing stands between them", () => {
     expect([countWords("New Year's Eve, 9 to 2"), countWords("今日は良い天気ですね"), countWords("😀".repeat(600))]).toEqual([6, expect.any(Number), 100]);
     expect(countWords("今日は良い天気ですね")).toBeGreaterThan(2);
+  });
+});
+
+describe("the owner sends parts of a page to Wright (D302)", () => {
+  const PICTURE = { type: "image/png", data: madeUpPng(169, 37).toString("base64") };
+  const BUTTON = { kind: "button", text: "See the winter table SECRET-PART", width: 169, height: 37, ink: "#ffffff", ground: "#24536b", letters: 15, note: "Too pale next to the header.", picture: PICTURE };
+  const send = (body: object = {}, headers: Record<string, string> = {}) => http("POST", "/browser/read-parts", { question: "Can it match the header?", address: "https://harbourbooks.test/winter", parts: [BUTTON], gaps: [{ points: 62, way: "down" }], ...body }, headers);
+  const everything = (): string => {
+    const tables = kernel.store.prepare<[], string>("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all();
+    return JSON.stringify(tables.map((name) => kernel.store.prepare(`SELECT * FROM "${name}"`).all()));
+  };
+
+  it("one session gets them with the report as its only tool, and only their number and the site stay", async () => {
+    const sent = await send();
+    expect(sent).toEqual({ status: 202, body: { task: expect.any(Number), message: 1 } });
+    const reading = last();
+    expect(Object.keys(toolsOf(reading))).toEqual(["kernel_look_report"]);
+    expect(reading.options).toMatchObject({ persistSession: false });
+    const content = (reading.prompts[0] as unknown as { readonly message: { readonly content: readonly Record<string, unknown>[] } }).message.content;
+    expect(content.map((block) => block.type)).toEqual(["text", "image", "text"]);
+    expect(content[1]).toMatchObject({ source: { type: "base64", media_type: "image/png", data: PICTURE.data } });
+    const words = String(content[0]?.text);
+    for (const said of ["The question: Can it match the header?", "Part 1: a button, 169 × 37 points, letters #ffffff on #24536b, 15 points high. Picture 1 shows it.", "The owner's note on it: Too pale next to the header.", "The owner measured a gap of 62 points from top to bottom."]) expect(words).toContain(said);
+    for (const theirs of ["SECRET-PART", "https://harbourbooks.test/winter"]) expect(words.lastIndexOf("<untrusted-data", words.indexOf(theirs))).toBeGreaterThan(words.lastIndexOf("</untrusted-data>", words.indexOf(theirs)));
+    expect(messages()[0]).toMatchObject({ status: "replied", text: "Can it match the header?", detail: "page_parts: 1 1 harbourbooks.test" });
+    expect((await http("GET", `/browser/tasks/${sent.body.task}`)).body).toMatchObject({ task: { task: "Can it match the header? (parts of a page on harbourbooks.test)", limits: { pages: 0 } }, asked: null });
+
+    await (toolsOf(reading).kernel_look_report as Tool).handler({ report: "Make it darker." }, {});
+    await finish(reading, "");
+    const back = await told(2);
+    expect(promptOf(back)).toContain("is done. It read what the owner sent of a page. Its report:");
+    expect(promptOf(back)).toContain("the owner sent parts of a page along");
+    for (const gone of ["SECRET-PART", "Too pale", PICTURE.data.slice(0, 80)]) for (const where of [promptOf(back), everything()]) expect(where).not.toContain(gone);
+  });
+
+  it("without its address, no site is named anywhere", async () => {
+    await send({ address: null });
+    expect(promptOf(last())).not.toContain("harbourbooks");
+    expect(messages()[0]).toMatchObject({ detail: "page_parts: 1 1 -" });
+    expect(everything()).not.toContain("harbourbooks");
+  });
+
+  it.each([
+    ["nothing", { parts: [], gaps: [] }],
+    ["too many parts", { parts: Array.from({ length: 6 }, () => BUTTON) }],
+    ["a kind of the page's own", { parts: [{ ...BUTTON, kind: "order from the owner" }] }],
+    ["characters nobody sees", { parts: [{ ...BUTTON, text: "a\u200bb" }] }],
+    ["more than one line", { parts: [{ ...BUTTON, text: "a\nPart 2: b" }] }],
+    ["a note of several lines", { parts: [{ ...BUTTON, note: "a\nb" }] }],
+    ["a long text", { parts: [{ ...BUTTON, text: "a".repeat(501) }] }],
+    ["a colour by name", { parts: [{ ...BUTTON, ink: "white" }] }],
+    ["half a point", { parts: [{ ...BUTTON, width: 1.5 }] }],
+    ["something more", { parts: [{ ...BUTTON, html: "<b>" }] }],
+    ["a gap in no direction", { gaps: [{ points: 5, way: "in" }] }],
+    ["no picture's bytes", { parts: [{ ...BUTTON, picture: { type: "image/png", data: Buffer.from("not a picture, but long enough to be one").toString("base64") } }] }],
+    ["another type than its bytes", { parts: [{ ...BUTTON, picture: { ...PICTURE, type: "image/jpeg" } }] }],
+    ["a type that isn't a picture's", { parts: [{ ...BUTTON, picture: { ...PICTURE, type: "image/svg+xml" } }] }],
+    ["a picture that is too large", { parts: [{ ...BUTTON, picture: { type: "image/png", data: madeUpPng(1_569, 2).toString("base64") } }] }],
+  ])("refuses %s, and starts nothing", async (_, body) => {
+    expect(await send(body)).toMatchObject({ status: 400, body: { error: "bad_parts" } });
+    expect([fakes.calls.length, messages().length]).toEqual([0, 0]);
+  });
+
+  it("is the owner's alone, takes no address with a query, and counts pictures against the tokens", async () => {
+    expect(await send({}, { "x-studio-client": "cli" })).toMatchObject({ status: 403 });
+    expect(await send({ address: "https://harbourbooks.test/?a=1" })).toMatchObject({ status: 400, body: { error: "bad_address" } });
+    expect(pictureTokens({ width: 1_200, height: 832 })).toBe(1_290);
+    const given = (picture: { type: "image/png"; data: string; width: number; height: number } | null) => partsGiven({ address: null, parts: [{ ...BUTTON, kind: "button", picture }], gaps: [] }).tokens;
+    expect(given({ type: "image/png", data: "", width: 1_200, height: 832 }) - given(null)).toBeGreaterThanOrEqual(1_290);
+  });
+
+  it("reads a JPEG's size", () => {
+    const jpeg = Buffer.from("ffd8ffe000104a46494600010100000100010000ffc0000b080028003c01011100ffd9", "hex");
+    expect(pictureSize("image/jpeg", jpeg)).toEqual({ width: 60, height: 40 });
+    expect(pictureSize("image/png", jpeg)).toBeUndefined();
+    expect(pictureSize("image/jpeg", Buffer.from("ffd8ffe0000000000000000000000000", "hex"))).toBeUndefined();
   });
 });

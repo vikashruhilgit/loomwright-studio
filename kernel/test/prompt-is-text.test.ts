@@ -1,6 +1,6 @@
 // D301 on the real session manager, the real Agent SDK and its bundled program, with a stand-in for the model on this computer that
 // keeps each request: a session's prompt is only text. Every file here is made up.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -12,8 +12,10 @@ import { LOOKING_POLICY, READING_POLICY } from "../src/browser/looking.js";
 import { SessionManager } from "../src/sessions/index.js";
 import type { ToolPolicy } from "../src/sessions/index.js";
 import { ONLY_THE_PROMPT } from "../src/sessions/kernel-env.js";
+import type { SessionPicture } from "../src/sessions/prompt.js";
 import { LAST_LINE, userMessage } from "../src/sessions/prompt.js";
 import { Store } from "../src/store/index.js";
+import { madeUpPng } from "./made-up-png.js";
 import { makePluginDir, stubProvider } from "./session-fakes.js";
 
 const KEY = `sk-ant-api03-MADEUP${"x".repeat(80)}`;
@@ -77,9 +79,9 @@ afterAll(() => {
 });
 
 /** Runs one session and gives what the model was sent. */
-async function sent(prompt: string, policy: ToolPolicy, continueFrom?: number): Promise<{ readonly id: number; readonly request: string }> {
+async function sent(prompt: string, policy: ToolPolicy, continueFrom?: number, pictures?: readonly SessionPicture[]): Promise<{ readonly id: number; readonly request: string }> {
   requests = [];
-  const s = await manager.startSession({ agent: "tester", cwd: join(root, "ws"), model: "claude-haiku-4-5", permissionMode: "default", policy, prompt, ...(continueFrom === undefined ? {} : { continueFrom }) });
+  const s = await manager.startSession({ agent: "tester", cwd: join(root, "ws"), model: "claude-haiku-4-5", permissionMode: "default", policy, prompt, ...(pictures === undefined ? {} : { pictures }), ...(continueFrom === undefined ? {} : { continueFrom }) });
   expect(await s.done).toBe("completed");
   expect(requests).toHaveLength(1);
   return { id: s.id, request: requests[0] as string };
@@ -96,6 +98,22 @@ describe("a session's prompt is only text", () => {
     const next = await sent(`Again. ${WORDS}`, READS, first.id);
     expect(next.request).toContain(written(`Again. ${WORDS}`));
     expect(next.request).not.toContain(INSIDE);
+  }, 60_000);
+
+  it("a picture that goes along arrives byte for byte, once, and no file on this computer holds it (D302)", async () => {
+    const data = madeUpPng(300, 200).toString("base64");
+    const { request } = await sent(WORDS, READING_POLICY, undefined, [{ type: "image/png", data, width: 300, height: 200 }]);
+    expect(request.split(data)).toHaveLength(2);
+    expect(request).toContain(written(WORDS));
+    expect(request).not.toContain(INSIDE);
+    const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter((file) => file.isFile());
+    expect(files.length).toBeGreaterThan(5);
+    const bytes = Buffer.from(data, "base64");
+    for (const file of files) {
+      const held = readFileSync(join(file.parentPath, file.name));
+      expect(held.includes(data.slice(0, 200)) || held.includes(bytes), file.name).toBe(false);
+    }
+    await expect(manager.startSession({ agent: "tester", cwd: join(root, "ws"), model: "claude-haiku-4-5", permissionMode: "default", policy: READS, prompt: "Hi", pictures: [] })).rejects.toThrow("pictures go only to a session that looks");
   }, 60_000);
 
   it("the session's skills are still listed", async () => {

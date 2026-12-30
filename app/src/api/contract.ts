@@ -415,6 +415,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/browser/tasks/:id/stop", origin: "d230" },
   { method: "POST", path: "/browser/ask-wright", origin: "d230" },
   { method: "POST", path: "/browser/read-page", origin: "d230" },
+  { method: "POST", path: "/browser/read-parts", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
   { method: "PUT", path: "/power/keep-awake", origin: "d222" },
@@ -3104,6 +3105,7 @@ export interface ContractRouteMap {
   "POST /browser/tasks/:id/stop": Route<NoQuery, undefined, { readonly stopped: boolean }>;
   "POST /browser/ask-wright": Route<NoQuery, AskWrightBody, AskWrightResponse>;
   "POST /browser/read-page": Route<NoQuery, ReadPageBody, AskWrightResponse>;
+  "POST /browser/read-parts": Route<NoQuery, ReadPartsBody, AskWrightResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
   "GET /approvals/:id/standing-answer": Route<NoQuery, undefined, CardStandingResponse>;
@@ -6050,6 +6052,19 @@ export type OwnPageText =
   | { readonly ok: true; readonly site: string; readonly text: string; readonly words: number; /** The page is longer than what goes. */ readonly cut: boolean }
   | { readonly ok: false; readonly why: "password" | "forbidden" | "empty" | "unread" };
 
+/** A page of the owner's held still for them to pick parts of (D302): a picture of what is in sight, and what lies where on it. Fields and frames are covered in the picture. */
+export type OwnPageStill =
+  | {
+      readonly ok: true;
+      /** As `data:image/png;base64,…`, one pixel for each point. */
+      readonly picture: string;
+      readonly width: number;
+      readonly height: number;
+      /** From the outermost to the innermost. */
+      readonly parts: readonly (PagePart & { readonly at: WindowPlace })[];
+    }
+  | { readonly ok: false; readonly why: "password" | "forbidden" | "unread" };
+
 /** `window.api.ownTabs`. The main process has the pages; the window has what it draws around them. */
 export interface OwnTabsBridge {
   get(): Promise<OwnTabsState>;
@@ -6058,6 +6073,8 @@ export interface OwnTabsBridge {
   place(place: WindowPlace | null, cover: PageCover): Promise<boolean>;
   /** Reads the open tab's page once, for the owner to see, if it is still the one at `address`. Never a kept tab's. Optional: a window without it offers only the address. */
   read?(tab: number, address: string): Promise<OwnPageText>;
+  /** A picture of the open tab's page as it is in sight, and its parts, under the same conditions. */
+  still?(tab: number, address: string): Promise<OwnPageStill>;
   onState(listener: (state: OwnTabsState) => void): () => void;
 }
 
@@ -7422,6 +7439,39 @@ export interface ReadPageBody {
   readonly text: string;
   /** The page was longer, and only its beginning goes. */
   readonly cut: boolean;
+}
+
+/** What a part of a page is, in Studio's words. */
+export const PAGE_PART_KINDS = ["button", "link", "heading", "picture", "text", "list", "table", "menu", "section"] as const;
+export type PagePartKind = (typeof PAGE_PART_KINDS)[number];
+/** A part of a page of the owner's: what it is, what it says and how it looks. `text` is the page's own words. */
+export interface PagePart {
+  readonly kind: PagePartKind;
+  readonly text: string;
+  /** In points. */
+  readonly width: number;
+  readonly height: number;
+  /** As `#rrggbb`; null where there is none to name. */
+  readonly ink: string | null;
+  readonly ground: string | null;
+  readonly letters: number | null;
+}
+export interface PagePicture {
+  readonly type: "image/png" | "image/jpeg";
+  /** As base64. */
+  readonly data: string;
+}
+export interface PageGap {
+  readonly points: number;
+  readonly way: "across" | "down";
+}
+/** D302: `POST /browser/read-parts`: parts of that page that the owner picked, with a note and a picture each, and gaps they measured. The kernel keeps none of it. */
+export interface ReadPartsBody {
+  readonly question: string;
+  /** Null when the owner took it out. */
+  readonly address: string | null;
+  readonly parts: readonly (PagePart & { readonly note: string; readonly picture: PagePicture | null })[];
+  readonly gaps: readonly PageGap[];
 }
 export interface AskWrightResponse {
   readonly task: number;

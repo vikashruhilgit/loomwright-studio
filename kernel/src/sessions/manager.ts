@@ -56,6 +56,7 @@ import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { admittedScriptForm, LANE_SAMPLER, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
 import { userMessage } from "./prompt.js";
+import type { SessionPicture } from "./prompt.js";
 import { MCP_PROXY_SESSION_PREFIX, TOOL_SEARCH, builtInTools, listsOnlyAllowed, loadsOnDemand } from "./tool-list.js";
 import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, ONLY_THE_PROMPT, POWERSHELL_OFF, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, TOOL_DEFERRAL_ON, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
@@ -594,6 +595,8 @@ type ConsumeOutcome =
 interface LaunchConfig {
   readonly number: number;
   readonly prompt: string;
+  /** Of a start alone: they are kept nowhere, so a resume has none. */
+  readonly pictures?: readonly SessionPicture[];
   readonly model: string;
   /** The level to send (D197, `#effortOf`); null ⇒ one is saved but not sent; undefined ⇒ none is saved. */
   readonly effort: EffortLevel | null | undefined;
@@ -1328,6 +1331,8 @@ export class SessionManager {
     // D160: a malformed start reason is refused here, before admission or any row.
     storedStartReason(params.startReason);
     const policy = checkPolicy(params.policy);
+    // Only where the program writes no session file: that would keep them.
+    if (params.pictures !== undefined && (policy.looking !== true || params.prompt.startsWith("/"))) throw new SessionError("invalid_params", "pictures go only to a session that looks, beside words");
     // A continuation (`continueFrom`): the earlier session's checks, before Loomwright, admission or any row.
     const from = params.continueFrom === undefined ? undefined : this.#continuableRow(params);
 
@@ -1406,6 +1411,7 @@ export class SessionManager {
       attempt = this.#launch(live, {
         number: 1,
         prompt: params.prompt,
+        ...(params.pictures === undefined ? {} : { pictures: params.pictures }),
         model: params.model,
         effort: this.#effortOf(id, auth, params.model, params.effort),
         permissionMode,
@@ -2303,7 +2309,7 @@ export class SessionManager {
       ...config.sessionOptions,
     };
     attempt.query = this.#query({ prompt: attempt.input, options });
-    attempt.input.push(userMessage(config.prompt, attempt.promptUuid));
+    attempt.input.push(userMessage(config.prompt, attempt.promptUuid, config.pictures));
     return attempt;
   }
 

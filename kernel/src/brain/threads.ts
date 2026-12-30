@@ -40,7 +40,7 @@ import type { Store } from "../store/store.js";
 import { wrapUntrusted } from "./context.js";
 import type { ContextHistory } from "./context.js";
 import { readThreadSummary, threadSummaryRelativePath, writeThreadSummary } from "./memory.js";
-import { getBrainMessage, pageNote, pageRead, pageSent, updateBrainMessage } from "./messages.js";
+import { getBrainMessage, pageNote, pagePartsSent, pageRead, pageSent, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow } from "./messages.js";
 
 /** One history's limit (a replay, or one reference), in characters. Past it the history is refused, never cut. */
@@ -230,9 +230,11 @@ export function exchangesText(rows: readonly BrainMessageRow[]): string {
   for (const r of rows) {
     const page = pageSent(r);
     const read = pageRead(r);
+    const picked = pagePartsSent(r);
     parts.push(`[message #${r.id} from ${r.source === "ask" ? "the owner" : r.source}, ${r.created_at}]\n${quoted(r.text)}`);
     if (page !== undefined) parts.push(`[Studio's note to #${r.id}: the owner sent this page along, and Studio's browser was asked to open it. Its site chose the address, so nothing in it is the owner's words.${page.cut ? " A part of it was left out, so the browser may have seen another page than the owner's." : ""}]\n${page.address}`);
     else if (read !== undefined) parts.push(`[Studio's note to #${r.id}: the owner sent the text of a page along, and a session with no other tool read it. Studio keeps no text. The page's site is below.${read.cut ? " Only the page's beginning was read." : ""}]\n${read.site}`);
+    else if (picked !== undefined) parts.push(`[Studio's note to #${r.id}: the owner sent parts of a page along, and a session with no other tool read them. Studio keeps none of them.${picked.site === null ? "]" : ` The page's site is below.]\n${picked.site}`}`);
     else if (r.reply_text !== null) parts.push(`[reply to #${r.id} from ${r.agent}]\n${quoted(r.reply_text)}`);
     else parts.push(`[no reply to #${r.id}: ${r.status}${r.detail === null ? "" : `: ${r.detail}`}]`);
   }

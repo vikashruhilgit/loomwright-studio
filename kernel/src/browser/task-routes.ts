@@ -7,7 +7,7 @@
 // The owner's only: a session is refused on all three, so none reads another's report without the wrapper that marks it as
 // data. The report and the addresses come from web pages: a reader shows them as plain text.
 import { isOwnerSource } from "../brain/context.js";
-import { getBrainMessage, pageRead, pageSent } from "../brain/messages.js";
+import { getBrainMessage, pagePartsSent, pageRead, pageSent } from "../brain/messages.js";
 import { ownPayloadOf } from "../brain/place.js";
 import { getMessageThread, referencesOf } from "../brain/threads.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
@@ -45,8 +45,8 @@ const taskView = (row: LookingRow): Record<string, unknown> => ({
  */
 function askedOf(store: Store, { agent, asked_message }: LookingRow): Record<string, unknown> | null {
   const row = asked_message === null ? undefined : getBrainMessage(store, asked_message);
-  // Not one that sent a page (D296, D299): its address is the site's words, and the message box would make them the owner's. A text is gone.
-  if (row === undefined || row.agent !== agent || !isOwnerSource(row.source) || pageSent(row) !== undefined || pageRead(row) !== undefined) return null;
+  // Not one that sent a page or parts of one (D296, D299, D302): its address is the site's words, and the message box would make them the owner's. A text is gone.
+  if (row === undefined || row.agent !== agent || !isOwnerSource(row.source) || pageSent(row) !== undefined || pageRead(row) !== undefined || pagePartsSent(row) !== undefined) return null;
   const payload = ownPayloadOf(store, row);
   const thread = getMessageThread(store, row.id);
   const leans = (thread !== undefined && thread.continues !== null) || referencesOf(thread).length > 0 || payload?.place !== undefined;

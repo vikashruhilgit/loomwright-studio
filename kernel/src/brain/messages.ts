@@ -145,6 +145,18 @@ export function pageRead(row: Pick<BrainMessageRow, "source" | "status" | "detai
   return site === undefined ? undefined : { site, words: Number(words), cut: cut !== undefined };
 }
 
+/** The parts of a page that a message sent (D302): only how many, and the site unless the owner took the address out. */
+export interface PagePartsSent {
+  readonly site: string | null;
+  readonly parts: number;
+  readonly gaps: number;
+}
+export const pagePartsDetail = ({ site, parts, gaps }: PagePartsSent): string => `page_parts: ${parts} ${gaps} ${site ?? "-"}`;
+export function pagePartsSent(row: Pick<BrainMessageRow, "source" | "status" | "detail"> | undefined): PagePartsSent | undefined {
+  const [, parts, gaps, site] = (row?.source === "ask" && row.status === "replied" && /^page_parts: (\d+) (\d+) (\S+)$/.exec(row.detail ?? "")) || [];
+  return site === undefined ? undefined : { site: site === "-" ? null : site, parts: Number(parts), gaps: Number(gaps) };
+}
+
 /** What Studio must say of the page a message sent, by address or by text, or `undefined`. */
 export function pageNote(row: Pick<BrainMessageRow, "source" | "status" | "detail"> | undefined): string | undefined {
   return pageSent(row)?.cut === true ? PAGE_CUT_NOTE : pageRead(row)?.cut === true ? PAGE_PART_NOTE : undefined;
