@@ -9,6 +9,7 @@
 //
 // A lane started again after the stop began is the owner's own choice, so no later try touches it.
 
+import { words } from "../host/words.js";
 import { appendEvent } from "../loop/internal.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
@@ -158,7 +159,7 @@ const WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({ owner_stop: 
 /** The owner's one notice of a stop that gave up: which lanes, and what to press. Pure. */
 export function gaveUpWords(runId: string, why: string, tries: number, left: readonly string[]): { readonly title: string; readonly body: string } {
   const after = WHY_WORDS[why] ?? "Studio stopped the run for using a key";
-  const last = "If that doesn't help, restart the Mac: that ends it.";
+  const last = `If that doesn't help, restart the ${words().computer}: that ends it.`;
   if (left.length === 0) {
     return { title: "Studio could not check that every lane stopped", body: `Run ${runId}: Studio tried ${tries} times after ${after} and could not read its lanes, so one may still be running. Open the run's Lanes page and press Stop on any lane that runs. ${last}` };
   }
