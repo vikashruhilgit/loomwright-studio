@@ -66,6 +66,17 @@ async function go(address: string): Promise<void> {
 }
 /** Runs a script in the owner's page. */
 const inside = <T>(code: string): Promise<T> => app.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.executeJavaScript(script) as never, code);
+/** Makes Studio itself larger or smaller, as its View menu does. */
+async function zoom(factor: number): Promise<void> {
+  const was = await page.evaluate(() => devicePixelRatio);
+  const before = await app.evaluate(({ BaseWindow }, to) => {
+    const { webContents } = BaseWindow.getAllWindows()[0] as Electron.BrowserWindow;
+    const now = webContents.getZoomFactor();
+    webContents.setZoomFactor(to);
+    return now;
+  }, factor);
+  await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo((was * factor) / before, 2);
+}
 /** The views in Studio's window from the lowest: "page" for the owner's, with its rectangle. */
 const views = (): Promise<{ readonly what: string; readonly at: { x: number; y: number; width: number; height: number } }[]> =>
   app.evaluate(({ BaseWindow }) =>
@@ -360,7 +371,6 @@ test("Select works in a Studio made larger, and makes no picture of a page with 
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://one.test/parts");
   await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
-  const zoom = (factor: number): Promise<void> => app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(to), factor);
   const select = page.getByRole("button", { name: "Select a part of the page" });
   const picture = page.getByTestId("held-picture");
   await zoom(1.25);
@@ -451,7 +461,6 @@ test("a page at a phone's width is as narrow as it says, also in a Studio made l
   expect(Math.abs((still?.width ?? 0) - 390)).toBeLessThanOrEqual(1);
   await page.getByRole("button", { name: "Done" }).click();
 
-  const zoom = (factor: number): Promise<void> => app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(to), factor);
   await zoom(1.25);
   await expect(page.getByTestId("width-chip")).toHaveText("Phone, 390 wide");
   await expect.poll(async () => Math.abs((await site())[0] - 390)).toBeLessThanOrEqual(1);
@@ -461,10 +470,14 @@ test("a page at a phone's width is as narrow as it says, also in a Studio made l
 
   // The computer's own mouse rests somewhere, without a button down. Where it lies over the window, Windows tells of it as soon as
   // something moves there, and the drag ends. So the window goes from under it.
-  await app.evaluate(({ BrowserWindow, screen }) => {
-    const { x, y } = screen.getCursorScreenPoint();
-    BrowserWindow.getAllWindows()[0]?.setPosition(x + 40, y + 40);
+  const away = await app.evaluate(({ BaseWindow, screen }) => {
+    const [window, mouse] = [BaseWindow.getAllWindows()[0] as Electron.BaseWindow, screen.getCursorScreenPoint()];
+    window.setPosition(mouse.x + 40, mouse.y + 40);
+    const [x = 0, y = 0] = window.getPosition();
+    return x > mouse.x || y > mouse.y;
   });
+  // Elsewhere the window may not let itself be moved, but no such move comes there.
+  expect(away || process.platform !== "win32").toBe(true);
 
   // Dragged over the page itself, which must not take the mouse.
   const edge = await page.getByTestId("own-edge").boundingBox();
