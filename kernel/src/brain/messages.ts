@@ -110,6 +110,13 @@ export function messageFieldsOf(store: Store, payload: Readonly<Record<string, u
   };
 }
 
+/** Before the address in the `detail` of a message that sent Wright a page of the owner's (D296). */
+export const PAGE_SENT = "page_sent: ";
+
+/** The address of the page a message sent, or `undefined`. The page's site chose its words, so it is never part of `text`. */
+export const pageSent = (row: Pick<BrainMessageRow, "source" | "status" | "detail">): string | undefined =>
+  row.source === "ask" && row.status === "replied" && row.detail?.startsWith(PAGE_SENT) === true ? row.detail.slice(PAGE_SENT.length) : undefined;
+
 export function getBrainMessage(store: Store, id: number): BrainMessageRow | undefined {
   return store.prepare<[number], BrainMessageRow>(`SELECT ${COLUMNS} FROM brain_messages WHERE id = ?`).get(id);
 }

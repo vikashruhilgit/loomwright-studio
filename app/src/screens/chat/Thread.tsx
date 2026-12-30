@@ -53,6 +53,7 @@ import {
   THREAD_DOWN,
   refId,
   resolveBridge,
+  pageSent,
   titleChipFor,
   writeSeen,
 } from "./model";
@@ -125,7 +126,7 @@ function SentPage({ api, message }: { readonly api: StudioBridge; readonly messa
       Wright is reading the page
     </p>
   ) : (
-    <p className="chat-state">Wright opened this address in its own page, signed out.</p>
+    <p className="chat-state">This address went to Wright, to open in its own page, signed out.</p>
   );
 }
 
@@ -152,6 +153,7 @@ interface MessageViewProps {
 function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit, links }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   const named = (id: string): string => nameOf(roster, id);
+  const page = pageSent(item);
   // What this agent asked another one: a line of the kernel's. The other one's chat has the rest.
   if (isAsked(item, agent)) {
     return (
@@ -163,7 +165,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
   let outcome: ReactNode = null;
   if (item.status === "replied" && item.spoken === true && isNotForWright(item.reply_text)) {
     outcome = <p className="chat-state">This didn't sound meant for Wright, so it stayed quiet.</p>;
-  } else if (item.status === "replied" && item.session_id === null && item.reply_text === null) {
+  } else if (page !== undefined) {
     // A page's address the owner sent (D296): no session answers the question itself, what came of the task does, further down.
     outcome = <SentPage api={api} message={item.id} />;
   } else if (item.status === "replied") {
@@ -236,7 +238,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
       ) : item.from_agent === null ? (
         <>
           {replyLabel === undefined ? null : <p className="chat-thread-replyto">{replyLabel}</p>}
-          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={item.text} />
+          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={page === undefined ? item.text : `${item.text}\n\n${page}`} />
           {item.place == null ? null : (
             <p className="chat-thread-replyto" data-testid="chat-sent-place">
               Wright was told you had open: {placeText(item.place)}

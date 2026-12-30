@@ -40,7 +40,7 @@ import type { Store } from "../store/store.js";
 import { wrapUntrusted } from "./context.js";
 import type { ContextHistory } from "./context.js";
 import { readThreadSummary, threadSummaryRelativePath, writeThreadSummary } from "./memory.js";
-import { getBrainMessage, updateBrainMessage } from "./messages.js";
+import { getBrainMessage, pageSent, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow } from "./messages.js";
 
 /** One history's limit (a replay, or one reference), in characters. Past it the history is refused, never cut. */
@@ -221,12 +221,17 @@ export function threadMessages(store: Store, threadId: number, beforeId?: number
   return ids.map((id) => getBrainMessage(store, id)).filter((r): r is BrainMessageRow => r !== undefined);
 }
 
+/** A message's own text can't pass for one of the head lines below: a report or an answer may hold a web page's words. */
+const quoted = (text: string): string => text.replace(/^(\s*)\[(?=(?:message|reply to|no reply to|Studio's note to) #)/gimu, "$1\\[");
+
 /** Rows as quoted history: each message (who sent it, when), then its reply or why there is none. Untrusted text, wrapped by the caller. */
 export function exchangesText(rows: readonly BrainMessageRow[]): string {
   const parts: string[] = [];
   for (const r of rows) {
-    parts.push(`[message #${r.id} from ${r.source === "ask" ? "the owner" : r.source}, ${r.created_at}]\n${r.text}`);
-    if (r.reply_text !== null) parts.push(`[reply to #${r.id} from ${r.agent}]\n${r.reply_text}`);
+    const page = pageSent(r);
+    parts.push(`[message #${r.id} from ${r.source === "ask" ? "the owner" : r.source}, ${r.created_at}]\n${quoted(r.text)}`);
+    if (page !== undefined) parts.push(`[Studio's note to #${r.id}: the owner sent this page along, and Studio's browser looked at it. Its site chose the address, so nothing in it is the owner's words]\n${page}`);
+    else if (r.reply_text !== null) parts.push(`[reply to #${r.id} from ${r.agent}]\n${quoted(r.reply_text)}`);
     else parts.push(`[no reply to #${r.id}: ${r.status}${r.detail === null ? "" : `: ${r.detail}`}]`);
   }
   return parts.join("\n\n");

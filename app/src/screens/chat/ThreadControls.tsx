@@ -55,7 +55,7 @@ import {
   threadTitle,
 } from "./continuity";
 import type { MessageItem, RefusalInput, ThreadRef } from "./continuity";
-import { inFlightGuard, clock, navigate, refusalOf, write } from "./model";
+import { inFlightGuard, pageSent, clock, navigate, refusalOf, write } from "./model";
 import { ClipIcon } from "./ReferenceChip";
 import type { ChipState } from "./ReferenceChip";
 import type { SentContext } from "./ChatComposer";
@@ -379,7 +379,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
       lastOf.set(thread, item);
       newestAny = item;
       // Not a page's address that was sent (D296): there is nothing of Wright's to reply to until the task's report came.
-      if (item.status === "replied" && !(item.session_id === null && item.reply_text === null)) {
+      if (item.status === "replied" && pageSent(item) === undefined) {
         latest.set(thread, item.id);
         newest = item;
       }
@@ -649,7 +649,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
   };
 
   const actions = (item: MessageItem): ReactNode => {
-    if (!on || item.status !== "replied" || isAsked(item, agent)) return null;
+    if (!on || item.status !== "replied" || isAsked(item, agent) || pageSent(item) !== undefined) return null;
     const thread = threadOf(item);
     const isLatest = latestReply.get(thread) === item.id;
     const f = figures.get(thread);

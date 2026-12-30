@@ -12,7 +12,7 @@
 //   caller's label, as everywhere in Studio, which is not a credential (`ContributedRouteRequest.caller`).
 // - The question stands in a new chat with Wright, written in the moment the session has started. The report comes back there
 //   as every browser task's does. A refusal writes nothing and says why.
-import { ensureBrainMessage, updateBrainMessage } from "../brain/messages.js";
+import { PAGE_SENT, ensureBrainMessage, updateBrainMessage } from "../brain/messages.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { TASK_MAX } from "./looking.js";
@@ -21,8 +21,6 @@ import { startBrowserTask } from "./start.js";
 const AGENT = "wright";
 /** The step record keeps as much of an address (`note`, `./looking.ts`). */
 export const ADDRESS_MAX = 1_000;
-/** Why the question has no answer of its own, for a prompt that quotes the chat. */
-const REPORT_FOLLOWS = "opened in Studio's browser; what came of it is a message of its own";
 
 /** Whether `raw` may go: a web address as Chromium writes it, with no name, password, query or fragment. */
 export function maySend(raw: unknown): raw is string {
@@ -44,11 +42,11 @@ async function askWright(req: ContributedRouteRequest): Promise<ContributedRoute
   let message: number | undefined;
   const askedIn = (): number => {
     const at = now();
-    const text = `${question}\n\n${address}`;
-    const queued = enqueueEvent(store, { kind: "message", payload: { agent: AGENT, text } }, at);
-    const row = ensureBrainMessage(store, { queueId: queued.id, agent: AGENT, source: "ask", text }, at);
-    // Answered by the task's report, so the queue starts no session for it.
-    updateBrainMessage(store, row.id, ["queued"], { status: "replied", detail: REPORT_FOLLOWS }, at);
+    const queued = enqueueEvent(store, { kind: "message", payload: { agent: AGENT, text: question } }, at);
+    const row = ensureBrainMessage(store, { queueId: queued.id, agent: AGENT, source: "ask", text: question }, at);
+    // Answered by the task's report, so the queue starts no session for it. The address isn't in `text`: whatever reads a
+    // message takes that for the owner's words.
+    updateBrainMessage(store, row.id, ["queued"], { status: "replied", detail: PAGE_SENT + address }, at);
     return (message = row.id);
   };
   const models = req.auth?.inUse == null ? [] : (req.detector?.modelsOf?.(req.auth.inUse) ?? []);

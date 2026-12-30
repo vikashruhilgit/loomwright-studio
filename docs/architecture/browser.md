@@ -150,7 +150,8 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 - It never goes through `POST /ask`, whose text counts as typed by the owner for a session that may hold their mail.
 - `maySend` refuses an address with a query, a fragment, a name or a password, or in another form than Chromium's. It doesn't cut one: what goes is what the owner was shown. The app leaves the query and fragment out before it shows the address (`addressToSend` in `AskWright.tsx`).
 - A site that isn't on the owner's list is refused before a session is paid for.
-- The question becomes a message of a new chat in the transaction that records the started session, so a refusal leaves none. It has no session and no answer of its own: the report follows it, as above. It has no `typed` mark, so "Start again" only puts it back in the message box.
+- The question becomes a message of a new chat in the transaction that records the started session, so a refusal leaves none. It has no session and no answer of its own: the report follows it, as above. Its `text` is the question alone, because whatever reads a message takes that for the owner's words. The address is in its `detail`, after `page_sent: ` (`pageSent` in `brain/messages.ts`). A quoted chat gives it as a note of Studio's, `GET /browser/tasks/:id` gives no `asked` for it, and there is no Reply under it.
+- If the session manager refuses, the address is taken out of the task's record again.
 
 **For the owner only,** a session is refused on all three:
 

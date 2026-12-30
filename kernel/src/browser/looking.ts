@@ -226,6 +226,8 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   } catch (err) {
     const reason = err instanceof AdmissionRefusedError ? err.reason : "not_started";
     if (lives.get(store) === live) await end(store, live, "failed", reason);
+    // Nothing went, so the address the owner sent doesn't stay either (D296).
+    if (params.address !== undefined) store.prepare("UPDATE browser_tasks SET task = ? WHERE id = ?").run(task, id);
     return refuse(reason, `Studio can't start a browser task now (${reason}).`);
   }
   live.session = handle.id;

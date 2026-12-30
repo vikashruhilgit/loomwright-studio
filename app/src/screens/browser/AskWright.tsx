@@ -32,6 +32,7 @@ export function addressToSend(tab: OwnTab): string | undefined {
 const REFUSED: Readonly<Record<string, string>> = {
   busy: "The browser is on another task. It does one at a time, so nothing was sent.",
   site_not_listed: "Wright may only open the sites you listed, and this isn't one of them. You can change the list in Team, under Edit. Nothing was sent.",
+  stopped: "The browser task was stopped before Wright opened the page.",
   ask_model: "You want to pick the model for each task, and Studio can't ask you here yet. Name one in your question, such as “use Sonnet for this”. Nothing was sent.",
 };
 
@@ -70,6 +71,7 @@ interface PopupProps {
 function AskPopup({ api, address, button, onClose }: PopupProps) {
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const shown = useRef<HTMLElement>(null);
   const [question, setQuestion] = useState("");
   const [sending, setSending] = useState(false);
   const [trouble, setTrouble] = useState<string | undefined>(undefined);
@@ -102,6 +104,9 @@ function AskPopup({ api, address, button, onClose }: PopupProps) {
 
   async function send(): Promise<void> {
     if (!ready || sending) return;
+    // In a small window the end of a long address can lie below the edge, and Enter sends from the field above it.
+    const [end, edge] = [shown.current?.getBoundingClientRect().bottom, box.current?.getBoundingClientRect().bottom];
+    if (end !== undefined && edge !== undefined && end > edge) return shown.current?.scrollIntoView({ block: "end" });
     setSending(true);
     setTrouble(undefined);
     let result: ApiResult<AskWrightResponse> | undefined;
@@ -177,7 +182,7 @@ function AskPopup({ api, address, button, onClose }: PopupProps) {
                 <b>Wright opens this address in its own page, signed out</b>
                 <p>
                   {/* Character for character what goes, never as short as in the address field. */}
-                  Only the address goes, with your question: <bdi data-testid="ask-address">{address}</bdi>
+                  Only the address goes, with your question: <bdi ref={shown} data-testid="ask-address">{address}</bdi>
                 </p>
               </div>
               {long ? <p className="eye-quiet">This address is too long to send.</p> : busy ? <p className="eye-quiet">The browser is on another task. It does one at a time.</p> : null}

@@ -86,6 +86,20 @@ describe("asking", () => {
     expect(window.location.hash).toBe("#/chat?reply=40");
   });
 
+  it("Enter brings the end of a long address into sight first, and sends only then", async () => {
+    await open(tab(`https://harbourbooks.example/${"a".repeat(900)}`));
+    fireEvent.change(field(), { target: { value: "When?" } });
+    const [address, box] = [page.getByTestId("ask-address"), page.getByTestId("ask-popup")];
+    let bottom = 480;
+    box.getBoundingClientRect = () => ({ bottom: 440 }) as DOMRect;
+    address.getBoundingClientRect = () => ({ bottom }) as DOMRect;
+    address.scrollIntoView = () => void (bottom = 440);
+    await act(async () => void fireEvent.submit(button().form as HTMLFormElement));
+    expect([sent(), bottom]).toEqual([[], 440]);
+    await act(async () => void fireEvent.submit(button().form as HTMLFormElement));
+    expect(sent()).toHaveLength(1);
+  });
+
   it("a refusal is said in place, the question stays, and it can be sent again", async () => {
     fake.route("POST /browser/ask-wright", () => refused(409, { error: "site_not_listed", message: "kernel words" }));
     await open();
