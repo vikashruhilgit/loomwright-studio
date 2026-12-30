@@ -166,7 +166,7 @@ describe("an exclusive run still going from before the folder was removed and ad
     store.prepare("INSERT INTO loomwright_action_runs (workspace_id, action, started_by, mode_at_start, status, started_at) VALUES (?, 'automate', 'owner', 'auto', 'running', ?)").run(old.id, T0.toISOString());
     removeSavedWorkspace(store, old.id, T1);
     const again = save(dir, T1);
-    const target = { workspace: again, contract: { commands: [{ name: "automate", effect: "exclusive", effect_by: "contract", exclusive: true, subcommands: {}, scripts: {}, approval_steps: [] }], actions: [], setup: null } } as unknown as CockpitTarget;
+    const target = { workspace: again, contract: { commands: [{ name: "automate", effect: "outward", effect_by: "contract", exclusive: true, subcommands: [], scripts: [], scripts_by: "contract", approval_steps: [] }], actions: [], setup: null } } as unknown as CockpitTarget;
     const deps = { store, readRunState: () => ({ ok: true, runs: [], lock: { held: false }, unreadable: [] }) } as unknown as CockpitActionDeps;
     expect(singleDrainRefusal(deps, target)).toMatchObject({ error: "run_live" });
   });
