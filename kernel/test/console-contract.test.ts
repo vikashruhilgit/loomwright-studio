@@ -215,6 +215,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces/:id/remove", origin: "p8-item-18" },
+  { method: "POST", path: "/workspaces/:id/restore", origin: "p8-item-18" },
   { method: "GET", path: "/workspaces/copies", origin: "d267" },
   { method: "POST", path: "/workspaces/copies", origin: "d267" },
   { method: "POST", path: "/workspaces/copies/stop", origin: "d267" },
@@ -516,6 +517,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
       ["p8-item-18", "GET /workspaces"],
       ["p8-item-18", "POST /workspaces"],
       ["p8-item-18", "POST /workspaces/:id/remove"],
+      ["p8-item-18", "POST /workspaces/:id/restore"],
       ["p8-item-23", "GET /automate/paused-runs"],
       ["p8-item-23", "POST /automate/paused-runs/:run_id/resume"],
       ["p8-item-27", "POST /automate/paused-runs/:run_id/retire"],
@@ -536,7 +538,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(servedBy("p8-item-03")).toEqual(["GET /connectors/github/app/upgrade"]);
     expect(servedBy("p8-item-08")).toEqual(["GET /repos/policy", "POST /repos/policy/:owner/:repo/detect", "POST /repos/policy/:owner/:repo"]);
     expect(servedBy("p8-item-17")).toEqual(["POST /threads/:agent/:thread/summarize", "GET /threads/:agent/:thread/summary", "POST /threads/:agent/:thread/start-fresh", "POST /threads/:agent/:thread/rename"]);
-    expect(servedBy("p8-item-18")).toEqual(["GET /workspaces", "POST /workspaces", "POST /workspaces/:id/remove"]);
+    expect(servedBy("p8-item-18")).toEqual(["GET /workspaces", "POST /workspaces", "POST /workspaces/:id/remove", "POST /workspaces/:id/restore"]);
     expect(servedBy("p8-item-23")).toEqual(["GET /automate/paused-runs", "POST /automate/paused-runs/:run_id/resume", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard"]);
     expect(servedBy("p8-item-27")).toEqual(["POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close"]);
   });

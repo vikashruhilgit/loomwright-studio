@@ -284,6 +284,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces/:id/remove", origin: "p8-item-18" },
+  { method: "POST", path: "/workspaces/:id/restore", origin: "p8-item-18" },
   { method: "GET", path: "/workspaces/copies", origin: "d267" },
   { method: "POST", path: "/workspaces/copies", origin: "d267" },
   { method: "POST", path: "/workspaces/copies/stop", origin: "d267" },
@@ -3002,6 +3003,7 @@ export interface ContractRouteMap {
   "GET /workspaces": Route<SavedWorkspacesQuery, undefined, SavedWorkspacesResponse>;
   "POST /workspaces": Route<NoQuery, SaveWorkspaceBody, SaveWorkspaceResponse>;
   "POST /workspaces/:id/remove": Route<NoQuery, undefined, RemoveWorkspaceResponse>;
+  "POST /workspaces/:id/restore": Route<NoQuery, undefined, RestoreWorkspaceResponse>;
   "GET /workspaces/copies": Route<NoQuery, undefined, ProjectCopiesResponse>;
   "POST /workspaces/copies": Route<NoQuery, ProjectCopyBody, ProjectCopyResponse>;
   "POST /workspaces/copies/stop": Route<NoQuery, ProjectCopyBody, ProjectCopyResponse>;
@@ -4334,6 +4336,12 @@ export interface SaveWorkspaceResponse {
 export interface RemoveWorkspaceResponse {
   readonly removed: number;
 }
+
+/**
+ * `POST /workspaces/:id/restore` (D313): the owner's Undo. The removed row is back as it was, under its id, with all its
+ * project had. 404 `not_found` (nothing removed has that id); 400 `already_saved`, `folder_changed` or `protected_folder`.
+ */
+export type RestoreWorkspaceResponse = SaveWorkspaceResponse;
 
 // ---- Phase 8 item 23j: a paused Loomwright run and its Resume ----------------------------
 // `kernel/src/gui/paused-runs.ts`. A run that parks (for example `pause_reason: trail_pr_open`

@@ -4,7 +4,7 @@
 // What is an action (AC6). Every command the resolved contract lists and every guarded action it declares
 // (`resolveCockpitContract`, `./cockpit-contract.ts`) is one; Studio adds none (`cockpitActionsOf`). An action the
 // contract no longer lists is inert: a start answers `action_unknown` and nothing runs, and its stored mode row is
-// kept (nothing here deletes a mode row; only removing the workspace does, `deleteLoomwrightCockpitRows`).
+// kept (nothing deletes a mode row; a removed workspace keeps its own, D313).
 //
 // Who sets a mode (AC7). Only the owner, through `setCockpitMode`, which the owner console route calls
 // (`set_by = 'owner'`). The kernel only ever narrows one (lc-4): `resetBroadenedAutoModes` sets an `auto` mode back

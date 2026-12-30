@@ -142,6 +142,7 @@ describe("the console contribution", () => {
       "GET /workspaces",
       "POST /workspaces",
       "POST /workspaces/:id/remove",
+      "POST /workspaces/:id/restore",
       "GET /away",
       "PUT /away",
       "POST /away/off",
@@ -341,6 +342,7 @@ describe("the console contribution", () => {
       { method: "GET", path: "/workspaces" },
       { method: "POST", path: "/workspaces" },
       { method: "POST", path: "/workspaces/:id/remove" },
+      { method: "POST", path: "/workspaces/:id/restore" },
     ]);
     // D51's part: exactly the four away routes, the one verb and the one due work, and nothing else: no tools or handlers.
     expect(Object.keys(awayPart).sort()).toEqual(["dueWork", "handlers", "name", "routes", "subcommands", "tools"]);

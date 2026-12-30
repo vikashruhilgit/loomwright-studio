@@ -41,7 +41,7 @@ export const OWNER_ANSWERED_BY: AnsweredBy = Object.freeze({ role: "owner", agen
 
 /** Whether `agent` is any saved project's Manager. */
 export function isProjectManager(store: Store, agent: string): boolean {
-  return store.prepare<[string], number>("SELECT 1 FROM loomwright_project_crew WHERE manager = ? LIMIT 1").pluck().get(agent) !== undefined;
+  return store.prepare<[string], number>("SELECT 1 FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id WHERE c.manager = ? LIMIT 1").pluck().get(agent) !== undefined;
 }
 
 /** Whether the project whose Manager is `agent` has auto mode on now (D65). */
@@ -49,7 +49,7 @@ export function managerAutoMode(store: Store, agent: string): boolean {
   return (
     store
       .prepare<[string], number>(
-        `SELECT 1 FROM loomwright_project_crew c JOIN project_question_settings s ON s.workspace_id = c.workspace_id WHERE c.manager = ? AND s.auto_mode = 1 LIMIT 1`,
+        `SELECT 1 FROM loomwright_project_crew c JOIN saved_workspaces w ON w.id = c.workspace_id JOIN project_question_settings s ON s.workspace_id = c.workspace_id WHERE c.manager = ? AND s.auto_mode = 1 LIMIT 1`,
       )
       .pluck()
       .get(agent) !== undefined

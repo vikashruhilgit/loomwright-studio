@@ -970,23 +970,6 @@ export function setReportSchedule(
   return { ok: true, schedule };
 }
 
-/**
- * Drop `workspaceId`'s entry (the workspace was removed); whether one was dropped. An absent or unreadable file, or
- * no entry, writes nothing. Never throws: a failed write is left to the path check (`readReportSchedule`).
- */
-export function dropReportSchedule(dataDir: string, workspaceId: number): boolean {
-  try {
-    const raw = readRawSchedules(dataDir);
-    if (raw === undefined || !Object.hasOwn(raw, String(workspaceId))) return false;
-    const next: RawSchedules = {};
-    for (const key of Object.keys(raw)) if (key !== String(workspaceId)) Object.defineProperty(next, key, { value: raw[key], enumerable: true, writable: true, configurable: true });
-    writeFileAtomic(join(dataDir, LOOMWRIGHT_SCHEDULES_FILE), `${JSON.stringify(next, null, 2)}\n`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // ---- Due work -----------------------------------------------------------------------------------------------------
 
 /** A saved workspace with its fresh state, as `listSavedWorkspaces` answers it. */
