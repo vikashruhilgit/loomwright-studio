@@ -73,6 +73,7 @@ const TOO_SOON_MS = 500;
 /** With the menus' key, never part of typing: Studio's own, hiding, leaving and quitting, and that key alone. */
 const NOT_TYPING = /^(?:[1-9jkltwr,hmq]|meta|control|shift|alt)$/;
 /** What a page in the corner gets of the mouse. */
+const UNKNOWN = "?";
 const WATCHES = /^mouse(?:Wheel|Move|Enter|Leave)$/;
 /** How long clicks are held back after a page closed itself, and how long until that can happen again. */
 const [HOLD_MS, HOLD_AGAIN_MS] = [500, 3_000];
@@ -240,7 +241,7 @@ interface Page {
   left: boolean;
   /** As it was last laid out on the Browser screen. The corner shows it as wide. */
   size: { readonly width: number; readonly height: number } | undefined;
-  /** The corner's size it is drawn for now. */
+  /** The corner's size it is drawn for now. UNKNOWN: it was, and another document came since. */
   small: string | undefined;
 }
 
@@ -346,6 +347,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   /** The tab whose page is kept in a corner of Studio's other screens (D307), and the corner's place while there is one. */
   let corner: { readonly tab: number; muted: boolean } | undefined;
   let cornerAt: unknown = null;
+  /** Where the page in the corner just stood, and until when what is under it takes no press: one may have been meant for the page. */
+  let uncovered: { readonly at: Rectangle; readonly until: number } | undefined;
   /** Who had the keyboard last. */
   let keyboard: "page" | "studio" = "studio";
   /** The tab whose next page gets the keyboard: the owner just typed its address and has pressed nothing in Studio since. */
@@ -399,8 +402,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
 
   function takeAway(): void {
     if (shown === undefined) return;
-    const { view, window } = shown;
+    const { view, window, small } = shown;
     shown = undefined;
+    if (small && !window.isDestroyed()) uncovered = { at: view.getBounds(), until: performance.now() + HOLD_MS };
     if (!window.isDestroyed()) window.contentView.removeChildView(view);
     if (keyboard === "page") giveKeyboardBack(true);
   }
@@ -434,7 +438,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   /** Draws the page as wide as it was, only smaller. Not by zooming: Chromium keeps that for the site, so the owner's other tabs would change too. */
   function drawAs(page: Page, small: Rectangle | undefined): void {
     const [now, size] = [small === undefined ? undefined : `${small.width} ${small.height}`, page.size];
-    if (page.small === now) return;
+    // Of a page that crashed nothing is drawn, and asking for it could end Studio with it.
+    if (page.small === now || page.contents.isCrashed()) return;
     page.small = now;
     if (small === undefined || size === undefined) return page.contents.disableDeviceEmulation();
     const scale = small.width / size.width;
@@ -511,7 +516,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
    */
   function mayCopy(contents: WebContents): boolean {
     const page = tabs.find((tab) => tab.page?.contents === contents)?.page;
-    if (page === undefined || shown?.view !== page.view || shown.covered || performance.now() - page.copies >= OWN_PRESS_MS) return false;
+    if (page === undefined || shown?.view !== page.view || shown.covered || shown.small || performance.now() - page.copies >= OWN_PRESS_MS) return false;
     page.copies = -Infinity;
     return true;
   }
@@ -763,7 +768,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (home !== undefined && !home.isDestroyed()) giveTo(contents, home);
     contents.setWindowOpenHandler((asked) => {
       const { url, disposition, referrer, features } = asked;
-      const own = performance.now() - page.pressed < OWN_PRESS_MS;
+      const own = !isSmall(page) && performance.now() - page.pressed < OWN_PRESS_MS;
       page.pressed = -Infinity;
       if (!live()) return { action: "deny" };
       if (own && tab.store === stores.own && tabs.length < MOST_TABS && !TAKES_OVER.test(features) && (EMPTY.test(url) || refuse(url) === undefined)) return letOpen(tab, page, store, proxy, asked);
@@ -869,7 +874,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     });
     contents.on("did-navigate", (_event, address) => {
       // The next page can have another process, which knows nothing of the size.
-      page.small = undefined;
+      if (page.small !== undefined) page.small = UNKNOWN;
       if (page.startsFor !== undefined && EMPTY.test(address)) return;
       // A press was meant for the page it was in, not for the one it led to.
       page.pressed = page.copies = -Infinity;
@@ -1133,17 +1138,26 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (what === "close") return close(tab);
     if (what === "corner") {
       // Only the tab the owner has in front of them, and only by their press.
-      if (tab.id !== open || mayBeInCorner(tab)?.size === undefined || corner?.tab === tab.id) return;
+      const page = mayBeInCorner(tab);
+      if (tab.id !== open || page?.size === undefined || corner?.tab === tab.id) return;
       if (corner !== undefined) endCorner();
       corner = { tab: tab.id, muted: false };
       next = undefined;
+      // The last press in the page was for what it was then.
+      page.pressed = page.copies = -Infinity;
       return changed();
     }
     if (what === "corner-end" || what === "corner-mute") {
       if (corner?.tab !== tab.id) return;
-      if (what === "corner-end") endCorner();
-      else tab.page?.contents.setAudioMuted((corner.muted = !corner.muted));
-      return changed();
+      if (what === "corner-mute") {
+        tab.page?.contents.setAudioMuted((corner.muted = !corner.muted));
+        return changed();
+      }
+      endCorner();
+      changed();
+      // The owner sees it go, so the next press is meant for what is there.
+      uncovered = undefined;
+      return undefined;
     }
     if (what === "open") {
       // The window shows a very long address cut; pressing Enter on it means the whole one.
@@ -1291,6 +1305,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         cornerAt = place ?? null;
         return settle() && shown?.small === true;
       }
+      // The owner is back on the Browser screen, where the page is whole.
+      if (wanted === null && place !== null && place !== undefined && corner !== undefined) {
+        endCorner();
+        tellSoon();
+      }
       wanted = place ?? null;
       // Anything but the one word that says it is free puts the page below.
       covered = cover !== "none";
@@ -1343,7 +1362,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       // The second click of two that a page asked for, after it closed itself at the first.
       let withheld = false;
       window.webContents.on("before-mouse-event", (event, mouse) => {
-        if (mouse.type === "mouseDown") withheld = performance.now() < noClicksUntil;
+        if (mouse.type === "mouseDown") {
+          const { at, until } = uncovered ?? { at: undefined, until: -Infinity };
+          const under = at !== undefined && mouse.x >= at.x && mouse.x < at.x + at.width && mouse.y >= at.y && mouse.y < at.y + at.height;
+          withheld = performance.now() < noClicksUntil || (under && performance.now() < until);
+        }
         // A button let go is held back only with its press, or Studio would think it still down.
         if (withheld && (mouse.type === "mouseDown" || mouse.type === "mouseUp")) event.preventDefault();
       });

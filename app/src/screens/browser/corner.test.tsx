@@ -67,6 +67,12 @@ it.each([
   ["a menu", '<div role="menu"></div>'],
   ["a message", '<div class="toast"></div>'],
   ["what stops something", "<button>Stop the lane</button>"],
+  ["what ends a run", "<button>Retire run</button>"],
+  ["what deletes", '<button class="btn" data-variant="danger">Delete on origin</button>'],
+  ["what is offered", '<button class="btn" data-variant="primary">Start</button>'],
+  ["a field", "<textarea></textarea>"],
+  ["a popover", '<div popover="manual"></div>'],
+  ["Insights in full", '<div class="loomwright-dashboard-full"></div>'],
   ["what stops something by its name", '<button aria-label="Stop the browser task"></button>'],
 ])("gives way to %s, and comes back", async (_, html) => {
   render(<Corner api={api} screen="tasks" />);
@@ -124,4 +130,13 @@ it("the menu puts it there, and says why where it can't", async () => {
     window.dispatchEvent(new Event("resize"));
   });
   expect(page.getByText("Only in a wider window.")).toBeTruthy();
+});
+
+it("puts the keyboard back in the screen when it goes", async () => {
+  render(<><div className="content"><div data-testid="screen-tasks" /></div><Corner api={api} screen="tasks" /></>);
+  await later();
+  page.getByRole("button", { name: "Close the corner" }).focus();
+  put('<div role="alert"></div>', UNDER);
+  await later();
+  expect(document.activeElement).toBe(page.getByTestId("screen-tasks"));
 });

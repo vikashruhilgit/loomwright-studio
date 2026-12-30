@@ -15,10 +15,14 @@ const FROM = { right: 16, bottom: 100, field: 8 };
 /** In a window narrower than this it would lie over what the owner is reading. */
 export const NARROWEST_WINDOW = 1_100;
 const LOOK_EVERY_MS = 100;
-/** What the page may never lie over: what asks the owner something, says something, or takes what they type. */
-const KEEP_CLEAR = '[data-approval], [data-approval-id], .approvals-merge, .approvals-detail, .chat-composer, .dialog-panel, .toast, .talk-strip, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="alert"]';
-/** Nor over what ends something. */
-const STOPS = /^\W*(stop|kill|end|cancel)\b/i;
+/** What the page may never lie over: what asks the owner something, says something, or takes what they type or answer. */
+const KEEP_CLEAR = [
+  "[data-approval], [data-approval-id], .approvals-merge, .approvals-detail, .dialog-panel, .toast, .talk-strip, .loomwright-dashboard-full, [popover]",
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="alert"]',
+  '.chat-composer, input, textarea, select, [contenteditable="true"], .btn[data-variant="primary"], .btn[data-variant="danger"]',
+].join(", ");
+/** Nor over a button that ends something or answers a question. */
+const ANSWERS = /^\W*(stop|kill|end|cancel|pause|retire|keep|discard|delete|remove|abandon|archive|clear|reset|revoke|turn off|send|allow|approve|accept|confirm|deny|reject|refuse|merge|yes|no|not now)\b/i;
 
 const wide = (): boolean => window.innerWidth >= NARROWEST_WINDOW;
 function onResize(listener: () => void): () => void {
@@ -51,8 +55,17 @@ export function frameOf(): WindowPlace | undefined {
     return right > left && low > top && left < at.x + at.width && right > at.x && top < at.y + at.height && low > at.y && one.closest(".corner") === null;
   };
   if ([...document.querySelectorAll(KEEP_CLEAR)].some(touches)) return undefined;
-  for (const one of document.querySelectorAll('button, [role="button"]')) if (touches(one) && STOPS.test(one.getAttribute("aria-label") ?? one.textContent)) return undefined;
+  for (const one of document.querySelectorAll('button, [role="button"]')) if (touches(one) && ANSWERS.test(one.getAttribute("aria-label") ?? one.textContent)) return undefined;
   return at;
+}
+
+/** The frame goes, and may hold the keyboard: the screen gets it, none of its controls. */
+function leaveFrame(): void {
+  if (document.activeElement?.closest(".corner") == null) return;
+  const root = document.querySelector<HTMLElement>('.content [data-testid^="screen-"]');
+  if (root === null) return;
+  if (!root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
+  root.focus({ preventScroll: true });
 }
 
 const same = (a: WindowPlace | undefined, b: WindowPlace | undefined): boolean => a?.x === b?.x && a?.y === b?.y;
@@ -81,6 +94,8 @@ function Framed({ api, tab, muted }: { readonly api: StudioBridge; readonly tab:
     const look = (): void => {
       if (over) return;
       const now = frameOf();
+      // The frame goes with the page, and may hold the keyboard.
+      if (now === undefined) leaveFrame();
       setAt((before) => (same(before, now) ? before : now));
       const place = now === undefined ? null : { x: now.x, y: now.y + BAR, width: PAGE.width, height: PAGE.height };
       const words = JSON.stringify(place);
@@ -121,7 +136,7 @@ function Framed({ api, tab, muted }: { readonly api: StudioBridge; readonly tab:
     </button>
   );
   return (
-    <aside className="corner" aria-label="Your page, in the corner" data-testid="corner" style={{ left: at.x, top: at.y, width: at.width, height: at.height }}>
+    <aside className="corner" aria-label="Your page, in the corner" aria-description="To watch only. It takes no click and no key." data-testid="corner" style={{ left: at.x, top: at.y, width: at.width, height: at.height }}>
       <header>
         <Glyph className="own-row-glyph">{HIDDEN}</Glyph>
         <span title="Wright can't see it.">Your page</span>
@@ -134,7 +149,10 @@ function Framed({ api, tab, muted }: { readonly api: StudioBridge; readonly tab:
           },
           "M20 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6M20 4l-8 8M12 7v5h5",
         )}
-        {button("Close the corner", () => act(api, { do: "corner-end", tab }), "M18 6 6 18M6 6l12 12")}
+        {button("Close the corner", () => {
+            leaveFrame();
+            act(api, { do: "corner-end", tab });
+          }, "M18 6 6 18M6 6l12 12")}
       </header>
     </aside>
   );

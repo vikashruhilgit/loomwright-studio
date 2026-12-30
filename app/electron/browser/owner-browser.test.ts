@@ -105,7 +105,9 @@ const electron = vi.hoisted(() => {
     /** How it is drawn: undefined as it is. */
     small: { readonly scale: number; readonly viewSize: { readonly width: number; readonly height: number } } | undefined = undefined;
     enableDeviceEmulation(how: { readonly scale: number; readonly viewSize: { readonly width: number; readonly height: number } }): void { this.small = how; this.did.push("small"); }
-    disableDeviceEmulation(): void { this.small = undefined; }
+    crashed = false;
+    isCrashed(): boolean { return this.crashed; }
+    disableDeviceEmulation(): void { this.small = undefined; this.did.push("whole"); }
     close(): void { this.destroyed = true; }
   }
   const limits = new Map<FakeContents, Record<string, unknown>>();
@@ -2730,6 +2732,52 @@ describe("the page in a corner (D307)", () => {
     browser.put(PLACE, "none");
     expect((window.views.at(-1) as View).bounds).toEqual(PLACE);
     expect(page?.small).toBeUndefined();
+    expect(browser.state()).not.toHaveProperty("corner");
+  });
+
+  it("is made whole also if it went on to another page while it was out of sight", async () => {
+    const [, page] = await cornered();
+    browser.put(null, "none", true);
+    page?.emit("did-navigate", {}, "https://weather.example/two");
+    browser.put(PLACE, "none");
+    expect(page?.did.filter((did) => did === "whole")).toHaveLength(1);
+  });
+
+  it("asks nothing of a page that crashed", async () => {
+    const [, page] = await cornered();
+    if (page === undefined) return;
+    page.crashed = true;
+    page.emit("render-process-gone");
+    expect(browser.state()).not.toHaveProperty("corner");
+    expect(page.did).not.toContain("whole");
+  });
+
+  it("a press just after it went by itself isn't Studio's, only where it was, and one after the owner closed it is", async () => {
+    const click = (x: number, y: number): boolean => {
+      let stopped = false;
+      window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type: "mouseDown", x, y });
+      return stopped;
+    };
+    await cornered();
+    browser.put(null, "none", true);
+    expect([click(600, 400), click(100, 400), click(600, 299)]).toEqual([true, false, false]);
+    browser.put(CORNER, "none", true);
+    browser.act({ do: "corner-end", tab: 2 });
+    expect(click(600, 400)).toBe(false);
+  });
+
+  it("a press from before is no longer good for a copy or a window", async () => {
+    const page = await opened();
+    browser.put(PLACE, "none");
+    mouse(page, "mouseDown");
+    mouse(page, "mouseUp");
+    page.emit("input-event", {}, { type: "mouseDown" });
+    page.emit("input-event", {}, { type: "mouseUp" });
+    browser.act({ do: "corner", tab: 1 });
+    browser.put(null, "none");
+    browser.put(CORNER, "none", true);
+    expect(page.openHandler({ url: "https://weather.example/", disposition: "foreground-tab", referrer: { url: "", policy: "strict-origin-when-cross-origin" }, features: "" } as never)).toEqual({ action: "deny" });
+    expect(browser.state().tabs).toHaveLength(1);
   });
 
   it("is drawn small again after it went on to another page", async () => {

@@ -537,6 +537,25 @@ test("a page in the corner is the same page drawn small, gives way to a dialog, 
   await expect.poll(wide).toBe(full);
 });
 
+test("a page that crashes in the corner takes nothing of Studio along, and is whole when it is loaded again", async () => {
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1_240, 800));
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/");
+  const wide = (): Promise<number> => inside<number>("window.innerWidth");
+  await expect.poll(wide).toBeGreaterThan(600);
+  const full = await wide();
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: "Keep in a corner" }).click();
+  await expect(page.getByTestId("corner")).toBeVisible();
+  await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.forcefullyCrashRenderer());
+  await expect(page.getByTestId("corner")).toHaveCount(0);
+  await expect.poll(order).toEqual(["studio"]);
+  await page.evaluate(() => void (window.location.hash = "#/browser"));
+  await go("http://one.test/");
+  await expect(box()).toHaveAttribute("data-there", "");
+  await expect.poll(wide).toBe(full);
+});
+
 test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://two.test/private-marker-5d1c");
