@@ -154,7 +154,7 @@ async function tryStop(store: Store, sessions: Pick<LaneWatchSessions, "getSessi
       if (done || nth < LANE_STOP_TRIES) return;
       appendEvent(store, LANE_STOP_GAVE_UP_EVENT, ref, { ...facts, mode, why, tries: nth, left }, at.toISOString());
       const words = gaveUpWords(run.parent_run_id, why, nth, left);
-      recordNotification(store, { source: LANE_STOP_SOURCE, title: words.title.slice(0, MAX_NOTIFICATION_TITLE), body: words.body.slice(0, MAX_NOTIFICATION_BODY), sessionId: run.coordinator_session }, at);
+      recordNotification(store, { source: LANE_STOP_SOURCE, title: words.title.slice(0, MAX_NOTIFICATION_TITLE), body: words.body.slice(0, MAX_NOTIFICATION_BODY), sessionId: run.coordinator_session, about: { checkout: run.checkout, run: run.parent_run_id, ...(left.length === 1 ? { lane: left[0] } : {}) } }, at);
     });
   } catch {
     // The stop ran either way. With no record, the next pass finds the stop still owed.

@@ -129,6 +129,8 @@ describe("a stop that left a lane running (A1)", () => {
     for (let n = 1; n < LANE_STOP_TRIES + 3; n++) await pass(n);
     expect(events(LANE_STOP_EVENT)).toHaveLength(LANE_STOP_TRIES);
     expect(events(LANE_STOP_GAVE_UP_EVENT)).toMatchObject([{ parent_run_id: RUN, why: "owner_stop", left: ["L2"] }]);
+    // D312: its link opens the lane that still runs.
+    expect(events("notification_created").at(-1)).toMatchObject({ about: { run: RUN, lane: "L2" } });
     expect(notices()).toHaveLength(1);
     expect(notices()[0]?.title).toBe("Lane L2 may still be running after your Stop");
     expect(notices()[0]?.body).toContain("press Stop on L2");
