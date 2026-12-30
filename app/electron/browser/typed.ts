@@ -12,6 +12,9 @@ const SEARCH_PAGES: Readonly<Record<SearchEngine, string>> = {
   ecosia: "https://www.ecosia.org/search?q=",
 };
 
+/** A search with this engine, which Studio makes of the owner's words. */
+export const isSearch = (address: string, engine: SearchEngine): boolean => address.startsWith(SEARCH_PAGES[engine]);
+
 /** Written like a place: `name.example`, `localhost`, a number address, each with or without a port. */
 function namesPlace(text: string): boolean {
   if (/\s|^[^/?#]*@/.test(text)) return false;

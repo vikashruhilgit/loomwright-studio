@@ -19,7 +19,7 @@ import type { Lookup } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
 import { placeIn } from "./place-in";
-import { addressFor } from "./typed";
+import { addressFor, isSearch } from "./typed";
 import type { BrowserReason } from "./types";
 import { isPacked, unasked } from "./unasked";
 import { giveTo, noDragging } from "./window-mouse";
@@ -527,8 +527,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (live()) own ? newTab(url, tab, disposition !== "background-tab", referrer.url) : holdBack(tab, url, referrer.url);
       return { action: "deny" };
     });
+    // Asked before the page gets it, too: `input-event` tells neither of a frame of another site nor of a key that Studio takes.
+    const inUse = (): void => void (live() && tab.store === stores.kept && used());
+    contents.on("before-mouse-event", inUse);
     contents.on("input-event", (_event, input) => {
-      if (live() && tab.store === stores.kept) used();
+      inUse();
       if (input.type === "mouseDown") {
         page.clicked = performance.now();
         page.down = "here";
@@ -537,7 +540,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (page.down !== "before") pressedIn(page);
       page.down = "no";
     });
-    contents.on("before-input-event", (event, input) => onKey(event, input, tab));
+    contents.on("before-input-event", (event, input) => {
+      inUse();
+      onKey(event, input, tab);
+    });
     contents.on("focus", () => {
       keyboard = "page";
       tellSoon();
@@ -738,14 +744,17 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (what === "close") return close(tab);
     if (what === "open") {
       // The window shows a very long address cut; pressing Enter on it means the whole one.
+      const engine = search();
       const unchanged = words === tab.address.slice(0, LONGEST_ADDRESS) && words !== "";
-      const address = unchanged ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words, search()) : undefined;
+      const address = unchanged ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words, engine) : undefined;
       if (address === undefined) return;
       next = { tab: tab.id, ofPage: false, arrived: false };
       // Another way begins. Where the tab was before has nothing to do with where it goes now.
       if (!unchanged && refuse(address) === undefined) tab.visits = new Map([...tab.visits].map(([host, visit]) => [host, { ...visit, before: true }]));
       // The page may have chosen the address that stands there, so Enter alone doesn't take it into the kept store. Out of it, it may.
-      return void load(tab, address, unchanged && tab.store === stores.own ? stores.own : choose(address));
+      // Nor do words: the owner named no site, and what a search finds has no business beside the kept sign-ins.
+      const ordinary = unchanged ? tab.store === stores.own : isSearch(address, engine);
+      return void load(tab, address, ordinary ? stores.own : choose(address));
     }
     if (what === "open-window") {
       const { page, trouble: said } = tab;
@@ -779,7 +788,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     const going = tabs.filter(which);
     const stays = (tab: Tab): boolean => !which(tab);
     // Another page may come forward right where the owner is clicking.
-    if (open !== undefined && shown?.covered === false && going.some((tab) => tab.page?.view === shown?.view)) holdClicks();
+    if (going.some((tab) => tab.id === open)) holdClicks();
     if (going.some((tab) => tab.id === open)) open = nextTo(open, stays);
     tabs = tabs.filter(stays);
     for (const tab of going) end(tab);

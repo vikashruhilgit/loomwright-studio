@@ -1007,11 +1007,13 @@ describe("the keyboard", () => {
 describe("the two stores", () => {
   /** Kept: shop.example and mail.example. A page's new tab stays kept only on the site it comes from. */
   const KEPT = /^https:\/\/(shop|mail)\.example\//;
+  const KEEPS_ENGINE = { on: false };
   let asked: unknown[][];
   let slow: Record<string, Promise<void>>;
   const used = vi.fn();
   beforeEach(() => {
     asked = [];
+    KEEPS_ENGINE.on = false;
     slow = {};
     used.mockClear();
     const own = window;
@@ -1027,7 +1029,7 @@ describe("the two stores", () => {
       used,
       storeFor: (address, opener) => {
         asked.push([address, opener]);
-        const site = KEPT.exec(address)?.[0];
+        const site = KEPT.exec(address)?.[0] ?? (KEEPS_ENGINE.on && address.startsWith("https://www.ecosia.org/") ? "the engine" : undefined);
         return site !== undefined && (opener === undefined || KEPT.exec(opener)?.[0] === site) ? "kept" : "own";
       },
     });
@@ -1174,6 +1176,31 @@ describe("the two stores", () => {
     says(2, "https://shop.example");
     await settled();
     expect(kept()).toEqual([true, true, undefined]);
+  });
+
+  it("words go to the search engine in an ordinary tab, also when the owner stays signed in to its site", async () => {
+    KEEPS_ENGINE.on = true;
+    const shop = await opened("https://shop.example/");
+    browser.act({ do: "open", tab: 1, words: "tide tables" });
+    await settled();
+    expect([shop.destroyed, kept(), tab()?.address]).toEqual([true, [undefined], "https://www.ecosia.org/search?q=tide%20tables"]);
+    browser.act({ do: "open", tab: 1, words: "www.ecosia.org" });
+    await settled();
+    expect(kept()).toEqual([true]);
+  });
+
+  it("after the open tab went with its store, no page takes a click for a moment, also when Studio lay over it", async () => {
+    await opened("https://weather.example/");
+    await opened("https://shop.example/");
+    browser.put(PLACE, "over");
+    browser.end("kept");
+    browser.put(PLACE, "none");
+    expect(browser.state().open).toBe(1);
+    expect(window.views.at(-1)).toBe("studio");
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 600);
+    browser.put(PLACE, "none");
+    vi.restoreAllMocks();
+    expect(window.views.at(-1)).not.toBe("studio");
   });
 
   it("a kept page copies by the same rule: once for a click in it, as the open tab", async () => {
@@ -1399,6 +1426,12 @@ describe("the two stores", () => {
     expect(used).not.toHaveBeenCalled();
     shop.emit("input-event", {}, { type: "mouseMove" });
     expect(used).toHaveBeenCalledTimes(1);
+    // Also a key that Studio takes, and the mouse in a frame of another site: neither comes as an `input-event`.
+    press(plain, { key: "m", meta: true });
+    press(shop, { key: "m", meta: true });
+    expect(used).toHaveBeenCalledTimes(2);
+    shop.emit("before-mouse-event", { preventDefault: () => undefined }, { type: "mouseDown" });
+    expect(used).toHaveBeenCalledTimes(3);
   });
 
   it("hears a kept page only while it is in sight, sounds, and Studio is in front", async () => {
