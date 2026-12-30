@@ -6,7 +6,7 @@
 // - Each tab has one of two stores, each with its own cookies and its own proxy: `own` for ordinary pages, `kept` for sites the owner
 //   stays signed in to. A page never changes store by itself, and no link leads from `own` to `kept`. Nothing opens a kept tab yet.
 // - A person reads here, so the site rules and the limits of Wright's browser don't apply. What stays: no address on this computer or
-//   its own network, no permission, no download, no other app, no dialog of a page's own, no background worker.
+//   its own network, no permission but to copy after the owner's press, no download, no other app, no dialog of a page's own, no background worker.
 // - The open tab's page lies above Studio's own drawing, in its rectangle only, because the owner's mouse and keys must reach it.
 //   While Studio draws something over that rectangle, the page lies below it and gets no click, and under a dialog no key.
 import { WebContentsView, session } from "electron";
@@ -140,6 +140,8 @@ interface Page {
   noted: boolean;
   /** When the owner last clicked or typed in it. */
   pressed: number;
+  /** The same, until that press was used for a copy. */
+  copies: number;
   /** When a mouse button last went down in it. */
   clicked: number;
   /** It was asked about a window since the owner last pressed something in it. Apart from `noted`, so that asking hides no refusal. */
@@ -301,10 +303,22 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     changed();
   }
 
+  /**
+   * The one permission a page gets: to put something on the clipboard, once for each press of the owner's in it, while it is the open tab
+   * and nothing lies over it. Reading is another permission, and so are formats of a page's own. Studio isn't told what is copied, nor
+   * asked again when it lands.
+   */
+  function mayCopy(contents: WebContents): boolean {
+    const page = tabs.find((tab) => tab.page?.contents === contents)?.page;
+    if (page === undefined || shown?.view !== page.view || shown.covered || performance.now() - page.copies >= OWN_PRESS_MS) return false;
+    page.copies = -Infinity;
+    return true;
+  }
+
   /** Everything a store's pages are held to. No session of a store is handed out without it. */
   function lockStore({ name, origins }: Store): Session {
     const store = session.fromPartition(PARTITIONS[name], { cache: false });
-    store.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+    store.setPermissionRequestHandler((contents, permission, decide, { isMainFrame }) => decide(permission === "clipboard-sanitized-write" && isMainFrame && mayCopy(contents)));
     store.setPermissionCheckHandler(() => false);
     store.setDevicePermissionHandler(() => false);
     store.setSpellCheckerEnabled(false);
@@ -410,7 +424,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
 
   function pressedIn(page: Page | undefined): void {
     if (page === undefined) return;
-    page.pressed = performance.now();
+    page.pressed = page.copies = performance.now();
     page.noted = page.asked = false;
   }
 
@@ -471,7 +485,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       },
     });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, clicked: -Infinity, asked: false, heldBack: undefined };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, asked: false, heldBack: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;

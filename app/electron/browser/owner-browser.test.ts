@@ -153,7 +153,7 @@ describe("tabs", () => {
     expect(electron.hooks.partitions).toEqual([["studio-own-tabs", { cache: false }]]);
     expect(electron.hooks.store.set.get("proxy")).toEqual({ mode: "fixed_servers", proxyRules: "http://127.0.0.1:4567", proxyBypassRules: "<-loopback>" });
     const decide = vi.fn();
-    (electron.hooks.store.set.get("request") as Listener)({} as never, "media" as never, decide as never);
+    (electron.hooks.store.set.get("request") as Listener)({} as never, "media" as never, decide as never, { isMainFrame: true } as never);
     expect(decide).toHaveBeenCalledWith(false);
     expect((electron.hooks.store.set.get("check") as () => boolean)()).toBe(false);
     expect((electron.hooks.store.set.get("device") as () => boolean)()).toBe(false);
@@ -463,6 +463,67 @@ describe("what a page may reach", () => {
     contents.emit("login", event, {}, { isProxy: true, host: "127.0.0.1", port: 80 }, answer);
     contents.emit("select-client-certificate", event, "", [], answer);
     expect(answer.mock.calls).toEqual([["u", "p"], [], [], [null]]);
+  });
+});
+
+describe("what a page may copy", () => {
+  const COPY = "clipboard-sanitized-write";
+  type Contents = (typeof electron.made)[number];
+  const asks = (contents: Contents, permission = COPY, isMainFrame = true): boolean => {
+    const decide = vi.fn();
+    (electron.hooks.store.set.get("request") as Listener)(contents as never, permission as never, decide as never, { isMainFrame, requestingUrl: "https://tidewater.example/" } as never);
+    return decide.mock.calls[0]?.[0] as boolean;
+  };
+  const click = (contents: Contents): void => contents.emit("input-event", {}, { type: "mouseUp" });
+  const shownPage = async (): Promise<Contents> => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    return contents;
+  };
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("once after each click or Return, and never without one", async () => {
+    const contents = await shownPage();
+    expect(asks(contents)).toBe(false);
+    click(contents);
+    expect([asks(contents), asks(contents)]).toEqual([true, false]);
+    press(contents, { key: "Enter" });
+    expect([asks(contents), asks(contents)]).toEqual([true, false]);
+    for (const key of ["x", " "]) press(contents, { key });
+    expect(asks(contents)).toBe(false);
+  });
+  it("not when the press is two seconds ago", async () => {
+    const contents = await shownPage();
+    click(contents);
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 2_000);
+    expect(asks(contents)).toBe(false);
+  });
+  it("not from a frame, which doesn't use the press up", async () => {
+    const contents = await shownPage();
+    click(contents);
+    expect([asks(contents, COPY, false), asks(contents)]).toEqual([false, true]);
+  });
+  it("nothing else, reading above all", async () => {
+    const contents = await shownPage();
+    click(contents);
+    for (const permission of ["clipboard-read", "deprecated-sync-clipboard-read", "media", "unknown"]) expect(asks(contents, permission)).toBe(false);
+    expect((electron.hooks.store.set.get("check") as () => boolean)()).toBe(false);
+  });
+  it("not while something lies over the page, nor from a tab that isn't the open one, nor after Studio left the screen", async () => {
+    const contents = await shownPage();
+    for (const cover of ["over", "dialog"]) {
+      click(contents);
+      browser.put(PLACE, cover);
+      expect(asks(contents)).toBe(false);
+      browser.put(PLACE, "none");
+    }
+    click(contents);
+    browser.put(null, "none");
+    expect(asks(contents)).toBe(false);
+    browser.put(PLACE, "none");
+    click(contents);
+    const other = await opened("https://weather.example/");
+    expect([asks(contents), asks(other)]).toEqual([false, false]);
   });
 });
 
@@ -964,7 +1025,7 @@ describe("the two stores", () => {
     expect([first, second].map((store) => (store?.set.get("proxy") as { proxyRules: string }).proxyRules)).toEqual(["http://127.0.0.1:4567", "http://127.0.0.1:4568"]);
     for (const store of [first, second]) {
       const decide = vi.fn();
-      (store?.set.get("request") as Listener)({} as never, "media" as never, decide as never);
+      (store?.set.get("request") as Listener)({} as never, "media" as never, decide as never, { isMainFrame: true } as never);
       expect(decide).toHaveBeenCalledWith(false);
       expect((store?.set.get("check") as () => boolean)()).toBe(false);
       expect((store?.set.get("device") as () => boolean)()).toBe(false);

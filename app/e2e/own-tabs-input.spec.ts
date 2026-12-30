@@ -19,6 +19,15 @@ const FILL = "position:fixed;left:0;width:100%;box-sizing:border-box;margin:0;bo
 const PAGE = `<input id="q" style="${FILL};top:0;height:40%"><a id="a" href="/next" target="_blank" style="${FILL};top:40%;height:60%;background:#cde">Next</a>`;
 /** Keeps every key for itself, and wants a window at each letter. */
 const GREEDY = `<div style="height:100vh">Greedy</div><script>addEventListener("keydown", (e) => { e.preventDefault(); if (e.key === "b") open("/next"); }, true)</script>`;
+/** One button; what it does is set by the test. `said` holds how each copy ended. */
+const COPY = `<button id="go" style="${FILL};top:0;height:100%">Copy</button><script>
+  const said = [];
+  const says = (copy) => copy.then(() => said.push("yes"), (e) => said.push(e.name));
+  const put = (parts) => says(navigator.clipboard.write([new ClipboardItem(Object.fromEntries(parts.map(([type, data]) => [type, new Blob([data], { type: type.replace("web ", "") })])))]));
+  let act = () => undefined;
+  go.onclick = () => act();
+</script>`;
+const FRAMED = `<iframe src="/copy" allow="clipboard-write" style="${FILL};top:0;height:100%"></iframe>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -26,9 +35,9 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-input-"));
-  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY });
+  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/framed": FRAMED });
   kernel = await startFixtureKernel();
-  app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"));
+  app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
 });
 test.afterEach(async () => {
   await app.close().catch(() => undefined);
@@ -178,4 +187,87 @@ test("a page can't keep the keys for minimising, hiding and quitting, and a wind
   const gone = app.waitForEvent("close");
   await input.key("q", "held");
   await gone;
+});
+
+test("a page can copy text, formatted text and a picture, once for each of the owner's clicks", async () => {
+  const input = realInput();
+  const page: Page = await app.firstWindow();
+  const spot = await pageAt(page, "http://one.test/copy");
+  const run = <T>(code: string, path = "/copy"): Promise<T> =>
+    app.evaluate(({ webContents }, [script, at]) => webContents.getAllWebContents().flatMap((c) => c.mainFrame.framesInSubtree).find((f) => f.url === `http://one.test${at}`)?.executeJavaScript(script) as Promise<never>, [code, path] as const);
+  const said = (path?: string): Promise<string[]> => run("said", path);
+  const BEFORE = "what the owner had copied";
+  /** The owner clicks in the page, which does `code`. The clipboard starts with something of the owner's. */
+  const click = async (code: string, path?: string): Promise<void> => {
+    await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), BEFORE);
+    await run(`said.length = 0; act = () => { ${code} }; 1`, path);
+    await input.click(await spot(0.5));
+  };
+  const text = (): Promise<string> => app.evaluate(({ clipboard }) => clipboard.readText());
+
+  await click('says(navigator.clipboard.writeText("tide table"))');
+  await expect.poll(said).toEqual(["yes"]);
+  expect(await text()).toBe("tide table");
+
+  await click('put([["text/plain", "high tide"], ["text/html", "<b>high</b> tide<script>1</scr" + "ipt>"]])');
+  await expect.poll(said).toEqual(["yes"]);
+  expect(await text()).toBe("high tide");
+  const html = await app.evaluate(async ({ clipboard }) => await (await clipboard.read())[0]?.getType("text/html").then((blob) => (blob as Blob).text()) ?? "");
+  expect(html).toMatch(/<b[^>]*>high<\/b>/);
+  expect(html).not.toContain("script");
+
+  // The picture's pixels land, not the page's own file: what stood behind the picture in it is gone.
+  await run('const c = document.createElement("canvas"); c.width = 3; c.height = 2; const d = c.getContext("2d"); d.fillStyle = "#ff0000"; d.fillRect(0, 0, 3, 2); c.toBlob((b) => (window.picture = b)); 1');
+  await expect.poll(() => run("window.picture !== undefined")).toBe(true);
+  await click('put([["image/png", new Blob([picture, "behind the picture"])]])');
+  await expect.poll(said).toEqual(["yes"]);
+  const picture = await app.evaluate(async ({ clipboard, nativeImage }) => {
+    const item = (await clipboard.read())[0];
+    const bytes = Buffer.from(await ((await item?.getType("image/png")) as Blob).arrayBuffer());
+    const image = nativeImage.createFromBuffer(bytes);
+    return { size: image.getSize(), pixel: [...image.toBitmap().subarray(0, 4)], behind: bytes.includes("behind the picture"), text: await clipboard.readText() };
+  });
+  expect(picture).toMatchObject({ size: { width: 3, height: 2 }, behind: false, text: "" });
+  // Each screen has its own idea of red.
+  expect(Math.min(...[picture.pixel[2], picture.pixel[3]].map(Number))).toBeGreaterThan(200);
+  expect(picture.pixel[0]).toBeLessThan(80);
+
+  // A second one from the same click, one that comes too late, a format of the page's own, and reading.
+  await click('says(navigator.clipboard.writeText("first")).then(() => says(navigator.clipboard.writeText("second")))');
+  await expect.poll(said).toEqual(["yes", "NotAllowedError"]);
+  expect(await text()).toBe("first");
+  await click('setTimeout(() => says(navigator.clipboard.writeText("late")), 2500)');
+  await expect.poll(said).toEqual(["NotAllowedError"]);
+  expect(await text()).toBe(BEFORE);
+  await click('put([["web text/own", "own"]]); says(navigator.clipboard.readText())');
+  await expect.poll(said).toEqual(["NotAllowedError", "NotAllowedError"]);
+  expect(await text()).toBe(BEFORE);
+
+  // Without a click.
+  await page.waitForTimeout(6_000);
+  await run('said.length = 0; says(navigator.clipboard.writeText("unasked")); 1');
+  await expect.poll(said).toEqual(["NotAllowedError"]);
+  expect(await text()).toBe(BEFORE);
+
+  // Something of Studio's lies over the page when it asks.
+  await click('setTimeout(() => says(navigator.clipboard.writeText("covered")), 1200)');
+  await page.evaluate(() => {
+    const over = document.createElement("div");
+    over.id = "over";
+    over.style.cssText = "position:fixed;inset:0;z-index:9999;background:#0008";
+    document.body.append(over);
+  });
+  await expect.poll(said).toEqual(["NotAllowedError"]);
+  expect(await text()).toBe(BEFORE);
+  await page.evaluate(() => document.getElementById("over")?.remove());
+
+  // A frame, though its page lets it.
+  const field = page.getByRole("textbox", { name: "Address or search" });
+  await field.fill("http://one.test/framed");
+  await field.press("Enter");
+  await expect.poll(() => run("document.readyState")).toBe("complete");
+  await expect(field).toHaveValue("http://one.test/framed");
+  await click('says(navigator.clipboard.writeText("framed"))');
+  await expect.poll(said).toEqual(["NotAllowedError"]);
+  expect(await text()).toBe(BEFORE);
 });
