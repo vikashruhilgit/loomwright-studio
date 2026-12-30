@@ -3,6 +3,7 @@
 // no limit, no site and no permission. `./looking.ts` runs what this lets through. A session asks through `./task-tool.ts`,
 // the owner's own press beside a page of theirs through `./ask-wright.ts` (D296).
 import { readAgentSettings } from "../agents/settings.js";
+import type { PageSent } from "../brain/messages.js";
 import type { ModelRow } from "../detect/models.js";
 import { chooseModel, typedMessageOf } from "./model-choice.js";
 import type { ModelChoice } from "./model-choice.js";
@@ -17,7 +18,7 @@ export interface BrowserTaskAsk {
    */
   readonly session: number | "owner";
   readonly task: string;
-  readonly address?: string;
+  readonly page?: PageSent;
   readonly wanted?: string | undefined;
   readonly models: readonly ModelRow[];
   /** The message it is asked for in: the report goes back there. */
@@ -28,7 +29,7 @@ export type BrowserTaskAnswer = LookingAnswer | (Extract<ModelChoice, { error: "
 /** `www.nodejs.org` and `nodejs.org` are one site to the owner, as in the app's browser. */
 const plain = (host: string): string => host.replace(/^www\./, "");
 
-export async function startBrowserTask(deps: LookingDeps, { agent, session, task, address, wanted, models, askedIn }: BrowserTaskAsk): Promise<BrowserTaskAnswer> {
+export async function startBrowserTask(deps: LookingDeps, { agent, session, task, page, wanted, models, askedIn }: BrowserTaskAsk): Promise<BrowserTaskAnswer> {
   const { store } = deps;
   const refuse = (error: string, message: string): BrowserTaskAnswer => ({ ok: false, error, message });
   const read = readAgentSettings(store.dataDir, agent);
@@ -44,7 +45,7 @@ export async function startBrowserTask(deps: LookingDeps, { agent, session, task
     return refuse(choice.error, "Studio doesn't have that model in its list, so nothing started.");
   }
   // What the app's browser would refuse as well, but only after a session was paid for.
-  if (address !== undefined && browser.access === "sites" && !(browser.sites ?? []).some((site) => plain(site) === plain(new URL(address).hostname))) return refuse("site_not_listed", "This site isn't on the list of sites this member may open. Nothing has started.");
+  if (page !== undefined && browser.access === "sites" && !(browser.sites ?? []).some((site) => plain(site) === plain(new URL(page.address).hostname))) return refuse("site_not_listed", "This site isn't on the list of sites this member may open. Nothing has started.");
   const { pages, tokens, pause_seconds, minutes } = browser.limits;
-  return startLooking(deps, { agent, task, model: choice.model, modelBy: choice.by, sites: browser.access === "sites" ? (browser.sites ?? []) : null, limits: { pages, tokens, pauseMs: pause_seconds * 1_000, minutes }, ...(address === undefined ? {} : { address }), ...(askedIn === undefined ? {} : { askedIn }) });
+  return startLooking(deps, { agent, task, model: choice.model, modelBy: choice.by, sites: browser.access === "sites" ? (browser.sites ?? []) : null, limits: { pages, tokens, pauseMs: pause_seconds * 1_000, minutes }, ...(page === undefined ? {} : { page }), ...(askedIn === undefined ? {} : { askedIn }) });
 }

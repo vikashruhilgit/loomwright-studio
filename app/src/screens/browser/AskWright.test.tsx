@@ -60,7 +60,7 @@ describe("the address that would go", () => {
     const shown = page.getByTestId("ask-address").textContent;
     await act(async () => void fireEvent.click(button()));
     expect(shown).toBe(address);
-    expect(sent()).toEqual([{ question: "When?", address: shown }]);
+    expect(sent()).toEqual([{ question: "When?", address: shown, cut: true }]);
   });
 });
 
@@ -68,10 +68,10 @@ describe("asking", () => {
   it("nothing goes before the press, then the question and the address the owner was shown, once", async () => {
     let answer = (_: unknown): void => undefined;
     fake.route("POST /browser/ask-wright", () => new Promise((resolve) => (answer = resolve as typeof answer)) as never);
-    const { rerender } = await open(tab(`${SHOP}?token=secret`));
+    const { rerender } = await open(tab(`${SHOP}?token=77ab`));
     expect(document.activeElement).toBe(field());
     expect(button().disabled).toBe(true);
-    expect(document.body.textContent).not.toContain("secret");
+    expect(document.body.textContent).not.toContain("77ab");
     fireEvent.change(field(), { target: { value: "  When is it open?  " } });
     // The page moves under the owner's eyes: what goes is still what stands there.
     rerender(<AskWright api={api} tab={tab("https://other.example/your-secret")} />);
@@ -79,17 +79,25 @@ describe("asking", () => {
     expect(sent()).toEqual([]);
     fireEvent.click(button());
     fireEvent.submit(button().form as HTMLFormElement);
-    expect(sent()).toEqual([{ question: "When is it open?", address: SHOP }]);
+    expect(sent()).toEqual([{ question: "When is it open?", address: SHOP, cut: true }]);
     await act(async () => answer(ok({ task: 7, message: 40 })));
     await waitFor(() => expect(page.getByRole("status").textContent).toBe("Wright opens the address in its own page now. The answer comes in Chat."));
     fireEvent.click(page.getByRole("button", { name: "Open the chat" }));
     expect(window.location.hash).toBe("#/chat?reply=40");
   });
 
+  it.each([["https://videos.example/watch?v=42", true], ["https://app.example/#/item/7", true], [SHOP, false], [`${SHOP}?`, false]])("says beforehand, and tells the kernel, whether a part was left out: %s", async (at, cut) => {
+    await open(tab(at));
+    expect(page.queryByText(/was left out.*Wright may see a different page/) !== null).toBe(cut);
+    fireEvent.change(field(), { target: { value: "How long is it?" } });
+    await act(async () => void fireEvent.click(button()));
+    expect(sent()).toMatchObject([{ cut }]);
+  });
+
   it("Enter brings the end of a long address into sight first, and sends only then", async () => {
     await open(tab(`https://harbourbooks.example/${"a".repeat(900)}`));
     fireEvent.change(field(), { target: { value: "When?" } });
-    const [address, box] = [page.getByTestId("ask-address"), page.getByTestId("ask-popup")];
+    const [address, box] = [page.getByTestId("ask-address").closest(".ask-way") as HTMLElement, page.getByTestId("ask-popup")];
     let bottom = 480;
     box.getBoundingClientRect = () => ({ bottom: 440 }) as DOMRect;
     address.getBoundingClientRect = () => ({ bottom }) as DOMRect;

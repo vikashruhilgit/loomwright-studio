@@ -118,7 +118,7 @@ export function answeringSession(items: readonly ThreadItem[]): number | undefin
 }
 
 /** Under a page's address that the owner sent (D296), until what came of it stands below. That comes however the task ends. */
-function SentPage({ api, message }: { readonly api: StudioBridge; readonly message: number }) {
+function SentPage({ api, message, cut }: { readonly api: StudioBridge; readonly message: number; readonly cut: boolean }) {
   const tasks = useResource("browserTasks", api)?.data;
   const working = tasks?.tasks.some((task) => task.asked_message === message && task.status === "running") === true;
   return working ? (
@@ -126,7 +126,7 @@ function SentPage({ api, message }: { readonly api: StudioBridge; readonly messa
       Wright is reading the page
     </p>
   ) : (
-    <p className="chat-state">This address went to Wright, to open in its own page, signed out.</p>
+    <p className="chat-state">This address went to Wright, to open in its own page, signed out.{cut ? " A part of it was left out, so Wright may have seen a different page." : ""}</p>
   );
 }
 
@@ -167,7 +167,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
     outcome = <p className="chat-state">This didn't sound meant for Wright, so it stayed quiet.</p>;
   } else if (page !== undefined) {
     // A page's address the owner sent (D296): no session answers the question itself, what came of the task does, further down.
-    outcome = <SentPage api={api} message={item.id} />;
+    outcome = <SentPage api={api} message={item.id} cut={page.cut} />;
   } else if (item.status === "replied") {
     outcome = (
       <ChatBubble
@@ -238,7 +238,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
       ) : item.from_agent === null ? (
         <>
           {replyLabel === undefined ? null : <p className="chat-thread-replyto">{replyLabel}</p>}
-          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={page === undefined ? item.text : `${item.text}\n\n${page}`} />
+          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={page === undefined ? item.text : `${item.text}\n\n${page.address}`} />
           {item.place == null ? null : (
             <p className="chat-thread-replyto" data-testid="chat-sent-place">
               Wright was told you had open: {placeText(item.place)}

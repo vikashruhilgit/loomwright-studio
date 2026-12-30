@@ -5,6 +5,7 @@ Drawn from the real components with made-up pages. The pop-up follows the pictur
 | Picture | What it shows |
 |---|---|
 | `ask` | The question and the whole address that would go |
+| `cut` | A part after `?` was left out, and what that means |
 | `sent` | After the press |
 | `refused` | The site isn't on Wright's list. It is said in place, and nothing was sent |
 | `busy` | The browser is on another task |

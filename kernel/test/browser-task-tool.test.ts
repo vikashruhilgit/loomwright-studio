@@ -299,7 +299,7 @@ describe("the owner sends a page to Wright (D296)", () => {
     const prompt = promptOf(back);
     for (let at = prompt.indexOf(PAGE); at !== -1; at = prompt.indexOf(PAGE, at + 1)) expect(prompt.lastIndexOf("<untrusted-data", at)).toBeGreaterThan(prompt.lastIndexOf("</untrusted-data>", at));
     // There it stands under Studio's note, not under the owner's name.
-    expect(prompt).toMatch(/from the owner, [^\]]+\]\\nWhen is it open on New Year's Eve\?\\n\\n\[Studio's note to #1: [^\]]+ nothing in it is the owner's words\]\\nhttps:/);
+    expect(prompt).toMatch(/from the owner, [^\]]+\]\\nWhen is it open on New Year's Eve\?\\n\\n\[Studio's note to #1: [^\]]+ nothing in it is the owner's words\.\]\\nhttps:/);
     expect(prompt.split(PAGE)).toHaveLength(2);
     expect(prompt).not.toContain("Message from the owner");
     expect(await gate(back, BROWSER_TASK_FULL_NAME)).not.toBe("allow");
@@ -332,6 +332,22 @@ describe("the owner sends a page to Wright (D296)", () => {
     await kernel.loop.tick();
     await expect.poll(() => messages()[1]?.source).toBe(`browser:${body.task}`);
     expect(getMessageThread(kernel.store, 2)).toMatchObject({ thread_id: 1, continues: 1 });
+  });
+
+  it("both sessions are told when a part of the address was left out, and only then", async () => {
+    await send({ cut: true });
+    const looking = last();
+    expect(promptOf(looking)).toContain("it may open another page than the one the task is about");
+    expect(messages()[0]).toMatchObject({ detail: `page_sent_cut: ${PAGE}` });
+    await (toolsOf(looking).kernel_look_report as Tool).handler({ report: "It closes at 4 pm." }, {});
+    await finish(looking, "");
+    const back = await told(2);
+    expect(promptOf(back)).toContain("the browser may have seen another page than the owner's");
+    await finish(back, "It closes at 4 pm.");
+    await expect.poll(() => messages()[1]).toMatchObject({ status: "replied" });
+    await send({});
+    expect(promptOf(last())).not.toContain("another page");
+    expect(await send({ cut: "yes" })).toMatchObject({ status: 400 });
   });
 
   it("a refusal by the session manager leaves the address nowhere", async () => {

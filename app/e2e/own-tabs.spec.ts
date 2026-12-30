@@ -232,7 +232,7 @@ test("Ask Wright sends the question and the address the owner was shown, by the 
   expect(before).not.toContain("/browser/ask-wright");
   await page.getByRole("button", { name: "Send the address" }).click();
   await expect(page.getByText("The answer comes in Chat.")).toBeVisible();
-  expect(asked).toEqual([{ question: "What is on it?", address: "http://one.test/two" }]);
+  expect(asked).toEqual([{ question: "What is on it?", address: "http://one.test/two", cut: true }]);
   expect(posts().slice(before.length)).toEqual(["/browser/ask-wright"]);
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
   await expect.poll(order).toEqual(["studio", "page"]);

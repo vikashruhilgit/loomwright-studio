@@ -111,11 +111,23 @@ export function messageFieldsOf(store: Store, payload: Readonly<Record<string, u
 }
 
 /** Before the address in the `detail` of a message that sent Wright a page of the owner's (D296). */
-export const PAGE_SENT = "page_sent: ";
+const PAGE_SENT = "page_sent: ";
+/** The same, when a part of the page's address was left out. */
+const PAGE_SENT_CUT = "page_sent_cut: ";
 
-/** The address of the page a message sent, or `undefined`. The page's site chose its words, so it is never part of `text`. */
-export const pageSent = (row: Pick<BrainMessageRow, "source" | "status" | "detail">): string | undefined =>
-  row.source === "ask" && row.status === "replied" && row.detail?.startsWith(PAGE_SENT) === true ? row.detail.slice(PAGE_SENT.length) : undefined;
+export interface PageSent {
+  readonly address: string;
+  /** What followed `?` or `#` was left out, so the address may be another page than the owner's. */
+  readonly cut: boolean;
+}
+export const pageSentDetail = ({ address, cut }: PageSent): string => (cut ? PAGE_SENT_CUT : PAGE_SENT) + address;
+
+/** The page a message sent, or `undefined`. The page's site chose the address, so it is never part of `text`. */
+export function pageSent(row: Pick<BrainMessageRow, "source" | "status" | "detail">): PageSent | undefined {
+  if (row.source !== "ask" || row.status !== "replied" || row.detail === null) return undefined;
+  if (row.detail.startsWith(PAGE_SENT)) return { address: row.detail.slice(PAGE_SENT.length), cut: false };
+  return row.detail.startsWith(PAGE_SENT_CUT) ? { address: row.detail.slice(PAGE_SENT_CUT.length), cut: true } : undefined;
+}
 
 export function getBrainMessage(store: Store, id: number): BrainMessageRow | undefined {
   return store.prepare<[number], BrainMessageRow>(`SELECT ${COLUMNS} FROM brain_messages WHERE id = ?`).get(id);

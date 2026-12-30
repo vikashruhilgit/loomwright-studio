@@ -28,6 +28,9 @@ export function addressToSend(tab: OwnTab): string | undefined {
   return url !== null && /^https?:$/.test(url.protocol) && url.username === "" && url.password === "" ? url.origin + url.pathname : undefined;
 }
 
+/** Whether `addressToSend` left a part out. On many sites that part is the page: a video, a search, an item. */
+export const leftOut = (tab: OwnTab): boolean => /[?#]./.test(tab.address);
+
 /** This step's own words for a refusal of the kernel's. For any other the kernel's words are said. */
 const REFUSED: Readonly<Record<string, string>> = {
   busy: "The browser is on another task. It does one at a time, so nothing was sent.",
@@ -41,21 +44,21 @@ const go = (hash: string): void => {
 };
 
 export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
-  const [address, setAddress] = useState<string | undefined>(undefined);
+  const [page, setPage] = useState<{ readonly address: string; readonly cut: boolean } | undefined>(undefined);
   const button = useRef<HTMLButtonElement>(null);
   const now = addressToSend(tab);
   const close = useCallback((back: boolean): void => {
-    setAddress(undefined);
+    setPage(undefined);
     if (back) button.current?.focus();
   }, []);
-  if (now === undefined && address === undefined) return null;
+  if (now === undefined && page === undefined) return null;
   return (
     <div className="ask-wright">
-      <button ref={button} type="button" className="ask-wright-button" aria-haspopup="dialog" aria-expanded={address !== undefined} aria-label="Ask Wright" title="Ask Wright about this page" onClick={() => setAddress(address === undefined ? now : undefined)}>
+      <button ref={button} type="button" className="ask-wright-button" aria-haspopup="dialog" aria-expanded={page !== undefined} aria-label="Ask Wright" title="Ask Wright about this page" onClick={() => setPage(page === undefined && now !== undefined ? { address: now, cut: leftOut(tab) } : undefined)}>
         <WrightMark />
         <span>Ask Wright</span>
       </button>
-      {address === undefined ? null : <AskPopup api={api} address={address} button={button} onClose={close} />}
+      {page === undefined ? null : <AskPopup api={api} address={page.address} cut={page.cut} button={button} onClose={close} />}
     </div>
   );
 }
@@ -63,15 +66,16 @@ export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly t
 interface PopupProps {
   readonly api: StudioBridge;
   readonly address: string;
+  readonly cut: boolean;
   readonly button: { readonly current: HTMLButtonElement | null };
   /** `back`: the button gets the keyboard. */
   readonly onClose: (back: boolean) => void;
 }
 
-function AskPopup({ api, address, button, onClose }: PopupProps) {
+function AskPopup({ api, address, cut, button, onClose }: PopupProps) {
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const shown = useRef<HTMLElement>(null);
+  const shown = useRef<HTMLDivElement>(null);
   const [question, setQuestion] = useState("");
   const [sending, setSending] = useState(false);
   const [trouble, setTrouble] = useState<string | undefined>(undefined);
@@ -104,14 +108,14 @@ function AskPopup({ api, address, button, onClose }: PopupProps) {
 
   async function send(): Promise<void> {
     if (!ready || sending) return;
-    // In a small window the end of a long address can lie below the edge, and Enter sends from the field above it.
+    // In a small window the end of a long address, or the note under it, can lie below the edge, and Enter sends from the field above it.
     const [end, edge] = [shown.current?.getBoundingClientRect().bottom, box.current?.getBoundingClientRect().bottom];
     if (end !== undefined && edge !== undefined && end > edge) return shown.current?.scrollIntoView({ block: "end" });
     setSending(true);
     setTrouble(undefined);
     let result: ApiResult<AskWrightResponse> | undefined;
     try {
-      result = await api.request<AskWrightResponse>({ method: "POST", path: "/browser/ask-wright", body: { question: words, address } });
+      result = await api.request<AskWrightResponse>({ method: "POST", path: "/browser/ask-wright", body: { question: words, address, cut } });
     } catch {
       // As no answer.
     }
@@ -178,12 +182,13 @@ function AskPopup({ api, address, button, onClose }: PopupProps) {
               }}
             >
               <input ref={field} className="ask-question" type="text" aria-label="Your question about this page" placeholder="What do you want to know?" maxLength={QUESTION_MAX} value={question} readOnly={sending} onChange={(event) => setQuestion(event.currentTarget.value)} />
-              <div className="ask-way">
+              <div ref={shown} className="ask-way">
                 <b>Wright opens this address in its own page, signed out</b>
                 <p>
                   {/* Character for character what goes, never as short as in the address field. */}
-                  Only the address goes, with your question: <bdi ref={shown} data-testid="ask-address">{address}</bdi>
+                  Only the address goes, with your question: <bdi data-testid="ask-address">{address}</bdi>
                 </p>
+                {cut ? <p>The part after “?” or “#” was left out, because it can hold secrets. Wright may see a different page.</p> : null}
               </div>
               {long ? <p className="eye-quiet">This address is too long to send.</p> : busy ? <p className="eye-quiet">The browser is on another task. It does one at a time.</p> : null}
               {trouble === undefined ? null : (

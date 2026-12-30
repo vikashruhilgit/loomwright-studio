@@ -7387,6 +7387,8 @@ export interface BrowserTasksResponse {
 export interface AskWrightBody {
   readonly question: string;
   readonly address: string;
+  /** A part after `?` or `#` was left out, so Wright may see another page. */
+  readonly cut?: boolean;
 }
 export interface AskWrightResponse {
   readonly task: number;
