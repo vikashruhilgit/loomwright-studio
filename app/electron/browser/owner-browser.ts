@@ -39,6 +39,8 @@ const STEPS_IN_MS = 1_000;
 const TAKES_OVER = /webcontents/i;
 /** The owner has seen the page by then, so a press in it is meant for it. */
 const SETTLED_MS = 500;
+/** How many moves a page may have under way: more than anybody presses before one arrives. */
+const MOST_WAYS = 10;
 const MODIFIER = /^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock|Fn|Dead)$/;
 /** A page can load from places without end, so past this many Studio no longer knows them all, and says so. */
 const MOST_PLACES = 5_000;
@@ -215,7 +217,7 @@ interface Page {
   began: boolean;
   /** Where it goes from an empty page of Studio's own, so that the site doesn't take it for the owner's doing. */
   startsFor: string | undefined;
-  /** Where it is on its way to, the latest first. Chromium may still let one arrive that another has overtaken. */
+  /** Where it is on its way to, the latest first. Chromium often lets one arrive that another has overtaken, and tells of none that was stopped. */
   ways: readonly Way[];
   /** When the page that stands there came, and whether the owner has pressed something in it since. */
   since: number;
@@ -488,7 +490,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (tab !== undefined && isEmpty(tab)) {
         tab.address = details.url;
         // Until it arrives. A page that was there before may only be going back.
-        tab.brought ||= !page.began || page.ways[0]?.by !== undefined;
+        tab.brought ||= !page.began || isStrange(tab, details.url) || page.ways[0]?.by !== undefined;
         if (!page.began) tab.sent = byPage(details.url);
         if (tab.trouble?.reason === "empty-window") tab.trouble = undefined;
         changed();
@@ -618,7 +620,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (tab.page !== undefined) tab.page.ways = ways.slice(0, Math.max(found, 0));
     led(tab, address, brought);
   }
-  const setsOut = (page: Page, from: string, by?: string): void => void (page.ways = [{ from, by }, ...page.ways.filter((way) => !isSame(way.from, from))].slice(0, 2));
+  const setsOut = (page: Page, from: string, by?: string): void => void (page.ways = [{ from, by }, ...page.ways.filter((way) => !isSame(way.from, from))].slice(0, MOST_WAYS));
   const isStrange = ({ strange }: Tab, address: string): boolean => strange.size > mostPlaces || strange.has(sumOf(address));
   function led(tab: Tab, address: string, brought: boolean): void {
     tab.brought = brought;
@@ -853,7 +855,6 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       tellSoon();
     });
     const failed = (_event: unknown, code: number, _text: string, address: string, isMainFrame: boolean): void => {
-      if (isMainFrame && code === ABORTED) page.ways = page.ways.filter(({ from }) => !isSame(from, address));
       if (!isMainFrame || code === ABORTED || !live()) return;
       // What the view holds now is Chromium's own error page.
       page.there = false;

@@ -2078,12 +2078,11 @@ describe("the two stores", () => {
       start(`${SHOP}/go`, PAY);
       start(`${SHOP}/typed`);
       expect(arrives(`${SHOP}/landed`)).toBe(true);
-      // One that Chromium said it had dropped no longer counts.
+      // However often the owner presses before it arrives.
       way(contents, `${PAY}/`, SHOP);
-      start(`${SHOP}/go/2`, PAY);
-      contents.emit("did-fail-provisional-load", {}, -3, "", `${SHOP}/go/2`, true);
-      start(`${SHOP}/typed`);
-      expect(arrives(`${SHOP}/landed/2`)).toBe(false);
+      start(`${SHOP}/chosen/2`, PAY);
+      for (const own of ["typed", "next", "other"]) start(`${SHOP}/${own}`);
+      expect(arrives(`${SHOP}/chosen/2`)).toBe(true);
     });
     it("a page that emptied itself and goes back is no link's", async () => {
       const contents = await opened(`${SHOP}/typed`);
@@ -2094,6 +2093,13 @@ describe("the two stores", () => {
       await new Promise((done) => (store.web.get("onBeforeRequest") as Listener)({ webContentsId: contents.id, url: `${SHOP}/next`, resourceType: "mainFrame" } as never, done as never));
       contents.emit("did-navigate", {}, `${SHOP}/next`);
       expect(browser.tabs("kept")).toEqual([{ id: 1, address: `${SHOP}/next` }]);
+      // Back to what another site chose, it is that before it arrives.
+      way(contents, `${PAY}/`, SHOP);
+      way(contents, `${SHOP}/chosen`, PAY);
+      way(contents, `${SHOP}/next/2`, SHOP);
+      way(contents, "about:blank");
+      await new Promise((done) => (store.web.get("onBeforeRequest") as Listener)({ webContentsId: contents.id, url: `${SHOP}/chosen`, resourceType: "mainFrame" } as never, done as never));
+      expect(led()).toBe(true);
     });
     it("a link's tab may go no further after a lock, or in the other store, than before", async () => {
       const asked: unknown[] = [];
