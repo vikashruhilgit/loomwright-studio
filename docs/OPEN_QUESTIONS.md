@@ -707,7 +707,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
 - [ ] **Owner: where an update of Studio on Windows comes from, and whether it is signed** ([D276](decisions/D276.md)). Not built, because it needs the owner's choice of a public download and a certificate: looking for a newer version, fetching it, and checking its signature. It comes up again when someone else is to use Studio on Windows. Until then the owner opens a newer installer file by hand.
 - [ ] **Why the kernel sometimes isn't back after a newer installer** (cause not found). The installer opens Studio again, and then no [keeper](architecture/keeper.md) runs, so nothing starts the kernel. Studio didn't recover by itself in four minutes; ending Studio and WSL and opening Studio again did it, the one time that was tried. Repeated on GitHub's Windows machine on 2026-12-29: 2 of 198 updates with the code from before [D276](decisions/D276.md), 0 of 101 with two versions of D276's. That is too few to call one better, and the installer check of D276's own pull request failed once as well. Not known: whether Studio didn't start the keeper, or the keeper ended before it wrote a line. The last 158 of the 198 were recorded program by program, and none of them failed. Since then the kernel's log says each time Studio starts the keeper and how that one ended ([the log](architecture/keeper.md#the-log)): read it when it happens again.
-- [ ] **Why whole jobs stand still on GitHub's Windows machine** (cause not found). It happened 16 times between 27 December 2026, 18:00 and 29 December, 13:00 UTC, and only in jobs that use WSL:
+- [ ] **Whole jobs stand still on GitHub's Windows machine** (cause found by GitHub on 1 December 2026, not fixed yet). It happened 16 times between 27 December 2026, 18:00 and 29 December, 13:00 UTC, and only in jobs that use WSL:
 
   | Job | Ran to its end | Stood still |
   |---|---|---|
@@ -723,7 +723,13 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 
   Two of the five in "the packaged app keeps its kernel" came on the branch with the owner's own tabs, in three runs of it. So that job ran six times more on the branch's code and six times on main's: none stood still on the branch's, one on main's. Nothing points at the branch. One of its six did hang while the source was fetched, before WSL was used. That is something else and isn't counted above: GitHub's limit ended it, and its log was kept.
 
-  Not known: whether a real PC can do the same.
+  **The cause, by GitHub's own account** ([actions/runner-images#14938](https://github.com/actions/runner-images/issues/14938), read 2026-12-30): they made it happen on a Windows Server 2025 machine of their own. The layer that runs virtual machines stops when it runs inside another virtual machine on one hardware family of Azure's, and starting WSL2 often sets it off. The whole machine stops, so no limit fires and no log is kept. Other projects report the same signs in 1 to 9 of 100 jobs with WSL2, and none without it. GitHub wants to keep such jobs off that hardware, and gave no date.
+
+  It fits what was seen here, but no machine of ours could be looked into. Counted again on 2026-12-30 for the workflow `Studio's Linux` alone: 14 jobs ran to GitHub's limit and 5 minutes past it, and the first start did so in 6 of 70. In both of that day's two, Studio was at a step that has a limit of its own (3 minutes for the copy, 3½ for the kernel), the test's own limits had passed too, and none of them fired.
+
+  Each first start now keeps which processor the machine has before WSL runs (`first-start-machine-…`, 30 days). When a job stands still, compare it with the good ones: that shows whether it is one hardware family here too. Running the job again is only a way around it.
+
+  Not tried: a real PC. The fault as GitHub describes it needs a virtual machine inside another, which a PC of one's own isn't.
 - [ ] On a real PC, [the kernel's update](architecture/windows-updates.md): with real sessions running, and from one real build to a later one. GitHub's machine only tried one build under two names.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
 

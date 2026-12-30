@@ -288,8 +288,20 @@ jobs:
           npm ci
           npm run build
 
-      # Whole machines have stood still in this job, and then GitHub keeps nothing but the step it was in. So the test
-      # runs beside the steps, and each one waits for the next thing it says.
+      # Whole machines stand still once WSL2 runs on them: a fault of GitHub's (actions/runner-images#14938). No limit on the
+      # machine can end that, and GitHub then keeps nothing but the step it was in and the files kept before. So which
+      # machine it is, is kept first, of good runs too: GitHub says that it is one hardware family.
+      - name: Which machine this is
+        run: node app/scripts/windows-proof/first-start.mjs machine machine.txt
+
+      - name: Keep which machine it is
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: first-start-machine-${{ github.run_attempt }}
+          path: machine.txt
+          retention-days: 30
+
+      # The test runs beside the steps, and each one waits for the next thing it says.
       - name: The test's limit ends everything
         run: node app/scripts/windows-proof/first-start.mjs try
 
