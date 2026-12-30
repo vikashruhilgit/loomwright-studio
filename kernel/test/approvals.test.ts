@@ -1314,7 +1314,7 @@ describe("kernel_approval_request", () => {
     expect(count(env.store, `SELECT count(*) FROM work_steps WHERE key = 'kernel_approval_request:session-${c.sessionId}:k1' AND status = 'done'`)).toBe(1);
     expect(getApproval(env.store, 1)).toMatchObject({ requesting_agent: "wright", requesting_session: c.sessionId, payload_json: '{"body":"x","to":"team"}' });
     expect(events(env.store, "approval_requested")).toEqual([expect.objectContaining({ session_id: c.sessionId, payload: { id: 1, action: "Send the weekly report", source: "tool", agent: "wright" } })]);
-    expect(events(env.store, "notification_created")).toEqual([expect.objectContaining({ session_id: c.sessionId, payload: { id: 1, source: "kernel:approval" } })]);
+    expect(events(env.store, "notification_created")).toEqual([expect.objectContaining({ session_id: c.sessionId, payload: { id: 1, source: "kernel:approval", about: { card: 1 } } })]);
     // A repeat after the decision returns the current status.
     decideApproval(env.store, { id: 1, decision: "deny", by: "owner" }, env.now());
     expect((await call(c, { action: "x", payload: {}, idempotency_key: "k1" })).value).toMatchObject({ id: 1, status: "denied" });
