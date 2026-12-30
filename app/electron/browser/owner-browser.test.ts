@@ -2803,8 +2803,16 @@ describe("the page in a corner (D307)", () => {
     browser.put(null, "none", true);
     // The bar above it, 32 high, goes too.
     expect([click(600, 400), click(100, 400), click(600, 269), click(600, 267)]).toEqual([true, false, true, false]);
+    // Back again: its bar takes presses at once.
     browser.put(CORNER, "none", true);
+    expect(click(600, 280)).toBe(false);
     browser.act({ do: "corner-end", tab: 2 });
+    expect(click(600, 400)).toBe(false);
+    browser.put(PLACE, "none");
+    browser.act({ do: "corner", tab: 2 });
+    browser.put(null, "none");
+    browser.put(CORNER, "none", true);
+    browser.put(PLACE, "none");
     expect(click(600, 400)).toBe(false);
   });
 

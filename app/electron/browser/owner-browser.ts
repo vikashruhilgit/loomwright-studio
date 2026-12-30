@@ -482,6 +482,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     // Before it gets its place, so that it is never laid out as narrow as the corner.
     if (page !== undefined) drawAs(page, small ? place : undefined);
     view.setBounds(place);
+    // It is there again, so a press on its bar counts.
+    if (small) uncovered = undefined;
     if (!small && !below && next?.arrived === true && next.tab === open) {
       next = undefined;
       if (window.isFocused()) page?.contents.focus();
@@ -1319,7 +1321,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         return settle() && shown?.small === true;
       }
       // The owner is back on the Browser screen, where the page is whole.
-      if (wanted === null && place !== null && place !== undefined && corner !== undefined) {
+      const back = wanted === null && place !== null && place !== undefined && corner !== undefined;
+      if (back) {
         endCorner();
         tellSoon();
       }
@@ -1327,6 +1330,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       // Anything but the one word that says it is free puts the page below.
       covered = cover !== "none";
       const there = settle() && shown?.small === false;
+      // The owner went there, so what they press is meant for this screen.
+      if (back) uncovered = undefined;
       if (cover === "dialog" && keyboard === "page") giveKeyboardBack(true);
       return there;
     },

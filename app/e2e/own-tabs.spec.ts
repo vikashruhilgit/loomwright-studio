@@ -148,6 +148,8 @@ test("this computer and its network can't be opened, however they are written or
   for (const address of [`127.0.0.1:${pages.port}`, `http://localhost:${pages.port}/`, `http://2130706433:${pages.port}/`, "http://inside.test/", "http://one.test/to-this-computer"]) {
     await go(address);
     await expect(page.getByTestId("own-trouble")).toContainText("or your own network");
+    // The line can still be the last address's. One that was looked up first stays in the field, and typing before it is there adds to it.
+    if (address.includes(".test/")) await expect(field()).toHaveValue(address);
   }
   await go("http://one.test/");
   await expect(box()).toHaveAttribute("data-there", "");
