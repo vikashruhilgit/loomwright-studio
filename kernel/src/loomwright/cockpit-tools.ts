@@ -20,7 +20,8 @@
 // starts the run), and says which happened, with the run id when there is one.
 //
 // Untrusted input is data (invariant 3, AC2). Every report-derived value (a report's name, status reason and body, a
-// signal's explanation and the value it compared, a readiness check's evidence) is inside one
+// signal's explanation and the value it compared, a readiness check's evidence), and every sentence that quotes item
+// titles (what a start left out, or why its items can't start), is inside one
 // `<untrusted-data source="loomwright-cockpit">` wrapper (`wrapUntrusted`, its wrapper tags defused), as the `data`
 // field; the bodies (and so every signal value read from them) were already passed through
 // `untrustedReportValue` by the engine. Only kernel values sit outside it: the kernel line, counts and cut notes.
@@ -187,20 +188,26 @@ export const stateTool = defineTool({
   },
 });
 
-/** The run fields the answer names: kernel values only (never the run's args or outcome text). */
-/** D293: what a plan start left out and where it is, so Wright can tell the owner; nothing when it took every item. */
+/**
+ * D293: what a plan start left out and where it is, so Wright can tell the owner; nothing when it took every item. It
+ * quotes item titles, which can come from a ticket, so it is wrapped as data.
+ */
 function leftOutOf(run: LoomwrightActionRunRow): { readonly left_out?: string } {
   try {
     const { left_out } = JSON.parse(run.args ?? "{}") as { left_out?: unknown };
-    return typeof left_out === "string" ? { left_out } : {};
+    return typeof left_out === "string" ? { left_out: wrapUntrusted(COCKPIT_TOOLS_SOURCE, left_out) } : {};
   } catch {
     return {};
   }
 }
 
+/** The run fields the answer names: kernel values, and `left_out` as wrapped data (never the run's other args or its outcome text). */
 function runView(run: LoomwrightActionRunRow): Record<string, unknown> {
   return { id: run.id, status: run.status, mode_at_start: run.mode_at_start, approval_id: run.approval_id, session_id: run.session_id, started_by: run.started_by, ...leftOutOf(run) };
 }
+
+/** A refusal's words. `items_not_ready` (D194, D293) quotes item titles, which can come from a ticket: wrapped as data. */
+const refusalMessage = (error: string, message: string): string => (error === "items_not_ready" ? wrapUntrusted(COCKPIT_TOOLS_SOURCE, message) : message);
 
 /**
  * `kernel_loomwright_action`: start `action` in saved workspace `workspace` as Wright, in the mode the owner set for
@@ -235,7 +242,7 @@ export const actionTool = defineTool({
       ...(args.args === undefined ? {} : { args: args.args }),
       ...(args.input === undefined ? {} : { input: args.input as Readonly<Record<string, string>> }),
     });
-    if (!started.ok) return { error: started.error, message: started.message, run: started.run === undefined ? null : runView(started.run) };
+    if (!started.ok) return { error: started.error, message: refusalMessage(started.error, started.message), run: started.run === undefined ? null : runView(started.run) };
     if (started.mode === "manual") {
       return {
         mode: "manual",
