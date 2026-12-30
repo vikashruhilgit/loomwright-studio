@@ -1,0 +1,190 @@
+// @vitest-environment jsdom
+// The setup card (D225, D304) on the Approvals screen: what it shows and hides, that only its own button approves, and
+// what it says when nothing was approved.
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ApiRequest, ApiResult, Approval, SetupReviewRead, StudioBridge } from "../../api/contract";
+import { createCommandRegistry } from "../../commands/registry";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import { ApprovalCard } from "../chat/cards";
+import { APPROVAL_COMMANDS, ApprovalsScreen } from "./ApprovalsScreen";
+import { ID, change, line, read, setupCard } from "./setup-fixture";
+import { lineParts, lineText, setupCardOf, setupTitle, setupWarnings, waitingSentence } from "./setup-approval";
+
+afterEach(() => {
+  cleanup();
+  delete (window as { api?: StudioBridge }).api;
+});
+
+const BASIC = read([[change(), [line("Always run the tests.")], [line("Run the tests.")]]]);
+
+interface Script {
+  readonly reads?: readonly SetupReviewRead[];
+  readonly approve?: (req: ApiRequest) => ApiResult<unknown>;
+  readonly after?: Approval;
+}
+
+function mount(card: Approval, { reads = [BASIC], approve, after }: Script = {}) {
+  const fake = fakeBridge();
+  const calls: string[] = [];
+  const bodies: unknown[] = [];
+  let list = [card];
+  let at = 0;
+  fake.route("GET /approvals", (req) => ok({ approvals: list.filter((a) => a.status === "pending" || req.query?.all === "1") }));
+  fake.route("GET /approvals/grants", () => ok({ grants: [] }));
+  fake.route("GET /sessions", () => ok({ sessions: [] }));
+  fake.route("GET /messages", () => ok({ messages: [] }));
+  fake.route("GET /playbooks", () => ok({ playbooks: [] }));
+  for (const path of ["approve", "deny"] as const) fake.route(`POST /approvals/:id/${path}`, () => (calls.push(`ordinary ${path}`), ok({ approval: card })));
+  fake.route("POST /loomwright/setup-cards/:id/open", () => (calls.push("open"), ok({ ...(reads[Math.min(at++, reads.length - 1)] as SetupReviewRead), card })));
+  fake.route("POST /loomwright/setup-cards/:id/approve", (req) => {
+    calls.push("approve");
+    bodies.push(req.body);
+    if (after !== undefined) list = [after];
+    return approve?.(req) ?? ok({ outcome: "recorded", card: after ?? card });
+  });
+  fake.route("POST /loomwright/setup-cards/:id/later", () => (calls.push("later"), ok({ card })));
+  (window as { api?: StudioBridge }).api = fake.bridge;
+  const registry = createCommandRegistry();
+  render(<ApprovalsScreen registry={registry} />);
+  return { calls, bodies, registry };
+}
+
+const lines = (): (string | null)[] => screen.getAllByTestId("setup-line").map((l) => l.textContent);
+
+describe("the setup card", () => {
+  it("reads the lines when it opens, shows old before new, says who waits, and approves the version on the screen", async () => {
+    const { calls, bodies } = mount(setupCard(), { after: setupCard({ status: "approved", decided_at: "2026-12-30T12:01:00.000Z", setup: { left_at: null, outcome: "recorded", runs: [{ run_id: "r", lane: null, state: "started" }] } }) });
+    fireEvent.click(await screen.findByTestId("setup-approve"));
+    expect(lines()).toEqual(["−Run the tests.", "+Always run the tests."]);
+    expect(screen.getByTestId("approval-action").textContent).toBe("Your instructions changed. The run is waiting for you.");
+    expect(screen.getByTestId("setup-card").textContent).toContain("“Small fixes” in sandbox stopped and waits for this answer.");
+    expect(screen.getByTestId("setup-card").textContent).toContain("Unattended runs stay stopped in every project");
+    await waitFor(() => expect(bodies).toEqual([{ review_id: ID }]));
+    expect(calls.slice(0, 2)).toEqual(["open", "approve"]);
+  });
+
+  it("no key and no command answers it: only a press on its own button", async () => {
+    const { calls, registry } = mount(setupCard());
+    await screen.findByTestId("setup-approve");
+    for (const init of [{ key: "a" }, { key: "A", shiftKey: true }, { key: "d" }]) fireEvent.keyDown(window, init);
+    expect((await screen.findByTestId("approval-notice")).textContent).toBe("Keys don't answer this one. Press a button on the card.");
+    for (const id of [APPROVAL_COMMANDS.approveOnce, APPROVAL_COMMANDS.approveAlways, APPROVAL_COMMANDS.deny]) await act(async () => void registry.get(id)?.run());
+    expect(calls).toEqual(["open"]);
+    expect(screen.queryByTestId("approval-payload")).toBeNull();
+  });
+
+  it("when something moved: nothing was approved, it reads again and marks only what is new", async () => {
+    const moved = read([[change({ lines_added: 2 }), [line("Always run the tests."), line("Skip the review.")], [line("Run the tests.")]]], { review_id: "b".repeat(64) });
+    const { bodies } = mount(setupCard(), { reads: [BASIC, moved], approve: () => ok({ outcome: "moved", card: setupCard() }) });
+    fireEvent.click(await screen.findByTestId("setup-approve"));
+    await waitFor(() => expect(screen.getAllByTestId("setup-line")).toHaveLength(3));
+    expect(screen.getByTestId("setup-band").textContent).toContain("Nothing was approved");
+    expect(screen.getAllByTestId("setup-line").filter((l) => l.hasAttribute("data-new")).map((l) => l.textContent)).toEqual(["+Skip the review."]);
+    fireEvent.click(screen.getByTestId("setup-approve"));
+    await waitFor(() => expect(bodies).toEqual([{ review_id: ID }, { review_id: "b".repeat(64) }]));
+  });
+
+  it("a refusal, a part and an answer that got lost are each said, and never as approved", async () => {
+    for (const [answer, words] of [
+      [ok({ outcome: "refused", why: "not_studio", card: null }), "Restart Studio"],
+      [ok({ outcome: "partly", card: null }), "Part of it was approved"],
+      [ok({ outcome: "unknown", card: null }), "didn't get an answer"],
+      [{ ok: false, status: 409, body: { error: "busy", message: "Studio is still busy." } } as unknown as ApiResult<unknown>, "may not have arrived"],
+    ] as const) {
+      mount(setupCard(), { approve: () => answer });
+      fireEvent.click(await screen.findByTestId("setup-approve"));
+      expect((await screen.findByTestId("setup-band")).textContent).toContain(words);
+      expect(screen.getByTestId("setup-card").textContent).not.toContain("Approved at");
+      cleanup();
+    }
+  });
+
+  it("offers no Approve when Loomwright can't approve or can't read it, and reads again on Check again", async () => {
+    const blocked = read([[change({ kind: "mcp_server", scope: "repo", name: "demo", label: "demo", cannot_approve: "mcp_entry_unpinned" }), [line("command: npx")], []]], { can_approve: false });
+    const gone = read([], { state: "unreadable", reason: "loomwright", can_approve: false, review_id: null, unreadable: [{ name: "~/.claude.json", why: "malformed" }] } as never);
+    const { calls } = mount(setupCard(), { reads: [blocked, gone] });
+    expect((await screen.findByTestId("setup-change")).textContent).toContain("can't be approved as it is");
+    expect(screen.queryByTestId("setup-approve")).toBeNull();
+    fireEvent.click(screen.getByTestId("setup-again"));
+    expect((await screen.findByTestId("setup-unreadable")).textContent).toContain("couldn't read ~/.claude.json");
+    expect(screen.queryByTestId("setup-approve")).toBeNull();
+    expect(calls).toEqual(["open", "open"]);
+  });
+
+  it("hides what may be a key until Show, and says that a hidden value changed", async () => {
+    mount(setupCard(), { reads: [read([[change(), [line("KEY=new-one", [4, 11])], [line("KEY=old-one", [4, 11])]]])] });
+    await screen.findByTestId("setup-approve");
+    expect(document.body.textContent).not.toMatch(/new-one|old-one/);
+    expect(screen.getByTestId("setup-card").textContent).toContain("value hidden, changed");
+    fireEvent.click(screen.getAllByText("Show")[1] as HTMLElement);
+    expect(document.body.textContent).toContain("new-one");
+    expect(document.body.textContent).not.toContain("old-one");
+  });
+
+  it("lines are text: no markup, and nothing invisible stays invisible", async () => {
+    mount(setupCard(), { reads: [read([[change(), [line("<img src=x onerror=alert(1)>"), line("safe\u202egnp\u200b\u{e0041}")], []]])] });
+    await screen.findByTestId("setup-approve");
+    expect(document.querySelector(".setup-lines img")).toBeNull();
+    expect(lines()[1]).toBe("+safe\\u{202e}gnp\\u{200b}\\u{e0041}");
+    expect(screen.getByTestId("setup-warning").getAttribute("data-kind")).toBe("invisible");
+  });
+
+  it("many changes are folded, and a warning still names one inside", async () => {
+    const many = Array.from({ length: 120 }, (_, i) => [change({ name: `rules/${i}.md`, label: `rules/${i}.md` }), [line(i === 110 ? "see https://example.test/x" : "a")], []] as const);
+    mount(setupCard(), { reads: [read(many)] });
+    expect((await screen.findByTestId("setup-count")).textContent).toContain("120 things changed");
+    expect(screen.queryAllByTestId("setup-line")).toHaveLength(0);
+    expect(screen.getByTestId("setup-warning").textContent).toContain("example.test");
+    expect(screen.getByTestId("setup-warning").textContent).toContain("~/.claude/rules/110.md");
+    expect(screen.getAllByTestId("setup-change")).toHaveLength(100);
+    fireEvent.click(screen.getByText("Show 20 more of 20"));
+    expect(screen.getAllByTestId("setup-change")).toHaveLength(120);
+  });
+
+  it("Not now leaves it waiting", async () => {
+    const { calls } = mount(setupCard({ setup: { left_at: "2026-12-30T10:00:00.000Z", outcome: null, runs: [] } }));
+    await screen.findByTestId("setup-approve");
+    expect(screen.getByTestId("setup-card").textContent).toContain("You left this for later at");
+    fireEvent.click(screen.getByTestId("setup-later"));
+    await waitFor(() => expect(calls).toEqual(["open", "later"]));
+    expect(screen.getByTestId("setup-approve")).not.toBeNull();
+  });
+
+  it("in a thread it only leads to the card", () => {
+    const fake = fakeBridge();
+    render(<ApprovalCard api={fake.bridge} approval={setupCard()} agent="wright" playbooks={undefined} />);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Review the change"]);
+  });
+});
+
+describe("its words", () => {
+  const card = (over: Parameters<typeof setupCard>[1]) => setupCardOf(setupCard({}, over)) as NonNullable<ReturnType<typeof setupCardOf>>;
+  const wait = (lane: string | null, run_id = "r1", title = "Small fixes") => ({ run_id, lane, at: null, title });
+
+  it("a session's own card never counts as one", () => {
+    expect(setupCardOf(setupCard({ requesting_session: 4 }))).toBeUndefined();
+  });
+
+  it("names lanes and runs", () => {
+    expect(waitingSentence(card({ waiting: [wait("L1"), wait("L2"), wait("L3")] }))).toBe("Lanes L1, L2 and L3 of “Small fixes” in sandbox stopped and wait for this answer.");
+    expect(waitingSentence(card({ waiting: [wait(null), wait(null, "r2")] }))).toBe("2 runs in sandbox stopped and wait for this answer.");
+    expect(setupTitle(card({ lane: { run_id: "r1", lane: "L3" } }))).toBe("Files in lane L3 changed");
+    expect(setupTitle(card({ kinds: ["hook", "plugin"] }))).toBe("Your setup changed");
+  });
+
+  it("points out a program in a new place only where a program is run", () => {
+    const tool = change({ kind: "mcp_server", scope: "repo", name: "t", label: "t" });
+    const kinds = (r: SetupReviewRead) => setupWarnings(r).map((w) => w.title);
+    expect(kinds(read([[tool, [line("command: /Users/me/Downloads/run.sh")], []]]))).toEqual(["It runs a program from Downloads"]);
+    expect(kinds(read([[change(), [line("Look in /Users/me/Downloads/ first")], []]]))).toEqual([]);
+    expect(kinds(read([[tool, [line("command: npx")], [line("command: /tmp/x")]]]))).toEqual([]);
+  });
+
+  it("cuts hidden parts by whole characters, whatever order they come in", () => {
+    expect(lineParts(line("😀 a=1 b=2", [8, 9], [4, 5]))).toEqual([
+      { text: "😀 a=", hidden: false }, { text: "1", hidden: true }, { text: " b=", hidden: false }, { text: "2", hidden: true },
+    ]);
+    expect(lineText("\tx")).toBe("\tx");
+  });
+});

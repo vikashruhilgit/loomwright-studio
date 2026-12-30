@@ -15,6 +15,7 @@ import type { ResourceName } from "../../store/resources";
 import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProposalCard";
 import { accessRequestOf } from "../approvals/AccessRequestCard";
 import { type EmailApproval, EmailCard, emailApprovalOf, emailTitle } from "../approvals/EmailCard";
+import { setupCardOf, setupTitle, waitingSentence } from "../approvals/setup-approval";
 import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
 import { EMPTY_DRAFT, incompleteText, waiverNoteMissing, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
@@ -64,12 +65,35 @@ function useAnswer(onAnswered: (() => void) | undefined, question = false) {
  * (a run's `AskUserQuestion`, or a lane question the kernel holds, item 12) is answered with its own options instead.
  */
 export function ApprovalCard(props: ApprovalCardProps) {
+  // D304: read and answered on the Approvals screen only.
+  if (setupCardOf(props.approval) !== undefined) return <SetupLinkCard approval={props.approval} />;
   const questions = ownerQuestionsOf(props.approval);
   // Another agent's approval renders nothing in this thread, a question included (EventCard's own rule).
   if (questions !== undefined) return props.approval.requesting_agent === props.agent ? <QuestionApprovalCard {...props} questions={questions} /> : null;
   const email = emailApprovalOf(props.approval);
   if (email !== undefined) return props.approval.requesting_agent === props.agent ? <EmailApprovalCard {...props} email={email} /> : null;
   return <ActionApprovalCard {...props} />;
+}
+
+/** A changed setup (D304): what waits, and the way to it. */
+function SetupLinkCard({ approval }: { readonly approval: Approval }) {
+  const card = setupCardOf(approval);
+  if (card === undefined) return null;
+  return (
+    <div className="chat-approval" data-approval={approval.id}>
+      <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, setupTitle(card))}>
+        <CardHeader id={approval.id} title={setupTitle(card)} settled={approval.status !== "pending"} />
+        <div className="eventcard-approval-body">
+          <p className="eventcard-approval-reason">{waitingSentence(card)}</p>
+        </div>
+        <div className="eventcard-approval-actions">
+          <button type="button" className="eventcard-btn eventcard-btn-primary" onClick={() => navigate(`#/approvals/${approval.id}`)}>
+            Review the change
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /**

@@ -53,7 +53,8 @@ import { hasEnded } from "../sessions/types.js";
 import { WAKE_CAME_OUTCOME, withdrawKernelCard } from "../sessions/kernel-cards.js";
 import { asleepMsBetween } from "../loop/system-wake.js";
 import type { Store } from "../store/store.js";
-import { LANE_WORKING_STATES, endReason, queuedLaunchOf } from "./coordinator-wake.js";
+import { setupStopHeld } from "./setup-card.js";
+import { LANE_SETUP_STOPPED_STATE, LANE_WORKING_STATES, endReason, queuedLaunchOf } from "./coordinator-wake.js";
 import { LANE_OWNER_STOPPED_STATE } from "./lane-owner-stop.js";
 import { requestWake } from "./wake-supervisor.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
@@ -246,7 +247,7 @@ function managerBusy(store: Store, checkout: string): string | undefined {
  * Why linked run `run` is not stalled now, or `undefined` when it is: something works, is starting or running, a card is
  * pending, the run is finished, or the owner stopped it. `doc` is the pass's `lane-status --json` read. Reads only.
  */
-export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged">): string | undefined {
+export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged">, now = new Date()): string | undefined {
   if ((deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(store)))()) return "kill_switch";
   // D102: the run login expired and its card is pending: that card is the owner's notice, and its Retry resumes the run.
   if (runLoginHold(store, run) !== undefined) return RUN_LOGIN_BLOCK;
@@ -260,6 +261,8 @@ export function stallBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
   if (file.status !== "running" && file.status !== "paused") return `run_${file.status}`;
   // D298: every item it has left is being built in another run. It waits for that run, and Resume is the owner's.
   if (file.status === "paused" && file.pause_reason === CLAIMED_ELSEWHERE) return CLAIMED_ELSEWHERE;
+  // D304: it, or a lane of it, waits for the owner's answer to a setup change: that card is their one notice.
+  if (doc.lanes.some((l) => l.state === LANE_SETUP_STOPPED_STATE) || setupStopHeld(store, file.run_id, null, file.setup_stop, now)) return "setup_change";
   if (read.lock.held) return "run_lock_held";
   const working = doc.lanes.find((l) => LANE_WORKING_STATES.includes(l.state));
   if (working !== undefined) return `lane_working: ${working.lane} ${working.state}`;
@@ -366,7 +369,7 @@ export function watchRunStall(store: Store, run: LaneRunRow, doc: WakeDoc, deps:
   const at = now.toISOString();
   const ref = { sessionId: run.coordinator_session, taskId: null };
   return store.transaction((): StallStep | undefined => {
-    const why = stallBlock(store, run, doc, deps);
+    const why = stallBlock(store, run, doc, deps, now);
     let stall = openStall(store, run.id);
     if (why !== undefined) {
       if (stall !== undefined) {

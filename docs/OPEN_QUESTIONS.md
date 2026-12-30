@@ -644,7 +644,13 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.
 - **Not verified:** the installed kernel reading this Mac's real setup. The installed Loomwright (19.3.0) has no `review`, so today every row should read `not_supported`. The measured times come from Loomwright's script run by hand inside a Claude session, where it prints names only; the same read with lines has not been timed on the real setup.
 - **How to settle it:** after updating both, send `POST /loomwright/setup-review/read` from the app and check that `GET /loomwright/setup-review` shows a state, a `review_id` and `took_ms` for this Mac and each project.
-- **To look at before the first approval:** this repository's review listed 2,055 repo instruction files on 2026-12-27. The likely cause, not checked, is the copies in `.claude/worktrees/`.
+- **To look at before the first approval:** this repository's review listed 2,056 repo instruction files on 2026-12-30. Checked: 2,051 of them are one leftover test cache, a `node_modules` folder in `.claude/worktrees/`. Loomwright could leave such folders out of what it reads. Of the 868 files that count for every project, 673 are skills kept in step from elsewhere, which may change by themselves.
+
+### D304: the approve and the resume (NEEDS VERIFICATION on the installed service)
+
+- **Built and tested:** every rule with a stand-in for Loomwright's answer, and the real 19.5.2 script in an empty home folder, where it refused a caller that isn't the Studio service and wrote nothing (`kernel/test/d304-setup-approve-real.test.ts`, run by hand).
+- **Not verified:** an approval that Loomwright records, a run and a lane that go on after it, and how a stop looks in a live run's file once the run has picked its work.
+- **How to settle it:** step 7 of D225, on a practice project, after the first approval is built.
 
 ### D230: tasks in Studio's own browser (NEEDS VERIFICATION as it is built)
 

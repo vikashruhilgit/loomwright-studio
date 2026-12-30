@@ -14,7 +14,7 @@
 //
 // Everything read here is untrusted data (invariant 3): it is only ever shown, as literal text.
 import { resolve } from "node:path";
-import { OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, heldChoicesOf, DISK_CLEAN_CARD_SOURCE, EMAIL_SEND_CARD_SOURCE, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE } from "../approvals/store.js";
+import { OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, heldChoicesOf, DISK_CLEAN_CARD_SOURCE, EMAIL_SEND_CARD_SOURCE, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, RUN_STALL_CARD_SOURCE, SETUP_APPROVAL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { ESCALATED_EVENT, questionSettings, runContextOf } from "../automate/question-routing.js";
 import { AWAY_ASK_POSTED, readOwnerSeen } from "../console/away.js";
@@ -37,6 +37,7 @@ export const CARD_KINDS = [
   "health_kill",
   "disk_clean",
   "email_send",
+  "setup_approval",
   "cockpit_action",
   "lane_watchdog",
   "run_stall",
@@ -47,8 +48,8 @@ export const CARD_KINDS = [
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 
-/** The kinds that are sent as text and "Open in Studio" only, whatever their size: a form (§4.6), an email (D220), or a kind not known. */
-export const TEXT_ONLY_KINDS: readonly CardKind[] = Object.freeze(["crew_grant", "email_send", "unknown"]);
+/** The kinds that are sent as text and "Open in Studio" only, whatever their size: a form (§4.6), an email (D220), a setup change (D304), or a kind not known. */
+export const TEXT_ONLY_KINDS: readonly CardKind[] = Object.freeze(["crew_grant", "email_send", "setup_approval", "unknown"]);
 
 /** One answer an approval-style card takes: its label and the decision it makes. */
 export interface CardChoice {
@@ -96,7 +97,7 @@ export interface QuestionCard extends CardBase {
 export interface TextCard extends CardBase {
   readonly shape: "text";
   readonly body: readonly string[];
-  readonly reason: "form" | "email" | "unknown_kind";
+  readonly reason: "form" | "email" | "setup" | "unknown_kind";
 }
 
 /** One outcome line (C11): no answer, no buttons. */
@@ -122,6 +123,7 @@ export function cardKindOf(view: Pick<ApprovalView, "payload" | "requesting_sess
     if (source === HEALTH_KILL_CARD_SOURCE) return "health_kill";
     if (source === DISK_CLEAN_CARD_SOURCE) return "disk_clean";
     if (source === EMAIL_SEND_CARD_SOURCE) return "email_send";
+    if (source === SETUP_APPROVAL_CARD_SOURCE) return "setup_approval";
     if (source === LANE_WATCHDOG_CARD_SOURCE) return "lane_watchdog";
     if (source === RUN_STALL_CARD_SOURCE) return "run_stall";
     if (source === STEP_LOOP_CARD_SOURCE) return "run_step_loop";
@@ -251,6 +253,8 @@ export function approvalCard(store: Store, id: number): Card | undefined {
   const escalated = escalation === undefined ? [] : [escalation.ground === "explain_approval" ? `The Manager's explanation: ${escalation.reason}` : `The Manager handed this to you${escalation.ground === null ? "" : ` (${escalation.ground.replaceAll("_", " ")})`}: ${escalation.reason}`];
   const context: CardContext = { title: questions === undefined ? `Approval: ${view.action}` : /^Question:/.test(view.action) ? view.action : `Question: ${view.action}`, lines: [...originLines(store, view), ...escalated] };
   if (kind === "email_send") return { ref, kind, context, heldAt: view.requested_at, shape: "text", body: emailLines(view), reason: "email" };
+  // D304: away from the Mac it only says that something waits, and where to answer it.
+  if (kind === "setup_approval") return { ref, kind, context, heldAt: view.requested_at, shape: "text", body: ["Studio shows what changed. Only a press there approves it."], reason: "setup" };
   if (TEXT_ONLY_KINDS.includes(kind)) {
     return { ref, kind, context, heldAt: view.requested_at, shape: "text", body: [...payloadLines(view), ...(view.display === undefined ? [] : [view.display])], reason: kind === "crew_grant" ? "form" : "unknown_kind" };
   }

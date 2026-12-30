@@ -45,7 +45,7 @@ import { recommendedClickProblem } from "../automate/card-advice.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { parseConnectorsGrant } from "../agents/settings.js";
 import { isMcpKind } from "../integrations/mcp/rows.js";
-import { ApprovalError, OWNER, approvalView, decideApproval, getApproval, isOwnerMode, listApprovals, listGrants, revokeGrant, withoutEmail } from "./store.js";
+import { ApprovalError, OWNER, approvalView, decideApproval, getApproval, isOwnerMode, listApprovals, listGrants, revokeGrant, forSession } from "./store.js";
 import type { ApprovalDecision, OwnerGrant, OwnerMode } from "./store.js";
 import { cardHelpOf, startCardCheck, stopCardCheck, withHelp } from "../loomwright/card-check.js";
 import { holdApproval, liftApprovalHold } from "./hold.js";
@@ -216,7 +216,7 @@ export const approvalRoutes: readonly ContributedRoute[] = Object.freeze([
       const folded = foldedLaneTwins(req.store);
       const shown = listApprovals(req.store, { all: req.query.all === "1" || req.query.all === "true" }).filter((a) => a.status !== "pending" || !folded.has(a.id));
       // D220: a session reads that an email waits, never the email.
-      return { status: 200, body: { approvals: withHelp(req.store, req.caller?.client === "session" ? shown.map(withoutEmail) : shown) } };
+      return { status: 200, body: { approvals: withHelp(req.store, req.caller?.client === "session" ? shown.map(forSession) : shown) } };
     },
   },
   { method: "POST", path: "/approvals/:id/approve", handler: decide(true) },

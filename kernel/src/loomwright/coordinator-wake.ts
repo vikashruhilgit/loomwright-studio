@@ -89,6 +89,7 @@ import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { requestWake } from "./wake-supervisor.js";
 import { recheckRunCards } from "../sessions/step-loop.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
+import { setupStopHeld } from "./setup-card.js";
 import { LANE_OWNER_STOPPED_STATE, withOwnerStop } from "./lane-owner-stop.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -134,8 +135,10 @@ export const LANE_WORKING_STATES: readonly string[] = Object.freeze(["created", 
  * and is never a stuck wait (D87).
  */
 export const LANE_SLOT_HELD_STATE = "held_for_slot";
+/** D304: the kernel's own word for a lane stopped for a changed setup, while that is the owner's to answer on a card. */
+export const LANE_SETUP_STOPPED_STATE = "waits_for_setup";
 /** Lane states the coordinator itself drives: no wake (`lane-wait`'s quiet set, 18.11.4), D119's slot hold, and a lane the owner stopped. */
-export const LANE_QUIET_STATES: readonly string[] = Object.freeze(["awaiting_merge", "awaiting_go", "done", "removed", "abandoned", LANE_SLOT_HELD_STATE, LANE_OWNER_STOPPED_STATE]);
+export const LANE_QUIET_STATES: readonly string[] = Object.freeze(["awaiting_merge", "awaiting_go", "done", "removed", "abandoned", LANE_SLOT_HELD_STATE, LANE_OWNER_STOPPED_STATE, LANE_SETUP_STOPPED_STATE]);
 /** The owner's lane question: relayed by Studio's lane answer, never a wake. */
 export const LANE_QUESTION_STATE = "awaiting_input";
 
@@ -1081,6 +1084,16 @@ export function settleRunCards(store: Store, now: Date): void {
   }
 }
 
+/** `doc` with each lane that waits for the owner's answer to a setup change reading so (D304). Reads only. */
+function withSetupStops(store: Store, run: LaneRunRow, doc: WakeDoc | undefined, now: Date): WakeDoc | undefined {
+  if (doc === undefined || doc.lanes.every((l) => LANE_WORKING_STATES.includes(l.state) || LANE_QUIET_STATES.includes(l.state))) return doc;
+  const read = readActiveRunState(store, run.checkout);
+  const lanes = read.ok ? (read.runs.find((f) => f.run_id === run.parent_run_id)?.lane_runs ?? []) : [];
+  if (!lanes.some((l) => l.setup_stop !== undefined)) return doc;
+  const waits = (l: WakeDocLane): boolean => setupStopHeld(store, run.parent_run_id, l.lane, lanes.find((f) => f.lane === l.lane)?.setup_stop, now);
+  return { ...doc, lanes: doc.lanes.map((l) => (!LANE_WORKING_STATES.includes(l.state) && !LANE_QUIET_STATES.includes(l.state) && waits(l) ? { ...l, state: LANE_SETUP_STOPPED_STATE } : l)) };
+}
+
 /** One pass: read every open linked run's `lane-status --json` and wake its coordinator where an event needs it. Never throws. */
 export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps): Promise<WakeOutcome[]> {
   const run = deps.run ?? runScript;
@@ -1098,7 +1111,7 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
       const install = deps.installOf(r.coordinator_session);
       if (install === undefined) continue;
       const res = await run(laneScriptOf(install), ["lane-status", parentRunFileOf(r.parent_run_id), "--json"], { cwd: r.checkout, timeoutMs: 30_000 });
-      const doc = parseWakeDoc(res.stdout);
+      const doc = withSetupStops(store, r, parseWakeDoc(res.stdout), deps.now());
       // Unreadable: no key is added or dropped; read again on a later pass (fail safe, as Loomwright's own observation).
       if (doc === undefined) {
         out.push({ lane_run: r.id, woke: false, why: `lane_status_unreadable: ${firstLine(res.stdout) || firstLine(res.stderr) || `exit ${String(res.code)}`}`, keys: [] });

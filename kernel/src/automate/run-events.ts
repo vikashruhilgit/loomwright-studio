@@ -98,6 +98,7 @@ import type { QuestionScope } from "./prior-answers.js";
 import { runRulingsLines } from "./run-rulings.js";
 import { overlapFactLines, overlapFacts } from "./overlap-facts.js";
 import { CLAIMED_ELSEWHERE, pauseWords } from "./held-elsewhere.js";
+import { SETUP_STOP_LINE, setupStopWords, waitsForApproval } from "./setup-stop.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { isRunFileDone } from "./run-state.js";
 import { resetRunStatesSeen, runStateChanges } from "./run-states-seen.js";
@@ -541,9 +542,8 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
       fence(last ?? "(nothing)"),
       ...workFactLines(store, id),
-      isHeldElsewhere(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId)
-        ? HELD_ELSEWHERE_LINE
-        : stalledLine(coming, laneWaitStepOf(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId, coming)),
+      ownStopLine(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId) ??
+        stalledLine(coming, laneWaitStepOf(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId, coming)),
       ...ownerHeld,
       ...ownerStoppedLines(store, p.path),
       ...optoutStopLines(store, catalog, last),
@@ -774,9 +774,12 @@ export function laneWaitStepOf(store: Store, checkout: string, runId: string, co
 export const HELD_ELSEWHERE_LINE =
   "This run did not fail and is not stalled: every item it has left is being built in another run. The owner resumes it once that run finishes, or resumes or retires that run first when it is paused or stopped itself. Never tell the owner it failed or is stalled.";
 
-function isHeldElsewhere(store: Store, checkout: string, runId: string): boolean {
+/** What to say of a run that stopped for a reason of its own that isn't the Manager's (D298, D304), or undefined. */
+function ownStopLine(store: Store, checkout: string, runId: string): string | undefined {
   const read = readActiveRunState(store, checkout);
-  return read.ok && read.runs.some((r) => r.run_id === runId && r.status === "paused" && r.pause_reason === CLAIMED_ELSEWHERE);
+  const run = read.ok ? read.runs.find((r) => r.run_id === runId) : undefined;
+  if (run?.status === "paused" && run.pause_reason === CLAIMED_ELSEWHERE) return HELD_ELSEWHERE_LINE;
+  return waitsForApproval(run?.setup_stop) ? SETUP_STOP_LINE : undefined;
 }
 
 export function stalledLine(coming: string | undefined, laneWait = false): string {
@@ -823,7 +826,7 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
   let n = 0;
   const seen = runStateChanges(store, p.workspaceId, p.path, own, p.settings.set_at, now);
   for (const run of seen.changed) {
-    const what = run.status === "done" ? "finished" : `parked (${pauseWords(run.pause_reason) ?? "no reason recorded"})`;
+    const what = run.status === "done" ? "finished" : `parked (${run.setup_stop === undefined ? (pauseWords(run.pause_reason) ?? "no reason recorded") : setupStopWords(run.setup_stop)})`;
     const ref = run.status === "done" ? `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:done` : `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:paused:${run.pause_reason ?? "none"}`;
     const followUps = run.status === "done" ? openPostMergeFollowUps(store, p.workspaceId, run.run_id) : [];
     const lines = [
@@ -836,6 +839,7 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
             fence(followUps.map((f) => `task ${f.id}: ${f.validation}`).join("\n")),
           ]),
       ...(run.status === "paused" && run.pause_reason === CLAIMED_ELSEWHERE ? [HELD_ELSEWHERE_LINE] : []),
+      ...(run.status === "paused" && waitsForApproval(run.setup_stop) ? [SETUP_STOP_LINE] : []),
       "Nothing else is asked of you. You may suggest which queued run should start next with kernel_run_next_suggest; only the owner changes the order, merges and resumes.",
     ];
     if (wake(store, p, ref, lines, now)) n++;

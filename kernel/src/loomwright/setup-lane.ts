@@ -1,0 +1,47 @@
+// D304: starting one lane again that Loomwright stopped for its setup, after the owner approved that setup. It is the
+// lane's own way back, as the owner's Retry of a lane stopped on the network uses it (`./lane-network-retry.ts`):
+//
+//   lane-launch <lane> --owner-command <cmd> --resume-run <lane run>
+//
+// Loomwright checks the setup again when the lane starts, so a lane whose own files still differ stops again. A lane the
+// owner stopped carries Loomwright's hold and isn't started: approving a setup is no word on that. Never throws.
+import { withoutGateOptout } from "./gate-optout-env.js";
+import { isRunId } from "../automate/run-state.js";
+import { resolvedPath } from "../protected-paths.js";
+import type { Store } from "../store/store.js";
+import { isLaneDirOf, laneScriptOf, psRead, readLaneTable, readLanesOf, runScript } from "./lanes.js";
+import type { PsRead, ScriptRun } from "./lanes.js";
+import { networkRetryOutcome } from "./lane-network-retry.js";
+import type { LaneRunRow } from "./lane-watch.js";
+
+export interface SetupLaneDeps {
+  readonly run?: ScriptRun;
+  readonly installOf: (checkout: string) => string;
+  /** `SessionManager.laneCommandEnv` for the run's coordinator session. */
+  readonly envOf: (sessionId: number) => NodeJS.ProcessEnv;
+  readonly ps?: PsRead;
+}
+
+/** The folder of `lane` of run `runId`, or undefined when the run's own table names none inside its lanes folder. */
+export function laneFolderOf(checkout: string, runId: string, lane: string): string | undefined {
+  const row = readLaneTable(checkout, runId)?.find((t) => t.lane === lane);
+  return row !== undefined && isLaneDirOf(row.path, checkout, runId) ? row.path : undefined;
+}
+
+/** Start `lane` of the linked run `runId` again. False: Loomwright didn't start it, or nothing was asked of it. */
+export async function restartSetupLane(store: Store, checkout: string, runId: string, lane: string, deps: SetupLaneDeps): Promise<boolean> {
+  try {
+    const run = store
+      .prepare<[string, string], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE checkout = ? AND parent_run_id = ?")
+      .get(resolvedPath(checkout), runId);
+    if (run === undefined || run.settled_at !== null || run.owner_command === "") return false;
+    const row = readLaneTable(run.checkout, runId)?.find((t) => t.lane === lane);
+    if (row === undefined || !isRunId(row.run_id) || !isLaneDirOf(row.path, run.checkout, runId)) return false;
+    if (readLanesOf(run.checkout, runId, deps.ps ?? psRead)?.states.find((s) => s.lane === lane)?.state !== "stopped") return false;
+    const args = ["lane-launch", row.path, "--owner-command", run.owner_command, "--resume-run", row.run_id];
+    const out = await (deps.run ?? runScript)(laneScriptOf(deps.installOf(run.checkout)), args, { cwd: run.checkout, env: withoutGateOptout(deps.envOf(run.coordinator_session)), timeoutMs: 180_000 });
+    return networkRetryOutcome(lane, out.code, out.stdout, out.stderr).ok;
+  } catch {
+    return false;
+  }
+}

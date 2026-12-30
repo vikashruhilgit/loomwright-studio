@@ -1,0 +1,60 @@
+// D304: what happened to a setup card, from its events (written by `../loomwright/setup-card.ts` alone): when the owner
+// left it for later, how it ended, and what became of each run it was for. A leaf: run ids, lanes and words of Studio's.
+import type { Store } from "../store/store.js";
+
+/** `approval_` so that the app reads its cards again when one is written. */
+export const SETUP_UPDATED = "approval_setup_updated";
+export const SETUP_LEFT = "approval_setup_left";
+export const SETUP_STARTED = "approval_setup_started";
+export const SETUP_TRIED = "approval_setup_tried";
+export const SETUP_SETTLED = "approval_setup_settled";
+export const SETUP_RESUMED = "approval_setup_resumed";
+
+/** One run, or one lane of it, that waits for the approval. `at` tells one stop from the next. */
+export interface SetupWait {
+  readonly run_id: string;
+  readonly lane: string | null;
+  readonly at: string | null;
+}
+
+/**
+ * How a card ended. `recorded`: the owner's press, and Loomwright recorded it. `covered`: nothing differs here since the
+ * owner approved another card. `matches`: nothing differs, with no approval since. `over`: nothing waits for it.
+ */
+export type SetupOutcome = "recorded" | "covered" | "matches" | "over";
+
+/** `moved_on`: no longer in that stop. `not_started`: the owner resumes it on the run itself. */
+export type ResumeOutcome = "starting" | "started" | "moved_on" | "not_started";
+
+export interface SetupState {
+  /** When the owner last pressed Not now, or null. */
+  readonly left_at: string | null;
+  readonly outcome: SetupOutcome | null;
+  /** Each run and lane that goes on after the approval; `waiting` until Studio has tried it. */
+  readonly runs: readonly { readonly run_id: string; readonly lane: string | null; readonly state: ResumeOutcome | "waiting" }[];
+}
+
+export const sameWait = (a: SetupWait, b: SetupWait): boolean => a.run_id === b.run_id && a.lane === b.lane && a.at === b.at;
+
+/** What became of each stop card `id` was settled for, the last word on each. */
+export function resumesOf(store: Store, id: number): (SetupWait & { readonly outcome: ResumeOutcome })[] {
+  return store
+    .prepare<[string, number], string>("SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC")
+    .pluck()
+    .all(SETUP_RESUMED, id)
+    .map((j) => JSON.parse(j) as SetupWait & { readonly outcome: ResumeOutcome })
+    .filter((r, i, all) => all.findIndex((o) => sameWait(o, r)) === i);
+}
+
+export function setupStateOf(store: Store, id: number): SetupState {
+  const last = (kind: string): { at: string; payload_json: string } | undefined =>
+    store.prepare<[string, number], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1").get(kind, id);
+  const settled = last(SETUP_SETTLED);
+  const end = settled === undefined ? undefined : (JSON.parse(settled.payload_json) as { outcome: SetupOutcome; goes: readonly SetupWait[] });
+  const tried = end === undefined ? [] : resumesOf(store, id);
+  return {
+    left_at: last(SETUP_LEFT)?.at ?? null,
+    outcome: end?.outcome ?? null,
+    runs: (end?.goes ?? []).map((g) => ({ run_id: g.run_id, lane: g.lane, state: tried.find((t) => sameWait(t, g))?.outcome ?? "waiting" })),
+  };
+}

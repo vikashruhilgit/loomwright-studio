@@ -105,6 +105,8 @@ import { beginCheckoutWork, checkoutWorkBlockIn, endDiscard } from "../automate/
 import { closeRunForLoomwright } from "../loomwright/run-close.js";
 import type { LoomwrightRetire } from "../loomwright/run-close.js";
 import type { HeldElsewhere } from "../automate/held-elsewhere.js";
+import type { SetupStop } from "../automate/setup-stop.js";
+import { SETUP_APPROVAL_CARD_SOURCE } from "../approvals/store.js";
 import type { GuiPart } from "./types.js";
 import { sinceWrite } from "../store/since-write.js";
 
@@ -178,6 +180,10 @@ export interface PausedRunView {
   readonly board_column: BoardColumn;
   /** D298: only while every item the run has left is in another run: which run has what (run-file text, untrusted), and what that run is doing. */
   readonly held_elsewhere?: HeldElsewhere;
+  /** D304: only while Loomwright stopped the run itself for its setup (a lane's is in `lane_runs`). */
+  readonly setup_stop?: SetupStop;
+  /** D304: the card in Approvals that ends a setup stop of this run or of one of its lanes. */
+  readonly setup_card?: number;
 }
 
 /** D129: the Tasks board column a listed run belongs in (`PausedRunView.board_column`). */
@@ -497,6 +503,22 @@ export function isBodyObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null && !Array.isArray(body);
 }
 
+/** Queue the owner's Resume of a listed run, or say why not. Also what an approved setup starts (D304, `../loomwright/setup-card.ts`). */
+export function queueRunResume(store: Store, of: { readonly agent: string; readonly checkout: string; readonly run_id: string }, now: Date): { readonly queue_id: number } | { readonly blocked: "not_found" | NonNullable<ResumeBlock> } {
+  const { agent, checkout, run_id: runId } = of;
+  return store.transaction(() => {
+    // Read again now: only a run the list would show as resumable is queued.
+    const view = listPausedRuns(store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
+    if (view === undefined) return { blocked: "not_found" as const };
+    const work = checkoutWorkBlockIn(checkout);
+    if (work !== undefined) return { blocked: work };
+    if (view.blocked !== null) return { blocked: view.blocked };
+    const source = (sourceOf(store, agent, checkout) as { source: Source }).source;
+    const run: ResumeRunPayload = { kind: "resume", run_id: runId, ...source };
+    return { queue_id: enqueueEvent(store, { kind: "message", payload: { agent, [AUTOMATE_RUN_KEY]: run } }, now).id };
+  });
+}
+
 /** `POST /automate/paused-runs/:run_id/resume`: 200 `{queue_id}`, or why not (400, 404, 409). */
 async function resumeRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const runId = req.params.run_id ?? "";
@@ -506,18 +528,10 @@ async function resumeRoute(req: ContributedRouteRequest): Promise<ContributedRou
     return { status: 400, body: { error: "invalid_body", message: "the body is {agent, checkout}" } };
   }
   const { agent, checkout } = body as { agent: string; checkout: string };
-  return req.store.transaction((): ContributedRouteResponse => {
-    // Read again now: only a run the list would show as resumable is queued.
-    const view = listPausedRuns(req.store).runs.find((r) => r.agent === agent && r.checkout === checkout && r.run_id === runId);
-    if (view === undefined) return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
-    const work = checkoutWorkBlockIn(checkout);
-    if (work !== undefined) return { status: 409, body: { error: work } };
-    if (view.blocked !== null) return { status: 409, body: { error: view.blocked } };
-    const source = (sourceOf(req.store, agent, checkout) as { source: Source }).source;
-    const run: ResumeRunPayload = { kind: "resume", run_id: runId, ...source };
-    const queued = enqueueEvent(req.store, { kind: "message", payload: { agent, [AUTOMATE_RUN_KEY]: run } }, req.now());
-    return { status: 200, body: { queue_id: queued.id, run_id: runId, agent, checkout } };
-  });
+  const queued = queueRunResume(req.store, { agent, checkout, run_id: runId }, req.now());
+  if ("queue_id" in queued) return { status: 200, body: { queue_id: queued.queue_id, run_id: runId, agent, checkout } };
+  if (queued.blocked === "not_found") return { status: 404, body: { error: "not_found", message: `no paused run ${runId} for ${agent} in ${checkout}` } };
+  return { status: 409, body: { error: queued.blocked } };
 }
 
 /**
@@ -808,8 +822,27 @@ async function closeAgainRoute(req: ContributedRouteRequest): Promise<Contribute
   }
 }
 
+/** D304: each listed run that a waiting setup card names, with that card. */
+function withSetupCards(store: Store, list: ReturnType<typeof listPausedRuns>): ReturnType<typeof listPausedRuns> {
+  const cards = new Map(
+    store
+      .prepare<[string], { id: number; run: string; workspace: number }>(
+        `SELECT a.id, json_extract(w.value, '$.run_id') AS run, json_extract(a.payload_json, '$.workspace_id') AS workspace FROM approvals a, json_each(a.payload_json, '$.waiting') w
+          WHERE a.status = 'pending' AND a.requesting_session IS NULL AND json_valid(a.payload_json) AND json_extract(a.payload_json, '$.source') = ? ORDER BY a.id DESC`,
+      )
+      .all(SETUP_APPROVAL_CARD_SOURCE)
+      .map((c) => [`${c.workspace}\n${c.run}`, c.id]),
+  );
+  if (cards.size === 0) return list;
+  const named = (r: PausedRunView): PausedRunView => {
+    const card = cards.get(`${r.workspace_id}\n${r.run_id}`);
+    return card === undefined ? r : { ...r, setup_card: card };
+  };
+  return { ...list, runs: list.runs.map(named), going: list.going.map(named) };
+}
+
 export const resumeRoutes: readonly ContributedRoute[] = Object.freeze([
-  { method: "GET", path: "/automate/paused-runs", handler: async (req: ContributedRouteRequest) => ({ status: 200, body: listPausedRuns(req.store) }) },
+  { method: "GET", path: "/automate/paused-runs", handler: async (req: ContributedRouteRequest) => ({ status: 200, body: withSetupCards(req.store, listPausedRuns(req.store)) }) },
   { method: "POST", path: "/automate/paused-runs/:run_id/resume", handler: resumeRoute },
   { method: "POST", path: "/automate/paused-runs/:run_id/reply", handler: replyRoute },
   { method: "POST", path: "/automate/paused-runs/:run_id/retire", handler: retireRoute },
