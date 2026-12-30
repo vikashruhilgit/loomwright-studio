@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WalletAnswer, WalletHelper } from "../wallet/helper";
 import { sameCookie } from "./cookie-jar";
 import type { JarCookie } from "./cookie-jar";
-import type { TabStore, Visit } from "./owner-browser";
+import type { Led, TabStore, Visit } from "./owner-browser";
 import { createSignedInSites, packed, siteOf } from "./signed-in";
 
 const MINUTE = 60_000;
@@ -80,13 +80,13 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
   };
   const kept = jarOf("kept", did);
   const own = jarOf("own", did);
-  let list: { id: number; address: string; store: TabStore; waiting?: true; brought?: true }[] = [];
+  let list: { id: number; address: string; store: TabStore; waiting?: true; brought?: true; byLink?: true }[] = [];
   const been = new Map<number, ReadonlyMap<string, Visit> | undefined>();
   const origins: Record<TabStore, readonly string[] | undefined> = { own: [], kept: [] };
   let heard = false;
   const tabs = {
     act: vi.fn(),
-    tabs: (store: TabStore) => list.filter((tab) => tab.store === store).map(({ id, address, brought }) => ({ id, address, ...(brought ? { brought } : {}) })),
+    tabs: (store: TabStore) => list.filter((tab) => tab.store === store).map(({ id, address, brought, byLink }) => ({ id, address, ...(brought ? { brought } : {}), ...(byLink ? { byLink } : {}) })),
     visits: (id: number) => been.get(id),
     origins: (store: TabStore) => origins[store],
     emptied: vi.fn(),
@@ -103,7 +103,7 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
       list = list.map((tab) => (tab.id === id ? { ...tab, store: into } : tab));
       did.push(`tab ${id} moves`);
     }),
-    wait: vi.fn((address: string, _brought?: boolean) => list.length >= 30 ? undefined : (list.push({ id: list.length + 100, address, store: sites.storeFor(address), waiting: true }), list.length + 99)),
+    wait: vi.fn((address: string, _led?: Led) => list.length >= 30 ? undefined : (list.push({ id: list.length + 100, address, store: sites.storeFor(address), waiting: true }), list.length + 99)),
     close: vi.fn((ids: readonly number[]) => {
       list = list.filter((tab) => !ids.includes(tab.id));
       did.push(`tabs ${ids.join()} close`);
@@ -285,10 +285,10 @@ describe("locking", () => {
   it("keeps in mind through the lock which of them another site had led there", async () => {
     const { sites, tabs, list } = setUp([cookie()]);
     await sites.unlock();
-    list().push({ id: 1, address: "https://shop.test/a", store: "kept" }, { id: 2, address: "https://shop.test/b?c", store: "kept", brought: true });
+    list().push({ id: 1, address: "https://shop.test/a", store: "kept" }, { id: 2, address: "https://shop.test/b?c", store: "kept", brought: true }, { id: 3, address: "https://shop.test/c", store: "kept", byLink: true });
     await sites.lock();
     await sites.unlock();
-    expect(tabs.wait.mock.calls).toEqual([["https://shop.test/a", false], ["https://shop.test/b", true]]);
+    expect(tabs.wait.mock.calls).toEqual([["https://shop.test/a", {}], ["https://shop.test/b", { brought: true }], ["https://shop.test/c", { byLink: true }]]);
   });
   it("forgets them for another account, also after the screen had locked, and for signing out", async () => {
     for (const forget of [(s: ReturnType<typeof setUp>["sites"]) => s.lock(true), (s: ReturnType<typeof setUp>["sites"]) => s.signOutOfEverything()]) {
@@ -472,6 +472,12 @@ describe("I'm signed in", () => {
     expect(did.indexOf("tab 2 moves")).toBeLessThan(did.indexOf("own clears"));
     expect(listed()).toMatchObject([{ name: "shop.test", site: "shop.test", through: ["login.test"], address: "https://www.shop.test/account" }]);
     expect(sites.sites()).toMatchObject([{ name: "shop.test" }]);
+  });
+  it("lists the site's front page when another site had led the tab to where it is", async () => {
+    const { sites, list, listed } = atShop();
+    list().forEach((tab) => void (tab.brought = true));
+    expect(await sites.keep(1)).toEqual(kept);
+    expect(listed()).toMatchObject([{ address: "https://www.shop.test/" }]);
   });
   it("leaves a tab with another name under the same ending where it is, and says that it is there", async () => {
     const { sites, visit, list } = atShop();
@@ -992,8 +998,9 @@ describe("signing out of one site", () => {
     expect([list().length, store().length, file()?.length, sites.sites().length]).toEqual([1, 3, 3, 2]);
   });
   it("holds although a lock comes in the middle", async () => {
-    const { sites, wallet, file } = two();
+    const { sites, wallet, file, list } = two();
     await sites.unlock();
+    list().push({ id: 1, address: "https://shop.test/orders", store: "kept" }, { id: 2, address: "https://mail.test/", store: "kept" });
     const real = wallet.seal.getMockImplementation() as NonNullable<ReturnType<typeof wallet.seal.getMockImplementation>>;
     let go = (): void => undefined;
     wallet.seal.mockImplementationOnce(async (...given) => (await new Promise<void>((done) => (go = done)), real(...given)));
@@ -1004,6 +1011,18 @@ describe("signing out of one site", () => {
     expect(await out).toEqual({ ok: true });
     await locked;
     expect(file()?.map((c) => c.domain)).toEqual(["mail.test"]);
+    // Nor does its tab come back.
+    expect(sites.waiting()).toBe(1);
+    await sites.unlock();
+    expect(list().map((tab) => tab.address)).toEqual(["https://mail.test/"]);
+  });
+  it("closes a tab of the site that emptied itself, because it can still go back", async () => {
+    const { sites, list, beenOn } = two();
+    await sites.unlock();
+    list().push({ id: 1, address: "", store: "kept" });
+    beenOn(1, "shop.test");
+    expect(await sites.signOutOf("shop.test")).toEqual({ ok: true });
+    expect(list()).toEqual([]);
   });
 });
 

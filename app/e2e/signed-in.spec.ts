@@ -37,6 +37,8 @@ const PAGES: Readonly<Record<string, string>> = {
   "/up": `<a id="a" href="${SHOP}basket" target="_top" style="position:fixed;inset:0">x</a>`,
   "/on": `<script>location.replace("${MAIL}basket")</script>`,
 };
+/** Whether `/go` sends the tab on within its site. */
+let sendsOn = false;
 /** Lets the server answer what was asked of `/late`. */
 let answerLate: (() => void)[] = [];
 let server: Server;
@@ -57,6 +59,7 @@ test.beforeAll(async () => {
     if (url.pathname === "/late") return void answerLate.push(() => void res.writeHead(200, { "Set-Cookie": `late=${MARKER}; Max-Age=86400` }).end());
     if (url.pathname === "/out") return void res.writeHead(302, { Location: `${MAIL}basket` }).end();
     if (url.pathname === "/over") return void res.writeHead(302, { Location: `${MAIL}back` }).end();
+    if (url.pathname === "/go" && sendsOn) return void res.writeHead(302, { Location: "/landed" }).end();
     if (url.pathname === "/nothing") return void res.writeHead(204).end();
     if (url.pathname === "/busy") return void res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `lasting=${MARKER}; Max-Age=86400` }).end(`<!doctype html><script>let n = 0; const go = () => fetch("/more?n" + (n++ % 50)).then(go, go); for (let i = 0; i < 30; i++) go();</script>`);
     res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600", ...signIn });
@@ -68,6 +71,7 @@ test.afterAll(() => void server.close());
 test.beforeEach(() => {
   sent = [];
   answerLate = [];
+  sendsOn = false;
   output = "";
   profile = mkdtempSync(join(tmpdir(), "studio-tabs-e2e-"));
 });
@@ -386,6 +390,76 @@ test("after a lock no site gets more for an address than before it, whoever sent
   await act({ do: "pick", tab: back });
   await there(back, `${SHOP}basket`);
   expect(sent.at(-1)).toBe("shop.test/basket ");
+});
+
+test("what another site chose isn't the owner's choice after a lock: its window, a way back, a reload, and where the site sends it on", async () => {
+  await start();
+  const signedIn = (path: string): boolean => (sent.filter((one) => one.startsWith(`shop.test${path} `)).at(-1) ?? "").includes("lasting=");
+  /** Locked, unlocked and picked again. */
+  const lockAndBack = async (address: string, arrives = address): Promise<void> => {
+    await call("lock");
+    expect(await call("unlock")).toEqual({ ok: true });
+    const id = (await state()).tabs.find((tab) => tab.address === address)?.id ?? 0;
+    sent = [];
+    await act({ do: "pick", tab: id });
+    await there(id, arrives);
+  };
+  const own = await go(`${SHOP}sign-in`);
+  await go(`${MAIL}links`);
+  await press(`${MAIL}links`);
+  await expect.poll(shown).toContain(`${SHOP}basket ordinary`);
+  await expect.poll(async () => (await state()).tabs.find((tab) => tab.address === `${SHOP}basket`)?.loading).toBe(false);
+  expect(signedIn("/basket")).toBe(false);
+  expect(await call("keep", own)).toMatchObject({ kept: true });
+  await expect.poll(shown).toContain(`${SHOP}basket kept`);
+  await lockAndBack(`${SHOP}basket`);
+  expect(signedIn("/basket")).toBe(false);
+
+  /** A kept tab of the owner's that another site then leads to `path`. */
+  const led = async (path: string): Promise<number> => {
+    for (const { id } of (await state()).tabs) await act({ do: "close", tab: id });
+    sendsOn = false;
+    const id = await go(`${SHOP}first`);
+    expect(signedIn("/first")).toBe(true);
+    await new Promise((done) => setTimeout(done, 700));
+    await press(`${SHOP}first`);
+    await leave(`${SHOP}first`, MAIL);
+    await there(id, MAIL);
+    await leave(MAIL, `${SHOP}${path}`);
+    await there(id, `${SHOP}${path}`);
+    return id;
+  };
+  const before: string[] = [];
+  for (const how of ["the owner's Back", "the page's own way back"]) {
+    const id = await led("basket");
+    await leave(`${SHOP}basket`, `${SHOP}next`);
+    await there(id, `${SHOP}next`);
+    sent = [];
+    if (how === "the owner's Back") await act({ do: "back", tab: id });
+    else await inPage(`${SHOP}next`, "void setTimeout(() => history.back(), 0)");
+    await there(id, `${SHOP}basket`);
+    before.push(`${how}: ${sent.length} asked, ${signedIn("/basket") ? "signed in" : "not signed in"}`);
+    await lockAndBack(`${SHOP}basket`);
+    expect(signedIn("/basket"), how).toBe(false);
+  }
+  const id = await led("go");
+  sendsOn = true;
+  sent = [];
+  await act({ do: "reload", tab: id });
+  await there(id, `${SHOP}landed`);
+  before.push(`a reload that is sent on: ${signedIn("/landed") ? "signed in" : "not signed in"}`);
+  await lockAndBack(`${SHOP}landed`);
+  expect(signedIn("/landed"), "a reload").toBe(false);
+
+  await led("go");
+  await call("lock");
+  sendsOn = true;
+  await lockAndBack(`${SHOP}go`, `${SHOP}landed`);
+  expect(signedIn("/landed"), "sent on after a lock").toBe(false);
+  await lockAndBack(`${SHOP}landed`);
+  expect(signedIn("/landed"), "after a second lock").toBe(false);
+  // Chromium itself held the sign-in back each time.
+  expect(before).toEqual(["the owner's Back: 1 asked, not signed in", "the page's own way back: 1 asked, not signed in", "a reload that is sent on: not signed in"]);
 });
 
 test("the screen's lock, sleep and another person's account lock it at once, and only the last forgets the tabs", async () => {
