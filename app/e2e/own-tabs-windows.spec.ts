@@ -128,6 +128,7 @@ test("a new window has every limit of the first page, whatever the page asks for
     }
     await page.getByRole("button", { name: /^Close (Page \/sign-in|New window)$/ }).click();
     await expect.poll(async () => (await all()).length).toBe(1);
+    await expect(list().getByRole("listitem")).toHaveCount(3);
   }
 });
 
