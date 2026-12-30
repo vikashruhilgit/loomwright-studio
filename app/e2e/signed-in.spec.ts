@@ -54,6 +54,7 @@ test.beforeAll(async () => {
     if (url.pathname === "/more") return void res.writeHead(200, { "Set-Cookie": `${url.search.slice(1)}=${MARKER}; Max-Age=86400; HttpOnly` }).end();
     if (url.pathname === "/late") return void answerLate.push(() => void res.writeHead(200, { "Set-Cookie": `late=${MARKER}; Max-Age=86400` }).end());
     if (url.pathname === "/out") return void res.writeHead(302, { Location: `${MAIL}basket` }).end();
+    if (url.pathname === "/nothing") return void res.writeHead(204).end();
     if (url.pathname === "/busy") return void res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `lasting=${MARKER}; Max-Age=86400` }).end(`<!doctype html><script>let n = 0; const go = () => fetch("/more?n" + (n++ % 50)).then(go, go); for (let i = 0; i < 30; i++) go();</script>`);
     res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600", ...signIn });
     res.end(`<!doctype html><title>${url.hostname}</title>${PAGES[url.pathname] ?? `<h1>${MARKER}</h1><input id="q"><script>localStorage.setItem("kept", "${MARKER}")</script>`}`);
@@ -268,6 +269,48 @@ test("a new tab stays kept only when a page of the same site opens it", async ()
   expect(await press(`${SHOP}advert`, true)).toBe("shop.test/basket ");
   expect(await press(`${SHOP}letter`, true)).toBe("shop.test/basket ");
   expect(await press("http://advert.test/inner", false)).toBe("shop.test/basket ");
+});
+
+/** The page takes itself elsewhere. */
+const leave = (address: string, to: string): Promise<unknown> => inPage(address, `void setTimeout(() => (location.href = "${to}"), 0)`);
+
+test("two kept sites that signed in through the same third can both go there again, and only from an address the owner typed", async () => {
+  await start();
+  for (const site of [SHOP, "http://advert.test/"]) {
+    const id = await go(`${site}sign-in`);
+    await leave(`${site}sign-in`, `${MAIL}sign-in`);
+    await there(id, `${MAIL}sign-in`);
+    await leave(`${MAIL}sign-in`, `${site}sign-in`);
+    await there(id, `${site}sign-in`);
+    expect(await call("keep", id)).toMatchObject({ kept: true, saved: true });
+    await there(id, `${site}sign-in`);
+    await act({ do: "close", tab: id });
+  }
+  for (const site of [SHOP, "http://advert.test/"]) {
+    await act({ do: "new" });
+    const id = (await state()).open ?? 0;
+    await act({ do: "open", tab: id, words: `${site}out` });
+    await there(id, `${MAIL}basket`);
+    expect([(await shown()).at(-1), sent.at(-1)], site).toEqual([`${MAIL}basket kept`, `mail.test/basket lasting=${MARKER}; short=${MARKER}`]);
+  }
+});
+
+test("once the owner has pressed something, a kept page may lead elsewhere in its tab, also after an address that nothing came of", async () => {
+  await start();
+  const id = await signIn(SHOP);
+  const at = `${SHOP}sign-in`;
+  await new Promise((done) => setTimeout(done, 700));
+  await act({ do: "open", tab: id, words: `${SHOP}nothing` });
+  await expect.poll(() => sent.some((one) => one.includes("/nothing"))).toBe(true);
+  await there(id, at);
+  await studio().evaluate(({ webContents }, address) => {
+    const contents = webContents.getAllWebContents().find((c) => c.getURL() === address);
+    for (const type of ["mouseDown", "mouseUp"] as const) contents?.sendInputEvent({ type, x: 5, y: 300, button: "left", clickCount: 1 });
+  }, at);
+  await new Promise((done) => setTimeout(done, 200));
+  await leave(at, `${MAIL}basket`);
+  await there(id, `${MAIL}basket`);
+  expect(await shown()).toEqual([`${MAIL}basket kept`]);
 });
 
 test("the screen's lock, sleep and another person's account lock it at once, and only the last forgets the tabs", async () => {

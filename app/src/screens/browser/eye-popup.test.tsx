@@ -398,6 +398,9 @@ describe("when things cross", () => {
     await look(BOOKS);
     expect(said()).toContain("The page loads once more");
     acts(() => tell({ tabs: [BOOKS, tab(3, "https://post.harbourbooks.example/")], open: 1 }));
+    // Another name under the same ending stays where it is.
+    expect(said()).toContain("The page loads once more");
+    acts(() => tell({ tabs: [BOOKS, tab(3, "https://www.harbourbooks.example/two")], open: 1 }));
     expect(said()).toContain("Your tabs of this site load once more, so send what you typed first.");
   });
 });

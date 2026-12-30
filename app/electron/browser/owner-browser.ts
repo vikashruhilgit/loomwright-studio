@@ -27,6 +27,9 @@ import { giveTo, noDragging } from "./window-mouse";
 export type TabStore = "own" | "kept";
 /** No `persist:`: Chromium keeps them in memory and writes nothing. */
 const PARTITIONS: Readonly<Record<TabStore, string>> = { own: "studio-own-tabs", kept: "studio-kept-tabs" };
+/** The owner has seen the page by then, so a press in it is meant for it. */
+const SETTLED_MS = 500;
+const MODIFIER = /^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock|Fn|Dead)$/;
 /** A page can load from places without end, so past this many Studio no longer knows them all, and says so. */
 const MOST_PLACES = 5_000;
 export const MOST_TABS = 30;
@@ -89,9 +92,12 @@ export interface OwnerBrowser {
   readonly visits: (tab: number) => ReadonlyMap<string, Visit> | undefined;
   /** The store itself, with everything its pages are held to. */
   readonly session: (store: TabStore) => Session;
-  /** The store's tabs with their whole addresses, in their order. Never for the window or a log. */
-  readonly tabs: (store: TabStore) => readonly { readonly id: number; readonly address: string }[];
-  /** What these hosts still have to answer in this store counts no more: it is dropped, cookies and all. A request can outlive the page that made it. */
+  /** The store's tabs with their whole addresses, in their order. `headed`: hosts that one is on its way to. Never for the window or a log. */
+  readonly tabs: (store: TabStore) => readonly { readonly id: number; readonly address: string; readonly headed?: readonly string[] }[];
+  /**
+   * What these hosts still have to answer in this store counts no more: it is dropped, cookies and all. A request can outlive the page
+   * that made it. One that is under way to another host is stopped if it is sent on to one of these.
+   */
   readonly dropAnswers: (store: TabStore, theirs: (host: string) => boolean) => void;
   /** Loads the tab's address again in the other store, as a new page. */
   readonly move: (tab: number, into: TabStore) => void;
@@ -154,6 +160,8 @@ interface Store {
   /** Requests that aren't answered yet, with the host each goes to, and those whose answer is to be dropped. */
   readonly asked: Map<number, string>;
   readonly dropped: Set<number>;
+  /** Requests under way to other hosts, with those they may not be sent on to. */
+  readonly barred: Map<number, (host: string) => boolean>;
 }
 
 interface Page {
@@ -184,11 +192,16 @@ interface Page {
   heldBack: { readonly address: string; readonly opener: string; readonly at: number } | undefined;
 }
 
-/** Where Studio itself sent a tab. Until the owner presses something in the page that came of it, whatever moves the tab on belongs to that way. */
+/** Where Studio itself sent a tab. Until the owner does something in the page that came of it, whatever moves the tab on belongs to that way. */
 interface Sent {
   readonly from: string;
   readonly byLink: boolean;
-  arrived: boolean;
+  /** What held for the page that stands there until this one arrives. */
+  readonly before: Sent | undefined;
+  /** Chromium was asked for it. */
+  going: boolean;
+  /** When its last page came. */
+  arrived: number | undefined;
 }
 
 interface Tab {
@@ -222,7 +235,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   /** The open tab, or undefined for Wright's. */
   let open: number | undefined;
   let nextId = 1;
-  const newStore = (name: TabStore): Store => ({ name, renewed: 0, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set(), asked: new Map(), dropped: new Set() });
+  const newStore = (name: TabStore): Store => ({ name, renewed: 0, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set(), asked: new Map(), dropped: new Set(), barred: new Map() });
   const stores: Readonly<Record<TabStore, Store>> = { own: newStore("own"), kept: newStore("kept") };
   let wanted: unknown = null;
   let covered = false;
@@ -360,7 +373,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   }
 
   /** Everything a store's pages are held to. No session of a store is handed out without it. */
-  function lockStore({ name, renewed, origins, asked, dropped }: Store): Session {
+  function lockStore({ name, renewed, origins, asked, dropped, barred }: Store): Session {
     const store = session.fromPartition(renewed === 0 ? PARTITIONS[name] : `${PARTITIONS[name]}-${renewed}`, { cache: false });
     store.setPermissionRequestHandler((contents, permission, decide, { isMainFrame }) => decide(permission === "clipboard-sanitized-write" && isMainFrame && mayCopy(contents)));
     store.setPermissionCheckHandler(() => false);
@@ -395,13 +408,16 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       });
     });
     store.webRequest.onBeforeSendHeaders((details, answer) => {
-      const cancel = unasked(details.requestHeaders) !== undefined;
-      if (!cancel) asked.set(details.id, hostOf(details.url));
+      if (unasked(details.requestHeaders) !== undefined) return answer({ cancel: true });
+      const host = hostOf(details.url);
+      const cancel = barred.get(details.id)?.(host) === true;
+      if (!cancel) asked.set(details.id, host);
       answer({ cancel });
     });
     const over = ({ id }: { readonly id: number }): void => {
       asked.delete(id);
       dropped.delete(id);
+      barred.delete(id);
     };
     store.webRequest.onCompleted(over);
     store.webRequest.onErrorOccurred(over);
@@ -479,13 +495,16 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (event.defaultPrevented === true || tab.page !== page || tab.store !== stores.kept || tab.sent === undefined || mayFollow(tab.sent.from, event.url, tab.sent.byLink)) return;
     event.preventDefault();
     const { url } = event;
-    // Not from inside the event of the page that this ends.
-    setTimeout(() => tab.page === page && byId(tab.id) === tab && void load(tab, url, stores.own), 0);
+    const { sent } = tab;
+    // Not from inside the event of the page that this ends. Unless the owner has sent the tab elsewhere since.
+    setTimeout(() => tab.page === page && tab.sent === sent && byId(tab.id) === tab && void load(tab, url, stores.own), 0);
+  }
+  /** The owner did something in the page, or in a frame of it. The second half of a double click that opened the tab isn't meant for it. */
+  function usedPage(tab: Tab, page: Page): void {
+    if (tab.page === page && tab.sent?.arrived !== undefined && performance.now() - tab.sent.arrived >= SETTLED_MS) tab.sent = undefined;
   }
   function pressedIn(page: Page | undefined): void {
     if (page === undefined) return;
-    const tab = byContents(page.id);
-    if (tab?.sent?.arrived === true) tab.sent = undefined;
     page.pressed = page.copies = performance.now();
     page.noted = page.asked = false;
   }
@@ -581,6 +600,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       inUse();
       onKey(event, input, tab);
     });
+    contents.on("before-mouse-event", (_event, { type, button }) => type === "mouseDown" && button !== "right" && usedPage(tab, page));
+    contents.on("before-input-event", (_event, input) => input.type === "keyDown" && !input.isAutoRepeat && !menuChord(input) && !MODIFIER.test(input.key) && usedPage(tab, page));
     contents.on("focus", () => {
       keyboard = "page";
       tellSoon();
@@ -617,6 +638,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       "did-stop-loading",
       update(() => {
         tab.loading = false;
+        // Stopped, a file, or answered with nothing: the page from before is still the one in use.
+        if (page.there && tab.sent?.going === true && tab.sent.arrived === undefined && !contents.isLoadingMainFrame()) tab.sent = tab.sent.before;
         // Stopped, or answered with nothing, before there was a page.
         if (!page.there && tab.address !== "") tab.trouble ??= { reason: "could-not-load", instead: true };
       }),
@@ -639,7 +662,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         const { hostname } = new URL(address);
         for (const host of page.way?.hosts.at(-1) === hostname ? page.way.hosts : [hostname]) visited(tab, host, (tab.turn += 1));
         page.way = undefined;
-        if (tab.sent !== undefined) tab.sent.arrived = true;
+        if (tab.sent !== undefined) tab.sent.arrived = performance.now();
       }
       // The line above the page goes, and the page moves up to where the owner may be about to press "Not now".
       if (live() && tab.trouble?.reason === "window" && shown?.view === view && !shown.covered) holdClicksAgain();
@@ -688,7 +711,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   }
 
   /** `into`: the store to load it in. Another than the tab's own is only ever for an address the owner typed. */
-  async function load(tab: Tab, address: string, into = tab.store, sent: Sent = { from: address, byLink: false, arrived: false }): Promise<void> {
+  async function load(tab: Tab, address: string, into = tab.store, from: Pick<Sent, "from" | "byLink"> = { from: address, byLink: false }): Promise<void> {
     const reason = refuse(address);
     if (reason !== undefined) {
       if (tab.page?.there !== true) tab.address = "";
@@ -701,6 +724,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       tab.title = "";
       tab.visits = new Map();
     }
+    const sent: Sent = { from: from.from, byLink: from.byLink, before: tab.sent?.arrived === undefined ? tab.sent?.before : tab.sent, going: false, arrived: undefined };
     tab.sent = sent;
     tab.waiting = false;
     tab.trouble = undefined;
@@ -715,6 +739,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       const { store, proxy } = await start(into);
       if (over()) return;
       tab.page ??= makePage(tab, store, proxy);
+      sent.going = true;
       // It rejects for what the page's own events have told already.
       await tab.page.contents.loadURL(address).catch(() => undefined);
     } catch {
@@ -743,7 +768,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     // Who was in the page that opened it is in the new one.
     if (show && address !== undefined && keyboard === "page") next = { tab: tab.id, ofPage: true, arrived: false };
     if (address === undefined) changed();
-    else void load(tab, address, store, { from: address, byLink: opener !== "", arrived: false });
+    else void load(tab, address, store, { from: address, byLink: opener !== "" });
   }
 
   function end(tab: Tab): void {
@@ -824,7 +849,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       return changed();
     }
     // What failed never became a page that could be loaded again.
-    if (what === "reload" && tab.trouble?.instead === true && tab.trouble.reason !== "crashed") return void (tab.address !== "" && load(tab, tab.address, tab.store, { ...(tab.sent ?? { from: tab.address, byLink: true }), arrived: false }));
+    if (what === "reload" && tab.trouble?.instead === true && tab.trouble.reason !== "crashed") return void (tab.address !== "" && load(tab, tab.address, tab.store, tab.sent ?? { from: tab.address, byLink: false }));
     if (what === "reload") {
       tab.trouble = undefined;
       if (tab.page !== undefined) tab.page.noted = tab.page.asked = false;
@@ -950,10 +975,17 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       return visits === undefined || visits.size > mostPlaces ? undefined : new Map(visits);
     },
     session: (name) => (stores[name].session ??= lockStore(stores[name])),
-    tabs: (name) => tabs.filter((tab) => tab.store.name === name && tab.address !== "").map(({ id, address }) => ({ id, address })),
+    tabs: (name) => tabs.filter((tab) => tab.store.name === name && tab.address !== "").map(({ id, address, sent, loading, page }) => {
+      const headed = [...(sent !== undefined && sent.arrived === undefined ? [hostOf(sent.from)] : []), ...(loading && page?.heading !== undefined ? [page.heading] : [])];
+      return { id, address, ...(headed.length > 0 ? { headed } : {}) };
+    }),
     dropAnswers: (name, theirs) => {
-      const { asked, dropped } = stores[name];
-      for (const [id, host] of asked) if (theirs(host)) dropped.add(id);
+      const { asked, dropped, barred } = stores[name];
+      for (const [id, host] of asked) {
+        const already = barred.get(id);
+        if (theirs(host)) dropped.add(id);
+        else barred.set(id, (next) => already?.(next) === true || theirs(next));
+      }
     },
     move: (id, into) => {
       const tab = byId(id);
@@ -978,6 +1010,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       store.origins.clear();
       store.asked.clear();
       store.dropped.clear();
+      store.barred.clear();
     },
     heard: () => {
       const tab = byId(open);

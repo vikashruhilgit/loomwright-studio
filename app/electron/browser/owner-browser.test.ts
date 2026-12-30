@@ -44,6 +44,7 @@ const electron = vi.hoisted(() => {
     title = "";
     getTitle(): string { return this.title; }
     isLoading(): boolean { return false; }
+    isLoadingMainFrame(): boolean { return false; }
     isDestroyed(): boolean { return this.destroyed; }
     focus(): void { this.did.push("focus"); this.emit("focus"); }
     reload(): void { this.did.push("reload"); }
@@ -1471,6 +1472,7 @@ describe("the two stores", () => {
     expect(used).toHaveBeenCalledTimes(3);
   });
 
+  const seenFor = (): Promise<void> => new Promise((done) => setTimeout(done, 550));
   describe("a kept tab that is sent on before the owner has done anything in it", () => {
     const redirect = (contents: (typeof electron.made)[number], url: string, event = "will-redirect"): boolean => {
       let stopped = false;
@@ -1515,8 +1517,46 @@ describe("the two stores", () => {
     });
     it("no longer holds once the owner has pressed something in that page", async () => {
       const shop = await opened("https://shop.example/");
-      shop.emit("input-event", {}, { type: "mouseUp" });
+      const down = (button = "left"): void => void shop.emit("before-mouse-event", { preventDefault: () => undefined }, { type: "mouseDown", button });
+      // The second half of the double click that opened it, the other button, and keys that say nothing to the page.
+      down();
+      await seenFor();
+      down("right");
+      for (const key of [{ key: "Shift" }, { key: "l", meta: true }, { key: "a", isAutoRepeat: true }]) press(shop, key);
+      expect(redirect(shop, "https://elsewhere.example/", "will-navigate")).toBe(true);
+      await settled();
+      await settled();
+      for (const does of [down, () => press(electron.made.at(-1) as (typeof electron.made)[number], { key: " " })]) {
+        const one = await opened("https://shop.example/");
+        await seenFor();
+        if (does === down) one.emit("before-mouse-event", { preventDefault: () => undefined }, { type: "mouseDown", button: "left" });
+        else does();
+        expect(redirect(one, "https://elsewhere.example/", "will-navigate")).toBe(false);
+      }
+    });
+    it("holds again for the page that stayed when nothing came of an address", async () => {
+      const shop = await opened("https://shop.example/");
+      await seenFor();
+      press(shop, { key: "a" });
+      browser.act({ do: "open", tab: 1, words: "https://shop.example/two" });
+      await settled();
+      expect(browser.tabs("kept")).toEqual([{ id: 1, address: "https://shop.example/", headed: ["shop.example"] }]);
+      // The page from before stops loading something of its own while the new one is under way.
+      const loadingMain = vi.spyOn(shop, "isLoadingMainFrame").mockReturnValue(true);
+      shop.emit("did-stop-loading");
+      expect(redirect(shop, "https://login.example/")).toBe(false);
+      loadingMain.mockReturnValue(false);
+      shop.emit("did-stop-loading");
       expect(redirect(shop, "https://elsewhere.example/", "will-navigate")).toBe(false);
+      expect(browser.tabs("kept")).toEqual([{ id: 1, address: "https://shop.example/" }]);
+    });
+    it("gives way to an address the owner types in the same moment", async () => {
+      const shop = await opened("https://shop.example/");
+      expect(redirect(shop, "https://elsewhere.example/")).toBe(true);
+      browser.act({ do: "open", tab: 1, words: "https://shop.example/mine" });
+      await settled();
+      await settled();
+      expect([kept(), shop.destroyed, shop.loads.at(-1)]).toEqual([[true], false, "https://shop.example/mine"]);
     });
     it("leaves ordinary tabs alone, and one that was closed meanwhile", async () => {
       const news = await opened("https://news.example/");
@@ -1543,6 +1583,10 @@ describe("the two stores", () => {
     browser.dropAnswers("kept", (host) => host === "shop.example");
     send(4, "https://shop.example/new");
     expect(await Promise.all([1, 2, 3, 4].map(answered))).toEqual([{ cancel: true }, {}, {}, {}]);
+    // One that was under way to another site is stopped when that sends it on to this one.
+    const sentOn = (id: number, url: string): Promise<{ cancel?: boolean }> => new Promise((said) => (web?.get("onBeforeSendHeaders") as Listener)({ id, url, requestHeaders: {} } as never, said as never));
+    browser.dropAnswers("kept", (host) => host === "news.example");
+    expect(await Promise.all([sentOn(2, "https://shop.example/"), sentOn(2, "https://news.example/"), sentOn(2, "https://mail.example/"), sentOn(5, "https://shop.example/")])).toEqual([{ cancel: true }, { cancel: true }, { cancel: false }, { cancel: false }]);
     (web?.get("onErrorOccurred") as Listener)({ id: 1 } as never);
     expect(await answered(1)).toEqual({});
   });

@@ -79,6 +79,8 @@ export function createCookieJar(store: () => Session): CookieJar {
     stay(): void;
     close(): void;
     gone(): boolean;
+    /** Calls that wait for it. While there are any it stays: closing it fails them. */
+    calls: number;
   }
   let holders = 0;
   let shared: Blank | undefined;
@@ -107,25 +109,29 @@ export function createCookieJar(store: () => Session): CookieJar {
       },
       close,
       gone: () => page.isDestroyed(),
+      calls: 0,
     };
   }
+  const done = (blank: Blank): void => void (blank !== shared && blank.calls === 0 && blank.close());
   async function asking<T>(work: (ask: Ask) => Promise<T>): Promise<T> {
     const of = store();
     // One that a call failed on, that is gone or that belongs to a store given up isn't used again.
     const blank = shared?.of === of && !shared.gone() ? shared : open(of);
     if (holders > 0 && shared !== blank) {
-      shared?.close();
+      const other = shared;
       shared = blank;
+      if (other !== undefined) done(other);
     }
     blank.stay();
+    blank.calls += 1;
     try {
       return await work(await blank.ask);
     } catch (error) {
       if (shared === blank) shared = undefined;
-      blank.close();
       throw error;
     } finally {
-      if (shared !== blank) blank.close();
+      blank.calls -= 1;
+      done(blank);
     }
   }
   const all = (): Promise<readonly JarCookie[]> =>
@@ -167,8 +173,9 @@ export function createCookieJar(store: () => Session): CookieJar {
         held = false;
         holders -= 1;
         if (holders > 0) return;
-        shared?.close();
+        const last = shared;
         shared = undefined;
+        if (last !== undefined) done(last);
       };
     },
     onChange: (listener) => void store().cookies.on("changed", listener),

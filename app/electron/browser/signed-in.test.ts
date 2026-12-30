@@ -1018,3 +1018,44 @@ it("a kept tab stays kept on its own site, and where the sign-in went through on
   for (const to of ["https://mail.test/", "https://news.test/", "about:blank"]) expect(follows("https://shop.test/", to)).toEqual([false, false]);
   expect(follows("https://news.test/", "https://news.test/a")).toEqual([false, false]);
 });
+
+describe("two kept sites that sign in through the same third", () => {
+  async function both() {
+    const it = setUp([], []);
+    it.ownSite([cookie(), cookie({ domain: "login.test", value: "third" }), cookie({ domain: "work.test" })]);
+    it.visit(1, "https://shop.test/", "shop.test", "login.test", "shop.test");
+    it.visit(2, "https://work.test/", "work.test", "login.test", "work.test");
+    for (const id of [1, 2]) expect(await it.sites.keep(id)).toMatchObject({ kept: true });
+    return it;
+  }
+  it("can both ask it again, and it leads to neither", async () => {
+    const { sites, listed, visit } = await both();
+    expect(listed()).toMatchObject([{ through: ["login.test"], asks: ["login.test"] }, { through: [], asks: ["login.test"] }]);
+    const asks = (): boolean[] => ["shop", "work"].map((name) => sites.mayFollow(`https://${name}.test/`, "https://login.test/", false));
+    expect([asks(), sites.mayFollow("https://work.test/", "https://login.test/", true)]).toEqual([[true, true], false]);
+    // Also when it is kept itself. Then it is a site like any other, and no way into the two.
+    visit(3, "https://login.test/", "login.test");
+    expect(await sites.keep(3)).toMatchObject({ kept: true, also: ["shop.test", "work.test"] });
+    expect(asks()).toEqual([true, true]);
+    for (const name of ["shop", "work"]) expect(sites.mayFollow("https://login.test/", `https://${name}.test/`, false)).toBe(false);
+  });
+  it("the second takes it over when the first is signed out, without its old sign-in", async () => {
+    const { sites, listed, file, store, site } = await both();
+    expect(await sites.signOutOf("shop.test")).toEqual({ ok: true });
+    expect([file()?.map((c) => c.domain), store().map((c) => c.domain)]).toEqual([["work.test"], ["work.test"]]);
+    site([...store(), cookie({ domain: "login.test", value: "new" })]);
+    await sites.lock();
+    expect([listed()?.map((one) => one.through), file()?.map((c) => c.domain).sort()]).toEqual([[["login.test"]], ["login.test", "work.test"]]);
+  });
+});
+it("signing out closes a kept tab that is only on its way to the site", async () => {
+  const { sites, tabs, list, beenOn } = setUp([cookie(), cookie({ domain: "mail.test" })], [SHOP, { ...MAIL, through: [] }]);
+  await sites.unlock();
+  list().push({ id: 1, address: "https://mail.test/", store: "kept" }, { id: 2, address: "https://mail.test/", store: "kept" });
+  beenOn(1, "mail.test");
+  beenOn(2, "mail.test");
+  const real = tabs.tabs;
+  tabs.tabs = (store) => real(store).map((tab) => (tab.id === 1 ? { ...tab, headed: ["www.shop.test"] } : tab));
+  expect(await sites.signOutOf("shop.test")).toEqual({ ok: true });
+  expect(list().map((tab) => tab.id)).toEqual([2]);
+});

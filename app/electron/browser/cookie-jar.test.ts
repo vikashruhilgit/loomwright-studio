@@ -92,6 +92,19 @@ describe("reading and writing", () => {
     await jar.all();
     expect(electron.made.map((page) => page.closed)).toEqual([true, true, true, true]);
   });
+  it("one call that fails doesn't take the page from another", async () => {
+    const jar = jarOf(store());
+    let answer = (_: unknown): void => undefined;
+    electron.answer.mockReturnValueOnce(new Promise((done) => (answer = done))).mockRejectedValueOnce(new Error("made-up"));
+    const letGo = jar.hold();
+    const [slow, bad] = [jar.all(), jar.all()];
+    await expect(bad).rejects.toThrow();
+    expect(electron.made).toMatchObject([{ closed: false }]);
+    answer({ cookies: [] });
+    expect(await slow).toEqual([]);
+    expect(electron.made).toMatchObject([{ closed: true }]);
+    letGo();
+  });
   it("a call that outlasts the holding ends with a page that is closed", async () => {
     const jar = jarOf(store());
     let answer = (_: unknown): void => undefined;
@@ -100,6 +113,8 @@ describe("reading and writing", () => {
     const late = jar.all();
     await new Promise((done) => setTimeout(done, 0));
     letGo();
+    // Chromium fails what a page still asks when it closes.
+    expect(electron.made).toMatchObject([{ closed: false }]);
     answer({ cookies: [] });
     await late;
     expect(electron.made).toMatchObject([{ closed: true }]);

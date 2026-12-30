@@ -10,7 +10,7 @@
 // - Whatever fills, reads or empties the store runs one after another (`inTurn`), and `round` tells a lock that came meanwhile. What the
 //   owner asks for on a site runs one after another too (`oneByOne`).
 // - Every call to the store has a limit. One that runs past it may still do its work later, so the store is given up for a new one.
-// - A site belongs to one entry of the list only, as its own or as one that its sign-in went through.
+// - A site belongs to one entry of the list only, as its own or as one that its sign-in went through. Others can have gone through it too (`asks`).
 // - Nothing here is logged or told to the kernel: no cookie, no site, not even how many there are.
 import { getDomain } from "tldts";
 import type { WalletAnswer, WalletHelper, WalletRefusal } from "../wallet/helper";
@@ -53,10 +53,14 @@ export interface SignedInSite extends Named {
   /** Its kept tabs, by their numbers. */
   readonly tabs: readonly number[];
 }
-/** `site`: whose cookies are its own. `through`: other sites the tab went to on the way. Both as `siteOf` names them. */
+/**
+ * `site`: whose cookies are its own. `asks`: every other site its sign-in went through. `through`: those of them whose cookies come and
+ * go with this one, because no other entry has them. All as `siteOf` names them.
+ */
 interface KeptSite extends Named {
   readonly site: string;
   readonly through: readonly string[];
+  readonly asks: readonly string[];
   /** Where it opens, without what follows `?` or `#`. */
   readonly address: string;
 }
@@ -163,6 +167,15 @@ const plain = (address: string): string => {
   return `${url.origin}${url.pathname}`;
 };
 const namesOf = (sites: readonly Pick<KeptSite, "site" | "through">[]): ReadonlySet<string> => new Set(sites.flatMap(({ site, through }) => [site, ...through]));
+/** A site that no entry has any more goes to the first that asks there: its sign-in needs it the next time. */
+function handedOn(sites: readonly KeptSite[]): readonly KeptSite[] {
+  const taken = new Set(namesOf(sites));
+  return sites.map((one) => {
+    const free = one.asks.filter((name) => !taken.has(name));
+    for (const name of free) taken.add(name);
+    return free.length === 0 ? one : { ...one, through: [...one.through, ...free] };
+  });
+}
 /** A cookie tied to a surrounding site belongs here only if that one does too. */
 const belongs = (cookie: JarCookie, names: ReadonlySet<string>): boolean => names.has(ownerOf(cookie)) && (cookie.partitionKey === undefined || names.has(siteAt(cookie.partitionKey.topLevelSite) ?? ""));
 
@@ -407,7 +420,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
           return no("failed");
         }
         written = changes;
-        listed = kept.sites;
+        // One without `asks` was saved before there was such a thing.
+        listed = handedOn(kept.sites.map((one) => ({ ...one, asks: (one as Partial<KeptSite>).asks ?? one.through })));
         filedSites = new Set(kept.cookies.map(ownerOf));
         filedList = new Set(kept.sites.map(entryOf));
         open = true;
@@ -520,7 +534,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const since = Math.min(...been.filter((one) => one.site === site).map((one) => one.first));
     // One that another kept site has brought stays as that has it: this tab may be signed in there as somebody else.
     const others = namesOf(listed);
-    const through = [...new Set(been.filter((one) => one.site !== site && one.last > since && !others.has(one.site)).map((one) => one.site))];
+    const asks = [...new Set(been.filter((one) => one.site !== site && one.last > since).map((one) => one.site))];
+    const through = asks.filter((name) => !others.has(name));
     const names = namesOf([{ site, through }]);
     const soon = Date.now() / 1_000 + SOON_S;
     const here = async (): Promise<readonly JarCookie[]> => (await limited(jars.own.all())).filter((cookie) => belongs(cookie, names) && (cookie.session || cookie.expires > soon));
@@ -569,8 +584,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         return why ?? "failed";
       }
       // From here to the last tab nothing else can come in between.
-      const one: KeptSite = { name: new URL(address).hostname.replace(/^www\./, ""), site, through, since: new Date().toISOString(), address: plain(address) };
-      also = listed.filter((other) => other.through.includes(site)).map(({ name }) => name);
+      const one: KeptSite = { name: new URL(address).hostname.replace(/^www\./, ""), site, through, asks, since: new Date().toISOString(), address: plain(address) };
+      also = listed.filter((other) => other.asks.includes(site)).map(({ name }) => name);
       listed = [...listed.map((other) => ({ ...other, through: other.through.filter((name) => name !== site) })), one];
       changes += 1;
       used();
@@ -613,7 +628,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     });
   }
 
-  function signOutOf(name: string): Promise<WalletAnswer> {
+  function signOutOf(name: string): Promise<SignOutAnswer> {
     const mine = round;
     return oneByOne(() => held(() => signOutOfIt(name, mine))).catch(() => no("failed"));
   }
@@ -653,9 +668,9 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     // Before the clearing, or a page would write its data back. Also those that have the site on their way back.
     tabs.close([
       ...ordinaryTabs(one),
-      ...tabs.tabs("kept").filter(({ id, address }) => {
+      ...tabs.tabs("kept").filter(({ id, address, headed }) => {
         const visits = tabs.visits(id);
-        return visits === undefined || names.has(siteAt(address) ?? "") || [...visits.keys()].some((host) => names.has(siteOf(host)));
+        return visits === undefined || names.has(siteAt(address) ?? "") || headed?.some((host) => names.has(siteOf(host))) === true || [...visits.keys()].some((host) => names.has(siteOf(host)));
       }).map(({ id }) => id),
     ]);
     tell();
@@ -663,6 +678,11 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     // The way that always works: everything goes from the store, and the file has the others.
     if (!cleared && round === mine) await lock();
     else if (!cleared) await locking;
+    else if (round === mine) {
+      // Not before its sign-in is gone, or that would be saved again as the other one's.
+      listed = handedOn(listed);
+      onCookie();
+    }
     return outOfOrdinary(one);
   }
 
@@ -716,8 +736,9 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     mayFollow: (from, to, byLink) => {
       const [here, there] = [siteAt(from), siteAt(to)];
       if (!open || here === undefined || there === undefined) return false;
-      // What a page chose stays on the one site. What the owner chose may also ask again where its sign-in went through.
-      return listed.some((one) => (one.site === here || one.through.includes(here)) && (one.site === there || (!byLink && one.through.includes(there))));
+      // What a page chose stays on the one site. What the owner chose may also ask again where its sign-in went through, whoever has that
+      // in the list. Never the other way round: from there it would lead to every site that asks there.
+      return listed.some((one) => (one.site === here || one.through.includes(here)) && (one.site === there || (!byLink && one.asks.includes(there))));
     },
     keep,
     saveAgain,
