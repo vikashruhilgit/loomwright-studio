@@ -631,8 +631,8 @@ textarea.ask-question {
   outline: 0;
   cursor: crosshair;
   touch-action: none;
-  user-select: none;
 }
+.held-layer > img,
 .held-picture > img {
   display: block;
   width: 100%;

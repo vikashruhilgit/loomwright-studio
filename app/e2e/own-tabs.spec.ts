@@ -355,6 +355,36 @@ test("Select and Measure: the page is held still with its field covered, learns 
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
 });
 
+test("Select works in a Studio made larger, and makes no picture of a page with a frame it can't find", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts");
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  const zoom = (factor: number): Promise<void> => app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(to), factor);
+  const select = page.getByRole("button", { name: "Select a part of the page" });
+  const picture = page.getByTestId("held-picture");
+  await zoom(1.25);
+  await select.click();
+  await expect(picture).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(picture).toBeVisible();
+  const whole = await colours((await picture.locator("img").getAttribute("src")) ?? "");
+  expect(Math.abs(whole.width - ((await box().boundingBox())?.width ?? 0))).toBeLessThanOrEqual(1);
+  expect(whole.green).toBeGreaterThan(2_000);
+  expect(whole.typed).toBe(0);
+  // In Studio's points: the button of 160 x 40 is smaller by as much as Studio is larger.
+  await picture.click({ position: { x: 48, y: 32 } });
+  await expect(page.getByTestId("held-card")).toContainText("Button “Order it”");
+  await page.getByRole("button", { name: "Done" }).click();
+  await zoom(1);
+
+  await inside("{ const at = document.createElement('div'); document.body.append(at); at.attachShadow({ mode: 'closed' }).append(document.createElement('iframe')); } 1");
+  await select.click();
+  await expect(page.getByTestId("held-bar")).toContainText("Not now: Studio couldn't read this page.");
+  await expect(picture).toHaveCount(0);
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect.poll(order).toEqual(["studio", "page"]);
+});
+
 test("nothing of a tab goes to the kernel, into the output or onto the disk", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://two.test/private-marker-5d1c");

@@ -257,14 +257,26 @@ describe("what waits to go", () => {
     expect(within(page.getByTestId("ask-items")).getAllByRole("listitem")).toHaveLength(3);
   });
 
-  it("the page is let go when the owner opens another tab, or the page goes elsewhere", async () => {
-    const { rerender } = await held();
+  it("the page is let go when the owner opens another tab", async () => {
+    await held();
     act(() => tell({ tabs: [tab(), tab({ id: 2 })], open: 2, keyboard: false }));
     expect(page.queryByTestId("held")).toBeNull();
     await press("Select a part of the page");
     expect(page.getByTestId("held")).toBeTruthy();
-    still.mockReturnValue(new Promise(() => undefined));
+    act(() => tell({ tabs: [tab()], open: 1, keyboard: false }));
+  });
+
+  it("a page that goes elsewhere stays in sight as it was, so that no press lands on another, until the owner ends it", async () => {
+    const { rerender } = await held();
+    await click(ON.button);
+    rerender(<All at={tab({ address: `${SHOP}?token=other` })} />);
+    expect(page.getByTestId("held-card")).toBeTruthy();
     rerender(<All at={tab({ address: "https://harbourbooks.example/other" })} />);
+    expect(page.getByTestId("held-gone").querySelector("img")?.getAttribute("src")).toBe(STILL.picture);
+    expect(page.getByTestId("held-bar").textContent).toBe("The page has gone elsewhere.Done");
+    expect([page.queryByTestId("held-card"), page.queryByTestId("held-picture")]).toEqual([null, null]);
+    expect(still).toHaveBeenCalledTimes(1);
+    await press("Done");
     expect(page.queryByTestId("held")).toBeNull();
   });
 });

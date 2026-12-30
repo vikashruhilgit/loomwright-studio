@@ -35,12 +35,13 @@ export function HoldButton({ api, tab }: { readonly api: StudioBridge; readonly 
 export function HeldPage({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
   const address = addressToSend(tab);
   const { tool } = useHeld(api, tab.id, address);
-  if (tool === undefined || address === undefined) return null;
-  // Another page is another still.
-  return <Holding key={address} api={api} tab={tab.id} address={address} tool={tool} />;
+  return tool === undefined ? null : <Holding api={api} tab={tab.id} now={address} tool={tool} />;
 }
 
-function Holding({ api, tab, address, tool }: { readonly api: StudioBridge; readonly tab: number; readonly address: string; readonly tool: HoldTool }) {
+/** `now`: where the page is. It can go elsewhere at any moment, also right under a press, so the picture stays until the owner ends it. */
+function Holding({ api, tab, now, tool }: { readonly api: StudioBridge; readonly tab: number; readonly now: string | undefined; readonly tool: HoldTool }) {
+  const [address] = useState(now ?? "");
+  const gone = now !== address;
   const [still, setStill] = useState<OwnPageStill | undefined>(undefined);
   const { parts, gaps } = useHeld(api, tab, address);
   const [measured, setMeasured] = useState<Measured | undefined>(undefined);
@@ -67,8 +68,8 @@ function Holding({ api, tab, address, tool }: { readonly api: StudioBridge; read
     const place = box.current?.parentElement?.querySelector(":scope > .own-page");
     if (still?.ok !== true || !(place instanceof Element) || typeof ResizeObserver === "undefined") return undefined;
     const watch = new ResizeObserver(([entry]) => {
-      const now = entry?.contentRect;
-      if (now !== undefined && (Math.abs(now.width - still.width) > 2 || Math.abs(now.height - still.height) > 2)) hold(api, tab, undefined);
+      const size = entry?.contentRect;
+      if (size !== undefined && (Math.abs(size.width - still.width) > 2 || Math.abs(size.height - still.height) > 2)) hold(api, tab, undefined);
     });
     watch.observe(place);
     return () => watch.disconnect();
@@ -85,14 +86,20 @@ function Holding({ api, tab, address, tool }: { readonly api: StudioBridge; read
   const full = gaps.length >= GAPS_MAX;
   return (
     <div ref={box} className="held" style={still.ok ? { width: still.width, height: still.height } : undefined} data-testid="held">
-      {!still.ok ? null : tool === "select" ? <Selecting still={still} full={parts.length >= PARTS_MAX} onAdd={async (index, note) => {
+      {!still.ok ? null : gone ? (
+        <div className="held-layer" data-testid="held-gone">
+          <img src={still.picture} alt="" draggable={false} />
+        </div>
+      ) : tool === "select" ? <Selecting still={still} full={parts.length >= PARTS_MAX} onAdd={async (index, note) => {
         const part = still.parts[index];
         if (part === undefined) return;
         const { at, ...what } = part;
         addPart(api, { tab, address, part: what, note, picture: await cropOf(still.picture, at).catch(() => null) });
       }} /> : <Measuring still={still} measured={measured} onMeasure={setMeasured} />}
       <div className="held-bar" role="toolbar" aria-label="Tools for this page" data-testid="held-bar">
-        {still.ok ? (
+        {gone ? (
+          <p role="status">The page has gone elsewhere.</p>
+        ) : still.ok ? (
           <>
             <div className="held-tools">
               {(["select", "measure"] as const).map((name) => (
@@ -170,6 +177,11 @@ function Picture({ still, label, at, chosen, onPoint, onTake, onDown, onUp }: {
       data-testid="held-picture"
       onKeyDown={key}
       onPointerMove={(event) => onPoint(pointed(event))}
+      // A drag measures here. It must not mark text as well.
+      onMouseDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.focus({ preventScroll: true });
+      }}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);

@@ -14,12 +14,12 @@ export const TEXT_WORLD = 2301;
 /** As the kernel takes it (`PAGE_TEXT_MAX`). */
 export const PAGE_TEXT_MAX = 60_000;
 
-const NEVER = "script, style, noscript, template, textarea, input, select, option, datalist, iframe, frame, object, embed, svg, canvas, audio, video, [contenteditable]:not([contenteditable=false i]), [role=textbox i], [role=searchbox i], [role=combobox i], [role=spinbutton i], .monaco-editor, .CodeMirror, .cm-editor, .ace_editor";
+const NEVER = "script, style, noscript, template, textarea, input, select, option, datalist, iframe, frame, object, embed, svg, canvas, audio, video, [contenteditable]:not([contenteditable=false i]), [role=textbox i], [role=searchbox i], [role=combobox i], [role=spinbutton i], .monaco-editor, .CodeMirror, .cm-editor, .ace_editor, .xterm, .mq-editable-field, math-field";
 // By its name only where one can type: a button that is named so asks for none.
 const PASSWORD = "input[type=password i], input:is([name*=passw i], [id*=passw i]):is(:not([type]), [type=text i]), input[autocomplete~=current-password i], input[autocomplete~=new-password i]";
 
 /** What takes typing, or shows what Studio can't look into: covered in a picture of the page (D302). */
-const COVER = `textarea, input:not([type=checkbox i], [type=radio i], [type=button i], [type=submit i], [type=reset i], [type=image i], [type=range i], [type=color i], [type=hidden i]), select, iframe, frame, object, embed, canvas, ${NEVER.slice(NEVER.indexOf("[contenteditable]"))}`;
+const COVER = `textarea, input:not([type=checkbox i], [type=radio i], [type=button i], [type=submit i], [type=reset i], [type=image i], [type=hidden i]), select, iframe, frame, object, embed, canvas, ${NEVER.slice(NEVER.indexOf("[contenteditable]"))}`;
 const PART: readonly (readonly [string, string])[] = [
   ["button", "button, [role=button i], summary, input[type=submit i], input[type=button i], input[type=reset i]"],
   ["link", "a[href], [role=link i]"],
@@ -49,10 +49,11 @@ const inFront = (e, at) => [[0.5, 0.5], [0.15, 0.3], [0.85, 0.7], [0.15, 0.7], [
 // The owner may have pinched the page larger.
 const lens = window.visualViewport;
 const seenAt = (a) => [(a[0] - lens.offsetLeft) * lens.scale, (a[1] - lens.offsetTop) * lens.scale, (a[2] - lens.offsetLeft) * lens.scale, (a[3] - lens.offsetTop) * lens.scale];
-const partOf = (e, name, around, s, text) => {
+const partOf = (e, name, outer, s, text) => {
+  inTime();
   if (name === undefined || !s.seen) return undefined;
   const whole = place(box(e));
-  const at = meet(meet(whole, view), around.box);
+  const at = meet(meet(whole, view), outer.box);
   if (at[2] - at[0] < 4 || at[3] - at[1] < 4 || !inFront(e, at)) return undefined;
   const says = text.trim() !== "";
   return { kind: name, text: text.slice(0, 2000), at: seenAt(at), width: whole[2] - whole[0], height: whole[3] - whole[1], ink: says ? hex(s.ink) : null, ground: s.painted ? null : hex(s.ground), letters: says ? s.size : null };
@@ -67,25 +68,46 @@ const alone = (e, s) => {
   parts.push(partOf(e, kindOf(e), s, { seen: c.visibility === "visible", painted: false, ink: colour(c.webkitTextFillColor), ground: ground[3] === 0 ? s.ground : ground[3] < 0.99 ? undefined : ground, size: parseFloat(c.fontSize) }, word));
 };
 const covers = [];
+let frames = 0;
+const windowOf = getter(HTMLObjectElement, "contentWindow");
+const slotOf = getter(Element, "assignedSlot");
+const hostOf = getter(ShadowRoot, "host");
+// What it is drawn in: the slot it was put in, or the element whose shadow tree it stands in.
+const above = (e) => slotOf(e) ?? parent(e) ?? (kind(rootOf(e)) === 11 && rootOf(e) instanceof ShadowRoot ? hostOf(rootOf(e)) : null);
+const join = (a, b) => b[2] > b[0] || b[3] > b[1] ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : a;
+const around = (n) => { const all = new Range(); all.selectNodeContents(n); return all.getBoundingClientRect(); };
 const cover = (within) => { for (const e of all(within, "*")) {
   inTime();
   const name = tag(e);
   const c = getComputedStyle(e);
   const inside = shadow(e);
-  // An empty part of a page's own making draws in a way that Studio can't look into.
-  const closed = name.includes("-") && inside === null && kids(e).length === 0;
+  if (name === "object" ? (windowOf(e) ?? null) !== null : /^(?:i?frame|embed)$/.test(name)) frames += 1;
+  // It would show what is typed a second time, elsewhere.
+  if ((c.webkitBoxReflect || "none") !== "none") throw LATE;
+  // A part of a page's own making that has a size and nothing in it to see draws in a way that Studio can't look into.
+  const closed = name.includes("-") && inside === null && ![...kids(e)].some((k) => (kind(k) === 1 ? some(place(box(k))) : kind(k) === 3 && some(place(around(k)))));
   const typing = (e instanceof HTMLElement && (editable(e) === true || (editContext(e) ?? null) !== null)) || (c.webkitUserModify || "read-only") !== "read-only" || c.webkitTextSecurity !== "none";
   if (typing || closed || is(e, ${JSON.stringify(COVER)})) {
     let at = place(box(e));
     if (typing) {
-      const all = new Range();
-      all.selectNodeContents(e);
-      const more = place(all.getBoundingClientRect());
-      if (more[2] > more[0]) at = [Math.min(at[0], more[0]), Math.min(at[1], more[1]), Math.max(at[2], more[2]), Math.max(at[3], more[3])];
+      at = join(at, place(around(e)));
+      // Tall letters and their shadows reach out of the lines.
+      const more = parseFloat(c.fontSize) / 2 || 0;
+      at = [at[0] - more, at[1] - more, at[2] + more, at[3] + more];
     }
-    // What scrolled out of its box isn't drawn. One that isn't bound to the box is covered as it lies, and so is one in a box that cuts only one way.
-    let on = e;
-    for (let up = parent(e); up !== null && !/absolute|fixed/.test(getComputedStyle(on).position); up = parent(on = up)) if (up !== root && up !== from("body") && /hidden|auto|scroll/.test(getComputedStyle(up).overflow)) at = meet(at, place(box(up)));
+    // The box of one within a line says nothing of how large it draws.
+    if (closed && c.display === "inline" && some(at) && above(e) !== null) at = join(at, place(box(above(e))));
+    // One that is turned or scaled and split over columns is drawn elsewhere than the browser says.
+    for (let up = e; up !== null; up = above(up)) {
+      const o = getComputedStyle(up);
+      if ([o.transform, o.rotate, o.scale, o.perspective].some((v) => (v || "none") !== "none") && Element.prototype.getClientRects.call(up).length > 1) throw LATE;
+    }
+    // What scrolled out of its box isn't drawn. Only a box of a kind that surely cuts counts, and none beyond one that is placed freely.
+    let on = c;
+    for (let up = above(e); up !== null && !/absolute|fixed/.test(on.position); up = above(up)) {
+      on = getComputedStyle(up);
+      if (up !== root && up !== from("body") && /^(?:block|flow-root|list-item|flex|grid|inline-block|inline-flex|inline-grid)$/.test(on.display) && /hidden|auto|scroll/.test(on.overflow)) at = meet(at, place(box(up)));
+    }
     at = meet(at, view);
     if (at[2] > at[0] && at[3] > at[1] && covers.push(at) > 2000) throw LATE;
   }
@@ -102,7 +124,7 @@ function script(still: boolean): string {
   const ended = !still ? "" : "if (slot !== undefined) parts[slot] = partOf(e, name, s, mine, out.slice(from0));";
   const answer = !still
     ? `{ address: from("URL"), text: out.slice(0, MAX + 1), cut: out.length > MAX, password: password(document) }`
-    : `{ address: from("URL"), password: password(document), width: window.innerWidth, height: window.innerHeight, scale: lens.scale, covers: covers.map(seenAt), parts: parts.filter((p) => p !== undefined).slice(0, 3000) }`;
+    : `{ address: from("URL"), password: password(document), width: window.innerWidth, height: window.innerHeight, scale: lens.scale, frames, covers: covers.map(seenAt), parts: parts.filter((p) => p !== undefined).slice(0, 3000) }`;
   return `(() => {
 const MAX = ${PAGE_TEXT_MAX};
 const getter = (type, name) => { const get = Object.getOwnPropertyDescriptor(type.prototype, name)?.get; return (it) => get?.call(it); };
@@ -259,7 +281,7 @@ const walk = (e, s) => {
 };
 try {
   find(document);
-  ${still ? "cover(document);" : ""}
+  ${still ? "cover(document);\n  // While a page changes with a transition, what is drawn isn't where it says.\n  if ((from(\"activeViewTransition\") ?? null) !== null) return null;" : ""}
   walk(root, { opacity: 1, box: ${still ? "view" : "page"}, above: ${still ? "view" : "page"}, still: view, typed: false, ground: [255, 255, 255, 1], painted: false, block: root });
   return ${answer};
 } catch (error) {
@@ -270,6 +292,11 @@ try {
 }
 export const PAGE_TEXT_SCRIPT = script(false);
 export const PAGE_STILL_SCRIPT = script(true);
+/** Answers true once the page has drawn what it says by now, after a transition that runs. */
+export const PAGE_DRAWN_SCRIPT = `new Promise((done) => {
+  const two = () => requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+  Promise.resolve(Object.getOwnPropertyDescriptor(Document.prototype, "activeViewTransition")?.get?.call(document)?.finished).then(two, two);
+})`;
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;

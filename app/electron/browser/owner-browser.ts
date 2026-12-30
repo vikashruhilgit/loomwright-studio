@@ -22,7 +22,7 @@ import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
 import { atRest, coverUp, partsIn, readLaid } from "./own-page-still";
 import type { Laid } from "./own-page-still";
-import { PAGE_STILL_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
+import { PAGE_DRAWN_SCRIPT, PAGE_STILL_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
 import { placeIn } from "./place-in";
 import { siteAt } from "./signed-in";
 import { addressFor, isSearch } from "./typed";
@@ -1184,16 +1184,24 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   /** The page's picture with its fields covered, and its parts. Taken again when something moved meanwhile. */
   async function takeStill(page: Page, limit: <A>(answer: Promise<A>) => Promise<A | undefined>): Promise<OwnPageStill> {
     const laid = async (): Promise<Laid | Extract<OwnPageStill, { ok: false }>["why"]> => readLaid(await limit(asked(page, PAGE_STILL_SCRIPT)), page.contents.getURL());
+    const drawn = async (): Promise<boolean> => (await limit(asked(page, PAGE_DRAWN_SCRIPT))) === true;
+    if (!(await drawn())) return { ok: false, why: "unread" };
     let before = await laid();
     for (let tries = 0; tries < STILL_TRIES; tries++) {
       if (typeof before === "string") return { ok: false, why: before };
-      const { width, height } = page.view.getBounds();
+      // The picture can be of the frame before: that one must already show what was just said.
+      const window = studio();
+      if (window === undefined || window.isDestroyed() || !(await drawn())) return { ok: false, why: "unread" };
       const taken = await limit(page.contents.capturePage());
       const after = await laid();
       if (taken === undefined || taken.isEmpty() || typeof after === "string") return { ok: false, why: typeof after === "string" ? after : "unread" };
+      // One that the page has and the script didn't find is in a part that the page keeps closed, so nothing says where.
+      if (page.contents.mainFrame.frames.length > after.frames) return { ok: false, why: "unread" };
       if (atRest(before, after)) {
-        // One pixel for each point: what the owner sees here is what goes, and more would bring Claude nothing.
-        const picture = taken.resize({ width, height, quality: "best" });
+        // In the points of Studio's window, which the owner can make larger.
+        const [bounds, zoom] = [page.view.getBounds(), window.webContents.getZoomFactor()];
+        // One pixel for each: what the owner sees here is what goes, and more would bring Claude nothing.
+        const picture = taken.resize({ width: Math.round(bounds.width / zoom), height: Math.round(bounds.height / zoom), quality: "best" });
         const bytes = Buffer.from(picture.toBitmap());
         const size = picture.getSize();
         if (bytes.length !== size.width * size.height * 4) return { ok: false, why: "unread" };

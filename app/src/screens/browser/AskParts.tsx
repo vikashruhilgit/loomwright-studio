@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import type { StudioBridge } from "../../api/contract";
+import { countText } from "../../components/format";
 import { Glyph } from "../../components/Glyph";
 import { MEASURE, WORLD } from "./glyphs";
 import { aboutTokens, gapName, gapWay, partLooks, partName, takeOut } from "./held";
@@ -75,7 +76,7 @@ export function PartsForm({ api, address, named, onUnname, parts, gaps, question
         {named ? <Item thumb={<Glyph className="own-row-glyph">{WORLD}</Glyph>} name={shownAddress(address)} more="The address, without what follows ? or #" off={sending} onOut={onUnname} /> : null}
       </ul>
       <p className="ask-count-words">
-        About {aboutTokens(parts, gaps, question).toLocaleString("en-US")} tokens. If you are signed in, this includes what only you can see. It is read by a session that can only write a report.{" "}
+        About {countText(aboutTokens(parts, gaps, question))} tokens. If you are signed in, this includes what only you can see. It is read by a session that can only write a report.{" "}
         <button type="button" className="ask-see" aria-expanded={open} aria-controls={`${id}-see`} onClick={() => setOpen(!open)}>
           {open ? "Hide what goes" : "See exactly what goes"}
         </button>

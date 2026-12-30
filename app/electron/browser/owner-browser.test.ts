@@ -41,7 +41,7 @@ const electron = vi.hoisted(() => {
     constructor() { super(); made.push(this); }
     setWebRTCIPHandlingPolicy(policy: string): void { this.did.push(policy); }
     opener: object | null = null;
-    readonly mainFrame = { of: this, executeJavaScript: (code: string): Promise<void> => this.executeJavaScript(code) };
+    readonly mainFrame = { of: this, frames: [] as unknown[], executeJavaScript: (code: string): Promise<void> => this.executeJavaScript(code) };
     /** As Electron does it: the window is made at once, handed over, and only then goes anywhere. */
     setWindowOpenHandler(handler: Listener): void {
       this.openHandler = (asked) => {
@@ -76,7 +76,11 @@ const electron = vi.hoisted(() => {
     /** What the page's process answers to Studio's reader. */
     answer: () => Promise<unknown> = async () => undefined;
     readonly read: number[] = [];
-    executeJavaScriptInIsolatedWorld(world: number): Promise<unknown> { this.read.push(world); return this.answer(); }
+    /** Whether it says that it has drawn. */
+    drawn: () => Promise<unknown> = async () => true;
+    executeJavaScriptInIsolatedWorld(world: number, [script]: readonly { readonly code: string }[] = []): Promise<unknown> {
+      if (script?.code.startsWith("new Promise") === true) return this.drawn();
+      this.read.push(world); return this.answer(); }
     /** A screen of twice the points. */
     picture: () => Promise<unknown> = async () => image(200, 160);
     readonly pictures: number[] = [];
@@ -2567,7 +2571,7 @@ describe("the text of the open page, for the owner to send (D299)", () => {
 
 describe("the open page held still, for the owner to pick parts of (D302)", () => {
   const AT = "https://tidewater.example/";
-  const laid = (more: object = {}): object => ({ address: AT, password: false, width: 100, height: 80, scale: 1, covers: [[10, 10, 30, 20]], parts: [{ kind: "button", text: "Tide\ntable", at: [40, 40, 60, 50], width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15 }], ...more });
+  const laid = (more: object = {}): object => ({ address: AT, password: false, width: 100, height: 80, scale: 1, frames: 1, covers: [[10, 10, 30, 20]], parts: [{ kind: "button", text: "Tide\ntable", at: [40, 40, 60, 50], width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15 }], ...more });
   const on = async (...answers: unknown[]): Promise<(typeof electron.made)[number]> => {
     const contents = await opened(AT);
     contents.url = AT;
@@ -2586,6 +2590,35 @@ describe("the open page held still, for the owner to pick parts of (D302)", () =
     for (const [x, y] of [[8, 10], [31, 10], [20, 8], [20, 21], [0, 0]] as const) expect(pixel(still, x, y)).toEqual([255, 255, 255, 255]);
     // Asked before the picture and after it.
     expect([contents.read.length, contents.pictures]).toEqual([2, [1]]);
+  });
+
+  it("is in the points of Studio's window when the owner made that larger", async () => {
+    await on(laid());
+    window.webContents.zoom = 1.25;
+    browser.put({ x: 0, y: 0, width: 100, height: 80 }, "over");
+    expect(await browser.still(tab()?.id, AT)).toMatchObject({ ok: true, width: 100, height: 80, scale: 1 });
+  });
+
+  it("isn't made while the page has a frame that couldn't be found", async () => {
+    const contents = await on(laid());
+    contents.mainFrame.frames = [{}];
+    expect(await browser.still(tab()?.id, AT)).toMatchObject({ ok: true });
+    contents.mainFrame.frames = [{}, {}];
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+  });
+
+  it("is taken only once the page has drawn what it says", async () => {
+    const contents = await on(laid());
+    const order: string[] = [];
+    contents.drawn = async () => (order.push("drawn"), true);
+    contents.answer = async () => (order.push("asked"), laid());
+    contents.picture = async () => (order.push("picture"), image(200, 160));
+    await browser.still(tab()?.id, AT);
+    expect(order).toEqual(["drawn", "asked", "drawn", "picture", "asked"]);
+    contents.drawn = async () => undefined;
+    contents.pictures.length = 0;
+    expect(await browser.still(tab()?.id, AT)).toEqual({ ok: false, why: "unread" });
+    expect(contents.pictures).toEqual([]);
   });
 
   it("is taken again when a field moved meanwhile, and given up when the page doesn't come to rest", async () => {
