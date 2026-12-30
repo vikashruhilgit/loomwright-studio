@@ -34,7 +34,7 @@ const PAGES: Readonly<Record<string, string>> = {
   "/to-out": link(`${SHOP}out`),
   "/to-on": link(`${SHOP}on`),
   "/framed": `<iframe src="http://advert.test/up" style="position:fixed;inset:0;width:100%;height:100%"></iframe>`,
-  "/up": `<a href="${SHOP}basket" target="_top" style="position:fixed;inset:0">x</a>`,
+  "/up": `<a id="a" href="${SHOP}basket" target="_top" style="position:fixed;inset:0">x</a>`,
   "/on": `<script>location.replace("${MAIL}basket")</script>`,
 };
 /** Lets the server answer what was asked of `/late`. */
@@ -351,6 +351,10 @@ test("after a lock, a tab that another site led there isn't the owner's choice t
   await expect.poll(() => sent.at(-1)).toBe(`shop.test/sign-in lasting=${MARKER}`);
 });
 
+/** Clicks the link in the frame of that page. */
+const inFrame = (address: string): Promise<void> =>
+  studio().evaluate(async ({ webContents }, at) => void (await webContents.getAllWebContents().find((c) => c.getURL() === at)?.mainFrame.frames[0]?.executeJavaScript(`void setTimeout(() => document.getElementById("a").click(), 0)`, true)), address);
+
 test("after a lock no site gets more for an address than before it, whoever sent the tab there", async () => {
   await start();
   for (const site of [MAIL, SHOP]) await signIn(site);
@@ -361,7 +365,7 @@ test("after a lock no site gets more for an address than before it, whoever sent
     ["a site's own second step", `${MAIL}basket`, async () => (await leave(`${SHOP}sign-in`, MAIL), await there(id, MAIL), leave(MAIL, `${MAIL}basket`))],
     ["a site's own form", `${MAIL}form`, () => inPage(`${MAIL}basket`, `void setTimeout(() => { const form = document.createElement("form"); form.action = "/form"; form.method = "post"; document.body.append(form); form.submit(); }, 0)`)],
     ["a site's own way over another", `${MAIL}back`, () => leave(`${MAIL}form`, "http://advert.test/over")],
-    ["a frame of another site", `${SHOP}basket`, async () => (await act({ do: "open", tab: id, words: `${SHOP}framed` }), await there(id, `${SHOP}framed`), await new Promise((done) => setTimeout(done, 700)), press(`${SHOP}framed`))],
+    ["a frame of another site", `${SHOP}basket`, async () => (await act({ do: "open", tab: id, words: `${SHOP}framed` }), await there(id, `${SHOP}framed`), await new Promise((done) => setTimeout(done, 700)), await press(`${SHOP}framed`), inFrame(`${SHOP}framed`))],
   ];
   await new Promise((done) => setTimeout(done, 700));
   await press(`${SHOP}sign-in`);
