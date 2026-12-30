@@ -69,7 +69,8 @@ export function fakeBridge(initial: KernelConnectionState = { state: "connected"
       const known = typeof patch === "object" && patch !== null && Object.keys(patch).every((k) => k === "launchAtLogin" || k === "notifications" || k === "theme" || k === "browserTasks");
       const { launchAtLogin, notifications, theme, browserTasks } = known ? patch : ({} as AppPreferencesPatch);
       const valid =
-        known && (launchAtLogin === undefined || typeof launchAtLogin === "boolean") && (notifications === undefined || typeof notifications === "boolean") && (theme === undefined || THEME_PREFERENCES.includes(theme));
+        known && (launchAtLogin === undefined || typeof launchAtLogin === "boolean") && (notifications === undefined || typeof notifications === "boolean") && (theme === undefined || THEME_PREFERENCES.includes(theme)) &&
+        (browserTasks === undefined || browserTasks === "background" || browserTasks === "window");
       if (valid) {
         fake.prefsState = {
           launchAtLogin: launchAtLogin === undefined ? fake.prefsState.launchAtLogin : { enabled: launchAtLogin, status: launchAtLogin ? "enabled" : "not-registered" },
