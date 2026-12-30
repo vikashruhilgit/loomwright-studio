@@ -5,7 +5,7 @@
 import { liveRunSessions } from "../automate/run-queue.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
-import { psRead, readLaneTable } from "../loomwright/lanes.js";
+import { psShared, readLaneTable } from "../loomwright/lanes.js";
 import type { PsRead } from "../loomwright/lanes.js";
 import { workStarts } from "../loomwright/slowed.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -27,7 +27,7 @@ export interface OpenRun {
 export type OpenRunsRead = (store: Store, now: Date) => readonly OpenRun[];
 
 /** Every open run (running or paused, not finished) in a checkout Studio works in. */
-export function readOpenRuns(store: Store, now: Date, ps: PsRead = psRead): readonly OpenRun[] {
+export function readOpenRuns(store: Store, now: Date, ps: PsRead = psShared): readonly OpenRun[] {
   const waiting = new Set(store.prepare<[], number>("SELECT DISTINCT requesting_session FROM approvals WHERE status = 'pending' AND requesting_session IS NOT NULL").pluck().all());
   const sessions = liveRunSessions(store);
   const laneRuns = openLaneRuns(store);

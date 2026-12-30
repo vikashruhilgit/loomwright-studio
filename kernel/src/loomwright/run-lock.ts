@@ -25,6 +25,7 @@
 // (`releaseKernelLock`) is the only write and runs only in the launch step. It lives
 // here, not under `src/automate/`, which starts no process (its scan test), and runs
 // nothing but `ps` and Loomwright's own `run-lock.sh`, with fixed argument shapes.
+import { held } from "../loop/holds.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -87,7 +88,7 @@ function readMeta(checkout: string): LockMeta | undefined {
 /** The pid's start time as Loomwright fingerprints it (`env TZ=UTC0 LC_ALL=C ps -o lstart= -p <pid>`), or `""`. */
 function lstartOf(pid: number): string {
   try {
-    return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { env: { ...process.env, TZ: "UTC0", LC_ALL: "C" }, encoding: "utf8", timeout: 5000 }).trim();
+    return held("ps", () => execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { env: { ...process.env, TZ: "UTC0", LC_ALL: "C" }, encoding: "utf8", timeout: 5000 })).trim();
   } catch {
     return "";
   }

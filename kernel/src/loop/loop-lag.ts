@@ -33,6 +33,8 @@ export interface LoopTimings {
   /** The longest tick's wall time, when a tick ended in the window. */
   readonly tickMs?: number;
   readonly step?: SlowStep;
+  /** The longest single call that did not give the loop back (`./holds.ts`): what held it, where the two times above include waiting. */
+  readonly hold?: SlowStep;
 }
 
 /** The part of `perf_hooks`' `IntervalHistogram` the watch reads; values are in nanoseconds. */
@@ -59,6 +61,8 @@ export interface LoopLagWatchDeps {
   readonly log?: (line: string) => void;
   /** D145: the process's CPU time so far, in microseconds (user + system). Default `process.cpuUsage()`. */
   readonly cpuMicros?: () => number;
+  /** How long the Mac has been asleep since it started, in ms. Default none: no sleep is taken off. */
+  readonly asleepMs?: () => number | undefined;
   /** Default: an unref'd `setInterval`, so the watch never keeps the process alive. */
   readonly every?: (fn: () => void, ms: number) => () => void;
 }
@@ -69,15 +73,20 @@ const defaultEvery = (fn: () => void, ms: number): (() => void) => {
   return () => clearInterval(timer);
 };
 
+/** The asleep counter is good to a few seconds: less than this is no sleep, and a hold this short beside one isn't known. */
+const SLEEP_ROUGH_MS = 5_000;
+
 const msOf = (ns: number): number => Math.round(ns / 1e6);
 
 /** The report line for a window whose loop delay peaked at `maxMs`, or `undefined` when it stayed under `thresholdMs`. */
-export function loopLagLine(maxMs: number, p99Ms: number, thresholdMs: number, windowMs: number, timings: LoopTimings = {}, cpuMs?: number): string | undefined {
+export function loopLagLine(maxMs: number, p99Ms: number, thresholdMs: number, windowMs: number, timings: LoopTimings = {}, cpuMs?: number, sleep = ""): string | undefined {
   if (!(maxMs > thresholdMs)) return undefined;
   const cpu = cpuMs === undefined ? "" : `; kernel CPU ${Math.round(cpuMs)} ms of the ${Math.round(windowMs / 1000)} s${cpuMs < maxMs / 2 ? " (under half the hold: the kernel was waiting, not computing: starved of CPU by a loaded machine, or blocked in a synchronous wait such as a child process)" : ""}`;
   const tick = timings.tickMs === undefined ? "no loop tick ended" : `slowest loop tick ${Math.round(timings.tickMs)} ms`;
   const step = timings.step === undefined ? "no loop step was timed" : `slowest loop step ${timings.step.name} (${Math.round(timings.step.ms)} ms)`;
-  return `kernel event loop held up to ${maxMs} ms (p99 ${p99Ms} ms) in the last ${Math.round(windowMs / 1000)} s; ${tick}; ${step} (wall times)${cpu}`;
+  const { hold } = timings;
+  const cause = hold === undefined ? "" : hold.ms >= maxMs / 2 ? `held by ${hold.name} (${Math.round(hold.ms)} ms without a pause); ` : `held by nothing that is timed: the longest timed call was ${hold.name} (${Math.round(hold.ms)} ms); `;
+  return `kernel event loop held up to ${maxMs} ms (p99 ${p99Ms} ms) in the last ${Math.round(windowMs / 1000)} s${sleep}; ${cause}${tick}; ${step} (wall times)${cpu}`;
 }
 
 /** Start the watch; the returned function stops it. */
@@ -92,6 +101,8 @@ export function startLoopLagWatch(options: LoopLagWatchOptions = {}, deps: LoopL
     return u.user + u.system;
   });
   let cpuAt = cpuMicros();
+  // Read again only after a hold: a sleep is always one, as the delay counts it.
+  let asleepAt = deps.asleepMs?.();
   let windowsSinceLine = Number.POSITIVE_INFINITY;
   let held = 0;
   let worst: { readonly ms: number; readonly line: string } | undefined;
@@ -105,8 +116,20 @@ export function startLoopLagWatch(options: LoopLagWatchOptions = {}, deps: LoopL
     // Taken every window, so a step from a quiet window is never blamed for a later stall.
     const timings = options.timings?.();
     const cpuNow = cpuMicros();
-    const ms = msOf(histogram.max);
-    const line = loopLagLine(ms, msOf(histogram.percentile(99)), thresholdMs, windowMs, timings, (cpuNow - cpuAt) / 1000);
+    let ms = msOf(histogram.max);
+    let p99 = msOf(histogram.percentile(99));
+    let sleep = "";
+    if (ms > thresholdMs && deps.asleepMs !== undefined) {
+      const asleepNow = deps.asleepMs();
+      const slept = asleepNow === undefined || asleepAt === undefined ? undefined : asleepNow - asleepAt;
+      asleepAt = asleepNow ?? asleepAt;
+      if (slept !== undefined && slept >= SLEEP_ROUGH_MS) {
+        ms = ms - slept > SLEEP_ROUGH_MS ? Math.round(ms - slept) : 0;
+        p99 = Math.min(p99, ms);
+        sleep = ` (the Mac's sleep of ${Math.round(slept / 1000)} s is not counted)`;
+      } else if (slept === undefined && ms > windowMs * 6) sleep = " (the Mac may have slept: that can't be read now)";
+    }
+    const line = loopLagLine(ms, p99, thresholdMs, windowMs, timings, (cpuNow - cpuAt) / 1000, sleep);
     cpuAt = cpuNow;
     histogram.reset();
     windowsSinceLine++;

@@ -60,6 +60,7 @@ import { toolsForConnectors } from "./integrations/tool-filter.js";
 import type { ConnectorKind, GitHubClient } from "./integrations/types.js";
 import { NO_REF, appendEvent } from "./loop/internal.js";
 import { EventLoop } from "./loop/loop.js";
+import { takeWorstHold } from "./loop/holds.js";
 import { startLoopLagWatch } from "./loop/loop-lag.js";
 import type { LoopLagWatchDeps } from "./loop/loop-lag.js";
 import type { EventHandlers, EventLoopDeps } from "./loop/types.js";
@@ -726,7 +727,15 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     );
     loop = eventLoop;
     // D142: the API and every periodic job share this one event loop, so a stall is logged with the loop step that held it.
-    stopLoopLagWatch = startLoopLagWatch({ timings: () => eventLoop.takeTimings() }, deps.loopLagDeps);
+    stopLoopLagWatch = startLoopLagWatch(
+      {
+        timings: () => {
+          const hold = takeWorstHold();
+          return { ...eventLoop.takeTimings(), ...(hold === undefined ? {} : { hold }) };
+        },
+      },
+      { asleepMs: () => computer.power.asleepSinceBoot(), ...deps.loopLagDeps },
+    );
     stopLaneStopTimer = startLaneStopTimer(store, manager, now);
     if (!isKillSwitchEngaged(store)) eventLoop.start();
 
