@@ -33,6 +33,8 @@ const PAGES: Readonly<Record<string, string>> = {
   "/inner": link(`${SHOP}basket`),
   "/to-out": link(`${SHOP}out`),
   "/to-on": link(`${SHOP}on`),
+  "/framed": `<iframe src="http://advert.test/up" style="position:fixed;inset:0;width:100%;height:100%"></iframe>`,
+  "/up": `<a href="${SHOP}basket" target="_top" style="position:fixed;inset:0">x</a>`,
   "/on": `<script>location.replace("${MAIL}basket")</script>`,
 };
 /** Lets the server answer what was asked of `/late`. */
@@ -54,6 +56,7 @@ test.beforeAll(async () => {
     if (url.pathname === "/more") return void res.writeHead(200, { "Set-Cookie": `${url.search.slice(1)}=${MARKER}; Max-Age=86400; HttpOnly` }).end();
     if (url.pathname === "/late") return void answerLate.push(() => void res.writeHead(200, { "Set-Cookie": `late=${MARKER}; Max-Age=86400` }).end());
     if (url.pathname === "/out") return void res.writeHead(302, { Location: `${MAIL}basket` }).end();
+    if (url.pathname === "/over") return void res.writeHead(302, { Location: `${MAIL}back` }).end();
     if (url.pathname === "/nothing") return void res.writeHead(204).end();
     if (url.pathname === "/busy") return void res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `lasting=${MARKER}; Max-Age=86400` }).end(`<!doctype html><script>let n = 0; const go = () => fetch("/more?n" + (n++ % 50)).then(go, go); for (let i = 0; i < 30; i++) go();</script>`);
     res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600", ...signIn });
@@ -346,6 +349,39 @@ test("after a lock, a tab that another site led there isn't the owner's choice t
   // One click further, the site knows them again.
   await leave(`${SHOP}basket`, `${SHOP}sign-in`);
   await expect.poll(() => sent.at(-1)).toBe(`shop.test/sign-in lasting=${MARKER}`);
+});
+
+test("after a lock no site gets more for an address than before it, whoever sent the tab there", async () => {
+  await start();
+  for (const site of [MAIL, SHOP]) await signIn(site);
+  await expect.poll(shown).toEqual([`${MAIL}sign-in kept`, `${SHOP}sign-in kept`]);
+  const id = (await state()).tabs.find(({ address }) => address.startsWith(SHOP))?.id ?? 0;
+  const ways: readonly [string, string, () => Promise<unknown>][] = [
+    // Two steps on another site: the second is that site's own.
+    ["a site's own second step", `${MAIL}basket`, async () => (await leave(`${SHOP}sign-in`, MAIL), await there(id, MAIL), leave(MAIL, `${MAIL}basket`))],
+    ["a site's own form", `${MAIL}form`, () => inPage(`${MAIL}basket`, `void setTimeout(() => { const form = document.createElement("form"); form.action = "/form"; form.method = "post"; document.body.append(form); form.submit(); }, 0)`)],
+    ["a site's own way over another", `${MAIL}back`, () => leave(`${MAIL}form`, "http://advert.test/over")],
+    ["a frame of another site", `${SHOP}basket`, async () => (await act({ do: "open", tab: id, words: `${SHOP}framed` }), await there(id, `${SHOP}framed`), await new Promise((done) => setTimeout(done, 700)), press(`${SHOP}framed`))],
+  ];
+  await new Promise((done) => setTimeout(done, 700));
+  await press(`${SHOP}sign-in`);
+  const cookies = (): string => (sent.at(-1) ?? "").includes("lasting=") ? "signed in" : "not signed in";
+  const seen: string[] = [];
+  for (const [what, address, go] of ways) {
+    await go();
+    await there(id, address);
+    seen.push(`${what}: ${cookies()}`);
+    const before = cookies();
+    const brought = await studio().evaluate((_electron, [handle, tab]) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.tabs("kept").find((one) => one.id === tab)?.brought === true, [OWN_TABS_TEST_HANDLE, id] as const);
+    expect(brought, what).toBe(before === "not signed in");
+  }
+  expect(seen).toEqual(["a site's own second step: signed in", "a site's own form: signed in", "a site's own way over another: signed in", "a frame of another site: not signed in"]);
+  await call("lock");
+  expect(await call("unlock")).toEqual({ ok: true });
+  const back = (await state()).tabs.find(({ address }) => address === `${SHOP}basket`)?.id ?? 0;
+  await act({ do: "pick", tab: back });
+  await there(back, `${SHOP}basket`);
+  expect(sent.at(-1)).toBe("shop.test/basket ");
 });
 
 test("the screen's lock, sleep and another person's account lock it at once, and only the last forgets the tabs", async () => {

@@ -1872,6 +1872,29 @@ describe("the two stores", () => {
     expect(brought()).toBe(false);
   });
 
+  it("goes by who sent the tab on, not by the page that stood there", async () => {
+    const contents = await opened("https://shop.example/");
+    /** `by`: the origin of the page or frame that did it. Null: it is gone. Undefined: nobody in a page. */
+    const way = (address: string, by: string | null | undefined): boolean => {
+      contents.emit("did-start-navigation", { url: address, isMainFrame: true, isSameDocument: false });
+      if (by !== undefined) contents.emit("will-navigate", { url: address, initiator: by === null ? null : { of: contents, origin: by }, preventDefault: () => undefined });
+      contents.emit("did-navigate", {}, address);
+      return browser.tabs("kept")[0]?.brought === true;
+    };
+    expect(way("https://shop.example/1", "https://shop.example")).toBe(false);
+    // Two steps on another site: the second is that site's own, and it would have had its cookies for it before the lock, too.
+    expect([way("https://pay.example/1", "https://shop.example"), way("https://pay.example/2", "https://pay.example")]).toEqual([true, false]);
+    expect([way("https://shop.example/2", "https://pay.example"), way("https://www.shop.example/3", "https://shop.example")]).toEqual([true, false]);
+    // A frame of another site in the page, one that is nobody's, one that is gone, and the same site without its lock.
+    for (const [n, by] of ["https://advert.example", "null", null, "http://shop.example"].entries()) {
+      expect(way(`https://shop.example/by/${n}`, by), String(by)).toBe(true);
+      expect(way(`https://shop.example/own/${n}`, "https://shop.example")).toBe(false);
+    }
+    // The way back is nobody's in a page, so the page before counts. What a page had begun, and nothing came of, doesn't.
+    contents.emit("will-navigate", { url: "https://shop.example/file", initiator: { of: contents, origin: "https://advert.example" }, preventDefault: () => undefined });
+    expect(way("https://shop.example/1", undefined)).toBe(false);
+  });
+
   it("a tab that another site had led there comes back from a lock as nobody's choice, any other as the owner's", async () => {
     browser.wait("https://shop.example/a");
     browser.wait("https://shop.example/b", true);

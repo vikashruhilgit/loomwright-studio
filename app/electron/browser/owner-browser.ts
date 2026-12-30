@@ -207,6 +207,8 @@ interface Page {
   began: boolean;
   /** Where it goes from an empty page of Studio's own, so that the site doesn't take it for the owner's doing. */
   startsFor: string | undefined;
+  /** The origin of the page or frame that sent it on its present way, "null" if that is nobody's. Undefined if Studio did, or the way back. */
+  sentBy: string | undefined;
   /** The page that opened it went while this one was still loading. */
   left: boolean;
 }
@@ -570,8 +572,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   /** Before `tab.address` and `tab.owns` tell of the new address. The same one again changes nothing, and where a site leads within itself is its own. */
   function comesTo(tab: Tab, address: string): void {
     const site = siteAt(address);
+    const by = tab.page?.sentBy;
     if (address === tab.owns) tab.brought = false;
-    else if (address !== tab.address) tab.brought = site !== siteAt(tab.address) && site !== siteAt(tab.owns ?? "");
+    else if (address === tab.address) return;
+    // As Chromium decides which cookies go along: by who sent it there, which may be a frame of another site, and `http` isn't the same as `https`.
+    else if (by !== undefined) tab.brought = siteAt(by) !== site || URL.parse(by)?.protocol !== URL.parse(address)?.protocol;
+    else tab.brought = site !== siteAt(tab.address) && site !== siteAt(tab.owns ?? "");
   }
 
   /** Before the owner has done anything in it, a kept tab can be sent on only to where `mayFollow` allows. Elsewhere it goes on as an ordinary tab. */
@@ -639,7 +645,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     // Given again for a window that Chromium made: with the page alone some of them are lost.
     const view = new WebContentsView({ ...(given === undefined ? {} : { webContents: given.contents }), webPreferences: limitsOf(store) });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, left: false };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, sentBy: undefined, left: false };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -691,7 +697,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       keyboard = "page";
       tellSoon();
     });
+    // It comes before `will-navigate`, and for every way: also for those that no page began.
+    contents.on("did-start-navigation", (event) => void (event.isMainFrame && !event.isSameDocument && (page.sentBy = undefined)));
     contents.on("will-navigate", (event) => {
+      // A frame that is gone by now may have been anybody's.
+      page.sentBy = page.startsFor === event.url ? undefined : (event.initiator?.origin ?? "null");
       if (mayMove(page, event.url, event.initiator)) stays(tab, event);
       else event.preventDefault();
       // Studio's own step from the empty page to where the tab was sent.
