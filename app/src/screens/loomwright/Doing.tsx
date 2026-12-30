@@ -1,9 +1,9 @@
 // "How Loomwright is doing" (D286) at `#/loomwright/doing[?project=<id>]`: one page over every saved project, from
 // `GET /loomwright/doing`. It draws what Loomwright's own reports say and scores nothing (`doing-model.ts`). Opening it
-// reads stored results only; Refresh asks the kernel to run the page's two reports, through the same route every other
+// reads stored results only; Refresh asks the kernel to run the page's reports, through the same route every other
 // Loomwright page uses. It changes nothing in a run and switches nothing on or off.
 //
-// The parts Loomwright has no report for yet (steps, trials, reviewers) keep their place and say so.
+// The steps, misses, review rounds, trial and reviewers are in `DoingParts.tsx`, each on its own.
 import { Fragment, type ReactNode, type RefObject, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import type { LoomwrightDoingAskResponse, LoomwrightDoingFeature, LoomwrightDoingFeaturePart, LoomwrightDoingProject, LoomwrightDoingResponse, LoomwrightDoingShare, LoomwrightDoingTotals, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
@@ -46,6 +46,7 @@ import {
   versionsText,
   withRuns,
 } from "./doing-model";
+import { Misses, Reviewers, Rounds, Steps, Trials } from "./DoingParts";
 import { Chevron, Fold, Note } from "./parts";
 import { Unreadable } from "./reads";
 import { doingLink, workspaceLink } from "./route";
@@ -179,6 +180,7 @@ export function Doing({ api, project, pollMs, onProject, refreshRef, onOffline }
 
 function Results({ api, view, names, ask }: { readonly api: StudioBridge; readonly view: LoomwrightDoingResponse; readonly names: Names; readonly ask: PolledRead<LoomwrightDoingAskResponse> }) {
   const shown = shownProjects(view);
+  const at = { view, shown, names };
   const figures = ask.read.lastOk?.sends?.figures ?? [];
   const to = loomwrightProject(view.projects, view.workspace);
   const send: SendFeature = (f) => {
@@ -189,16 +191,18 @@ function Results({ api, view, names, ask }: { readonly api: StudioBridge; readon
     <>
       <Problems shown={shown} names={names} />
       <Totals view={view} shown={shown} names={names} />
-      <Steps />
+      <Steps api={api} {...at} />
       <div className="doing-main">
         <div className="doing-left">
           <Scorecard view={view} shown={shown} names={names} send={send} />
+          <Misses {...at} />
+          <Rounds {...at} />
           <NotMeasured shown={shown} />
         </div>
         <aside className="doing-side" aria-label="Trials, a model's view and reviewers">
-          <Trials />
+          <Trials {...at} />
           <DoingAsk api={api} project={view.workspace} projects={view.projects} ask={ask} />
-          <Reviewers />
+          <Reviewers {...at} />
         </aside>
       </div>
       <Sources view={view} shown={shown} names={names} />
@@ -333,28 +337,6 @@ function Totals({ view, shown, names }: { readonly view: LoomwrightDoingResponse
   return (
     <section className="doing-totals" aria-label="Results of runs">
       {content}
-    </section>
-  );
-}
-
-// ---- The path of a run ------------------------------------------------------------------------------------------------------
-
-const STEPS = ["Requirement", "Plan", "Plan review", "Build", "Checks", "Self-review", "PR review", "Merge"] as const;
-
-function Steps() {
-  const id = useId();
-  return (
-    <section className="doing-steps" aria-labelledby={id} data-testid="doing-steps">
-      <div className="doing-section-head">
-        <h3 id={id}>The path of a run</h3>
-        <Badge>Not recorded yet</Badge>
-        <p className="loomwright-quiet">Loomwright has no report on its steps yet, so there are no figures.</p>
-      </div>
-      <ol>
-        {STEPS.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
     </section>
   );
 }
@@ -589,52 +571,7 @@ function PartMore({ part, names }: { readonly part: LoomwrightDoingFeaturePart; 
 
 // ---- What has no report yet ---------------------------------------------------------------------------------------------------
 
-function Trials() {
-  const id = useId();
-  return (
-    <section className="doing-card" aria-labelledby={id} data-testid="doing-trials">
-      <div className="doing-section-head">
-        <h3 id={id}>Trials</h3>
-        <Badge>Not recorded yet</Badge>
-      </div>
-      <p className="loomwright-quiet">Loomwright has no report on trials yet. A trial will show its progress and counts here, never what it found.</p>
-    </section>
-  );
-}
-
-const REVIEWER_ROWS = ["Raised", "Held up", "Fixed", "Only this one"] as const;
-
-function Reviewers() {
-  const id = useId();
-  return (
-    <section className="doing-card" aria-labelledby={id} data-testid="doing-reviewers">
-      <div className="doing-section-head">
-        <h3 id={id}>Reviewers, side by side</h3>
-        <Badge>Not recorded yet</Badge>
-      </div>
-      <table className="doing-table doing-reviewers">
-        <thead>
-          <tr>
-            <td />
-            <th scope="col">First</th>
-            <th scope="col">Second</th>
-          </tr>
-        </thead>
-        <tbody>
-          {REVIEWER_ROWS.map((row) => (
-            <tr key={row}>
-              <th scope="row">{row}</th>
-              <td>Not recorded</td>
-              <td>Not recorded</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-const QUESTIONS = ["Does plan review catch real gaps?", "What did self-review miss?", "Why do PRs need more review?", "How does each AI do in each step?", "How often do runs stop to ask you?", "Do lessons stop repeat mistakes?"] as const;
+const QUESTIONS = ["Does plan review catch real gaps?", "How does each AI do in each step?", "Do lessons stop repeat mistakes?"] as const;
 
 function NotMeasured({ shown }: { readonly shown: readonly LoomwrightDoingProject[] }) {
   const id = useId();

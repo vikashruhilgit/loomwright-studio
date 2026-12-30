@@ -1508,6 +1508,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
           : "";
     return `You retired run ${plain(f.run_id) ?? "a run"}${items}: it is no longer listed, and no later handover carries its items.${lw}`;
   },
+  // D293: a queued run's turn came and some of its items were done or in another run (`kernel/src/loomwright/plan-turn.ts`).
+  automate_run_items_left_out: (p) => {
+    const f = fields(p);
+    const n = Array.isArray(f.left_out) ? f.left_out.length : 0;
+    return `Queued run${withText(plain(f.queue_id), " ")} left out ${n} ${n === 1 ? "item" : "items"} at its turn: done, or in another run by then.`;
+  },
   // D170: the owner's page /automate start read a live run (`kernel/src/loomwright/actions.ts`): `{action_run, run_id,
   // joined, items, added, reason}`. Joined: Loomwright's queue add took `added`; not: the start queued behind it, `reason`.
   automate_run_join: (p) => {

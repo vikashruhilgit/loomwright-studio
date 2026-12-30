@@ -31,6 +31,7 @@ import { NO_REF, appendEvent } from "../loop/internal.js";
 import { MAX_NOTIFICATION_BODY, recordNotification } from "../notifications/record.js";
 import { ENDED_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
+import { NOTHING_LEFT } from "../loomwright/plan-turn.js";
 import { ownerMessage } from "./owner-words.js";
 import { AUTOMATE_RUN_KEY, lastSessionMessage } from "./run-sessions.js";
 
@@ -166,12 +167,18 @@ function decided(store: Store, chain: readonly number[], reason: string, decisio
 }
 
 /** What a failed start tells the owner: the title, why in plain words, and the next step. Pure. */
-export function failureNotice(why: StartFailure, detail: { readonly refusal?: string; readonly ended?: string; readonly said?: string | null }): { readonly title: string; readonly body: string; readonly outcome: string } {
+export function failureNotice(why: StartFailure, detail: { readonly refusal?: string; readonly ended?: string; readonly said?: string | null; readonly nothingLeft?: string }): { readonly title: string; readonly body: string; readonly outcome: string } {
   const again = "To try again, use Start on the plan in the project's Runs tab once the cause is dealt with.";
   let reason: string;
   let next = again;
   switch (why) {
     case "launch_refused":
+      if (detail.nothingLeft !== undefined) {
+        // D293: its items went somewhere else while the run waited its turn.
+        reason = detail.nothingLeft;
+        next = "There is nothing for you to do.";
+        break;
+      }
       reason = `Studio didn't launch it. ${detail.refusal ?? "Studio's launch checks refused it."}`;
       break;
     case "session_ended":
@@ -223,7 +230,8 @@ export function settlePageStarts(store: Store, now: Date): SettledStart[] {
       continue;
     }
     if (typeof result.skipped === "string") {
-      const notice = failureNotice("launch_refused", { refusal: LAUNCH_REFUSALS[codeOf(result.skipped)] });
+      const nothing = codeOf(result.skipped) === NOTHING_LEFT ? result.skipped.slice(NOTHING_LEFT.length + 1).trim() : undefined;
+      const notice = failureNotice("launch_refused", { ...(nothing === undefined ? {} : { nothingLeft: nothing }), refusal: LAUNCH_REFUSALS[codeOf(result.skipped)] });
       const settled = settle(store, row, "failed", notice, { why: "launch_refused", session: null, skip: codeOf(result.skipped) }, at, true, now);
       if (settled !== undefined) out.push(settled);
       continue;

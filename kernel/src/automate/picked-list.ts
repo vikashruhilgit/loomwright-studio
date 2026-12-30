@@ -19,15 +19,20 @@ const PICKED_NAME = /^_BACKLOG-\d{4}-\d{2}-\d{2}-\d{6}-picked-[0-9a-f]{8}\.md$/;
 /** "1 requirement" / "3 requirements". */
 export const requirementsWords = (n: number): string => `${n} ${n === 1 ? "requirement" : "requirements"}`;
 
-/** The list's text, in the shape `/automate --backlog` reads: an index document whose checklist comes last. Pure. */
-export function pickedListText(items: readonly string[], at: Date): string {
+/**
+ * The list's text, in the shape `/automate --backlog` reads: an index document whose checklist comes last. `plan`
+ * (D293): the plan doc these items are the rest of; absent for items the owner ticked. Pure.
+ */
+export function pickedListText(items: readonly string[], at: Date, plan?: string): string {
   return [
-    `# ${requirementsWords(items.length)} picked in Studio, ${at.toISOString().slice(0, 16).replace("T", " ")} UTC`,
+    `# ${requirementsWords(items.length)} ${plan === undefined ? "picked in Studio" : "left to start from a plan"}, ${at.toISOString().slice(0, 16).replace("T", " ")} UTC`,
     "",
     "## Status: done (index document: nothing to implement)",
     "",
     "## Why now",
-    "The owner ticked these on the Requirements tab and started a run of exactly them.",
+    plan === undefined
+      ? "The owner ticked these on the Requirements tab and started a run of exactly them."
+      : `A start from ${plan}, without the items that are done or in another run.`,
     "",
     "## Checklist",
     ...items.map((i) => `- [ ] ${i}`),
@@ -51,12 +56,12 @@ function pickedDir(checkout: string): string {
 }
 
 /** Write the list of `items` in `checkout` and answer its path as the queue carries it. Never overwrites a file. Throws when it can't. */
-export function writePickedList(checkout: string, items: readonly string[], at: Date): string {
+export function writePickedList(checkout: string, items: readonly string[], at: Date, plan?: string): string {
   const dir = pickedDir(checkout);
   const stamp = at.toISOString().slice(0, 19).replace("T", "-").replace(/:/g, "");
   const name = `_BACKLOG-${stamp}-picked-${randomBytes(4).toString("hex")}.md`;
   const tmp = join(dir, `${name}.tmp`);
-  writeFileSync(tmp, pickedListText(items, at), { flag: "wx", mode: 0o600 });
+  writeFileSync(tmp, pickedListText(items, at, plan), { flag: "wx", mode: 0o600 });
   try {
     // A hard link from a finished file: a crash never leaves half a list under the real name.
     linkSync(tmp, join(dir, name));

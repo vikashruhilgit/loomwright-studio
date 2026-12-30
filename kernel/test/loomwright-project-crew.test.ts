@@ -17,7 +17,7 @@ import type { ApiServer } from "../src/api/server.js";
 import { decideApproval, holdOrUseGrant, requestApproval } from "../src/approvals/store.js";
 import { AUTOMATE_RUN_KEY, AUTOMATE_RUN_POLICY, handleAutomateRun } from "../src/automate/launch.js";
 import type { RunStateRead } from "../src/automate/run-state.js";
-import { queuedRuns, wakeQueuedRuns } from "../src/automate/run-queue.js";
+import { dequeueRun, queuedRuns, wakeQueuedRuns } from "../src/automate/run-queue.js";
 import { runLaunchOf } from "../src/automate/run-sessions.js";
 import { SESSION_MARKER_HEADER } from "../src/console/away.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
@@ -436,6 +436,9 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
   describe("D175: a start without --parallel takes Loomwright's own answer for the repo's lanes-at-once default", () => {
     const TWO = ".supervisor/requirements/lw/_BACKLOG-2026-12-22-100000-two.md";
     const queuedFlags = (): unknown => JSON.parse(store.prepare<[], string>("SELECT payload_json FROM event_queue WHERE json_extract(payload_json, '$.automate_run.kind') = 'backlog' ORDER BY id DESC LIMIT 1").pluck().get() ?? "{}").automate_run?.flags;
+    // D293: a queued run holds its plan's items, so a second start of the same plan is refused for them before its lanes
+    // are looked at. These tests are about the lanes: each start finds an empty queue.
+    const clearQueue = (): void => queuedRuns(store).forEach((q) => void dequeueRun(store, q.queue_id, T0));
     const profile = (value: number) => ({ parallelResolve: () => ({ kind: "count", value, source: "profile" }) as const, hasParallelResolve: () => true });
     beforeEach(() => {
       writeFileSync(join(workspace, TWO), "# two\n\n## Status: pending\n\n## Checklist\n- [ ] .supervisor/requirements/lw/a.md\n- [ ] .supervisor/requirements/lw/b.md\n");
@@ -454,6 +457,7 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
       await started.done;
       expect(queuedFlags()).toEqual({ parallel: 3 });
       expect(resolved[0]).toBe(`${join(tmp, "lw")} ${workspace}`);
+      clearQueue();
       // On the API key, the profile's lanes are refused as a typed --parallel is, naming the default and the way out.
       const refused = await pageStart(["--backlog", TWO], { ...deps, runAuthProviderId: () => "api-key" });
       expect(refused).toMatchObject({ ok: false, error: "parallel_needs_cli_login" });
@@ -469,6 +473,7 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
       if (!zero.ok || zero.run === null) throw new Error("started");
       await zero.done;
       expect(queuedFlags()).toEqual({ parallel: 0 });
+      clearQueue();
       // An install older than 18.34.0 (no parallel-resolve) never defined --parallel 0: refused, nothing queued.
       const old = await pageStart(["--backlog", TWO, "--parallel", "0"], { hasParallelResolve: () => false });
       expect(old).toMatchObject({ ok: false, error: "parallel_zero_unsupported" });
@@ -480,6 +485,7 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
       if (!none.ok || none.run === null) throw new Error("started");
       await none.done;
       expect(queuedFlags()).toBeUndefined();
+      clearQueue();
       const before = queuedRuns(store).length;
       expect(await pageStart(["--backlog", TWO], { parallelResolve: () => ({ kind: "unknown", why: "parallel_resolve_failed: timeout" }), hasParallelResolve: () => true })).toMatchObject({ ok: false, error: "parallel_unresolved" });
       expect(queuedRuns(store)).toHaveLength(before);
