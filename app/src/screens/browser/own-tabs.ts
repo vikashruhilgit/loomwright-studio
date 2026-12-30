@@ -101,6 +101,7 @@ const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: st
   "not-found": ["This site wasn't found", "Check the address for a typing mistake, and that you are online."],
   "bad-certificate": ["This site couldn't prove who it is", "Someone could be reading along or pretending to be it, so Studio didn't open it."],
   "could-not-load": ["This page couldn't be loaded", "Check that you are online, then try again."],
+  stopped: ["You stopped this page", "It hadn't come up yet."],
   crashed: ["This page stopped working", "Your other tabs are not affected."],
   download: ["Studio can't download files yet", "Open the page in your other browser for that."],
   "not-a-page": ["Studio can't show PDF files yet", "Open the address in your other browser for that."],

@@ -417,6 +417,33 @@ describe("tabs", () => {
     expect(tab()).toMatchObject({ page: true, trouble: null });
   });
 
+  it("a first page that the owner stops says that it was stopped, not that they may be offline", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    await settled();
+    const contents = electron.made[0] as (typeof electron.made)[number];
+    contents.emit("did-start-loading");
+    browser.act({ do: "stop", tab: 1 });
+    contents.emit("did-fail-provisional-load", {}, -3, "", "https://tidewater.example/", true);
+    contents.emit("did-stop-loading");
+    expect(tab()).toMatchObject({ loading: false, address: "https://tidewater.example/", trouble: { reason: "stopped", instead: true } });
+    browser.act({ do: "reload", tab: 1 });
+    await settled();
+    expect(tab()).toMatchObject({ trouble: null });
+    expect(contents.loads).toEqual(["https://tidewater.example/", "https://tidewater.example/"]);
+    contents.emit("did-stop-loading");
+    expect(tab()?.trouble?.reason).toBe("could-not-load");
+  });
+
+  it("one that is stopped before it could set out never sets out", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    browser.act({ do: "stop", tab: 1 });
+    await settled();
+    expect(electron.made.flatMap((one) => one.loads)).toEqual([]);
+    expect(tab()).toMatchObject({ loading: false, trouble: { reason: "stopped", instead: true } });
+  });
+
   it("pages are silent while Studio has no window", async () => {
     const contents = await opened();
     window.emit("close");

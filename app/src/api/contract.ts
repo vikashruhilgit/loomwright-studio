@@ -5992,7 +5992,7 @@ export interface StudioBridge {
 }
 
 /** Why a page of the owner's isn't there, or why something it asked for didn't happen. Fixed words: never a site's. */
-export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window", "empty-window"] as const;
+export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "stopped", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window", "empty-window"] as const;
 export type OwnTabReason = (typeof OWN_TAB_REASONS)[number];
 export interface OwnTabTrouble {
   readonly reason: OwnTabReason;

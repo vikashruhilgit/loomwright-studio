@@ -254,6 +254,8 @@ interface Sent {
   going: boolean;
   /** When its last page came. */
   arrived: number | undefined;
+  /** By the owner, before there was a page. */
+  stopped?: true;
 }
 
 /** A page sent it there, in a window that Chromium made. */
@@ -974,8 +976,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }
     changed();
     const { ends } = into;
-    /** The tab is gone or went to the other store, or its store was ended meanwhile. */
-    const over = (): boolean => byId(tab.id) !== tab || tab.store !== into || into.ends !== ends;
+    /** The owner stopped it, the tab is gone or went to the other store, or its store was ended meanwhile. */
+    const over = (): boolean => sent.stopped === true || byId(tab.id) !== tab || tab.store !== into || into.ends !== ends;
     try {
       const { store, proxy } = await start(into);
       if (over()) return;
@@ -1111,7 +1113,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }
     if (what === "back" || what === "forward") return go(tab, what);
     if (tab.page?.contents.isDestroyed() === true) return;
-    if (what === "stop") return tab.page?.contents.stop();
+    if (what === "stop") {
+      // Said here, because Chromium tells of an end but not of whose doing it was. Without a page yet, `load` sees that it is over.
+      if (tab.loading && tab.page?.there !== true && tab.address !== "") {
+        if (tab.sent !== undefined) tab.sent.stopped = true;
+        tab.loading = false;
+        trouble(tab, "stopped", true);
+      }
+      return tab.page?.contents.stop();
+    }
     if (what === "dismiss" && tab.trouble?.instead === false) {
       tab.trouble = undefined;
       if (tab.page !== undefined) tab.page.heldBack = undefined;

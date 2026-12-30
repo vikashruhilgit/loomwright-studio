@@ -107,7 +107,7 @@ function PageBox({ api }: { readonly api: StudioBridge }) {
 function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
   if (tab.trouble === null) return null;
   const [title, more] = troubleText(tab.trouble.reason);
-  const again = tab.address !== "" && ["not-found", "could-not-load", "crashed", "bad-certificate"].includes(tab.trouble.reason);
+  const again = tab.address !== "" && ["not-found", "could-not-load", "stopped", "crashed", "bad-certificate"].includes(tab.trouble.reason);
   if (tab.trouble.instead)
     return (
       <section className="browser-card own-trouble" role="alert" data-testid="own-trouble">
