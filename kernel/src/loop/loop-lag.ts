@@ -9,6 +9,7 @@
 // window, so a loop held while the kernel used little CPU reads as waiting
 // (a loaded machine starving the process, or a synchronous wait), not as the
 // kernel's own work.
+import { words } from "../host/words.js";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
 /** The longest the loop may be held before the watch reports it. */
@@ -126,8 +127,8 @@ export function startLoopLagWatch(options: LoopLagWatchOptions = {}, deps: LoopL
       if (slept !== undefined && slept >= SLEEP_ROUGH_MS) {
         ms = ms - slept > SLEEP_ROUGH_MS ? Math.round(ms - slept) : 0;
         p99 = Math.min(p99, ms);
-        sleep = ` (the Mac's sleep of ${Math.round(slept / 1000)} s is not counted)`;
-      } else if (slept === undefined && ms > windowMs * 6) sleep = " (the Mac may have slept: that can't be read now)";
+        sleep = ` (the ${words().computer}'s sleep of ${Math.round(slept / 1000)} s is not counted)`;
+      } else if (slept === undefined && ms > windowMs * 6) sleep = ` (the ${words().computer} may have slept: that can't be read now)`;
     }
     const line = loopLagLine(ms, p99, thresholdMs, windowMs, timings, (cpuNow - cpuAt) / 1000, sleep);
     cpuAt = cpuNow;
