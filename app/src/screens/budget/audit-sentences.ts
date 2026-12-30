@@ -1120,7 +1120,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   lane_stop: (p) => {
     const f = fields(p);
     const g = reader(p);
-    const lanes = Array.isArray(f.lanes) ? f.lanes.map((l) => fields(l)).map((l) => `${typeof l.lane === "string" ? l.lane : "a lane"} ${typeof l.outcome === "string" ? l.outcome : "unknown"}`) : [];
+    const lanes = Array.isArray(f.lanes) ? f.lanes.map((l) => fields(l)).map((l) => `${typeof l.lane === "string" ? l.lane : "a lane"} ${l.outcome === "started_again" ? "was started again after the stop and left running" : typeof l.outcome === "string" ? l.outcome : "unknown"}`) : [];
     // A lane whose stop failed, or that only got the signal, may still run: never "stopped".
     const sure = g("error") === undefined && !(Array.isArray(f.lanes) ? f.lanes : []).some((l) => ["failed", "term_sent"].includes(String(fields(l).outcome)));
     return `The kernel ${sure ? "stopped" : "tried to stop"} the lanes of run ${g("parent_run_id") ?? ""} (${g("why") ?? "a stop"})${lanes.length === 0 ? "" : `: ${lanes.join(", ")}`}${withText(g("error"), "; ")}${typeof f.try === "number" && f.try > 1 ? ` (try ${f.try})` : ""}.`;

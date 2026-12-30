@@ -793,6 +793,7 @@ it("D311: a stop tried again says which try it was, and one that gave up names t
   const p = { parent_run_id: "r1", why: "owner_stop", lanes: [{ lane: "L2", outcome: "term_sent" }] };
   expect(auditSentence("lane_stop", { ...p, try: 1 }, refs())).not.toContain("try 1");
   expect(auditSentence("lane_stop", { ...p, try: 3 }, refs())).toMatch(/^The kernel tried to stop .* \(try 3\)\.$/);
+  expect(auditSentence("lane_stop", { ...p, lanes: [{ lane: "L1", outcome: "stopped" }, { lane: "L2", outcome: "started_again" }], try: 2 }, refs())).toBe("The kernel stopped the lanes of run r1 (owner_stop): L1 stopped, L2 was started again after the stop and left running (try 2).");
   expect(auditSentence("lane_stop_gave_up", { parent_run_id: "r1", tries: 5, left: ["L2"] }, refs())).toBe("The kernel tried 5 times to stop the lanes of run r1 and could not confirm that L2 stopped, so it told you.");
   expect(auditSentence("lane_stop_gave_up", { parent_run_id: "r1", tries: 5, left: [] }, refs())).toContain("that every lane stopped");
 });

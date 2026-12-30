@@ -30,9 +30,12 @@ export const LANE_STOP_RETRY_MS = 30_000;
 /** The outcomes that leave a lane running, or not known to have stopped. */
 const NOT_STOPPED: readonly LaneStopOutcome["outcome"][] = ["failed", "term_sent"];
 
+/** What became of one lane. `started_again`: what the stop was for ended, and the lane runs again since, so it was left. */
+export type RunLaneOutcome = LaneStopOutcome | { readonly lane: string; readonly outcome: "started_again"; readonly detail: string };
+
 /** What a stop of one run's lanes did. `error`: why the lanes left out of `lanes` were never reached, so they may still run. */
 export interface RunLanesStopped {
-  readonly lanes: readonly LaneStopOutcome[];
+  readonly lanes: readonly RunLaneOutcome[];
   readonly error?: string;
 }
 
@@ -45,7 +48,7 @@ export interface OpenLaneStop {
   readonly since: string;
   readonly at: string;
   readonly left: readonly string[];
-  readonly lanes: readonly LaneStopOutcome[];
+  readonly lanes: readonly RunLaneOutcome[];
   readonly error: string | null;
 }
 
@@ -65,7 +68,7 @@ export function openLaneStop(store: Store, run: LaneRunRow): OpenLaneStop | unde
 const startedAfter = (row: LaneTableRow, since: string): boolean => row.pid_start !== null && Date.parse(row.pid_start) > Date.parse(since) + 1_000;
 
 /** Each run's stop under way, one at a time. */
-const inFlight = new WeakMap<Store, Map<number, { readonly mode: "stop" | "kill"; readonly work: Promise<RunLanesStopped> }>>();
+const inFlight = new WeakMap<Store, Map<number, { readonly mode: "stop" | "kill"; readonly retry: boolean; readonly work: Promise<RunLanesStopped> }>>();
 
 export interface StopRunOptions {
   /** The stop this one tries again. */
@@ -78,7 +81,8 @@ export interface StopRunOptions {
 /**
  * Stop `run`'s live lanes through Loomwright (`stopLane` per lane of its table that is not already removed), and append
  * one `lane_stop` event (`why`: `owner_stop`, `owner_kill`, `stop_all`, `lane_auth_not_cli_login`). A stop already under
- * way is joined, except by a Kill that meets a Stop: it runs after it. Answers the outcomes, and the error that ended it
+ * way is joined, except by a Kill that meets a Stop, and by a new stop that meets a retry (which leaves out the lanes
+ * started again since): those run after it. Answers the outcomes, and the error that ended it
  * early; never throws.
  */
 export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, run: LaneRunRow, mode: "stop" | "kill", why: string, deps: StopLaneDeps = realStopDeps, options: StopRunOptions = {}): Promise<RunLanesStopped> {
@@ -88,9 +92,9 @@ export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "ge
     inFlight.set(store, runs);
   }
   const joined = runs.get(run.id);
-  if (joined !== undefined) return mode === "kill" && joined.mode === "stop" ? joined.work.then(() => stopRunLanes(store, sessions, run, mode, why, deps, options)) : joined.work;
+  if (joined !== undefined) return (mode === "kill" && joined.mode === "stop") || (joined.retry && options.again === undefined) ? joined.work.then(() => stopRunLanes(store, sessions, run, mode, why, deps, options)) : joined.work;
   const work = tryStop(store, sessions, run, mode, why, deps, options).finally(() => runs?.delete(run.id));
-  runs.set(run.id, { mode, work });
+  runs.set(run.id, { mode, retry: options.again !== undefined, work });
   return work;
 }
 
@@ -103,7 +107,7 @@ async function tryStop(store: Store, sessions: Pick<LaneWatchSessions, "getSessi
   } catch {
     // The lanes are stopped either way.
   }
-  const outcomes = new Map<string, LaneStopOutcome>((again?.lanes ?? []).map((l) => [l.lane, l]));
+  const outcomes = new Map<string, RunLaneOutcome>((again?.lanes ?? []).map((l) => [l.lane, l]));
   let old: LaneTableRow[] = [];
   let left: string[] = [];
   let unread = false;
@@ -119,8 +123,12 @@ async function tryStop(store: Store, sessions: Pick<LaneWatchSessions, "getSessi
     if (path === null) throw new Error("the coordinator session's Loomwright install is not recorded");
     const install = readSessionLoomwright(path).installPath;
     if (table === undefined) throw new Error("the lane table cannot be read");
-    // A lane an earlier try left that is no longer there to stop: it ended, and may have been started again since.
-    for (const lane of again?.left ?? []) if (!old.some((r) => r.lane === lane)) outcomes.set(lane, { lane, outcome: "stopped", detail: "it ended after an earlier try" });
+    // A lane an earlier try left that is no longer there to stop: it was started again since, or it ended.
+    for (const lane of again?.left ?? []) {
+      if (old.some((r) => r.lane === lane)) continue;
+      const restarted = mine.some((r) => r.lane === lane);
+      outcomes.set(lane, restarted ? { lane, outcome: "started_again", detail: "it was started again after this stop, so it was left running" } : { lane, outcome: "stopped", detail: "it ended after an earlier try" });
+    }
     left = old.map((r) => r.lane);
     for (const row of old) {
       const outcome = await stopLane(deps, install, run.checkout, run.parent_run_id, row, mode);

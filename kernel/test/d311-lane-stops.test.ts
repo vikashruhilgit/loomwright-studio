@@ -177,6 +177,37 @@ describe("a stop that left a lane running (A1)", () => {
     await pass(1);
     expect(signals).toEqual([12]);
     expect(events(LANE_STOP_EVENT)[1]).toMatchObject({ done: true, left: [] });
+    // It runs again, so it is never recorded as stopped.
+    expect(events(LANE_STOP_EVENT)[1]?.lanes).toEqual([{ lane: "L2", outcome: "started_again", detail: "it was started again after this stop, so it was left running" }]);
+  });
+
+  it("records a lane that is gone from the table as stopped", async () => {
+    linked(1, "owner_stop");
+    table(row("L1", 11), row("L2", 12));
+    procs.set(11, laneProc("L1")).set(12, laneProc("L2"));
+    obeys.add(11);
+    await pass(0);
+    procs.delete(12);
+    table(row("L1", 11));
+    await pass(1);
+    expect(events(LANE_STOP_EVENT)[1]).toMatchObject({ done: true, lanes: [{ lane: "L1", outcome: "stopped" }, { lane: "L2", outcome: "stopped", detail: "it ended after an earlier try" }] });
+  });
+
+  it("does not take a new Stop all with it: that one also stops a lane started again", async () => {
+    linked(1, "owner_kill");
+    table(row("L1", 11), row("L2", 12));
+    procs.set(11, laneProc("L1")).set(12, laneProc("L2"));
+    await pass(0);
+    const later = "Thu Dec 31 23:00:00 2026";
+    procs.delete(12);
+    procs.set(99, laneProc("L2", later));
+    table(row("L1", 11), row("L2", 99, "launched", later));
+    obeys.add(11).add(99);
+    // The try is under way when Stop all comes.
+    watchLanes(store, sessions(), new Date(T0 + LANE_STOP_RETRY_MS + 5_000), deps);
+    const all = await stopAllLanes(store, sessions(), deps, () => new Date(T0 + LANE_STOP_RETRY_MS + 6_000));
+    expect(signals).toContain(99);
+    expect(all).toMatchObject([{ lanes: expect.arrayContaining([expect.objectContaining({ lane: "L2", outcome: "stopped" })]) }]);
   });
 
   it("is over once another session coordinates the run", async () => {

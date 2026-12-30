@@ -607,7 +607,7 @@ export interface StopAllResponse {
    * still run is read with `notStopped` (`../screens/menubar/not-stopped.ts`).
    */
   readonly lanes?:
-    | readonly { readonly parent_run_id: string; readonly lanes: readonly { readonly lane: string; readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed"; readonly detail: string }[]; readonly error?: string }[]
+    | readonly { readonly parent_run_id: string; readonly lanes: readonly { readonly lane: string; readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed" | "started_again"; readonly detail: string }[]; readonly error?: string }[]
     | { readonly error: string };
 }
 
