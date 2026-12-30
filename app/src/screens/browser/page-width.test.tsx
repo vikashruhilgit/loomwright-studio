@@ -154,3 +154,15 @@ it("the second of two presses on Stop doesn't load the page again", async () => 
   fireEvent.click(page.getByRole("button", { name: "Load again" }));
   expect(did.mock.calls.at(-1)).toEqual([{ do: "reload", tab: 1 }]);
 });
+
+it("a press on Stop just as the page got ready doesn't load it again", () => {
+  const { rerender } = render(<OwnRow api={api} tab={tab({ loading: true })} />);
+  rerender(<OwnRow api={api} tab={tab()} />);
+  did.mockClear();
+  fireEvent.click(page.getByRole("button", { name: "Load again" }));
+  expect(did).not.toHaveBeenCalled();
+  const now = performance.now();
+  vi.spyOn(performance, "now").mockReturnValue(now + 301);
+  fireEvent.click(page.getByRole("button", { name: "Load again" }));
+  expect(did.mock.calls).toEqual([[{ do: "reload", tab: 1 }]]);
+});

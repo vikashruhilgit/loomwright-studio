@@ -1034,6 +1034,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     tab.trouble = undefined;
     tab.loading = true;
     if (tab.page !== undefined) tab.page.noted = tab.page.asked = false;
+    // Of a page that crashed nothing is left to go back to: what counts is where the owner goes now.
+    if (tab.page?.gone === true) tab.page.there = false;
     if (tab.page?.there !== true) {
       tab.address = address;
       if (!chosen) tab.brought = false;
@@ -1378,15 +1380,16 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         if (chord && STUDIOS_KEYS.test(key)) droppedUntil = 0;
       });
       // The second click of two that a page asked for, after it closed itself at the first.
-      let withheld = false;
+      const withheld = new Set<string | undefined>();
       window.webContents.on("before-mouse-event", (event, mouse) => {
         if (mouse.type === "mouseDown") {
           const { at, until } = uncovered ?? { at: undefined, until: -Infinity };
           const under = at !== undefined && mouse.x >= at.x && mouse.x < at.x + at.width && mouse.y >= at.y && mouse.y < at.y + at.height;
-          withheld = performance.now() < noClicksUntil || (under && performance.now() < until);
+          if (performance.now() < noClicksUntil || (under && performance.now() < until)) withheld.add(mouse.button);
+          else withheld.delete(mouse.button);
         }
         // A button let go is held back only with its press, or Studio would think it still down.
-        if (withheld && (mouse.type === "mouseDown" || mouse.type === "mouseUp")) event.preventDefault();
+        if ((mouse.type === "mouseDown" || mouse.type === "mouseUp") && withheld.has(mouse.button)) event.preventDefault();
       });
       window.webContents.on("input-event", (_event, input) => {
         if (input.type !== "mouseDown" || performance.now() < noClicksUntil) return;

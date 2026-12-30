@@ -333,11 +333,13 @@ describe("tabs", () => {
     second.emit("destroyed");
     expect(window.views.at(-1)).toBe("studio");
     // What lies there now is Studio's own, and it takes none either.
-    const clicked = (type: string): boolean => {
+    const clicked = (type: string, button = "left"): boolean => {
       let stopped = false;
-      window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type });
+      window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type, button });
       return !stopped;
     };
+    // Each button for itself: one that was down before is let go as usual.
+    expect([clicked("mouseDown", "right"), clicked("mouseUp"), clicked("mouseUp", "right")]).toEqual([false, true, false]);
     expect([clicked("mouseUp"), clicked("mouseDown"), clicked("mouseUp"), clicked("mouseMove")]).toEqual([true, false, false, true]);
     await new Promise((done) => setTimeout(done, 550));
     expect(clicked("mouseDown")).toBe(true);
@@ -475,11 +477,32 @@ describe("tabs", () => {
 
   it("a page that crashed, was loaded again and is stopped says that it was stopped", async () => {
     const contents = await opened("https://a.example/");
+    contents.emit("did-navigate", {}, "https://b.example/");
     contents.emit("render-process-gone");
     browser.act({ do: "reload", tab: 1 });
     contents.emit("did-start-loading");
     browser.act({ do: "stop", tab: 1 });
     expect(tab()).toMatchObject({ loading: false, trouble: { reason: "stopped", instead: true } });
+    // The next try starts from the empty page, because a link led here. It can be stopped just the same.
+    browser.act({ do: "reload", tab: 1 });
+    await settled();
+    browser.act({ do: "stop", tab: 1 });
+    expect(tab()).toMatchObject({ loading: false, address: "https://b.example/", trouble: { reason: "stopped", instead: true } });
+  });
+
+  it("an address typed after a crash is the one that is kept when it is stopped or fails", async () => {
+    const contents = await opened("https://a.example/");
+    contents.emit("render-process-gone");
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    await settled();
+    browser.act({ do: "stop", tab: 1 });
+    expect(tab()).toMatchObject({ loading: false, address: "https://weather.example/", trouble: { reason: "stopped", instead: true } });
+    const before = contents.loads.length;
+    browser.act({ do: "reload", tab: 1 });
+    await settled();
+    expect(contents.loads.slice(before)).toEqual(["https://weather.example/"]);
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://weather.example/", true);
+    expect(tab()).toMatchObject({ address: "https://weather.example/", trouble: { instead: true } });
   });
 
   it("one that is stopped before it could set out never sets out", async () => {
