@@ -13,7 +13,7 @@ import { startKernel } from "../src/kernel.js";
 import type { Kernel } from "../src/kernel.js";
 import { ASKS_YES, TALK_YES_MS, isPlainYes } from "../src/sessions/talk-hold.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
-import { fakeSessions, flush, makePluginDir, stubProvider } from "./session-fakes.js";
+import { fakeSessions, flush, makePluginDir, stubProvider, promptText } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
 
 const K = "mcp__kernel__";
@@ -101,10 +101,9 @@ async function turn(body: Record<string, unknown>): Promise<Turn> {
   const call = fakes.calls.at(-1) as FakeCall;
   await flush();
   const server = (call.options.mcpServers as unknown as Record<string, { instance: { _registeredTools: Record<string, unknown> } }>).kernel;
-  const content = call.prompts[0]?.message.content;
   return {
     id,
-    prompt: typeof content === "string" ? content : JSON.stringify(content),
+    prompt: promptText(call.prompts[0]),
     tools: [...((call.options.tools as string[] | undefined) ?? ["(all built-in)"]), ...Object.keys(server?.instance._registeredTools ?? {}).map((n) => `${K}${n}`)],
     use: async (tool, input = {}) => {
       const hook = call.options.hooks?.PreToolUse?.[0]?.hooks[0] as HookCallback;

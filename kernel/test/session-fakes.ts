@@ -79,6 +79,14 @@ export class FakeStream implements QueryHandle {
   }
 }
 
+/** The words of a prompt, without the line Studio adds after them (`src/sessions/prompt.ts`). */
+export function promptText(message: { readonly message: { readonly content: unknown } } | undefined): string {
+  const content = message?.message.content;
+  const first: unknown = Array.isArray(content) ? content[0] : content;
+  if (typeof first === "string") return first;
+  return (first as { readonly text?: string } | undefined)?.text ?? JSON.stringify(content ?? "");
+}
+
 export interface FakeCall {
   readonly options: Options;
   readonly stream: FakeStream;
