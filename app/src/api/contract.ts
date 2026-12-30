@@ -7566,6 +7566,19 @@ export interface RequirementThreadSummary {
 }
 
 /** `GET /loomwright/workspaces/:id/requirements`. */
+/**
+ * D295: a run with the items an "also in another run" mark may name it for: every item of an unfinished run, and of a
+ * finished run only what it built that is still open somewhere. Mirrors `HoldingRun`; every text is untrusted.
+ */
+export interface LoomwrightHoldingRun {
+  readonly run_id: string;
+  readonly title: string;
+  readonly status: Extract<LoomwrightAutomateRun, { readonly kind: "run" }>["status"];
+  readonly origin: LoomwrightRunOrigin;
+  readonly total: number;
+  readonly items: readonly (Pick<LoomwrightRunItem, "path" | "check" | "reason" | "current" | "current_status"> & { readonly place: number; readonly pr: LoomwrightRunItem["prs"][number] | null })[];
+}
+
 export interface RequirementsResponse {
   readonly workspace_id: number;
   /** Null when the project is not in branch mode. */
@@ -7580,7 +7593,9 @@ export interface RequirementsResponse {
   /** D194: what starting an item would do now; null with no usable Loomwright here, absent from an older kernel. */
   readonly start?: StartOutlook | null;
   /** D194: the items waiting in this project's queued runs; absent from an older kernel. */
-  readonly waiting?: readonly { readonly path: string; readonly queue_id: number }[];
+  readonly waiting?: readonly { readonly path: string; readonly queue_id: number; /** D295: the queued plan's title; absent from an older kernel. */ readonly title?: string }[];
+  /** D295: the runs that hold the items, newest first; absent from an older kernel, and then no row has the mark. */
+  readonly holding_runs?: readonly LoomwrightHoldingRun[];
   readonly threads: readonly RequirementThreadSummary[];
 }
 

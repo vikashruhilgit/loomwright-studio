@@ -213,6 +213,31 @@ export function longScene(): RunsScene {
   });
 }
 
+export const CONTACTS_RUN = "automate-2026-12-22-101500";
+export const DOCS_RUN = "automate-2026-12-18-140000";
+/**
+ * D295: items in more than one run. A parked run holds two of the live run's items and skipped a third, a queued run
+ * waits with one of them, and a finished run built a requirement that is still open.
+ */
+export function sharedScene(): RunsScene {
+  const contacts: Run = {
+    ...parkedRun, run_id: CONTACTS_RUN, title: "contacts and search", source: { kind: "folder", value: `${REQ}/contacts` },
+    items: [
+      item("audit-log-filter", { check: "skipped", reason: `done in ${LIVE_RUN}, PR 404` }),
+      item("contacts/merge-duplicates", { current: true, current_status: "awaiting_merge", branch: "feature/merge-duplicates", prs: [{ url: pr(412), number: 412, kind: "item" }] }),
+      item("import-csv"), item("search-ranking"),
+    ],
+    checked: 1, first_at: "2026-12-22T04:45:00Z", last_at: "2026-12-22T06:10:00Z",
+  };
+  const docs: Run = { ...(finishedRuns(1)[0] as Run), run_id: DOCS_RUN, title: "docs, first pass", items: [doneItem("docs/errors", 398)], checked: 1 };
+  const base = liveScene();
+  return {
+    ...base, runs: [contacts, liveRun, docs, ...finishedRuns(6)],
+    paused: [{ ...parkedPaused, run_id: CONTACTS_RUN, title: contacts.title, item: `${REQ}/contacts/merge-duplicates.md`, pr: pr(412), last_session: { id: 72, status: "completed", message: "PR #412 is ready for your merge." } }, livePaused],
+    waiting: [{ path: `${REQ}/import-csv.md`, queue_id: 7, title: "Contacts, second part" }],
+  };
+}
+
 /** Whether a run holds every term, over the text the kernel searches. */
 function runHas(run: LoomwrightAutomateRun, q: string): boolean {
   const text = JSON.stringify(run.kind === "problem" ? [run.run_id, run.message] : [run.run_id, run.title, run.status, run.pause_reason, run.source?.value, run.items.map((i) => [i.path, i.prs.map((p) => `#${p.number}`)])]).toLowerCase();
@@ -240,6 +265,19 @@ const DRAFTS: readonly RequirementFile[] = [
   requirement(`${REQ}/proposed/dark-invoices.md`, {}, { title: "Invoices in dark mode" }),
 ];
 
+/** D295: the runs that hold the scene's items, by the kernel's own rule (`readHoldingRuns`). */
+function holdingOf(scene: RunsScene, facts: ReadonlyMap<string, Partial<RequirementFacts>>): NonNullable<RequirementsResponse["holding_runs"]> {
+  return scene.runs.flatMap((r) => {
+    if (r.kind !== "run") return [];
+    const unfinished = r.origin === "checkout" && r.status !== "done";
+    const items = r.items.flatMap((i, n) => {
+      if (!unfinished && !(r.status === "done" && i.check === "done" && facts.get(i.path)?.status === "open")) return [];
+      return [{ path: i.path, check: i.check, reason: i.reason, current: i.current, current_status: i.current_status, place: n + 1, pr: i.prs.at(-1) ?? null }];
+    });
+    return items.length === 0 ? [] : [{ run_id: r.run_id, title: r.title, status: r.status, origin: r.origin, total: r.items.length, items }];
+  });
+}
+
 /** The scene's requirement files, as the kernel reads them beside the same runs and plans. */
 export function requirementsOf(scene: RunsScene): RequirementsResponse {
   const facts = new Map<string, Partial<RequirementFacts>>();
@@ -254,7 +292,7 @@ export function requirementsOf(scene: RunsScene): RequirementsResponse {
     requirements: [...[...facts].map(([path, f]) => requirement(path, f)), ...(none ? [] : EXTRA)],
     plans: scene.plans.filter((p) => p.kind === "plan").map((p) => requirement(p.path, {}, { title: p.title, plan_items: p.items })),
     proposed: none ? [] : DRAFTS, drafts: [], checkout_error: null, truncated: false, board_read: scene.board !== undefined, threads: [],
-    start: scene.start ?? ("state" in scene.running.loomwright && scene.running.loomwright.state === "live" ? { how: "join", run_id: LIVE_RUN, limit: 14, room: 3, why: null } : NEW_RUN), waiting: scene.waiting ?? [],
+    start: scene.start ?? ("state" in scene.running.loomwright && scene.running.loomwright.state === "live" ? { how: "join", run_id: LIVE_RUN, limit: 14, room: 3, why: null } : NEW_RUN), waiting: scene.waiting ?? [], holding_runs: holdingOf(scene, facts),
   };
 }
 

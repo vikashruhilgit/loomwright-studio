@@ -30,6 +30,7 @@ import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, builtQuestion
 import { NO_FILES } from "./requirement-items";
 import { readRequirements, startRequirementThread } from "./requirements-api";
 import { useReadSoon, useWaitingCards } from "./waiting-cards";
+import { otherRunsOf } from "./other-runs";
 import { automateRunLink, threadLink, workspaceLink } from "./route";
 import { RunReadsProblem, useRunReads } from "./run-reads";
 import { type Run, itemsDone, runName } from "./runs-model";
@@ -499,7 +500,7 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   const elsewhere = searching && items.length === 0 ? ITEM_GROUPS.filter((g) => g.id !== group && of(g.id).length > 0) : [];
   const states = new Map(boardOk === null ? [] : boardOk.groups.flatMap((g) => g.items.map((i): [string, string] => [i.key, i.state])));
   const runs = boardRuns(body);
-  const ctx: ItemContext = { api, workspace, repo: project.repo, lanes, onDiscuss: (file) => setForm({ refines: file }), onCheckBuilt: (file, sign) => setForm({ refines: file, ask: builtQuestion(sign) }), planCount: (f) => planWords(f, states, runs) };
+  const ctx: ItemContext = { api, workspace, repo: project.repo, lanes, otherRuns: otherRunsOf(workspace, data, runReads.reads), onDiscuss: (file) => setForm({ refines: file }), onCheckBuilt: (file, sign) => setForm({ refines: file, ask: builtQuestion(sign) }), planCount: (f) => planWords(f, states, runs) };
   const plain: ItemContext = { ...ctx, onDiscuss: undefined };
   // A tick stands only while its item can start: one a run took, or that finished, drops out of the count by itself.
   const startable = new Set(placed(shared.all, "ready").flatMap((i) => (i.file === null ? [] : [i.file.path])));

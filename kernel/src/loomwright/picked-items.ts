@@ -40,6 +40,8 @@ export function pickedItems(raw: unknown): readonly string[] | string {
 export interface WaitingItem {
   readonly path: string;
   readonly queue_id: number;
+  /** D295: the title of the plan the queued run works through. */
+  readonly title: string;
 }
 
 /** The items the checkout's queued runs will start, by the plan doc each names. A removed or started run holds none here. */
@@ -50,7 +52,7 @@ export function waitingItems(store: Store, workspace: PickWorkspace): readonly W
   const plans = readBacklogPlans(workspace.path, [], metaReadOf(store.dataDir, workspace).read);
   return queued.flatMap((q) => {
     const plan = plans.find((p) => p.kind === "plan" && resolve(workspace.path, p.path) === q.backlog);
-    return plan === undefined ? [] : startItemPaths(plan.items).map((path) => ({ path, queue_id: q.queue_id }));
+    return plan === undefined ? [] : startItemPaths(plan.items).map((path) => ({ path, queue_id: q.queue_id, title: plan.title }));
   });
 }
 
