@@ -1,6 +1,7 @@
 // Runs the first start's test (`e2e/windows-first-start.spec.ts`) on a Windows CI machine, from outside of it. Whole jobs
 // have stood still there, with no log left and no limit of the test's or of GitHub's obeyed.
 //
+//   node app/scripts/windows-proof/first-start.mjs machine <file> writes which machine this is, before anything uses WSL
 //   node app/scripts/windows-proof/first-start.mjs begin          starts the test, and what watches it, and ends
 //   node app/scripts/windows-proof/first-start.mjs until <text>   waits until the test has said it, and prints what it says
 //   node app/scripts/windows-proof/first-start.mjs end            waits for the end and has the test's own result
@@ -10,6 +11,7 @@
 // limit the test is ended with everything it started. What ran by then, and the logs, are in the folder `KEPT`.
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpus, totalmem, version } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -75,6 +77,22 @@ async function watch(seconds, command) {
   process.exit(0);
 }
 
+/**
+ * GitHub says that machines of one hardware family stop as a whole once WSL2 runs on them, and then nothing they still
+ * hold can be read. So this is kept before, of good runs too, to compare. It starts no program.
+ */
+function machine(file) {
+  const { PROCESSOR_IDENTIFIER, ImageOS, ImageVersion, RUNNER_NAME } = process.env;
+  const said = [
+    `processor: ${cpus()[0]?.model.trim() ?? "not known"} (${PROCESSOR_IDENTIFIER ?? "not known"}), ${cpus().length} threads`,
+    `memory: ${Math.round(totalmem() / 1024 ** 3)} GB`,
+    `system: ${version()}, image ${ImageOS ?? "not known"} ${ImageVersion ?? ""}`.trim(),
+    `machine: ${RUNNER_NAME ?? "not known"}, ${new Date().toISOString()}`,
+  ].join("\n");
+  writeFileSync(file, `${said}\n`);
+  console.log(said);
+}
+
 /** Prints what the test said since the step before. */
 function show() {
   const said = read(SAID);
@@ -126,7 +144,8 @@ async function tryLimit() {
 
 const [what, ...rest] = process.argv.slice(2);
 try {
-  if (what === "begin") begin(LIMIT_S, TEST);
+  if (what === "machine") machine(rest[0]);
+  else if (what === "begin") begin(LIMIT_S, TEST);
   else if (what === "watch") await watch(Number(rest[0]), rest.slice(1));
   else if (what === "until") await until((said) => said.includes(rest[0]));
   else if (what === "end") await until((_said, ended) => ended === "0");
