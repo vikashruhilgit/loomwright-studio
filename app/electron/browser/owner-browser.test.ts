@@ -951,6 +951,25 @@ describe("the two stores", () => {
     expect(asked).toEqual([]);
   });
 
+  it("a window that was held back opens in the store a link from that page would, and is forgotten with the page", async () => {
+    const held = async (from: string, to: string): Promise<void> => {
+      const contents = await opened(from);
+      contents.openHandler({ referrer: { url: from, policy: "strict-origin-when-cross-origin" }, url: to, disposition: "foreground-tab" } as never);
+      const { open: tab, tabs } = browser.state();
+      expect(tabs.find((one) => one.id === tab)?.trouble?.reason).toBe("window");
+      vi.spyOn(performance, "now").mockReturnValue(performance.now() + 600);
+      browser.act({ do: "open-window", tab, site: new URL(to).origin });
+      vi.restoreAllMocks();
+      await settled();
+    };
+    await held("https://tidewater.example/", "https://shop.example/basket");
+    await held("https://shop.example/", "https://shop.example/basket");
+    await held("https://mail.example/", "https://weather.example/");
+    expect(kept()).toEqual([undefined, undefined, true, true, true, undefined]);
+    browser.end("kept");
+    expect(JSON.stringify(browser.state())).not.toContain("mail.example");
+  });
+
   it("from a kept page the same site stays kept, and everything else opens as an ordinary tab", async () => {
     const shop = await opened("https://shop.example/");
     for (const url of ["https://shop.example/basket", "https://mail.example/", "https://weather.example/"]) open(shop, url);

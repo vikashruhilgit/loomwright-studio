@@ -141,6 +141,8 @@ interface Page {
   pressed: number;
   /** When a mouse button last went down in it. */
   clicked: number;
+  /** The window it wanted without a press. It goes with the page, and counts only while `trouble` says so. */
+  heldBack: { readonly address: string; readonly opener: string; readonly at: number } | undefined;
 }
 
 interface Tab {
@@ -153,8 +155,6 @@ interface Tab {
   title: string;
   loading: boolean;
   trouble: OwnTabTrouble | undefined;
-  /** The window its page wanted without a press. It counts only while `trouble` says so. */
-  heldBack: { readonly address: string; readonly opener: string; readonly at: number } | undefined;
 }
 
 /** A site's own words, for one line of Studio's: no line breaks, nothing invisible, nothing that turns the direction of reading. */
@@ -292,7 +292,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   function holdBack(tab: Tab, address: string, opener: string): void {
     if (tab.page === undefined || tab.page.noted || tab.trouble?.reason === "window" || refuse(address) !== undefined) return;
     tab.page.noted = true;
-    tab.heldBack = { address, opener, at: performance.now() };
+    tab.page.heldBack = { address, opener, at: performance.now() };
     tab.trouble = { reason: "window", instead: false, site: new URL(address).origin };
     changed();
   }
@@ -458,7 +458,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       },
     });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, clicked: -Infinity };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, clicked: -Infinity, heldBack: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -527,6 +527,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (live() && /^https?:/i.test(address)) visited(tab, new URL(address).hostname, (tab.turn += 1));
       update(() => {
         page.there = true;
+        page.heldBack = undefined;
         tab.address = address;
         // Chromium tells of a title only when it changes: not after "Load again", nor for a page gone back to.
         tab.title = titleIn(contents.getTitle(), address);
@@ -613,7 +614,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }
     // From a kept tab, `choose` says whether the new one stays kept. From an ordinary one it never becomes so.
     const store = after?.store.name === "kept" && address !== undefined && opener !== "" ? choose(address, opener) : stores.own;
-    const tab: Tab = { id: nextId, store, visits: new Map(), turn: 0, page: undefined, address: "", title: "", loading: false, trouble: undefined, heldBack: undefined };
+    const tab: Tab = { id: nextId, store, visits: new Map(), turn: 0, page: undefined, address: "", title: "", loading: false, trouble: undefined };
     nextId += 1;
     const at = after === undefined ? tabs.length : tabs.indexOf(after) + 1;
     // A window a page opens on an address that isn't the web says so where the owner is, and opens nothing.
@@ -677,10 +678,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       return void load(tab, address, unchanged && tab.store === stores.own ? stores.own : choose(address));
     }
     if (what === "open-window") {
-      const { heldBack, trouble: said } = tab;
-      if (heldBack === undefined || said?.reason !== "window" || said.site !== site || performance.now() - heldBack.at < TOO_SOON_MS) return;
-      tab.trouble = tab.heldBack = undefined;
-      if (tab.page !== undefined) tab.page.noted = false;
+      const { page, trouble: said } = tab;
+      const heldBack = page?.heldBack;
+      if (page === undefined || heldBack === undefined || said?.reason !== "window" || said.site !== site || performance.now() - heldBack.at < TOO_SOON_MS) return;
+      tab.trouble = page.heldBack = undefined;
+      page.noted = false;
       changed();
       return newTab(heldBack.address, tab, true, heldBack.opener);
     }
@@ -689,6 +691,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (what === "stop") return tab.page?.contents.stop();
     if (what === "dismiss" && tab.trouble?.instead === false) {
       tab.trouble = undefined;
+      if (tab.page !== undefined) tab.page.heldBack = undefined;
       return changed();
     }
     // What failed never became a page that could be loaded again.
