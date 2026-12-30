@@ -25,6 +25,7 @@
 // its first launch comes back through `lane-wait` (Loomwright's `hold_released` sends `--continue`, which needs a session).
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { pageRunRemoved } from "../loomwright/removed-project.js";
 import { appendEvent } from "../loop/internal.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
@@ -406,6 +407,8 @@ export async function laneSlotsPass(store: Store, deps: LaneSlotsDeps): Promise<
     held.sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
     for (const h of held) {
       if (cap !== null && inFlight !== null && inFlight >= cap) break;
+      // D313: a release starts the lane, so a removed project's lanes stay held until its Undo.
+      if (pageRunRemoved(store, h.run.coordinator_session)) continue;
       const args = ["release", runFileOf(h.checkout, h.parent_run_id), "--lane", h.lane, "--owner-command", slotOwnerCommand(cap)];
       let env: NodeJS.ProcessEnv;
       try {

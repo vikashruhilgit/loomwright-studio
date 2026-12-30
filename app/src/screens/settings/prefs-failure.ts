@@ -6,10 +6,10 @@ import type { ToastItem } from "../../components/Toast/Toast";
 import { WORDS } from "../../platform/words";
 import { loginNote } from "./model";
 
-export type PrefKey = "login" | "notifications" | "theme" | "browser" | "search";
+export type PrefKey = "login" | "theme" | "browser" | "search";
 
-const ACTIONS: Readonly<Record<PrefKey, string>> = { login: "Change launch at login", notifications: "Save the notifications setting", theme: "Save the theme", browser: "Save where a browser task starts", search: "Save the search engine" };
-const NAMES: Readonly<Record<Exclude<PrefKey, "login">, string>> = { notifications: "Notifications", theme: "The theme", browser: "Where a browser task starts", search: "The search engine" };
+const ACTIONS: Readonly<Record<PrefKey, string>> = { login: "Change launch at login", theme: "Save the theme", browser: "Save where a browser task starts", search: "Save the search engine" };
+const NAMES: Readonly<Record<Exclude<PrefKey, "login">, string>> = { theme: "The theme", browser: "Where a browser task starts", search: "The search engine" };
 
 /**
  * What went wrong with a change of `key`, from what the main process answered; `undefined` when it is saved.

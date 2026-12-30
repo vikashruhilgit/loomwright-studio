@@ -48,7 +48,7 @@
 // Every text here is untrusted data (question text, model output, ticket text): checked and shown, never run.
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
 import { readAgentSettings } from "../agents/settings.js";
@@ -82,6 +82,7 @@ import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 import { ownerStopSince, ownerStoppedAsked, ownerStoppedIn, ownerStoppedRefusal } from "../loomwright/lane-owner-stop.js";
 import { projectManager } from "../loomwright/project-crew.js";
+import { projectOfLaneRun, projectOfRun } from "../loomwright/removed-project.js";
 import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
@@ -245,19 +246,9 @@ export interface RunContext {
   readonly manager: string;
 }
 
-/** The saved workspace a run launch belongs to: its `workspace_id` (a page run), else the saved workspace at its checkout. */
+/** The saved workspace a run launch belongs to (`projectOfRun`). */
 export function workspaceOfLaunch(store: Store, launch: RunLaunch): { id: number; path: string } | undefined {
-  const run = launch.run;
-  if (typeof run.workspace_id === "number") {
-    const row = store.prepare<[number], { id: number; path: string }>("SELECT id, path FROM saved_workspaces WHERE id = ?").get(run.workspace_id);
-    if (row !== undefined) return row;
-  }
-  if (typeof run.checkout !== "string") return undefined;
-  const want = resolve(run.checkout);
-  return store
-    .prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id")
-    .all()
-    .find((w) => resolve(w.path) === want);
+  return projectOfRun(store, launch);
 }
 
 /** The run a kernel run session belongs to and its project's Manager, or why not. */
@@ -1090,14 +1081,6 @@ export interface LaneAnswerPathDeps {
   readonly now: () => Date;
 }
 
-/** The saved workspace a linked parallel run's checkout is. */
-function workspaceAt(store: Store, checkout: string): { id: number; path: string } | undefined {
-  return store
-    .prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id")
-    .all()
-    .find((w) => resolvedPath(w.path) === checkout);
-}
-
 /** The linked parallel run `parentRunId` whose project's Manager is `agent`, or why not. */
 function laneRunOf(store: Store, parentRunId: string, agent: string): { run: LaneRunRow; workspaceId: number; checkout: string } | ManagerResult {
   const rows = store
@@ -1106,7 +1089,7 @@ function laneRunOf(store: Store, parentRunId: string, agent: string): { run: Lan
   if (rows.length === 0) return no("lane_run_unknown", `no kernel-started parallel run ${parentRunId}`);
   let other: string | undefined;
   for (const run of rows) {
-    const ws = workspaceAt(store, run.checkout);
+    const ws = projectOfLaneRun(store, run.id);
     if (ws === undefined) continue;
     const manager = projectManager(store, ws.id)?.manager;
     if (manager === agent) return { run, workspaceId: ws.id, checkout: ws.path };

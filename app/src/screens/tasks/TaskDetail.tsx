@@ -26,7 +26,8 @@ import { StreamingLog } from "../../components/StreamingLog/StreamingLog";
 import { Crumb } from "../../shell/Crumb";
 import { actionTitle } from "../approvals/loomwright-step";
 import { printable } from "../approvals/printable";
-import { runDeferredText } from "../playbooks/model";
+import { when } from "../chat/model";
+import { runDeferredText, runWhyText } from "../playbooks/model";
 import { elapsedText, statusLine, statusView } from "../sessions/model";
 import { historyLine } from "./history";
 import { KIND_LABEL, agentText, cardTitle, factsOf, sessionTitles, toneOf } from "./model";
@@ -60,6 +61,7 @@ const KIND_WORD: Readonly<Record<TaskBoardItem["kind"], string>> = { task: "task
 
 function RunRow({ run }: { readonly run: PlaybookRun }) {
   const deferred = runDeferredText(run);
+  const why = runWhyText(run, when);
   return (
     <li className="tasks-side-row">
       <span>
@@ -68,6 +70,12 @@ function RunRow({ run }: { readonly run: PlaybookRun }) {
           <>
             {" · "}
             <span data-testid="task-run-deferred">{deferred}</span>
+          </>
+        )}
+        {why === "" ? null : (
+          <>
+            {" · "}
+            <span data-testid="task-run-why">{why}</span>
           </>
         )}
       </span>

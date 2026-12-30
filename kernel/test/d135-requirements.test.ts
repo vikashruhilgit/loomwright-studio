@@ -340,11 +340,11 @@ describe("a turn's end and the owner's reply", () => {
     expect((await replyRequirementThread(deps, { threadId: started.thread.id, text: "go on" })).ok).toBe(true);
   });
 
-  it("an interrupted last session can't be continued, and a closed thread takes no reply", async () => {
+  it("a last session the owner dismissed can't be continued, and a closed thread takes no reply", async () => {
     const { deps, fake, ws } = env();
     const started = await startRequirementThread(deps, { workspaceId: ws, text: "first" });
     if (!started.ok) throw new Error("not started");
-    fake.end(300, "interrupted");
+    fake.end(300, "abandoned");
     await flush();
     expect(await replyRequirementThread(deps, { threadId: started.thread.id, text: "again" })).toMatchObject({ ok: false, error: "not_continuable" });
     expect(closeRequirementThread(deps, started.thread.id)).toMatchObject({ ok: true, thread: { status: "closed" } });

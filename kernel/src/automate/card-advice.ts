@@ -37,6 +37,7 @@
 //   and recorded `by: owner`, `via: recommended`, so an owner-only gate stays owner-decided.
 //
 // Advice is untrusted model text (invariant 3): checked, stored and shown, never run. It decides nothing.
+import { projectOfLaneRun } from "../loomwright/removed-project.js";
 import { ownerStopSince } from "../loomwright/lane-owner-stop.js";
 import { z } from "zod";
 import { CARD_ADVICE_EVENT, cardAdviceOf, recordCardAdvice, shownAdviceOf } from "../approvals/advice.js";
@@ -142,13 +143,7 @@ export function cardProject(store: Store, c: Pick<HeldCard, "requesting_session"
   }
   const p = c.payload;
   if (p.source !== "lane-question" || typeof p.lane_run !== "number" || typeof p.lane !== "string" || typeof p.tool_use_id !== "string" || typeof p.parent_run_id !== "string") return undefined;
-  const checkout = store.prepare<[number], string>("SELECT checkout FROM lane_runs WHERE id = ?").pluck().get(p.lane_run);
-  if (checkout === undefined) return undefined;
-  const want = resolvedPath(checkout);
-  const ws = store
-    .prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id")
-    .all()
-    .find((w) => resolvedPath(w.path) === want);
+  const ws = projectOfLaneRun(store, p.lane_run);
   if (ws === undefined) return undefined;
   const manager = projectManager(store, ws.id)?.manager;
   if (manager === undefined) return undefined;

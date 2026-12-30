@@ -926,6 +926,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `${sessionNo(r)} wrote output (${from === to ? `entry ${from}` : `entries ${from}–${to}`}).`;
   },
   session_reap_deferred: (p, r) => `${sessionNo(r)} could not be reaped yet${withText(words(reader(p)("reason")), ": ")}.`,
+  notifications_set: (p) => `Notifications were turned ${fields(p).on === true ? "on" : "off"}.`,
   fence_set: (p) => (reader(p)("sessions") === "off" ? "The fence around Studio's saved keys was turned off." : "The fence around Studio's saved keys was turned on."),
   session_unfenced: (p, r) => {
     const why = reader(p)("reason");

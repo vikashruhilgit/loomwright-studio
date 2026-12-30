@@ -617,10 +617,9 @@ describe("the preferences channels", () => {
   });
 
   it("answers the window's get and applies its valid set", async () => {
-    await expect(call("studio:prefs:get", owner())).resolves.toEqual({ launchAtLogin: { enabled: false, status: "not-registered" }, notifications: true, theme: "dark" });
+    await expect(call("studio:prefs:get", owner())).resolves.toEqual({ launchAtLogin: { enabled: false, status: "not-registered" }, theme: "dark" });
     await expect(call("studio:prefs:set", owner(), { launchAtLogin: true, theme: "light" })).resolves.toEqual({
       launchAtLogin: { enabled: true, status: "enabled" },
-      notifications: true,
       theme: "light",
     });
     expect(electron.os.loginSets).toEqual([{ openAtLogin: true }]);

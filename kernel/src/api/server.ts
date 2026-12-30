@@ -53,6 +53,7 @@ import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
 import { isCleanupModeWrite } from "../loomwright/cleanup-mode.js";
 import { isPathListWrite } from "../loomwright/path-lists.js";
+import { isWorkspaceWrite } from "../console/workspaces.js";
 import { isItemRefreshWrite } from "../loomwright/item-refresh.js";
 import { isLaneDefaultWrite } from "../loomwright/lane-default.js";
 import { isLaneParallelWrite } from "../loomwright/lane-parallel.js";
@@ -62,6 +63,7 @@ import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
 import { isVoiceApprovalPath } from "../console/voice-approval.js";
 import { isFenceWrite } from "../fence/setting.js";
+import { isNotificationsWrite } from "../gui/settings.js";
 import { isGatewayWrite } from "../gateway/routes.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
@@ -952,6 +954,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       send(res, 403, { error: "session_refused", message: "the lanes-at-once default is the owner's to set: a session can only propose a value" });
       return;
     }
+    if (isWorkspaceWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D313: which projects are saved is the owner's; a kernel-started session never adds, removes or brings one back.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the saved projects are the owner's, in Settings: a session can't add, remove or bring back one" });
+      return;
+    }
     if (isItemRefreshWrite(req.method, path) && seenClientOf(req.headers) === "session") {
       // D193: keeping a project's item list fresh is the owner's switch; a kernel-started session may only propose it.
       req.resume();
@@ -968,6 +976,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D235: the fence around the owner's keys is the owner's alone.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the fence is the owner's to turn on or off: a session can't" });
+      return;
+    }
+    if (isNotificationsWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D313: whether Studio may show pop-ups is the owner's alone.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "notifications are the owner's to turn on or off: a session can't" });
       return;
     }
     if (isVoiceApprovalPath(path) && seenClientOf(req.headers) === "session") {

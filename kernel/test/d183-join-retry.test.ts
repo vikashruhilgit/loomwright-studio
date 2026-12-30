@@ -114,7 +114,7 @@ function deps(run: ScriptRun): CockpitActionDeps {
     store,
     now: () => clock,
     targetOf: (id) => (id === ws ? ({ workspace: { id: ws, path: workspace, repo: REPO }, installPath: install, contract: contract() } satisfies CockpitTarget) : { error: "workspace_unknown", message: "no" }),
-    sessions: { startSession: () => Promise.reject(new Error("never")), getSession: (id: number) => (id === COORD ? ({ id, status: "completed" } as never) : undefined) },
+    sessions: { startSession: () => Promise.reject(new Error("never")), resumeSession: () => Promise.reject(new Error("never")), getSession: (id: number) => (id === COORD ? ({ id, status: "completed" } as never) : undefined) },
     wrightSettings: () => ({ model: "m", permissionMode: "default" }),
     readRunState: (c) => readRunState(c),
     killSwitchEngaged: () => false,

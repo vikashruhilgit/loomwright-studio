@@ -17,6 +17,7 @@ import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js"
 import { recoverAsks } from "./loomwright/doing-ask.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
 import { WRIGHT_ID, readAgentSettings } from "./agents/settings.js";
+import { closeDeadRuns } from "./playbooks/runs.js";
 import type { AgentLimits } from "./agents/settings.js";
 import { ensureApiToken } from "./api/token.js";
 import { isKillSwitchEngaged } from "./api/kill-switch.js";
@@ -665,6 +666,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     );
     sessions = manager;
     await manager.reapOrphans();
+    // D313: a playbook run whose session ended with the last kernel is ended too, before the loop runs its queued events.
+    closeDeadRuns(store, now());
     // D70: the machine watch reads the System health page's own sampler, not the os-only stub.
     setMachineHealthSource(healthWatchSource(HEALTH_SAMPLER, store, () => manager.loomwrightStatus()));
     // 28o: no session is live yet, so a question card still pending from before this start can never be answered.

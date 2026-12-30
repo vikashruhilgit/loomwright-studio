@@ -142,6 +142,7 @@ describe("the console contribution", () => {
       "GET /workspaces",
       "POST /workspaces",
       "POST /workspaces/:id/remove",
+      "POST /workspaces/:id/restore",
       "GET /away",
       "PUT /away",
       "POST /away/off",
@@ -343,6 +344,7 @@ describe("the console contribution", () => {
       { method: "GET", path: "/workspaces" },
       { method: "POST", path: "/workspaces" },
       { method: "POST", path: "/workspaces/:id/remove" },
+      { method: "POST", path: "/workspaces/:id/restore" },
     ]);
     // D51's part: exactly the four away routes, the one verb and the one due work, and nothing else: no tools or handlers.
     expect(Object.keys(awayPart).sort()).toEqual(["dueWork", "handlers", "name", "routes", "subcommands", "tools"]);
@@ -509,7 +511,7 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
     unregister.push(
       registerLoomwrightCockpit(store, {
         now: () => new Date("2026-12-03T10:00:00.000Z"),
-        sessions: { startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+        sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
         wrightSettings: () => undefined,
         baseEnv: {},
         resolveInstall: () => ({ installPath: join(tmp, "install"), contract: contract as never }),

@@ -26,7 +26,7 @@ import { migrations } from "../src/store/migrations/index.js";
 import { savedWorkspaces } from "../src/store/migrations/024_saved_workspaces.js";
 import { playbookTargetRepo } from "../src/store/migrations/025_playbook_target_repo.js";
 import { authProviderRejection } from "../src/store/migrations/026_auth_provider_rejection.js";
-import { LOOMWRIGHT_COCKPIT_TABLES, loomwrightCockpit, readLoomwrightActionMode } from "../src/store/migrations/027_loomwright_cockpit.js";
+import { loomwrightCockpit, readLoomwrightActionMode } from "../src/store/migrations/027_loomwright_cockpit.js";
 import { loomwrightModeReset } from "../src/store/migrations/028_loomwright_mode_reset.js";
 import { DB_FILENAME, Store } from "../src/store/store.js";
 import { stubProvider, unexpectedAbandon } from "./session-fakes.js";
@@ -106,13 +106,13 @@ describe("migration 24: saved_workspaces", () => {
   const cols = (s: Store): unknown[] => s.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info('saved_workspaces')").all();
 
   it("is version 24, named saved_workspaces, directly below 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration); creates the table with exactly its columns, path UNIQUE, and no SQL trigger", () => {
-    expect(migrations.at(-38)).toBe(savedWorkspaces);
-    expect(migrations.at(-37)).toBe(playbookTargetRepo);
-    expect(migrations.at(-36)).toBe(authProviderRejection);
-    expect(migrations.at(-35)).toBe(loomwrightCockpit);
-    expect(migrations.at(-34)).toBe(loomwrightModeReset);
+    expect(migrations.at(-39)).toBe(savedWorkspaces);
+    expect(migrations.at(-38)).toBe(playbookTargetRepo);
+    expect(migrations.at(-37)).toBe(authProviderRejection);
+    expect(migrations.at(-36)).toBe(loomwrightCockpit);
+    expect(migrations.at(-35)).toBe(loomwrightModeReset);
     expect([savedWorkspaces.version, savedWorkspaces.name]).toEqual([24, "saved_workspaces"]);
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([61, "doing_asks"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([62, "removed_workspaces"]);
     expect(cols(store)).toEqual([
       { name: "id", type: "INTEGER", notnull: 0, pk: 1 },
       { name: "path", type: "TEXT", notnull: 1, pk: 0 },
@@ -136,7 +136,7 @@ describe("migration 24: saved_workspaces", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 24");
     db.close();
     store = new Store({ dataDir });
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([61, "doing_asks"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([62, "removed_workspaces"]);
     expect(tableRows()).toEqual(before);
   });
 });
@@ -252,61 +252,7 @@ describe("POST /workspaces/:id/remove (AC3)", () => {
     expect((await remove(String(row.id))).status).toBe(404);
   });
 
-  it("deletes the workspace's Loomwright cockpit rows with it, so a different folder that reuses the id reads manual and inherits nothing", async () => {
-    const a = saved(await add(checkout(join(tmp, "a"), ["https://github.com/o/a.git"]))).workspace;
-    const other = saved(await add(checkout(join(tmp, "o"), ["https://github.com/o/o.git"]), T2)).workspace;
-    const seed = (id: number): void => {
-      store.prepare("INSERT INTO loomwright_action_modes (workspace_id, action, mode, set_at, set_by) VALUES (?, 'lane-remove', 'auto', ?, 'owner')").run(id, T1.toISOString());
-      store
-        .prepare("INSERT INTO loomwright_report_results (workspace_id, report, source, plugin_version, started_at, status) VALUES (?, 'janitor', 'pinned', '18.3.0', ?, 'ok')")
-        .run(id, T1.toISOString());
-      store
-        .prepare("INSERT INTO loomwright_action_runs (workspace_id, action, started_by, mode_at_start, status, started_at) VALUES (?, 'lane-remove', 'owner', 'auto', 'done', ?)")
-        .run(id, T1.toISOString());
-    };
-    seed(a.id);
-    seed(other.id);
-    const count = (table: string, id: number): number => store.prepare<[number], number>(`SELECT count(*) FROM ${table} WHERE workspace_id = ?`).pluck().get(id) as number;
-
-    // Remove the highest id so SQLite hands it out again.
-    const top = Math.max(a.id, other.id);
-    const keep = top === a.id ? other : a;
-    expect(readLoomwrightActionMode(store, top, "lane-remove")).toBe("auto");
-    expect((await remove(String(top))).status).toBe(200);
-    for (const table of LOOMWRIGHT_COCKPIT_TABLES) {
-      expect(count(table, top), table).toBe(0);
-      expect(count(table, keep.id), table).toBe(1);
-    }
-
-    const b = saved(await add(checkout(join(tmp, "b"), ["https://github.com/o/b.git"]), T2)).workspace;
-    expect(b.id).toBe(top);
-    expect(b.repo).toBe("o/b");
-    expect(readLoomwrightActionMode(store, b.id, "lane-remove")).toBe("manual");
-    expect(readLoomwrightActionMode(store, keep.id, "lane-remove")).toBe("auto");
-  });
-
-  it("never re-issues a removed workspace's top action-run id to another workspace's next run", async () => {
-    const a = saved(await add(checkout(join(tmp, "a"), ["https://github.com/o/a.git"]))).workspace;
-    const other = saved(await add(checkout(join(tmp, "o"), ["https://github.com/o/o.git"]), T2)).workspace;
-    const startRun = (workspaceId: number): number =>
-      Number(
-        store
-          .prepare("INSERT INTO loomwright_action_runs (workspace_id, action, started_by, mode_at_start, status, started_at) VALUES (?, 'lane-remove', 'owner', 'ask', 'queued', ?)")
-          .run(workspaceId, T1.toISOString()).lastInsertRowid,
-      );
-    const first = startRun(a.id);
-    const stale = startRun(other.id); // the top run id, held by a caller
-    expect(stale).toBeGreaterThan(first);
-
-    expect((await remove(String(other.id))).status).toBe(200);
-    expect(store.prepare("SELECT count(*) FROM loomwright_action_runs WHERE id = ?").pluck().get(stale)).toBe(0);
-    const next = startRun(a.id);
-    expect(next).toBeGreaterThan(stale);
-    // The stale id resolves to nothing, never to workspace a's run.
-    expect(store.prepare("SELECT workspace_id FROM loomwright_action_runs WHERE id = ?").get(stale)).toBeUndefined();
-  });
-
-  it("removing a workspace with no cockpit rows still removes it", async () => {
+  it("removes a workspace that has nothing else", async () => {
     const row = saved(await add(checkout(join(tmp, "r"), ["https://github.com/o/r.git"]))).workspace;
     expect(await remove(String(row.id))).toEqual({ status: 200, body: { removed: row.id } });
     expect(rowCount()).toBe(0);
@@ -457,6 +403,7 @@ describe("only the owner writes the list (AC7)", () => {
       ["console", "GET", "/workspaces", undefined],
       ["console", "POST", "/workspaces", undefined],
       ["console", "POST", "/workspaces/:id/remove", undefined],
+      ["console", "POST", "/workspaces/:id/restore", undefined],
       ["console", "GET", "/workspaces/copies", undefined],
       ["console", "POST", "/workspaces/copies", undefined],
       ["console", "POST", "/workspaces/copies/stop", undefined],

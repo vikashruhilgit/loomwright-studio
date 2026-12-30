@@ -222,6 +222,7 @@ describe("the sentences", () => {
       ["wright_access_taken_back", { access: "open_screens", by: "owner", approval_id: null }, "You stopped Wright opening screens.", {}],
       ["screen_open_asked", { place: { screen: "loomwright", project: 1, tab: "lanes", run: "automate-1", item: { kind: "lane", id: "L34" } }, message_id: 4 }, "Wright asked your window to open Lane L34.", {}],
       ["approval_decided", { id: 8, decision: "once", by: "owner", client: "app", via: "voice", action: "send an email" }, "Approval 8 was once by owner, by voice, in app · send an email.", {}],
+      ["notifications_set", { on: false }, "Notifications were turned off.", {}],
       ["voice_approval_set", { on: true }, "Approving cards by voice was turned on.", {}],
       ["voice_approval_wrong", { id: 8, talk: "x" }, "Something other than the approval phrase was said to card #8, so it was not approved.", {}],
       ["approval_decided", { id: 12, decision: "denied", settled_elsewhere: true }, "The kernel withdrew approval 12: you settled what it asked in Settings.", {}],

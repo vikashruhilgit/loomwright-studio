@@ -69,7 +69,7 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import type { Store } from "../store/store.js";
-import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
+import { projectBlock } from "./removed-project.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { AUTOMATE_RUN_KEY, latestRunSessionOf, runLaunchOf } from "../automate/run-sessions.js";
 import { liveRunSessions } from "../automate/run-queue.js";
@@ -123,8 +123,6 @@ export const LANE_STATES_EVENT = "lane_states_seen";
 export const KERNEL_STARTED_AT: Date = new Date(Date.now() - Math.round(process.uptime() * 1000));
 /** The queue `source_ref` prefix of a wake (`lw-coordinator-wake:<lane_run>:<n>`). */
 export const COORDINATOR_WAKE_REF = "lw-coordinator-wake";
-/** The cockpit command whose Automate mode the wake respects (`../loomwright/actions.ts` `PAGE_RUN_COMMAND`). */
-const AUTOMATE_ACTION = "automate";
 
 /** Lane states in which the lane is working: no wake (`lane-wait`'s live set, less `answer_pending` and `held_for_load`). */
 export const LANE_WORKING_STATES: readonly string[] = Object.freeze(["created", "running"]);
@@ -486,13 +484,6 @@ function isFreshKey(key: string, seen: ReadonlySet<string>, ever: ReadonlySet<st
   return !seen.has(key) && !(isMergeKey(key) && ever.has(key));
 }
 
-/** The saved workspace a linked run's Automate mode is read from: its launch's `workspace_id`, else the checkout's. */
-function workspaceOf(store: Store, run: LaneRunRow, launchRun: Readonly<Record<string, unknown>>): number | undefined {
-  if (typeof launchRun.workspace_id === "number") return launchRun.workspace_id;
-  const want = resolve(run.checkout);
-  return store.prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id").all().find((w) => resolve(w.path) === want)?.id;
-}
-
 /** Whether the run file still reads `running` (its own read, beside `lane-status`'s `run_status`). */
 function runFileRunning(checkout: string, runId: string): boolean {
   try {
@@ -531,9 +522,7 @@ export function wakeBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
   if (state.lock.held) return "run_lock_held";
   const launch = runLaunchOf(store, run.coordinator_session);
   if (launch === undefined) return "no_kernel_launch";
-  const ws = workspaceOf(store, run, launch.run);
-  if (ws !== undefined && readLoomwrightActionMode(store, ws, AUTOMATE_ACTION) === "manual") return "automate_mode_manual";
-  return undefined;
+  return projectBlock(store, run.checkout, typeof launch.run.workspace_id === "number" ? launch.run.workspace_id : undefined);
 }
 
 /**

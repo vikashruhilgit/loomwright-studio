@@ -345,7 +345,7 @@ export function offerManagerSetup(store: Store, workspaceId: number, at: Date): 
   const ws = savedWorkspace(store, workspaceId);
   if (ws === undefined) return false;
   const earlier = offersOf(store, workspaceId).length;
-  const existing = store.prepare<[], string>("SELECT DISTINCT manager FROM loomwright_project_crew ORDER BY manager").pluck().all();
+  const existing = store.prepare<[], string>("SELECT DISTINCT manager FROM loomwright_project_crew WHERE workspace_id IN (SELECT id FROM saved_workspaces) ORDER BY manager").pluck().all();
   const proposal =
     existing.length > 0
       ? `Propose ${existing.join(" or ")}, already a Manager of another project, unless the owner wants a different one: the owner assigns an existing Manager on the Loomwright page with one click (Use <name>), so draft a new charter only if the owner asks for one`

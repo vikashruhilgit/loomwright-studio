@@ -26,6 +26,7 @@ describe("CONTRACT_ROUTES", () => {
       "PUT /automate/wake-stop d162",
       "PUT /settings/auth-provider d42",
       "PUT /settings/runs-auth-provider lq8",
+      "PUT /settings/notifications d313",
       "PUT /settings/api-key d42",
       "PUT /automate/run-queue/limit lq1",
       "PUT /automate/lane-watchdog d87",

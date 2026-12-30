@@ -981,7 +981,18 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
     played = { playbook, pb, caller };
   } else {
     const refused = pageRunRefusal(store, run.workspace_id, run.agent, run.checkout);
-    if (refused !== undefined) return skip(refused);
+    if (refused !== undefined) {
+      // D313: the owner decided a card of a removed project's run: say that nothing came of it.
+      if (queuedContinuation !== undefined && refused.startsWith("workspace_not_saved:")) {
+        const { path } = store.prepare<[number], { path: string }>("SELECT path FROM removed_workspaces WHERE id = ?").get(run.workspace_id) ?? { path: run.checkout };
+        recordNotification(
+          store,
+          { source: RUN_ANSWER_SOURCE, title: "Your decision changed nothing: its project was removed", body: `Session ${queuedContinuation.session} waited for it, but its run can't go on while ${path} is removed from Studio.`.slice(0, MAX_NOTIFICATION_BODY) },
+          new Date(),
+        );
+      }
+      return skip(refused);
+    }
   }
 
   const read = readAgentSettings(store.dataDir, run.agent);
