@@ -2147,6 +2147,13 @@ export interface PlaybookRun {
    * agent: data, shown as text, never interpreted. Absent on every other run (and from a kernel older than 28d).
    */
   readonly deferred_reason?: string;
+  /** D313, on a run that failed, parked or waits to start: why, in the kernel's plain words (an unknown reason as stored: data). */
+  readonly why?: string;
+  /**
+   * D313, beside `why`: when it is tried again, `at` null for never by itself. `try` is this same run, `check` the next
+   * poll (its item, if it still matches), `schedule` the playbook's next run. Absent when a later run took its place.
+   */
+  readonly again?: { readonly at: IsoTime | null; readonly how: "try" | "check" | "schedule" | null };
 }
 
 export interface PlaybookRunsQuery {

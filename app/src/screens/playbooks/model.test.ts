@@ -19,6 +19,8 @@ import {
   newestRelevantEventId,
   pendingEnableApproval,
   runDeferredText,
+  runWaits,
+  runWhyText,
   runItemText,
   runKindWord,
   runStatusWord,
@@ -263,6 +265,17 @@ describe("runs", () => {
     expect(runDeferredText({ status: "deferred" })).toBe("Deferred, the next poll wakes it again");
     expect(runDeferredText({ status: "deferred", deferred_reason: "live‮ evil" })).not.toContain("‮");
     expect(runDeferredText({ status: "done", deferred_reason: "ignored" })).toBe("");
+  });
+
+  it("D313: a run that failed or waits says why, and when it is tried again", () => {
+    const at = (iso: string): string => `at ${iso}`;
+    expect(runWhyText({ why: "GitHub isn't connected.", again: { at: "T", how: "check" } }, at)).toBe("GitHub isn't connected. It's tried again at the next check, at T, if it still matches.");
+    expect(runWhyText({ why: "Its agent was turned off.", again: { at: "T", how: "schedule" } }, at)).toBe("Its agent was turned off. The next run is at T.");
+    expect(runWhyText({ why: "Studio is paused.", again: { at: "T", how: "try" } }, at)).toBe("Studio is paused. It's tried again at T.");
+    expect(runWhyText({ again: { at: null, how: null } }, at)).toBe("It isn't tried again by itself.");
+    expect(runWhyText({ why: "live\u202e evil" }, at)).not.toContain("\u202e");
+    expect(runWhyText({}, at)).toBe("");
+    expect([runWaits({ status: "running", why: "Studio is paused." }), runWaits({ status: "running" }), runWaits({ status: "failed", why: "x" })]).toEqual([true, false, false]);
   });
 
   it("shows a run's tokens as counted, and 'not counted yet' while it has none", () => {

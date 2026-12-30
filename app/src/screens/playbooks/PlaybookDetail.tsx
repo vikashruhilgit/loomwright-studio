@@ -41,6 +41,8 @@ import {
   modeSavedText,
   wentOffline,
   runDeferredText,
+  runWaits,
+  runWhyText,
   runItemText,
   runKindWord,
   runTokensText,
@@ -142,7 +144,7 @@ function RunsSection({ playbookId, runs }: { readonly playbookId: number; readon
           {shown.map((run) => (
             <li key={run.id} data-testid={IDS.run} data-run={run.id}>
               <span>
-                <RunStatus status={run.status} />
+                <RunStatus status={runWaits(run) ? "waiting" : run.status} />
                 <b>{runKindWord(run.kind)}</b>
                 <span className="pb-spacer" />
                 <time className="pb-cap" dateTime={run.started}>
@@ -154,6 +156,11 @@ function RunsSection({ playbookId, runs }: { readonly playbookId: number; readon
               {runDeferredText(run) === "" ? null : (
                 <span className="pb-cap" data-testid="pb-run-deferred">
                   {runDeferredText(run)}
+                </span>
+              )}
+              {runWhyText(run, when) === "" ? null : (
+                <span className="pb-cap" data-testid="pb-run-why">
+                  {runWhyText(run, when)}
                 </span>
               )}
             </li>

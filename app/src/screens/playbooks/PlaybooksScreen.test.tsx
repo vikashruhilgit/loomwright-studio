@@ -378,6 +378,17 @@ describe("AC4: every field, who set it, and 'not set'", () => {
     expect(within(row).getByTestId("pb-run-deferred").textContent).toBe("Deferred, the next poll wakes it again: a /automate run is live");
   });
 
+  it("D313: a failed run says why and when it is tried again, and one that waits isn't called running", async () => {
+    const base = standard();
+    const again = { at: "2026-12-30T10:05:00.000Z", how: "check" as const };
+    await mountLoaded({ ...base, runs: { 1: [], 2: [run(14, 2, { status: "running", why: "Its agent reached its limit for today." }), run(13, 2, { status: "failed", why: "Studio stopped while it ran.", again })] } });
+    await openDetail("Weekly changelog");
+    const rows = within(screen.getByTestId(IDS.runs)).getAllByTestId(IDS.run);
+    expect(within(rows[0]!).getByText("waiting")).toBeTruthy();
+    expect(within(rows[0]!).getByTestId("pb-run-why").textContent).toBe("Its agent reached its limit for today.");
+    expect(within(rows[1]!).getByTestId("pb-run-why").textContent).toMatch(/^Studio stopped while it ran\. It's tried again at the next check, .+, if it still matches\.$/);
+  });
+
   it("the detail shows the same fields, the trigger and the tokens counted, with the run status in words beside each dot", async () => {
     await mountLoaded();
     await openDetail("Review PRs");

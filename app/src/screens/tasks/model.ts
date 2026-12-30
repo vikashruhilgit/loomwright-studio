@@ -22,6 +22,7 @@
 import type { EventFrame, PausedRunView, PlaybookRun, SessionSummary, TaskBoardGroup, TaskBoardItem, TaskBoardKind, TruncatedEventFrame } from "../../api/contract";
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { printable } from "../approvals/printable";
+import { runWhyText } from "../playbooks/model";
 import { sessionTitle } from "../sessions/model";
 import { countText, dateText, timeText } from "../../components/format";
 
@@ -424,6 +425,8 @@ export function factsOf(item: TaskBoardItem, now: number, session?: SessionSumma
       const why = typeof run.deferred_reason === "string" && run.deferred_reason !== "" ? `${printable(run.deferred_reason)} · ` : "";
       add("Deferred", `${why}the next poll wakes it again`);
     }
+    // D313: why it failed, parked or waits, and when it is tried again.
+    add("Why", run === undefined ? null : runWhyText(run, (iso) => whenText(iso, now)));
     add("Run kind", run === undefined ? null : printable(run.kind));
     add("Version", run === undefined ? null : `v${run.version}`);
     add("Tokens", item.tokens === null ? null : tokensText(item.tokens));
