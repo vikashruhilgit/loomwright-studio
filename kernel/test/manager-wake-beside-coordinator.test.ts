@@ -301,6 +301,15 @@ describe("the Manager calls a run stalled only when nothing will resume it (D78)
     expect(wakeOf(`lw-manager-stop:${coordinator}`).text).toContain("Nothing is set to resume this run without the owner");
   });
 
+  it("a run whose every item left is in another run is never called stalled (D298)", () => {
+    const coordinator = runSession("completed");
+    writeFileSync(join(runDir(), `${RUN}.md`), `# Automate Run: ${RUN}\n## Status: paused\n## Current\n- item: null | status: null | pr: null | branch: null\n- pause_reason: claimed_elsewhere\n`);
+    wakeManagersOnRunEvents(store, clock, CATALOG);
+    const { text } = wakeOf(`lw-manager-stop:${coordinator}`);
+    expect(text).toContain("This run did not fail and is not stalled: every item it has left is being built in another run.");
+    expect(text).not.toContain("you may tell the owner it is stalled");
+  });
+
   it("the owner's Stop of the coordinator disarms the watcher: the run is the owner's again", () => {
     const coordinator = runSession("completed");
     linkLanes(coordinator);

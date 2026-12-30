@@ -104,6 +104,7 @@ import type { RunLaunch } from "../automate/run-sessions.js";
 import { beginCheckoutWork, checkoutWorkBlockIn, endDiscard } from "../automate/discard-guard.js";
 import { closeRunForLoomwright } from "../loomwright/run-close.js";
 import type { LoomwrightRetire } from "../loomwright/run-close.js";
+import type { HeldElsewhere } from "../automate/held-elsewhere.js";
 import type { GuiPart } from "./types.js";
 import { sinceWrite } from "../store/since-write.js";
 
@@ -175,6 +176,8 @@ export interface PausedRunView {
    * `parked` for every other listed run: it waits on the owner, or every lane has settled and the run needs a Resume.
    */
   readonly board_column: BoardColumn;
+  /** D298: only while every item the run has left is in another run: which run has what (run-file text, untrusted), and what that run is doing. */
+  readonly held_elsewhere?: HeldElsewhere;
 }
 
 /** D129: the Tasks board column a listed run belongs in (`PausedRunView.board_column`). */

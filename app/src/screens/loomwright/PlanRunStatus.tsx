@@ -13,6 +13,8 @@ import type { Failure } from "../../components/Failure/failure-model";
 import { safe } from "../settings/model";
 import { blockText, laneFraming, ParkedRunCard, parkedLanesText, resumeFailure, RunReply, SessionReport, sessionReportHead } from "../tasks/ParkedRunCard";
 import type { AvatarAgent } from "../../components/Avatar/Avatar";
+import { HeldElsewhereLines } from "./HeldElsewhereLines";
+import { CLAIMED_ELSEWHERE } from "./held-elsewhere";
 import { laneTallyText, waveProgressText } from "./planRun";
 import type { PlanRunState } from "./planRun";
 import { StartButton } from "./PageStart";
@@ -107,7 +109,11 @@ export function PlanRunBody({ state, plan, start, calls, workspace }: { readonly
           {progress}
         </p>
       )}
-      {state.kind === "parked" && state.run.pause_reason !== null ? <p className="loomwright-problem" data-testid="loomwright-plan-run-reason">{`${state.run.stranded ? "Stranded" : "Paused"}: ${safe(state.run.pause_reason)}`}</p> : null}
+      {state.kind === "parked" && !state.run.stranded && state.run.pause_reason === CLAIMED_ELSEWHERE ? (
+        <p data-testid="loomwright-plan-run-reason">
+          <HeldElsewhereLines held={state.run.held_elsewhere} />
+        </p>
+      ) : state.kind === "parked" && state.run.pause_reason !== null ? <p className="loomwright-problem" data-testid="loomwright-plan-run-reason">{`${state.run.stranded ? "Stranded" : "Paused"}: ${safe(state.run.pause_reason)}`}</p> : null}
       {state.kind === "parked" && !state.run.stranded && state.run.pause_reason === null && laneFraming(state.run) === "parked" ? (
         <p className="loomwright-quiet" data-testid="loomwright-plan-run-reason">{`Its coordinator ended while its lanes wait for it: ${parkedLanesText(state.run.parked_lanes ?? [])}. Resume wakes the coordinator.`}</p>
       ) : null}

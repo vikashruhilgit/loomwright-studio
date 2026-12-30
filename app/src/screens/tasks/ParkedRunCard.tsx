@@ -53,6 +53,8 @@ import type { Failure } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
 import { Icon } from "../../components/icons";
 import { printable } from "../approvals/printable";
+import { HeldElsewhereLines } from "../loomwright/HeldElsewhereLines";
+import { CLAIMED_ELSEWHERE } from "../loomwright/held-elsewhere";
 import { lanesLink } from "../loomwright/route";
 import { foldTries, putOffWords, rowCounts, triesWords } from "../loomwright/lane-tries";
 import { DiscardAttempt } from "./DiscardAttempt";
@@ -488,6 +490,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
           </span>
         )}
         <span className="tasks-card-why" data-testid="parked-run-reason">
+          {!run.stranded && run.pause_reason === CLAIMED_ELSEWHERE ? <HeldElsewhereLines held={run.held_elsewhere} /> : null}
           {laned && counts !== null ? (
             <LaneSummaryLine counts={counts} workspace={run.workspace_id ?? null} runId={run.run_id} />
           ) : framing === "running"
@@ -496,7 +499,9 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             ? `Lanes waiting for its coordinator: ${parkedLanesText(run.parked_lanes ?? [])}`
             : run.stranded
             ? "Stopped mid-item: its session ended while the run was going"
-            : run.pause_reason === null
+            : run.pause_reason === CLAIMED_ELSEWHERE
+              ? null
+              : run.pause_reason === null
               ? "Paused"
               : `Paused: ${printable(run.pause_reason)}`}
         </span>

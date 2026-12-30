@@ -47,6 +47,8 @@ import { isLaneDirOf, isRunId, psRead, readLaneTable, readLanesOf, shownLaneStat
 import { countsWithTries, readLaneTries } from "../loomwright/lane-tries.js";
 import type { LanePutOff } from "../loomwright/lane-tries.js";
 import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
+import { CLAIMED_ELSEWHERE, heldElsewhere, heldItemsOf } from "./held-elsewhere.js";
+import type { HeldElsewhere, HeldItem } from "./held-elsewhere.js";
 import { oneLine } from "./text-rules.js";
 
 /** The title line that makes a file in `.supervisor/automate/` a run file. */
@@ -105,6 +107,8 @@ export interface RunFile {
   readonly lane_of?: { readonly parent_run_id: string; readonly lane: string };
   /** A parallel run's every lane, in table order, as its card shows them (`RunLane`); absent with no lane row. */
   readonly lane_runs?: readonly RunLane[];
+  /** D298: with `pause_reason: claimed_elsewhere`, what its last park line says is held, and by which run. */
+  readonly held?: readonly HeldItem[];
 }
 
 /**
@@ -253,7 +257,9 @@ export function parseRunFile(runId: string, text: string): RunFile | undefined {
   const lines = text.split(/\r?\n/);
   const first = lines[0] ?? "";
   if (!first.startsWith(RUN_FILE_TITLE)) return undefined;
-  return { run_id: runId, title: clean(first.slice(RUN_FILE_TITLE.length)), status: statusOf(lines), current: currentOf(lines), pause_reason: pauseReasonOf(lines) };
+  const pause_reason = pauseReasonOf(lines);
+  const held = pause_reason === CLAIMED_ELSEWHERE ? heldItemsOf(lines) : [];
+  return { run_id: runId, title: clean(first.slice(RUN_FILE_TITLE.length)), status: statusOf(lines), current: currentOf(lines), pause_reason, ...(held.length === 0 ? {} : { held }) };
 }
 
 /** Whether `pid` names a live process (`kill -0`: a process we may not signal is alive too). */
@@ -654,6 +660,8 @@ export interface PausedRun {
    * between its coordinator's turns, never `stranded`; its Resume is that coordinator's `--resume`.
    */
   readonly parked_lanes: readonly { readonly lane: string; readonly state: string }[];
+  /** D298: only while every item it has left is in another run: which run has what, and what that run is doing. */
+  readonly held_elsewhere?: HeldElsewhere;
 }
 
 /**
@@ -686,7 +694,10 @@ export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun
     // A lane's own run file is listed as a row of its parent's card, never as a run to resume or retire itself.
     .filter((r) => r.lane_of === undefined)
     .filter((r) => r.status === "paused" || (r.status === "running" && !read.lock.held))
-    .map((r) => pausedRunOf(r, isStranded(r)));
+    .map((r) => {
+      const held = heldElsewhere(r, read, isStranded);
+      return { ...pausedRunOf(r, isStranded(r)), ...(held === undefined ? {} : { held_elsewhere: held }) };
+    });
 }
 
 /**
