@@ -42,7 +42,7 @@ export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, 
 export const mayHaveOwnTabs = (isPackaged: boolean, platform: NodeJS.Platform): boolean => !isPackaged || platform === "darwin";
 
 /** The owner's tabs. Nothing starts until the owner opens an address. No one else gets hold of it. */
-export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, options: Pick<OwnerBrowserOptions, "window" | "tell" | "menu" | "search">): OwnerBrowser {
+export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, options: Pick<OwnerBrowserOptions, "window" | "tell" | "menu" | "search" | "leave">): OwnerBrowser {
   const seam = browserTestSeam(env, isPackaged);
   return createOwnerBrowser(seam === undefined ? options : { ...options, lookup: seam.lookup, testPort: seam.testPort });
 }

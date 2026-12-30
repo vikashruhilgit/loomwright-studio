@@ -253,6 +253,15 @@ describe("when there is no page", () => {
     expect(did).toEqual([{ do: "dismiss", tab: 1 }]);
   });
 
+  it("a window that was held back says where it leads, and the owner opens it or doesn't", () => {
+    draw({ tabs: [{ ...BOATS, trouble: { reason: "window", instead: false, site: "https://harbour-map.example" } }], open: 1 });
+    const note = page.getByTestId("own-note");
+    expect(note.textContent).toContain("This page wants to open a window. It leads to harbour-map.example");
+    fireEvent.click(within(note).getByRole("button", { name: "Open it" }));
+    fireEvent.click(within(note).getByRole("button", { name: "Not now" }));
+    expect(did).toEqual([{ do: "open-window", tab: 1, site: "https://harbour-map.example" }, { do: "dismiss", tab: 1 }]);
+  });
+
   it("there are words for every reason", () => {
     for (const reason of OWN_TAB_REASONS) expect(troubleText(reason).every((words) => words.length > 5)).toBe(true);
   });

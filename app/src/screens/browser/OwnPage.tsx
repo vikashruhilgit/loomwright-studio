@@ -123,6 +123,23 @@ function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTa
         ) : null}
       </section>
     );
+  const { site } = tab.trouble;
+  if (site !== undefined)
+    return (
+      <div className="own-note" role="alert" data-testid="own-note">
+        <p>
+          <b>{title}.</b> It leads to {shownAddress(site)}
+        </p>
+        <div className="own-note-acts">
+          <Button size="row" onClick={() => act(api, { do: "open-window", tab: tab.id, site })}>
+            Open it
+          </Button>
+          <Button size="row" onClick={() => act(api, { do: "dismiss", tab: tab.id })}>
+            Not now
+          </Button>
+        </div>
+      </div>
+    );
   return (
     <div className="own-note" role="alert" data-testid="own-note">
       <p>

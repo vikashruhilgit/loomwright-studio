@@ -5699,12 +5699,14 @@ export interface StudioBridge {
 }
 
 /** Why a page of the owner's isn't there, or why something it asked for didn't happen. Fixed words: never a site's. */
-export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs"] as const;
+export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window"] as const;
 export type OwnTabReason = (typeof OWN_TAB_REASONS)[number];
 export interface OwnTabTrouble {
   readonly reason: OwnTabReason;
   /** There is no page to look at. Otherwise the page is as it was, and this is only said beside it. */
   readonly instead: boolean;
+  /** With `window` alone: where the window would lead, as scheme, site and port. Nothing else of what the page asked for. */
+  readonly site?: string;
 }
 
 /** One of the owner's tabs. `address` (cut when it is very long) and `title` are a site's own words: text only, and never on their way to the kernel or a log. */
@@ -5732,7 +5734,9 @@ export type OwnTabsAction =
   | { readonly do: "new" | "wright" }
   | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss"; readonly tab: number }
   /** `words`: an address, or words to search for. */
-  | { readonly do: "open"; readonly tab: number; readonly words: string };
+  | { readonly do: "open"; readonly tab: number; readonly words: string }
+  /** The window that was held back. `site` is the one the owner saw, so that another can't take its place under the press. */
+  | { readonly do: "open-window"; readonly tab: number; readonly site: string };
 
 /** A part of the window, in its own pixels, as `getBoundingClientRect` gives it. */
 export interface WindowPlace {

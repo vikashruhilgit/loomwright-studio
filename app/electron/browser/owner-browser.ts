@@ -43,6 +43,10 @@ const NO_FLOATING = "picture-in-picture=()";
 const PAGE_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-top-navigation-by-user-activation";
 /** Studio's own keys, with the key that menus use. They work while the page has the keyboard: the kill switch above all. */
 const STUDIOS_KEYS = /^[1-9jkltwr,]$/;
+/** Taken before the page sees them, so that no page keeps the owner from quitting, hiding or minimising. Windows has a key for the last alone. */
+const LEAVING: Readonly<Record<string, Leaving>> = { q: "quit", h: "hide", m: "minimise" };
+/** A held-back window's line pushes the page down, maybe under a press that was meant for the page: that press is ignored. */
+const TOO_SOON_MS = 500;
 /** With the menus' key, never part of typing: Studio's own, hiding, leaving and quitting, and that key alone. */
 const NOT_TYPING = /^(?:[1-9jkltwr,hmq]|meta|control|shift|alt)$/;
 /** How long clicks are held back after a page closed itself, and how long until that can happen again. */
@@ -56,6 +60,8 @@ const LONGEST_ADDRESS = 2_048;
 const PAUSE_MS = 900;
 /** Parts of Chromium that no page gets: drawing pages ahead, and the windows that hand a site files or folders to read and write. */
 const NOT_FOR_PAGES = "Prerender2,DocumentPictureInPictureAPI,FencedFrames,FileSystemAccess,FileSystemAccessLocal";
+
+export type Leaving = "quit" | "hide" | "minimise";
 
 export interface OwnerBrowser {
   readonly state: () => OwnTabsState;
@@ -94,6 +100,8 @@ export interface OwnerBrowserOptions {
   readonly menu: (contents: WebContents) => void;
   /** Where typed words go, asked for each search. */
   readonly search: () => SearchEngine;
+  /** The owner pressed the key for it while a page had the keyboard. */
+  readonly leave: (how: Leaving) => void;
   readonly lookup?: Lookup;
   readonly testPort?: (host: string) => number | undefined;
   readonly platform?: NodeJS.Platform;
@@ -145,6 +153,8 @@ interface Tab {
   title: string;
   loading: boolean;
   trouble: OwnTabTrouble | undefined;
+  /** The window its page wanted without a press. It counts only while `trouble` says so. */
+  heldBack: { readonly address: string; readonly opener: string; readonly at: number } | undefined;
 }
 
 /** A site's own words, for one line of Studio's: no line breaks, nothing invisible, nothing that turns the direction of reading. */
@@ -157,7 +167,7 @@ const refuse = (address: string): BrowserReason | undefined => refuseAddress(add
 const told = (reason: BrowserReason | OwnTabReason): OwnTabReason => OWN_TAB_REASONS.find((known) => known === reason) ?? "could-not-load";
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, search, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
@@ -277,6 +287,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, lookup 
     tab.page.noted = true;
     note(tab, reason);
   };
+
+  /** A window without a press isn't opened: the owner is asked, once until they press something in the page. A line that stands isn't replaced. */
+  function holdBack(tab: Tab, address: string, opener: string): void {
+    if (tab.page === undefined || tab.page.noted || tab.trouble?.reason === "window" || refuse(address) !== undefined) return;
+    tab.page.noted = true;
+    tab.heldBack = { address, opener, at: performance.now() };
+    tab.trouble = { reason: "window", instead: false, site: new URL(address).origin };
+    changed();
+  }
 
   /** Everything a store's pages are held to. No session of a store is handed out without it. */
   function lockStore({ name, origins }: Store): Session {
@@ -398,6 +417,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, lookup 
     if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter")) pressedIn(tab.page);
     if (input.type !== "keyDown" || !menuChord(input)) return;
     const key = input.key.toLowerCase();
+    const leaving = input.shift || (platform === "win32" && key !== "m") ? undefined : LEAVING[key];
+    if (leaving !== undefined) {
+      event.preventDefault();
+      // A key held down is one press: the second quit goes through without a question.
+      return input.isAutoRepeat ? undefined : leave(leaving);
+    }
     if (key === "[" || key === "]") {
       event.preventDefault();
       return go(tab, key === "[" ? "back" : "forward");
@@ -447,7 +472,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, lookup 
     contents.setWindowOpenHandler(({ url, disposition, referrer }) => {
       const own = performance.now() - page.pressed < OWN_PRESS_MS;
       page.pressed = -Infinity;
-      if (own && live()) newTab(url, tab, disposition !== "background-tab", referrer.url);
+      if (live()) own ? newTab(url, tab, disposition !== "background-tab", referrer.url) : holdBack(tab, url, referrer.url);
       return { action: "deny" };
     });
     contents.on("input-event", (_event, input) => {
@@ -588,7 +613,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, lookup 
     }
     // From a kept tab, `choose` says whether the new one stays kept. From an ordinary one it never becomes so.
     const store = after?.store.name === "kept" && address !== undefined && opener !== "" ? choose(address, opener) : stores.own;
-    const tab: Tab = { id: nextId, store, visits: new Map(), turn: 0, page: undefined, address: "", title: "", loading: false, trouble: undefined };
+    const tab: Tab = { id: nextId, store, visits: new Map(), turn: 0, page: undefined, address: "", title: "", loading: false, trouble: undefined, heldBack: undefined };
     nextId += 1;
     const at = after === undefined ? tabs.length : tabs.indexOf(after) + 1;
     // A window a page opens on an address that isn't the web says so where the owner is, and opens nothing.
@@ -628,7 +653,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, lookup 
 
   function act(raw: unknown): void {
     if (typeof raw !== "object" || raw === null) return;
-    const { do: what, tab: id, words } = raw as Record<string, unknown>;
+    const { do: what, tab: id, words, site } = raw as Record<string, unknown>;
     if (what === "new" || what === "wright" || what === "pick") next = undefined;
     if (what === "new") return newTab();
     if (what === "wright") {
@@ -650,6 +675,14 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, lookup 
       next = { tab: tab.id, ofPage: false, arrived: false };
       // The page may have chosen the address that stands there, so Enter alone doesn't take it into the kept store. Out of it, it may.
       return void load(tab, address, unchanged && tab.store === stores.own ? stores.own : choose(address));
+    }
+    if (what === "open-window") {
+      const { heldBack, trouble: said } = tab;
+      if (heldBack === undefined || said?.reason !== "window" || said.site !== site || performance.now() - heldBack.at < TOO_SOON_MS) return;
+      tab.trouble = tab.heldBack = undefined;
+      if (tab.page !== undefined) tab.page.noted = false;
+      changed();
+      return newTab(heldBack.address, tab, true, heldBack.opener);
     }
     if (what === "back" || what === "forward") return go(tab, what);
     if (tab.page?.contents.isDestroyed() === true) return;

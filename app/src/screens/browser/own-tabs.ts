@@ -99,6 +99,8 @@ const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: st
   download: ["Studio can't download files yet", "Open the page in your other browser for that."],
   "not-a-page": ["Studio can't show PDF files yet", "Open the address in your other browser for that."],
   "outside-app": ["The page wanted to open another app", "Studio doesn't let pages do that."],
+  // Its line says where the window leads instead.
+  window: ["This page wants to open a window", "Studio opens it only if you say so."],
   "too-many-tabs": ["Studio keeps up to 30 tabs open", "Close one first."],
 };
 export const troubleText = (reason: OwnTabReason): readonly [title: string, more: string] => SENTENCES[reason];

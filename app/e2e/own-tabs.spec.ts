@@ -165,6 +165,11 @@ test("a page gets no permission, no window, no dialog, no download and no backgr
   expect(await inside("[document.pictureInPictureEnabled, typeof documentPictureInPicture]")).toEqual([false, "undefined"]);
   expect(await inside("navigator.serviceWorker.register('/worker.js').then(() => 'there', () => 'refused')")).toBe("refused");
   await expect(list().getByRole("listitem")).toHaveCount(3);
+  // The window it wanted without a press waits for the owner's word. One line for each page until the owner does something in it.
+  await expect(page.getByTestId("own-note")).toContainText("It leads to http://two.test");
+  await page.getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByTestId("own-note")).toHaveCount(0);
+  await page.getByRole("button", { name: "Load again" }).click();
   await inside("setTimeout(() => { location.href = '/file' }, 0); 1");
   await expect(page.getByTestId("own-note")).toContainText("can't download files");
   await inside("setTimeout(() => document.forms[0].submit(), 0); 1");
@@ -172,6 +177,20 @@ test("a page gets no permission, no window, no dialog, no download and no backgr
   await page.getByRole("button", { name: "Load again" }).click();
   await page.waitForTimeout(1_000);
   expect(pages.asked.filter((a) => a === "POST one.test/sent")).toHaveLength(1);
+});
+
+test("a window that was held back opens at the owner's word, in a tab beside the page", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/");
+  await expect(box()).toHaveAttribute("data-there", "");
+  await inside("window.open('/two') === null");
+  await expect(page.getByTestId("own-note")).toContainText("This page wants to open a window. It leads to http://one.test");
+  expect(pages.asked.filter((a) => a.includes("/two"))).toEqual([]);
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Open it" }).click();
+  await expect(field()).toHaveValue("http://one.test/two");
+  await expect(list().getByRole("button", { name: "Page /two", exact: true })).toHaveAttribute("aria-current", "true");
+  expect(pages.asked.filter((a) => a.includes("/two"))).toEqual(["GET one.test/two"]);
 });
 
 test("a page that closes itself takes its tab along, a PDF is refused, and the next tab works", async () => {
