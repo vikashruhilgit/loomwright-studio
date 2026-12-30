@@ -497,6 +497,71 @@ test("a page at a phone's width is as narrow as it says, also in a Studio made l
   await expect.poll(site).toEqual([full, false]);
 });
 
+test("Zoom changes one tab alone, also on its next page, in the corner and in a picture of it", async () => {
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1_240, 800));
+  const sizes = (): Promise<number[]> => app.evaluate(async ({ webContents }) => Promise.all(webContents.getAllWebContents().filter((c) => c.getURL().startsWith("http")).sort((a, b) => a.id - b.id).map((c) => c.executeJavaScript("Math.round(devicePixelRatio * 100)") as Promise<number>)));
+  const wide = (): Promise<number> => inside<number>("window.innerWidth");
+  for (const address of ["http://one.test/parts", "http://one.test/two"]) {
+    await list().getByRole("button", { name: /^New tab/ }).click();
+    await go(address);
+    await expect(box()).toHaveAttribute("data-there", "");
+  }
+  const [full = 0, other = 0] = await sizes();
+  expect(other).toBe(full);
+  await list().getByRole("button", { name: "Page /parts", exact: true }).click();
+  await expect(field()).toHaveValue(/parts$/);
+  await expect(box()).toHaveAttribute("data-there", "");
+  const before = await wide();
+  const menu = page.getByRole("button", { name: "More for this page" });
+  await menu.click();
+  for (let n = 0; n < 3; n++) await page.getByRole("button", { name: "Larger" }).click();
+  await expect(page.getByTestId("page-menu")).toContainText("150%");
+  await expect.poll(sizes).toEqual([full * 1.5, other]);
+  await expect.poll(async () => Math.abs((await wide()) - before / 1.5)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Escape");
+
+  // Things are where they are seen, and the field is covered.
+  await page.getByRole("button", { name: "Select a part of the page" }).click();
+  const picture = page.getByTestId("held-picture");
+  await expect(picture).toBeVisible();
+  const whole = await colours((await picture.locator("img").getAttribute("src")) ?? "");
+  expect(whole.green).toBeGreaterThan(4_000);
+  expect(whole.typed).toBe(0);
+  await picture.click({ position: { x: 200, y: 80 } });
+  await expect(page.getByTestId("held-card")).toContainText("160 × 40 points");
+  await page.getByRole("button", { name: "Done" }).click();
+
+  await menu.click();
+  await page.getByRole("button", { name: "Keep in a corner" }).click();
+  await expect(page.getByTestId("corner")).toBeVisible();
+  await expect.poll(async () => Math.abs((await wide()) - before / 1.5)).toBeLessThanOrEqual(2);
+  await page.getByRole("button", { name: "Back to the page" }).click();
+  await expect(box()).toHaveAttribute("data-there", "");
+
+  await inside("void location.assign('/two')");
+  await expect.poll(() => inside<string>("document.body.innerText.trim()")).toBe("Two");
+  await expect.poll(sizes).toEqual([full * 1.5, other]);
+  await menu.click();
+  await page.getByRole("button", { name: "150%, back to 100%" }).click();
+  await expect.poll(sizes).toEqual([full, other]);
+});
+
+test("Open in my own browser gives it the address and nothing else, by the owner's press", async () => {
+  await app.evaluate(({ shell }) => {
+    const opened: unknown[][] = ((globalThis as { opened?: unknown[][] }).opened = []);
+    shell.openExternal = (...given: unknown[]): Promise<void> => (opened.push(given), Promise.resolve());
+  });
+  const opened = (): Promise<unknown[][] | undefined> => app.evaluate(() => (globalThis as { opened?: unknown[][] }).opened);
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/two?q=1");
+  await expect.poll(() => inside<string>("document.body.innerText.trim()")).toBe("Two");
+  expect(await opened()).toEqual([]);
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: "Open in my own browser" }).click();
+  await expect.poll(opened).toEqual([["http://one.test/two?q=1"]]);
+  await expect(page.getByTestId("page-menu")).toHaveCount(0);
+});
+
 test("a page in the corner is the same page drawn small, gives way to a dialog, and is whole again on the Browser screen", async () => {
   await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1_240, 800));
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThanOrEqual(1_100);

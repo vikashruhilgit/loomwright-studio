@@ -1028,6 +1028,33 @@ textarea.ask-question {
 .page-menu-act[aria-disabled] {
   color: var(--ink-disabled);
 }
+.page-zoom {
+  display: flex;
+  align-items: center;
+  margin-right: -6px;
+}
+.page-zoom .own-row-button {
+  width: 24px;
+  height: 24px;
+}
+.page-zoom-now {
+  min-width: 44px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 12px;
+}
+.page-zoom-now:hover {
+  background: var(--surface-sunken);
+}
+.page-zoom-glyph {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
 /* The page in the corner (D307). The page itself lies over the part below the bar. */
 .corner {
   position: fixed;
