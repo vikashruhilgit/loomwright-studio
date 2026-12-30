@@ -24,6 +24,9 @@
 // - Words Wright finds weren't for it leave no trace: an answer they cut off goes on.
 // - On hold (D221) the microphone is off, and nothing is heard, said or sent. An answer being written goes on being written, and what was
 //   not said of it yet is said when the owner carries on. "Hold on", a quiet minute, a click, a lock and sleep all hold a talk.
+// - Muted (D310) the microphone is off as well, but only the owner is silent: Wright works and speaks on. Nothing the owner said after
+//   the press exists, and words they were in the middle of are dropped, and shown as dropped. A muted talk doesn't go on hold for quiet.
+// - When a card or a question begins to wait for the owner during a talk, Studio says so once, in one fixed sentence, in a gap.
 // - A talk can be with the product owner in one requirement chat instead (D281, `talk-with.ts`). Then nothing said can answer a
 //   card or say yes to a change, and Studio answers nothing itself: "that's all" and "yes" are words for the product owner.
 // - Words that couldn't be sent wait in Chat's message box. Nothing heard is written to disk here.
@@ -34,7 +37,7 @@ import { askBodyOf } from "../screens/chat/continuity";
 import { WRIGHT, write } from "../screens/chat/model";
 import { CARD_PRESS, CHECKING, STILL_AT_IT, STILL_CHECKING, TAKING_IN, addsTo, isFiller, isHalf, isNicety, isReply, plainlyAsks, saysDone } from "./meant";
 import { ANY_TIME, CARD_MS, CARD_STAYS, NOTHING_ASKED, YES_ISNT, asksRecords, cardWaits, fromRecords, isClosing } from "./own-answers";
-import { afterStop, isAllCards, isBare, isCardAgain, isEnd, isHold, isNo, isStop, isYes, wordsOf } from "./said";
+import { afterStop, isAllCards, isBare, isCardAgain, isEnd, isHold, isMute, isNo, isStop, isYes, wordsOf } from "./said";
 import { ASKS_YES, NOT_FOR_WRIGHT, sentencesOf } from "./spoken";
 import { withProductOwner, withWright } from "./talk-with";
 import type { RequirementChat, TalkReply, TalkRow, TalkWith } from "./talk-with";
@@ -66,6 +69,18 @@ export const SLOW_MS = [20_000, 30_000] as const;
 /** How often the kernel is asked to add words to a request whose session hasn't begun. */
 const JOIN_TRIES = 40;
 const MAX_ASK = 8_000;
+/** Said when something new waits for the owner, however many there are. */
+export const NEEDS_YOU = "Something needs you. It waits in Approvals.";
+/** How often Studio looks for a gap to say it in. It must find one twice in a row. */
+export const GAP_MS = 500;
+/** How long that sentence may take, with a slow voice. */
+const NEEDS_MS = 8_000;
+/** After a question of Wright's the owner gets this long to answer it first. */
+export const ANSWER_MS = 15_000;
+/** The cards of an answer are read right after it, so the sentence waits this long for them. */
+const OWN_CARDS_MS = 5_000;
+/** How long the words that mute cut short are shown. */
+export const CUT_SHORT_MS = 10_000;
 
 // ---- the talk -------------------------------------------------------------------------------------
 
@@ -79,7 +94,7 @@ type HeldByMac = "locked" | "asleep" | "dark";
 export type HeldWhy = "asked" | "quiet" | "again" | HeldByMac;
 
 /** Why there is no talk: it couldn't start, or it ended without the owner's press. */
-export type TalkProblem = Exclude<TalkStart, "started" | "ask"> | Exclude<TalkEnd, "stopped" | HeldByMac> | "held" | "killed" | "unsent" | "waits" | "queued";
+export type TalkProblem = Exclude<TalkStart, "started" | "ask"> | Exclude<TalkEnd, "stopped" | HeldByMac> | "held" | "muted" | "killed" | "unsent" | "waits" | "queued";
 
 /** The kernel's reasons for a message that waits which are limits (`kernel/src/budget`); any other is not called one. */
 const AT_A_LIMIT = /^admission_refused: (?:cap_parked|agent_daily_limit|agent_sessions_at_once);/;
@@ -101,6 +116,12 @@ export interface TalkState {
   /** That chat is open, and its message box shows the talk. */
   readonly boxed: boolean;
   readonly held: HeldWhy | null;
+  /** The owner's microphone is off and the talk goes on (D310). It stays true while a muted talk is on hold, and until an unmuted one hears. */
+  readonly muted: boolean;
+  /** Words the owner was in the middle of when they muted. They were not sent. */
+  readonly cutShort: string;
+  /** What Studio itself says now, about something that waits. */
+  readonly notice: string | null;
   /** When a quiet talk goes on hold, once that is near. */
   readonly holdsAt: number | null;
   /** The longest talk is less than a minute away. */
@@ -133,7 +154,16 @@ export interface TalkState {
   readonly asking: boolean;
 }
 
-const OFF: TalkState = Object.freeze({ phase: "off", chat: null, boxed: false, held: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, keychain: false, trying: false, card: null, last: null, problem: null, failure: null, asking: false });
+const OFF: TalkState = Object.freeze({ phase: "off", chat: null, boxed: false, held: null, muted: false, cutShort: "", notice: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, keychain: false, trying: false, card: null, last: null, problem: null, failure: null, asking: false });
+
+/** A card that waits for the owner. */
+export interface WaitingCard {
+  readonly id: number;
+  /** The session that asked. */
+  readonly session: number | null;
+  /** The answer of Wright's that it came with. */
+  readonly answer: number | null;
+}
 
 export interface TalkParts {
   readonly api: StudioBridge;
@@ -196,7 +226,7 @@ export class Talk {
   /** Which of its ways to say so comes next. */
   #turn = 0;
   /** Studio's own line, while it is said, and the start of the answer that waits for it. */
-  #line: { readonly n: number; begun: boolean; readonly parts: TalkSpeak[]; readonly limit: ReturnType<typeof setTimeout> } | undefined;
+  #line: { readonly n: number; begun: boolean; readonly parts: TalkSpeak[]; readonly limit: ReturnType<typeof setTimeout>; /** The cards it is about, when it says that something waits. */ readonly news?: readonly WaitingCard[] } | undefined;
   /** An answer the owner's last words cut off, from the sentence it was in. It goes on if they weren't for Wright. */
   #cutOff: { readonly says: readonly string[]; readonly from: number; readonly text: string } | undefined;
   /** This answer goes on after words that weren't for Wright, so no yes can be to it. */
@@ -222,8 +252,25 @@ export class Talk {
   #opening = 0;
   /** The owner's own "hold on" put it on hold, so that is what cut its answer off. */
   #heldByWords = false;
-  /** The next `ready` goes on with a talk that was on hold. */
-  #carriesOn = false;
+  /** The next `ready` goes on with a talk that was on hold, or muted. */
+  #carriesOn: "hold" | "mute" | undefined;
+  /** When it was muted, and the clock that ends a talk forgotten on mute. */
+  #mutedAt = 0;
+  #forgotten: ReturnType<typeof setInterval> | undefined;
+  #cutShown: ReturnType<typeof setTimeout> | undefined;
+  /** Every card that has been seen waiting; undefined until the first look. */
+  #seen: Set<number> | undefined;
+  /** Those that began to wait during this talk and that the owner hasn't been told about, by id. */
+  #news = new Map<number, WaitingCard>();
+  /** Sessions whose card was announced as part of their answer. */
+  readonly #toldOf = new Set<number>();
+  #gap: ReturnType<typeof setInterval> | undefined;
+  /** The gap was there at the last look, too. */
+  #isGap = false;
+  /** Studio's own sentence came after Wright's answer, so a yes can't be to that. */
+  #between = false;
+  /** The main process still reads the cards of the newest answer. */
+  #reading = false;
   /** The answer whose cards were asked for, and the last card that was read. */
   #cardsOf: number | undefined;
   #lastCard: number | undefined;
@@ -317,8 +364,9 @@ export class Talk {
     const waiting = [this.#looking ?? "", this.#state.waiting].filter((w) => w !== "").join(" ");
     this.#forget();
     clearTimeout(this.#quiet);
-    this.#stoppedThisTurn = false;
+    this.#stoppedThisTurn = this.#reading = false;
     this.#about = { faint: false, noise: false };
+    clearInterval(this.#forgotten);
     if (why !== "again") this.#heldByWords = why === "asked";
     this.#heldAt = Date.now();
     clearInterval(this.#holding);
@@ -334,44 +382,111 @@ export class Talk {
     return true;
   }
 
-  /** The owner's press on a talk that is on hold: the microphone opens again, and Wright goes on where it was. */
-  async carryOn(): Promise<void> {
+  /** The button with the microphone: muted, and back. On hold it carries on, muted if it was. */
+  mic(): void {
+    const { phase, muted } = this.#state;
+    if (phase === "hold") void this.carryOn();
+    else if (phase === "on" && muted) void this.#open("mute");
+    else this.mute();
+  }
+
+  /**
+   * D310: the microphone closes at once, and the talk goes on. Pressed while it is being opened again, it stays closed.
+   * `byWords`: the owner said so, maybe over Wright, who then says the rest.
+   */
+  mute(byWords = false): void {
+    const { phase, muted, live } = this.#state;
+    // Before a talk's first `ready` there is nothing to go on with. End talk is there.
+    if (this.#parts.api.talk === undefined || (phase === "on" ? muted : phase !== "starting" || this.#carriesOn === undefined)) return;
+    const from = this.#carriesOn ?? "mute";
+    const cutShort = [this.#half?.text ?? "", live === this.#half?.text ? "" : live].filter((w) => w !== "").join(" ");
+    clearTimeout(this.#half?.timer);
+    this.#half = this.#beganFirst = undefined;
+    this.#stoppedThisTurn = false;
+    this.#about = { faint: false, noise: false };
+    // First, so nothing that is on its way counts.
+    this.#change({ muted: true, level: 0, live: "", thinking: false, keychain: false, card: null, cutShort });
+    clearTimeout(this.#cutShown);
+    if (cutShort !== "") this.#cutShown = setTimeout(() => this.#change({ cutShort: "" }), CUT_SHORT_MS);
+    this.#muted(from, byWords || live !== "");
+  }
+
+  /** The microphone is closed, and Wright goes on. `cutToo`: what the owner cut off with what they said last is said, too. */
+  #muted(from: "hold" | "mute", cutToo: boolean): void {
+    const talk = this.#talk;
+    this.#opening += 1;
+    this.#reading = false;
+    clearTimeout(this.#quiet);
+    clearInterval(this.#holding);
+    this.#mutedAt = Date.now();
+    clearInterval(this.#forgotten);
+    this.#forgotten = setInterval(() => this.#mutedTooLong(), HELD_LOOK_MS);
+    // It couldn't: nobody may think that they are muted when they aren't.
+    void this.#parts.api.talk?.mute().catch(() => false).then((done) => {
+      if (!done && talk === this.#talk && this.#state.muted && this.#state.phase !== "hold") this.stop();
+    });
+    this.#change({ phase: "on", holdsAt: null });
+    this.#goOn(from, cutToo);
+    this.#next();
+  }
+
+  /** Ends a muted talk in which nothing has happened for as long as a talk may be on hold. */
+  #mutedTooLong(): void {
+    const { held } = this.#limits;
+    const { phase, muted, working } = this.#state;
+    if (phase !== "on" || !muted || held === null || working !== null || this.#speaking()) return;
+    if (Date.now() - Math.max(this.#mutedAt, this.#spokeAt ?? 0) >= held * 60_000) this.#end("muted");
+  }
+
+  /** The owner's press on a talk that is on hold: Wright goes on where it was, and the microphone opens again unless it was muted. */
+  async carryOn(heard = !this.#state.muted): Promise<void> {
     const bridge = this.#parts.api.talk;
     if (this.#state.phase !== "hold" || bridge === undefined) return;
     // Too long ago, though no timer has noticed yet (the Mac slept): this press starts a new talk.
     const { chat } = this.#state;
     if (this.#heldTooLong()) return this.start(chat);
+    if (!heard) return this.#muted("hold", this.#heldByWords);
+    await this.#open("hold");
+  }
+
+  /** Opens the microphone again, after a hold or a mute. */
+  async #open(from: "hold" | "mute"): Promise<void> {
+    const bridge = this.#parts.api.talk;
+    if (bridge === undefined) return;
+    const { chat } = this.#state;
     const mine = (this.#opening += 1);
     clearInterval(this.#holding);
-    this.#carriesOn = true;
+    this.#carriesOn = from;
     this.#change({ phase: "starting" });
     await this.#readPhrases();
     if (mine !== this.#opening) return;
     const answer = await bridge.start().catch(() => "unknown" as const);
     if (mine !== this.#opening || answer === "started") return;
     // Nothing is wrong that another press can't settle: the Mac was locked in between, or couldn't say.
-    if (answer === "unknown") return this.hold("again");
+    if (answer === "unknown") return from === "hold" ? this.hold("again") : this.#muted("mute", false);
     this.#end(answer === "ask" ? null : answer);
     if (answer === "ask") this.#change({ chat, asking: true });
   }
 
-  /** Listening again after a hold: what was not said yet of the newest answer is said, from the start of its sentence. */
-  #goOn(): void {
+  /** The voice is another one after a hold or a mute: what was not said yet of the newest answer is said, from the start of its sentence. */
+  #goOn(from: "hold" | "mute", cutToo: boolean): void {
     const { answer, working, waiting } = this.#state;
-    this.#carriesOn = false;
+    this.#carriesOn = undefined;
+    this.#dropLine();
     this.#change({ held: null });
     void this.#join();
-    // What the owner said after it goes first, as it does without a hold.
-    if (answer === null || answer.says.length === 0 || waiting !== "") return;
+    // What the owner said after it goes first, as it does without a hold. The new voice has to know.
+    if (waiting !== "") return void (from === "mute" && this.#voice({ t: "hush", n: this.#n }));
+    if (answer === null || answer.says.length === 0) return;
     // Other people may have been there meanwhile, so no yes counts for what was read out before. One that came during the hold
-    // is read out now, all of it.
-    if (this.#reached >= 0 && answer.says.at(-1) === ASKS_YES) return this.#change({ answer: null, last: { kind: "dropped" } });
-    // The owner's "hold on" is what cut it off. One they cut off before that stays cut off.
-    if (answer.over !== null && !(answer.over === "cut" && this.#heldByWords)) return;
-    const from = Math.max(0, this.#reached);
+    // is read out now, all of it. Muted, it was said to its end aloud, and the owner opened the microphone to answer it.
+    if (from === "hold" && this.#reached >= 0 && answer.says.at(-1) === ASKS_YES) return this.#change({ answer: null, last: { kind: "dropped" } });
+    // The owner's "hold on" or "mute" is what cut it off. One they cut off before that stays cut off.
+    if (answer.over !== null && !(answer.over === "cut" && cutToo)) return void (answer.over === "cut" && this.#voice({ t: "hush", n: this.#n }));
+    const at = Math.max(0, this.#reached);
     this.#n += 1;
     this.#change({ answer: { ...answer, at: null, over: null } });
-    answer.says.slice(from).forEach((text, k) => this.#voice({ t: "say", n: this.#n, i: from + k, text }));
+    answer.says.slice(at).forEach((text, k) => this.#voice({ t: "say", n: this.#n, i: at + k, text }));
     if (working === null) this.#voice({ t: "end", n: this.#n });
   }
 
@@ -406,8 +521,11 @@ export class Talk {
     this.#talk += 1;
     this.#question += 1;
     this.#opening += 1;
-    this.#carriesOn = false;
+    this.#carriesOn = undefined;
     clearInterval(this.#holding);
+    clearInterval(this.#forgotten);
+    clearTimeout(this.#cutShown);
+    this.#between = this.#reading = this.#isGap = false;
     this.#forget();
     this.#leftCard = this.#told = undefined;
     this.#answeredBy = null;
@@ -420,6 +538,10 @@ export class Talk {
     this.#joining = this.#stale = undefined;
     this.#n += 1;
     this.#dropLine();
+    this.#news.clear();
+    this.#toldOf.clear();
+    clearInterval(this.#gap);
+    this.#gap = undefined;
     this.#cutOff = undefined;
     this.#again = this.#readBack = false;
     this.#around = this.#spokeAt = undefined;
@@ -440,7 +562,8 @@ export class Talk {
     clearTimeout(this.#quiet);
     if (this.#state.holdsAt !== null) this.#change({ holdsAt: null });
     const { quiet } = this.#limits;
-    if (quiet === null || this.#state.phase !== "on" || this.#state.working !== null || this.#state.card !== null || this.#speaking()) return;
+    // Muted, the owner can't speak, so it isn't quiet.
+    if (quiet === null || this.#state.muted || this.#state.phase !== "on" || this.#state.working !== null || this.#state.card !== null || this.#speaking()) return;
     this.#quiet = setTimeout(() => {
       this.#change({ holdsAt: Date.now() + SOON_MS });
       this.#quiet = setTimeout(() => this.hold("quiet"), SOON_MS);
@@ -454,7 +577,7 @@ export class Talk {
 
   #voice(part: TalkSpeak): void {
     // On hold nothing is said. `#goOn` says it.
-    if (this.#state.phase === "hold" || this.#carriesOn) return;
+    if (this.#state.phase === "hold" || this.#carriesOn !== undefined) return;
     if (part.t === "hush") this.#dropLine();
     else if (this.#line !== undefined) {
       // It hasn't been heard yet, and the answer is here.
@@ -465,13 +588,73 @@ export class Talk {
   }
 
   #dropLine(): void {
-    clearTimeout(this.#line?.limit);
+    const line = this.#line;
+    clearTimeout(line?.limit);
     this.#line = undefined;
+    // Nobody heard it, so it is still to be said.
+    if (line?.begun === false) for (const card of line.news ?? []) this.#tells(card);
+    if (this.#state.notice !== null) this.#change({ notice: null });
+  }
+
+  /**
+   * The cards that wait for the owner now, each time that is read. One that wasn't there before, during a talk, is announced.
+   * Between talks they only become known: nobody is told at the start of a talk what waited already.
+   */
+  waits(cards: readonly WaitingCard[]): void {
+    const before = this.#seen;
+    this.#seen = new Set([...(before ?? []), ...cards.map((c) => c.id)]);
+    // Decided meanwhile.
+    for (const id of this.#news.keys()) if (!cards.some((c) => c.id === id)) this.#news.delete(id);
+    if (before === undefined || this.#state.phase === "off") return;
+    for (const card of cards) if (!before.has(card.id) && (card.session === null || !this.#toldOf.has(card.session))) this.#tells(card);
+  }
+  #tells(card: WaitingCard): void {
+    this.#news.set(card.id, card);
+    this.#gap ??= setInterval(() => this.#announce(), GAP_MS);
+  }
+
+  /** Whether nobody speaks, and nothing is about to be said. */
+  #quietNow(): boolean {
+    const { phase, live, waiting, working, card, answer, holdsAt, last, chat } = this.#state;
+    if (phase !== "on" || live !== "" || waiting !== "" || working !== null || card !== null || this.#line !== undefined || this.#half !== undefined || this.#looking !== undefined || this.#reading) return false;
+    if (answer !== null && answer.says.length > 0 && answer.over === null) return false;
+    // It would be cut off by the hold.
+    if (holdsAt !== null && holdsAt - Date.now() < NEEDS_MS) return false;
+    const since = Date.now() - (this.#spokeAt ?? 0);
+    if (last?.kind === "answer" && asksIn(answer) && since < ANSWER_MS) return false;
+    // The answer's own cards are read right after it, and need no announcing.
+    return chat !== null || last?.kind !== "answer" || this.#state.muted || this.#cardsOf === this.#continues || since >= OWN_CARDS_MS;
+  }
+
+  #announce(): void {
+    if (this.#news.size === 0) {
+      clearInterval(this.#gap);
+      this.#gap = undefined;
+      this.#isGap = false;
+      return;
+    }
+    const before = this.#isGap;
+    this.#isGap = this.#quietNow();
+    if (!before || !this.#isGap) return;
+    this.#isGap = false;
+    const news = [...this.#news.values()];
+    this.#news.clear();
+    const n = this.#n;
+    this.#voice({ t: "say", n: n + 1, i: 0, text: NEEDS_YOU });
+    this.#voice({ t: "end", n: n + 1 });
+    this.#n += 2;
+    this.#between = true;
+    // "Read the card" is about this one now, if it came with Wright's newest answer.
+    const own = this.#state.chat === null ? news.find((c) => c.answer !== null && c.answer === this.#answeredBy) : undefined;
+    if (own !== undefined) this.#lastCard = own.id;
+    this.#line = { n: n + 1, begun: false, parts: [], limit: setTimeout(() => this.#lineOver(), NEEDS_MS), news };
+    this.#change({ notice: NEEDS_YOU });
   }
 
   /** Studio's line is over: what waited for it is said. */
   #lineOver(): void {
     const parts = this.#line?.parts ?? [];
+    if (this.#line !== undefined) this.#line.begun = true;
     this.#dropLine();
     for (const part of parts) this.#voice(part);
   }
@@ -488,7 +671,7 @@ export class Talk {
     const tells = card && !this.#saidCard;
     const due = tells || (slow ? now - (said === 0 ? this.#sentAt : at) >= (said === 0 ? CHECKING_MS : SLOW_MS[said === 1 ? 0 : 1]) : said === 0 ? now - this.#sentAt >= CHECKING_MS && (plainlyAsks(text) || (session !== null && this.#parts.looking(session))) : said === 1 && now - at >= STILL_MS);
     if (!due) return;
-    if (tells) this.#saidCard = true;
+    if (tells) this.#tellsCard(session);
     const ways = tells ? ([CARD_PRESS] as const) : slow ? (said === 0 ? TAKING_IN : STILL_AT_IT) : said === 0 ? CHECKING : STILL_CHECKING;
     const n = this.#n;
     if (said === 0) this.#turn += 1;
@@ -499,6 +682,14 @@ export class Talk {
     this.#lines = { said: said + 1, at: now };
     this.#n += 1;
     this.#line = { n, begun: false, parts: [], limit: setTimeout(() => this.#lineOver(), LINE_MS) };
+  }
+
+  /** The owner is told of this session's card with its answer, so it isn't announced as well. */
+  #tellsCard(session: number | null): void {
+    this.#saidCard = true;
+    if (session === null) return;
+    this.#toldOf.add(session);
+    for (const card of this.#news.values()) if (card.session === session) this.#news.delete(card.id);
   }
 
   /** Gives the voice what is new and whole in `text`, the answer so far. `whole`: no more of this text comes. */
@@ -517,13 +708,16 @@ export class Talk {
   #heard(event: TalkEvent): void {
     // A line that was on its way when the microphone closed is nothing.
     if (this.#state.phase === "off" || this.#state.phase === "hold") return;
+    // Muted, nothing is heard, whatever was on its way. Only the voice, a card's end and the talk's own end count.
+    if (this.#state.muted && event.t !== "voice" && event.t !== "ended" && event.t !== "last-minute" && !(event.t === "card" && event.s === "over") && !(this.#state.phase === "starting" && (event.t === "ready" || event.t === "keychain"))) return;
     switch (event.t) {
       case "keychain":
         if (this.#state.phase === "starting") this.#change({ keychain: true });
         return;
       case "ready":
-        this.#change({ phase: "on", keychain: false });
-        if (this.#carriesOn) this.#goOn();
+        clearInterval(this.#forgotten);
+        this.#change({ phase: "on", keychain: false, muted: false });
+        if (this.#carriesOn !== undefined) this.#goOn(this.#carriesOn, this.#carriesOn === "hold" && this.#heldByWords);
         this.#next();
         break;
       case "last-minute":
@@ -538,7 +732,7 @@ export class Talk {
       case "live":
         if (event.text !== "") this.#beganFirst ??= this.#state.answer === null;
         // "Stop" is acted on, not shown as words on their way to Wright.
-        this.#change({ live: isStop(event.text) ? "" : event.text, thinking: false });
+        this.#change({ live: isStop(event.text) ? "" : event.text, thinking: false, cutShort: "" });
         if (!this.#stoppedThisTurn && isStop(event.text)) {
           this.#stoppedThisTurn = true;
           this.#halt();
@@ -569,6 +763,11 @@ export class Talk {
           if (afterStop(event.text) !== event.text.trim() && !this.#stoppedThisTurn) this.#halt();
           return this.hold();
         }
+        if (isMute(afterStop(event.text))) {
+          if (afterStop(event.text) !== event.text.trim() && !this.#stoppedThisTurn) this.#halt();
+          this.#change({ live: "" });
+          return this.mute(true);
+        }
         // Off, or no card was read yet: they are words like any other.
         const cards: TalkCards | undefined = isAllCards(event.text) ? { all: true } : isCardAgain(event.text) && this.#lastCard !== undefined ? { card: this.#lastCard } : undefined;
         if (cards !== undefined && this.#state.chat === null && this.#state.working === null && this.#state.waiting === "") {
@@ -587,6 +786,8 @@ export class Talk {
         const { answer } = this.#state;
         if (event.n === this.#line?.n) {
           if (event.s === "on") this.#line.begun = true;
+          // This Mac couldn't say it, so the screen does, for as long.
+          else if (event.s === "failed" && this.#line.news !== undefined) this.#line.begun = true;
           else this.#lineOver();
           return;
         }
@@ -781,6 +982,8 @@ export class Talk {
         return this.#waitQuiet();
       }
       this.#told = found.told;
+      // The answer named what waits.
+      if (found.told === "waiting") this.#news.clear();
       if (found.text === null) return void (this.#change({ last: { kind: "left-out", text } }), this.#waitQuiet());
       this.#says(found.text);
     });
@@ -855,6 +1058,11 @@ export class Talk {
   #card(event: TalkCard): void {
     this.#beganFirst = undefined;
     this.#about = { faint: false, noise: false };
+    // The owner hears of it here.
+    if (event.id !== null) {
+      (this.#seen ??= new Set()).add(event.id);
+      this.#news.delete(event.id);
+    }
     if (event.s !== "over") {
       if (event.s === "reading" && this.#state.card?.id !== event.id) this.#parts.show(event.id);
       this.#lastCard = event.id;
@@ -864,6 +1072,7 @@ export class Talk {
     this.#leftCard = event.id !== null && LEFT_WAITING.has(event.how) ? { id: event.id, at: Date.now() } : undefined;
     this.#change({ card: null, live: "", thinking: false, last: { kind: "card", how: event.how, text: event.text } });
     if (event.how === "hold") return this.hold();
+    if (event.how === "mute") return this.mute(true);
     if (event.how === "end-talk") return this.stop();
     this.#next();
   }
@@ -878,7 +1087,12 @@ export class Talk {
     if (chat !== null || phase !== "on" || card !== null || working !== null || waiting !== "" || live !== "" || id === undefined || this.#cardsOf === id) return;
     if ((last?.kind !== "answer" && last?.kind !== "kept-back") || this.#again || answer === null || answer.over === null || (answer.over === "cut" && !settled)) return;
     this.#cardsOf = id;
-    void this.#parts.api.talk?.cards({ message: id }).catch(() => undefined);
+    // Muted, nobody could answer: it is only announced, and "read the card" reads it once they are heard again.
+    if (this.#state.muted) return;
+    this.#reading = true;
+    void this.#parts.api.talk?.cards({ message: id }).catch(() => undefined).then(() => {
+      if (this.#cardsOf === id) this.#reading = false;
+    });
   }
 
   /** The Stop button in a requirement chat's box: as "stop", said. */
@@ -921,7 +1135,7 @@ export class Talk {
     const text = this.#state.waiting;
     if (this.#state.phase !== "on" || this.#state.working !== null || this.#state.card !== null || text === "" || this.#joining !== undefined) return;
     const { answer, last } = this.#state;
-    const heard = last?.kind === "answer" && !this.#again && this.#heardAll !== undefined && answer?.says.length === this.#heardAll;
+    const heard = last?.kind === "answer" && !this.#again && !this.#between && this.#heardAll !== undefined && answer?.says.length === this.#heardAll;
     // What they cut off, or, after words that weren't for Wright either, still the one before those.
     if (last?.kind !== "not-for-wright") {
       this.#cutOff = undefined;
@@ -945,7 +1159,7 @@ export class Talk {
     this.#joins = this.#saidCard = false;
     this.#spokeAt = this.#sentAt = now;
     this.#lines = { said: 0, at: 0 };
-    this.#again = false;
+    this.#again = this.#between = false;
     this.#heardAll = undefined;
     this.#reached = -1;
     this.#given = [];
@@ -1025,8 +1239,10 @@ export class Talk {
         this.#continues = id;
         const notForWright = this.#state.chat === null && isNotForWright(row.reply_text);
         if (!notForWright) [this.#answeredBy, this.#newest] = [row.session_id, row.reply_text ?? ""];
+        const tells = row.card === true && !this.#saidCard;
+        if (tells) this.#tellsCard(row.session_id);
         // All of it, also when no feed brought it as it was written.
-        this.#say(row.reply_text ?? "", true, row.card === true && !this.#saidCard ? [CARD_PRESS] : []);
+        this.#say(row.reply_text ?? "", true, tells ? [CARD_PRESS] : []);
         if (notForWright) return this.#notForWright(said);
         this.#voice({ t: "end", n: this.#n });
         return this.#done({ kind: "answer", text: row.reply_text ?? "" });

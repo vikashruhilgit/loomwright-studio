@@ -329,6 +329,13 @@
   margin-top: var(--space-1);
 }
 
+/* An archived member's chat, where the box would be. */
+.chat-archived {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+}
 .chat-composer {
   padding: var(--space-3) var(--space-5) var(--space-4);
   border-top: 1px solid var(--hairline);

@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import type { ScreenDefinition } from "../screens/types";
 import { NavBack } from "./NavBack";
+import { ScreenBoundary } from "./ScreenBoundary";
 
 export function Titlebar({ screen, talk }: { readonly screen: ScreenDefinition; readonly talk?: ReactNode }) {
   const Subtitle = screen.Subtitle;
@@ -13,7 +14,9 @@ export function Titlebar({ screen, talk }: { readonly screen: ScreenDefinition; 
       <h1 className="titlebar-title">{screen.title}</h1>
       {Subtitle === undefined ? null : (
         <span className="titlebar-subtitle" data-testid="titlebar-subtitle">
-          <Subtitle />
+          <ScreenBoundary at={screen.id} instead={null}>
+            <Subtitle />
+          </ScreenBoundary>
         </span>
       )}
       {talk}

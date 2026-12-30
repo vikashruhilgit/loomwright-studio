@@ -288,6 +288,7 @@ const RUN_STATUSES: Readonly<Record<string, string>> = {
   skipped_duplicate: "skipped: already done",
   skipped_not_enabled: "skipped: not on",
   deferred: "deferred",
+  waiting: "waiting",
 };
 
 /** A run kind in words; an unknown kind is shown as the kernel sent it. */
@@ -334,6 +335,27 @@ export function runDeferredText(run: Pick<PlaybookRun, "status" | "deferred_reas
   if (run.status !== "deferred") return "";
   const why = typeof run.deferred_reason === "string" && run.deferred_reason !== "" ? `: ${safe(run.deferred_reason)}` : "";
   return `Deferred, the next poll wakes it again${why}`;
+}
+
+/** D313: a run that hasn't started because there is no free place for it yet. The kernel still calls it running. */
+export function runWaits(run: Pick<PlaybookRun, "status" | "why">): boolean {
+  return run.status === "running" && run.why !== undefined;
+}
+
+/** D313: why a run failed, parked or waits, and when it is tried again; "" for a run with neither. The reason is shown safe. */
+export function runWhyText(run: Pick<PlaybookRun, "why" | "again">, when: (iso: string) => string): string {
+  const { why, again } = run;
+  const next =
+    again === undefined
+      ? undefined
+      : again.at === null
+        ? "It isn't tried again by itself."
+        : again.how === "check"
+          ? `It's tried again at the next check, ${when(again.at)}, if it still matches.`
+          : again.how === "schedule"
+            ? `The next run is ${when(again.at)}.`
+            : `It's tried again ${when(again.at)}.`;
+  return [...(typeof why === "string" && why !== "" ? [safe(why)] : []), ...(next === undefined ? [] : [next])].join(" ");
 }
 
 /** A run's item (a PR and its revision), when it has one; the revision shortened to 7 characters. */

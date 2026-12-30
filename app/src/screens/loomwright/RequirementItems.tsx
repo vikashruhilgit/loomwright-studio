@@ -7,7 +7,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { LaneRunView, RequirementFile, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { openExternalUrl } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import { safe } from "../settings/model";
 import { runIdOf, stateWords } from "./model";
 import { RequirementPreview } from "./RequirementPreview";
@@ -36,7 +36,7 @@ export function PrLink({ api, repo, pr }: { readonly api: StudioBridge; readonly
   const url = prUrl(repo, pr);
   if (url === null) return <span>{`PR ${pr}`}</span>;
   return (
-    <button type="button" className="loomwright-link" title={url} onClick={() => void openExternalUrl(api, url)}>
+    <button type="button" className="loomwright-link" title={url} onClick={() => void openLink(api, url)}>
       {`PR ${pr}`}
     </button>
   );

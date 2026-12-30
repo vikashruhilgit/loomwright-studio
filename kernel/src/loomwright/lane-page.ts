@@ -34,7 +34,7 @@ import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { isRunId } from "../automate/run-state.js";
-import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psRead, readLaneTable, readLanesOf, realStopDeps, runScript, shownLaneState, stopLane } from "./lanes.js";
+import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psShared, readLaneTable, readLanesOf, realStopDeps, runScript, shownLaneState, stopLane } from "./lanes.js";
 import type { LaneCounts, LaneKernelState, LaneStopOutcome, LaneTableRow, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
@@ -568,7 +568,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const r = laneRunOf(store, checkout, parentRunId);
   if (r === undefined) return undefined;
   const run = deps.run ?? runScript;
-  const kernel = readLanesOf(r.checkout, r.parent_run_id, deps.ps ?? psRead, deps.nowMs?.() ?? Date.now());
+  const kernel = readLanesOf(r.checkout, r.parent_run_id, deps.ps ?? psShared, deps.nowMs?.() ?? Date.now());
   const usage = new Map(laneUsageOf(store, r.id).map((u) => [u.lane, u]));
   let detail: ReturnType<typeof parseLaneStatusDetail>;
   let wakeDoc: WakeDoc | undefined;
@@ -702,7 +702,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       // D123: a lane Loomwright reads stalled (its process gone, its work kept) gets the owner's Continue.
       continue: continueView,
       // D149: the watchdog's own rule, on the same read: the owner sees why a waiting lane is left alone.
-      waiting_for: wakeDoc === undefined || r.settled_at !== null ? null : (laneWaitPurpose(wakeDoc, name, deps.ps ?? psRead) ?? null),
+      waiting_for: wakeDoc === undefined || r.settled_at !== null ? null : (laneWaitPurpose(wakeDoc, name, deps.ps ?? psShared) ?? null),
       guard_off: guardOff.get(name) ?? null,
       network: lw?.network ?? null,
       network_retry: networkRetries.get(name) ?? null,

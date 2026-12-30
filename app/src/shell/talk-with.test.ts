@@ -48,7 +48,7 @@ async function talking() {
   fake.route("GET /approvals", () => ok({ approvals: kernel.approvals }));
   const api: StudioBridge = {
     ...fake.bridge,
-    talk: { start: async () => "started", stop: async () => undefined, tone: async () => "off", setTone: async (t) => t, hold: async () => undefined, limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards, stopCard: async () => undefined, onEvent: (l) => ((hear = l), () => undefined) },
+    talk: { start: async () => "started", stop: async () => undefined, tone: async () => "off", setTone: async (t) => t, hold: async () => undefined, mute: async () => true, limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards, stopCard: async () => undefined, onEvent: (l) => ((hear = l), () => undefined) },
   };
   const kept: string[] = [];
   const talk = new Talk({

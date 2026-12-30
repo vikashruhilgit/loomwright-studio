@@ -66,7 +66,7 @@ const deps = (run?: ScriptRun): CockpitActionDeps => ({
   store,
   now: () => clock,
   targetOf: (id) => (id === ws ? target() : { error: "workspace_unknown", message: "no" }),
-  sessions: { startSession: () => Promise.reject(new Error("a page start never starts a session itself")), getSession: () => undefined },
+  sessions: { startSession: () => Promise.reject(new Error("a page start never starts a session itself")), resumeSession: () => Promise.reject(new Error("never")), getSession: () => undefined },
   wrightSettings: () => ({ model: "claude-wright", permissionMode: "default" }),
   readRunState: (c) => readRunState(c),
   killSwitchEngaged: () => false,

@@ -21,6 +21,7 @@ import type {
   TickResult,
 } from "./types.js";
 import { fireDueWakeups } from "./wakeups.js";
+import { held } from "./holds.js";
 import type { LoopTimings, SlowStep } from "./loop-lag.js";
 
 export const DEFAULT_TICK_MS = 1_000;
@@ -225,12 +226,16 @@ export class EventLoop {
       if (this.#abortTick) return;
       const startedAt = performance.now();
       try {
-        await work.run({
-          store: this.#store,
-          now: this.#now,
-          ...(this.#loomwright === undefined ? {} : { loomwright: this.#loomwright }),
-          ...(this.#github === undefined ? {} : { github: this.#github }),
-        });
+        // A feature with several due works is told apart by the function's own name, where it has one.
+        const fn = work.run.name === "" || work.run.name === "run" ? "" : ` (${work.run.name})`;
+        await held(`due work ${work.owner}${fn}`, () =>
+          work.run({
+            store: this.#store,
+            now: this.#now,
+            ...(this.#loomwright === undefined ? {} : { loomwright: this.#loomwright }),
+            ...(this.#github === undefined ? {} : { github: this.#github }),
+          }),
+        );
       } catch (err) {
         this.#recordSafely("due_work_failed", NO_REF, { contributor: work.owner, error: clip(errorMessage(err)) });
       } finally {
@@ -252,7 +257,7 @@ export class EventLoop {
     const failedByRefusal: string[] = [];
     try {
       const event = toQueuedEvent(row, kind as QueuedEvent["kind"]);
-      await handler(this.#contextFor(event, failedByRefusal));
+      await held(`event ${kind}`, () => handler(this.#contextFor(event, failedByRefusal)));
     } catch (err) {
       if (!(err instanceof AdmissionRefusedError)) return this.#fail(row, ref, err);
       if (failedByRefusal.length === 0) return this.#park(row, ref, err);

@@ -34,7 +34,7 @@ function setup(microphone: MicrophoneState = "allowed") {
   const made = createVoiceApprovalSetup({
     store,
     tries: createPhraseTries({
-      ears: { problem: () => null, open: (given) => ((ear = given), (mic.open += 1), (mic.opened += 1), { close: () => void (mic.open -= 1), tell: () => undefined }) },
+      ears: { problem: () => null, open: (given) => ((ear = given), (mic.open += 1), (mic.opened += 1), { close: () => void (mic.open -= 1), tell: () => undefined }), speak: () => { throw new Error("a try never speaks"); } },
       microphone: async () => microphone,
       talking: () => world.talking,
       tell: (t) => void tries.push(t),

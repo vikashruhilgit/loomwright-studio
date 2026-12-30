@@ -2,10 +2,10 @@
 // The sidebar's Crew group: specialists only (never Wright), each a button
 // with its avatar, name, one last line and unread dot; the empty line with no
 // button; and both Chat components rendering with no bridge or storage.
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CREW_EMPTY_TEXT } from "../../components/List/List";
-import { CrewSection } from "./CrewSection";
+import { ChatMark, CrewSection } from "./CrewSection";
 import { fakeBridge } from "../../store/fake-bridge";
 import { ChatScreen } from "./Thread";
 import { agent, approval, go, kit, message, renderChat, resetChat, thread } from "./testkit";
@@ -217,5 +217,79 @@ describe("crew", () => {
     expect(await screen.findByTestId("chat-error")).toBeTruthy();
     // The screen renders no h1: the shell owns the only one.
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+});
+
+describe("answers the owner has not seen (D312)", () => {
+  const at = (minute: number): string => `2026-10-22T09:${String(minute).padStart(2, "0")}:00.000Z`;
+  /** A message changed in the kernel, and its event. */
+  const change = async (k: ReturnType<typeof kit>, messages: ReturnType<typeof message>[], id: number) => {
+    k.state.messages = messages;
+    await act(async () => {
+      k.fake.emit({ type: "event", id, at: at(0), kind: "event_done", session_id: null, task_id: null, payload: {} });
+    });
+  };
+  const away = async () => {
+    await go("#/team");
+    await waitFor(() => expect(within(crew()).getByRole("button", { name: "Pim" })).toBeTruthy());
+  };
+
+  it("a crew member's reply lights its row, though the message it answers was seen", async () => {
+    const asked = message(7, { agent: "pim", status: "running", reply_text: null, updated_at: at(1) });
+    const k = kit({ messages: [asked], threads: { wright: thread([]), pim: thread([asked]) } });
+    await renderChat(k, "#/chat/pim");
+    await screen.findByRole("list", { name: "Thread with Pim" });
+    await away();
+    const answered = { ...asked, status: "replied" as const, reply_text: "Here it is.", updated_at: at(2) };
+    k.state.threads.pim = thread([answered]);
+    await change(k, [answered], 1);
+    expect(await within(crew()).findByRole("button", { name: "Pim, unread" })).toBeTruthy();
+    await go("#/chat/pim");
+    await waitFor(() => expect(screen.getByRole("list", { name: "Thread with Pim" }).textContent).toContain("Here it is."));
+    await away();
+  });
+
+  it("Wright's reply marks Chat's entry until the chat is opened, and an old conversation marks nothing", async () => {
+    const old = message(3, { updated_at: at(1) });
+    const asked = message(7, { status: "running", reply_text: null, updated_at: at(2) });
+    const k = kit({ messages: [old, asked], threads: { wright: thread([old, asked]) } });
+    window.location.hash = "#/team";
+    const mark = () =>
+      render(
+        <>
+          <CrewSection api={k.fake.bridge} registry={k.registry} />
+          <ChatMark api={k.fake.bridge} />
+        </>,
+      );
+    mark();
+    await act(async () => undefined);
+    expect(screen.queryByTestId("chat-unread")).toBeNull();
+    const answered = { ...asked, status: "replied" as const, reply_text: "Done.", updated_at: at(3) };
+    k.state.threads.wright = thread([old, answered]);
+    await change(k, [old, answered], 1);
+    expect(await screen.findByTestId("chat-unread")).toBeTruthy();
+    cleanup();
+    await renderChat(k);
+    await screen.findByText("Done.");
+    cleanup();
+    window.location.hash = "#/team";
+    mark();
+    await act(async () => undefined);
+    expect(screen.queryByTestId("chat-unread")).toBeNull();
+  });
+});
+
+describe("an archived member's chat (D312)", () => {
+  it("is its own history, to read only, with how to bring it back", async () => {
+    const said = message(5, { agent: "old", text: "What did you find?", reply_text: "Two PRs." });
+    const k = kit({ threads: { wright: thread([message(1, { reply_text: "I am Wright." })]), old: thread([said], { threads: [{ id: 5, agent: "old", title: "Finds", renamed: false, messages: 1, latest_reply_tokens: null, summary_estimated_tokens: null }] }) } });
+    const roster = k.state.roster;
+    k.fake.route("GET /agents", (req) => ({ ok: true, status: 200, body: { agents: req.query?.archived === "1" ? [...roster, agent("old", { status: "off", archived_at: "2026-10-20T08:00:00.000Z" })] : roster } }));
+    await renderChat(k, "#/chat/old");
+    expect(await screen.findByText("Two PRs.")).toBeTruthy();
+    expect(screen.queryByText("I am Wright.")).toBeNull();
+    expect(screen.getByTestId("chat-archived").textContent).toBe("Old is archived, so this chat is only to read. To bring Old back, tick Show archived in Team, pick Old and press Restore.");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    for (const name of [/^Reply to/, /^Summarize/, /^Rename/]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 });

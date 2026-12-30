@@ -64,6 +64,8 @@ describe("parseSettings: the contract's known fields, nothing else", () => {
       runsProvider: null,
       dataDir: "/Users/o/.loomwright-studio",
       notifier: "osascript",
+      // D313: absent from an older kernel, so the switch waits.
+      notificationsOn: null,
       loomwright: { ok: true, installPath: "/Users/o/.claude/plugins/loomwright" },
       // wa-c: absent from an older kernel, so no "Wright's tools" block.
       wrightTools: null,

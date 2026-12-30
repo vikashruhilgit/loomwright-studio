@@ -314,8 +314,8 @@ describe("GET /threads/:agent thread fields and figures (AC6), in tokens", () =>
     expect(byId.get(pending)).toMatchObject({ thread_id: thread, continuation: null });
     expect(byId.get(plain)).toMatchObject({ thread_id: plain, continuation: null });
     expect(body.threads).toEqual([
-      { id: thread, agent: "wright", title: "Plan the launch", renamed: false, messages: 3, latest_reply_tokens: 1500, summary_estimated_tokens: null },
-      { id: plain, agent: "wright", title: "unrelated", renamed: false, messages: 1, latest_reply_tokens: null, summary_estimated_tokens: null },
+      { id: thread, agent: "wright", title: "Plan the launch", renamed: false, messages: 3, latest_reply_tokens: 1500, summary_estimated_tokens: null, summarized_into: null },
+      { id: plain, agent: "wright", title: "unrelated", renamed: false, messages: 1, latest_reply_tokens: null, summary_estimated_tokens: null, summarized_into: null },
     ]);
     // Tokens only (D24): no cost or dollar figure anywhere in the figures.
     expect(JSON.stringify(body.threads)).not.toMatch(/cost|usd|\$/i);

@@ -22,7 +22,7 @@ function setup() {
   const world = { approval: "none" as PhraseRead, reads: 0, open: 0, talking: false };
   const told: PhraseTry[] = [];
   const tries = createPhraseTries({
-    ears: { problem: () => null, open: (on) => ((ear = on), (world.open += 1), { close: () => void (world.open -= 1), tell: () => undefined }) },
+    ears: { problem: () => null, open: (on) => ((ear = on), (world.open += 1), { close: () => void (world.open -= 1), tell: () => undefined }), speak: () => { throw new Error("a try never speaks"); } },
     microphone: async () => "allowed",
     talking: () => world.talking,
     tell: (t) => void told.push(t),
@@ -123,7 +123,7 @@ describe("trying one", () => {
 describe("what can't be one", () => {
   it.each([
     ["", "empty"], ["…", "empty"], ["one two three four five six seven", "long"], ["x".repeat(61), "long"],
-    ["Yes", "taken"], ["yes please", "taken"], ["No.", "taken"], ["no thanks", "taken"], ["Stop", "taken"], ["please stop talking", "taken"], ["cancel", "taken"], ["okay", "taken"], ["wait", "taken"], ["go ahead", "taken"], ["do it", "taken"], ["sure", "taken"], ["that's right", "taken"], ["Never mind", "taken"], ["nevermind", "taken"], ["don't do it", "taken"], ["no way", "taken"], ["leave it", "taken"], ["read the card again", "taken"], ["say no", "taken"], ["after the tone", "taken"],
+    ["Yes", "taken"], ["yes please", "taken"], ["No.", "taken"], ["no thanks", "taken"], ["Stop", "taken"], ["please stop talking", "taken"], ["cancel", "taken"], ["okay", "taken"], ["wait", "taken"], ["go ahead", "taken"], ["do it", "taken"], ["sure", "taken"], ["that's right", "taken"], ["Never mind", "taken"], ["nevermind", "taken"], ["don't do it", "taken"], ["no way", "taken"], ["leave it", "taken"], ["read the card again", "taken"], ["say no", "taken"], ["after the tone", "taken"], ["Mute", "taken"], ["mutes", "taken"], ["okay mute", "taken"],
     ["Hold on!", "mine"], ["end the talk", "mine"], ["and the talk", "mine"], ["end the talks", "mine"],
   ] as const)("%j: %s", async (text, problem) => {
     const t = setup();

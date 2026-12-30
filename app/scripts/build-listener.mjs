@@ -20,7 +20,7 @@ const strict = process.argv.includes("--strict");
 const tests = process.argv.includes("--tests");
 const MODEL = "smart-turn-v3.2.onnx";
 const MODEL_SHA256 = "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f";
-const SHARED = ["FinishCheck.swift", "Hearing.swift", "Transcriber.swift", "Mouth.swift", "CutIn.swift", "Listener.swift", "Microphone.swift"];
+const SHARED = ["FinishCheck.swift", "Hearing.swift", "Transcriber.swift", "Mouth.swift", "CutIn.swift", "Listener.swift", "Speaker.swift", "Microphone.swift"];
 const SHIMS = ["Catch.m", "Voice.m"];
 const FLAGS = ["-O", "-Xcc", "-DACCELERATE_NEW_LAPACK", "-target", "arm64-apple-macosx26.0"];
 

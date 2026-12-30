@@ -62,6 +62,7 @@ interface Kernel {
   read: () => Answer;
   /** What `POST /workspaces` answers for a path; default: save it as a ready `o/r` checkout. */
   save: (path: string) => Answer;
+  restore: (id: number) => Answer;
   /** What the folder picker answers next. */
   pick: () => Promise<string | null>;
   picks: number;
@@ -69,6 +70,7 @@ interface Kernel {
 
 function createKernel(list: SavedWorkspace[] = [], options: { readonly picker?: boolean } = {}): Kernel {
   const fake = fakeBridge();
+  const removed = new Map<number, SavedWorkspace>();
   const upsert = (path: string, repo: string | null): SavedWorkspace => {
     const now = new Date().toISOString();
     const held = kernel.list.find((w) => w.path === path);
@@ -100,6 +102,12 @@ function createKernel(list: SavedWorkspace[] = [], options: { readonly picker?: 
       const saved = upsert(path, repo);
       return ok({ workspace: saved, note: repo === null ? noRemoteNote(path) : null });
     },
+    restore: (id) => {
+      const back = removed.get(id);
+      if (back === undefined) return refused(404, { error: "not_found", message: `no removed workspace "${id}"` });
+      kernel.list = [...kernel.list, back];
+      return ok({ workspace: back, note: null });
+    },
     pick: async () => `${HOME}/code/new-checkout`,
   };
   fake.route("GET /workspaces", () => kernel.read());
@@ -107,9 +115,11 @@ function createKernel(list: SavedWorkspace[] = [], options: { readonly picker?: 
   fake.route("POST /workspaces/:id/remove", (req: ApiRequest) => {
     const id = Number(req.params?.id);
     if (!kernel.list.some((w) => w.id === id)) return refused(404, { error: "not_found", message: `no saved workspace "${id}"` });
+    for (const w of kernel.list) if (w.id === id) removed.set(id, w);
     kernel.list = kernel.list.filter((w) => w.id !== id);
     return ok({ removed: id });
   });
+  fake.route("POST /workspaces/:id/restore", (req: ApiRequest) => kernel.restore(Number(req.params?.id)));
   return kernel;
 }
 
@@ -359,7 +369,7 @@ describe("remove and Undo (AC3)", () => {
     const gone = await screen.findByTestId(IDS.gone);
     expect(kernel.fake.requestsTo("POST /workspaces/:id/remove").map((r) => r.req.params)).toEqual([{ id: 2 }]);
     expect(gone.textContent).toBe(
-      "Removed ~/code/b from your saved workspaces. The folder is still on disk, and no crew member's settings change. Undo saves it again, as used now. Undo",
+      "Removed ~/code/b from your saved workspaces. The folder is still on disk, and no crew member's settings change. Undo brings it back as it was. Undo",
     );
     // In place: between the two rows it was between, after the list is read again.
     await waitFor(() => expect(kernel.fake.requestsTo("GET /workspaces")).toHaveLength(2));
@@ -369,15 +379,17 @@ describe("remove and Undo (AC3)", () => {
     expect(screen.getByTestId(IDS.live).textContent).toBe("Removed ~/code/b.");
   });
 
-  it("Undo saves the same path again: the row is back (used now, with the kernel's new id) and its remove icon has focus", async () => {
+  it("Undo brings the project back as it was, under its own id (D313), and its remove icon has focus", async () => {
     const kernel = createKernel([ws(1, `${HOME}/code/a`, "o/r"), ws(2, `${HOME}/code/b`, "o/r")]);
     await mountListed(kernel);
+    const used = cell(2, IDS.used);
     fireEvent.click(screen.getByRole("button", { name: "Remove ~/code/b" }));
     fireEvent.click(await screen.findByTestId(IDS.undo));
     await waitFor(() => expect(screen.queryByTestId(IDS.gone)).toBeNull());
-    expect(kernel.fake.requestsTo("POST /workspaces").map((r) => r.req.body)).toEqual([{ path: `${HOME}/code/b` }]);
-    expect(rows().map((r) => r.dataset.id)).toEqual(["100", "1"]);
-    expect(cell(100, IDS.used)).toMatch(/^Today, /);
+    expect(kernel.fake.requestsTo("POST /workspaces/:id/restore").map((r) => r.req.params)).toEqual([{ id: 2 }]);
+    expect(kernel.fake.requestsTo("POST /workspaces")).toHaveLength(0);
+    await waitFor(() => expect(rows().map((r) => r.dataset.id)).toEqual(["1", "2"]));
+    expect(cell(2, IDS.used)).toBe(used);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Remove ~/code/b" })));
     expect(screen.getByTestId(IDS.live).textContent).toBe("~/code/b is back in your saved workspaces.");
   });
@@ -394,16 +406,16 @@ describe("remove and Undo (AC3)", () => {
     fireEvent.click(undoButton);
     fireEvent.click(undoButton);
     await waitFor(() => expect(screen.queryByTestId(IDS.gone)).toBeNull());
-    expect(kernel.fake.requestsTo("POST /workspaces")).toHaveLength(1);
+    expect(kernel.fake.requestsTo("POST /workspaces/:id/restore")).toHaveLength(1);
   });
 
   it("an Undo the kernel refuses keeps the removed row and says why", async () => {
     const kernel = createKernel([ws(1, `${HOME}/code/a`, "o/r")]);
     await mountListed(kernel);
     fireEvent.click(screen.getByRole("button", { name: "Remove ~/code/a" }));
-    kernel.save = (path) => refused(400, { error: "not_checkout", message: `${path} can't be saved: it does not exist` });
+    kernel.restore = () => refused(400, { error: "already_saved", message: `${HOME}/code/a was added again, as a new project, so the removed one can't come back` });
     fireEvent.click(await screen.findByTestId(IDS.undo));
-    await waitFor(() => expect(notice()).toBe("~/code/a can't be saved: it does not exist."));
+    await waitFor(() => expect(notice()).toBe("~/code/a was added again, as a new project, so the removed one can't come back."));
     expect(screen.getByTestId(IDS.gone)).toBeTruthy();
   });
 

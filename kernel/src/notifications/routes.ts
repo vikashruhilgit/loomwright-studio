@@ -6,6 +6,8 @@
 // They read the kernel's store through the route seam (`req.store`).
 import type { ContributedRoute, ContributedRouteResponse } from "../features/contribution.js";
 import type { Store } from "../store/store.js";
+import { aboutOf } from "./about.js";
+import type { NotificationTarget } from "./about.js";
 import { getNotification, listNotifications } from "./record.js";
 import type { NotificationRow } from "./record.js";
 
@@ -25,11 +27,12 @@ export interface NotificationSession {
   readonly status: string | null;
 }
 
-/** `GET /notifications/:id`. `trigger` only for a `trigger:<id>` source, `session` only for an `agent:` one. */
+/** `GET /notifications/:id`. `trigger` only for a `trigger:<id>` source, `session` for an `agent:` one; a `kernel:` one has `about` and `session` when they are known. */
 export interface NotificationDetail {
   readonly notification: NotificationRow;
   readonly trigger?: NotificationTrigger | null;
   readonly session?: NotificationSession | null;
+  readonly about?: NotificationTarget;
 }
 
 const POSITIVE_INT = /^[1-9][0-9]{0,15}$/;
@@ -55,7 +58,8 @@ function sessionOf(store: Store, notificationId: number): NotificationSession | 
 export function notificationDetail(store: Store, notification: NotificationRow): NotificationDetail {
   if (notification.source.startsWith("trigger:")) return { notification, trigger: triggerOf(store, notification.source) };
   if (notification.source.startsWith("agent:")) return { notification, session: sessionOf(store, notification.id) };
-  return { notification };
+  const [about, session] = [aboutOf(store, notification.id), sessionOf(store, notification.id)];
+  return { notification, ...(about === null ? {} : { about }), ...(session === null ? {} : { session }) };
 }
 
 export const notificationRoutes: readonly ContributedRoute[] = Object.freeze([

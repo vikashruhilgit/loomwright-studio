@@ -29,6 +29,8 @@ export const HEALTH_TEST_IDS = {
   processesAbout: "health-processes-about",
   processesProblem: "health-processes-problem",
   group: "health-group",
+  stuck: "health-stuck",
+  stuckUnknown: "health-stuck-unknown",
   groupToggle: "health-group-toggle",
   groupFacts: "health-group-facts",
   groupMember: "health-group-member",

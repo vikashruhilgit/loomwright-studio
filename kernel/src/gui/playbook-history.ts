@@ -14,7 +14,9 @@
 // the query (400 `invalid_query`), then the playbook (404 `not_found`).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { deferredReasonOf } from "../playbooks/deferral.js";
+import { runWhy } from "../playbooks/run-why.js";
 import { getPlaybook, listPlaybookVersions } from "../playbooks/store.js";
+import type { Store } from "../store/store.js";
 import type { GuiPart } from "./types.js";
 
 /** `limit` when the request names none. */
@@ -57,9 +59,10 @@ interface RunRow {
 
 /**
  * Exactly the contract's `PlaybookRun`: `result_json` and `dedupe_key` are not
- * exposed; a `deferred` run (28d) adds only its `deferred_reason`.
+ * exposed; a `deferred` run (28d) adds only its `deferred_reason`, and one that
+ * failed, parked or waits its `why` and `again` (D313).
  */
-function runOf(r: RunRow) {
+function runOf(store: Store, r: RunRow) {
   const deferredReason = deferredReasonOf(r.status, r.result_json);
   return {
     id: r.id,
@@ -74,6 +77,7 @@ function runOf(r: RunRow) {
     started: r.started_at,
     ended: r.ended_at,
     ...(deferredReason === undefined ? {} : { deferred_reason: deferredReason }),
+    ...runWhy(store, r),
   };
 }
 
@@ -110,7 +114,7 @@ async function runsOf(req: ContributedRouteRequest): Promise<ContributedRouteRes
           .all(id, before, limit + 1);
   const page = rows.slice(0, limit);
   const last = page.at(-1);
-  return { status: 200, body: { runs: page.map(runOf), next_before: rows.length > limit && last !== undefined ? String(last.id) : null } };
+  return { status: 200, body: { runs: page.map((r) => runOf(req.store, r)), next_before: rows.length > limit && last !== undefined ? String(last.id) : null } };
 }
 
 async function versionsOf(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {

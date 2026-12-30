@@ -8,9 +8,9 @@
 // "Can't be read", in words. While the kernel is unreachable the last list stays, and Add, remove and Undo are disabled.
 //
 // Writes go through the owner's routes only (the bearer token is the main process's): `POST /workspaces {path}` saves a
-// folder (Add folder…, and Undo), `POST /workspaces/:id/remove` forgets one row. Remove never touches the folder on
-// disk or any crew member's settings file. Undo saves the same path again, so its last used becomes now and it gets a
-// new id: an honest limit, and the removed row says so. A refusal (a macOS-protected folder, D31; a folder that is not
+// folder (Add folder…), `POST /workspaces/:id/remove` forgets one row, and `POST /workspaces/:id/restore` (Undo) brings it
+// back as it was, with all its project had (D313). Remove never touches the folder on disk or any crew member's settings
+// file. A refusal (a macOS-protected folder, D31; a folder that is not
 // a git checkout; one that can't be read) and the note for a folder with no GitHub remote are the kernel's own plain
 // sentences, shown as text with the owner's home read as `~`.
 //
@@ -20,7 +20,7 @@
 // `safe` and renders as a React text child. Each row's Loomwright readiness ("N of M ready", a link to its Setup checks section) is
 // the cockpit's own cell (`../loomwright/WorkspaceReadiness.tsx`), placed here; this section reads no cockpit route itself.
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { ApiRequest, RemoveWorkspaceResponse, SaveWorkspaceResponse, SavedWorkspacesResponse, StudioBridge } from "../../api/contract";
+import type { ApiRequest, RemoveWorkspaceResponse, RestoreWorkspaceResponse, SaveWorkspaceResponse, SavedWorkspacesResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { formatHomePath } from "../../shell/home-path";
@@ -307,7 +307,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
     return row;
   };
 
-  /** `POST /workspaces {path}`: the shared write of Add folder… and Undo. */
+  /** `POST /workspaces {path}`: Add folder…. */
   const save = async (path: string): Promise<Reply<SaveWorkspaceResponse>> => send<SaveWorkspaceResponse>(api, { method: "POST", path: "/workspaces", body: { path } });
 
   const add = async (): Promise<void> => {
@@ -361,12 +361,12 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
     if (offline) return;
     const key = `undo-${row.id}`;
     if (!begin(key)) return;
-    const reply = await save(row.path);
+    const reply = await send<RestoreWorkspaceResponse>(api, { method: "POST", path: "/workspaces/:id/restore", params: { id: row.id } });
     if (!mounted.current) return;
     end(key);
     const shown = formatHomePath(row.path, home);
     if (reply.kind !== "ok") {
-      setNotice(writeFailure("Put a workspace back", "POST /workspaces", reply, [row.path], home));
+      setNotice(writeFailure("Put a workspace back", "POST /workspaces/:id/restore", reply, [row.path], home));
       return;
     }
     setGone((prev) => {
@@ -375,8 +375,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
       return next;
     });
     const saved = placeSaved(reply.body);
-    const note = isRecord(reply.body) && typeof reply.body.note === "string" && reply.body.note !== "" ? reply.body.note : undefined;
-    setNotice(note === undefined ? undefined : { tone: "attention", text: plainSentence(note, [row.path], home) });
+    setNotice(undefined);
     if (saved !== undefined) focusNext.current = `[data-testid="${IDS.remove}"][data-id="${saved.id}"]`;
     setLive(`${shown} is back in your saved workspaces.`);
     void read();
@@ -447,7 +446,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
                     <tr key={`gone-${row.id}`} className="settings-ws-gone" data-testid={IDS.gone} data-id={row.id}>
                       <td colSpan={4}>
                         <span>
-                          Removed <span className="settings-mono">{path}</span> from your saved workspaces. The folder is still on disk, and no crew member's settings change. Undo saves it again, as used now.
+                          Removed <span className="settings-mono">{path}</span> from your saved workspaces. The folder is still on disk, and no crew member's settings change. Undo brings it back as it was.
                         </span>{" "}
                         <button type="button" className="settings-ws-undo" disabled={offline} aria-busy={busy.has(`undo-${row.id}`) ? "true" : undefined} data-testid={IDS.undo} data-id={row.id} onClick={() => void undo(row)}>
                           Undo

@@ -440,7 +440,7 @@ describe("AC8: manual, ask and auto", () => {
     e.fake.end(100, "stopped");
     expect(await r.done).toMatchObject({ status: "failed", outcome: "the session was stopped" });
 
-    const refused = env({ sessions: { startSession: async () => Promise.reject(Object.assign(new Error("over the daily token budget"), { code: "admission_refused" })), getSession: () => undefined } });
+    const refused = env({ sessions: { resumeSession: async () => Promise.reject(new Error("never")), startSession: async () => Promise.reject(Object.assign(new Error("over the daily token budget"), { code: "admission_refused" })), getSession: () => undefined } });
     const r2 = await start(refused, { action: "handoff" });
     if (!r2.ok || r2.mode !== "auto") throw new Error("auto");
     expect((await r2.done).outcome).toBe("session_not_started: admission_refused: over the daily token budget");

@@ -13,7 +13,7 @@
 import { randomUUID } from "node:crypto";
 import { TALK_PHRASES } from "../src/api/contract";
 import type { ApiResult, TalkCard, TalkCards, TalkEvent, TalkPhrases } from "../src/api/contract";
-import { isEnd, isHold, isNo, isStop } from "../src/shell/said";
+import { isEnd, isHold, isMute, isNo, isStop } from "../src/shell/said";
 import { HEARD, TONE, hasPhrase, isPhrase, isPiece, maskPhrase, phraseWords } from "./approval-phrase";
 import type { PhraseRead } from "./approval-phrase";
 
@@ -201,6 +201,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
     if ((what?.t === "turn" || what?.t === "live") && isStop(what.text)) throw new Over("kept");
     if (what?.t === "turn" && isHold(what.text, talkPhrases)) throw new Over("hold");
     if (what?.t === "turn" && isEnd(what.text, talkPhrases)) throw new Over("end-talk");
+    if (what?.t === "turn" && isMute(what.text)) throw new Over("mute");
   };
 
   /** A plain no while a card is read ends its turn, as it does after the question (D262). */
@@ -269,8 +270,8 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
         sure = asked;
       }
       if (what?.t === "early") throw new Over("kept");
-      // "Hold on" and "end the talk" do what they say, once they are said to their end.
-      if (what?.t === "live" && (isHold(what.text, talkPhrases) || isEnd(what.text, talkPhrases))) paused = true;
+      // "Hold on", "mute" and "end the talk" do what they say, once they are said to their end.
+      if (what?.t === "live" && (isHold(what.text, talkPhrases) || isEnd(what.text, talkPhrases) || isMute(what.text))) paused = true;
       else if (what?.t === "live" || what?.t === "turn") {
         if (phraseWords(what.text).length > 0 && !(own && same(what.text))) throw new Over("kept");
       }

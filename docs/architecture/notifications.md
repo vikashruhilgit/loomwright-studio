@@ -14,13 +14,21 @@ It is a mechanism (invariant 1). It never decides what is worth notifying, how o
 | `title` | 1-200 characters, no NUL. |
 | `body` | At most 4000 characters (may be empty), no NUL. |
 | `deep_link` | Always `loomwright-studio://notifications/<id>`, built from the inserted row's own id in the same transaction. |
-| `delivery_status` | `pending`, then exactly once one of `delivered`, `failed` or `unsupported` (a closed set, checked in code), with `delivery_detail`. `delivered_at` is set when a native notification was handed to macOS. |
+| `delivery_status` | `pending`, then exactly once one of `delivered`, `failed`, `unsupported` or `not_shown` (a closed set, checked in code), with `delivery_detail`. `delivered_at` is set when a native notification was handed to macOS. |
 
 A title or body that breaks a rule throws `InvalidNotificationError` before anything is written. A NUL is refused because it cannot be relied on to be posted: an argv item cannot hold a NUL, the title is always an argv item, so a NUL in the title can never be posted, and a NUL in the body cannot be posted by osascript (its body is an argv item). terminal-notifier takes the body on stdin, and how it handles a NUL there is unprobed. Recorded anyway, an argv NUL would make the spawn fail and the row end `failed`. An empty body is fine: run by hand on the owner's Mac, terminal-notifier exited 0 on an empty stdin body and Notification Center held the notification ([evidence](../evidence/phase-2-notifier-probe.md#2a-an-empty-body-spawned-as-the-kernel-spawns-it)).
 
 The refusal covers `recordNotification` and `kernel_notify`. Its callers refuse a NUL first, with their own error: an approval refuses a NUL in its action (or in the agent's name) as `invalid_approval` before writing anything, and `kernel_approval_request` refuses one in `action` at argument validation ([approvals](approvals.md)). A trigger refuses a NUL in its text or its agent's name at registration, as `invalid_input`, and its `notify` fire records through `recordNotification`; a stored trigger the record refuses anyway is parked ([triggers](triggers.md)). The Loomwright version note shows each version through its one-line collapse, which turns control characters (C0 and DEL, NUL among them) into a space, so a NUL in a contract's `plugin_version` never reaches the record ([Loomwright](loomwright.md)).
 
 Callers that record one include a held approval (`kernel:approval`), the power watch (`kernel:power`, below), the project Manager's answers (`kernel:lw-manager`) and a parallel run's lane question (`kernel:lane-question`, once per run, lane and question id, recorded with a `lane_question_notified` event in the same transaction; see [parallel page runs](automate.md#parallel-page-runs-lq8-d60)).
+
+## The owner's switch (D313)
+
+Settings, This Mac, Notifications. The kernel keeps it in `config/notifications.json` (`kernel/src/notifications/switch.ts`): only a plain `{"on": false}` is off. `GET /settings` says it as `notifications_on`, and `PUT /settings/notifications {on}` sets it and records `notifications_set {on}`. A session is refused, and `config/` is closed to its file tools.
+
+While it is off, each notification is recorded as always and ends `not_shown`, "notifications are off", with no work step and no `notification_delivery_failed`. What needs the owner waits in Studio with its marks. Approval by voice and by email reads the record and never asks if it was shown. Switching on settles what is still pending as `not_shown` first, so nothing old pops up.
+
+Loomwright posts banners of its own (`scripts/notify-desktop.sh`). A session or lane started while the switch is off gets `LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0`. One that was already going keeps what it started with until it ends.
 
 ## The power watch (D222)
 

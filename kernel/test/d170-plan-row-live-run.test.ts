@@ -148,7 +148,7 @@ describe("a Start whose open items are all in the running run adds nothing and q
     store,
     now: () => T0,
     targetOf: (id) => (id === ws ? ({ workspace: { id: ws, path: workspace, repo: REPO }, installPath: join(tmp, "lw"), contract: contract() } satisfies CockpitTarget) : { error: "workspace_unknown", message: "no" }),
-    sessions: { startSession: () => Promise.reject(new Error("never")), getSession: () => undefined },
+    sessions: { startSession: () => Promise.reject(new Error("never")), resumeSession: () => Promise.reject(new Error("never")), getSession: () => undefined },
     wrightSettings: () => ({ model: "claude-wright", permissionMode: "default" }),
     readRunState: (c) => readRunState(c),
     killSwitchEngaged: () => false,

@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294"
+  | "d286" | "d287" | "d292" | "d294" | "d313"
   | "brain"
   | "notifications"
   | "approvals"
@@ -116,6 +116,7 @@ export type RouteOrigin =
   | "d240"
   | "d235"
   | "d227"
+  | "d303"
   | "d195"
   | "d201";
 
@@ -263,6 +264,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/settings", origin: "p7-item-08" },
   { method: "PUT", path: "/settings/auth-provider", origin: "d42" },
   { method: "PUT", path: "/settings/runs-auth-provider", origin: "lq8" },
+  { method: "PUT", path: "/settings/notifications", origin: "d313" },
   { method: "PUT", path: "/settings/api-key", origin: "d42" },
   { method: "GET", path: "/detect", origin: "d143" },
   { method: "POST", path: "/detect/refresh", origin: "d143" },
@@ -284,6 +286,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces", origin: "p8-item-18" },
   { method: "POST", path: "/workspaces/:id/remove", origin: "p8-item-18" },
+  { method: "POST", path: "/workspaces/:id/restore", origin: "p8-item-18" },
   { method: "GET", path: "/workspaces/copies", origin: "d267" },
   { method: "POST", path: "/workspaces/copies", origin: "d267" },
   { method: "POST", path: "/workspaces/copies/stop", origin: "d267" },
@@ -400,6 +403,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
+  { method: "GET", path: "/health/stuck", origin: "d303" },
+  { method: "PUT", path: "/health/stuck", origin: "d303" },
   { method: "POST", path: "/health/kill", origin: "d70" },
   { method: "GET", path: "/health/storage", origin: "d70" },
   { method: "POST", path: "/health/hold", origin: "d70" },
@@ -607,7 +612,7 @@ export interface StopAllResponse {
    * still run is read with `notStopped` (`../screens/menubar/not-stopped.ts`).
    */
   readonly lanes?:
-    | readonly { readonly parent_run_id: string; readonly lanes: readonly { readonly lane: string; readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed"; readonly detail: string }[]; readonly error?: string }[]
+    | readonly { readonly parent_run_id: string; readonly lanes: readonly { readonly lane: string; readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed" | "started_again"; readonly detail: string }[]; readonly error?: string }[]
     | { readonly error: string };
 }
 
@@ -790,6 +795,13 @@ export interface NotificationDetailResponse {
   readonly notification: NotificationRow;
   readonly trigger?: { readonly id: number; readonly action: string; readonly next_fire_at: IsoTime | null } | null;
   readonly session?: { readonly id: number; readonly status: SessionStatus | null } | null;
+  /** D312: what a `kernel:` one is about, as the kernel states it. Absent on one from before. */
+  readonly about?: {
+    readonly card: { readonly id: number; readonly pending: boolean } | null;
+    readonly project: number | null;
+    readonly run: { readonly id: string; readonly parallel: boolean } | null;
+    readonly lane: string | null;
+  };
 }
 
 // ---- Approvals ---------------------------------------------------------------------
@@ -1795,6 +1807,8 @@ export interface ThreadFigures {
   readonly latest_reply_tokens: number | null;
   /** The summary file's size in tokens, an ESTIMATE (characters / 4); null when the thread has no summary file. */
   readonly summary_estimated_tokens: number | null;
+  /** The thread this one was summarized into, null while it was not. Optional: a kernel before D312 sends none. */
+  readonly summarized_into?: number | null;
 }
 
 export type ThreadItem =
@@ -2146,6 +2160,13 @@ export interface PlaybookRun {
    * agent: data, shown as text, never interpreted. Absent on every other run (and from a kernel older than 28d).
    */
   readonly deferred_reason?: string;
+  /** D313, on a run that failed, parked or waits to start: why, in the kernel's plain words (an unknown reason as stored: data). */
+  readonly why?: string;
+  /**
+   * D313, beside `why`: when it is tried again, `at` null for never by itself. `try` is this same run, `check` the next
+   * poll (its item, if it still matches), `schedule` the playbook's next run. Absent when a later run took its place.
+   */
+  readonly again?: { readonly at: IsoTime | null; readonly how: "try" | "check" | "schedule" | null };
 }
 
 export interface PlaybookRunsQuery {
@@ -2596,6 +2617,8 @@ export interface SettingsResponse {
   readonly runs_provider?: { readonly in_use: string | null; readonly chosen: string | null } | null;
   readonly data_dir: string;
   readonly notifier: NotifierKind;
+  /** D313: whether Studio may show pop-ups at all, the owner's switch. Absent from an older kernel. */
+  readonly notifications_on?: boolean;
   /** The Loomwright install the adapter resolved, or why it did not. */
   readonly loomwright: LoomwrightAdapterStatus;
   /**
@@ -2981,6 +3004,7 @@ export interface ContractRouteMap {
   "GET /settings": Route<NoQuery, undefined, SettingsResponse>;
   "PUT /settings/auth-provider": Route<NoQuery, AuthProviderChoiceBody, AuthProviderChoiceResponse>;
   "PUT /settings/runs-auth-provider": Route<NoQuery, RunsProviderChoiceBody, RunsProviderChoiceResponse>;
+  "PUT /settings/notifications": Route<NoQuery, NotificationsSwitch, NotificationsSwitch>;
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
   "GET /detect": Route<NoQuery, undefined, DetectResponse>;
   "POST /detect/refresh": Route<NoQuery, undefined, DetectResponse>;
@@ -3002,6 +3026,7 @@ export interface ContractRouteMap {
   "GET /workspaces": Route<SavedWorkspacesQuery, undefined, SavedWorkspacesResponse>;
   "POST /workspaces": Route<NoQuery, SaveWorkspaceBody, SaveWorkspaceResponse>;
   "POST /workspaces/:id/remove": Route<NoQuery, undefined, RemoveWorkspaceResponse>;
+  "POST /workspaces/:id/restore": Route<NoQuery, undefined, RestoreWorkspaceResponse>;
   "GET /workspaces/copies": Route<NoQuery, undefined, ProjectCopiesResponse>;
   "POST /workspaces/copies": Route<NoQuery, ProjectCopyBody, ProjectCopyResponse>;
   "POST /workspaces/copies/stop": Route<NoQuery, ProjectCopyBody, ProjectCopyResponse>;
@@ -3086,6 +3111,8 @@ export interface ContractRouteMap {
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
   "GET /health/groups": Route<NoQuery, undefined, HealthGroupsResponse>;
+  "GET /health/stuck": Route<NoQuery, undefined, HealthStuckResponse>;
+  "PUT /health/stuck": Route<NoQuery, HealthStuckBody, HealthStuckResponse>;
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
@@ -4050,6 +4077,35 @@ export interface HealthGroup {
   readonly processes: readonly HealthGroupMember[];
 }
 
+/** A process that looks stuck (D303): all three of D227's conditions hold. Mirrors `kernel/src/health/groups.ts`. */
+export interface HealthStuckProcess {
+  readonly pid: number;
+  readonly started_at: IsoTime;
+  readonly name: string;
+  /** The test tool it belongs to, or null. */
+  readonly test: string | null;
+  /** The program that started it still runs, but what started that one has ended. */
+  readonly under_another: boolean;
+  /** How long it was busy without a break while the kernel watched, and the CPU time it used in that time. */
+  readonly busy_s: number;
+  readonly cpu_s: number;
+  /** `busy_s` goes back to the process's own start. */
+  readonly from_start: boolean;
+  readonly folder: string | null;
+  /** The key of its group. */
+  readonly group: string;
+}
+
+/** `GET` and `PUT /health/stuck` (D303): the owner's minutes before a process looks stuck. `PUT` is the owner's only. */
+export interface HealthStuckResponse {
+  readonly stuck: { readonly after_min: number; readonly state: "set" | "unset" | "invalid" };
+}
+
+/** 5 to 240 whole minutes, or null for the default. */
+export interface HealthStuckBody {
+  readonly after_min: number | null;
+}
+
 /** `GET /health/groups` (D227): the processes in groups. Its own read, taken only when asked. Mirrors `kernel/src/health/groups.ts`. */
 export interface HealthGroupsResponse {
   readonly groups: {
@@ -4057,6 +4113,8 @@ export interface HealthGroupsResponse {
     readonly at: IsoTime;
     readonly groups: readonly HealthGroup[];
     readonly rest: { readonly count: number; readonly cpu_pct: number; readonly memory_mb: number };
+    /** Absent on a kernel without it. `can_tell` false: the list then says nothing. `count` is all, `processes` the longest busy. */
+    readonly stuck?: { readonly after_min: number; readonly can_tell: boolean; readonly count: number; readonly processes: readonly HealthStuckProcess[] };
     /** Why there are no groups, or null. */
     readonly note: string | null;
   };
@@ -4334,6 +4392,12 @@ export interface SaveWorkspaceResponse {
 export interface RemoveWorkspaceResponse {
   readonly removed: number;
 }
+
+/**
+ * `POST /workspaces/:id/restore` (D313): the owner's Undo. The removed row is back as it was, under its id, with all its
+ * project had. 404 `not_found` (nothing removed has that id); 400 `already_saved`, `folder_changed` or `protected_folder`.
+ */
+export type RestoreWorkspaceResponse = SaveWorkspaceResponse;
 
 // ---- Phase 8 item 23j: a paused Loomwright run and its Resume ----------------------------
 // `kernel/src/gui/paused-runs.ts`. A run that parks (for example `pause_reason: trail_pr_open`
@@ -6258,8 +6322,6 @@ export interface AppPreferences {
    * `not-found`), else `null`; `enabled` can be `false` while `status` says `requires-approval`.
    */
   readonly launchAtLogin: { readonly enabled: boolean; readonly status: string | null };
-  /** The app's own notifications preference (kept in the app's `prefs.json`; the kernel's notifier does not read it). */
-  readonly notifications: boolean;
   readonly theme: ThemePreference;
   /** Where a browser task starts (D230). Absent reads as `background`. */
   readonly browserTasks?: BrowserTaskPlace;
@@ -6275,7 +6337,6 @@ export interface AppPreferences {
 /** What `prefs.set` accepts: known keys with valid values only. Anything else is refused whole and the state comes back unchanged. */
 export interface AppPreferencesPatch {
   readonly launchAtLogin?: boolean;
-  readonly notifications?: boolean;
   readonly theme?: ThemePreference;
   readonly browserTasks?: BrowserTaskPlace;
   readonly searchEngine?: SearchEngine;
@@ -6396,7 +6457,7 @@ export type TalkCard = { readonly t: "card" } & (
   | {
       readonly s: "over";
       readonly id: number | null;
-      readonly how: "approved" | "sent" | "unsent" | "unclear" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "deaf" | "voice" | "failed" | "off" | "none" | "hold" | "end-talk" | "ended";
+      readonly how: "approved" | "sent" | "unsent" | "unclear" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "deaf" | "voice" | "failed" | "off" | "none" | "hold" | "mute" | "end-talk" | "ended";
       readonly text?: string;
     }
 );
@@ -6528,6 +6589,11 @@ export interface TalkBridge {
   start(): Promise<TalkStart>;
   /** Closes the microphone and ends Wright's voice, as `stop`, but the talk goes on at the next `start`. */
   hold(): Promise<void>;
+  /**
+   * D310: closes the microphone, and the talk goes on: `speak` still works. The next `start` opens it again. A talk on hold goes on
+   * without it. `false`: no talk is on.
+   */
+  mute(): Promise<boolean>;
   /** Closes the microphone, and ends Wright's voice, at once. */
   stop(): Promise<void>;
   /** Wright's voice, only during a talk. Outside one it does nothing. */
@@ -6605,6 +6671,11 @@ export interface SignInRow {
 export interface SignInsResponse {
   readonly checked_at: string;
   readonly tools: readonly SignInRow[];
+}
+
+/** D313: `PUT /settings/notifications`, its body and its answer. A session's write is refused. */
+export interface NotificationsSwitch {
+  readonly on: boolean;
 }
 
 /** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */

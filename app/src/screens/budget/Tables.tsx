@@ -348,7 +348,7 @@ export function Latest({
 }
 
 /** D143: when an account was last read: its newest window's `updated_at`, or its event windows' `read_at`. */
-function lastRead(entry: UsageCapEntry): string | null {
+export function lastRead(entry: UsageCapEntry): string | null {
   const times = [...entry.limits.map((w) => w.updated_at), entry.windows?.read_at].filter((t): t is string => typeof t === "string" && Number.isFinite(Date.parse(t)));
   return times.length === 0 ? null : times.reduce((a, b) => (a > b ? a : b));
 }
@@ -361,6 +361,10 @@ const READABLE_PROVIDERS: readonly string[] = ["cli-login", "subscription-token"
 export interface CapReadState {
   readonly busy: boolean;
   readonly note: string | null;
+  /** The read's session while it runs, when the account was last read before it, and how long its end is waited for (ms since 1970). */
+  readonly session?: number;
+  readonly before?: string | null;
+  readonly until?: number;
   /** The read didn't start: the actual error. */
   readonly report?: FailureReport;
 }

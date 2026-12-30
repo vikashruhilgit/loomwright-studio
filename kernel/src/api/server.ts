@@ -4,6 +4,7 @@
 // only (invariant 1): it reports state, pulls the kill switch and carries the
 // owner's abandon of an unverifiable orphan or (D128) dismiss of an interrupted session, nothing more. Later features add
 // routes through their contributions (`FeatureContribution.routes`).
+import { held } from "../loop/holds.js";
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -52,6 +53,7 @@ import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
 import { isCleanupModeWrite } from "../loomwright/cleanup-mode.js";
 import { isPathListWrite } from "../loomwright/path-lists.js";
+import { isWorkspaceWrite } from "../console/workspaces.js";
 import { isItemRefreshWrite } from "../loomwright/item-refresh.js";
 import { isLaneDefaultWrite } from "../loomwright/lane-default.js";
 import { isLaneParallelWrite } from "../loomwright/lane-parallel.js";
@@ -61,6 +63,7 @@ import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
 import { isVoiceApprovalPath } from "../console/voice-approval.js";
 import { isFenceWrite } from "../fence/setting.js";
+import { isNotificationsWrite } from "../gui/settings.js";
 import { isGatewayWrite } from "../gateway/routes.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
@@ -951,6 +954,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       send(res, 403, { error: "session_refused", message: "the lanes-at-once default is the owner's to set: a session can only propose a value" });
       return;
     }
+    if (isWorkspaceWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D313: which projects are saved is the owner's; a kernel-started session never adds, removes or brings one back.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the saved projects are the owner's, in Settings: a session can't add, remove or bring back one" });
+      return;
+    }
     if (isItemRefreshWrite(req.method, path) && seenClientOf(req.headers) === "session") {
       // D193: keeping a project's item list fresh is the owner's switch; a kernel-started session may only propose it.
       req.resume();
@@ -969,6 +978,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       send(res, 403, { error: "session_refused", message: "the fence is the owner's to turn on or off: a session can't" });
       return;
     }
+    if (isNotificationsWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D313: whether Studio may show pop-ups is the owner's alone.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "notifications are the owner's to turn on or off: a session can't" });
+      return;
+    }
     if (isVoiceApprovalPath(path) && seenClientOf(req.headers) === "session") {
       // D243: approving by voice, its switch and what it reads out are the owner's alone.
       req.resume();
@@ -982,9 +997,9 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       return;
     }
     if (isHealthActionWrite(req.method, path) && seenClientOf(req.headers) === "session") {
-      // D70: a kill or a run hold is the owner's command from System health; a kernel-started session never sends one.
+      // D70, D303: a kill, a run hold or the stuck minutes is the owner's command from System health; a kernel-started session never sends one.
       req.resume();
-      send(res, 403, { error: "session_refused", message: "kill and hold are the owner's commands from System health: a session can't send them" });
+      send(res, 403, { error: "session_refused", message: "kill, hold and the minutes before a process looks stuck are the owner's, from System health: a session can't send them" });
       return;
     }
     if (isDiskActionWrite(req.method, path) && seenClientOf(req.headers) === "session") {
@@ -1192,7 +1207,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
     let text: string;
     let extra: Record<string, string> | undefined;
     try {
-      const { status: answered, body: answerBody, browser } = await match.route.handler({
+      const { status: answered, body: answerBody, browser } = await held(`${match.route.method} ${match.route.path}`, () => match.route.handler({
         params: match.params,
         query,
         body,
@@ -1209,7 +1224,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
         ...catalogued,
         ...detected,
         ...authed,
-      });
+      }));
       // The seam's body is JSON: serialized here, so a string answers a JSON
       // string (`send` writes a string as already-serialized text, phase 1's use).
       // Checked before anything is written: an invalid status reaches the 500 path,
