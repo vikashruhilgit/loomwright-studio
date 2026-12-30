@@ -646,7 +646,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 
 - **Checked 2026-12-27:** the browser alone, in a throwaway Electron 44 window with local pages, no Claude and no sign-in. [D230](decisions/D230.md) has the results.
 - [ ] A real task: quality, tokens and time, and how often a trap page fools it. The owner's trial settles both.
-- [ ] Moving the page between windows inside the real app, seen by a person, and Studio's window closing in the middle of a task.
+- [ ] Moving the page between windows inside the real app, seen by a person. Tests on GitHub's machines cover the move there and back, and Studio's window closing in the middle of a task (`app/e2e/studio-browser.spec.ts`, `app/e2e/browser-input.spec.ts`).
 - [x] **A refused download: the build has its own test (2026-12-27).** `app/e2e/studio-browser.spec.ts`, "gives a page no permission, window, download, …", covers a download by a page's own click and one opened by its address. The careful probe refused 12 of 12. Why three earlier probe runs recorded no refusal was never found.
 - [ ] Whether the CLI scans the results of Studio's own tools for planted instructions. Assume it doesn't.
 - [x] **Claude keeps no file of a browsing session (2026-12-28).** It doesn't need deleting: with the SDK's `persistSession: false`, Agent SDK 0.3.284 wrote no transcript, and nothing in its config folder held the prompt or the answer. The same run with it on wrote one that held both. Run against a stand-in API on this Mac with a made-up key.
