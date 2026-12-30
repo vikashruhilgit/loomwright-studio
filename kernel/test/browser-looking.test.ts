@@ -128,6 +128,7 @@ describe("what the session holds", () => {
     const { options, prompts } = call();
     expect(Object.keys(toolsOf()).sort()).toEqual(LOOKING_TOOLS.map((t) => t.name).sort());
     expect(options).toMatchObject({ tools: [], plugins: [], persistSession: false, settingSources: [], strictMcpConfig: true });
+    expect(options.env).toMatchObject({ CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" });
     expect(Object.keys(options.mcpServers ?? {})).toEqual(["kernel"]);
     expect(JSON.stringify(prompts[0])).toContain(PARAMS.task);
     for (const tool of LOOKING_POLICY.allowedTools) expect(await gate(tool, { address: "https://a.test/" })).toBe("allow");

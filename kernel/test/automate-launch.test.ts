@@ -75,7 +75,7 @@ import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import { events } from "./loop-helpers.js";
 import { notifierGuardInstalled } from "./notifier-guard.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
-import { fakeMsg, fakeSessions, makePluginDir, stubProvider } from "./session-fakes.js";
+import { fakeMsg, fakeSessions, makePluginDir, stubProvider, promptText } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
 
 const REPO = "o/r";
@@ -1054,9 +1054,9 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     const query: QueryFn = (args) => {
       async function* tee(): AsyncGenerator<SDKUserMessage> {
         for await (const m of args.prompt) {
-          const content = (m as { message: { content: unknown } }).message.content;
+          const content = promptText(m);
           const list = prompts.get(args.options) ?? [];
-          list.push(typeof content === "string" ? content : JSON.stringify(content));
+          list.push(content);
           prompts.set(args.options, list);
           yield m;
         }

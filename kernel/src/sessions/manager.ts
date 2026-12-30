@@ -55,8 +55,9 @@ import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { admittedScriptForm, LANE_SAMPLER, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
+import { userMessage } from "./prompt.js";
 import { MCP_PROXY_SESSION_PREFIX, TOOL_SEARCH, builtInTools, listsOnlyAllowed, loadsOnDemand } from "./tool-list.js";
-import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, POWERSHELL_OFF, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, TOOL_DEFERRAL_ON, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, ONLY_THE_PROMPT, POWERSHELL_OFF, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, TOOL_DEFERRAL_ON, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
@@ -924,10 +925,6 @@ function checkClaimOwners(value: unknown, holder: string | undefined): string | 
   if (!isClaimOwnersValue(value)) throw new SessionError("invalid_params", "claimOwners must be studio.claim-off, one GitHub login, or absent");
   if (holder === undefined) throw new SessionError("invalid_params", "claimOwners is only for a run session, which has a claimHolder");
   return value;
-}
-
-function userMessage(prompt: string, uuid: string): SDKUserMessage {
-  return { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null, uuid: uuid as SDKUserMessage["uuid"] };
 }
 
 /**
@@ -2221,7 +2218,7 @@ export class SessionManager {
     const streamEnded = new Promise<void>((resolve) => {
       markStreamEnded = resolve;
     });
-    const launchEnv: ChildEnv = { ...config.env, ...(loadsOnDemand(live.policy) ? TOOL_DEFERRAL_ON : TOOL_DEFERRAL_OFF), ...POWERSHELL_OFF };
+    const launchEnv: ChildEnv = { ...config.env, ...(loadsOnDemand(live.policy) ? TOOL_DEFERRAL_ON : TOOL_DEFERRAL_OFF), ...POWERSHELL_OFF, ...(live.policy.looking === true ? ONLY_THE_PROMPT : {}) };
     // An inherited override would win over the owner's saved level, or over the model's default when that level isn't
     // sent (probe 25). With nothing saved it stays as it was.
     if (config.effort !== undefined) delete launchEnv[EFFORT_ENV];

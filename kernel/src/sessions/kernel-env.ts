@@ -27,6 +27,13 @@ export const TOOL_DEFERRAL_OFF: Readonly<ChildEnv> = Object.freeze({ ENABLE_TOOL
 export const POWERSHELL_OFF: Readonly<ChildEnv> = Object.freeze({ CLAUDE_CODE_USE_POWERSHELL_TOOL: "0" });
 
 /**
+ * D301: a session that reads web pages also has the CLI's attachments turned off. Other sessions don't, because that leaves out
+ * the list of their skills too; for them `./prompt.ts` is what holds. Spread last, as the switches above.
+ * `test/prompt-is-text.test.ts` shows on the bundled CLI (2.1.284) that it obeys this.
+ */
+export const ONLY_THE_PROMPT: Readonly<ChildEnv> = Object.freeze({ CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" });
+
+/**
  * D248: the deferral on, for a session with many connection tools (`loadsOnDemand`, `./tool-list.ts`). There the gate lets
  * `ToolSearch` run, and every kernel tool but a connection's is marked `alwaysLoad`, so what the probe above found broken
  * (a session that could reach none of its kernel tools) can't come back.
@@ -149,7 +156,7 @@ export function claimOwnersFor(prClaim: "off" | "on", repo: string | null | unde
 const GIT_CONFIG_ENV_PREFIX = "GIT_CONFIG_";
 
 /** Every name the kernel may set in a session's environment. A contract may never name one. */
-const KERNEL_SESSION_ENV_NAMES: ReadonlySet<string> = new Set([...Object.keys(TOOL_DEFERRAL_OFF), ...Object.keys(POWERSHELL_OFF), ...GITHUB_SESSION_ENV_NAMES, STUDIO_SESSION_ENV, CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV]);
+const KERNEL_SESSION_ENV_NAMES: ReadonlySet<string> = new Set([...Object.keys(TOOL_DEFERRAL_OFF), ...Object.keys(POWERSHELL_OFF), ...Object.keys(ONLY_THE_PROMPT), ...GITHUB_SESSION_ENV_NAMES, STUDIO_SESSION_ENV, CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV]);
 
 /** Whether the kernel may set `name` in a session's environment (the tool deferral switch and the session marker everywhere, the GitHub names in a live, write-granted session, the claim holder and the claim scope in an `/automate` run session). */
 export function isKernelSessionEnvVar(name: string): boolean {

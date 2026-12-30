@@ -84,7 +84,7 @@ import { fakeKeychain, startFakeMcp } from "./fixtures/mcp-fake.js";
 import { count, events } from "./loop-helpers.js";
 import { guardChildProcess, notifierGuardInstalled, takeNotifierRefusals } from "./notifier-guard.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
-import { fakeMsg, fakeSessions, flush, makePluginDir, stubProvider } from "./session-fakes.js";
+import { fakeMsg, fakeSessions, flush, makePluginDir, stubProvider, promptText } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
 
 // ---- The shared walk (the app spec writes its own copy of these values) ----------------------
@@ -574,9 +574,9 @@ describe.skipIf(!notifierGuardInstalled())("phase 8 exit: tickets become PRs, co
     const query: QueryFn = (args) => {
       async function* tee(): AsyncGenerator<SDKUserMessage> {
         for await (const m of args.prompt) {
-          const content = (m as { message: { content: unknown } }).message.content;
+          const content = promptText(m);
           const list = prompts.get(args.options) ?? [];
-          list.push(typeof content === "string" ? content : JSON.stringify(content));
+          list.push(content);
           prompts.set(args.options, list);
           yield m;
         }
