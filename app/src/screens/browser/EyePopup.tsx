@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { KeptSite, KeptTabsAction, OwnTab, StudioBridge } from "../../api/contract";
+import { siteAt } from "../../api/whose-site";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { WORDS } from "../../platform/words";
@@ -148,6 +149,9 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
     void pressKept(api, action, { tab, kept, host });
   };
   const others = tabs.some((one) => one.id !== tab.id && one.kept !== true && host !== "" && hostOf(one) === host);
+  // Keeping empties the whole site out of the ordinary tabs, but takes only this address along.
+  const whole = host === "" ? undefined : siteAt(tab.address);
+  const apart = whole !== undefined && tabs.some((one) => one.kept !== true && siteOf(one.address) !== host && siteAt(one.address) === whole);
 
   return (
     <div
@@ -202,6 +206,11 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
                 <p>
                   Studio can keep you signed in to <b>{host}</b>, locked with your finger. {others ? "Your tabs of this site load once more" : "The page loads once more"}, so send what you typed first.
                 </p>
+                {apart ? (
+                  <p>
+                    Your other tabs of <b>{whole}</b> will be signed out. Save what you typed there first.
+                  </p>
+                ) : null}
                 <p className="eye-quiet">If this site signs you in through another one, such as Google, someone at your computer may get back in through it without your finger.</p>
                 <div className="eye-acts">
                   <Button size="row" variant="primary" loading={busy === "keep"} disabled={busy !== "keep" && (any || unread)} onClick={() => press({ do: "keep", tab: tab.id, host })}>
@@ -282,6 +291,7 @@ function KeptTab({ site, busy, any, unread, press }: { readonly site: KeptSite |
     <>
       <h2>You stay signed in to {name}</h2>
       <p>Its tabs lock five minutes after you last used one, and with the screen.</p>
+      <p className="eye-quiet">Signing out closes all your tabs of this site, so save what you typed first.</p>
       <div className="eye-acts">
         <Button size="row" disabled={unread} onClick={() => press({ do: "lock" })}>
           Lock now
