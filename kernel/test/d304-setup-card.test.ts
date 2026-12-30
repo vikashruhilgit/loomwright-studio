@@ -23,9 +23,15 @@ import { parseSetupApproval } from "../src/loomwright/setup-review-parse.js";
 import { registerSetupReviews } from "../src/loomwright/setup-review.js";
 import { enqueueEvent } from "../src/loop/index.js";
 import { removeSavedWorkspace, restoreSavedWorkspace } from "../src/console/workspaces.js";
-import { LANE_STOP_EVENT } from "../src/loomwright/lane-stops.js";
+import { engageKillSwitch } from "../src/api/kill-switch.js";
+import { OWNER_STOP_REASON } from "../src/loomwright/lane-owner-stop.js";
+import { stopOneLane } from "../src/loomwright/lane-page.js";
+import { LANE_STOP_EVENT, openLaneStop, stopRunLanes } from "../src/loomwright/lane-stops.js";
+import type { LaneRunRow, LaneWatchSessions } from "../src/loomwright/lane-watch.js";
+import type { StopLaneDeps } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
 import { Store } from "../src/store/store.js";
+import { makePluginDir } from "./session-fakes.js";
 import { makeCheckout, writeCrewSettings, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
 
 const ID = "b".repeat(64);
@@ -663,6 +669,121 @@ describe("what goes on", () => {
     await press("approve", id, { review_id: ID });
     await pass();
     expect([laneCalls.length, view(id).setup!.runs[0]!.state]).toEqual([starts, starts === 1 ? "started" : "not_started"]);
+  });
+
+  describe("a Stop pressed while an approved lane is starting wins (D311)", () => {
+    const LSTART = "Wed Dec 30 12:00:00 2026";
+    let procs: Set<number>;
+    let stop: StopLaneDeps;
+    let plugin: string;
+    /** What happens while Loomwright starts L1: before its process is in the lane table. */
+    let meanwhile: () => Promise<void> | void;
+    const dir = (): string => join(lanesRootOf(resolvedPath(project), RUN), "L1");
+    const tableRow = (pid: number, start: string): void =>
+      writeFileSync(join(project, ".supervisor", "automate", `${RUN}.lanes`), `#h\nL1\t${dir()}\tL1.md\t${RUN}-L1\t${pid}\t${start}\ts\tlaunched\t2026-12-30T10:00:00Z\t-\n`);
+    const starting = (): SetupCardDeps => ({
+      ...deps(),
+      lanes: {
+        ...deps().lanes!,
+        get stop() {
+          return stop;
+        },
+        run: async (_s, args) => {
+          laneCalls.push([...args]);
+          await meanwhile();
+          procs.add(4242);
+          tableRow(4242, LSTART);
+          return { code: 0, stdout: "lane-launch: launched L1 (pid 4242, session s) resume r\n", stderr: "" };
+        },
+      },
+    });
+    const run = (): LaneRunRow => store.prepare<[], LaneRunRow>("SELECT * FROM lane_runs").get()!;
+    const sessions = { getSession: () => ({ status: "stopped", loomwright_path: plugin, agent: "mason" }) } as unknown as LaneWatchSessions;
+
+    beforeEach(() => {
+      procs = new Set();
+      stop = {
+        run: async () => ({ code: 1, stdout: "lane-remove: refused: dirty working tree\n", stderr: "" }),
+        ps: (pid) => (procs.has(pid) ? { lstart: LSTART, command: `bash /lw/scripts/automate-lanes.sh _lane-run ${dir()} x` } : undefined),
+        signal: (pid) => void procs.delete(pid),
+        sleep: async () => undefined,
+      };
+      plugin = makePluginDir(tmp);
+    });
+
+    const stops = (): Record<string, unknown>[] => store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(LANE_STOP_EVENT).map((p) => JSON.parse(p) as Record<string, unknown>);
+    const approveLane = async (): Promise<number> => {
+      writeLanes({ L1: refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}-L1`) });
+      store.prepare("UPDATE sessions SET loomwright_path = ? WHERE id = 846").run(plugin);
+      setReview(doc());
+      await pass();
+      const id = cardId();
+      await press("open", id);
+      await press("approve", id, { review_id: ID });
+      await setupPass(starting());
+      return id;
+    };
+
+    it("nothing pressed: it runs on", async () => {
+      meanwhile = () => undefined;
+      const id = await approveLane();
+      expect([procs.size, view(id).setup!.runs[0]!.state]).toEqual([1, "started"]);
+    });
+
+    it("the owner's Stop of the run", async () => {
+      meanwhile = async () => {
+        appendEvent(store, "session_status", { sessionId: 846, taskId: null }, { reason: "owner_stop" }, new Date(now).toISOString());
+        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
+      };
+      const id = await approveLane();
+      expect([procs.size, view(id).setup!.runs[0]!.state]).toEqual([0, "not_started"]);
+    });
+
+    it("Stop all", async () => {
+      meanwhile = async () => {
+        engageKillSwitch(store, new Date(now).toISOString());
+        await stopRunLanes(store, sessions, run(), "kill", "stop_all", stop);
+      };
+      await approveLane();
+      expect(procs.size).toBe(0);
+      expect(stops()).toMatchObject([{ why: "stop_all" }, { why: "stop_all", mode: "kill", only: "L1", done: true }]);
+    });
+
+    it("a lane that doesn't end at once is tried again as any stop is, and no other lane", async () => {
+      meanwhile = async () => {
+        appendEvent(store, "session_status", { sessionId: 846, taskId: null }, { reason: "owner_stop" }, new Date(now).toISOString());
+        await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop);
+        stop = { ...stop, signal: () => undefined };
+      };
+      await approveLane();
+      expect(stops().at(-1)).toMatchObject({ only: "L1", left: ["L1"], done: false, try: 1, mode: "stop" });
+      expect(openLaneStop(store, run())).toMatchObject({ only: "L1", left: ["L1"] });
+    });
+
+    it.each([["done before the start is", false], ["still under way when the start is done", true]])("the owner's Stop of that lane, %s", async (_what, slow) => {
+      let pressed: Promise<unknown> = Promise.resolve();
+      let go = (): void => undefined;
+      const hold = join(project, ".supervisor", "automate", `${RUN}.L1.hold`);
+      meanwhile = async () => {
+        const wait = slow ? new Promise<void>((r) => (go = r)) : Promise.resolve();
+        pressed = stopOneLane(store, resolvedPath(project), { parent_run_id: RUN, lane: "L1" }, {
+          installOf: () => install,
+          now: () => new Date(now),
+          stop,
+          run: async () => {
+            await wait;
+            writeFileSync(hold, `held | by: owner | since: 2026-12-30T12:00:00Z | reason: ${OWNER_STOP_REASON}\n`);
+            return { code: 0, stdout: "automate-hold: held\n", stderr: "" };
+          },
+        } as never);
+        if (!slow) await pressed;
+      };
+      const going = approveLane();
+      if (slow) setTimeout(() => go(), 300);
+      await going;
+      await pressed;
+      expect(procs.size).toBe(0);
+    });
   });
 
   it("a change taken back long after another approval was not approved by it", async () => {

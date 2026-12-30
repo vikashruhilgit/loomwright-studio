@@ -34,7 +34,7 @@ import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { isRunId } from "../automate/run-state.js";
-import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psShared, readLaneTable, readLanesOf, realStopDeps, runScript, shownLaneState, stopLane } from "./lanes.js";
+import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneMayRun, laneScriptOf, parentRunFileOf, parseLaneStatus, psShared, readLaneTable, readLanesOf, realStopDeps, runScript, shownLaneState, stopLane } from "./lanes.js";
 import type { LaneCounts, LaneKernelState, LaneStopOutcome, LaneTableRow, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
@@ -219,6 +219,8 @@ export interface LaneOwnerStop {
 
 /** The Stops this kernel is carrying out now, `<lane run id>:<lane>` to when each was asked. A restart ends them. */
 const stopsInFlight = new WeakMap<Store, Map<string, string>>();
+/** The work of those stops, by the same key. */
+const stopWork = new WeakMap<Store, Map<string, Promise<unknown>>>();
 
 /** Loomwright's words for a lane whose process ended before its work did: what a stop leaves behind. */
 const ENDED_EARLY: ReadonlySet<string> = new Set(["stalled", "died", "drain_died", "failed", "gone"]);
@@ -908,12 +910,43 @@ export async function stopOneLane(
   stopsInFlight.set(store, inFlight);
   const key = `${r.id}:${input.lane}`;
   if (inFlight.has(key)) return { ok: false, error: "lane_stopping", message: `${input.lane} is already stopping` };
+  return { ok: true, ...(await stopTracked(store, r, install, row, deps)) };
+}
+
+/** `stopAndRecord`, named as under way until it ends. */
+async function stopTracked(store: Store, r: LaneRunRow, install: string, row: LaneTableRow, deps: Parameters<typeof stopAndRecord>[4]): ReturnType<typeof stopAndRecord> {
+  const inFlight = stopsInFlight.get(store) ?? new Map<string, string>();
+  stopsInFlight.set(store, inFlight);
+  const works = stopWork.get(store) ?? new Map<string, Promise<unknown>>();
+  stopWork.set(store, works);
+  const key = `${r.id}:${row.lane}`;
   inFlight.set(key, deps.now().toISOString());
+  const work = stopAndRecord(store, r, install, row, deps);
+  works.set(key, work);
   try {
-    return { ok: true, ...(await stopAndRecord(store, r, install, row, deps)) };
+    return await work;
   } finally {
     inFlight.delete(key);
+    works.delete(key);
   }
+}
+
+/**
+ * Stop `lane` again when the owner stopped it while the kernel was starting it, since `began` (D304): their Stop read the
+ * lane before its new process was on the table, so it found nothing to end. Answers whether they had stopped it.
+ */
+export async function stopIfOwnerStopped(store: Store, r: LaneRunRow, lane: string, install: string, began: string, deps: { readonly now: () => Date; readonly stop?: StopLaneDeps }): Promise<boolean> {
+  const work = stopWork.get(store)?.get(`${r.id}:${lane}`);
+  const recorded = store
+    .prepare<[string, number, string, string], number>("SELECT 1 FROM events WHERE kind = ? AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND at >= ? LIMIT 1")
+    .pluck()
+    .get(LANE_STOP_OWNER_EVENT, r.id, lane, began);
+  if (work === undefined && recorded === undefined && ownerStopSince(r.checkout, r.parent_run_id, lane) === undefined) return false;
+  await work?.catch(() => undefined);
+  // Read now, so that the process this start made is the one that is ended.
+  const row = readLaneTable(r.checkout, r.parent_run_id)?.find((t) => t.lane === lane);
+  if (row !== undefined && row.state !== "removed" && row.state !== "abandoned" && laneMayRun(row, (deps.stop ?? realStopDeps).ps)) await stopTracked(store, r, install, row, deps);
+  return true;
 }
 
 /** The owner's hold, `stopLane`, then its `lane_stop_owner` event, which names the launch it ended (`pid_start`). */

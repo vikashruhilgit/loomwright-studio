@@ -463,7 +463,7 @@ export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
       memory.starting.add(k);
       try {
         recordResume(store, id, wait, "starting", deps.now());
-        const end = await restartSetupLane(store, now.checkout, now.run_id, now.lane, now.at, deps.lanes as SetupLaneDeps);
+        const end = await restartSetupLane(store, now.checkout, now.run_id, now.lane, now.at, deps.lanes as SetupLaneDeps, deps.now);
         if (!store.isOpen) return;
         recordResume(store, id, wait, end === "started" ? "started" : end === "held" ? "held" : "not_started", deps.now());
         if (end === "held") memory.heldAt.set(k, deps.now().getTime());

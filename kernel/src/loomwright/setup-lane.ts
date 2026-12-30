@@ -9,11 +9,13 @@ import { withoutGateOptout } from "./gate-optout-env.js";
 import { isRunId } from "../automate/run-state.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { isLaneDirOf, laneScriptOf, psRead, readLaneTable, readLanesOf, runScript } from "./lanes.js";
-import type { PsRead, ScriptRun } from "./lanes.js";
+import { isLaneDirOf, laneScriptOf, psRead, realStopDeps, readLaneTable, readLanesOf, runScript } from "./lanes.js";
+import type { PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { networkRetryOutcome } from "./lane-network-retry.js";
-import { lanesStoppedSince } from "./lane-watch.js";
-import type { LaneRunRow } from "./lane-watch.js";
+import { stopIfOwnerStopped } from "./lane-page.js";
+import { stopRunLanes } from "./lane-stops.js";
+import { lanesStopSince } from "./lane-watch.js";
+import type { LaneRunRow, LaneWatchSessions } from "./lane-watch.js";
 import { pageRunRemoved } from "./removed-project.js";
 
 export interface SetupLaneDeps {
@@ -22,6 +24,7 @@ export interface SetupLaneDeps {
   /** `SessionManager.laneCommandEnv` for the run's coordinator session. */
   readonly envOf: (sessionId: number) => NodeJS.ProcessEnv;
   readonly ps?: PsRead;
+  readonly stop?: StopLaneDeps;
 }
 
 /** The folder of `lane` of run `runId`, or undefined when the run's own table names none inside its lanes folder. */
@@ -33,24 +36,44 @@ export function laneFolderOf(checkout: string, runId: string, lane: string): str
 /** `held`: Loomwright said it started nothing for now: the computer is busy, or the lane is on hold. `no`: it didn't start it, or wasn't asked. */
 export type LaneRestart = "started" | "held" | "no";
 
+/**
+ * End `lane` when it was stopped while it was being started: a Stop then finds no process of it yet, and would leave the
+ * one that comes. By now the lane table names it, so a Stop from here on finds it by itself. Answers whether it was stopped.
+ */
+async function stoppedMeanwhile(store: Store, run: LaneRunRow, lane: string, at: string, began: string, deps: SetupLaneDeps, now: () => Date): Promise<boolean> {
+  const stop = deps.stop ?? realStopDeps;
+  const all = lanesStopSince(store, run, at);
+  if (all === undefined) return stopIfOwnerStopped(store, run, lane, deps.installOf(run.checkout), began, { now, stop });
+  const sessions: Pick<LaneWatchSessions, "getSession"> = {
+    getSession: (id) => store.prepare<[number], { status: string; loomwright_path: string | null; agent: string | null }>("SELECT status, loomwright_path, agent FROM sessions WHERE id = ?").get(id),
+  };
+  // Recorded and tried again as any stop of the run is (D311), for this lane alone.
+  await stopRunLanes(store, sessions, run, all.mode, all.why, stop, { only: lane, now });
+  return true;
+}
+
 /** Start `lane` of the linked run `runId` again, which stopped for its setup at `at`. */
-export async function restartSetupLane(store: Store, checkout: string, runId: string, lane: string, at: string | null, deps: SetupLaneDeps): Promise<LaneRestart> {
+export async function restartSetupLane(store: Store, checkout: string, runId: string, lane: string, at: string | null, deps: SetupLaneDeps, now: () => Date): Promise<LaneRestart> {
   try {
     const run = store
       .prepare<[string, string], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE checkout = ? AND parent_run_id = ?")
       .get(resolvedPath(checkout), runId);
     if (run === undefined || run.settled_at !== null || run.owner_command === "") return "no";
     // D313: nothing of a removed project starts. D311: nor does a lane that was stopped since, or whose stop is still tried.
-    if (pageRunRemoved(store, run.coordinator_session) || lanesStoppedSince(store, run, at ?? "")) return "no";
+    if (pageRunRemoved(store, run.coordinator_session) || lanesStopSince(store, run, at ?? "") !== undefined) return "no";
     const row = readLaneTable(run.checkout, runId)?.find((t) => t.lane === lane);
     if (row === undefined || !isRunId(row.run_id) || !isLaneDirOf(row.path, run.checkout, runId)) return "no";
     // A lane that was held keeps that word until it starts.
     if (row.state !== "held_for_load" && readLanesOf(run.checkout, runId, deps.ps ?? psRead)?.states.find((s) => s.lane === lane)?.state !== "stopped") return "no";
     const args = ["lane-launch", row.path, "--owner-command", run.owner_command, "--resume-run", row.run_id];
+    const began = now().toISOString();
     const out = await (deps.run ?? runScript)(laneScriptOf(deps.installOf(run.checkout)), args, { cwd: run.checkout, env: withoutGateOptout(deps.envOf(run.coordinator_session)), timeoutMs: 180_000 });
     const end = networkRetryOutcome(lane, out.code, out.stdout, out.stderr);
     // Loomwright may start a lane it held by itself, between the look above and this call.
-    if (end.ok || / — already running \(/.test(end.line ?? "")) return "started";
+    const started = end.ok || / — already running \(/.test(end.line ?? "");
+    // One that gave no answer may have started it.
+    if ((started || out.code === null) && store.isOpen && (await stoppedMeanwhile(store, run, lane, at ?? "", began, deps, now))) return "no";
+    if (started) return "started";
     // Also under a hold, the owner's or Studio's own for want of a free slot: asking again starts nothing while it stands.
     return end.error === "lane_launch_held" ? "held" : "no";
   } catch {

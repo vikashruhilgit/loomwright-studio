@@ -268,15 +268,22 @@ function lastEvent(store: Store, kind: string, run: LaneRunRow, since = ""): num
 }
 
 /**
- * Whether `run`'s lanes were stopped at or after `at`, or a stop of them is still owed: the owner's Stop or Kill, Stop
- * all, or a lane on a key. What starts a lane by itself asks here first (D304).
+ * The stop of `run`'s lanes made at or after `at`, or still owed: the owner's Stop or Kill, Stop all, or a lane on a key.
+ * What starts a lane by itself asks here before it, and again after it (D304).
  */
-export function lanesStoppedSince(store: Store, run: LaneRunRow, at: string): boolean {
-  if (openLaneStop(store, run) !== undefined || lastEvent(store, LANE_STOP_EVENT, run, at) > 0) return true;
+export function lanesStopSince(store: Store, run: LaneRunRow, at: string): { readonly mode: "stop" | "kill"; readonly why: string } | undefined {
+  if (killSwitchState(store).engaged) return { mode: "kill", why: "stop_all" };
   const stopped = lastEvent(store, LANE_STOP_EVENT, run);
-  if (lastEvent(store, LANE_AUTH_EVENT, run) > stopped) return true;
+  if (lastEvent(store, LANE_AUTH_EVENT, run) > stopped) return { mode: "kill", why: LANE_AUTH_EVENT };
   // The owner's Stop of the coordinator that the watch hasn't acted on yet.
-  return stopped === 0 && ["owner_stop", "owner_kill"].includes(endReason(store, run.coordinator_session) ?? "");
+  const reason = stopped === 0 ? endReason(store, run.coordinator_session) : null;
+  if (reason === "owner_stop" || reason === "owner_kill") return { mode: reason === "owner_kill" ? "kill" : "stop", why: reason };
+  const open = openLaneStop(store, run);
+  if (open !== undefined) return { mode: open.mode, why: open.why };
+  const since = lastEvent(store, LANE_STOP_EVENT, run, at);
+  if (since === 0) return undefined;
+  const p = JSON.parse(store.prepare<[number], string>("SELECT payload_json FROM events WHERE id = ?").pluck().get(since) as string) as { mode?: unknown; why?: unknown };
+  return { mode: p.mode === "kill" ? "kill" : "stop", why: String(p.why) };
 }
 
 /**
