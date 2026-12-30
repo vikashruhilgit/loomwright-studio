@@ -209,12 +209,21 @@ The main process also remembers which sites a store's pages and frames asked for
 | Copying by a page's own button | Text, formatted text and pictures, once for each click or Return of the owner's in that page, never in the one before it, within two seconds, while it is the open tab and nothing lies over it. Never for a frame. Reading what the owner copied, and formats a page makes up, are refused |
 | A download, a PDF, another app, a dialog of its own, a background worker | Refused; the first three are said, once until the owner presses something in that page |
 | Pages fetched or drawn ahead or packed by their site, floating video windows, and the windows that hand a site files or folders to read and write | Refused, or switched off in Chromium for these pages. A form's own "choose a file" works, as the owner picks the file |
-| A window | It becomes a tab beside it, only within two seconds of the owner's click or Enter in that page, not in the one before it, and one for each. Without that it is held back, and the owner is asked |
+| A window | It becomes a tab beside it, only within two seconds of the owner's click or Enter in that page or a frame of it, not in the page before it, and one for each. Without that it is held back, and the owner is asked. It can talk to the page that opened it only as said below |
 | More than 30 tabs | The owner is told to close one |
 
 **What a page can do with the clipboard.** Copying needs a secure page, as in Chromium. Formatted text lands as the page wrote it, scripts included, and an SVG picture may too; a PNG picture lands as its pixels. Studio says yes once for each press, but isn't told what is copied or when it lands. A page can also copy in ways Chromium decides on without asking Studio, and could before that. So a page can replace what the owner copied after they click or copy in it: several times, and also some time later, as long as it is open. It can't see what they copied elsewhere, unless they paste it there. The ways without Studio's yes were tried in another Chromium, not in Studio.
 
 **A window that was held back** is said in one line above the page, with the site it leads to and "Open it" or "Not now". The line comes once until the owner presses something in the page, and only for a web address Studio may open. While it stands, the page can't put another window in its place, and "Open it" opens only the site the owner saw. It takes no press in its first half second, because it moves the page down under the owner's mouse. A new page takes the line away, and then nothing takes a click for half a second. A refusal takes the line's place, never the other way round. The line names the first address only: a site can pass the owner on, and the address row then shows where they are. A frame can ask too, and the line says "this page" all the same.
+
+**A window that can talk to the page that opened it** (D290), as sign-in windows need. Only an ordinary tab has one, on both sides, and only for a window opened right after the owner's press. Studio takes the window Chromium made and gives it every limit of a tab (`limitsOf` in `owner-browser.ts`) before it asks for anything.
+
+- **An empty one** isn't shown. It says "Opening…" until a page from the web is in it, and after four seconds that Studio doesn't show it. An address the page gives it without loading anything counts for nothing. It is one of the 30 tabs, and it closes when the page that opened it goes.
+- **Neither page can swap the other.** The window can't send the page behind it elsewhere: the sandbox policy forbids it. The page can send its window somewhere until that has shown its first page, and after that only right after the owner's press in the page: Electron says which page moves another, and Studio refuses the rest.
+- **The link ends** when the owner types an address in either tab, or moves one to those that stay signed in: the next page is a new one.
+- **When it closes,** the tab that opened it comes forward. No page can bring its own tab forward.
+
+Two linked pages can still send each other messages and close each other, and two of the same site can read and change each other. No real sign-in was tried, only made-up pages that work the same way.
 
 Wright's closed list, `robots.txt` and limits of size and time don't apply here: they are about software that reads.
 
@@ -228,7 +237,7 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 **What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to the search engine chosen in Settings, This Mac: DuckDuckGo unless the owner picks Google, Bing, Brave or Ecosia (`SEARCH_ENGINES`). The list is fixed, because whatever stands there gets every search.
 
-**Not built yet:** Ask Wright, the camera and microphone question, downloads, PDFs, full screen, and sign-in windows that must talk to the page that opened them.
+**Not built yet:** Ask Wright, the camera and microphone question, downloads, PDFs, full screen, sign-in windows in tabs that stay signed in, and receipts or print views that a page writes into an empty window.
 
 Tests: `owner-browser.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
 
