@@ -2,6 +2,7 @@
 // process: `query` and the spawner are fakes, and every process-group call is
 // injected (fake pids are above any real pid_max, so even a stray real signal
 // could only hit ESRCH).
+import { LAST_LINE } from "../src/sessions/prompt.js";
 import { EventEmitter } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -447,7 +448,7 @@ describe("startSession: query options (AC1)", () => {
     expect(typeof prompt[Symbol.asyncIterator]).toBe("function");
     expect(await firstPrompt(calls[0] as QueryCall)).toEqual({
       type: "user",
-      message: { role: "user", content: "Say hi." },
+      message: { role: "user", content: [{ type: "text", text: "Say hi." }, { type: "text", text: LAST_LINE }] },
       parent_tool_use_id: null,
       // D94: the prompt carries the uuid the CLI names on the result that answers it (this stub's randomUUID is fixed).
       uuid: UUID,
@@ -2010,7 +2011,7 @@ describe("resumeSession (AC6)", () => {
       });
       expect(call.options.hooks?.PreToolUse).toHaveLength(1);
     }
-    expect((await firstPrompt(calls[0] as QueryCall)).message).toEqual({ role: "user", content: DEFAULT_RESUME_PROMPT });
+    expect((await firstPrompt(calls[0] as QueryCall)).message).toEqual({ role: "user", content: [{ type: "text", text: DEFAULT_RESUME_PROMPT }, { type: "text", text: LAST_LINE }] });
 
     const failures = events(store, "session_resume_failed");
     expect(failures).toHaveLength(2);

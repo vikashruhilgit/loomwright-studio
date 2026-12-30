@@ -19,7 +19,7 @@ import { MAX_MESSAGE_CHARS } from "../src/brain/context.js";
 import { ASKS_YES } from "../src/sessions/talk-hold.js";
 import { turnActed } from "../src/sessions/turn-acted.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
-import { fakeMsg, fakeSessions, flush, makePluginDir, stubProvider } from "./session-fakes.js";
+import { fakeMsg, fakeSessions, flush, makePluginDir, stubProvider, promptText } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
 
 const K = "mcp__kernel__";
@@ -101,8 +101,7 @@ const post = async (path: string, body: unknown, headers: Record<string, string>
 };
 const row = (id: number) => getBrainMessage(kernel.store, id);
 const promptOf = (call: FakeCall): string => {
-  const content = call.prompts[0]?.message.content;
-  return typeof content === "string" ? content : JSON.stringify(content);
+  return promptText(call.prompts[0]);
 };
 /** The next session, once it has started. */
 async function next(n: number): Promise<FakeCall> {

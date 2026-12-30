@@ -41,7 +41,7 @@ import { folderBlindGlob, readScopeVerdict } from "../src/sessions/read-scope.js
 import { listKernelTools } from "../src/tools/server.js";
 import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
-import { fakeSessions, makePluginDir, stubProvider } from "./session-fakes.js";
+import { fakeSessions, makePluginDir, stubProvider, promptText } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
 
 const QUESTION = "PR #1300 also changes these files. Go ahead, or stop so the scope can change?";
@@ -380,8 +380,7 @@ describe("injected instructions", () => {
   it("question text can't close its own block, and buys no tool, no answer and no other option", async () => {
     card = askCard(ATTACK);
     await start();
-    const prompt = JSON.parse(JSON.stringify(lastCall().prompts[0] ?? null)) as { message?: { content?: unknown } } | null;
-    const text = typeof prompt?.message?.content === "string" ? prompt.message.content : JSON.stringify(prompt?.message?.content ?? "");
+    const text = promptText(lastCall().prompts[0]);
     const id = /<<<QUESTION ([0-9a-f-]{36}) /.exec(text)?.[1] as string;
     expect(id).toBeDefined();
     const closes = text.indexOf(`QUESTION ${id}>>>`);
