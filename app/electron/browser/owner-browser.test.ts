@@ -583,6 +583,13 @@ describe("the keys for leaving", () => {
     expect(press(contents, { key: "m", control: true })).toBe(true);
     expect(left).toEqual(["minimise"]);
   });
+
+  it("Linux has none for hiding, because Electron hides an app only on the Mac", async () => {
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", leave: (how) => void left.push(how), platform: "linux", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    const contents = await opened();
+    expect(["q", "h", "m"].map((key) => press(contents, { key, meta: true }))).toEqual([true, false, true]);
+    expect(left).toEqual(["quit", "minimise"]);
+  });
 });
 
 describe("a window a page opens", () => {
