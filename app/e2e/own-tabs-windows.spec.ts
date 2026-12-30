@@ -1,5 +1,6 @@
 // Windows that a page of the owner's opens and can talk to (D290), in the built app: a sign-in of the usual kinds, the limits each
-// window has, what an empty one shows, and who may send which page elsewhere. Every page is this test's own.
+// window has, what an empty one shows, and who may send which page elsewhere. Every page is this test's own. A sign-in button in a
+// frame needs the real mouse: `own-tabs-input.spec.ts`.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,17 +17,15 @@ const button = (id: string, code: string): string => `<button id="${id}" style="
 const SIGN_IN = "http://two.test/sign-in";
 const PAGES = {
   "/shop": `<script>onmessage = (e) => { document.title = "Signed in as " + e.data; }</script>
-    ${button("window", `window.w = open('${SIGN_IN}', 'w', 'width=400,height=500,zoomFactor=3,nodeIntegration=yes,javascript=no')`)}
-    ${button("later", `window.w = open('', 'w', 'width=400'); setTimeout(() => { w.location = '${SIGN_IN}'; }, 600)`)}
-    ${button("posted", "window.w = open('about:blank', 'posted'); document.getElementById('form').submit()")}
-    ${button("writes", "window.w = open(''); w.document.write('<title>Receipt</title><p>Receipt</p>')")}
-    ${button("alone", `window.w = open('${SIGN_IN}', '_blank', 'noopener')`)}
+    ${button("window", `window.w = window.open('${SIGN_IN}', 'w', 'width=400,height=500,zoomFactor=3,nodeIntegration=yes,javascript=no')`)}
+    ${button("later", `window.w = window.open('', 'w', 'width=400'); setTimeout(() => { w.location = '${SIGN_IN}'; }, 600)`)}
+    ${button("posted", "window.w = window.open('about:blank', 'posted'); document.getElementById('form').submit()")}
+    ${button("writes", "window.w = window.open(''); w.document.write('<title>Receipt</title><p>Receipt</p>')")}
+    ${button("alone", `window.w = window.open('${SIGN_IN}', '_blank', 'noopener')`)}
     ${button("nothing", "")}
     <form id="form" method="post" action="${SIGN_IN}" target="posted"><input name="q" value="1"></form>
     <a id="link" target="_blank" href="${SIGN_IN}" style="display:block;height:36px">link</a>`,
-  "/framed": `<iframe src="http://two.test/frame" style="border:0;width:600px;height:300px"></iframe>`,
-  "/frame": `<script>onmessage = (e) => { document.title = "frame heard " + e.data; }</script>${button("window", `window.w = open('${SIGN_IN}', 'w', 'width=400')`)}`,
-  "/sign-in": `<h1>Sign in</h1>${button("yes", "opener.postMessage('Ada', '*'); close()")}`,
+  "/sign-in": `<h1>Sign in</h1>${button("yes", "opener.postMessage('Ada', '*'); window.close()")}`,
   "/next": "<h1>Next</h1>",
 };
 let app: ElectronApplication;
@@ -72,9 +71,9 @@ const all = (): Promise<string[]> => app.evaluate(({ webContents }) => webConten
 /** Runs a script in the page whose address ends so. */
 const inside = <T>(end: string, code: string): Promise<T> =>
   app.evaluate(({ webContents }, [where, script]) => webContents.getAllWebContents().find((c) => c.getURL().endsWith(where))?.executeJavaScript(script) as never, [end, code] as const);
-/** A click as Chromium gets it from the mouse. `down`: how far below, for what lies in a frame at the page's top. */
-async function press(end: string, id: string, at?: readonly [number, number]): Promise<void> {
-  const [x, y] = at ?? (await inside<[number, number]>(end, `(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [Math.round(r.x + 20), Math.round(r.y + 15)]; })()`));
+/** A click as Chromium gets it from the mouse. */
+async function press(end: string, id: string): Promise<void> {
+  const [x, y] = await inside<[number, number]>(end, `(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [Math.round(r.x + 20), Math.round(r.y + 15)]; })()`);
   await app.evaluate(({ webContents }, [where, left, top]) => {
     const found = webContents.getAllWebContents().find((c) => c.getURL().endsWith(where));
     for (const type of ["mouseDown", "mouseUp"] as const) found?.sendInputEvent({ type, x: left, y: top, button: "left", clickCount: 1 });
@@ -97,20 +96,6 @@ test("a sign-in window tells the page behind it, closes, and the owner is back a
     await page.waitForTimeout(700);
   }
   expect(pages.asked.filter((a) => a.endsWith("two.test/sign-in"))).toEqual(["GET two.test/sign-in", "GET two.test/sign-in", "POST two.test/sign-in"]);
-});
-
-test("a frame's own window tells the frame", async () => {
-  await field().fill("http://one.test/framed");
-  await field().press("Enter");
-  await expect(tab("Page /framed")).toBeVisible();
-  await expect.poll(() => pages.asked.includes("GET two.test/frame")).toBe(true);
-  await page.waitForTimeout(500);
-  await press("/framed", "", [40, 30]);
-  await expect(tab("Page /sign-in")).toBeVisible();
-  await expect(box()).toHaveAttribute("data-there", "");
-  await press("/sign-in", "yes");
-  await expect(tab("Page /sign-in")).toHaveCount(0);
-  await expect.poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/framed"))?.mainFrame.frames[0]?.executeJavaScript("document.title"))).toBe("frame heard Ada");
 });
 
 test("a new window has every limit of the first page, whatever the page asks for", async () => {

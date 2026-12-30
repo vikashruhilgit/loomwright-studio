@@ -35,6 +35,10 @@ const LANDS = `<script>
   setInterval(again, 100);
 </script>`;
 const FRAMED = `<iframe src="/copy" allow="clipboard-write" style="${FILL};top:0;height:100%"></iframe>`;
+/** A "Sign in with …" button as another site gives it: a frame, whose window tells the frame, and the frame tells the page. */
+const SHOP = `<iframe src="http://two.test/button" style="${FILL};top:0;height:100%"></iframe><script>onmessage = (e) => { document.title = "Signed in as " + e.data; }</script>`;
+const BUTTON = `<button style="${FILL};top:0;height:100%" onclick="window.open('/sign-in', 'w', 'width=400')">Sign in</button><script>onmessage = (e) => parent.postMessage(e.data, "*");</script>`;
+const SIGN_IN = `<button style="${FILL};top:0;height:100%" onclick="window.opener.postMessage('Ada', '*'); window.close()">Yes</button>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -42,7 +46,7 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-input-"));
-  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED });
+  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED, "/shop": SHOP, "/button": BUTTON, "/sign-in": SIGN_IN });
   kernel = await startFixtureKernel();
   app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
 });
@@ -285,4 +289,21 @@ test("a page can copy text, formatted text and a picture, once for each of the o
   await click('says(navigator.clipboard.writeText("framed"))');
   await expect.poll(said).toEqual(["NotAllowedError"]);
   expect(await text()).toBe(BEFORE);
+});
+
+test("a sign-in button in a frame of another site opens its window at the owner's click, and the page hears of it", async () => {
+  const page = await app.firstWindow();
+  const input = realInput();
+  const at = await pageAt(page, "http://one.test/shop");
+  const list = page.getByRole("list", { name: "Tabs" });
+  await expect.poll(() => pages.asked.includes("GET two.test/button")).toBe(true);
+  await page.waitForTimeout(1_000);
+  await input.click(await at(0.5));
+  await expect(list.getByRole("button", { name: "Page /sign-in", exact: true })).toBeVisible();
+  await expect(page.getByTestId("own-page")).toHaveAttribute("data-there", "");
+  await page.waitForTimeout(500);
+  await input.click(await at(0.5));
+  await expect(list.getByRole("button", { name: "Signed in as Ada", exact: true })).toBeVisible();
+  await expect(list.getByRole("button", { name: "Page /sign-in", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Address or search" })).toHaveValue("http://one.test/shop");
 });

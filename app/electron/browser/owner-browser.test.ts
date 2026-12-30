@@ -637,6 +637,25 @@ describe("a window a page opens", () => {
     expect(browser.state().tabs).toHaveLength(2);
   });
 
+  it("a click in a frame of another site counts for a window, once, but not for a copy or with a press from the page before", async () => {
+    const contents = await opened();
+    browser.put(PLACE, "none");
+    const inFrame = (type: string): void => contents.emit("before-mouse-event", {}, { type });
+    inFrame("mouseDown");
+    inFrame("mouseUp");
+    const decide = vi.fn();
+    (electron.hooks.store.set.get("request") as Listener)(contents as never, "clipboard-sanitized-write" as never, decide as never, { isMainFrame: true } as never);
+    expect(decide).toHaveBeenCalledWith(false);
+    open(contents, "https://weather.example/");
+    open(contents, "https://again.example/");
+    expect(browser.state().tabs).toHaveLength(2);
+    inFrame("mouseDown");
+    contents.emit("did-navigate", {}, "https://tidewater.example/next");
+    inFrame("mouseUp");
+    open(contents, "https://weather.example/");
+    expect(browser.state().tabs).toHaveLength(2);
+  });
+
   it("stays behind when the owner asked for that", async () => {
     const contents = await opened();
     contents.emit("input-event", {}, { type: "mouseUp" });

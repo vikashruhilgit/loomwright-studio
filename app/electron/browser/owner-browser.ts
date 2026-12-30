@@ -162,7 +162,7 @@ interface Page {
   refusal: BrowserReason | undefined;
   /** A notice was shown since the owner last pressed something in it. */
   noted: boolean;
-  /** When the owner last clicked or typed in it. */
+  /** When the owner last clicked in it or in a frame of it, or pressed Enter. */
   pressed: number;
   /** The same, until that press was used for a copy. */
   copies: number;
@@ -569,7 +569,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     });
     // Asked before the page gets it, too: `input-event` tells neither of a frame of another site nor of a key that Studio takes.
     const inUse = (): void => void (live() && tab.store === stores.kept && used());
-    contents.on("before-mouse-event", inUse);
+    contents.on("before-mouse-event", (_event, { type }) => {
+      inUse();
+      if (type === "mouseDown") {
+        page.clicked = performance.now();
+        page.down = "here";
+      }
+      // A "Sign in with …" button is often a frame of another site. A press there counts for a window, and for nothing else.
+      if (type === "mouseUp" && page.down !== "before") page.pressed = performance.now();
+    });
     contents.on("input-event", (_event, input) => {
       inUse();
       if (input.type === "mouseDown") {
