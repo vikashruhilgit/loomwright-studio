@@ -467,6 +467,17 @@ test("what another site chose isn't the owner's choice after a lock: its window,
   await act({ do: "back", tab: typed });
   await there(typed, `${SHOP}first`);
   expect(signedIn("/first")).toBe(true);
+  // Forward to what the other site chose is still that site's doing, and back once more the owner's.
+  for (const [way, ...addresses] of [["forward", MAIL, `${SHOP}basket`], ["back", MAIL, `${SHOP}first`]] as const) {
+    sent = [];
+    for (const address of addresses) {
+      await act({ do: way, tab: typed });
+      await there(typed, address);
+    }
+    expect([signedIn("/basket"), signedIn("/first")], way).toEqual([false, way === "back"]);
+    const [tab] = await studio().evaluate((_electron, handle) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.tabs("kept") ?? [], OWN_TABS_TEST_HANDLE);
+    expect(tab?.brought === true, way).toBe(way === "forward");
+  }
   await lockAndBack(`${SHOP}first`);
   expect(signedIn("/first"), "the owner's own page").toBe(true);
   // Chromium itself held the sign-in back each time.
