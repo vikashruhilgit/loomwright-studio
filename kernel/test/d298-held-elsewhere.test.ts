@@ -1,7 +1,7 @@
 // D298: Loomwright 19.5.0's `claimed_elsewhere` pause, every item left being built in another run. The line below is the
 // one `automate-next-step.sh` (step `elsewhere`) writes. Studio shows who has what and what that run is doing, and
 // never counts the pause as a stall.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -35,6 +35,21 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the held items of the park line", () => {
+  it("reads the run file that Loomwright 19.5.0 itself wrote (its own script in a throwaway checkout, 2026-12-30)", () => {
+    const file = readFileSync(new URL("./fixtures/loomwright/claimed-elsewhere-19.5.0.md", import.meta.url), "utf8");
+    writeFileSync(join(root, ".supervisor", "automate", `${B}.md`), file);
+    write(A, "paused", onX("awaiting_merge"), "awaiting_merge");
+    const [x, y] = [".supervisor/requirements/f/01-x.md", ".supervisor/requirements/f/02-y.md"];
+    expect(view()).toEqual({
+      items: [
+        { item: x, why: `being built in ${A}, PR 7`, run_id: A },
+        { item: y, why: `needs ${x}, which is not finished in ${A} yet`, run_id: A },
+      ],
+      more: 0,
+      state: "merge",
+    });
+  });
+
   it("reads each item, its reason and the run that has it; a lane's run is its parent", () => {
     expect(heldItemsOf(["## Progress", line(`${X} (being built in ${A}-L2, PR 7); ${Y} (needs ${X}, which is not finished in ${A} yet)`)])).toEqual([
       { item: X, why: `being built in ${A}-L2, PR 7`, run_id: A },
