@@ -10,8 +10,9 @@
 // - Whatever fills, reads or empties the store runs one after another (`inTurn`), and `round` tells a lock that came meanwhile. What the
 //   owner asks for on a site runs one after another too (`oneByOne`).
 // - Every call to the store has a limit. One that runs past it may still do its work later, so the store is given up for a new one.
-// - A site belongs to one entry of the list only, as its own or as one that its sign-in went through.
+// - A site belongs to one entry of the list only, as its own or as one that its sign-in went through. Others can have gone through it too (`asks`).
 // - Nothing here is logged or told to the kernel: no cookie, no site, not even how many there are.
+import { getDomain } from "tldts";
 import type { WalletAnswer, WalletHelper, WalletRefusal } from "../wallet/helper";
 import type { StudioBrowser } from "./browser";
 import { hostOf, sameCookie } from "./cookie-jar";
@@ -52,10 +53,14 @@ export interface SignedInSite extends Named {
   /** Its kept tabs, by their numbers. */
   readonly tabs: readonly number[];
 }
-/** `site`: whose cookies are its own. `through`: other sites the tab went to on the way. Both as `siteOf` names them. */
+/**
+ * `site`: whose cookies are its own. `asks`: every other site its sign-in went through. `through`: those of them whose cookies come and
+ * go with this one, because no other entry has them. All as `siteOf` names them.
+ */
 interface KeptSite extends Named {
   readonly site: string;
   readonly through: readonly string[];
+  readonly asks: readonly string[];
   /** Where it opens, without what follows `?` or `#`. */
   readonly address: string;
 }
@@ -74,21 +79,28 @@ interface Kept {
 export type KeepRefusal = "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "failed" | "off";
 /**
  * Not `saved`: the sign-in isn't in the file, so it is gone with the next lock. `left`: the ordinary tabs may still be signed in there too.
- * `also`: kept sites whose sign-in had gone through this one. Asked there again, it now answers with this sign-in.
+ * After signing out of one site `left` means the same. `also`: kept sites whose sign-in had gone through this one. Asked there again, it now answers with this sign-in.
  */
 export type KeepAnswer = { readonly kept: true; readonly saved: boolean; readonly left: boolean; readonly also: readonly string[] } | { readonly kept: false; readonly why: KeepRefusal };
+
+export type SignOutAnswer = { readonly ok: true; readonly left?: true } | Exclude<WalletAnswer, { readonly ok: true }>;
 
 export interface SignedInSites {
   /** Which store an address opens in: for `OwnerBrowserOptions.storeFor`. */
   storeFor(address: string, opener?: string): TabStore;
+  /** Whether a kept tab on its way from one address to the next stays kept: for `OwnerBrowserOptions.mayFollow`. */
+  mayFollow(from: string, to: string, byLink: boolean): boolean;
   /** The owner says "I'm signed in" in this ordinary tab. Its site moves to the kept store with all its tabs, and is saved. `host`: the one the owner was shown when they said it. */
   keep(tab: number, host?: string): Promise<KeepAnswer>;
   /** Saves again after an answer without `saved`. */
   saveAgain(name: string): Promise<"saved" | "not-saved" | "locked">;
   /** Shows a listed site: its tab if it has one, else a new one. False when there is no room for one. */
   open(name: string): boolean;
-  /** Signs out of one site, and of those its sign-in went through. The others stay as they are, but a tab that had been on this site closes too. */
-  signOutOf(name: string): Promise<WalletAnswer>;
+  /**
+   * Signs out of one site, and of those its sign-in went through. The others stay as they are, but a tab that had been on this site closes too.
+   * The site's ordinary tabs close as well, and what they stored goes.
+   */
+  signOutOf(name: string): Promise<SignOutAnswer>;
   /**
    * Closes all the owner's tabs, signs out of every site in all of Studio's browsers and deletes what was saved. Works while locked and
    * asks nobody: it only deletes. It doesn't touch saved logins. A failure means that something may be left.
@@ -114,7 +126,7 @@ export interface SignedInSites {
 }
 
 export interface SignedInOptions {
-  readonly tabs: Pick<OwnerBrowser, "act" | "tabs" | "visits" | "origins" | "emptied" | "renew" | "end" | "move" | "wait" | "close" | "heard">;
+  readonly tabs: Pick<OwnerBrowser, "act" | "tabs" | "visits" | "origins" | "emptied" | "renew" | "end" | "move" | "wait" | "close" | "heard" | "dropAnswers">;
   readonly jars: Readonly<Record<TabStore, CookieJar>>;
   /** The one that reads public pages for Wright. */
   readonly publicBrowser: Pick<StudioBrowser, "clearProfile">;
@@ -130,18 +142,16 @@ export interface SignedInOptions {
 const DONE = Object.freeze({ ok: true } as const);
 const no = (why: WalletRefusal) => ({ ok: false, why }) as const;
 
-/** Names under which others register theirs, where a country has them: `co.uk`, `com.au`. */
-const SHARED = /^(ac|co|com|edu|go|gob|gov|gouv|govt|ltd|me|mil|ne|net|nhs|nom|or|org|plc|sch)$/;
 /**
- * Whose host it is, near enough to group by: `shop.test` for `www.shop.test`, `shop.co.uk` for `www.shop.co.uk`. Chromium has the exact
- * list but doesn't offer it. Where this is too coarse (`a.github.io` and `b.github.io`), two sites count as one, so signing out of one
- * signs out of both.
+ * Whose host it is: `shop.test` for `www.shop.test`, `shop.co.uk` for `www.shop.co.uk`, and `a.github.io` for itself, by the official
+ * list of endings that others register names under. Chromium groups by the same list. Where a company isn't on it, its customers'
+ * pages (`a.atlassian.net` and `b.atlassian.net`) count as one site.
  */
 export function siteOf(host: string): string {
-  const names = host.replace(/^\./, "").split(".");
-  // A number has no names in it, and a dot at the end would make one site of all that have it.
-  if (host.includes(":") || names.includes("") || /^\d+$/.test(names.at(-1) ?? "")) return host;
-  return names.slice(names.at(-1)?.length === 2 && SHARED.test(names.at(-2) ?? "") ? -3 : -2).join(".");
+  const name = host.replace(/^\./, "");
+  // A dot at the end would make one site of all that have it.
+  if (host.includes(":") || name.split(".").includes("")) return host;
+  return getDomain(name, { allowPrivateDomains: true, validateHostname: false }) ?? name;
 }
 const ownerOf = (cookie: JarCookie): string => siteOf(hostOf(cookie));
 /** Undefined for anything that isn't a web address. */
@@ -157,6 +167,15 @@ const plain = (address: string): string => {
   return `${url.origin}${url.pathname}`;
 };
 const namesOf = (sites: readonly Pick<KeptSite, "site" | "through">[]): ReadonlySet<string> => new Set(sites.flatMap(({ site, through }) => [site, ...through]));
+/** A site that no entry has any more goes to the first that asks there: its sign-in needs it the next time. */
+function handedOn(sites: readonly KeptSite[]): readonly KeptSite[] {
+  const taken = new Set(namesOf(sites));
+  return sites.map((one) => {
+    const free = one.asks.filter((name) => !taken.has(name));
+    for (const name of free) taken.add(name);
+    return free.length === 0 ? one : { ...one, through: [...one.through, ...free] };
+  });
+}
 /** A cookie tied to a surrounding site belongs here only if that one does too. */
 const belongs = (cookie: JarCookie, names: ReadonlySet<string>): boolean => names.has(ownerOf(cookie)) && (cookie.partitionKey === undefined || names.has(siteAt(cookie.partitionKey.topLevelSite) ?? ""));
 
@@ -252,7 +271,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     listening = false;
   }
   /** The kept store's calls. All of them go through here. */
-  const jar: Omit<CookieJar, "onChange" | "empty"> = {
+  const jar: Omit<CookieJar, "onChange" | "empty" | "hold"> = {
     all: () => limited(jars.kept.all(), renew),
     put: (cookies) => {
       filled = true;
@@ -401,7 +420,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
           return no("failed");
         }
         written = changes;
-        listed = kept.sites;
+        // One without `asks` was saved before there was such a thing.
+        listed = handedOn(kept.sites.map((one) => ({ ...one, asks: (one as Partial<KeptSite>).asks ?? one.through })));
         filedSites = new Set(kept.cookies.map(ownerOf));
         filedList = new Set(kept.sites.map(entryOf));
         open = true;
@@ -451,11 +471,27 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const origins = new Set([...(asked ?? []).filter((origin) => names.has(siteAt(origin) ?? "")), ...hosts.flatMap((host) => [`https://${host}`, `http://${host}`])]);
     return { origins: [...origins], all: asked !== undefined };
   }
+  /** For one step that asks the stores many times. */
+  async function held<T>(work: () => Promise<T>): Promise<T> {
+    const letGo = [jars.own.hold(), jars.kept.hold()];
+    try {
+      return await work();
+    } finally {
+      for (const go of letGo) go();
+    }
+  }
+  /**
+   * The sites that leave the ordinary store with this one. Those its sign-in went through stay: they may be in use in other tabs. So
+   * after a lock, such a site can sign in to this one again without a finger.
+   */
+  const ordinaryOf = ({ site }: Pick<KeptSite, "site" | "through">): ReadonlySet<string> => new Set([site]);
   /** Clears these sites out of a store until two looks in a row find nothing of theirs. False if something may be left. */
   async function clearOut(store: TabStore, names: ReadonlySet<string>, goOn: () => boolean = () => true): Promise<boolean> {
     const from = store === "kept" ? jar : { all: () => limited(jars.own.all()), clear: (origins: readonly string[]) => limited(jars.own.clear(origins)) };
     let clean = false;
     for (let tries = 0; tries < CLEAR_TRIES && goOn(); tries += 1) {
+      // Each time: a page that was just closed may have asked for something with its last breath.
+      tabs.dropAnswers(store, (host) => names.has(siteOf(host)));
       const theirs = (await from.all()).filter((cookie) => names.has(ownerOf(cookie)));
       if (tries > 0 && theirs.length === 0) {
         if (clean) return originsOf(store, names, []).all;
@@ -475,7 +511,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     // Of now: a lock that comes while this waits is the later word.
     const mine = round;
     // The error may quote a cookie.
-    return oneByOne(() => keepIt(id, mine, host)).catch(() => ({ kept: false, why: "failed" }));
+    return oneByOne(() => held(() => keepIt(id, mine, host))).catch(() => ({ kept: false, why: "failed" }));
   }
   async function keepIt(id: number, mine: number, host: string | undefined): Promise<KeepAnswer> {
     const before = voided;
@@ -498,7 +534,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const since = Math.min(...been.filter((one) => one.site === site).map((one) => one.first));
     // One that another kept site has brought stays as that has it: this tab may be signed in there as somebody else.
     const others = namesOf(listed);
-    const through = [...new Set(been.filter((one) => one.site !== site && one.last > since && !others.has(one.site)).map((one) => one.site))];
+    const asks = [...new Set(been.filter((one) => one.site !== site && one.last > since).map((one) => one.site))];
+    const through = asks.filter((name) => !others.has(name));
     const names = namesOf([{ site, through }]);
     const soon = Date.now() / 1_000 + SOON_S;
     const here = async (): Promise<readonly JarCookie[]> => (await limited(jars.own.all())).filter((cookie) => belongs(cookie, names) && (cookie.session || cookie.expires > soon));
@@ -547,19 +584,20 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         return why ?? "failed";
       }
       // From here to the last tab nothing else can come in between.
-      const one: KeptSite = { name: new URL(address).hostname.replace(/^www\./, ""), site, through, since: new Date().toISOString(), address: plain(address) };
-      also = listed.filter((other) => other.through.includes(site)).map(({ name }) => name);
+      const one: KeptSite = { name: new URL(address).hostname.replace(/^www\./, ""), site, through, asks, since: new Date().toISOString(), address: plain(address) };
+      also = listed.filter((other) => other.asks.includes(site)).map(({ name }) => name);
       listed = [...listed.map((other) => ({ ...other, through: other.through.filter((name) => name !== site) })), one];
       changes += 1;
       used();
-      // They load again in the kept store.
-      for (const tab of tabs.tabs("own")) if (siteAt(tab.address) === site) tabs.move(tab.id, "kept");
+      // They load again in the kept store. Only those with the same whole name: under a shared ending another may be a stranger's.
+      for (const tab of tabs.tabs("own")) if (nameAt(tab.address) === nameAt(address) && siteAt(tab.address) === site) tabs.move(tab.id, "kept");
       return undefined;
     });
     if (why !== undefined) return refused(why);
     tell();
-    // What the site has there is signed in as well. Other sites it went through may be in use in other tabs, so theirs stays.
-    const left = !(await clearOut("own", new Set([site])).catch(() => false));
+    // What the site has there is signed in as well. A tab that stayed can bring it back.
+    const cleared = await clearOut("own", ordinaryOf({ site, through })).catch(() => false);
+    const left = !cleared || tabs.tabs("own").some(({ address }) => siteAt(address) === site);
     return { kept: true, saved: await saveNow(site, mine, before), left, also };
   }
 
@@ -590,11 +628,20 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     });
   }
 
-  function signOutOf(name: string): Promise<WalletAnswer> {
+  function signOutOf(name: string): Promise<SignOutAnswer> {
     const mine = round;
-    return oneByOne(() => signOutOfIt(name, mine)).catch(() => no("failed"));
+    return oneByOne(() => held(() => signOutOfIt(name, mine))).catch(() => no("failed"));
   }
-  async function signOutOfIt(name: string, mine: number): Promise<WalletAnswer> {
+  function ordinaryTabs(one: KeptSite): readonly number[] {
+    const names = ordinaryOf(one);
+    return tabs.tabs("own").filter(({ address }) => names.has(siteAt(address) ?? "")).map(({ id }) => id);
+  }
+  /** Out of the ordinary store too, where the owner may have signed in beside the kept one. Its answer is what is then true. */
+  async function outOfOrdinary(one: KeptSite): Promise<SignOutAnswer> {
+    tabs.close(ordinaryTabs(one));
+    return (await clearOut("own", ordinaryOf(one)).catch(() => false)) ? DONE : { ok: true, left: true };
+  }
+  async function signOutOfIt(name: string, mine: number): Promise<SignOutAnswer> {
     const one = listed.find((site) => site.name === name);
     if (!open || round !== mine || one === undefined) return no("missing");
     used();
@@ -608,7 +655,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     if (round !== mine) {
       // The lock has emptied everything, and saved without this site if it could.
       await locking;
-      return filed >= upTo ? DONE : no("failed");
+      return filed >= upTo ? outOfOrdinary(one) : no("failed");
     }
     if (!gone) {
       listed = [...listed, one];
@@ -619,18 +666,24 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const names = namesOf([one]);
     parked = parked.filter((address) => !names.has(siteAt(address) ?? ""));
     // Before the clearing, or a page would write its data back. Also those that have the site on their way back.
-    tabs.close(
-      tabs.tabs("kept").filter(({ id, address }) => {
+    tabs.close([
+      ...ordinaryTabs(one),
+      ...tabs.tabs("kept").filter(({ id, address, headed }) => {
         const visits = tabs.visits(id);
-        return visits === undefined || names.has(siteAt(address) ?? "") || [...visits.keys()].some((host) => names.has(siteOf(host)));
+        return visits === undefined || names.has(siteAt(address) ?? "") || headed?.some((host) => names.has(siteOf(host))) === true || [...visits.keys()].some((host) => names.has(siteOf(host)));
       }).map(({ id }) => id),
-    );
+    ]);
     tell();
     const cleared = await inTurn(() => clearOut("kept", names, () => round === mine)).catch(() => false);
     // The way that always works: everything goes from the store, and the file has the others.
     if (!cleared && round === mine) await lock();
     else if (!cleared) await locking;
-    return DONE;
+    else if (round === mine) {
+      // Not before its sign-in is gone, or that would be saved again as the other one's.
+      listed = handedOn(listed);
+      onCookie();
+    }
+    return outOfOrdinary(one);
   }
 
   function signOutOfEverything(): Promise<WalletAnswer> {
@@ -679,6 +732,13 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       const site = siteAt(address);
       if (!open || site === undefined || !listed.some((one) => one.site === site)) return "own";
       return opener === undefined || siteAt(opener) === site ? "kept" : "own";
+    },
+    mayFollow: (from, to, byLink) => {
+      const [here, there] = [siteAt(from), siteAt(to)];
+      if (!open || here === undefined || there === undefined) return false;
+      // What a page chose stays on the one site. What the owner chose may also ask again where its sign-in went through, whoever has that
+      // in the list. Never the other way round: from there it would lead to every site that asks there.
+      return listed.some((one) => (one.site === here || one.through.includes(here)) && (one.site === there || (!byLink && one.asks.includes(there))));
     },
     keep,
     saveAgain,

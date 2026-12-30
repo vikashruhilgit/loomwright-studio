@@ -42,7 +42,7 @@ export async function keptTabsAct(sites: SignedInSites, action: KeptTabsAction):
     case "sign-out":
     case "sign-out-of-everything": {
       const answer = await (action.do === "unlock" ? sites.unlock() : action.do === "sign-out" ? sites.signOutOf(action.name) : sites.signOutOfEverything());
-      if (answer.ok) return ok;
+      if (answer.ok) return "left" in answer ? { ok: true, left: true } : ok;
       return { ok: false, why: answer.why === "cancelled" || answer.why === "refused" ? answer.why : "failed" };
     }
   }

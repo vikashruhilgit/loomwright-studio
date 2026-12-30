@@ -196,11 +196,12 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 - A page in an ordinary tab can't open a kept tab, whatever address it names.
 - What a kept page opens in a new tab stays kept only if `storeFor` says so. It is asked with the page or frame that opens it, as Chromium names it, so that a frame of another site can't pass for the page around it. Where Chromium names none, and for the rest, it is an ordinary tab without the kept cookies.
 - Only an address the owner types, or "I'm signed in", can move a tab to the kept store. It gets a new page there and loses its way back. Words to search for always go to an ordinary tab, also when the owner stays signed in to the search engine's site. Enter on the address that already stands there never leads into the kept store, because the page may have chosen it.
-- A kept page that moves itself to another site stays in the kept store, so the separation isn't complete.
+- Every address on the way counts, not only the first ([D291](../decisions/D291.md)). While the owner has done nothing in a page that Studio opened, `mayFollow` is asked wherever it is sent on to. If it says no, the tab goes on as an ordinary one.
+- After that, a kept page that moves to another site stays in the kept store, so the separation isn't complete.
 - A tab that comes back after an unlock waits: nothing of it loads until the owner picks it, and it never comes forward by itself.
 - `end("kept")` closes the kept tabs and their proxy together. It doesn't empty the store: whoever does says so with `emptied`.
 
-The main process also remembers which sites a store's pages and frames asked for, until the store is emptied, and which hosts a tab was on, for signing out of one site and for knowing which sites a sign-in went through. The window, the kernel and the log get neither.
+The main process also remembers which sites a store's pages and frames asked for, until the store is emptied, and which hosts a tab arrived at, with the redirects on the way, for signing out of one site and for knowing which sites a sign-in went through. The window, the kernel and the log get neither. `dropAnswers` drops what a site still has to answer: a request can outlive the page that made it, and bring a cookie back.
 
 | What a page can't have | How |
 |---|---|
