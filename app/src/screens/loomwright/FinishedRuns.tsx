@@ -9,6 +9,7 @@ import { safe } from "../settings/model";
 import type { TabProps } from "./ProjectTabs";
 import { useOpenedByLink } from "./RunCard";
 import { RunOpened } from "./RunDetails";
+import { CLAIMED_ELSEWHERE } from "./held-elsewhere";
 import { Chevron } from "./parts";
 import { itemsDone, runName, runTimes, statusBadge } from "./runs-model";
 
@@ -41,7 +42,7 @@ export function FinishedRow({ api, workspace, pollMs, run, meta, open, toggle, l
       <div className="lw-runs-facts loomwright-quiet">
         <span data-testid="loomwright-automate-facts">{facts.filter((p) => p !== null).join(" · ")}</span>
       </div>
-      {run.status !== "done" && run.pause_reason !== null ? <p className="loomwright-quiet">{`Paused: ${safe(run.pause_reason.replace(/_/g, " "))}`}</p> : null}
+      {run.status !== "done" && run.pause_reason !== null ? <p className="loomwright-quiet">{run.pause_reason === CLAIMED_ELSEWHERE ? "Paused: every item left was being built in another run." : `Paused: ${safe(run.pause_reason.replace(/_/g, " "))}`}</p> : null}
       {open ? <RunOpened id={listId} api={api} workspace={workspace} run={run} pollMs={pollMs} finished /> : null}
     </li>
   );

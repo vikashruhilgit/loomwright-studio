@@ -4416,6 +4416,19 @@ export interface PausedRunView {
    * `parked`: it waits on the owner, or every lane has settled. Absent from an older kernel: read as `parked`.
    */
   readonly board_column?: "working" | "parked";
+  /**
+   * D298: only with `pause_reason: claimed_elsewhere`, while every item the run has left is in another run. `items` is
+   * the run file's own line (untrusted, render as text only), `more` how many were left out, `state` what the holding
+   * runs are doing, the one that needs the owner most first. Absent otherwise and from an older kernel.
+   */
+  readonly held_elsewhere?: HeldElsewhere;
+}
+
+/** D298: which run has the items a paused run has left (`kernel/src/automate/held-elsewhere.ts`). */
+export interface HeldElsewhere {
+  readonly items: readonly { readonly item: string | null; readonly why: string; readonly run_id: string | null }[];
+  readonly more: number;
+  readonly state: "stopped" | "merge" | "going" | "finished" | "unknown";
 }
 
 /** A workspace whose run state could not be read. */

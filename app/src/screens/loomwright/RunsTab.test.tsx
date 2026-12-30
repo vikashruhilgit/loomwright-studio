@@ -774,6 +774,8 @@ describe("D188: what a card needs from the owner", () => {
   it("a run parked on its PR, a parked or stranded run, and a question card of the run's own session", () => {
     expect(needsOf(SOLO, readsOf({ paused: [parkedView()] }))).toEqual([{ kind: "merge", lane: null, pr: PR(31) }]);
     expect(needsOf({ ...SOLO, pause_reason: "budget" }, readsOf({ paused: [parkedView({ pause_reason: "budget" })] }))).toEqual([{ kind: "parked", reason: "budget", stranded: false }]);
+    const held_elsewhere = { items: [], more: 0, state: "going" } as const;
+    expect(needsOf({ ...SOLO, pause_reason: "claimed_elsewhere" }, readsOf({ paused: [parkedView({ pause_reason: "claimed_elsewhere", held_elsewhere })] }))).toEqual([{ kind: "parked", reason: "claimed_elsewhere", stranded: false, held: held_elsewhere }]);
     expect(needsOf(LIVE, readsOf({ paused: [parkedView({ run_id: LIVE_ID, pause_reason: null, stranded: true })] }))).toEqual([{ kind: "parked", reason: null, stranded: true }]);
     const card = { id: 9, status: "pending", requesting_session: 88, requesting_agent: "lw-manager", payload: { kind: "owner_question", tool: "AskUserQuestion", questions: [{ question: "Q?", header: "H", multiSelect: false, options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] } } as unknown as Approval;
     expect(needsOf(LIVE, readsOf({ lanes: [liveLanes([laneView("L2", "running")])] }), [card, { ...card, id: 10, requesting_session: 5 }])).toEqual([{ kind: "question", lane: null, approval: 9 }]);

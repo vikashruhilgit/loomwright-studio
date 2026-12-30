@@ -141,6 +141,16 @@ describe("a converted lane's run file never wakes the Manager (the coordinator d
   });
 });
 
+it("a park because another run has every item is said in words, not as a failure (D298)", () => {
+  ownRun("2026-12-10-120000-solo", "claimed_elsewhere");
+  wakeManagersOnRunEvents(store, new Date(), CATALOG);
+  const ref = `lw-manager-run:${ws}:2026-12-10-120000-solo:paused:claimed_elsewhere`;
+  const text = store.prepare<[string], string>("SELECT json_extract(payload_json, '$.text') FROM event_queue WHERE source_ref = ?").pluck().get(ref) ?? "";
+  expect(text).toContain("parked (every item left is being built in another run)");
+  expect(text).toContain("did not fail and is not stalled");
+  expect(text).not.toContain("claimed_elsewhere");
+});
+
 describe("a run wake whose state no longer holds starts no session", () => {
   const ID = "2026-12-10-120000-solo";
 

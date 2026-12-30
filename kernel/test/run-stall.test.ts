@@ -303,6 +303,18 @@ describe("not a stall: something is working, coming or in front of someone, or t
     expect(stallBlock(store, run, doc(), deps(T0))).toBeUndefined();
   });
 
+  it("a run whose every item left is being built in another run is not stalled, and asks nothing (D298)", () => {
+    const run = coordinator();
+    const file = join(checkout, ".supervisor", "automate", `${RUN}.md`);
+    writeFileSync(file, `# Automate Run: ${RUN}\n## Status: paused\n## Run Config\n- parallel: 3\n## Current\n- item: null | status: null | pr: null | branch: null\n- pause_reason: claimed_elsewhere\n`);
+    expect(stallBlock(store, run, doc([], "paused"), deps(T0))).toBe("claimed_elsewhere");
+    watchRunStall(store, run, doc([], "paused"), deps(T0));
+    watchRunStall(store, run, doc([], "paused"), deps(at(500)));
+    expect(pendingCards()).toEqual([]);
+    writeFileSync(file, `# Automate Run: ${RUN}\n## Status: paused\n## Run Config\n- parallel: 3\n## Current\n- item: null | status: null | pr: null | branch: null\n- pause_reason: no_pr_stop\n`);
+    expect(stallBlock(store, run, doc([], "paused"), deps(T0))).toBeUndefined();
+  });
+
   it("off: the owner turned the watchdog off, so the stall is recorded and nothing is asked", () => {
     const run = coordinator();
     writeLaneWatchdog(store, { after_minutes: 5, action: "off" }, T0);

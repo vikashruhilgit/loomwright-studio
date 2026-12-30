@@ -14,6 +14,7 @@ import { RunMetrics } from "./RunMetrics";
 import { ItemReviewers, useRunReviewers } from "./RunReviewers";
 import type { ReviewersRead } from "./RunReviewers";
 import { readManagerAnswers, readRunDetail, usePolledRead } from "./cockpit-api";
+import { plainPause } from "./held-elsewhere";
 import { timeText } from "./model";
 import { Note, ReadNote } from "./parts";
 import { lanesLink } from "./route";
@@ -119,7 +120,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
           <div>
             <dt className="loomwright-label">Current</dt>
             <dd className="loomwright-mono" data-testid="loomwright-run-current">
-              {detail.current.map((line) => safe(line)).join(" · ")}
+              {detail.current.map((line) => safe(plainPause(line))).join(" · ")}
             </dd>
           </div>
         )}
@@ -135,7 +136,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
           {detail.progress.map((step, index) => (
             <li key={index} className="loomwright-item" data-testid="loomwright-run-step">
               {step.at === null ? null : <span className="loomwright-quiet loomwright-mono">{timeText(step.at)}</span>}
-              <span>{` ${safe(step.text)}`}</span>
+              <span>{` ${safe(plainPause(step.text))}`}</span>
               {stepAnswerer(step) === null ? null : (
                 <span className="loomwright-quiet" data-testid="loomwright-run-step-answerer">{` ${stepAnswerer(step)}`}</span>
               )}

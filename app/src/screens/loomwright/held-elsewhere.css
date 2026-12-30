@@ -1,0 +1,10 @@
+.held-elsewhere {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.held-elsewhere-item {
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
