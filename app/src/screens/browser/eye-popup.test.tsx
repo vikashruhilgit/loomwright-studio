@@ -181,6 +181,8 @@ describe("a kept tab", () => {
     await look(FERN);
     expect(eye().getAttribute("aria-label")).toBe("Your page, in a tab that locks");
     expect(said()).toContain("You stay signed in to fernhill.example");
+    const [line, lock] = [within(popup()).getByText("Signing out closes all your tabs of this site, so save what you typed first."), within(popup()).getByRole("button", { name: "Lock now" })];
+    expect(line.compareDocumentPosition(lock) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(popup()).getByText("open now")).toBeTruthy();
     expect(within(popup()).queryByRole("button", { name: "Open fernhill.example" })).toBeNull();
     await press("Lock now");
@@ -394,6 +396,25 @@ describe("when things cross", () => {
     kept = { ...OPEN, sites: [...OPEN.sites, site("harbourbooks.example", [1])] };
     await done({ ok: true });
     expect(document.activeElement).toBe(popup());
+  });
+  it("says that the site's other addresses are signed out, only while one is open in an ordinary tab", async () => {
+    await look(BOOKS);
+    const warned = () => said().includes("will be signed out");
+    const beside = (...others: OwnTab[]) => {
+      acts(() => tell({ tabs: [BOOKS, ...others], open: 1 }));
+      return warned();
+    };
+    expect([
+      beside(),
+      // The same address goes along, another site and one that is kept already aren't touched.
+      beside(tab(3, "https://harbourbooks.example/two"), tab(4, "https://notharbourbooks.example/"), tab(5, "https://post.harbourbooks.example/", { kept: true }), tab(6, "")),
+      // One that hasn't loaded, or couldn't, belongs to the site all the same.
+      beside(tab(3, "https://post.harbourbooks.example/", { page: false })),
+    ]).toEqual([false, false, true]);
+    expect(said()).toContain("Your other tabs of harbourbooks.example will be signed out. Save what you typed there first.");
+    // Under an ending that many share, the next name is somebody else's.
+    acts(() => tell({ tabs: [{ ...BOOKS, address: "https://a.github.io/" }, tab(3, "https://b.github.io/")], open: 1 }));
+    expect([said().includes("signed in to a.github.io"), warned()]).toEqual([true, false]);
   });
   it("says that all tabs of the site load again when there are more", async () => {
     await look(BOOKS);
