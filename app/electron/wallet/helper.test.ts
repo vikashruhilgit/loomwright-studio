@@ -85,6 +85,10 @@ describe.runIf(process.env.WALLET_TESTS === "1")("the Mac's helper, with a stand
   const wallet = (answer = "yes") => createWalletHelper({ program, folder, env: { STAND_IN_ANSWER: answer } });
   const file = (item: string): string => join(folder, `${item}.locked`);
 
+  it("is ready before anything was ever saved, and makes no folder for the question", async () => {
+    expect(await wallet().state()).toEqual({ ready: true, items: [] });
+    expect(existsSync(folder)).toBe(false);
+  });
   it("gives back what was locked away, and only that", async () => {
     expect(await wallet().seal(LOGIN, SECRET)).toEqual({ ok: true });
     expect(await wallet().seal(SAVED, Buffer.alloc(0))).toEqual({ ok: true });
@@ -241,6 +245,9 @@ describe.runIf(process.env.WALLET_TESTS === "1")("the real chip", () => {
     const wallet = createWalletHelper({ program, folder });
     // GitHub's Macs may have no chip or finger to try. One that says it has must do both.
     const state = await wallet.state();
+    // Nothing was ever saved here, and that is no failure.
+    expect(state.items).toEqual([]);
+    expect(state).not.toMatchObject({ why: "failed" });
     if (!state.ready && state.why === "unavailable") skip("this Mac says that no finger can open anything");
     expect(await wallet.seal(LOGIN, SECRET)).toEqual({ ok: true });
     expect(await wallet.open([LOGIN])).toEqual({ ok: false, why: "refused" });

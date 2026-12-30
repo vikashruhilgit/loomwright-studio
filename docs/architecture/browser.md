@@ -10,7 +10,7 @@ One page at a time, in a `WebContentsView` with its own saved profile. The page 
 
 Studio's own window (`electron/studio-window.ts`) is a `BaseWindow` that holds everything Studio draws in one see-through view. A page put in the window goes below that view, so what Studio draws can lie over it. A `BrowserWindow` can't do that: its own drawing stays below any view that is added, also after being moved (tried on GitHub's machines, 29 December 2026).
 
-**The mouse on Studio stays Studio's** (`window-mouse.ts`). A page is no place to drag the window by. Wright's page goes on belonging to its hidden window while Studio's shows it, and Electron takes no such places from it. The owner's own tabs and the signed-in pages are there to be used and need the window, for the keyboard and the file dialogs, so there a rule in every document they open forbids it, which is not a lock. A tab's page belongs to Studio's window from the start, before it is shown: what a page marks while it belongs to no window would stay on Linux, even once the rule is there. The rule doesn't go into a page's frames: Chromium tells a window only of the places in a page's own document, and the test checks that for frames of the same site and of another, also when they are added later. The keys for another screen and for closing the tab work in any page. `e2e/window-mouse.spec.ts` shows it with a real mouse. For Wright's page only the Mac and Windows prove it: on Linux that test passes without it too.
+**The mouse on Studio stays Studio's** (`window-mouse.ts`). A page is no place to drag the window by. Wright's page goes on belonging to its hidden window while Studio's shows it, and Electron takes no such places from it. The owner's own tabs, kept ones too, are there to be used and need the window, for the keyboard and the file dialogs, so there a rule in every document they open forbids it, which is not a lock. A tab's page belongs to Studio's window from the start, before it is shown: what a page marks while it belongs to no window would stay on Linux, even once the rule is there. The rule doesn't go into a page's frames: Chromium tells a window only of the places in a page's own document, and the test checks that for frames of the same site and of another, also when they are added later. The keys for another screen and for closing the tab work in any page. `e2e/window-mouse.spec.ts` shows it with a real mouse. For Wright's page only the Mac and Windows prove it: on Linux that test passes without it too.
 
 The main process calls `StudioBrowser` (`browser.ts`):
 
@@ -189,17 +189,18 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 `app/electron/browser/owner-browser.ts` (D263). A browser for a person, apart from Wright's: it shares only the check of addresses (`addresses.ts`) and the kind of proxy (`guard-proxy.ts`), each with its own copy running. Built so far: open a tab, type an address or words to search for, back, forward, reload, close. It is on in every unpackaged run, and in the installed app on the Mac (`mayHaveOwnTabs`).
 
-**Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in.
+**Nobody but the owner's window hears of a tab.** Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
 
-**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. Nothing opens a kept tab yet, so every tab is an ordinary one today. The rules are there already:
+**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. A tab is kept only by the owner's word behind the eye ([the wallet](wallet.md#the-signed-in-sites)). In the installed app that is off (`mayKeepSignIns`), so there every tab is an ordinary one. The rules:
 
 - A page in an ordinary tab can't open a kept tab, whatever address it names.
 - What a kept page opens in a new tab stays kept only if `storeFor` says so. It is asked with the page or frame that opens it, as Chromium names it, so that a frame of another site can't pass for the page around it. Where Chromium names none, and for the rest, it is an ordinary tab without the kept cookies.
 - Only an address the owner types can move a tab to the other store. It gets a new page there and loses its way back. Enter on the address that already stands there never leads into the kept store, because the page may have chosen it.
 - A kept page that moves itself to another site stays in the kept store, so the separation isn't complete.
+- A tab that comes back after an unlock waits: nothing of it loads until the owner picks it, and it never comes forward by itself.
 - `end("kept")` closes the kept tabs and their proxy together. It doesn't empty the store: whoever does says so with `emptied`.
 
-The main process also remembers which sites a store's pages and frames asked for, until the store is emptied, and which hosts a tab was on, for signing out of one site later. The window, the kernel and the log get neither.
+The main process also remembers which sites a store's pages and frames asked for, until the store is emptied, and which hosts a tab was on, for signing out of one site and for knowing which sites a sign-in went through. The window, the kernel and the log get neither.
 
 | What a page can't have | How |
 |---|---|
@@ -222,10 +223,10 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 **What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to DuckDuckGo.
 
-**Not built yet:** Ask Wright, the settings, the camera and microphone question, downloads, PDFs, full screen, kept sign-ins, and sign-in windows that must talk to the page that opened them.
+**Not built yet:** Ask Wright, the settings, the camera and microphone question, downloads, PDFs, full screen, and sign-in windows that must talk to the page that opened them.
 
 Tests: `owner-browser.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
 
 ## Signed-in sites
 
-They have a second browser, with a store in memory and a lock: see [the wallet](wallet.md#the-signed-in-sites).
+They are the kept tabs above, with a lock: see [the wallet](wallet.md#the-signed-in-sites).

@@ -101,6 +101,12 @@ export const CHANNELS = Object.freeze({
   ownTabsPlace: "studio:own-tabs:place",
   /** Main -> renderer: one `OwnTabsState`. It goes to Studio's window and nowhere else. */
   ownTabsState: "studio:own-tabs:state",
+  /** Renderer -> main: the sites the owner stays signed in to (`browser/signed-in.ts`). Carries no argument. */
+  keptTabsGet: "studio:kept-tabs:get",
+  /** Renderer -> main: one `KeptTabsAction`; the main process validates it. */
+  keptTabsAct: "studio:kept-tabs:act",
+  /** Main -> renderer: something of it changed. One `KeptTabsLock`; for the rest the window asks. */
+  keptTabsChanged: "studio:kept-tabs:changed",
   /** Main -> renderer: one `FeedRelayFrame`. */
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
@@ -180,6 +186,8 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.ownTabsGet,
   CHANNELS.ownTabsAct,
   CHANNELS.ownTabsPlace,
+  CHANNELS.keptTabsGet,
+  CHANNELS.keptTabsAct,
 ];
 
 /** A word the main process gives its own window in a test, so that the preload shows a Windows PC on any computer. */
@@ -187,3 +195,5 @@ export const PLAYS_WINDOWS = "--studio-plays-windows";
 
 /** A word the main process gives its own window where the owner's own tabs are on. */
 export const HAS_OWN_TABS = "--studio-own-tabs";
+/** The same where they can stay signed in to a site. */
+export const HAS_KEPT_TABS = "--studio-kept-tabs";
