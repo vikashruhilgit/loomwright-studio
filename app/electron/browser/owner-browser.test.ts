@@ -135,7 +135,7 @@ const request = (contentsId: number, url: string, resourceType = "mainFrame"): P
   new Promise((answer) => (electron.hooks.store.web.get("onBeforeRequest") as Listener)({ webContentsId: contentsId, url, resourceType } as never, answer as never));
 const press = (contents: (typeof electron.made)[number], input: Record<string, unknown>): boolean => {
   let stopped = false;
-  contents.emit("before-input-event", { preventDefault: () => (stopped = true) }, { type: "keyDown", meta: false, control: false, alt: false, shift: false, isAutoRepeat: false, ...input });
+  contents.emit("before-input-event", { preventDefault: () => (stopped = true) }, { type: "keyDown", meta: false, control: false, alt: false, shift: false, isAutoRepeat: false, code: "", ...input });
   return stopped;
 };
 
@@ -478,6 +478,22 @@ describe("the keys for leaving", () => {
     for (const more of [{}, { meta: true, shift: true }, { meta: true, alt: true }, { control: true }]) expect(press(contents, { key: "q", ...more })).toBe(false);
     expect(left).toEqual([]);
   });
+  it("the rest of a long press is dropped in Studio too, where the question on quitting takes the keyboard", async () => {
+    await opened();
+    const inStudio = (input: Record<string, unknown>): boolean => press(window.webContents as unknown as (typeof electron.made)[number], input);
+    expect(inStudio({ key: "q", meta: true, isAutoRepeat: true })).toBe(true);
+    expect(inStudio({ key: "q", meta: true })).toBe(false);
+    expect(inStudio({ key: "q", isAutoRepeat: true })).toBe(false);
+  });
+  it("they and Studio's own keys work on a keyboard of other letters", async () => {
+    const contents = await opened();
+    expect(press(contents, { key: "\u0439", code: "KeyQ", meta: true })).toBe(true);
+    expect(left).toEqual(["quit"]);
+    expect(press(contents, { key: "\u043b", code: "KeyK", meta: true })).toBe(true);
+    expect(window.webContents.sent).toMatchObject([{ keyCode: "k" }]);
+    // Where Latin letters lie elsewhere, the letter counts and not its place.
+    expect(press(contents, { key: "a", code: "KeyQ", meta: true })).toBe(false);
+  });
   it("Windows has one for minimising alone", async () => {
     browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", leave: (how) => void left.push(how), platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
     const contents = await opened();
@@ -588,6 +604,41 @@ describe("a window a page opens", () => {
       later(600);
       openIt();
       expect(browser.state().tabs).toMatchObject([{ trouble: null }]);
+    });
+
+    it("asking hides no refusal, and doesn't take the place of one", async () => {
+      const contents = await opened();
+      open(contents, "https://weather.example/");
+      electron.hooks.store.emit("will-download", { preventDefault: () => undefined }, {}, contents);
+      expect(tab()?.trouble).toEqual({ reason: "download", instead: false });
+      contents.emit("input-event", {}, { type: "mouseUp" });
+      later(3_000);
+      open(contents, "https://weather.example/");
+      expect(tab()?.trouble).toEqual({ reason: "download", instead: false });
+    });
+
+    it("only a web page with a name a site can have is offered", async () => {
+      const contents = await opened();
+      for (const url of ["ws://weather.example/", `https://${"a.".repeat(200)}example/`]) open(contents, url);
+      expect(tab()?.trouble).toBeNull();
+    });
+
+    it("when the page takes its line away, no page takes a click for a moment, and not again and again", async () => {
+      const contents = await opened();
+      browser.put(PLACE, "none");
+      const above = (): boolean => window.views.length === 2 && window.views[1] !== "studio";
+      open(contents, "https://weather.example/");
+      expect(above()).toBe(true);
+      contents.emit("did-navigate", {}, "https://tidewater.example/two");
+      expect(above()).toBe(false);
+      later(600);
+      browser.put(PLACE, "none");
+      expect(above()).toBe(true);
+      contents.emit("input-event", {}, { type: "mouseUp" });
+      later(2_100);
+      open(contents, "https://weather.example/");
+      contents.emit("did-navigate", {}, "https://tidewater.example/three");
+      expect(above()).toBe(true);
     });
 
     it("past the most tabs the owner is told so", async () => {

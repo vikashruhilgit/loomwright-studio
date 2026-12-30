@@ -56,6 +56,7 @@ const CLICKED_MS = 700;
 /** The window hears of a change at most this often: a page can change its title and address without end. */
 const TELL_EVERY_MS = 100;
 const LONGEST_ADDRESS = 2_048;
+const LONGEST_HOST = 253;
 /** When a page loses the keyboard without the owner's doing, what they were typing must not land in Studio: it is dropped until they pause. */
 const PAUSE_MS = 900;
 /** Parts of Chromium that no page gets: drawing pages ahead, and the windows that hand a site files or folders to read and write. */
@@ -141,6 +142,8 @@ interface Page {
   pressed: number;
   /** When a mouse button last went down in it. */
   clicked: number;
+  /** It was asked about a window since the owner last pressed something in it. Apart from `noted`, so that asking hides no refusal. */
+  asked: boolean;
   /** The window it wanted without a press. It goes with the page, and counts only while `trouble` says so. */
   heldBack: { readonly address: string; readonly opener: string; readonly at: number } | undefined;
 }
@@ -290,8 +293,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
 
   /** A window without a press isn't opened: the owner is asked, once until they press something in the page. A line that stands isn't replaced. */
   function holdBack(tab: Tab, address: string, opener: string): void {
-    if (tab.page === undefined || tab.page.noted || tab.trouble?.reason === "window" || refuse(address) !== undefined) return;
-    tab.page.noted = true;
+    // A longer name than any site can have would be told to the window again and again.
+    if (tab.page === undefined || tab.page.asked || tab.trouble !== undefined || refuseAddress(address) !== undefined || hostOf(address).length > LONGEST_HOST) return;
+    tab.page.asked = true;
     tab.page.heldBack = { address, opener, at: performance.now() };
     tab.trouble = { reason: "window", instead: false, site: new URL(address).origin };
     changed();
@@ -407,17 +411,21 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   function pressedIn(page: Page | undefined): void {
     if (page === undefined) return;
     page.pressed = performance.now();
-    page.noted = false;
+    page.noted = page.asked = false;
   }
 
   /** Held with the key that menus use, and nothing that makes it a letter. */
   const menuChord = (input: Input): boolean => (platform === "win32" ? input.control && !input.meta : input.meta && !input.control) && !input.alt;
 
+  /** A keyboard of other letters names its own. With the menus' key such a key means what a Latin one has in its place. */
+  const letterOf = ({ key, code }: Input): string => (/^[\x20-\x7e]+$/.test(key) ? key : code.replace(/^(?:Key|Digit)/, "")).toLowerCase();
+  const leavingBy = (input: Input, key: string): Leaving | undefined => (input.shift || (platform === "win32" && key !== "m") || (platform === "linux" && key === "h") ? undefined : LEAVING[key]);
+
   function onKey(event: { preventDefault(): void }, input: Input, tab: Tab): void {
     if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter")) pressedIn(tab.page);
     if (input.type !== "keyDown" || !menuChord(input)) return;
-    const key = input.key.toLowerCase();
-    const leaving = input.shift || (platform === "win32" && key !== "m") ? undefined : LEAVING[key];
+    const key = letterOf(input);
+    const leaving = leavingBy(input, key);
     if (leaving !== undefined) {
       event.preventDefault();
       // A key held down is one press: the second quit goes through without a question.
@@ -434,6 +442,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     giveKeyboardBack(false);
     window.webContents.sendInputEvent({ type: "keyDown", keyCode: key, modifiers: [platform === "win32" ? "control" : "meta", ...(input.shift ? (["shift"] as const) : [])] });
   }
+
+  function holdClicks(): void {
+    noClicksUntil = performance.now() + HOLD_MS;
+    setTimeout(settle, HOLD_MS + 10);
+  }
+  /** Seldom, because a page can bring it about: it could keep the owner from clicking. */
+  const holdClicksAgain = (): void => void (performance.now() > noClicksUntil + HOLD_AGAIN_MS && holdClicks());
 
   function makePage(tab: Tab, store: Session, proxy: GuardProxy): Page {
     const view = new WebContentsView({
@@ -458,7 +473,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       },
     });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, clicked: -Infinity, heldBack: undefined };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, clicked: -Infinity, asked: false, heldBack: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -525,6 +540,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       }
       // Going back may ask for nothing, and is a visit all the same.
       if (live() && /^https?:/i.test(address)) visited(tab, new URL(address).hostname, (tab.turn += 1));
+      // The line above the page goes, and the page moves up to where the owner may be about to press "Not now".
+      if (live() && tab.trouble?.reason === "window" && shown?.view === view && !shown.covered) holdClicksAgain();
       update(() => {
         page.there = true;
         page.heldBack = undefined;
@@ -560,10 +577,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       // from clicking.
       if (shown?.view === view && !shown.covered) {
         next = undefined;
-        if (performance.now() - page.clicked < CLICKED_MS || performance.now() > noClicksUntil + HOLD_AGAIN_MS) {
-          noClicksUntil = performance.now() + HOLD_MS;
-          setTimeout(settle, HOLD_MS + 10);
-        }
+        if (performance.now() - page.clicked < CLICKED_MS) holdClicks();
+        else holdClicksAgain();
       }
       close(tab);
     });
@@ -587,7 +602,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }
     tab.trouble = undefined;
     tab.loading = true;
-    if (tab.page !== undefined) tab.page.noted = false;
+    if (tab.page !== undefined) tab.page.noted = tab.page.asked = false;
     if (tab.page?.there !== true) tab.address = address;
     changed();
     const { ends } = into;
@@ -645,7 +660,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
 
   function go(tab: Tab, way: "back" | "forward"): void {
     if (tab.page === undefined || tab.page.contents.isDestroyed()) return;
-    tab.page.noted = false;
+    tab.page.noted = tab.page.asked = false;
     const history = tab.page.contents.navigationHistory;
     if ( !(way === "back" ? history.canGoBack() : history.canGoForward())) return;
     if (way === "back") history.goBack();
@@ -698,7 +713,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (what === "reload" && tab.trouble?.instead === true && tab.trouble.reason !== "crashed") return void (tab.address !== "" && load(tab, tab.address));
     if (what === "reload") {
       tab.trouble = undefined;
-      if (tab.page !== undefined) tab.page.noted = false;
+      if (tab.page !== undefined) tab.page.noted = tab.page.asked = false;
       tab.page?.contents.reload();
       changed();
     }
@@ -758,6 +773,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       window.webContents.on("before-input-event", (event, input) => {
         const key = input.key.toLowerCase();
         const chord = menuChord(input);
+        // The question on quitting takes the keyboard from the page, so the rest of a long press comes here. It must not answer it.
+        if (input.isAutoRepeat && chord && leavingBy(input, letterOf(input)) !== undefined) return event.preventDefault();
         // Pasting and the like belong to what was being typed in the page.
         if (performance.now() < droppedUntil && !(chord && NOT_TYPING.test(key))) {
           event.preventDefault();

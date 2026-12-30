@@ -210,7 +210,7 @@ The main process also remembers which sites a store's pages and frames asked for
 | A window | It becomes a tab beside it, only within two seconds of the owner's click or Enter in that page, and one for each. Without that it is held back, and the owner is asked |
 | More than 30 tabs | The owner is told to close one |
 
-**A window that was held back** is said in one line above the page, with the site it leads to and "Open it" or "Not now". The line comes once until the owner presses something in the page, and only for a web address Studio may open. While it stands, the page can't put another window in its place, and "Open it" opens only the site the owner saw. It takes no press in its first half second, because it moves the page down under the owner's mouse. A new page takes the line away.
+**A window that was held back** is said in one line above the page, with the site it leads to and "Open it" or "Not now". The line comes once until the owner presses something in the page, and only for a web address Studio may open. While it stands, the page can't put another window in its place, and "Open it" opens only the site the owner saw. It takes no press in its first half second, because it moves the page down under the owner's mouse. A new page takes the line away, and then nothing takes a click for half a second. A refusal takes the line's place, never the other way round. The line names the first address only: a site can pass the owner on, and the address row then shows where they are. A frame can ask too, and the line says "this page" all the same.
 
 Wright's closed list, `robots.txt` and limits of size and time don't apply here: they are about software that reads.
 
@@ -220,7 +220,7 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 **A page can't flood the window:** changes are told at most ten times a second, and only what changed. Pages are silent while Studio has no window; they end when Studio quits.
 
-**Keys.** While the page has the keyboard, the keys that Studio itself needs go to Studio (the screens, the command palette, Pause all, new tab, address, close, reload), and the menu key with `[` or `]` goes back or forward in the page. The keys for quitting, hiding and minimising are taken before the page sees them, so no page can keep them. On Windows that is the one for minimising. The page gets all others.
+**Keys.** While the page has the keyboard, the keys that Studio itself needs go to Studio (the screens, the command palette, Pause all, new tab, address, close, reload), and the menu key with `[` or `]` goes back or forward in the page. The keys for quitting, hiding and minimising are taken before the page sees them, so no page can keep them. On Windows that is the one for minimising. A key held down is one press, also when the question on quitting takes the keyboard meanwhile. On a keyboard of other letters the key's place counts. The page gets all others.
 
 **What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to the search engine chosen in Settings, This Mac: DuckDuckGo unless the owner picks Google, Bing, Brave or Ecosia (`SEARCH_ENGINES`). The list is fixed, because whatever stands there gets every search.
 
