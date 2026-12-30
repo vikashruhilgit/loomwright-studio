@@ -30,7 +30,7 @@ const COPY = `<button id="go" style="${FILL};top:0;height:100%">Copy</button><sc
 /** Tries from its first moment, as a page the owner didn't press anything in. */
 const LANDS = `<script>
   const tried = [];
-  const again = () => navigator.clipboard.writeText("the next page's").then(() => tried.push("yes"), (e) => tried.push(e.name));
+  const again = () => navigator.clipboard.writeText("the next page's").then(() => tried.push("yes"), (e) => tried.push(e.message));
   again();
   setInterval(again, 100);
 </script>`;
@@ -270,7 +270,10 @@ test("a page can copy text, formatted text and a picture, once for each of the o
   // The page that a click leads to has no click of its own.
   await click('location.href = "/lands"');
   await expect.poll(() => run<number>("tried.length", "/lands")).toBeGreaterThan(15);
-  expect(await run<string[]>("[...new Set(tried)]", "/lands")).toEqual(["NotAllowedError"]);
+  const tried = await run<string[]>("tried", "/lands");
+  expect(tried).not.toContain("yes");
+  // Studio was asked: Chromium itself refuses a page without the keyboard in other words.
+  expect(tried.join()).toContain("permission denied");
   expect(await text()).toBe(BEFORE);
 
   // A frame, though its page lets it.

@@ -144,6 +144,8 @@ interface Page {
   copies: number;
   /** When a mouse button last went down in it. */
   clicked: number;
+  /** A mouse button is down: since this page, or since the one that stood here before. */
+  down: "no" | "here" | "before";
   /** It was asked about a window since the owner last pressed something in it. Apart from `noted`, so that asking hides no refusal. */
   asked: boolean;
   /** The window it wanted without a press. It goes with the page, and counts only while `trouble` says so. */
@@ -485,7 +487,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       },
     });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, asked: false, heldBack: undefined };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -503,8 +505,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       return { action: "deny" };
     });
     contents.on("input-event", (_event, input) => {
-      if (input.type === "mouseDown") page.clicked = performance.now();
-      if (input.type === "mouseUp") pressedIn(page);
+      if (input.type === "mouseDown") {
+        page.clicked = performance.now();
+        page.down = "here";
+      }
+      if (input.type !== "mouseUp") return;
+      if (page.down !== "before") pressedIn(page);
+      page.down = "no";
     });
     contents.on("before-input-event", (event, input) => onKey(event, input, tab));
     contents.on("focus", () => {
@@ -548,6 +555,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     contents.on("did-navigate", (_event, address) => {
       // A press was meant for the page it was in, not for the one it led to.
       page.pressed = page.copies = -Infinity;
+      if (page.down === "here") page.down = "before";
       if (live() && next?.tab === tab.id) {
         if (open === tab.id) next.arrived = true;
         else next = undefined;

@@ -517,6 +517,16 @@ describe("what a page may copy", () => {
     expect(browser.state().tabs).toHaveLength(1);
     expect(tab()?.trouble).toEqual({ reason: "window", instead: false, site: "https://ferry.example" });
   });
+  it("nor with a press that began in the page before", async () => {
+    const contents = await shownPage();
+    contents.emit("input-event", {}, { type: "mouseDown" });
+    contents.emit("did-navigate", {}, "https://weather.example/");
+    click(contents);
+    expect(asks(contents)).toBe(false);
+    contents.emit("input-event", {}, { type: "mouseDown" });
+    click(contents);
+    expect(asks(contents)).toBe(true);
+  });
   it("nothing else, reading above all", async () => {
     const contents = await shownPage();
     click(contents);
