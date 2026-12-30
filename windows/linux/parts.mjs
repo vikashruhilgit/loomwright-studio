@@ -11,10 +11,13 @@ export const CHIP = { x64: "amd64", arm64: "arm64" }[process.arch];
 const NODE_CHIP = process.arch;
 
 export const SNAPSHOT = `https://snapshot.ubuntu.com/ubuntu/${PARTS.ubuntu.day}`;
+const at = (from, path) => `${from}/${path.split("/").map((part) => encodeURIComponent(part)).join("/")}`;
+/** The address of a file in Ubuntu's archive as it was that day. */
+export const archive = (path) => at(SNAPSHOT, path);
 /** Ubuntu's archive of today. It has a file only until a newer version replaces it. */
 const TODAY = CHIP === "arm64" ? "https://ports.ubuntu.com/ubuntu-ports" : "https://archive.ubuntu.com/ubuntu";
-/** Where a file of Ubuntu's archive is: as it was that day, and today's for when that server doesn't answer. */
-export const archive = (path) => [SNAPSHOT, TODAY].map((from) => `${from}/${path.split("/").map((part) => encodeURIComponent(part)).join("/")}`);
+/** Where to get that file: today's archive is for when the other server doesn't answer. */
+export const archivePlaces = (path) => [archive(path), at(TODAY, path)];
 
 export function run(command, args, options = {}) {
   return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 256 * 1024 * 1024, ...options });
