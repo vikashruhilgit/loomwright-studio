@@ -274,6 +274,142 @@
   flex: none;
   color: var(--ink-secondary);
 }
+/* What the eye opens: over the page, from the field's left edge down. */
+.eye-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-secondary);
+}
+.eye-button:is(:hover, [aria-expanded="true"]) {
+  color: var(--ink);
+}
+.eye-lock {
+  width: 14px;
+  height: 14px;
+}
+.own-address:has(.eye-button) {
+  position: relative;
+}
+.own-address:has(.eye-button:focus-visible, .eye-popup:focus-within):not(:has(.own-address-input:focus)) {
+  outline: 0;
+  background: var(--surface-sunken);
+}
+.eye-popup {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 5px);
+  left: -3px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  width: min(336px, calc(100vw - 32px));
+  max-height: calc(100vh - 120px);
+  padding: 14px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  outline: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: normal;
+  -webkit-app-region: no-drag;
+}
+.eye-popup :is(p, h2, h3, ul) {
+  margin: 0;
+}
+.eye-popup :is(p, h2) {
+  overflow-wrap: anywhere;
+}
+.eye-popup h2 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+}
+.eye-popup h3 {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.eye-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.eye-part + .eye-part {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+.eye-top {
+  display: flex;
+  gap: 7px;
+}
+.eye-top .own-row-glyph {
+  flex: none;
+  margin-top: 1px;
+}
+.eye-top,
+.eye-quiet {
+  color: var(--ink-secondary);
+}
+.eye-popup .eye-failed {
+  color: var(--danger);
+}
+.eye-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.eye-popup .btn[data-variant="danger"] {
+  border-color: var(--border);
+}
+.eye-sites {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+.eye-site {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+}
+.eye-site-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  /* Of a long name the end stays: it says whose it is. */
+  direction: rtl;
+  font-weight: 500;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eye-site .eye-quiet {
+  font-size: 12px;
+}
+.eye-all {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--danger);
+  font: inherit;
+}
+.eye-all:hover {
+  text-decoration: underline;
+}
 .own-address-input {
   flex: 1;
   min-width: 0;
@@ -426,6 +562,19 @@
   font-weight: 600;
   line-height: 1;
 }
+.tab-lock {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.own-tab:is([data-open], :hover, :focus-within) .tab-lock {
+  display: none;
+}
+.tab-unlock {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+}
 .own-tab {
   position: relative;
   border-radius: var(--radius-sm);
@@ -518,6 +667,7 @@
   padding: 0;
 }
 .window.folded .own-tab .tab-close,
+.window.folded :is(.tab-lock, .tab-unlock),
 .window.folded .tab-entry .nav-key {
   display: none;
 }

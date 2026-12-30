@@ -9,6 +9,7 @@ import { modalOpen } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
+import { EyeButton } from "./EyePopup";
 import { ENGINE_NAMES, act, shownAddress, tabName, troubleText } from "./own-tabs";
 
 const LOOK_EVERY_MS = 100;
@@ -167,7 +168,7 @@ function NewTab({ api }: { readonly api: StudioBridge }) {
   return (
     <section className="own-new" data-testid="own-new">
       <p>Words go to {engine === undefined ? "your search engine" : ENGINE_NAMES[engine]}. An address opens the page.</p>
-      <p>These pages are yours: Wright can&apos;t see them. When you quit Studio they close, and sites forget you.</p>
+      <p>These pages are yours: Wright can&apos;t see them. When you quit Studio they close, and sites forget you{api.keptTabs === undefined ? "" : ", except those you stay signed in to"}.</p>
     </section>
   );
 }
@@ -187,7 +188,6 @@ const ICONS = {
   forward: <path d="m9 18 6-6-6-6" />,
   reload: <path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5" />,
   stop: <path d="M18 6 6 18M6 6l12 12" />,
-  hidden: <path d="m2 2 20 20M6.7 6.7C4 8.4 2 12 2 12s3.5 7 10 7c2 0 3.8-.7 5.3-1.7M10 5.2c.6-.1 1.3-.2 2-.2 6.5 0 10 7 10 7s-.7 1.5-2.2 3.1M14.1 14.1a3 3 0 0 1-4.2-4.2" />,
 } as const;
 
 function RowButton({ icon, label, off = false, onPress }: { readonly icon: keyof typeof ICONS; readonly label: string; readonly off?: boolean; readonly onPress: () => void }) {
@@ -198,7 +198,7 @@ function RowButton({ icon, label, off = false, onPress }: { readonly icon: keyof
   );
 }
 
-function AddressField({ api, tab, field }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly field: Ref<HTMLInputElement> }) {
+function AddressField({ api, tab, field, eye }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly eye: ReactNode; readonly field: Ref<HTMLInputElement> }) {
   /** What the owner types. Undefined while the field shows where the page is. */
   const [typed, setTyped] = useState<string | undefined>(undefined);
   /** While the owner is in it, the field shows the whole address, as it would be copied. */
@@ -218,9 +218,7 @@ function AddressField({ api, tab, field }: { readonly api: StudioBridge; readonl
         input?.blur();
       }}
     >
-      <span className="own-address-eye" title="Your page. Wright can't see it.">
-        <Glyph className="own-row-glyph">{ICONS.hidden}</Glyph>
-      </span>
+      {eye}
       <span id={said} className="vh">
         Your page. Wright can&apos;t see it.
       </span>
@@ -282,7 +280,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       ) : (
         <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={() => act(api, { do: "reload", tab: id })} />
       )}
-      <AddressField key={id} api={api} tab={tab} field={field} />
+      <AddressField key={id} api={api} tab={tab} field={field} eye={<EyeButton api={api} tab={tab} />} />
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>

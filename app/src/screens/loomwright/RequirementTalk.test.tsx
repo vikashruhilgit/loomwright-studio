@@ -128,7 +128,7 @@ it("on another screen the strip has the talk, says with whom, and leads back", a
   expect(talkOf(t.api).snapshot().phase).toBe("on");
 });
 
-it("on hold it can carry on from the box; closing the conversation ends it", async () => {
+it("on hold it can carry on from the box; closing the chat ends it", async () => {
   const t = show();
   await t.settle();
   await t.press("Talk");
@@ -138,7 +138,7 @@ it("on hold it can carry on from the box; closing the conversation ends it", asy
   expect(box()?.textContent).toContain("The product owner kept its place.");
   await t.press("Carry on");
   expect(talkOf(t.api).snapshot().phase).not.toBe("hold");
-  await t.press("Close conversation");
+  await t.press("Close chat");
   expect(talkOf(t.api).snapshot().phase).toBe("off");
 });
 

@@ -330,7 +330,7 @@ export async function replyRequirementThread(deps: RequirementThreadDeps, input:
   reconcileRequirementTurns(deps);
   const thread = getThread(store, input.threadId);
   if (thread === undefined) return refuse("thread_unknown", `no requirements conversation ${input.threadId}`);
-  if (thread.status !== "open") return refuse("thread_closed", "this conversation is closed; start a new one");
+  if (thread.status !== "open") return refuse("thread_closed", "this chat is closed; reopen it to go on");
   const text = turnText(input.text);
   if (text === undefined) return refuse("invalid_input", `the message must be 1 to ${MAX_TURN_TEXT} characters`);
   if (input.spoken !== undefined && input.spoken !== true) return refuse("invalid_input", "spoken must be true, or left out");
@@ -538,6 +538,23 @@ export function closeRequirementThread(deps: RequirementThreadDeps, threadId: nu
   if (threadTurns(store, threadId).some((t) => t.status === "running")) return refuse("turn_running", "Stop the running turn first");
   store.prepare<[string, number]>("UPDATE requirement_threads SET status = 'closed', updated_at = ? WHERE id = ?").run(deps.actions.now().toISOString(), threadId);
   return { ok: true, thread: getThread(store, threadId) as RequirementThreadRow };
+}
+
+/**
+ * The owner reopens thread `threadId`, so it takes their messages again. It starts nothing: an approved step that waited
+ * for its project when the chat was closed goes with the owner's next message, not by itself.
+ */
+export function reopenRequirementThread(deps: RequirementThreadDeps, threadId: number): { readonly ok: true; readonly thread: RequirementThreadRow } | { readonly ok: false; readonly error: ThreadRefusal; readonly message: string } {
+  const store = deps.actions.store;
+  const now = deps.actions.now().toISOString();
+  return store.transaction(() => {
+    const thread = getThread(store, threadId);
+    if (thread === undefined) return refuse("thread_unknown", `no requirements conversation ${threadId}`);
+    if (thread.status === "open") return { ok: true as const, thread };
+    noteWaits(store, threadId, false, now);
+    store.prepare<[string, number]>("UPDATE requirement_threads SET status = 'open', updated_at = ? WHERE id = ?").run(now, threadId);
+    return { ok: true as const, thread: getThread(store, threadId) as RequirementThreadRow };
+  });
 }
 
 /**

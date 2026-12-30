@@ -383,6 +383,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/add", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/reopen", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
@@ -3132,6 +3133,7 @@ export interface ContractRouteMap {
   "POST /loomwright/requirement-threads/:id/turns": Route<NoQuery, RequirementTurnBody, RequirementTurnResponse>;
   "POST /loomwright/requirement-threads/:id/add": Route<NoQuery, RequirementAddBody, RequirementAddResponse>;
   "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
+  "POST /loomwright/requirement-threads/:id/reopen": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
   "POST /loomwright/requirement-threads/:id/close-drafts": Route<NoQuery, RequirementCloseDraftsBody, RequirementCloseDraftsResponse>;
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
   "PUT /loomwright/workspaces/:id/ai-routing": Route<NoQuery, AiRoutingSaveBody, AiRoutingWriteResponse>;
@@ -5692,6 +5694,8 @@ export interface StudioBridge {
   talkPhrases?: TalkPhrasesBridge;
   /** The owner's own tabs in Studio's browser (D263). Absent where they are off: then nothing of them is drawn. */
   ownTabs?: OwnTabsBridge;
+  /** The sites the owner stays signed in to (D283). Absent where that is off: then nothing of it is drawn. */
+  keptTabs?: KeptTabsBridge;
   /** The first start on a Windows PC (D238). Only there. */
   setup?: SetupBridge;
   /** The kernel's update. Windows only: on the Mac `studio service install` does it. */
@@ -5774,6 +5778,52 @@ export interface BrowserPageBridge {
   place(place: WindowPlace | null): Promise<boolean>;
   /** The address of the page while it is in the window, also after it moved itself; null once it isn't. Text from a page. */
   onShown(listener: (address: string | null) => void): () => void;
+}
+
+/** A site the owner stays signed in to. */
+export interface KeptSite {
+  readonly name: string;
+  /** Since when, as ISO time. */
+  readonly since: string;
+  /** Its sign-in is in the locked file. If not, it is gone with the next lock. */
+  readonly saved: boolean;
+  /** Its open tabs, as `OwnTab.id`. */
+  readonly tabs: readonly number[];
+}
+export interface KeptTabsLock {
+  readonly locked: boolean;
+  /** How many tabs come back with the next unlock. */
+  readonly waiting: number;
+}
+export interface KeptTabsState extends KeptTabsLock {
+  /** The owner's finger can lock and open something here now. */
+  readonly ready: boolean;
+  /** Sign-ins are saved. */
+  readonly saved: boolean;
+  /** None while locked. */
+  readonly sites: readonly KeptSite[];
+}
+export type KeptTabsAction =
+  /** `host`: the site's name as the owner saw it when they pressed. */
+  | { readonly do: "keep"; readonly tab: number; readonly host: string }
+  | { readonly do: "save" | "open" | "sign-out"; readonly name: string }
+  | { readonly do: "unlock" | "lock" | "sign-out-of-everything" };
+/**
+ * `refused`: the saved sign-ins can't be opened any more. `no-room`: too many tabs are open. The rest is about keeping: see
+ * `KeepRefusal` in `electron/browser/signed-in.ts`.
+ */
+export type KeptTabsWhy = "cancelled" | "refused" | "failed" | "no-room" | "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "off";
+/** After keeping. `left`: an ordinary tab may still be signed in there. `also`: kept sites that had signed in through this one. */
+/** `unsaved`: kept, but the file couldn't be written. */
+export type KeptTabsAnswer = { readonly ok: true; readonly left?: true; readonly unsaved?: true; readonly also?: readonly string[] } | { readonly ok: false; readonly why: KeptTabsWhy };
+
+/** `window.api.keptTabs`. */
+export interface KeptTabsBridge {
+  /** Asks nobody. */
+  get(): Promise<KeptTabsState>;
+  /** May take as long as the owner takes with their finger. */
+  act(action: KeptTabsAction): Promise<KeptTabsAnswer>;
+  onChange(listener: (now: KeptTabsLock) => void): () => void;
 }
 
 /** What Studio needs of a Windows PC. Chosen, not measured. */

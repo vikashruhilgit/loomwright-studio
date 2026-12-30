@@ -3,7 +3,7 @@
 // process over IPC: no `ipcRenderer`, no channel names, no Node API and no
 // token reach the renderer.
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { HAS_OWN_TABS } from "./channels";
+import { HAS_KEPT_TABS, HAS_OWN_TABS } from "./channels";
 
 const electron = vi.hoisted(() => ({
   exposed: [] as { key: string; value: unknown }[],
@@ -71,6 +71,27 @@ describe("the preload bridge", () => {
       { channel: "studio:own-tabs:act", args: [{ do: "new" }] },
       { channel: "studio:own-tabs:place", args: [null, "none"] },
     ]);
+  });
+
+  it("has the kept sign-ins only where the main process says so, and hears only whether they are locked", async () => {
+    expect(bridge()).not.toHaveProperty("keptTabs");
+    process.argv.push(HAS_KEPT_TABS);
+    vi.resetModules();
+    await import("./preload");
+    process.argv.pop();
+    const kept = (electron.exposed.pop()?.value as { keptTabs: Record<string, (...args: unknown[]) => unknown> }).keptTabs;
+    expect(Object.keys(kept).sort()).toEqual(["act", "get", "onChange"]);
+    const before = electron.invoked.length;
+    await kept.get?.("more");
+    await kept.act?.({ do: "lock" }, "more");
+    expect(electron.invoked.splice(before)).toEqual([
+      { channel: "studio:kept-tabs:get", args: [] },
+      { channel: "studio:kept-tabs:act", args: [{ do: "lock" }] },
+    ]);
+    const heard = vi.fn();
+    kept.onChange?.(heard);
+    for (const listener of electron.listeners.get("studio:kept-tabs:changed") ?? []) listener({}, { locked: true, waiting: 1 });
+    expect(heard.mock.calls).toEqual([[{ locked: true, waiting: 1 }]]);
   });
 
   it("holds only the bridge's methods: nothing that is ipcRenderer, a Node API or a secret", () => {

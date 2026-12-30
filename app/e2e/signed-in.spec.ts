@@ -1,5 +1,6 @@
-// The signed-in sites and their lock (D247) in the real app: Chromium's real store, a made-up site this file serves, a
-// made-up sign-in, and a stand-in for the wallet's helper, so nobody is asked. No real site is visited.
+// The sites the owner stays signed in to (D252, D263) in the real app: kept tabs, Chromium's real stores, made-up sites this file serves,
+// a made-up sign-in, and a stand-in for the wallet's helper, so nobody is asked. No real site is visited. Most tests
+// hold it by the main process's own handles; the first goes the owner's way, through the eye.
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
@@ -9,8 +10,9 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication } from "@playwright/test";
 import type { StudioBrowser } from "../electron/browser/browser";
+import type { OwnerBrowser } from "../electron/browser/owner-browser";
 import type { SignedInSites } from "../electron/browser/signed-in";
-import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE, SIGNED_IN_TEST_HANDLE } from "../electron/browser/test-seam";
+import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE, OWN_TABS_TEST_HANDLE, SIGNED_IN_TEST_HANDLE } from "../electron/browser/test-seam";
 import type { BrowserTestSetup } from "../electron/browser/test-seam";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
@@ -19,8 +21,19 @@ import type { FixtureKernel } from "./fixture-kernel";
 test.skip(process.platform === "win32", "Windows has no wallet helper yet, and starts no script as a program");
 
 const MARKER = "made-up-sign-in-4c1e";
-const SITE = "http://shop.test/";
+const SHOP = "http://shop.test/";
+const MAIL = "http://mail.test/";
+/** A link over the whole page that opens a new tab. */
+const link = (to: string): string => `<a id="a" href="${to}" target="_blank" style="position:fixed;inset:0">x</a>`;
+const PAGES: Readonly<Record<string, string>> = {
+  "/links": link(`${SHOP}basket`),
+  "/to-mail": link(`${MAIL}basket`),
+  "/advert": `<iframe src="http://advert.test/inner" style="width:100%;height:300px"></iframe>`,
+  "/letter": `<iframe sandbox="allow-scripts allow-popups" srcdoc='${link(`${SHOP}basket`)}' style="width:100%;height:300px"></iframe>`,
+  "/inner": link(`${SHOP}basket`),
+};
 let server: Server;
+/** `host/path cookies` of every request. */
 let sent: string[] = [];
 let app: ElectronApplication | undefined;
 let kernel: FixtureKernel | undefined;
@@ -29,13 +42,14 @@ let output = "";
 
 test.beforeAll(async () => {
   server = createServer((req, res) => {
-    sent.push(req.headers.cookie ?? "");
-    const signIn = req.url === "/sign-in" ? { "Set-Cookie": [`lasting=${MARKER}; Max-Age=86400; HttpOnly; SameSite=Strict`, `short=${MARKER}`] } : {};
+    const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+    if (!url.pathname.startsWith("/more")) sent.push(`${url.hostname}${url.pathname} ${req.headers.cookie ?? ""}`);
+    const signIn = url.pathname === "/sign-in" ? { "Set-Cookie": [`lasting=${MARKER}; Max-Age=86400; HttpOnly; SameSite=Strict`, `short=${MARKER}`] } : {};
     // Cookies that keep coming, as many as the page can ask for.
-    if (req.url?.startsWith("/more")) return void res.writeHead(200, { "Set-Cookie": `${req.url.slice(6)}=${MARKER}; Max-Age=86400; HttpOnly` }).end();
-    if (req.url === "/busy") return void res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><script>let n = 0; const go = () => fetch("/more?n" + (n++ % 50)).then(go, go); for (let i = 0; i < 30; i++) go();</script>`);
+    if (url.pathname === "/more") return void res.writeHead(200, { "Set-Cookie": `${url.search.slice(1)}=${MARKER}; Max-Age=86400; HttpOnly` }).end();
+    if (url.pathname === "/busy") return void res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `lasting=${MARKER}; Max-Age=86400` }).end(`<!doctype html><script>let n = 0; const go = () => fetch("/more?n" + (n++ % 50)).then(go, go); for (let i = 0; i < 30; i++) go();</script>`);
     res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600", ...signIn });
-    res.end(`<!doctype html><title>Shop</title><h1>${MARKER}</h1><input id="a"><script>localStorage.setItem("kept", "${MARKER}")</script>`);
+    res.end(`<!doctype html><title>${url.hostname}</title>${PAGES[url.pathname] ?? `<h1>${MARKER}</h1><input id="q"><script>localStorage.setItem("kept", "${MARKER}")</script>`}`);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 });
@@ -43,7 +57,7 @@ test.afterAll(() => void server.close());
 test.beforeEach(() => {
   sent = [];
   output = "";
-  profile = mkdtempSync(join(tmpdir(), "studio-signed-in-e2e-"));
+  profile = mkdtempSync(join(tmpdir(), "studio-tabs-e2e-"));
 });
 test.afterEach(async () => {
   await app?.close();
@@ -55,89 +69,218 @@ test.afterEach(async () => {
 
 async function start(idleMs?: number): Promise<void> {
   kernel ??= await startFixtureKernel();
-  const setup: BrowserTestSetup = { hosts: { "shop.test": (server.address() as AddressInfo).port }, allow: ["shop.test"], wallet: { program: join(import.meta.dirname, "fixtures", "wallet-stand-in.mjs"), ...(idleMs === undefined ? {} : { idleMs }) } };
+  const { port } = server.address() as AddressInfo;
+  const setup: BrowserTestSetup = { hosts: { "shop.test": port, "mail.test": port, "advert.test": port }, allow: ["shop.test"], wallet: { program: join(import.meta.dirname, "fixtures", "wallet-stand-in.mjs"), ...(idleMs === undefined ? {} : { idleMs }) } };
   app = await launchApp({ ...kernel.env, [BROWSER_TEST_ENV]: JSON.stringify(setup) }, profile);
   for (const stream of [app.process().stdout, app.process().stderr]) stream?.on("data", (chunk) => (output += String(chunk)));
   await app.firstWindow();
 }
 const studio = (): ElectronApplication => app as ElectronApplication;
-const call = (method: "unlock" | "lock" | "signOutOfEverything" | "locked"): Promise<unknown> =>
-  studio().evaluate((_electron, [handle, name]) => (globalThis as unknown as Record<string, Record<string, () => unknown>>)[handle]?.[name]?.() as never, [SIGNED_IN_TEST_HANDLE, method] as const);
-const open = (address: string): Promise<unknown> =>
-  studio().evaluate((_electron, [handle, to]) => (globalThis as unknown as Record<string, SignedInSites>)[handle]?.browser.open(to), [SIGNED_IN_TEST_HANDLE, address] as const);
+/** Calls the signed-in sites by name. */
+const call = (method: keyof SignedInSites, ...given: readonly unknown[]): Promise<unknown> =>
+  studio().evaluate((_electron, [handle, name, args]) => (globalThis as unknown as Record<string, Record<string, (...args: readonly unknown[]) => unknown>>)[handle]?.[name]?.(...args) as never, [SIGNED_IN_TEST_HANDLE, method, given] as const);
+interface Tab {
+  readonly id: number;
+  readonly address: string;
+  readonly page: boolean;
+  readonly loading: boolean;
+  readonly kept?: true;
+}
+const act = (action: object): Promise<void> => studio().evaluate((_electron, [handle, what]) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.act(what), [OWN_TABS_TEST_HANDLE, action] as const);
+const state = (): Promise<{ readonly tabs: readonly Tab[]; readonly open: number | null }> =>
+  studio().evaluate((_electron, handle) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.state() as never, OWN_TABS_TEST_HANDLE);
+const shown = async (): Promise<string[]> => (await state()).tabs.map((tab) => `${tab.address} ${tab.kept === true ? "kept" : "ordinary"}`);
+const there = (id: number, address: string): Promise<void> => expect.poll(async () => (await state()).tabs.find((tab) => tab.id === id), { message: address }).toMatchObject({ address, page: true, loading: false });
+/** The owner opens a new tab and types the address. */
+async function go(address: string): Promise<number> {
+  await act({ do: "new" });
+  const id = (await state()).open ?? 0;
+  await act({ do: "open", tab: id, words: address });
+  await there(id, address);
+  return id;
+}
+/** Signs in on a site in an ordinary tab and says so. */
+async function signIn(site: string): Promise<number> {
+  const id = await go(`${site}sign-in`);
+  expect(await call("keep", id)).toEqual({ kept: true, saved: true, left: false, also: [] });
+  await there(id, `${site}sign-in`);
+  return id;
+}
 const pages = (): Promise<number> => studio().evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getURL().startsWith("http")).length);
-/** What Chromium holds for the signed-in sites. */
-const held = (): Promise<string[]> => studio().evaluate(async ({ session }) => (await session.fromPartition("studio-signed-in").cookies.get({})).map((c) => c.name).sort());
+/** What Chromium holds in a store. */
+const held = (store: "kept" | "own" = "kept"): Promise<string[]> =>
+  studio().evaluate(async (_electron, [handle, name]) => ((await (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.session(name).cookies.get({})) ?? []).map((c) => `${c.domain} ${c.name}`).filter((c) => !c.startsWith("studio.invalid")).sort(), [OWN_TABS_TEST_HANDLE, store] as const);
 const files = () => readdirSync(profile, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
 /** Every file that has the made-up sign-in in plain sight. */
 const plain = (): string[] => files().filter((entry) => readFileSync(join(entry.parentPath, entry.name)).includes(MARKER)).map((entry) => entry.name);
 const lockedFile = (): boolean => files().some((entry) => entry.name === "signed-in.locked");
+/** Runs a script in the tab's page, as by the owner's hand. */
+const inPage = <T>(address: string, code: string): Promise<T> => studio().evaluate(({ webContents }, [at, script]) => webContents.getAllWebContents().find((c) => c.getURL() === at)?.executeJavaScript(script, true) as never, [address, code] as const);
 
-test("a lasting sign-in comes back after locking and after a restart, and nothing of it is on the disk in plain sight", async () => {
+test("the owner's way: kept behind the eye, locked, unlocked in the sidebar, and signed out of everything", async () => {
   await start();
-  expect(await open(SITE)).toMatchObject({ ok: false, reason: "stopped" });
-  expect(await call("unlock")).toEqual({ ok: true });
-  expect(await open(`${SITE}sign-in`)).toMatchObject({ ok: true });
-  expect(await held()).toEqual(["lasting", "short"]);
-  // Within seconds, so that a crash loses little.
-  await expect.poll(lockedFile, { timeout: 10_000 }).toBe(true);
-  expect(plain()).toEqual([]);
+  const window = await studio().firstWindow();
+  await window.evaluate(() => void (location.hash = "#/browser"));
+  await go(`${SHOP}sign-in`);
+  const eye = window.getByRole("button", { name: /^Your page/ });
+  const popup = window.getByTestId("eye-popup");
+  await eye.click();
+  await expect(popup).toContainText("Studio can keep you signed in to shop.test");
+  await popup.getByRole("button", { name: "I'm signed in" }).click();
+  await expect(popup).toContainText("You stay signed in to shop.test");
+  await expect(popup).toContainText("open now");
+  expect(await shown()).toEqual([`${SHOP}sign-in kept`]);
+  await expect.poll(() => lockedFile()).toBe(true);
+
+  await popup.getByRole("button", { name: "Lock now" }).click();
+  await expect(popup).toHaveCount(0);
+  expect(await shown()).toEqual([]);
+  await window.getByRole("button", { name: /^1 locked tab/ }).click();
+  await expect.poll(shown).toEqual([`${SHOP}sign-in kept`]);
+  await expect(window.getByRole("button", { name: /^1 locked tab/ })).toHaveCount(0);
+
+  await go(MAIL);
+  await eye.click();
+  await popup.getByRole("button", { name: "Sign out of everything…" }).click();
+  await popup.getByRole("button", { name: "Sign out of everything", exact: true }).click();
+  await expect.poll(async () => [await shown(), await held(), await held("own"), lockedFile()]).toEqual([[], [], [], false]);
+  await expect(popup).toHaveCount(0);
+});
+
+test("a sign-in that is kept leaves the ordinary store, comes back after a lock and a restart, and is nowhere in plain sight", async () => {
+  await start();
+  const id = await signIn(SHOP);
+  expect(await shown()).toEqual([`${SHOP}sign-in kept`]);
+  expect([await held(), await held("own")]).toEqual([["shop.test lasting", "shop.test short"], []]);
+  // The page was loaded once more in the kept store, with what it had set.
+  expect(sent.at(-1)).toBe(`shop.test/sign-in lasting=${MARKER}; short=${MARKER}`);
+  expect([lockedFile(), plain()]).toEqual([true, []]);
 
   await call("lock");
-  expect([await call("locked"), await pages(), await held()]).toEqual([true, 0, []]);
-  expect(await open(SITE)).toMatchObject({ ok: false, reason: "stopped" });
+  expect([await call("locked"), await pages(), await held(), await shown(), await call("waiting")]).toEqual([true, 0, [], [], 1]);
+  // Typed while locked, the site opens as an ordinary tab and is signed out.
+  await act({ do: "close", tab: await go(SHOP) });
+  expect(sent.at(-1)).toBe("shop.test/ ");
 
-  await call("unlock");
-  await open(SITE);
-  expect(sent.at(-1)).toBe(`lasting=${MARKER}`);
-  const back = await studio().evaluate(async ({ session }) => (await session.fromPartition("studio-signed-in").cookies.get({}))[0]);
-  expect(back).toMatchObject({ domain: "shop.test", hostOnly: true, httpOnly: true, secure: false, sameSite: "strict", session: false });
+  sent = [];
+  expect(await call("unlock")).toEqual({ ok: true });
+  // The tab is back and waits for the owner.
+  const [back] = (await state()).tabs;
+  expect([await shown(), back?.page, sent]).toEqual([[`${SHOP}sign-in kept`], false, []]);
+  await act({ do: "pick", tab: back?.id });
+  await there(back?.id ?? 0, `${SHOP}sign-in`);
+  expect(sent).toEqual([`shop.test/sign-in lasting=${MARKER}`]);
+  expect(back?.id).not.toBe(id);
+  const cookie = await studio().evaluate(async ({ session }) => (await session.fromPartition("studio-kept-tabs").cookies.get({ name: "lasting" }))[0]);
+  expect(cookie).toMatchObject({ domain: "shop.test", hostOnly: true, httpOnly: true, secure: false, sameSite: "strict", session: false });
 
   await studio().close();
   expect(plain()).toEqual([]);
-  expect(output).not.toContain(MARKER);
   await start();
+  expect([await shown(), await call("waiting")]).toEqual([[], 0]);
   await call("unlock");
-  await open(SITE);
-  expect(sent.at(-1)).toBe(`lasting=${MARKER}`);
+  await call("open", "shop.test");
+  await expect.poll(() => sent.at(-1)).toBe(`shop.test/sign-in lasting=${MARKER}`);
 });
 
-test("the screen's lock, sleep and another person's account lock it at once", async () => {
+test("signing out of one site leaves the other's tab as it is, and takes everything the site stored", async () => {
   await start();
-  for (const away of ["lock-screen", "suspend", "user-did-resign-active"]) {
+  await signIn(SHOP);
+  await signIn(MAIL);
+  await inPage(`${SHOP}sign-in`, `localStorage.setItem("more", "1")`);
+  await inPage(`${MAIL}sign-in`, `document.getElementById("q").value = "half a letter"; localStorage.setItem("more", "1")`);
+  expect(await call("signOutOf", "shop.test")).toEqual({ ok: true });
+  expect([await call("locked"), await shown(), await held()]).toEqual([false, [`${MAIL}sign-in kept`], ["mail.test lasting", "mail.test short"]]);
+  expect(await inPage(`${MAIL}sign-in`, `document.getElementById("q").value + "/" + localStorage.getItem("more")`)).toBe("half a letter/1");
+  await go(SHOP);
+  expect([sent.at(-1), (await shown()).at(-1)]).toEqual(["shop.test/ ", `${SHOP} ordinary`]);
+  await call("lock");
+  await call("unlock");
+  expect(await held()).toEqual(["mail.test lasting"]);
+});
+
+test("a new tab stays kept only when a page of the same site opens it", async () => {
+  await start();
+  await signIn(SHOP);
+  await signIn(MAIL);
+  /** Presses the link in the page or in the frame inside it, and answers how the basket was asked for. */
+  const press = async (address: string, frame: boolean): Promise<string> => {
+    await go(address);
+    sent = [];
+    await expect.poll(() => studio().evaluate(({ webContents }, [at, inside]) => {
+      const contents = webContents.getAllWebContents().find((c) => c.getURL() === at);
+      const target = inside ? contents?.mainFrame.frames[0] : contents?.mainFrame;
+      return target?.executeJavaScript(`document.getElementById("a") !== null`).catch(() => false);
+    }, [address, frame] as const)).toBe(true);
+    await studio().evaluate(async ({ webContents }, [at, inside]) => {
+      const contents = webContents.getAllWebContents().find((c) => c.getURL() === at) as Electron.WebContents;
+      // A press in the page, which Studio asks for, and then the link itself: a made press doesn't reach another site's frame.
+      for (const type of ["mouseDown", "mouseUp"] as const) contents.sendInputEvent({ type, x: 5, y: 590, button: "left", clickCount: 1 });
+      await new Promise((done) => setTimeout(done, 100));
+      await (inside ? contents.mainFrame.frames[0] : contents.mainFrame)?.executeJavaScript(`document.getElementById("a").click()`, true);
+    }, [address, frame] as const);
+    await expect.poll(() => sent.some((one) => one.includes("/basket"))).toBe(true);
+    return sent.find((one) => one.includes("/basket")) ?? "";
+  };
+  const signedInAt = (host: string): string => `${host}/basket lasting=${MARKER}; short=${MARKER}`;
+  // Pages with nothing of their own in the way of the press.
+  expect(await press(`${SHOP}links`, false)).toBe(signedInAt("shop.test"));
+  expect(await press(`${SHOP}to-mail`, false)).toBe("mail.test/basket ");
+  expect(await press(`${SHOP}advert`, true)).toBe("shop.test/basket ");
+  expect(await press(`${SHOP}letter`, true)).toBe("shop.test/basket ");
+  expect(await press("http://advert.test/inner", false)).toBe("shop.test/basket ");
+});
+
+test("the screen's lock, sleep and another person's account lock it at once, and only the last forgets the tabs", async () => {
+  await start();
+  await signIn(SHOP);
+  for (const [away, waiting] of [["lock-screen", 1], ["suspend", 1], ["user-did-resign-active", 0]] as const) {
     await call("unlock");
-    await open(`${SITE}sign-in`);
-    expect(await pages()).toBe(1);
+    await call("open", "shop.test");
+    await expect.poll(pages, { message: away }).toBe(1);
     await studio().evaluate(({ powerMonitor }, name) => void powerMonitor.emit(name), away);
-    expect(await call("locked"), away).toBe(true);
+    expect([await call("locked"), await call("waiting")], away).toEqual([true, waiting]);
     await expect.poll(async () => [await pages(), await held()], { message: away }).toEqual([0, []]);
   }
 });
 
 test("the owner's own keys in a page keep it open, and it locks once they stop", async () => {
-  await start(3_000);
-  await call("unlock");
-  await open(SITE);
-  for (let i = 0; i < 8; i += 1) {
+  await start(6_000);
+  await signIn(SHOP);
+  for (let i = 0; i < 14; i += 1) {
     await studio().evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.sendInputEvent({ type: "keyDown", keyCode: "a" }));
     await new Promise((done) => setTimeout(done, 600));
   }
   expect(await call("locked")).toBe(false);
-  await expect.poll(() => call("locked"), { timeout: 10_000 }).toBe(true);
+  await expect.poll(() => call("locked"), { timeout: 15_000 }).toBe(true);
   expect(await pages()).toBe(0);
 });
 
-test("Sign out of everything works while locked, and nothing comes back", async () => {
+test("Sign out of everything works while locked, closes every tab, and nothing comes back", async () => {
   await start();
-  await call("unlock");
-  await open(`${SITE}sign-in`);
+  await signIn(SHOP);
   await call("lock");
-  expect(lockedFile()).toBe(true);
+  await go(`${MAIL}sign-in`);
+  expect([lockedFile(), await held("own")]).toEqual([true, ["mail.test lasting", "mail.test short"]]);
   expect(await call("signOutOfEverything")).toEqual({ ok: true });
-  expect([lockedFile(), plain()]).toEqual([false, []]);
+  expect([lockedFile(), plain(), await shown(), await held("own"), await call("waiting")]).toEqual([false, [], [], [], 0]);
   await call("unlock");
-  await open(SITE);
-  expect(sent.at(-1)).toBe("");
+  await go(SHOP);
+  expect(sent.at(-1)).toBe("shop.test/ ");
+});
+
+test("neither the kernel nor the log hears of any of it", async () => {
+  await start();
+  const before = kernel?.requests.length ?? 0;
+  await signIn(SHOP);
+  await signIn(MAIL);
+  await call("lock");
+  await call("unlock");
+  await call("signOutOf", "mail.test");
+  await call("signOutOfEverything");
+  // The tabs' own screen may ask the kernel for what it always asks for, never with a word of theirs.
+  const heard = JSON.stringify([kernel?.requests.slice(before), kernel?.heartbeats, output]);
+  for (const word of [MARKER, "shop.test", "mail.test", "signed-in", "kept"]) expect(heard).not.toContain(word);
 });
 
 test("a page that keeps setting cookies leaves none behind when it is signed out", async () => {
@@ -146,34 +289,40 @@ test("a page that keeps setting cookies leaves none behind when it is signed out
   // All of it runs inside the app, and starts from its own loop. A call from here can cut into Node in the middle of a read, and
   // stopping the browser at that point is an error that Studio itself can't make.
   const left = await studio().evaluate(
-    ({ session }, [handle, address]) =>
+    (_electron, [handle, tabsHandle, address]) =>
       new Promise<string[]>((done, fail) => {
         const sites = (globalThis as unknown as Record<string, SignedInSites>)[handle] as SignedInSites;
+        const tabs = (globalThis as unknown as Record<string, OwnerBrowser>)[tabsHandle] as OwnerBrowser;
         const wait = (ms: number): Promise<void> => new Promise((over) => setTimeout(over, ms));
         const rounds = async (): Promise<string[]> => {
           const found: string[] = [];
           for (let i = 0; i < 25; i += 1) {
-            await sites.unlock();
-            await sites.browser.open(address);
+            tabs.act({ do: "new" });
+            const id = tabs.state().open;
+            tabs.act({ do: "open", tab: id, words: address });
+            for (let tries = 0; tries < 100 && tabs.state().tabs.find((tab) => tab.id === id)?.page !== true; tries += 1) await wait(20);
+            await wait(100);
+            const kept = await sites.keep(id ?? 0);
+            if (!kept.kept || !kept.saved || kept.left) found.push(`round ${i}: ${JSON.stringify(kept)}`);
+            for (const cookie of await tabs.session("own").cookies.get({})) found.push(`round ${i}: ordinary after keeping ${cookie.name}`);
             await wait(60 + i * 3);
             const said = await sites.signOutOfEverything();
             if (!said.ok) found.push(`round ${i}: ${said.why}`);
             await wait(100);
-            for (const cookie of await session.fromPartition("studio-signed-in").cookies.get({})) found.push(`round ${i}: ${cookie.name}`);
+            for (const store of ["kept", "own"] as const) for (const cookie of await tabs.session(store).cookies.get({})) found.push(`round ${i}: ${store} ${cookie.name}`);
           }
           return found;
         };
         setImmediate(() => void rounds().then(done, fail));
       }),
-    [SIGNED_IN_TEST_HANDLE, `${SITE}busy`] as const,
+    [SIGNED_IN_TEST_HANDLE, OWN_TABS_TEST_HANDLE, `${SHOP}busy`] as const,
   );
   expect(left).toEqual([]);
 });
 
 test("Chromium losing the store locks it, and the saved sign-in is still good", async () => {
   await start();
-  await call("unlock");
-  await open(`${SITE}sign-in`);
+  await signIn(SHOP);
   await call("lock");
   await call("unlock");
   // More than once: most times, but not every time, the first call after it goes to the process that is gone.
@@ -184,13 +333,13 @@ test("Chromium losing the store locks it, and the saved sign-in is still good", 
     });
     await expect.poll(() => call("locked")).toBe(true);
     expect(await call("unlock")).toEqual({ ok: true });
-    expect(await held()).toEqual(["lasting"]);
+    expect(await held()).toEqual(["shop.test lasting"]);
   }
 });
 
 test("what the public browser stored is off the disk after signing out and one restart", async () => {
   await start();
-  const visit = () => studio().evaluate((_electron, [handle, to]) => (globalThis as unknown as Record<string, StudioBrowser>)[handle]?.open(to), [BROWSER_TEST_HANDLE, SITE] as const);
+  const visit = () => studio().evaluate((_electron, [handle, to]) => (globalThis as unknown as Record<string, StudioBrowser>)[handle]?.open(to), [BROWSER_TEST_HANDLE, SHOP] as const);
   expect(await visit()).toMatchObject({ ok: true });
   await studio().evaluate(({ session }) => session.fromPartition("persist:studio-browser").flushStorageData());
   await expect.poll(() => plain().length, { timeout: 10_000 }).toBeGreaterThan(0);

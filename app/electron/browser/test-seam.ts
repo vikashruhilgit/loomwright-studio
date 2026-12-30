@@ -11,6 +11,7 @@ export const BROWSER_TEST_ENV = "STUDIO_APP_BROWSER_TEST";
 /** Where an unpackaged test run finds the browser, on the main process's `globalThis`. */
 export const BROWSER_TEST_HANDLE = "studioBrowserForTests";
 
+export const OWN_TABS_TEST_HANDLE = "ownTabsForTests";
 export const SIGNED_IN_TEST_HANDLE = "signedInForTests";
 
 export interface BrowserTestSetup {

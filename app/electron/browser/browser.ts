@@ -686,7 +686,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
  * Right after Chromium's network process has ended, a call can still go to the one that is gone, and is then never answered.
  * So it is asked again until one is: the new process is there within a moment.
  */
-async function closeConnections(profile: Session): Promise<void> {
+export async function closeConnections(profile: Session): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   try {
     await new Promise<void>((done, failed) => {

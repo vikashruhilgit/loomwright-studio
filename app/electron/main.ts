@@ -12,7 +12,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
-import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
+import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
@@ -22,8 +22,9 @@ import type { BrowserOnScreen } from "./browser/on-screen";
 import type { OwnerBrowser } from "./browser/owner-browser";
 import { createQuitQuestion } from "./browser/quit-question";
 import type { QuitQuestion } from "./browser/quit-question";
-import { mayHaveOwnTabs, mayShowPage, setUpBrowser, setUpOwnerBrowser, setUpSignedIn } from "./browser";
-import { CHANNELS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
+import type { SignedInSites } from "./browser/signed-in";
+import { keptTabsAct, keptTabsAction, keptTabsState, mayHaveOwnTabs, mayKeepSignIns, mayShowPage, setUpBrowser, setUpOwnerBrowser, setUpSignedIn } from "./browser";
+import { CHANNELS, HAS_KEPT_TABS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
@@ -94,7 +95,7 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, onScreen: BrowserOnScreen, quitting: QuitQuestion, dataDir: string, setup: Setup | undefined, updateOf: ((word: "update" | "update start" | "update stop") => Promise<KernelUpdate>) | undefined, ownTabs: OwnerBrowser | undefined, owner: () => StudioWindow | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, onScreen: BrowserOnScreen, quitting: QuitQuestion, dataDir: string, setup: Setup | undefined, updateOf: ((word: "update" | "update start" | "update stop") => Promise<KernelUpdate>) | undefined, ownTabs: OwnerBrowser | undefined, keptTabs: () => SignedInSites | undefined, owner: () => StudioWindow | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner()?.webContents;
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -370,6 +371,17 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     return ownTabs?.put(place, cover) ?? false;
   });
+  // The sites the owner stays signed in to (D283).
+  ipcMain.handle(CHANNELS.keptTabsGet, async (event): Promise<KeptTabsState> => {
+    const sites = keptTabs();
+    if (!fromOwner(event) || sites === undefined) throw new Error("refused");
+    return keptTabsState(sites);
+  });
+  ipcMain.handle(CHANNELS.keptTabsAct, async (event, given: unknown): Promise<KeptTabsAnswer> => {
+    const [sites, action] = [keptTabs(), keptTabsAction(given)];
+    if (!fromOwner(event) || sites === undefined || action === undefined) throw new Error("refused");
+    return keptTabsAct(sites, action);
+  });
   // Read-only and argument-free: the main process answers its own home folder, never a path from the renderer.
   ipcMain.handle(CHANNELS.homeDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -439,7 +451,7 @@ async function main(): Promise<void> {
   const place = kept ? windowsKernelPlace(keeperDir()) : macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) });
   const kernel = createKernelConnection({ place, log });
   let window: StudioWindow | undefined;
-  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState | string | null): void => {
+  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState | KeptTabsLock | string | null): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   // It starts the keeper once Studio's Linux is there. The keeper goes on when Studio is quit, and with it the kernel.
@@ -464,6 +476,8 @@ async function main(): Promise<void> {
   // Studio's own browser (D230). Nothing starts until the kernel has a browser task and asks for a page.
   const browser = setUpBrowser(process.env, app.isPackaged);
   const browserLink = createBrowserLink({ kernel, browser });
+  /** Set once the app is ready. */
+  let signedIn: SignedInSites | undefined;
   const ownTabs = mayHaveOwnTabs(app.isPackaged, process.platform)
     ? setUpOwnerBrowser(process.env, app.isPackaged, {
         window: () => window,
@@ -471,7 +485,7 @@ async function main(): Promise<void> {
         menu: (contents) => addContextMenu(contents, () => window),
         search: () => prefs.searchEngine(),
         leave: (how) => (how === "quit" ? app.quit() : how === "hide" ? app.hide() : window?.minimize()),
-      })
+      }, () => signedIn)
     : undefined;
   const talkLimits = createTalkLimits(voiceDir);
   const talkTone = createTalkTone(voiceDir);
@@ -536,7 +550,7 @@ async function main(): Promise<void> {
     // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
     // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
     const drawn = (): void => (shows ? created.show() : undefined);
-    const words = [...(played ? [PLAYS_WINDOWS] : []), ...(ownTabs === undefined ? [] : [HAS_OWN_TABS])];
+    const words = [...(played ? [PLAYS_WINDOWS] : []), ...(ownTabs === undefined ? [] : [HAS_OWN_TABS]), ...(ownTabs !== undefined && mayKeepSignIns(app.isPackaged, process.platform) ? [HAS_KEPT_TABS] : [])];
     const created = createStudioWindow(words.length === 0 ? options : { ...options, webPreferences: { ...options.webPreferences, additionalArguments: words } }, drawn);
     if (!shows) created.webContents.setBackgroundThrottling(false);
     if (WINDOWS) followTheme(created);
@@ -581,7 +595,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, onScreen, quitting, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => window);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, onScreen, quitting, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => (mayKeepSignIns(app.isPackaged, process.platform) ? signedIn : undefined), () => window);
   const links = registerDeepLinks({
     window: () => window,
     navigate: (route) => {
@@ -612,9 +626,15 @@ async function main(): Promise<void> {
   powerMonitor.on("lock-screen", () => quiet("locked"));
   // A screen that turns off without locking. Electron has no event of its own for it.
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
-  // The sites the owner is signed in to lock with the screen (D247). Nothing in the app opens one yet.
-  const signedIn = setUpSignedIn(process.env, app.isPackaged, browser);
-  for (const away of ["suspend", "lock-screen", "user-did-resign-active"] as const) powerMonitor.on(away as "suspend", () => void signedIn.lock());
+  // The sites the owner stays signed in to lock with the screen (D247).
+  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs);
+  if (mayKeepSignIns(app.isPackaged, process.platform)) signedIn?.onChange(() => {
+    // Whether it is locked goes along: the names have to go from the window at once, not when the helper has answered.
+    if (signedIn !== undefined) send(CHANNELS.keptTabsChanged, { locked: signedIn.locked(), waiting: signedIn.waiting() });
+  });
+  for (const away of ["suspend", "lock-screen"] as const) powerMonitor.on(away as "suspend", () => void signedIn?.lock());
+  // Another person sits here now: the tabs don't come back by themselves either.
+  powerMonitor.on("user-did-resign-active", () => void signedIn?.lock(true));
   createTray({ kernel, showWindow, showBrowser: () => {
       // The menu bar's sign is a task's, so it leads to Wright's tab.
       ownTabs?.act({ do: "wright" });
@@ -626,7 +646,7 @@ async function main(): Promise<void> {
     if (quitting.hold()) return event.preventDefault();
     browserLink.stop();
     ownTabs?.stop();
-    void signedIn.lock();
+    void signedIn?.lock(true);
     voice.stop();
     quiet("stopped");
     void heartbeat.closing();
