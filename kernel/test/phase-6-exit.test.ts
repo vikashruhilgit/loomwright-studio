@@ -80,7 +80,7 @@ import type { KernelToolResult } from "../src/tools/server.js";
 import { FakeGitHubClient } from "./fixtures/github-fake.js";
 import { count, events } from "./loop-helpers.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
-import { fakeMsg, fakeSessions, flush, makePluginDir, stubProvider } from "./session-fakes.js";
+import { fakeMsg, fakeSessions, flush, makePluginDir, stubProvider, promptText } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
 
 /** Wright's own model (`wright.json`): its sessions are told apart from the reviewer's playbook sessions by it. */
@@ -458,9 +458,9 @@ describe("phase 6 exit: a poll playbook reviews the owner's PRs, skips the uncha
     const query: QueryFn = (args) => {
       async function* tee(): AsyncGenerator<SDKUserMessage> {
         for await (const m of args.prompt) {
-          const content = (m as { message: { content: unknown } }).message.content;
+          const content = promptText(m);
           const list = prompts.get(args.options) ?? [];
-          list.push(typeof content === "string" ? content : JSON.stringify(content));
+          list.push(content);
           prompts.set(args.options, list);
           yield m;
         }

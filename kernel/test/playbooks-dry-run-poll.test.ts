@@ -49,7 +49,7 @@ import { FAKE_RATE_LIMIT, FakeGitHubClient } from "./fixtures/github-fake.js";
 import type { FakeGitHubData } from "./fixtures/github-fake.js";
 import { count, events } from "./loop-helpers.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
-import { fakeMsg, fakeSessions, flush, makePluginDir, stubProvider } from "./session-fakes.js";
+import { fakeMsg, fakeSessions, flush, makePluginDir, stubProvider, promptText } from "./session-fakes.js";
 import type { FakeCall } from "./session-fakes.js";
 
 // Item 22a: the dry-run tool builds its own ticket reader (the Keychain and the vendor's server are never reached from a test).
@@ -281,8 +281,8 @@ async function boot(o: BootOptions = {}) {
   const query: QueryFn = (args) => {
     async function* tee(): AsyncGenerator<SDKUserMessage> {
       for await (const m of args.prompt) {
-        const content = (m as { message: { content: unknown } }).message.content;
-        prompts.push(typeof content === "string" ? content : JSON.stringify(content));
+        const content = promptText(m);
+        prompts.push(content);
         yield m;
       }
     }

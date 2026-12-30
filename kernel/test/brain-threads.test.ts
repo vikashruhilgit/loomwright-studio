@@ -58,7 +58,7 @@ import { loomwrightModeReset } from "../src/store/migrations/028_loomwright_mode
 import { migrations } from "../src/store/migrations/index.js";
 import { stubNotifierContributions } from "./notifier-stub.js";
 import type { FakeCall } from "./session-fakes.js";
-import { fakeMsg, fakeSessions, flush, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
+import { fakeMsg, fakeSessions, flush, makePluginDir, startParams, stubProvider, promptText } from "./session-fakes.js";
 
 const MODEL = "claude-haiku-4-5";
 const NOW = new Date("2026-11-09T10:00:00.000Z");
@@ -123,7 +123,7 @@ function capturingSessions(script: (call: FakeCall, n: number) => void) {
       const i = prompts.push("") - 1;
       const tee = (async function* () {
         for await (const m of args.prompt as AsyncIterable<SDKUserMessage>) {
-          if (prompts[i] === "") prompts[i] = String(m.message.content);
+          if (prompts[i] === "") prompts[i] = promptText(m);
           yield m;
         }
       })();
