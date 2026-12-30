@@ -257,6 +257,15 @@ test("Requirements: a conversation shows the replies, its question and its publi
   await expect(page.getByTestId("lw-req-send")).toHaveCount(0);
   await page.getByTestId("lw-req-reply-text").click();
   await expect(page.getByTestId("lw-req-send")).toBeVisible();
+  // The box and the owner's words end where the tabs do, at the usual window and at a wide one; an answer keeps a reading measure.
+  for (const width of [1180, 1600]) {
+    await page.setViewportSize({ width, height: 2600 });
+    const right = (selector: string): Promise<number> => page.locator(selector).first().evaluate((el) => Math.round(el.getBoundingClientRect().right));
+    const tabs = await right(".loomwright-tabs");
+    expect([await right(".lw-req-replybox .composer"), await right(".lw-req-turns .chat-bubble--right .chat-bubble__bubble")], `at ${width}`).toEqual([tabs, tabs]);
+    expect(await page.locator(".lw-req-reply-body").first().evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(680);
+  }
+  await page.setViewportSize({ width: 1280, height: 2600 });
   await screenshots(page, "thread", testInfo);
 });
 

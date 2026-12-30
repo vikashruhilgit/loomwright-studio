@@ -14,6 +14,7 @@ import { LOOKING_TOOLS, countLooking, recoverLooking, stopLooking } from "./brow
 import { CHAT_TOOLS } from "./brain/chats.js";
 import { browserTaskTool } from "./browser/task-tool.js";
 import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
+import { recoverAsks } from "./loomwright/doing-ask.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
 import { WRIGHT_ID, readAgentSettings } from "./agents/settings.js";
 import type { AgentLimits } from "./agents/settings.js";
@@ -666,6 +667,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
     // D199: a check of a question card that a stopped kernel left running is closed, and its session never resumed.
     recoverCardChecks(store, now());
+    // D287: the same for a model's view of how Loomwright is doing.
+    recoverAsks(store, now());
     // D230: the same for a task in Studio's browser.
     recoverLooking(store, now());
     // D268: an agent that asked another one gets its answer, or that it was cut off, also when the kernel stopped meanwhile.

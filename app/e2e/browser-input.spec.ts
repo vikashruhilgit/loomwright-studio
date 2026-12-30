@@ -28,6 +28,11 @@ const PAGE = `<!doctype html><title>A page</title><body style="margin:0;height:6
 <input id="q" style="position:fixed;left:0;top:0;width:100%;height:100%;opacity:0.1"><script>window.n = {};
 for (const kind of ["wheel", "scroll", "mousemove", "mousedown", "click", "contextmenu", "keydown", "input"]) addEventListener(kind, () => (n[kind] = (n[kind] || 0) + 1), true)</script>`;
 
+/** Fills itself in while it is drawn, a row a frame, and by a timer too. */
+const FILLS = `<!doctype html><title>Fills</title><body><script>window.drawn = window.timed = 0;
+const row = () => { document.body.append(document.createElement("p")); if ((drawn += 1) < 120) requestAnimationFrame(row); }; requestAnimationFrame(row);
+const tick = setInterval(() => (timed += 1) < 40 || clearInterval(tick), 50);</script>`;
+
 let server: Server;
 let app: ElectronApplication | undefined;
 let kernel: FixtureKernel | undefined;
@@ -39,7 +44,7 @@ const stopped: string[] = [];
 test.beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-real-input-"));
   input = realInput();
-  server = createServer((_req, res) => res.writeHead(200, { "Content-Type": "text/html" }).end(PAGE));
+  server = createServer((req, res) => res.writeHead(200, { "Content-Type": "text/html" }).end(req.url === "/fills" ? FILLS : PAGE));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 });
 test.afterAll(async () => {
@@ -50,7 +55,7 @@ test.afterAll(async () => {
 });
 
 test("the owner's hands never reach the page, and Studio keeps the keyboard", async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
   const { port } = server.address() as AddressInfo;
   kernel = await startFixtureKernel({
     routes: {
@@ -144,6 +149,27 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   // The task's own scrolling does.
   expect(await browser("scroll", "down")).toMatchObject({ ok: true });
   expect(await inPage<number>("scrollY")).toBeGreaterThan(0);
+
+  // The task goes on at the same pace when the owner minimises Studio with the page in it.
+  const minimised = (): Promise<boolean | undefined> => launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((one) => "webContents" in one)?.isMinimized());
+  const fills = async (): Promise<unknown> => {
+    expect(await browser("open", "http://site.test/fills")).toMatchObject({ ok: true });
+    await studio.waitForTimeout(5_000);
+    return inPage("({ drawn, timed, seen: document.visibilityState })");
+  };
+  expect(await fills()).toEqual({ drawn: 120, timed: 40, seen: "visible" });
+  await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((one) => "webContents" in one)?.minimize());
+  await expect.poll(minimised).toBe(true);
+  expect(await fills()).toEqual({ drawn: 120, timed: 40, seen: "visible" });
+  await launched.evaluate(({ app: electron, BaseWindow }) => {
+    const window = BaseWindow.getAllWindows().find((one) => "webContents" in one);
+    window?.restore();
+    electron.focus({ steal: true });
+    window?.focus();
+  });
+  await expect.poll(minimised).toBe(false);
+  expect(await browser("open", "http://site.test/")).toMatchObject({ ok: true });
+  await expect.poll(shown).toBe(true);
 
   // They are Studio's, the keyboard too, at once and every time: Studio lies above the page.
   const inStudio = (): Promise<Record<string, number>> => studio.evaluate(() => (window as unknown as { got: Record<string, number> }).got);

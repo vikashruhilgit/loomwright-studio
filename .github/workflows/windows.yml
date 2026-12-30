@@ -16,6 +16,7 @@ on:
       - app/e2e/own-tabs-input.spec.ts
       - app/e2e/browser-input.spec.ts
       - app/e2e/fixtures/browser-page.ts
+      - app/e2e/window-mouse.spec.ts
       - app/e2e/fixtures/own-pages.ts
       - app/e2e/real-input.ts
       - app/e2e/windows-input.ps1
@@ -90,7 +91,7 @@ jobs:
         working-directory: app
         env:
           STUDIO_E2E_REAL_INPUT: "1"
-        run: npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/browser-input.spec.ts --workers=1
+        run: npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/window-mouse.spec.ts e2e/browser-input.spec.ts --workers=1
 
   linux-kernel:
     name: kernel in Linux on Windows

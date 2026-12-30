@@ -333,6 +333,10 @@
   padding: var(--space-3) var(--space-5) var(--space-4);
   border-top: 1px solid var(--hairline);
 }
+/* The other choices of a suggested reply (D272), under the box. */
+.chat-composer > .suggested-others {
+  margin-top: var(--space-2);
+}
 .chat-workspace {
   max-width: 320px;
   margin-bottom: var(--space-2);

@@ -2,7 +2,9 @@
 // check of addresses and the kind of proxy, so nothing had to be loosened for Wright.
 //
 // - No session knows of it. It isn't given to `kernel-link.ts`, and it never logs. Titles and addresses go to Studio's window alone.
-// - Its store is in memory: no tab, cookie or sign-in outlives Studio.
+// - Its stores are in memory: no tab, cookie or sign-in outlives Studio.
+// - Each tab has one of two stores, each with its own cookies and its own proxy: `own` for ordinary pages, `kept` for sites the owner
+//   stays signed in to. A page never changes store by itself, and no link leads from `own` to `kept`. Nothing opens a kept tab yet.
 // - A person reads here, so the site rules and the limits of Wright's browser don't apply. What stays: no address on this computer or
 //   its own network, no permission, no download, no other app, no dialog of a page's own, no background worker.
 // - The open tab's page lies above Studio's own drawing, in its rectangle only, because the owner's mouse and keys must reach it.
@@ -20,9 +22,13 @@ import { placeIn } from "./place-in";
 import { addressFor } from "./typed";
 import type { BrowserReason } from "./types";
 import { isPacked, unasked } from "./unasked";
+import { giveTo, noDragging } from "./window-mouse";
 
-/** No `persist:`: Chromium keeps it in memory and writes nothing. */
-const PARTITION = "studio-own-tabs";
+export type TabStore = "own" | "kept";
+/** No `persist:`: Chromium keeps them in memory and writes nothing. */
+const PARTITIONS: Readonly<Record<TabStore, string>> = { own: "studio-own-tabs", kept: "studio-kept-tabs" };
+/** A page can load from places without end, so past this many Studio no longer knows them all, and says so. */
+const MOST_PLACES = 5_000;
 export const MOST_TABS = 30;
 const LONGEST_TYPED = 8_192;
 const LONGEST_TITLE = 200;
@@ -63,6 +69,22 @@ export interface OwnerBrowser {
   readonly attend: (window: StudioWindow) => void;
   /** Ends every tab. */
   readonly stop: () => void;
+  /** Ends the tabs of one store and its proxy. What sites stored there stays until its owner empties it. */
+  readonly end: (store: TabStore) => void;
+  /**
+   * The origins that the store's pages and their frames asked for. A picture or a script from elsewhere isn't among them and can have
+   * set a cookie all the same: cookies are to be listed from the session. Undefined when there were too many. Never for the window or a log.
+   */
+  readonly origins: (store: TabStore) => readonly string[] | undefined;
+  /** The store was emptied, so its origins no longer matter. Ignored while it has a tab, which can have stored something since. */
+  readonly emptied: (store: TabStore) => void;
+  /** The hosts the tab was on or headed for in its present store, each with its first and its last turn. Undefined when there were too many. Never for the window or a log. */
+  readonly visits: (tab: number) => ReadonlyMap<string, Visit> | undefined;
+}
+/** Counted up in one tab when it sets out: of two visits the later one has the higher number. */
+export interface Visit {
+  readonly first: number;
+  readonly last: number;
 }
 
 export interface OwnerBrowserOptions {
@@ -73,6 +95,24 @@ export interface OwnerBrowserOptions {
   readonly lookup?: Lookup;
   readonly testPort?: (host: string) => number | undefined;
   readonly platform?: NodeJS.Platform;
+  /**
+   * Which store an address opens in. Without `opener` the owner typed it. Otherwise a page in a kept tab asks for a new one, and
+   * `opener` is the page or the frame in it that does, as Chromium names it: a frame of another site must not pass for the page around
+   * it. One that isn't named, and any page in an ordinary tab, gets an ordinary tab without a question. Missing: everything is ordinary.
+   */
+  readonly storeFor?: (address: string, opener?: string) => TabStore;
+  /** For the tests. */
+  readonly mostPlaces?: number;
+}
+
+interface Store {
+  readonly name: TabStore;
+  session: Session | undefined;
+  started: Promise<{ readonly store: Session; readonly proxy: GuardProxy }> | undefined;
+  running: GuardProxy | undefined;
+  /** Bumped when it is ended, so that a start in progress doesn't outlive that. */
+  ends: number;
+  readonly origins: Set<string>;
 }
 
 interface Page {
@@ -95,6 +135,9 @@ interface Page {
 
 interface Tab {
   readonly id: number;
+  store: Store;
+  visits: Map<string, Visit>;
+  turn: number;
   page: Page | undefined;
   address: string;
   title: string;
@@ -112,16 +155,14 @@ const refuse = (address: string): BrowserReason | undefined => refuseAddress(add
 const told = (reason: BrowserReason | OwnTabReason): OwnTabReason => OWN_TAB_REASONS.find((known) => known === reason) ?? "could-not-load";
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, lookup = systemLookup, testPort, platform = process.platform }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
   let open: number | undefined;
   let nextId = 1;
-  let started: Promise<{ readonly store: Session; readonly proxy: GuardProxy }> | undefined;
-  let running: GuardProxy | undefined;
-  /** Bumped by `stop`, so that a start in progress doesn't outlive it. */
-  let ends = 0;
+  const newStore = (name: TabStore): Store => ({ name, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set() });
+  const stores: Readonly<Record<TabStore, Store>> = { own: newStore("own"), kept: newStore("kept") };
   let wanted: unknown = null;
   let covered = false;
   let shown: { readonly view: WebContentsView; readonly window: BaseWindow; covered: boolean } | undefined;
@@ -138,14 +179,20 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
   let toldAt = 0;
   let telling: ReturnType<typeof setTimeout> | undefined;
 
+  /** Asked with the address as the page would have it, so that one site isn't judged by two spellings. */
+  function choose(address: string, opener?: string): Store {
+    const url = URL.parse(address);
+    return url === null ? stores.own : stores[storeFor(url.href, opener)];
+  }
+
   const byId = (id: unknown): Tab | undefined => tabs.find((tab) => tab.id === id);
   const byContents = (contentsId: number | undefined): Tab | undefined => tabs.find((tab) => tab.page !== undefined && tab.page.id === contentsId);
   const state = (): OwnTabsState => ({
     open: open ?? null,
     keyboard: keyboard === "page",
-    tabs: tabs.map(({ id, page, address, title, loading, trouble }): OwnTab => {
+    tabs: tabs.map(({ id, store, page, address, title, loading, trouble }): OwnTab => {
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(store.name === "kept" ? { kept: true as const } : {}) };
     }),
   });
   const tellSoon = (): void => {
@@ -229,8 +276,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     note(tab, reason);
   };
 
-  function lockStore(): Session {
-    const store = session.fromPartition(PARTITION, { cache: false });
+  /** Everything a store's pages are held to. No session of a store is handed out without it. */
+  function lockStore({ name, origins }: Store): Session {
+    const store = session.fromPartition(PARTITIONS[name], { cache: false });
     store.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
     store.setPermissionCheckHandler(() => false);
     store.setDevicePermissionHandler(() => false);
@@ -241,16 +289,27 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     });
     store.webRequest.onBeforeRequest((details, answer) => {
       const tab = byContents(details.webContentsId);
-      if (details.resourceType !== "mainFrame") return answer({ cancel: !/^(data|blob):/i.test(details.url) && refuse(details.url) !== undefined });
+      if (details.resourceType !== "mainFrame") {
+        const web = !/^(data|blob):/i.test(details.url);
+        const cancel = web && refuse(details.url) !== undefined;
+        // A page can sit in an `<object>` as well.
+        if (web && !cancel && (details.resourceType === "subFrame" || details.resourceType === "object")) seen(origins, details.url);
+        return answer({ cancel });
+      }
       const page = tab?.page;
       if (page === undefined) return answer({ cancel: true });
       page.refusal = refuse(details.url);
       page.heading = page.refusal === undefined ? hostOf(details.url) : undefined;
       if (page.heading === undefined) return answer({ cancel: true });
       const { hostname, port, protocol } = new URL(details.url);
+      const turn = tab === undefined ? 0 : (tab.turn += 1);
       // The proxy judges it again when it connects. Here only so that the owner is told why.
       void vet(hostname, Number(port || (protocol === "https:" ? 443 : 80))).then((judged) => {
         if (!judged.ok) page.refusal = judged.reason;
+        else if (tab?.page === page) {
+          seen(origins, details.url);
+          visited(tab, hostname, turn);
+        }
         answer({ cancel: !judged.ok });
       });
     });
@@ -276,27 +335,41 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     return store;
   }
 
-  function start(): Promise<{ readonly store: Session; readonly proxy: GuardProxy }> {
-    const mine = ends;
-    started ??= (async () => {
-      const store = lockStore();
+  const seen = (origins: Set<string>, address: string): void => void (origins.size <= mostPlaces && origins.add(new URL(address).origin));
+  /** `turn`: when it set out, because a slow lookup can be told of late. */
+  function visited(tab: Tab, host: string, turn: number): void {
+    const known = tab.visits.get(host) ?? { first: turn, last: turn };
+    if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
+  }
+
+  function start(of: Store): Promise<{ readonly store: Session; readonly proxy: GuardProxy }> {
+    const mine = of.ends;
+    const started = (of.started ??= (async () => {
+      // Once for each: a second time would hear everything twice.
+      const store = (of.session ??= lockStore(of));
       const proxy = await startGuardProxy({
         vet,
         onBytes: () => undefined,
         onRefused: (host, reason) => {
-          for (const { page } of tabs) if (page !== undefined && page.heading === host) page.refusal ??= reason;
+          for (const { page, store: its } of tabs) if (its === of && page !== undefined && page.heading === host) page.refusal ??= reason;
         },
       });
-      if (mine !== ends) {
+      if (mine !== of.ends) {
         proxy.close();
         throw new Error("stopped");
       }
-      running = proxy;
+      of.running = proxy;
       // `<-loopback>` takes away Chromium's habit of reaching this computer without the proxy.
       await store.setProxy({ mode: "fixed_servers", proxyRules: `http://127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
+      if (mine !== of.ends) throw new Error("stopped");
       return { store, proxy };
-    })();
-    started.catch(() => void (mine === ends && (started = undefined)));
+    })());
+    started.catch(() => {
+      if (mine !== of.ends) return;
+      of.running?.close();
+      of.running = undefined;
+      of.started = undefined;
+    });
     return started;
   }
 
@@ -366,10 +439,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       changed();
     };
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
-    contents.setWindowOpenHandler(({ url, disposition }) => {
+    noDragging(contents);
+    const home = studio();
+    if (home !== undefined && !home.isDestroyed()) giveTo(contents, home);
+    contents.setWindowOpenHandler(({ url, disposition, referrer }) => {
       const own = performance.now() - page.pressed < OWN_PRESS_MS;
       page.pressed = -Infinity;
-      if (own && live()) newTab(url, tab, disposition !== "background-tab");
+      if (own && live()) newTab(url, tab, disposition !== "background-tab", referrer.url);
       return { action: "deny" };
     });
     contents.on("input-event", (_event, input) => {
@@ -420,6 +496,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
         if (open === tab.id) next.arrived = true;
         else next = undefined;
       }
+      // Going back may ask for nothing, and is a visit all the same.
+      if (live() && /^https?:/i.test(address)) visited(tab, new URL(address).hostname, (tab.turn += 1));
       update(() => {
         page.there = true;
         tab.address = address;
@@ -465,37 +543,50 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     return page;
   }
 
-  async function load(tab: Tab, address: string): Promise<void> {
+  /** `into`: the store to load it in. Another than the tab's own is only ever for an address the owner typed. */
+  async function load(tab: Tab, address: string, into = tab.store): Promise<void> {
     const reason = refuse(address);
     if (reason !== undefined) {
       if (tab.page?.there !== true) tab.address = "";
       return note(tab, reason);
+    }
+    if (tab.store !== into) {
+      // A page can't be moved: the new store gets a new one, and the way back goes with the old.
+      end(tab);
+      tab.store = into;
+      tab.title = "";
+      tab.visits = new Map();
     }
     tab.trouble = undefined;
     tab.loading = true;
     if (tab.page !== undefined) tab.page.noted = false;
     if (tab.page?.there !== true) tab.address = address;
     changed();
+    const { ends } = into;
+    /** The tab is gone or went to the other store, or its store was ended meanwhile. */
+    const over = (): boolean => byId(tab.id) !== tab || tab.store !== into || into.ends !== ends;
     try {
-      const { store, proxy } = await start();
-      if (byId(tab.id) !== tab) return;
+      const { store, proxy } = await start(into);
+      if (over()) return;
       tab.page ??= makePage(tab, store, proxy);
       // It rejects for what the page's own events have told already.
       await tab.page.contents.loadURL(address).catch(() => undefined);
     } catch {
-      if (byId(tab.id) !== tab) return;
+      if (over()) return;
       tab.loading = false;
       trouble(tab, "could-not-load", true);
     }
   }
 
-  function newTab(address?: string, after?: Tab, show = true): void {
+  function newTab(address?: string, after?: Tab, show = true, opener = ""): void {
     if (tabs.length >= MOST_TABS) {
       // It is said in a tab, so the owner's own press leads to one.
       if (after === undefined) open ??= tabs.at(-1)?.id;
       return after === undefined ? note(byId(open), "too-many-tabs") : noteOfPage(after, "too-many-tabs");
     }
-    const tab: Tab = { id: nextId, page: undefined, address: "", title: "", loading: false, trouble: undefined };
+    // From a kept tab, `choose` says whether the new one stays kept. From an ordinary one it never becomes so.
+    const store = after?.store.name === "kept" && address !== undefined && opener !== "" ? choose(address, opener) : stores.own;
+    const tab: Tab = { id: nextId, store, visits: new Map(), turn: 0, page: undefined, address: "", title: "", loading: false, trouble: undefined };
     nextId += 1;
     const at = after === undefined ? tabs.length : tabs.indexOf(after) + 1;
     // A window a page opens on an address that isn't the web says so where the owner is, and opens nothing.
@@ -551,10 +642,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
     if (what === "close") return close(tab);
     if (what === "open") {
       // The window shows a very long address cut; pressing Enter on it means the whole one.
-      const address = words === tab.address.slice(0, LONGEST_ADDRESS) && words !== "" ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words) : undefined;
+      const unchanged = words === tab.address.slice(0, LONGEST_ADDRESS) && words !== "";
+      const address = unchanged ? tab.address : typeof words === "string" && words.length <= LONGEST_TYPED ? addressFor(words) : undefined;
       if (address === undefined) return;
       next = { tab: tab.id, ofPage: false, arrived: false };
-      return void load(tab, address);
+      // The page may have chosen the address that stands there, so Enter alone doesn't take it into the kept store. Out of it, it may.
+      return void load(tab, address, unchanged && tab.store === stores.own ? stores.own : choose(address));
     }
     if (what === "back" || what === "forward") return go(tab, what);
     if (tab.page?.contents.isDestroyed() === true) return;
@@ -571,6 +664,21 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       tab.page?.contents.reload();
       changed();
     }
+  }
+
+  function endStore(store: Store): void {
+    store.ends += 1;
+    const going = tabs.filter((tab) => tab.store === store);
+    const stays = (tab: Tab): boolean => tab.store !== store;
+    // All at once, so that none of them comes forward while the others go.
+    const at = tabs.findIndex((tab) => tab.id === open);
+    if (going.some((tab) => tab.id === open)) open = (tabs.slice(at).find(stays) ?? tabs.slice(0, at).findLast(stays))?.id;
+    tabs = tabs.filter(stays);
+    for (const tab of going) end(tab);
+    store.running?.close();
+    store.running = undefined;
+    store.started = undefined;
+    if (going.length > 0) changed();
   }
 
   const mute = (muted: boolean): void => {
@@ -649,16 +757,26 @@ export function createOwnerBrowser({ window: studio, tell, menu, lookup = system
       });
     },
     stop: () => {
-      ends += 1;
-      const all = tabs;
-      tabs = [];
       open = undefined;
-      for (const tab of all) end(tab);
+      for (const store of Object.values(stores)) endStore(store);
       clearTimeout(telling);
       telling = undefined;
-      running?.close();
-      running = undefined;
-      started = undefined;
+    },
+    end: (name) => {
+      // Another page may come forward right where the owner is clicking.
+      if (shown?.covered === false && tabs.some((tab) => tab.store.name === name && tab.page?.view === shown?.view)) {
+        noClicksUntil = performance.now() + HOLD_MS;
+        setTimeout(settle, HOLD_MS + 10);
+      }
+      endStore(stores[name]);
+    },
+    emptied: (name) => {
+      if (!tabs.some((tab) => tab.store.name === name)) stores[name].origins.clear();
+    },
+    origins: (store) => (stores[store].origins.size > mostPlaces ? undefined : [...stores[store].origins]),
+    visits: (id) => {
+      const visits = byId(id)?.visits;
+      return visits === undefined || visits.size > mostPlaces ? undefined : new Map(visits);
     },
   };
 }

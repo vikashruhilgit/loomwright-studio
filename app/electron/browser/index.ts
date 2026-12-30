@@ -19,7 +19,7 @@ import type { BrowserSeam } from "./test-seam";
 /** No `persist:`: Chromium keeps it in memory and writes nothing. */
 const SIGNED_IN_PARTITION = "studio-signed-in";
 
-function optionsFor(seam: BrowserSeam | undefined): StudioBrowserOptions {
+function optionsFor(seam: BrowserSeam | undefined): Omit<StudioBrowserOptions, "used"> {
   // The site rules are part of the browser: whoever holds it can only ask it to open, and it asks them first.
   const siteCheck = createSiteRules(createRobotsReader(createVet(seam?.lookup ?? systemLookup, seam?.testPort)));
   return seam === undefined ? { siteCheck } : { lookup: seam.lookup, testPort: seam.testPort, limits: seam.limits, siteCheck: seam.siteCheck ?? siteCheck };
@@ -30,7 +30,7 @@ export const mayShowPage = (env: Readonly<Record<string, string | undefined>>, i
 
 export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): StudioBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  const browser = createStudioBrowser({ ...optionsFor(seam), handsOff: true });
+  const browser = createStudioBrowser({ ...optionsFor(seam), used: false });
   if (seam !== undefined) (globalThis as Record<string, unknown>)[BROWSER_TEST_HANDLE] = browser;
   return browser;
 }
@@ -78,7 +78,7 @@ export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>,
   const seam = browserTestSeam(env, isPackaged);
   const store = () => session.fromPartition(SIGNED_IN_PARTITION, { cache: false });
   const sites = createSignedInSites({
-    browser: createStudioBrowser({ ...optionsFor(seam), partition: SIGNED_IN_PARTITION }),
+    browser: createStudioBrowser({ ...optionsFor(seam), partition: SIGNED_IN_PARTITION, used: true }),
     publicBrowser: clearedFully(publicBrowser),
     cookies: () => {
       const { cookies } = store();

@@ -119,7 +119,9 @@ test("the mouse and the keys reach the page, a dialog over it keeps them, and St
     expect(await typed()).toBe("a");
   }
 
+  // The page is back above Studio's drawing a moment after what covered it is gone.
   await expect.poll(() => app.evaluate(({ BaseWindow }) => (BaseWindow.getAllWindows()[0]?.contentView.children[1] as Electron.WebContentsView | undefined)?.webContents.getURL())).toBe("http://one.test/");
+
   // The owner's own click opens a tab beside this one, and only one.
   await input.click(await spot(0.7));
   await expect(page.getByRole("list", { name: "Tabs" }).getByRole("button", { name: "Page /next", exact: true })).toHaveAttribute("aria-current", "true");

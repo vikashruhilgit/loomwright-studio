@@ -1,12 +1,19 @@
 // The Loomwright screen's routes (lc-1): `#/loomwright` and `#/loomwright/<workspace id>[/<tab>][?action=<name>]`
 // parsed by `parseLoomwrightHash`, and the deep links `workspaceLink` and `actionLink` build, URL-encoded.
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOMWRIGHT_TAB, LOOMWRIGHT_TABS, actionLink, automateRunLink, parseLoomwrightHash, workspaceLink } from "./route";
+import { DEFAULT_LOOMWRIGHT_TAB, LOOMWRIGHT_TABS, actionLink, automateRunLink, doingLink, parseLoomwrightHash, workspaceLink } from "./route";
 
 describe("parseLoomwrightHash", () => {
   it("reads #/loomwright (with or without a trailing slash) as the overview", () => {
     expect(parseLoomwrightHash("#/loomwright")).toEqual({ kind: "overview" });
     expect(parseLoomwrightHash("#/loomwright/")).toEqual({ kind: "overview" });
+  });
+
+  it("reads How Loomwright is doing, over every project or one (D286)", () => {
+    expect(parseLoomwrightHash(doingLink())).toEqual({ kind: "doing", project: null });
+    expect(parseLoomwrightHash(doingLink(4))).toEqual({ kind: "doing", project: 4 });
+    expect(parseLoomwrightHash("#/loomwright/doing/")).toEqual({ kind: "doing", project: null });
+    expect(parseLoomwrightHash("#/loomwright/doing?project=")).toEqual({ kind: "doing", project: null });
   });
 
   it("reads a workspace with no tab as its Requirements, with no action and no args", () => {

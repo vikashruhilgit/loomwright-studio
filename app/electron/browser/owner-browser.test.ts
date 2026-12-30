@@ -16,7 +16,7 @@ const electron = vi.hoisted(() => {
     }
   }
   const made: FakeContents[] = [];
-  const hooks = { store: undefined as unknown as FakeStore, partitions: [] as unknown[] };
+  const hooks = { store: undefined as unknown as FakeStore, partitions: [] as unknown[], stores: new Map<unknown, FakeStore>() };
   class FakeStore extends Emitter {
     readonly web = new Map<string, Listener>();
     readonly set = new Map<string, unknown>();
@@ -46,6 +46,10 @@ const electron = vi.hoisted(() => {
     focus(): void { this.did.push("focus"); this.emit("focus"); }
     reload(): void { this.did.push("reload"); }
     stop(): void { this.did.push("stop"); }
+    readonly rules: string[] = [];
+    readonly owners: unknown[] = [];
+    _setOwnerWindow(window: unknown): void { this.owners.push(window); }
+    async insertCSS(css: string, { cssOrigin }: { cssOrigin: string }): Promise<string> { this.rules.push(`${cssOrigin} ${css}`); return ""; }
     setAudioMuted(muted: boolean): void { this.did.push(muted ? "mute" : "unmute"); }
     close(): void { this.destroyed = true; }
   }
@@ -59,13 +63,14 @@ const electron = vi.hoisted(() => {
 });
 vi.mock("electron", () => ({
   WebContentsView: electron.WebContentsView,
-  session: { fromPartition: (...args: unknown[]) => (electron.hooks.partitions.push(args), (electron.hooks.store = new electron.FakeStore())) },
+  session: { fromPartition: (...args: unknown[]) => (electron.hooks.partitions.push(args), (electron.hooks.store = new electron.FakeStore()), electron.hooks.stores.set(args[0], electron.hooks.store), electron.hooks.store) },
 }));
-const proxy = vi.hoisted(() => ({ closed: 0, given: undefined as unknown as { onRefused(host: string, reason: string): void } }));
+const proxy = vi.hoisted(() => ({ closed: 0, given: undefined as unknown as { onRefused(host: string, reason: string): void }, all: [] as { onRefused(host: string, reason: string): void }[] }));
 vi.mock("./guard-proxy", () => ({
   startGuardProxy: async (given: typeof proxy.given) => {
     proxy.given = given;
-    return { port: 4567, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
+    proxy.all.push(given);
+    return { port: 4566 + proxy.all.length, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
   },
 }));
 const { createOwnerBrowser, MOST_TABS, oneLine, titleIn } = await import("./owner-browser");
@@ -99,7 +104,9 @@ let browser: ReturnType<typeof createOwnerBrowser>;
 beforeEach(() => {
   electron.made.length = 0;
   electron.hooks.partitions.length = 0;
+  electron.hooks.stores.clear();
   proxy.closed = 0;
+  proxy.all.length = 0;
   // Its own, so that a timer of the test before can't reach it.
   const own = (window = studio());
   told = [];
@@ -157,6 +164,13 @@ describe("tabs", () => {
     expect(view.options.webPreferences).toMatchObject({ contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, webviewTag: false, plugins: false, devTools: false, disableDialogs: true });
     expect(String(view.options.webPreferences.disableBlinkFeatures).split(",")).toEqual(expect.arrayContaining(["Prerender2", "FileSystemAccess", "FileSystemAccessLocal"]));
     expect(view.options.webPreferences).not.toHaveProperty("preload");
+    // It belongs to Studio's window before it is ever shown.
+    expect(view.webContents.owners).toEqual([window]);
+    // Each document it opens is no place to drag Studio's window by.
+    const before = view.webContents.rules.length;
+    for (const event of ["did-navigate", "dom-ready"]) view.webContents.emit(event, {}, "https://tidewater.example/");
+    expect(view.webContents.rules).toHaveLength(before + 2);
+    expect(view.webContents.rules[0]).toMatch(/^user \*\{-webkit-app-region:no-drag!important\}/);
   });
 
   it("closing picks the next one, then the one before, then Wright's", async () => {
@@ -451,7 +465,7 @@ describe("what a page may reach", () => {
 });
 
 describe("a window a page opens", () => {
-  const open = (contents: (typeof electron.made)[number], url: string, disposition = "foreground-tab"): unknown => contents.openHandler({ url, disposition } as never);
+  const open = (contents: (typeof electron.made)[number], url: string, disposition = "foreground-tab"): unknown => contents.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url, disposition } as never);
 
   it("is a tab beside it, right after the owner's own click, and one for each", async () => {
     const contents = await opened();
@@ -626,7 +640,7 @@ describe("the keyboard", () => {
     browser.put(PLACE, "none");
     contents.focus();
     contents.emit("input-event", {}, { type: "mouseUp" });
-    contents.openHandler({ url: "https://weather.example/", disposition: "foreground-tab" } as never);
+    contents.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url: "https://weather.example/", disposition: "foreground-tab" } as never);
     await settled();
     window.webContents.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
     const opened2 = electron.made[1] as (typeof electron.made)[number];
@@ -752,5 +766,283 @@ describe("the keyboard", () => {
     expect(contents.did).toContain("back");
     browser.act({ do: "wright" });
     expect(browser.swipe("back")).toBe(false);
+  });
+});
+
+describe("the two stores", () => {
+  /** Kept: shop.example and mail.example. A page's new tab stays kept only on the site it comes from. */
+  const KEPT = /^https:\/\/(shop|mail)\.example\//;
+  let asked: unknown[][];
+  let slow: Record<string, Promise<void>>;
+  beforeEach(() => {
+    asked = [];
+    slow = {};
+    const own = window;
+    browser = createOwnerBrowser({
+      window: () => own as unknown as StudioWindow,
+      tell: (state) => void told.push(state),
+      menu: () => undefined,
+      platform: "darwin",
+      lookup: async (host) => (await slow[host], [{ address: names[host] ?? "1.1.1.1", family: 4 }]),
+      mostPlaces: 10,
+      storeFor: (address, opener) => {
+        asked.push([address, opener]);
+        const site = KEPT.exec(address)?.[0];
+        return site !== undefined && (opener === undefined || KEPT.exec(opener)?.[0] === site) ? "kept" : "own";
+      },
+    });
+  });
+  const kept = (): (true | undefined)[] => browser.state().tabs.map((one) => one.kept);
+  const made: View[] = [];
+  const preferences = (contents: (typeof electron.made)[number]): Record<string, unknown> => made.find((view) => view.webContents === contents)?.options.webPreferences ?? {};
+  const storeOf = (contents: (typeof electron.made)[number]): unknown => [...electron.hooks.stores].find(([, store]) => store === preferences(contents).session)?.[0];
+  beforeEach(() => {
+    made.length = 0;
+    const add = window.contentView.addChildView;
+    window.contentView.addChildView = (view: unknown, at?: number) => (made.push(view as View), add(view, at));
+    browser.put(PLACE, "none");
+  });
+  const ask = (partition: string, contentsId: number, url: string, resourceType = "mainFrame"): Promise<{ cancel?: boolean }> =>
+    new Promise((answer) => (electron.hooks.stores.get(partition)?.web.get("onBeforeRequest") as Listener)({ webContentsId: contentsId, url, resourceType } as never, answer as never));
+  const open = (contents: (typeof electron.made)[number], url: string, opener = "https://shop.example/"): void => {
+    contents.emit("input-event", {}, { type: "mouseUp" });
+    contents.openHandler({ referrer: { url: opener, policy: "strict-origin-when-cross-origin" }, url, disposition: "foreground-tab" } as never);
+  };
+
+  it("have the same locks, a session and a proxy each", async () => {
+    const [plain, shop] = [await opened(), await opened("https://shop.example/")];
+    expect(kept()).toEqual([undefined, true]);
+    expect([storeOf(plain), storeOf(shop)]).toEqual(["studio-own-tabs", "studio-kept-tabs"]);
+    expect(electron.hooks.partitions).toEqual([["studio-own-tabs", { cache: false }], ["studio-kept-tabs", { cache: false }]]);
+    const [first, second] = [...electron.hooks.stores.values()];
+    expect([first, second].map((store) => (store?.set.get("proxy") as { proxyRules: string }).proxyRules)).toEqual(["http://127.0.0.1:4567", "http://127.0.0.1:4568"]);
+    for (const store of [first, second]) {
+      const decide = vi.fn();
+      (store?.set.get("request") as Listener)({} as never, "media" as never, decide as never);
+      expect(decide).toHaveBeenCalledWith(false);
+      expect((store?.set.get("check") as () => boolean)()).toBe(false);
+      expect((store?.set.get("device") as () => boolean)()).toBe(false);
+      const preventDefault = vi.fn();
+      store?.emit("will-download", { preventDefault }, {}, undefined);
+      expect(preventDefault).toHaveBeenCalled();
+    }
+    // Whatever one is held to, the other is too.
+    expect([...(second?.set.keys() ?? [])]).toEqual([...(first?.set.keys() ?? [])]);
+    expect([...(second?.web.keys() ?? [])]).toEqual([...(first?.web.keys() ?? [])]);
+    expect([...(second?.listeners.keys() ?? [])]).toEqual([...(first?.listeners.keys() ?? [])]);
+    const without = ({ session, ...rest }: Record<string, unknown>) => (void session, rest);
+    expect(without(preferences(shop))).toEqual(without(preferences(plain)));
+    expect(preferences(shop).sandbox).toBe(true);
+    // A private address is refused in both.
+    expect(await ask("studio-kept-tabs", shop.id, "http://127.0.0.1/", "image")).toEqual({ cancel: true });
+    expect(await ask("studio-kept-tabs", shop.id, "http://127.0.0.1/")).toEqual({ cancel: true });
+  });
+
+  it("a page in an ordinary tab never opens a kept one, and nobody is asked", async () => {
+    const plain = await opened();
+    asked = [];
+    open(plain, "https://shop.example/basket");
+    await settled();
+    expect(kept()).toEqual([undefined, undefined]);
+    expect(asked).toEqual([]);
+  });
+
+  it("from a kept page the same site stays kept, and everything else opens as an ordinary tab", async () => {
+    const shop = await opened("https://shop.example/");
+    for (const url of ["https://shop.example/basket", "https://mail.example/", "https://weather.example/"]) open(shop, url);
+    await settled();
+    // Each opens right beside the page.
+    expect(browser.state().tabs.map(({ address, kept: is }) => [address, is])).toEqual([["https://shop.example/", true], ["https://weather.example/", undefined], ["https://mail.example/", undefined], ["https://shop.example/basket", true]]);
+    expect(asked).toContainEqual(["https://mail.example/", "https://shop.example/"]);
+  });
+
+  it("a frame of another site in a kept page doesn't pass for that page, nor does one that isn't named", async () => {
+    const shop = await opened("https://shop.example/");
+    asked = [];
+    for (const opener of ["https://advert.example/", ""]) open(shop, "https://shop.example/basket", opener);
+    await settled();
+    expect(kept()).toEqual([true, undefined, undefined]);
+    expect(asked).toEqual([["https://shop.example/basket", "https://advert.example/"]]);
+  });
+
+  it("a proxy the store can't be set to is closed, and the next try works", async () => {
+    const setProxy = vi.spyOn(electron.FakeStore.prototype, "setProxy").mockRejectedValueOnce(new Error("no"));
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    await settled();
+    expect(tab()?.trouble?.reason).toBe("could-not-load");
+    expect(proxy.closed).toBe(1);
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    await settled();
+    setProxy.mockRestore();
+    expect(electron.made.at(-1)?.loads).toEqual(["https://weather.example"]);
+    expect(proxy.closed).toBe(1);
+  });
+
+  it("Enter on the address that stands there takes no page into the kept store, but takes a strayed one out of it", async () => {
+    const plain = await opened();
+    plain.emit("did-navigate", {}, "https://shop.example/pay?to=1");
+    browser.act({ do: "open", tab: 1, words: "https://shop.example/pay?to=1" });
+    await settled();
+    expect(kept()).toEqual([undefined]);
+    expect(plain.loads.at(-1)).toBe("https://shop.example/pay?to=1");
+    const shop = await opened("https://shop.example/");
+    shop.emit("did-navigate", {}, "https://weather.example/");
+    expect(kept()).toEqual([undefined, true]);
+    browser.act({ do: "open", tab: 2, words: "https://weather.example/" });
+    await settled();
+    expect(kept()).toEqual([undefined, undefined]);
+  });
+
+  it("a page that moves itself stays where it is; an address the owner types may change the store, with a new page and no way back", async () => {
+    const shop = await opened("https://shop.example/");
+    shop.emit("did-navigate", {}, "https://weather.example/");
+    expect(kept()).toEqual([true]);
+    shop.can = { back: true, forward: false };
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    await settled();
+    const next = electron.made.at(-1) as (typeof electron.made)[number];
+    expect(shop.destroyed).toBe(true);
+    next.emit("did-navigate", {}, "https://weather.example/");
+    expect(tab()).toMatchObject({ id: 1, back: false, page: true });
+    expect(kept()).toEqual([undefined]);
+    // The old page has no say any more.
+    shop.emit("destroyed");
+    expect(browser.state().tabs).toHaveLength(1);
+    // And into the kept store, from a page that is there.
+    browser.act({ do: "open", tab: 1, words: "shop.example" });
+    await settled();
+    expect(next.destroyed).toBe(true);
+    const again = electron.made.at(-1) as (typeof electron.made)[number];
+    again.emit("did-navigate", {}, "https://shop.example/");
+    expect(kept()).toEqual([true]);
+    // Where the tab was in the other store isn't where it was in this one.
+    expect([...(browser.visits(1)?.keys() ?? [])]).toEqual(["shop.example"]);
+    // A refused address leaves the page and its store alone.
+    browser.act({ do: "open", tab: 1, words: "http://localhost/" });
+    expect(again.destroyed).toBe(false);
+    expect(kept()).toEqual([true]);
+  });
+
+  it("the owner's last word counts when two addresses for different stores follow each other", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "shop.example" });
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    await settled();
+    expect(electron.made.map((contents) => contents.loads)).toEqual([["https://weather.example"]]);
+    expect(kept()).toEqual([undefined]);
+    // One site is never judged by two spellings.
+    expect(asked).toEqual([["https://shop.example/", undefined], ["https://weather.example/", undefined]]);
+  });
+
+  it("a refusal of one store's proxy is said only in that store's tabs", async () => {
+    const [plain, shop] = [await opened("https://same.example/"), await opened("https://shop.example/")];
+    await ask("studio-own-tabs", plain.id, "https://inside.example/");
+    await ask("studio-kept-tabs", shop.id, "https://inside.example/");
+    proxy.all[1]?.onRefused("inside.example", "private-address");
+    for (const contents of [plain, shop]) contents.emit("did-fail-provisional-load", {}, -111, "", "https://inside.example/", true);
+    expect(browser.state().tabs.map((one) => one.trouble?.reason)).toEqual(["could-not-load", "private-address"]);
+  });
+
+  it("ending the kept store closes its tabs and proxy at once, and no other", async () => {
+    const plain = await opened();
+    const shops = [await opened("https://shop.example/"), await opened("https://shop.example/two")];
+    browser.act({ do: "pick", tab: 2 });
+    shops[0]?.focus();
+    const shown = made.length;
+    browser.end("kept");
+    expect(shops.map((contents) => contents.destroyed)).toEqual([true, true]);
+    expect(plain.destroyed).toBe(false);
+    expect(browser.state()).toMatchObject({ open: 1, tabs: [{ id: 1 }], keyboard: false });
+    // The other kept page didn't come forward meanwhile.
+    expect(made.slice(shown).map((view) => view.webContents)).toEqual([plain]);
+    expect(proxy.closed).toBe(1);
+    // It starts again with a proxy of its own, and hears everything once.
+    await opened("https://shop.example/");
+    expect(proxy.all).toHaveLength(3);
+    expect(electron.hooks.stores.get("studio-kept-tabs")?.listeners.get("will-download")).toHaveLength(1);
+    expect(electron.hooks.partitions).toHaveLength(2);
+  });
+
+  it("ending it while its first page starts leaves nothing behind", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "shop.example" });
+    browser.end("kept");
+    await settled();
+    expect(electron.made).toHaveLength(0);
+    expect(browser.state().tabs).toEqual([]);
+    expect(proxy.closed).toBe(1);
+  });
+
+  it("a load from before the end doesn't come back to life in the store's next run", async () => {
+    let go = (): void => undefined;
+    const first = new Promise<void>((done) => (go = done));
+    const setProxy = vi.spyOn(electron.FakeStore.prototype, "setProxy").mockImplementationOnce(() => first);
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "shop.example/old" });
+    await settled();
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    browser.end("kept");
+    browser.act({ do: "open", tab: 1, words: "shop.example/new" });
+    go();
+    await settled();
+    setProxy.mockRestore();
+    expect(electron.made.at(-1)?.loads).toEqual(["https://shop.example/new"]);
+    expect(electron.made.flatMap((contents) => contents.loads)).not.toContain("https://shop.example/old");
+    expect(tab()?.trouble).toBeNull();
+  });
+
+  it("no click lands in the page that comes forward when the kept one in sight is ended", async () => {
+    await opened();
+    await opened("https://shop.example/");
+    expect(window.views.at(-1)).not.toBe("studio");
+    browser.end("kept");
+    expect(window.views.at(-1)).toBe("studio");
+    await new Promise((done) => setTimeout(done, 550));
+    expect(window.views[0]).toBe("studio");
+  });
+
+  it("knows where pages and frames came from and where a tab has been, tells the window neither, and forgets the first only once the store is empty", async () => {
+    const shop = await opened("https://shop.example/");
+    names["inside.example"] = "10.0.0.1";
+    for (const url of ["https://shop.example/", "https://login.example/a?code=1", "https://shop.example/in", "https://inside.example/"]) await ask("studio-kept-tabs", shop.id, url);
+    await ask("studio-kept-tabs", shop.id, "https://frame.example/x", "subFrame");
+    await ask("studio-kept-tabs", shop.id, "https://object.example/x", "object");
+    await ask("studio-kept-tabs", shop.id, "https://picture.example/x.png", "image");
+    expect(browser.origins("kept")).toEqual(["https://shop.example", "https://login.example", "https://frame.example", "https://object.example"]);
+    expect(browser.origins("own")).toEqual([]);
+    expect([...(browser.visits(1) ?? [])]).toEqual([["shop.example", { first: 1, last: 4 }], ["login.example", { first: 3, last: 3 }]]);
+    await new Promise((done) => setTimeout(done, 120));
+    expect(JSON.stringify([told, browser.state()])).not.toMatch(/login|frame\.example/);
+    // Going back can ask for nothing.
+    shop.emit("did-navigate", {}, "https://login.example/a");
+    expect(browser.visits(1)?.get("login.example")?.last).toBeGreaterThan(browser.visits(1)?.get("shop.example")?.last ?? 99);
+    browser.emptied("kept");
+    expect(browser.origins("kept")).toHaveLength(4);
+    browser.end("kept");
+    expect(browser.origins("kept")).toHaveLength(4);
+    browser.emptied("kept");
+    expect(browser.origins("kept")).toEqual([]);
+  });
+
+  it("a slow lookup of an address that was left doesn't pass for the latest visit", async () => {
+    const shop = await opened("https://shop.example/");
+    let found = (): void => undefined;
+    slow["slow.example"] = new Promise((done) => (found = done));
+    const first = ask("studio-kept-tabs", shop.id, "https://slow.example/");
+    await ask("studio-kept-tabs", shop.id, "https://login.example/");
+    found();
+    await first;
+    const visits = browser.visits(1);
+    expect(visits?.get("slow.example")?.last).toBeLessThan(visits?.get("login.example")?.last ?? 0);
+  });
+
+  it("says that it doesn't know when a page came from too many places", async () => {
+    const shop = await opened("https://shop.example/");
+    for (let i = 0; i < 15; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`, "subFrame");
+    expect(browser.origins("kept")).toBeUndefined();
+    expect(browser.visits(1)?.size).toBe(1);
+    for (let i = 0; i < 15; i += 1) await ask("studio-kept-tabs", shop.id, `https://${i}.example/`);
+    expect(browser.visits(1)).toBeUndefined();
   });
 });
