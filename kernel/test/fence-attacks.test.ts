@@ -1,7 +1,7 @@
 // The key fence against the real macOS (D235): every way a fenced session could reach what Studio keeps secret is
 // tried twice, once with no fence and once inside it. The unfenced try must reach the secret, or the test proves
 // nothing; the fenced one must not. All secrets are made up, in a throwaway folder and a throwaway Keychain file.
-// macOS only: CI runs it in the `fence-macos` job.
+// macOS only: CI runs it in the `macos` job.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
