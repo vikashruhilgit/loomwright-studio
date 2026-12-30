@@ -2066,16 +2066,22 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).not.toMatch(/"-y"|"--yes"|"--accept-command"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(|shell: true/);
   });
 
-  it("setup-review.ts (D225) runs only `/bin/bash <install>/scripts/config-integrity.sh review --json --project <folder>`, in its own process group, never a shell, never `approve`", () => {
+  it("setup-review.ts (D225) runs only `/bin/bash <install>/scripts/config-integrity.sh`: `review --json --project <folder>`, and D304's `approve` of one fingerprint, in its own process group, never a shell", () => {
     const text = readFileSync(new URL("../src/loomwright/setup-review.ts", import.meta.url), "utf8");
     expect(text.match(/\bspawnWork</g)).toHaveLength(1);
     expect(text).toContain('spawnWork<ChildProcessByStdio<null, Readable, null>>("/bin/bash", [script, ...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"], detached: true })');
     expect(text).toContain('export const SETUP_REVIEW_SCRIPT = join("scripts", "config-integrity.sh");');
     expect(text).toContain("script = join(this.#deps.installOf(target.path), SETUP_REVIEW_SCRIPT);");
-    // The runner is called once, with the read's arguments; the comments may say "approved", an argument never does.
-    expect(text.match(/\?\? runReview\)\([^\]]*\]/g)).toEqual(['?? runReview)(script, ["review", "--json", "--project", target.path]']);
+    // The runner is called in one place, with one of two argument lists.
     expect(text.match(/\brunReview\b/g)).toHaveLength(2);
-    expect(text).not.toMatch(/["'`](?:--)?approve["'`]/);
+    expect(text.match(/this\.#script\(.*\]/g)).toEqual([
+      'this.#script(join(this.#deps.installOf(target.path), SETUP_REVIEW_SCRIPT), ["approve", "--confirm", "--owner-host", "studio", "--expect", reviewId, "--project", target.path]',
+      'this.#script(script, ["review", "--json", "--project", target.path]',
+    ]);
+    // Only the card's own press approves.
+    const src = new URL("../src/", import.meta.url);
+    const callers = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts") && /\breviews\.approve\(|setupReviewsOf\([^)]*\)[?!]?\.approve\(/.test(readFileSync(new URL(f, src), "utf8")));
+    expect(callers).toEqual(["loomwright/setup-card.ts"]);
     // Only the child's own group is signalled.
     expect(text.match(/signalWork\(/g)).toHaveLength(1);
     expect(text).toContain("signalWork(-child.pid, signal);");

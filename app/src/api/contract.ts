@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294" | "d313"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313"
   | "brain"
   | "notifications"
   | "approvals"
@@ -400,6 +400,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/loomwright/setup-review", origin: "d225" },
   { method: "POST", path: "/loomwright/setup-review/read", origin: "d225" },
   { method: "POST", path: "/loomwright/setup-review/lines", origin: "d225" },
+  { method: "POST", path: "/loomwright/setup-cards/:id/open", origin: "d304" },
+  { method: "POST", path: "/loomwright/setup-cards/:id/approve", origin: "d304" },
+  { method: "POST", path: "/loomwright/setup-cards/:id/later", origin: "d304" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
@@ -876,6 +879,8 @@ export interface Approval {
    * (`permission_changed`), or the first "Send email" tick (`permission_needed`). Absent when a yes can send.
    */
   readonly email_needs?: "permission_needed" | "permission_changed";
+  /** D304: on a setup card, what happened to it. */
+  readonly setup?: SetupCardState;
   /** D226: on a pending email card, the row of the connection it is for (`McpConnection.id`). Absent when that account isn't connected any more. */
   readonly email_account?: number;
   /** 28o: an answered owner question's answers, question text to the chosen option(s). Untrusted text: render escaped. */
@@ -3178,6 +3183,9 @@ export interface ContractRouteMap {
   "GET /loomwright/setup-review": Route<NoQuery, undefined, SetupReviewResponse>;
   "POST /loomwright/setup-review/read": Route<NoQuery, undefined, SetupReviewReadResponse>;
   "POST /loomwright/setup-review/lines": Route<NoQuery, SetupReviewLinesBody, SetupReviewLinesResponse>;
+  "POST /loomwright/setup-cards/:id/open": Route<NoQuery, undefined, SetupCardOpenResponse>;
+  "POST /loomwright/setup-cards/:id/approve": Route<NoQuery, SetupCardApproveBody, SetupCardApproveResponse>;
+  "POST /loomwright/setup-cards/:id/later": Route<NoQuery, undefined, SetupCardLaterResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -4454,7 +4462,7 @@ export interface PausedRunView {
    * Retire. `state` is the lane's item status (`awaiting_merge`, …) or where it stands (`running`, `stopped`, …); every
    * value is run-file text (untrusted). `[]` for a run with no lane. Absent from an older kernel.
    */
-  readonly lane_runs?: readonly { readonly lane: string; readonly run_id: string | null; readonly item: string | null; readonly state: string; readonly pr: string | null; /** D184: the lane was put off, not lost. */ readonly put_off?: LanePutOff }[];
+  readonly lane_runs?: readonly { readonly lane: string; readonly run_id: string | null; readonly item: string | null; readonly state: string; readonly pr: string | null; /** D184: the lane was put off, not lost. */ readonly put_off?: LanePutOff; /** D304 */ readonly setup_stop?: RunSetupStop }[];
   /**
    * D97: the lanes neither in flight, done nor abandoned, each with its row's state (`awaiting_merge`, `stopped`, …):
    * parked, waiting on the run's coordinator. With any, the run is a parallel run between its coordinator's turns,
@@ -4492,6 +4500,10 @@ export interface PausedRunView {
    * runs are doing, the one that needs the owner most first. Absent otherwise and from an older kernel.
    */
   readonly held_elsewhere?: HeldElsewhere;
+  /** D304: only while Loomwright stopped the run itself for its setup (a lane's is on its row in `lane_runs`). */
+  readonly setup_stop?: RunSetupStop;
+  /** D304: the cards in Approvals that answer a setup stop of this run (`lane` null) and of its lanes: each may have its own. */
+  readonly setup_cards?: readonly { readonly lane: string | null; readonly card: number }[];
 }
 
 /** D298: which run has the items a paused run has left (`kernel/src/automate/held-elsewhere.ts`). */
@@ -7312,6 +7324,8 @@ export interface SetupReviewChange {
   readonly change: "new" | "changed" | "removed";
   readonly refuses_run: boolean;
   readonly cannot_approve: string | null;
+  /** D304: an instruction file that is a link: its text is where it leads. */
+  readonly link?: boolean;
   readonly not_shown: string | null;
   readonly lines_added: number;
   readonly lines_removed: number;
@@ -7346,10 +7360,62 @@ export interface SetupReviewLinesBody {
   readonly workspace_id: number | null;
 }
 
-/** `POST /loomwright/setup-review/lines`, as slow as the read itself. `lines[i]` belongs to `review.changes[i]`. Never save it. */
-export interface SetupReviewLinesResponse extends SetupReviewTarget {
+/** What a review says changed, with the lines. `lines[i]` belongs to `review.changes[i]`. Never save it. */
+export interface SetupReviewRead {
   readonly review: SetupReviewSummary & { readonly changes: readonly SetupReviewChange[] };
   readonly lines: readonly { readonly added: readonly SetupReviewLine[] | null; readonly removed: readonly SetupReviewLine[] | null }[];
+}
+
+/** `POST /loomwright/setup-review/lines`, as slow as the read itself. */
+export interface SetupReviewLinesResponse extends SetupReviewTarget, SetupReviewRead {}
+
+/** D304: a stop Loomwright's setup check put a run or a lane in. `drift` and `unreadable` (and `unknown`) wait for the owner's approval. */
+export interface RunSetupStop {
+  readonly why: "drift" | "unreadable" | "cli_below_min" | "hooks_not_loaded" | "unknown";
+  readonly at: string | null;
+}
+
+/** D304: the payload of a `setup-approval` card. It never names what changed: `open` answers that. `project` and `title` are untrusted text. */
+export interface SetupCardPayload {
+  readonly source: "setup-approval";
+  readonly workspace_id: number;
+  readonly project: string;
+  /** The lane whose own folder changed, or null: the project and everything it loads. */
+  readonly lane: { readonly run_id: string; readonly lane: string } | null;
+  readonly waiting: readonly { readonly run_id: string; readonly lane: string | null; readonly at: string | null; readonly title: string }[];
+  readonly state: "changes" | "unreadable";
+  readonly review_id: string | null;
+  readonly can_approve: boolean;
+  readonly counts: { readonly changes: number; readonly cannot_approve: number };
+  readonly kinds: readonly string[];
+}
+
+/** D304: what happened to a setup card. `runs`: each run and lane that goes on after the approval. */
+export interface SetupCardState {
+  readonly left_at: IsoTime | null;
+  readonly outcome: "recorded" | "covered" | "matches" | "over" | null;
+  readonly runs: readonly { readonly run_id: string; readonly lane: string | null; readonly state: "waiting" | "starting" | "started" | "moved_on" | "not_started" }[];
+}
+
+/** `POST /loomwright/setup-cards/:id/open`: a fresh read, and the card as that read left it. */
+export interface SetupCardOpenResponse extends SetupReviewRead {
+  readonly card: Approval | null;
+}
+
+/** The `review_id` of the lines on the screen. */
+export interface SetupCardApproveBody {
+  readonly review_id: string;
+}
+
+/** `moved`, `refused`: nothing was approved. `partly`: recorded, less what can't be approved. `unknown`: only the next read can tell. */
+export interface SetupCardApproveResponse {
+  readonly outcome: "recorded" | "partly" | "moved" | "refused" | "unknown";
+  readonly why?: string;
+  readonly card: Approval | null;
+}
+
+export interface SetupCardLaterResponse {
+  readonly card: Approval | null;
 }
 
 /** D222: one reading of the Mac's power (`kernel/src/health/power.ts`). Null: the Mac did not say. */

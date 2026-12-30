@@ -258,13 +258,47 @@ function endReason(store: Store, id: number): string | null {
 }
 
 /** The id of `run`'s last event of `kind` under its coordinator session, or 0. */
-function lastEvent(store: Store, kind: string, run: LaneRunRow, since = ""): number {
+function lastEvent(store: Store, kind: string, run: LaneRunRow): number {
   return (
     store
-      .prepare<[string, number, number, string], number>("SELECT id FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? AND at >= ? ORDER BY id DESC LIMIT 1")
+      .prepare<[string, number, number], number>("SELECT id FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC LIMIT 1")
       .pluck()
-      .get(kind, run.coordinator_session, run.id, since) ?? 0
+      .get(kind, run.coordinator_session, run.id) ?? 0
   );
+}
+
+/**
+ * Whether Stop all, pressed at `since`, has looked at `run`'s lanes: a stop that began before it may have left out one that
+ * was started again, also when it was written down later.
+ */
+const stopAllMade = (store: Store, run: LaneRunRow, since: string): boolean =>
+  store
+    .prepare<[string, number, number, string], number>("SELECT 1 FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? AND coalesce(json_extract(payload_json, '$.since'), at) >= ? LIMIT 1")
+    .pluck()
+    .get(LANE_STOP_EVENT, run.coordinator_session, run.id, since) !== undefined;
+
+/**
+ * The stop of `run`'s lanes made at or after `at`, or still owed: the owner's Stop or Kill, Stop all, or a lane on a key.
+ * What starts a lane by itself asks here before it, and again after it (D304). `tried`: when the latest stop that has
+ * already looked at the lanes began (for one made once more, the first), or null when none has. That one is still made, by the watch or by Stop all, which
+ * then finds every lane there is.
+ */
+export function lanesStopSince(store: Store, run: LaneRunRow, at: string): { readonly mode: "stop" | "kill"; readonly why: string; readonly tried: string | null } | undefined {
+  const last = store
+    .prepare<[string, number, number], { id: number; at: string; payload_json: string }>("SELECT id, at, payload_json FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC LIMIT 1")
+    .get(LANE_STOP_EVENT, run.coordinator_session, run.id);
+  const p = last === undefined ? {} : (JSON.parse(last.payload_json) as { mode?: unknown; why?: unknown; since?: unknown; spare?: { after?: unknown } });
+  const from = p.spare?.after ?? p.since;
+  const began = last === undefined ? null : typeof from === "string" ? from : last.at;
+  const halt = killSwitchState(store);
+  if (halt.since !== null) return { mode: "kill", why: "stop_all", tried: stopAllMade(store, run, halt.since) ? began : null };
+  if (lastEvent(store, LANE_AUTH_EVENT, run) > (last?.id ?? 0)) return { mode: "kill", why: LANE_AUTH_EVENT, tried: null };
+  if (last === undefined) {
+    // The owner's Stop of the coordinator that the watch hasn't acted on yet.
+    const reason = endReason(store, run.coordinator_session);
+    return reason === "owner_stop" || reason === "owner_kill" ? { mode: reason === "owner_kill" ? "kill" : "stop", why: reason, tried: null } : undefined;
+  }
+  return last.at >= at || openLaneStop(store, run) !== undefined ? { mode: p.mode === "kill" ? "kill" : "stop", why: String(p.why), tried: began } : undefined;
 }
 
 /**
@@ -281,7 +315,7 @@ function laneStopDue(store: Store, sessions: LaneWatchSessions, run: LaneRunRow,
   const lastStop = lastEvent(store, LANE_STOP_EVENT, run);
   // The kill switch: `stop-all` stops the lanes itself, once every session ended; this finishes one that was cut short.
   const halt = killSwitchState(store);
-  if (halt.since !== null && ended && lastEvent(store, LANE_STOP_EVENT, run, halt.since) === 0) {
+  if (halt.since !== null && ended && !stopAllMade(store, run, halt.since)) {
     void stopRunLanes(store, sessions, run, "kill", "stop_all", deps, { now });
     return true;
   }
@@ -309,12 +343,15 @@ export function laneStopsDue(store: Store, sessions: LaneWatchSessions, at: Date
 
 /**
  * While the kill switch is on the loop is stopped, and the lane watch with it: this timer goes on with the lane stops
- * then, a kernel started with the switch on included. Answers what ends it.
+ * then, a kernel started with the switch on included. `also`: what else a stop still asks for then (D304). Answers what
+ * ends it.
  */
-export function startLaneStopTimer(store: Store, sessions: LaneWatchSessions, now: () => Date, deps: StopLaneDeps = realStopDeps): () => void {
+export function startLaneStopTimer(store: Store, sessions: LaneWatchSessions, now: () => Date, deps: StopLaneDeps = realStopDeps, also?: () => Promise<void>): () => void {
   const timer = setInterval(() => {
     try {
-      if (killSwitchState(store).engaged) laneStopsDue(store, sessions, now(), deps);
+      if (!killSwitchState(store).engaged) return;
+      laneStopsDue(store, sessions, now(), deps);
+      also?.().catch(() => undefined);
     } catch {
       // The store can't be read now: the next turn reads it again.
     }

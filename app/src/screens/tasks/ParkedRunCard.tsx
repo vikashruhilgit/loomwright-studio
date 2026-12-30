@@ -54,6 +54,8 @@ import { failed } from "../../components/Failure/failure-log";
 import { Icon } from "../../components/icons";
 import { printable } from "../approvals/printable";
 import { HeldElsewhereLines } from "../loomwright/HeldElsewhereLines";
+import { SetupStopLines } from "../loomwright/SetupStopLines";
+import { laneStopWords, setupStopped } from "../loomwright/setup-stop";
 import { CLAIMED_ELSEWHERE } from "../loomwright/held-elsewhere";
 import { lanesLink } from "../loomwright/route";
 import { foldTries, putOffWords, rowCounts, triesWords } from "../loomwright/lane-tries";
@@ -354,7 +356,7 @@ type LaneCounts = NonNullable<PausedRunView["lane_counts"]>;
  * put off says so with why, and `tries` names the item's earlier lanes (`2 earlier tries: L18, L19`).
  */
 export function laneRowText(l: NonNullable<PausedRunView["lane_runs"]>[number], tries: readonly { readonly lane: string }[] = []): string {
-  const state = l.put_off === undefined ? printable(l.state).replace(/_/g, " ") : `${putOffWords(l.put_off)}: ${printable(l.put_off.reason)}`;
+  const state = l.put_off === undefined && l.setup_stop !== undefined ? laneStopWords(l.setup_stop) : l.put_off === undefined ? printable(l.state).replace(/_/g, " ") : `${putOffWords(l.put_off)}: ${printable(l.put_off.reason)}`;
   const earlier = tries.length === 0 ? "" : `${triesWords(tries.length)}: ${tries.map((t) => printable(t.lane)).join(", ")}`;
   return [printable(l.lane), state, l.pr === null ? "" : `PR: ${printable(l.pr)}`, earlier].filter((x) => x !== "").join(" · ");
 }
@@ -436,6 +438,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
   const last = run.last_session ?? null;
   const untitled = run.title.trim() === "";
   const title = untitled ? `Run ${printable(run.run_id)}` : printable(run.title);
+  const setupStop = setupStopped(run);
   const where = printable(run.repo ?? run.checkout);
   const blocked = run.blocked;
   const lanes = run.lanes ?? [];
@@ -474,7 +477,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             {pausedRunLabel(run)}
           </span>
           <span className="tasks-card-state">
-            <Badge tone={working ? "accent" : "parked"}>{framing === "running" ? `lanes running (${lanes.length})` : framing === "parked" ? `lanes parked (${(run.parked_lanes ?? []).length})` : run.stranded ? "stranded" : "paused"}</Badge>
+            <Badge tone={working ? "accent" : "parked"}>{framing === "running" ? `lanes running (${lanes.length})` : framing === "parked" ? `lanes parked (${(run.parked_lanes ?? []).length})` : setupStop?.whole === true ? (setupStop.waits ? "waiting for your yes" : "stopped") : run.stranded ? "stranded" : "paused"}</Badge>
           </span>
         </span>
         <span className="tasks-card-title" data-testid="parked-run-title">
@@ -490,6 +493,8 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
           </span>
         )}
         <span className="tasks-card-why" data-testid="parked-run-reason">
+          {setupStop === undefined ? null : <SetupStopLines stopped={setupStop} />}
+          {setupStop === undefined || setupStop.whole ? null : " "}
           {!run.stranded && run.pause_reason === CLAIMED_ELSEWHERE ? <HeldElsewhereLines held={run.held_elsewhere} /> : null}
           {laned && counts !== null ? (
             <LaneSummaryLine counts={counts} workspace={run.workspace_id ?? null} runId={run.run_id} />
@@ -497,6 +502,8 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             ? lanesText(lanes)
             : framing === "parked"
             ? `Lanes waiting for its coordinator: ${parkedLanesText(run.parked_lanes ?? [])}`
+            : setupStop !== undefined && (setupStop.whole || run.pause_reason === null)
+            ? null
             : run.stranded
             ? "Stopped mid-item: its session ended while the run was going"
             : run.pause_reason === CLAIMED_ELSEWHERE
@@ -543,7 +550,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
               </span>
             )}
             <Button
-              variant={blocked === null ? "primary" : "secondary"}
+              variant={blocked === null && setupStop?.carded !== true ? "primary" : "secondary"}
               size="row"
               disabled={blocked !== null}
               loading={pending}

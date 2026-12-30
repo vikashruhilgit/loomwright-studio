@@ -48,6 +48,7 @@ export const VOICE_CARDS: Readonly<Record<CardKind, "voice" | "press">> = Object
   disk_clean: "press",
   cockpit_action: "press",
   run_login: "press",
+  setup_approval: "press",
   manager_escalation: "press",
   unknown: "press",
 });
@@ -297,6 +298,7 @@ const CALLED: Readonly<Record<CardKind, string>> = Object.freeze({
   disk_clean: "files to clean up",
   cockpit_action: "a Loomwright command",
   run_login: "a run that needs you to sign in",
+  setup_approval: "a change to your setup",
   manager_escalation: "a question from the Manager",
   unknown: "a request",
 });

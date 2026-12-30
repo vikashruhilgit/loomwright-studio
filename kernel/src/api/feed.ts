@@ -19,6 +19,7 @@
 // stored. The kill switch stops work, not reads: the feed keeps streaming.
 import type { IncomingMessage } from "node:http";
 import type { RawData, WebSocket } from "ws";
+import { eventForSession } from "../approvals/setup-state.js";
 import { EVENT_PAGE_SIZE, eventFrameOf, latestEventId, readEventsAfter } from "../console/events.js";
 import type { EventRow } from "../console/events.js";
 import type { Store } from "../store/store.js";
@@ -220,7 +221,7 @@ function sendTo(hub: FeedHub, client: FeedClient, text: string): boolean {
 
 /** `row`'s frame as sent on the feed: the full `EventFrame`, or the truncated form when that is over 1 MiB. */
 function feedTextOf(row: EventRow): string {
-  const text = JSON.stringify(eventFrameOf(row));
+  const text = JSON.stringify(eventForSession(eventFrameOf(row)));
   if (Buffer.byteLength(text, "utf8") <= FEED_MAX_FRAME_BYTES) return text;
   return JSON.stringify({ type: "event", id: row.id, kind: row.kind, truncated: true });
 }

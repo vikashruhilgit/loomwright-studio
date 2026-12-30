@@ -9,6 +9,7 @@
 // stopped will never finish by waiting for it. Reads only: nothing here resumes, retires or fails a run.
 
 import { isRunId } from "../loomwright/lanes.js";
+import { SETUP_REFUSED } from "./setup-stop.js";
 import { oneLine } from "./text-rules.js";
 import type { RunFile, RunStateRead } from "./run-state.js";
 
@@ -90,7 +91,8 @@ export function heldElsewhere(run: Pick<RunFile, "pause_reason" | "status" | "he
   return { items: all.slice(0, MAX_HELD), more: Math.max(0, all.length - MAX_HELD), state: ORDER.find((s) => states.includes(s)) ?? "unknown" };
 }
 
-/** A pause reason for a sentence: this pause in plain words, every other as the run file has it. */
+/** A pause reason for a sentence: this pause and a setup stop (D304) in plain words, every other as the run file has it. */
 export function pauseWords(reason: string | null): string | null {
+  if (reason === SETUP_REFUSED) return "the setup check stopped it";
   return reason === CLAIMED_ELSEWHERE ? "every item left is being built in another run" : reason;
 }

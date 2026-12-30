@@ -23,6 +23,8 @@ export interface SetupChange {
   readonly refuses_run: boolean;
   /** Why Loomwright won't approve it as it stands, or null. */
   readonly cannot_approve: string | null;
+  /** Whether an instruction file is a link: its text is where it leads. */
+  readonly link: boolean;
   /** Why some of its text is not shown, or null. */
   readonly not_shown: string | null;
   readonly lines_added: number;
@@ -135,6 +137,7 @@ function changeOf(value: unknown): { readonly change: SetupChange; readonly line
       change: raw.change as SetupChange["change"],
       refuses_run: flag(raw.refuses_run),
       cannot_approve: textOrNull(raw.cannot_approve),
+      link: raw.entry === "symlink",
       not_shown: textOrNull(raw.not_shown),
       lines_added: count(raw.lines_added),
       lines_removed: count(raw.lines_removed),
@@ -181,4 +184,31 @@ function readDocument(code: number | null, doc: Raw): SetupReviewRead {
   must(doc.lines === "shown" && reviewId !== null && /^[0-9a-f]{64}$/.test(reviewId));
   must((parsed.length > 0) === (status === "changes"));
   return { review: { state: status as "none" | "changes", reason: null, review_id: reviewId, can_approve: canApprove, ...base }, lines };
+}
+
+/** Why Loomwright approved nothing, in its own words (`docs/result-schemas/config-integrity.md`, "The approval document"). */
+const REFUSALS = ["in_session", "claude_ancestor", "not_studio", "caller_unreadable", "review_moved", "file_moved", "busy", "source_unreadable", "approved_file_unreadable", "cli_unreadable", "no_repo_key", "tool_unavailable", "lock_unavailable", "write_failed", "failed"] as const;
+export type SetupRefusal = (typeof REFUSALS)[number];
+
+/**
+ * How one approve ended. `recorded`: Loomwright wrote it, or had it already; `left` counts what it can't approve as it
+ * stands. `refused`: nothing was written. `unknown`: no answer that keeps its contract, so only a new read can tell.
+ */
+export type SetupApproval = { readonly outcome: "recorded"; readonly left: number } | { readonly outcome: "refused"; readonly why: SetupRefusal } | { readonly outcome: "unknown" };
+
+/** One finished `approve … --expect <reviewId>`: its exit `code` and stdout. Never throws. */
+export function parseSetupApproval(code: number | null, stdout: string, reviewId: string): SetupApproval {
+  try {
+    const doc = record(JSON.parse(stdout));
+    must(doc.schema_version === 1);
+    const left = list(doc.cannot_approve).map((v) => text(record(v).name)).length;
+    if (doc.status === "refused") {
+      must(code === 1);
+      return { outcome: "refused", why: REFUSALS.find((w) => w === doc.why) ?? "failed" };
+    }
+    must((doc.status === "approved" || doc.status === "unchanged") && code === 0 && doc.review_id === reviewId);
+    return { outcome: "recorded", left };
+  } catch {
+    return { outcome: "unknown" };
+  }
 }

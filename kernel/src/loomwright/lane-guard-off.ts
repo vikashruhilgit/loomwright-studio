@@ -23,6 +23,7 @@
 // - the kill switch: engaged, nothing is launched;
 // - one `lane_guard_off_relaunch` event with the outcome, which the Lanes page shows on the lane (`guardOffOf`).
 
+import { asOwnerStart } from "../approvals/setup-state.js";
 import { appendEvent } from "../loop/internal.js";
 import { GATE_OPTOUT_ENV, LANE_GUARD_OFF_EVENT, OPTOUT_ANSWER_FORM, withoutGateOptout } from "./gate-optout-env.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -120,7 +121,7 @@ export async function relaunchLaneGuardOff(store: Store, checkout: string, input
   if (inFlight.has(key)) return { ok: false, error: "relaunch_in_flight", message: `a relaunch of ${input.lane} is already running` };
   inFlight.add(key);
   try {
-    return await relaunchOnce(store, r, input, deps);
+    return await asOwnerStart(store, r.parent_run_id, input.lane, deps.now, () => relaunchOnce(store, r, input, deps), (out) => out.ok);
   } finally {
     inFlight.delete(key);
   }

@@ -390,7 +390,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
         </p>
         {forced === null ? null : (
           <p className="loomwright-quiet" data-testid="loomwright-forced">
-            {handled ?? forcedManualWords(forced)}
+            {handled ?? forcedManualWords(forced, entry.name)}
           </p>
         )}
         {unavailable === null ? null : (

@@ -358,12 +358,13 @@ test("a page in the corner gets the wheel, no click and no key", async () => {
   await inside("void (got.length = 0)");
   const frame = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getContentBounds() ?? { x: 0, y: 0 });
   const at = await corner.boundingBox();
-  const middle: Spot = [Math.round(frame.x + (at?.x ?? 0) + 180), Math.round(frame.y + (at?.y ?? 0) + 140)];
+  // Not its middle: GitHub's Mac has a screen 1,024 points wide, and that lies just past its edge.
+  const spot: Spot = [Math.round(frame.x + (at?.x ?? 0) + 60), Math.round(frame.y + (at?.y ?? 0) + 140)];
   // The wheel first: it shows that the mouse is over the page at all.
-  await input.wheel(middle);
+  await input.wheel(spot);
   await expect.poll(() => inside<number>("scrollY")).toBeGreaterThan(0);
-  await input.click(middle);
-  await input.right(middle);
+  await input.click(spot);
+  await input.right(spot);
   await input.key("Escape");
   await input.key("a");
   await page.waitForTimeout(500);

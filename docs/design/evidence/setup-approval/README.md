@@ -1,6 +1,6 @@
 # Approve setup changes: findings and build plan
 
-Status: approved by the owner on 2026-12-26 with all three recommendations ([D225](../../../decisions/D225.md)): the Update press approves files that match the published release, a Claude tool update never stops a run, and a press is enough. Built so far: the first Studio step, the read ([the setup review](../../../architecture/loomwright-cockpit.md#the-setup-review-d225)), and the action runner refusing the new approve. The card, the approve and the resume are not built. Mockup: `docs/design/mockups/setup-approval.html`. The findings below were read against `vikashruhilgit/loomwright` PR 1332 at `3a07d10` (open). Paths below are in `loomwright/scripts/` there.
+Status: approved by the owner on 2026-12-26 with all three recommendations ([D225](../../../decisions/D225.md)): the Update press approves files that match the published release, a Claude tool update never stops a run, and a press is enough. Built so far: the first Studio step, the read ([the setup review](../../../architecture/loomwright-cockpit.md#the-setup-review-d225)), and the action runner refusing the new approve. Steps 2 and 3, the approve, the resume, the card and the run's line, are built ([D304](../../../decisions/D304.md)); [their pictures](#the-built-card) are below. The first approval, the Update press, putting back and the live check are not built. Mockup: `docs/design/mockups/setup-approval.html`. The findings below were read against `vikashruhilgit/loomwright` PR 1332 at `3a07d10` (open). Paths below are in `loomwright/scripts/` there.
 
 ## What the code does
 
@@ -52,6 +52,23 @@ Taken on 2026-12-26 from `docs/design/mockups/setup-approval.html`, before the t
 | [`moved-wide-dark.png`](moved-wide-dark.png) | The file changed again after the card opened, so nothing was approved and the new line is marked |
 | [`secret-narrow-light.png`](secret-narrow-light.png) | A project's connected tool changed: its key values are hidden, and a warning says it runs a program from Downloads |
 | [`lane-narrow-dark.png`](lane-narrow-dark.png) | One lane stopped over a new private instruction file that Studio recorded the lane writing, with an approval for that lane only |
+
+## The built card
+
+Drawn on 2026-12-30 by a headless browser from the app's own components with made-up data. Each has a light and a dark picture.
+
+| Picture | Shows | Beside |
+|---|---|---|
+| [`built-stopped-light.png`](built-stopped-light.png), [dark](built-stopped-dark.png) | Three lanes stopped over the owner's instructions | [`stopped-wide-light.png`](stopped-wide-light.png) |
+| [`built-moved-light.png`](built-moved-light.png), [dark](built-moved-dark.png) | It changed again before the press: nothing approved, the new line marked | [`moved-wide-dark.png`](moved-wide-dark.png) |
+| [`built-secret-light.png`](built-secret-light.png), [dark](built-secret-dark.png) | Hidden values and a program in Downloads | [`secret-narrow-light.png`](secret-narrow-light.png) |
+| [`built-lane-light.png`](built-lane-light.png), [dark](built-lane-dark.png) | One lane's own file | [`lane-narrow-dark.png`](lane-narrow-dark.png) |
+| [`built-blocked-light.png`](built-blocked-light.png), [dark](built-blocked-dark.png) | Something that can't be approved as it is | none taken |
+| [`built-many-light.png`](built-many-light.png), [dark](built-many-dark.png) | Many changes, folded | none taken |
+| [`built-approved-light.png`](built-approved-light.png), [dark](built-approved-dark.png) | After the approval, each lane's restart | none taken |
+| [`built-run-light.png`](built-run-light.png), [dark](built-run-dark.png) | The line on a stopped run and on a run with stopped lanes | none taken |
+
+**Where it differs from the drawing.** No unchanged lines around a change, no "Likely from" and no time of saving: Loomwright's review doesn't give them. No "Put the old version back" (step 6). A lane's button says "Approve and start lane L3". The buttons stay at the bottom of the card. A web address is pointed out too, as the drawing's text says. A hidden part that may be more than a key has to be shown before Approve (no picture). Settled cards show what became of each run.
 
 ## Not verified
 
