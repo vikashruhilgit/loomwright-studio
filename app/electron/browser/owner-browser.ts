@@ -824,6 +824,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     const reason = address === undefined ? undefined : refuse(address);
     if (reason !== undefined) return noteOfPage(after, reason);
     const tab = addTab(store, after, show);
+    // Here the page that asked is known to be of the same site, so that site may have all its cookies. Chromium takes the same name without
+    // encryption for another site.
+    if (store === stores.kept && address !== undefined && new URL(address).protocol === URL.parse(opener)?.protocol) tab.owns = address;
     if (address === undefined) changed();
     else void load(tab, address);
   }

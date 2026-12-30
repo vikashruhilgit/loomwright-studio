@@ -1359,7 +1359,7 @@ describe("the keyboard", () => {
 
 describe("the two stores", () => {
   /** Kept: shop.example and mail.example. A page's new tab stays kept only on the site it comes from. */
-  const KEPT = /^https:\/\/(shop|mail)\.example\//;
+  const KEPT = /^https?:\/\/(shop|mail)\.example\//;
   const KEEPS_ENGINE = { on: false };
   let asked: unknown[][];
   let slow: Record<string, Promise<void>>;
@@ -1382,8 +1382,8 @@ describe("the two stores", () => {
       used,
       storeFor: (address, opener) => {
         asked.push([address, opener]);
-        const site = KEPT.exec(address)?.[0] ?? (KEEPS_ENGINE.on && address.startsWith("https://www.ecosia.org/") ? "the engine" : undefined);
-        return site !== undefined && (opener === undefined || KEPT.exec(opener)?.[0] === site) ? "kept" : "own";
+        const site = KEPT.exec(address)?.[1] ?? (KEEPS_ENGINE.on && address.startsWith("https://www.ecosia.org/") ? "the engine" : undefined);
+        return site !== undefined && (opener === undefined || KEPT.exec(opener)?.[1] === site) ? "kept" : "own";
       },
     });
   });
@@ -1486,6 +1486,22 @@ describe("the two stores", () => {
     // Each opens right beside the page.
     expect(browser.state().tabs.map(({ address, kept: is }) => [address, is])).toEqual([["https://shop.example/", true], ["https://weather.example/", undefined], ["https://mail.example/", undefined], ["https://shop.example/basket", true]]);
     expect(asked).toContainEqual(["https://mail.example/", "https://shop.example/"]);
+  });
+
+  it("only a window that a kept page opens on its own site is asked for as the site's own, and not one that comes from the same name without encryption", async () => {
+    const shop = await opened("https://shop.example/");
+    const sentBy = async (url: string, opener?: string): Promise<unknown> => {
+      const before = electron.made.length;
+      open(shop, url, ...(opener === undefined ? [] : [opener]));
+      await vi.waitFor(() => expect(electron.made).toHaveLength(before + 1));
+      await settled();
+      return electron.made.at(-1)?.sentBy;
+    };
+    expect(await sentBy("https://shop.example/basket")).toEqual(["owner"]);
+    expect(await sentBy("https://shop.example/basket", "http://shop.example/")).toEqual(["nobody"]);
+    expect(kept()).toEqual([true, true, true]);
+    expect(await sentBy("https://shop.example/basket", "https://advert.example/")).toEqual(["nobody"]);
+    expect(await sentBy("https://weather.example/")).toEqual(["nobody"]);
   });
 
   it("a frame of another site in a kept page doesn't pass for that page, nor does one that isn't named", async () => {
