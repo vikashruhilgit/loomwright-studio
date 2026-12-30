@@ -550,7 +550,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
               </span>
             )}
             <Button
-              variant={blocked === null && setupStop?.card === undefined ? "primary" : "secondary"}
+              variant={blocked === null && setupStop?.carded !== true ? "primary" : "secondary"}
               size="row"
               disabled={blocked !== null}
               loading={pending}

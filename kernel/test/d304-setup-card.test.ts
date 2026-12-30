@@ -212,7 +212,7 @@ describe("the card", () => {
     expect(calls("review")).toHaveLength(1);
     expect(store.prepare("SELECT count(*) FROM notifications").pluck().get()).toBe(1);
     const listed = await resumeRoutes[0]!.handler({ store, params: {}, query: {} } as unknown as ContributedRouteRequest);
-    expect((listed.body as { runs: { setup_card?: number }[] }).runs.map((r) => r.setup_card)).toEqual([cardId(), cardId()]);
+    expect((listed.body as { runs: { setup_cards?: unknown }[] }).runs.map((r) => r.setup_cards)).toEqual([[{ lane: null, card: cardId() }], [{ lane: null, card: cardId() }]]);
   });
 
   it("no card and no read while nothing stopped for the setup; none where the check isn't on or Loomwright can't review", async () => {
@@ -817,6 +817,29 @@ describe("what goes on", () => {
     expect(calls("approve")).toEqual([`approve --confirm --owner-host studio --expect ${ID} --project ${folder("L2")}`]);
     await pass();
     expect(laneCalls.map((c) => c.at(-1))).toEqual([`${RUN}-L2`]);
+  });
+
+  it("two lanes of one run, each with a change of its own: two cards, and the run names both", async () => {
+    writeLanes({ L1: refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}-L1`), L2: refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}-L2`), L3: refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}-L3`) });
+    const folder = (lane: string): string => join(lanesRootOf(resolvedPath(project), RUN), lane);
+    setReview(doc(NOTHING));
+    setReview(doc(), folder("L1"));
+    setReview(doc({ review_id: ID2 }), folder("L2"));
+    setReview(doc(NOTHING), folder("L3"));
+    await pass();
+    const by = Object.fromEntries(pendingSetupCards(store).map((c) => [c.card.lane!.lane, c.row.id]));
+    expect(Object.keys(by)).toEqual(["L1", "L2"]);
+    const listed = async (): Promise<unknown> => {
+      const { runs, going } = (await resumeRoutes[0]!.handler({ store, params: {}, query: {} } as unknown as ContributedRouteRequest)).body as Record<"runs" | "going", { setup_cards?: unknown }[]>;
+      return [...runs, ...going].map((r) => r.setup_cards);
+    };
+    expect(await listed()).toEqual([[{ lane: "L1", card: by.L1 }, { lane: "L2", card: by.L2 }]]);
+    // One answered: the other is still named, and only the answered lane starts.
+    await press("open", by.L1!);
+    await press("approve", by.L1!, { review_id: ID });
+    await pass();
+    expect(await listed()).toEqual([[{ lane: "L2", card: by.L2 }]]);
+    expect(laneCalls.map((c) => c.at(-1))).toEqual([`${RUN}-L1`]);
   });
 
   it("another project stopped by the same change goes on too, without a second press", async () => {

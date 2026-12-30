@@ -182,8 +182,8 @@ export interface PausedRunView {
   readonly held_elsewhere?: HeldElsewhere;
   /** D304: only while Loomwright stopped the run itself for its setup (a lane's is in `lane_runs`). */
   readonly setup_stop?: SetupStop;
-  /** D304: the card in Approvals that ends a setup stop of this run or of one of its lanes. */
-  readonly setup_card?: number;
+  /** D304: the cards in Approvals that end a setup stop of this run (`lane` null) and of its lanes: each may have its own. */
+  readonly setup_cards?: readonly { readonly lane: string | null; readonly card: number }[];
 }
 
 /** D129: the Tasks board column a listed run belongs in (`PausedRunView.board_column`). */
@@ -822,21 +822,20 @@ async function closeAgainRoute(req: ContributedRouteRequest): Promise<Contribute
   }
 }
 
-/** D304: each listed run that a waiting setup card names, with that card. */
+/** D304: each listed run that a waiting setup card names, with the card of each of its stops. */
 function withSetupCards(store: Store, list: ReturnType<typeof listPausedRuns>): ReturnType<typeof listPausedRuns> {
-  const cards = new Map(
-    store
-      .prepare<[string], { id: number; run: string; workspace: number }>(
-        `SELECT a.id, json_extract(w.value, '$.run_id') AS run, json_extract(a.payload_json, '$.workspace_id') AS workspace FROM approvals a, json_each(a.payload_json, '$.waiting') w
-          WHERE a.status = 'pending' AND a.requesting_session IS NULL AND json_valid(a.payload_json) AND json_extract(a.payload_json, '$.source') = ? ORDER BY a.id DESC`,
-      )
-      .all(SETUP_APPROVAL_CARD_SOURCE)
-      .map((c) => [`${c.workspace}\n${c.run}`, c.id]),
-  );
-  if (cards.size === 0) return list;
+  const rows = store
+    .prepare<[string], { id: number; run: string; lane: string | null; workspace: number }>(
+      // A lane's own card comes last, so it is the one kept: the project's card doesn't answer what only that lane's has.
+      `SELECT a.id, json_extract(w.value, '$.run_id') AS run, json_extract(w.value, '$.lane') AS lane, json_extract(a.payload_json, '$.workspace_id') AS workspace FROM approvals a, json_each(a.payload_json, '$.waiting') w
+        WHERE a.status = 'pending' AND a.requesting_session IS NULL AND json_valid(a.payload_json) AND json_extract(a.payload_json, '$.source') = ?
+        ORDER BY json_extract(a.payload_json, '$.lane') IS NOT NULL, a.id`,
+    )
+    .all(SETUP_APPROVAL_CARD_SOURCE);
+  if (rows.length === 0) return list;
   const named = (r: PausedRunView): PausedRunView => {
-    const card = cards.get(`${r.workspace_id}\n${r.run_id}`);
-    return card === undefined ? r : { ...r, setup_card: card };
+    const cards = new Map(rows.filter((c) => c.workspace === r.workspace_id && c.run === r.run_id).map((c) => [c.lane, c.id]));
+    return cards.size === 0 ? r : { ...r, setup_cards: [...cards].map(([lane, card]) => ({ lane, card })) };
   };
   return { ...list, runs: list.runs.map(named), going: list.going.map(named) };
 }

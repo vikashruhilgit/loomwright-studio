@@ -13,7 +13,7 @@ afterEach(cleanup);
 
 const run = (over: Partial<PausedRunView> = {}): PausedRunView => ({
   agent: "mason", checkout: "/work/sandbox", repo: "o/r", run_id: "automate-2026-12-30-090000", title: "Small fixes", pause_reason: "config_integrity_refused",
-  item: null, pr: null, stranded: false, blocked: null, resume_at: null, setup_stop: { why: "drift", at: null }, setup_card: 7, ...over,
+  item: null, pr: null, stranded: false, blocked: null, resume_at: null, setup_stop: { why: "drift", at: null }, setup_cards: [{ lane: null, card: 7 }], ...over,
 });
 const lane = (name: string) => ({ lane: name, run_id: null, item: null, state: "config_integrity_refused", pr: null, setup_stop: { why: "drift" as const, at: null } });
 const WAITS = "Waiting for your yes: your setup or instructions changed.";
@@ -40,12 +40,25 @@ describe("a run stopped for a changed setup", () => {
   });
 
   it("counts the lanes that one answer covers", () => {
-    expect(setupStopped(run({ setup_stop: undefined, lane_runs: [lane("L1"), lane("L2"), { lane: "L4", run_id: null, item: null, state: "running", pr: null }, lane("L3")] }))).toMatchObject({ whole: false, text: `${WAITS} One answer covers all 3 lanes.` });
+    expect(setupStopped(run({ setup_stop: undefined, setup_cards: ["L1", "L2", "L3"].map((l) => ({ lane: l, card: 7 })), lane_runs: [lane("L1"), lane("L2"), { lane: "L4", run_id: null, item: null, state: "running", pr: null }, lane("L3")] }))).toMatchObject({ whole: false, parts: [{ card: 7, text: `${WAITS} One answer covers all 3 lanes.` }] });
+  });
+
+  it("lanes with a card each are said one by one, each with its own link; one without a card is no part of them", () => {
+    draw(run({ setup_stop: undefined, setup_cards: [{ lane: "L1", card: 8 }, { lane: "L2", card: 9 }], lane_runs: [lane("L1"), lane("L2"), lane("L3")] }));
+    expect(screen.getAllByTestId("setup-stop-link").map((a) => a.getAttribute("href"))).toEqual(["#/approvals/8", "#/approvals/9"]);
+    const text = screen.getByTestId("setup-stop").textContent;
+    expect(text).toBe("Lane L1 is waiting for your yes: your setup or instructions changed. Review the change Lane L2 is waiting for your yes: your setup or instructions changed. Review the change Lane L3 stopped: your setup or instructions changed. If no card for it comes up in Approvals, resume it yourself.");
+    expect(text).not.toContain("One answer");
+  });
+
+  it("lanes that stopped for different reasons are each given their own", () => {
+    const old = { ...lane("L2"), setup_stop: { why: "cli_below_min" as const, at: null } };
+    expect(setupStopped(run({ setup_stop: undefined, setup_cards: [{ lane: "L1", card: 8 }], lane_runs: [lane("L1"), old] }))).toMatchObject({ waits: true, parts: [{ card: 8 }, { card: undefined, text: "Lane L2 stopped: the Claude tool on this computer is too old for Loomwright. Update it, then resume." }] });
   });
 
   it("asks for no yes where a yes changes nothing", () => {
-    const old = setupStopped(run({ setup_stop: { why: "cli_below_min", at: null }, setup_card: undefined }));
-    expect(old).toMatchObject({ waits: false, text: "This run stopped: the Claude tool on this computer is too old for Loomwright. Update it, then resume." });
+    const old = setupStopped(run({ setup_stop: { why: "cli_below_min", at: null }, setup_cards: undefined }));
+    expect(old).toMatchObject({ waits: false, parts: [{ text: "This run stopped: the Claude tool on this computer is too old for Loomwright. Update it, then resume." }] });
     expect(setupStopped(run({ setup_stop: undefined }))).toBeUndefined();
   });
 

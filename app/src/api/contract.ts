@@ -4500,8 +4500,8 @@ export interface PausedRunView {
   readonly held_elsewhere?: HeldElsewhere;
   /** D304: only while Loomwright stopped the run itself for its setup (a lane's is on its row in `lane_runs`). */
   readonly setup_stop?: RunSetupStop;
-  /** D304: the card in Approvals that answers a setup stop of this run or its lanes. */
-  readonly setup_card?: number;
+  /** D304: the cards in Approvals that answer a setup stop of this run (`lane` null) and of its lanes: each may have its own. */
+  readonly setup_cards?: readonly { readonly lane: string | null; readonly card: number }[];
 }
 
 /** D298: which run has the items a paused run has left (`kernel/src/automate/held-elsewhere.ts`). */

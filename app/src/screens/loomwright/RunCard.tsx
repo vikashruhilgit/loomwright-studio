@@ -60,7 +60,7 @@ function NeedLine({ api, workspace, need }: { readonly api: TabProps["api"]; rea
       {need.kind === "parked" ? (
         <>
           {need.setup !== undefined ? <SetupStopLines stopped={need.setup} /> : need.reason === CLAIMED_ELSEWHERE && !need.stranded ? <HeldElsewhereLines held={need.held} /> : <span>{parkedWords(need)}</span>}{" "}
-          {need.setup?.card !== undefined ? null : queue("Resume in Queue")}
+          {need.setup?.carded === true ? null : queue("Resume in Queue")}
         </>
       ) : need.kind === "question" ? (
         <>
