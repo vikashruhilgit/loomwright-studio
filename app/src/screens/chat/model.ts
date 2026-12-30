@@ -14,7 +14,7 @@ import type { StatusState } from "../../components/StatusDot/StatusDot";
 import { liveStoreFor } from "../../store/react";
 import type { ResourceName } from "../../store/resources";
 import type { ResourceError } from "../../store/store";
-import { dateTimeText, timeText } from "../../components/format";
+import { countText, dateTimeText, timeText } from "../../components/format";
 
 export const WRIGHT = "wright";
 
@@ -160,7 +160,7 @@ export function pageSent(item: { readonly source: string; readonly status: strin
 /** "about 240 words": the count is a program's, so it isn't given to the last word. */
 export function aboutWords(n: number): string {
   const step = n < 20 ? 1 : n < 1_000 ? 10 : 100;
-  return `about ${(Math.round(n / step) * step).toLocaleString("en-US")} ${n === 1 ? "word" : "words"}`;
+  return `about ${countText(Math.round(n / step) * step)} ${n === 1 ? "word" : "words"}`;
 }
 
 /**
