@@ -417,14 +417,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   /** Held with the key that menus use, and nothing that makes it a letter. */
   const menuChord = (input: Input): boolean => (platform === "win32" ? input.control && !input.meta : input.meta && !input.control) && !input.alt;
 
-  /** A keyboard of other letters names its own. With the menus' key such a key means what a Latin one has in its place. */
-  const letterOf = ({ key, code }: Input): string => (/^[\x20-\x7e]+$/.test(key) ? key : code.replace(/^(?:Key|Digit)/, "")).toLowerCase();
   const leavingBy = (input: Input, key: string): Leaving | undefined => (input.shift || (platform === "win32" && key !== "m") || (platform === "linux" && key === "h") ? undefined : LEAVING[key]);
 
   function onKey(event: { preventDefault(): void }, input: Input, tab: Tab): void {
     if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter")) pressedIn(tab.page);
     if (input.type !== "keyDown" || !menuChord(input)) return;
-    const key = letterOf(input);
+    const key = input.key.toLowerCase();
     const leaving = leavingBy(input, key);
     if (leaving !== undefined) {
       event.preventDefault();
@@ -774,7 +772,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         const key = input.key.toLowerCase();
         const chord = menuChord(input);
         // The question on quitting takes the keyboard from the page, so the rest of a long press comes here. It must not answer it.
-        if (input.isAutoRepeat && chord && leavingBy(input, letterOf(input)) !== undefined) return event.preventDefault();
+        if (input.isAutoRepeat && chord && leavingBy(input, key) !== undefined) return event.preventDefault();
         // Pasting and the like belong to what was being typed in the page.
         if (performance.now() < droppedUntil && !(chord && NOT_TYPING.test(key))) {
           event.preventDefault();

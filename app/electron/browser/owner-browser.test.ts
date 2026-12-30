@@ -135,7 +135,7 @@ const request = (contentsId: number, url: string, resourceType = "mainFrame"): P
   new Promise((answer) => (electron.hooks.store.web.get("onBeforeRequest") as Listener)({ webContentsId: contentsId, url, resourceType } as never, answer as never));
 const press = (contents: (typeof electron.made)[number], input: Record<string, unknown>): boolean => {
   let stopped = false;
-  contents.emit("before-input-event", { preventDefault: () => (stopped = true) }, { type: "keyDown", meta: false, control: false, alt: false, shift: false, isAutoRepeat: false, code: "", ...input });
+  contents.emit("before-input-event", { preventDefault: () => (stopped = true) }, { type: "keyDown", meta: false, control: false, alt: false, shift: false, isAutoRepeat: false, ...input });
   return stopped;
 };
 
@@ -484,15 +484,6 @@ describe("the keys for leaving", () => {
     expect(inStudio({ key: "q", meta: true, isAutoRepeat: true })).toBe(true);
     expect(inStudio({ key: "q", meta: true })).toBe(false);
     expect(inStudio({ key: "q", isAutoRepeat: true })).toBe(false);
-  });
-  it("they and Studio's own keys work on a keyboard of other letters", async () => {
-    const contents = await opened();
-    expect(press(contents, { key: "\u0439", code: "KeyQ", meta: true })).toBe(true);
-    expect(left).toEqual(["quit"]);
-    expect(press(contents, { key: "\u043b", code: "KeyK", meta: true })).toBe(true);
-    expect(window.webContents.sent).toMatchObject([{ keyCode: "k" }]);
-    // Where Latin letters lie elsewhere, the letter counts and not its place.
-    expect(press(contents, { key: "a", code: "KeyQ", meta: true })).toBe(false);
   });
   it("Windows has one for minimising alone", async () => {
     browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", leave: (how) => void left.push(how), platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
