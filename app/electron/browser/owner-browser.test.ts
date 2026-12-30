@@ -1550,6 +1550,25 @@ describe("the two stores", () => {
       expect(redirect(shop, "https://elsewhere.example/", "will-navigate")).toBe(false);
       expect(browser.tabs("kept")).toEqual([{ id: 1, address: "https://shop.example/" }]);
     });
+    it("also in a tab that has a page already, where Chromium tells of the stop first", async () => {
+      const shop = await opened("https://shop.example/");
+      browser.act({ do: "open", tab: 1, words: "https://shop.example/out" });
+      await settled();
+      expect(redirect(shop, "https://elsewhere.example/")).toBe(true);
+      shop.emit("did-stop-loading");
+      await settled();
+      await settled();
+      expect([kept(), shop.destroyed, electron.made.at(-1)?.loads]).toEqual([[undefined], true, ["https://elsewhere.example/"]]);
+    });
+    it("isn't said to be on its way once nothing came of it", async () => {
+      const shop = await opened("https://shop.example/");
+      shop.emit("did-start-loading");
+      await ask("studio-kept-tabs", shop.id, "https://mail.example/nothing");
+      expect(browser.tabs("kept")).toEqual([{ id: 1, address: "https://shop.example/", headed: ["mail.example"] }]);
+      shop.emit("did-stop-loading");
+      shop.emit("did-start-loading");
+      expect(browser.tabs("kept")).toEqual([{ id: 1, address: "https://shop.example/" }]);
+    });
     it("gives way to an address the owner types in the same moment", async () => {
       const shop = await opened("https://shop.example/");
       expect(redirect(shop, "https://elsewhere.example/")).toBe(true);

@@ -496,6 +496,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     event.preventDefault();
     const { url } = event;
     const { sent } = tab;
+    // Chromium tells of the stop before the timer: that isn't an address that nothing came of.
+    sent.going = false;
     // Not from inside the event of the page that this ends. Unless the owner has sent the tab elsewhere since.
     setTimeout(() => tab.page === page && tab.sent === sent && byId(tab.id) === tab && void load(tab, url, stores.own), 0);
   }
@@ -638,6 +640,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       "did-stop-loading",
       update(() => {
         tab.loading = false;
+        if (!contents.isLoadingMainFrame()) page.way = undefined;
         // Stopped, a file, or answered with nothing: the page from before is still the one in use.
         if (page.there && tab.sent?.going === true && tab.sent.arrived === undefined && !contents.isLoadingMainFrame()) tab.sent = tab.sent.before;
         // Stopped, or answered with nothing, before there was a page.
@@ -976,7 +979,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     },
     session: (name) => (stores[name].session ??= lockStore(stores[name])),
     tabs: (name) => tabs.filter((tab) => tab.store.name === name && tab.address !== "").map(({ id, address, sent, loading, page }) => {
-      const headed = [...(sent !== undefined && sent.arrived === undefined ? [hostOf(sent.from)] : []), ...(loading && page?.heading !== undefined ? [page.heading] : [])];
+      const headed = [...(sent !== undefined && sent.arrived === undefined ? [hostOf(sent.from)] : []), ...(loading ? (page?.way?.hosts.slice(-1) ?? []) : [])];
       return { id, address, ...(headed.length > 0 ? { headed } : {}) };
     }),
     dropAnswers: (name, theirs) => {

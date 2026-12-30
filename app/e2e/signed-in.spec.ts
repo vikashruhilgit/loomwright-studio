@@ -238,6 +238,11 @@ test("a new tab stays kept only when a page of the same site opens it", async ()
   await start();
   await signIn(SHOP);
   await signIn(MAIL);
+  // The same for an address the owner types in a tab that has a page: neither site has anything to do with the other.
+  const typed = await go(`${SHOP}basket`);
+  await act({ do: "open", tab: typed, words: `${SHOP}out` });
+  await there(typed, `${MAIL}basket`);
+  expect([(await shown()).at(-1), sent.at(-1)]).toEqual([`${MAIL}basket ordinary`, "mail.test/basket "]);
   /** Presses the link in the page or in the frame inside it, and answers how the basket was asked for. */
   const press = async (address: string, frame: boolean): Promise<string> => {
     await go(address);
