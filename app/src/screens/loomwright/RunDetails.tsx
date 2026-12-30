@@ -11,6 +11,8 @@ import { safe } from "../settings/model";
 import { AnswerItem } from "./ProjectSettings";
 import type { TabProps } from "./ProjectTabs";
 import { RunMetrics } from "./RunMetrics";
+import { ItemReviewers, useRunReviewers } from "./RunReviewers";
+import type { ReviewersRead } from "./RunReviewers";
 import { readManagerAnswers, readRunDetail, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note, ReadNote } from "./parts";
@@ -20,7 +22,8 @@ import type { Run } from "./runs-model";
 
 const CHECK_WORDS: Readonly<Record<LoomwrightRunItem["check"], string>> = { open: "Not done", done: "Done", skipped: "Skipped", abandoned: "Abandoned" };
 
-function ItemRow({ api, item }: { readonly api: TabProps["api"]; readonly item: LoomwrightRunItem }) {
+function ItemRow({ api, workspace, item, reviewers }: { readonly api: TabProps["api"]; readonly workspace: number; readonly item: LoomwrightRunItem; readonly reviewers: ReviewersRead }) {
+  const own = item.prs.filter((pr) => pr.kind === "item");
   return (
     <li className="loomwright-item" data-testid="loomwright-automate-item" data-check={item.check} data-current={item.current ? "true" : undefined}>
       <span className="loomwright-quiet">{item.reason === null ? CHECK_WORDS[item.check] : `${CHECK_WORDS[item.check]}: ${safe(item.reason)}`}</span>
@@ -45,6 +48,9 @@ function ItemRow({ api, item }: { readonly api: TabProps["api"]; readonly item: 
       <span className="loomwright-quiet loomwright-item-evidence" data-testid="loomwright-automate-brief">
         {item.brief === null ? "No job recorded" : `Job: ${safe(item.brief)}`}
       </span>
+      {own.map((pr) => (
+        <ItemReviewers key={pr.url} read={reviewers} workspace={workspace} pr={pr.number} only={own.length === 1} />
+      ))}
     </li>
   );
 }
@@ -178,6 +184,7 @@ function LaneRuns({ api, workspace, run }: { readonly api: TabProps["api"]; read
 
 /** Everything a run opens to. A live card already shows its id and lanes, so it leaves them out here. */
 export function RunOpened({ api, workspace, run, pollMs, finished, id }: { readonly api: TabProps["api"]; readonly workspace: number; readonly run: Run; readonly pollMs: number; readonly finished: boolean; readonly id: string }) {
+  const reviewers = useRunReviewers(api, workspace, run);
   return (
     <div className="lw-runs-opened" id={id}>
       <div className="lw-runs-facts loomwright-quiet">
@@ -190,7 +197,7 @@ export function RunOpened({ api, workspace, run, pollMs, finished, id }: { reado
       ) : (
         <ul className="loomwright-items" aria-label={`Items of ${safe(run.run_id)}`}>
           {run.items.map((item, index) => (
-            <ItemRow key={`${item.path}-${index}`} api={api} item={item} />
+            <ItemRow key={`${item.path}-${index}`} api={api} workspace={workspace} item={item} reviewers={reviewers} />
           ))}
         </ul>
       )}

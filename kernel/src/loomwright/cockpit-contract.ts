@@ -88,6 +88,8 @@ export interface CockpitReport {
   /** Whether it may run with the host switch on; `"unknown"` when the source does not say. */
   readonly host_mode_safe: boolean | "unknown";
   readonly scope: string | null;
+  /** The values a caller fills in before a run, each a `<name>` in `args`; absent when it takes none. */
+  readonly needs_input?: readonly string[];
 }
 
 /** A guarded action: a script under the install that acts on rows of a report. */
@@ -308,6 +310,8 @@ function parseReport(entry: Raw, where: string, installPath: string, drop: DropN
     typical_seconds: f.integer("typical_seconds"),
     host_mode_safe: hostModeSafe,
     scope: f.string("scope"),
+    // A wrong-typed value (noted) keeps the report out of the plain runs: its args may hold a placeholder.
+    ...(entry.needs_input === undefined ? {} : { needs_input: f.strings("needs_input") }),
   };
 }
 
@@ -788,6 +792,8 @@ export interface ResolvedCockpitContract {
   readonly cockpit_status: CockpitStatus;
   readonly commands: readonly ResolvedCommandEffect[];
   readonly reports: readonly Sourced<CockpitReport>[];
+  /** Reports that take input: never part of a refresh; run by the reader that knows what to fill in (D294). */
+  readonly input_reports: readonly Sourced<CockpitReport>[];
   readonly actions: readonly Sourced<CockpitAction>[];
   readonly setup: (Omit<CockpitSetup, "modules"> & { readonly modules: readonly Sourced<CockpitSetupModule>[]; readonly source: CockpitSource }) | null;
   readonly signals: readonly Sourced<CockpitSignal>[];
@@ -810,7 +816,7 @@ const NOTHING_DECLARED: LoomwrightCockpitFields = Object.freeze({
   dropped: Object.freeze([]),
 });
 
-const copyReport = (r: CockpitReport, source: CockpitSource): Sourced<CockpitReport> => ({ ...r, args: [...r.args], source });
+const copyReport = (r: CockpitReport, source: CockpitSource): Sourced<CockpitReport> => ({ ...r, args: [...r.args], ...(r.needs_input === undefined ? {} : { needs_input: [...r.needs_input] }), source });
 const copyAction = (a: CockpitAction, source: CockpitSource): Sourced<CockpitAction> => ({ ...a, args: [...a.args], needs_input: [...a.needs_input], source });
 const copySignal = (s: CockpitSignal, source: CockpitSource): Sourced<CockpitSignal> => ({ ...s, resolve: { ...s.resolve, args: [...s.resolve.args] }, source });
 
@@ -858,11 +864,13 @@ export function resolveCockpitContract(contract: CockpitContractInput): Resolved
     source,
   });
 
+  const allReports = pick(cockpit.reports, pinned?.reports, copyReport);
   return {
     plugin_version: version,
     cockpit_status: cockpitStatus,
     commands,
-    reports: pick(cockpit.reports, pinned?.reports, copyReport),
+    reports: allReports.filter((r) => r.needs_input === undefined),
+    input_reports: allReports.filter((r) => r.needs_input !== undefined),
     actions: pick(cockpit.actions, pinned?.actions, copyAction),
     setup: cockpit.setup !== null ? setupFrom(cockpit.setup, "contract") : pinned?.setup ? setupFrom(pinned.setup, "pinned") : null,
     signals: pick(cockpit.signals, pinned?.signals, copySignal),

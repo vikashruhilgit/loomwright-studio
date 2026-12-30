@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287"
+  | "d286" | "d287" | "d294"
   | "brain"
   | "notifications"
   | "approvals"
@@ -388,7 +388,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
+  { method: "GET", path: "/loomwright/workspaces/:id/pr-reviewers", origin: "d294" },
   { method: "GET", path: "/loomwright/doing", origin: "d286" },
+  { method: "GET", path: "/loomwright/doing/step", origin: "d286" },
   { method: "GET", path: "/loomwright/doing/ask", origin: "d287" },
   { method: "POST", path: "/loomwright/doing/ask", origin: "d287" },
   { method: "POST", path: "/loomwright/doing/ask/stop", origin: "d287" },
@@ -3023,7 +3025,9 @@ export interface ContractRouteMap {
   "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
   "POST /away/keep": Route<NoQuery, undefined, AwayResponse>;
   "GET /loomwright/overview": Route<NoQuery, undefined, LoomwrightOverviewResponse>;
+  "GET /loomwright/workspaces/:id/pr-reviewers": Route<LoomwrightPrReviewersQuery, undefined, LoomwrightPrReviewersResponse>;
   "GET /loomwright/doing": Route<LoomwrightDoingQuery, undefined, LoomwrightDoingResponse>;
+  "GET /loomwright/doing/step": Route<LoomwrightDoingStepQuery, undefined, LoomwrightDoingStepResponse>;
   "GET /loomwright/doing/ask": Route<LoomwrightDoingQuery, undefined, LoomwrightDoingAskResponse>;
   "POST /loomwright/doing/ask": Route<undefined, LoomwrightDoingAskBody, LoomwrightDoingAskStarted>;
   "POST /loomwright/doing/ask/stop": Route<undefined, undefined, LoomwrightDoingAskStarted>;
@@ -5170,6 +5174,263 @@ export interface LoomwrightDoingFeature {
   readonly apart: "no_run_ids" | "copies" | null;
 }
 
+// The parts Loomwright's other reports fill (`kernel/src/loomwright/doing-parts.ts`), each one project's own.
+
+export interface LoomwrightDoingCount {
+  readonly id: string;
+  readonly count: number;
+}
+
+/** A time or a token count over the runs that recorded one. */
+export interface LoomwrightDoingMeasure {
+  readonly runs: number;
+  readonly median: number | null;
+  readonly total: number | null;
+}
+
+export interface LoomwrightDoingStep {
+  readonly id: string;
+  readonly name: string | null;
+  readonly what_for: string | null;
+  /** Loomwright's own answer: `as_expected`, `not_as_expected`, `not_enough_runs`, `no_rule`, `no_data`. */
+  readonly answer: string;
+  readonly rule: { readonly expected: string | null; readonly at_least: number | null } | null;
+  readonly judged: number | null;
+  readonly met: number | null;
+  /** Runs that left a record of this step. */
+  readonly recorded: number | null;
+  /** Runs per outcome, the ones with a count. */
+  readonly outcomes: readonly LoomwrightDoingCount[];
+  /** null: not recorded. */
+  readonly repeated: { readonly runs: number; readonly total: number | null; readonly of: number | null } | null;
+  readonly asked: { readonly runs: number; readonly total: number | null; readonly of: number | null } | null;
+  readonly seconds: LoomwrightDoingMeasure | null;
+  /** What the time also holds: other steps, or `owner_waits`. */
+  readonly seconds_include: readonly string[];
+  readonly tokens_context: LoomwrightDoingMeasure | null;
+  readonly tokens_output: LoomwrightDoingMeasure | null;
+}
+
+export interface LoomwrightDoingSteps {
+  readonly workspace_id: number;
+  readonly status: string;
+  readonly error: string | null;
+  readonly min_runs: number | null;
+  /** Loomwright chose its limits, it did not measure them. */
+  readonly limits_chosen: boolean;
+  readonly runs: number | null;
+  readonly first: string | null;
+  readonly last: string | null;
+  readonly steps: readonly LoomwrightDoingStep[];
+}
+
+/** One run behind a step's figures. */
+export interface LoomwrightDoingStepRun {
+  readonly run_id: string | null;
+  readonly item: string | null;
+  readonly lane: string | null;
+  /** An https address, or null. */
+  readonly pr: string | null;
+  readonly picked_at: string | null;
+  readonly outcome: string;
+  /** `met`, `not_met` or `not_judged`. */
+  readonly rule: string;
+  readonly repeats: number | null;
+  readonly asked: number | null;
+  readonly seconds: number | null;
+  readonly tokens_context: number | null;
+  readonly tokens_output: number | null;
+}
+
+/** A sum over the rounds that reported one; `total` null: none did. */
+export interface LoomwrightDoingSum {
+  readonly total: number | null;
+  readonly known: number | null;
+  readonly rounds: number | null;
+}
+
+export interface LoomwrightDoingReviewer {
+  readonly role: string;
+  readonly provider: string | null;
+  readonly model: string | null;
+  readonly runs: number | null;
+  readonly rounds_ran: number | null;
+  readonly rounds_did_not_run: number | null;
+  readonly did_not_run: readonly LoomwrightDoingCount[];
+  readonly raised: number | null;
+  readonly survived: number | null;
+  readonly refuted: number | null;
+  readonly not_checked: number | null;
+  readonly fixed: number | null;
+  readonly only_this: number | null;
+  readonly only_survived_and_fixed: number | null;
+  readonly tokens: LoomwrightDoingSum;
+  readonly seconds: LoomwrightDoingSum;
+  readonly verdict: string | null;
+}
+
+export interface LoomwrightDoingReviewers {
+  readonly workspace_id: number;
+  readonly status: string;
+  readonly error: string | null;
+  readonly setting: string;
+  readonly runs_recorded: number | null;
+  readonly runs_both: number | null;
+  readonly runs_second_did_not_run: number | null;
+  readonly verdict: { readonly status: string; readonly text: string | null };
+  readonly reviewers: readonly LoomwrightDoingReviewer[];
+  /** Loomwright's own sentences on what the figures do and don't show. */
+  readonly notes: readonly string[];
+}
+
+/** Runs of one self-review outcome, and what PR review then found in them. `state` says why a number is null. */
+export interface LoomwrightDoingLater {
+  readonly state: string;
+  readonly runs: number | null;
+  /** Runs left out: no PR review on record, or it did not run. */
+  readonly no_data: number | null;
+  readonly not_run: number | null;
+  readonly with_problem: number | null;
+  readonly share_percent: number | null;
+  readonly confirmed: number | null;
+  readonly fixed: number | null;
+}
+
+export interface LoomwrightDoingAfterMerge {
+  readonly state: string;
+  readonly settled: number | null;
+  readonly reverted: number | null;
+  readonly followed_by_fix: number | null;
+  readonly pending: number | null;
+  readonly limit: string | null;
+}
+
+export interface LoomwrightDoingMisses {
+  readonly workspace_id: number;
+  readonly status: string;
+  readonly min_runs: number | null;
+  readonly after_merge_days: number | null;
+  /** Self-review said pass: what it missed. */
+  readonly passed: LoomwrightDoingLater & { readonly after_merge: LoomwrightDoingAfterMerge };
+  /** Self-review ended with problems it knew of: never a miss. */
+  readonly escalated: LoomwrightDoingLater & { readonly after_merge: LoomwrightDoingAfterMerge };
+  readonly not_run: number | null;
+  readonly switched_off: number | null;
+  readonly not_finished: number | null;
+  readonly months: readonly { readonly month: string | null; readonly passed: LoomwrightDoingLater; readonly escalated: LoomwrightDoingLater }[];
+}
+
+export interface LoomwrightDoingRoundCount {
+  readonly state: string;
+  readonly prs: number | null;
+  readonly zero: number | null;
+  readonly one: number | null;
+  readonly two: number | null;
+  readonly three_or_more: number | null;
+  readonly total: number | null;
+  readonly average: number | null;
+}
+
+export interface LoomwrightDoingRounds {
+  readonly workspace_id: number;
+  readonly status: string;
+  readonly min_runs: number | null;
+  readonly rounds: LoomwrightDoingRoundCount;
+  /** Self-review's own rounds: shown apart, never added to `rounds`. */
+  readonly self_rounds: LoomwrightDoingRoundCount;
+  readonly escalated: { readonly state: string; readonly prs: number | null; readonly escalated: number | null };
+  /** Merged PRs the checkout's history shows, and those with no review record. */
+  readonly merged: { readonly state: string; readonly prs: number | null; readonly no_data: number | null };
+  readonly causes: {
+    readonly state: string;
+    readonly with_cause: number | null;
+    readonly unknown: number | null;
+    readonly each: readonly LoomwrightDoingCount[];
+    readonly most_common: readonly string[];
+    readonly oldest: string | null;
+    readonly newest: string | null;
+  };
+  readonly months: readonly { readonly month: string | null; readonly rounds: LoomwrightDoingRoundCount }[];
+}
+
+/** The trial of the check before planning: its state and counts. Never what it found. */
+export interface LoomwrightDoingTrial {
+  readonly workspace_id: number;
+  readonly status: string;
+  readonly trial: string;
+  readonly finished: boolean | null;
+  readonly answer: string | null;
+  readonly judged: number | null;
+  readonly marked: number | null;
+  readonly waiting: number | null;
+  readonly stops_right: number | null;
+  readonly stops_wrong: number | null;
+  readonly misses: number | null;
+  readonly not_checked: number | null;
+  readonly invalid: number | null;
+  readonly unreadable: number | null;
+  /** Marks still missing for an answer. */
+  readonly needed_items: number | null;
+  readonly needed_stops: number | null;
+  readonly ends_at: number | null;
+  readonly count_started_again: boolean | null;
+}
+
+/** One reviewer on one PR (`kernel/src/loomwright/pr-reviewers.ts`). null: the report has no number for it. */
+export interface LoomwrightPrReviewer {
+  readonly role: string;
+  readonly providers: readonly { readonly provider: string | null; readonly model: string | null }[];
+  readonly rounds_ran: number | null;
+  readonly rounds_did_not_run: number | null;
+  readonly did_not_run: readonly LoomwrightDoingCount[];
+  readonly raised: number | null;
+  readonly survived: number | null;
+  readonly refuted: number | null;
+  readonly not_checked: number | null;
+  readonly fixed: number | null;
+  readonly only_this: number | null;
+  readonly only_survived_and_fixed: number | null;
+  readonly tokens: LoomwrightDoingSum;
+  readonly seconds: LoomwrightDoingSum;
+}
+
+/** One PR's two reviewers: `line` is the folded row's words and `text` the sentence, both Loomwright's own. */
+export interface LoomwrightPrReviewers {
+  readonly pr: number;
+  readonly status: string;
+  readonly line: string | null;
+  readonly text: string | null;
+  readonly runs: number | null;
+  readonly rounds: number | null;
+  readonly rounds_both_ran: number | null;
+  readonly reviewers: readonly LoomwrightPrReviewer[];
+}
+
+/** `GET /loomwright/workspaces/:id/pr-reviewers?prs=1,2` (D294). `state` says why `prs` is empty when it isn't `ok`. */
+export interface LoomwrightPrReviewersResponse {
+  readonly workspace_id: number;
+  readonly state: "ok" | "no_report" | "kill_switch" | "failed";
+  readonly reason: string | null;
+  readonly plugin_version: string | null;
+  readonly prs: readonly LoomwrightPrReviewers[];
+  readonly notes: readonly string[];
+}
+
+export interface LoomwrightPrReviewersQuery {
+  readonly prs: string;
+}
+
+/** `GET /loomwright/doing/step?workspace=<id>&step=<id>`: the runs behind one step, newest first. */
+export interface LoomwrightDoingStepResponse {
+  readonly workspace_id: number;
+  readonly step: string;
+  readonly runs: readonly LoomwrightDoingStepRun[];
+}
+export interface LoomwrightDoingStepQuery {
+  readonly workspace: string;
+  readonly step: string;
+}
+
 /** `GET /loomwright/doing` (`kernel/src/loomwright/doing.ts`): how Loomwright is doing, from its own stored reports. */
 export interface LoomwrightDoingResponse {
   /** Every saved project, whatever `workspace` asks for. */
@@ -5180,6 +5441,12 @@ export interface LoomwrightDoingResponse {
   readonly features: readonly LoomwrightDoingFeature[];
   /** Loomwright's verdict rule in its own words; one per wording. */
   readonly rules: readonly string[];
+  /** Each project's own, for the ones whose report was read. Never added. */
+  readonly steps: readonly LoomwrightDoingSteps[];
+  readonly reviewers: readonly LoomwrightDoingReviewers[];
+  readonly misses: readonly LoomwrightDoingMisses[];
+  readonly rounds: readonly LoomwrightDoingRounds[];
+  readonly trials: readonly LoomwrightDoingTrial[];
 }
 
 /** `POST /loomwright/doing/ask` (D287): `digest` is that of the text the owner was shown (`sends.digest`). */

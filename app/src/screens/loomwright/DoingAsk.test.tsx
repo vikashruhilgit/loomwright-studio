@@ -22,6 +22,11 @@ const view = (projects = [project(1), LW]): LoomwrightDoingResponse => ({
   totals: [],
   features: [{ id: "risk", name: "Risk check", about: null, together: { activity: "ran", ran: 47, caught: 28, last_used: null }, apart: null, parts: [{ workspace_id: 1, state: "on", state_reason: null, runs_when: null, activity: "ran", problem: null, ran: 47, runs_on_record: 60, caught: 28, last_used: null, cost: null, verdict: null, months: null, counted_in: null }] }],
   rules: [],
+  steps: [],
+  reviewers: [],
+  misses: [],
+  rounds: [],
+  trials: [],
 });
 const opinion = (over: Partial<LoomwrightDoingAsk> = {}): LoomwrightDoingAsk => ({ id: 3, model: "opus", status: "done", outcome: null, started_at: AT, ended_at: AT, findings: [{ finding: "Keep <b>it</b>", why: "It catches often.", figures: [FIGURE] }, { finding: "It may cost a lot", why: "", figures: [] }], tokens: 4200, figures_changed: false, ...over });
 const asked = (over: Partial<LoomwrightDoingAskResponse> = {}): LoomwrightDoingAskResponse => ({ sends: { text: "THE WHOLE TEXT\nline two", digest: "d1", figures: [{ id: "F1", feature: "risk", text: FIGURE }] }, running: null, opinion: null, failed: null, ...over });
