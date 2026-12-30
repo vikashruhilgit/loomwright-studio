@@ -122,17 +122,21 @@ describe("a session's prompt is only text", () => {
     expect(request).not.toContain(INSIDE);
   }, 60_000);
 
-  it("the program obeys the switch that such a session gets, and lists no skill then", async () => {
-    const skillsListed = async (more: Readonly<Record<string, string | undefined>>): Promise<boolean> => {
+  // The words go as one plain string here, so nothing but the switch holds.
+  it("the program obeys the switch that such a session gets: the words alone, and no list of skills", async () => {
+    const asked = async (words: string, more: Readonly<Record<string, string | undefined>>): Promise<string> => {
       requests = [];
       const env = { PATH: process.env.PATH, HOME: join(root, "home"), ANTHROPIC_API_KEY: KEY, ANTHROPIC_BASE_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ...more };
-      const session = query({ prompt: "Hello", options: { cwd: join(root, "ws"), env, model: "claude-haiku-4-5", settingSources: [], tools: ["Skill"], plugins: [{ type: "local", path: plugin }], persistSession: false } });
+      const session = query({ prompt: words, options: { cwd: join(root, "ws"), env, model: "claude-haiku-4-5", settingSources: [], tools: ["Skill"], plugins: [{ type: "local", path: plugin }], persistSession: false } });
       for await (const message of session) void message;
       expect(requests).toHaveLength(1);
-      return requests.join().includes("MADEUP-SKILL-IS-LISTED");
+      return requests.join();
     };
-    expect(await skillsListed({})).toBe(true);
-    expect(await skillsListed(ONLY_THE_PROMPT)).toBe(false);
+    expect(await asked("Hello", {})).toContain("MADEUP-SKILL-IS-LISTED");
+    const request = await asked(WORDS, ONLY_THE_PROMPT);
+    expect(request).toContain(written(WORDS));
+    expect(request).not.toContain("MADEUP-SKILL-IS-LISTED");
+    expect(request).not.toContain(INSIDE);
   }, 60_000);
 });
 

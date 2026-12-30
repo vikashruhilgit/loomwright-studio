@@ -681,10 +681,13 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] The real screen lock and real sleep: the tests only send Studio the same signals. Check in a build that has kept tabs on. With them: a real finger, and a video with sound that outlasts five minutes.
 - **Not tried:** what happens after a finger is added or removed, with the lid closed, or after several wrong fingers. Apple's documentation says the first makes the files useless for good.
 
+### D301: a session's prompt is only text
+
+- [x] **Whether the bundled CLI obeys `CLAUDE_CODE_DISABLE_ATTACHMENTS`** ([D301](decisions/D301.md)). Yes on 2.1.284. `kernel/test/prompt-is-text.test.ts` asks the program itself in every run of the tests.
+
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
 
 - **Checked 2026-12-27:** on GitHub's Windows machine only. The [evidence](evidence/windows-wsl2-2026-12-27.md) has the results.
-- [x] **Whether the bundled CLI obeys `CLAUDE_CODE_DISABLE_ATTACHMENTS`** ([D301](decisions/D301.md)). Yes on 2.1.284. `kernel/test/prompt-is-text.test.ts` asks the program itself in every run of the tests.
 - [x] **Whether a launch really turns the PowerShell tool off.** On a Mac, yes: `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` and `disallowedTools` each remove it from what the bundled CLI offers the model ([evidence](evidence/powershell-tool-off-probe.md)).
 - [ ] The same on a Windows PC, where that tool may be on by default. The gate refuses it by name either way, which is tested.
 - [ ] Whether Studio's Linux stays up for days on a real computer, through sleep, sign-out and a Windows update.
