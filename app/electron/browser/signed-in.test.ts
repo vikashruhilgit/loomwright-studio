@@ -47,6 +47,7 @@ function jarOf(name: string, did: string[]) {
       mine.held = [];
       did.push(`${name} empties`);
     }),
+    hold: vi.fn(() => () => void did.push(`${name} lets go`)),
     onChange: (listener: () => void) => void (tell = listener),
   };
   return {
@@ -108,6 +109,7 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
       did.push(`tabs ${ids.join()} close`);
     }),
     heard: () => heard,
+    dropAnswers: vi.fn(),
   };
   const publicBrowser = { clearProfile: vi.fn(async () => undefined) };
   const sites = createSignedInSites({ tabs, jars: { own: own.jar, kept: kept.jar }, publicBrowser, wallet, on, againMs: 0 });
@@ -463,6 +465,22 @@ describe("I'm signed in", () => {
     expect(listed()).toMatchObject([{ name: "shop.test", site: "shop.test", through: ["login.test"], address: "https://www.shop.test/account" }]);
     expect(sites.sites()).toMatchObject([{ name: "shop.test" }]);
   });
+  it("leaves a tab with another name under the same ending where it is, and says that it is there", async () => {
+    const { sites, visit, list } = atShop();
+    visit(2, "https://stranger.shop.test/", "stranger.shop.test");
+    expect(await sites.keep(1)).toEqual({ ...kept, left: true });
+    expect(list().map((tab) => tab.store)).toEqual(["kept", "own"]);
+  });
+  it("uses one blank page in each store for all of it", async () => {
+    const { sites, jar, own, did } = atShop();
+    expect(await sites.keep(1)).toEqual(kept);
+    expect([own.hold, jar.hold].map((hold) => hold.mock.calls.length)).toEqual([1, 1]);
+    expect(did.slice(-2)).toEqual(["own lets go", "kept lets go"]);
+    // After a failure as well.
+    own.all.mockRejectedValueOnce(new Error("made-up"));
+    expect(await sites.keep(1)).toMatchObject({ kept: false });
+    expect(did.filter((one) => one === "own lets go")).toHaveLength(2);
+  });
   it("asks for the finger first when others are saved, and keeps those", async () => {
     const { sites, wallet, file } = atShop([cookie({ domain: "mail.test" })], [{ ...MAIL, through: [] }]);
     expect(await sites.keep(1)).toEqual(kept);
@@ -670,8 +688,8 @@ describe("answers that come late, or in another order", () => {
     now();
     expect([await first, sites.locked(), wallet.open.mock.calls.length]).toEqual([refused("locked"), true, 0]);
   });
-  it("a site kept while it is being signed out of is kept anew", async () => {
-    const { sites, visit, ownSite, wallet, store, file } = setUp([cookie({ value: "older" })]);
+  it("signing out takes the ordinary tab along that waits to be kept, too", async () => {
+    const { sites, visit, ownSite, ownStore, wallet, store, file } = setUp([cookie({ value: "older" })]);
     await sites.unlock();
     visit(1, "https://shop.test/", "shop.test");
     ownSite([cookie({ value: "newer" })]);
@@ -683,8 +701,8 @@ describe("answers that come late, or in another order", () => {
     const again = sites.keep(1);
     await settle();
     now();
-    expect([await out, await again]).toEqual([{ ok: true }, kept]);
-    expect([store()[0]?.value, file()?.[0]?.value, sites.sites().length]).toEqual(["newer", "newer", 1]);
+    expect([await out, await again]).toEqual([{ ok: true }, refused("failed")]);
+    expect([store(), ownStore(), file(), sites.sites()]).toEqual([[], [], undefined, []]);
   });
   it("one that can't be signed out of comes back alone", async () => {
     const { sites, wallet, visit, ownSite, listed } = setUp([cookie(), cookie({ domain: "mail.test" })], [SHOP, { ...MAIL, through: [] }]);
@@ -920,11 +938,32 @@ describe("signing out of one site", () => {
     beenOn(2, "mail.test");
     did.length = 0;
     expect(await sites.signOutOf("shop.test")).toEqual({ ok: true });
-    expect(did).toEqual(["seal", "tabs 1 close", "kept clears"]);
-    expect(list().map((tab) => tab.id)).toEqual([2, 3]);
+    expect(did.slice(0, 3)).toEqual(["seal", "tabs 3,1 close", "kept clears"]);
+    expect(list().map((tab) => tab.id)).toEqual([2]);
     // What only this site had brought goes along.
     for (const cookies of [file(), store()]) expect(cookies?.map((c) => c.domain)).toEqual(["mail.test"]);
     expect([listed()?.map((one) => one.name), sites.locked(), sites.storeFor("https://shop.test/")]).toEqual([["mail.test"], false, "own"]);
+  });
+  it("signs out of a second sign-in in the ordinary tabs too, and leaves the sites it went through", async () => {
+    const { sites, ownSite, ownStore, tabs, visit, list } = two();
+    visit(1, "https://shop.test/", "shop.test");
+    ownSite([cookie({ value: "second" }), cookie({ domain: "login.test" })]);
+    await sites.unlock();
+    expect(await sites.keep(1)).toEqual(refused("already"));
+    expect(await sites.signOutOf("shop.test")).toEqual({ ok: true });
+    expect([list(), ownStore().map((c) => c.domain)]).toEqual([[], ["login.test"]]);
+    // What is still under way in either store counts no more.
+    for (const store of ["own", "kept"] as const) {
+      const [, theirs] = tabs.dropAnswers.mock.calls.find(([name]) => name === store) ?? [];
+      expect(["www.shop.test", "news.test"].map((host) => theirs?.(host))).toEqual([true, false]);
+    }
+  });
+  it("says so when a sign-in may be left in the ordinary tabs", async () => {
+    const { sites, own, file } = two();
+    await sites.unlock();
+    own.clear.mockRejectedValue(new Error("made-up"));
+    expect(await sites.signOutOf("shop.test")).toEqual({ ok: true, left: true });
+    expect(file()?.map((c) => c.domain)).toEqual(["mail.test"]);
   });
   it("locks when it can't be sure that the store is clear, and the others are in the file", async () => {
     const unsure: ((it: ReturnType<typeof setUp>) => void)[] = [({ jar }) => jar.clear.mockResolvedValue(undefined), ({ jar, site }) => jar.clear.mockImplementation(async () => site([cookie({ value: "renewed" }), cookie({ domain: "mail.test" })])), ({ jar }) => jar.clear.mockRejectedValue(new Error("made-up")), ({ origins }) => void (origins.kept = undefined)];
@@ -962,5 +1001,20 @@ describe("signing out of one site", () => {
 
 it("groups hosts by who owns them", () => {
   expect(siteOf("shop.com.")).not.toBe(siteOf("evil.com."));
+  // Each of these belongs to somebody else, as in Chromium.
+  expect(["a.github.io", "b.a.github.io", "a.web.tr", "a.id.au", "github.io", "co.uk"].map(siteOf)).toEqual(["a.github.io", "a.github.io", "a.web.tr", "a.id.au", "github.io", "co.uk"]);
   expect(["www.shop.test", ".shop.test", "a.b.shop.co.uk", "127.0.0.1", "::1", "localhost", "news.com"].map(siteOf)).toEqual(["shop.test", "shop.test", "shop.co.uk", "127.0.0.1", "::1", "localhost", "news.com"]);
+});
+
+it("a kept tab stays kept on its own site, and where the sign-in went through only if the owner chose the address", async () => {
+  const { sites } = setUp([cookie(), cookie({ domain: "mail.test" })], [SHOP, { ...MAIL, through: [] }]);
+  const follows = (from: string, to: string): boolean[] => [false, true].map((byLink) => sites.mayFollow(from, to, byLink));
+  expect(follows("https://shop.test/", "https://shop.test/a")).toEqual([false, false]);
+  await sites.unlock();
+  expect(follows("https://shop.test/", "https://www.shop.test/a")).toEqual([true, true]);
+  expect(follows("https://shop.test/", "https://login.test/")).toEqual([true, false]);
+  expect(follows("https://login.test/", "https://shop.test/")).toEqual([true, true]);
+  // Another kept site is another site.
+  for (const to of ["https://mail.test/", "https://news.test/", "about:blank"]) expect(follows("https://shop.test/", to)).toEqual([false, false]);
+  expect(follows("https://news.test/", "https://news.test/a")).toEqual([false, false]);
 });

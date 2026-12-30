@@ -132,6 +132,10 @@ export function wordsFor(action: KeptTabsAction, at: string, answer: KeptTabsAns
   const failed = (title: string, body: string): Words => ({ kind: "failed", title, body });
   const name = "name" in action ? action.name : at;
   const to = named ? ` to ${name}` : "";
+  if (answer.ok && action.do === "sign-out") {
+    if (answer.left !== true) return undefined;
+    return failed(named ? `You may still be signed in to ${name}` : "You may still be signed in to a site", "The kept sign-in is gone, but another of your tabs may still be signed in there. Signing out of everything ends that too.");
+  }
   if (answer.ok) {
     const more = [
       ...(answer.left === true ? [`Another of your tabs may still be signed in${named ? to : " there"} without the lock. Signing out of everything ends that too.`] : []),

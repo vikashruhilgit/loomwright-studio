@@ -68,6 +68,42 @@ describe("reading and writing", () => {
     expect(await jarOf(made).put([])).toBe(0);
     expect(electron.made).toHaveLength(1);
   });
+  it("shares one page while it is held, also between calls at once, and closes it after", async () => {
+    let of = store();
+    const jar = createCookieJar(() => of as never);
+    electron.answer.mockResolvedValue({ cookies: [] });
+    const letGo = [jar.hold(), jar.hold()];
+    await Promise.all([jar.all(), jar.all()]);
+    await jar.put([cookie()]);
+    expect(electron.made).toMatchObject([{ closed: false, loads: ["about:blank"] }]);
+    // Not one that failed, nor one of a store that was given up.
+    electron.answer.mockRejectedValueOnce(new Error("made-up"));
+    await expect(jar.all()).rejects.toThrow();
+    await jar.all();
+    of = store();
+    await jar.all();
+    expect(electron.made.map((page) => page.closed)).toEqual([true, true, false]);
+    letGo[0]?.();
+    letGo[0]?.();
+    await jar.all();
+    expect(electron.made.map((page) => page.closed)).toEqual([true, true, false]);
+    letGo[1]?.();
+    expect(electron.made[2]?.closed).toBe(true);
+    await jar.all();
+    expect(electron.made.map((page) => page.closed)).toEqual([true, true, true, true]);
+  });
+  it("a call that outlasts the holding ends with a page that is closed", async () => {
+    const jar = jarOf(store());
+    let answer = (_: unknown): void => undefined;
+    electron.answer.mockReturnValue(new Promise((done) => (answer = done)));
+    const letGo = jar.hold();
+    const late = jar.all();
+    await new Promise((done) => setTimeout(done, 0));
+    letGo();
+    answer({ cookies: [] });
+    await late;
+    expect(electron.made).toMatchObject([{ closed: true }]);
+  });
   it("holds the page's view as long as the call takes, and no longer", async () => {
     // Electron ends the page of a view that JavaScript has cleaned up, in the middle of whatever it does.
     setFlagsFromString("--expose-gc");

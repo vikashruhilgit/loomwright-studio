@@ -1,8 +1,8 @@
 // The cookies of one store in memory, read and written exactly (D263). Electron's own cookie calls leave out which surrounding site a
 // cookie is tied to. Written back without that, it can take the place of the site's own cookie of the same name.
 //
-// - So they go through Chromium's debugging calls, on a blank page of Studio's own that lives for one call. No site is ever loaded in
-//   it, and no debugging connection is ever made to a site's page.
+// - So they go through Chromium's debugging calls, on a blank page of Studio's own that lives for one call, or for one step that makes
+//   several (`hold`), because each new page takes a while. No site is ever loaded in it, and no debugging connection is ever made to a site's page.
 // - Nothing here is logged: cookies are as good as passwords.
 import { WebContentsView } from "electron";
 import type { Session } from "electron";
@@ -32,13 +32,15 @@ export interface CookieJar {
   clear(origins: readonly string[]): Promise<void>;
   /** Everything goes. Fails if something is left. */
   empty(): Promise<void>;
+  /** From now until the answer is called, all calls share one blank page. */
+  hold(): () => void;
   /** Tells of every cookie that is added, changed or gone. */
   onChange(listener: () => void): void;
 }
 
 const CLEAR_TRIES = 20;
 const CLEAR_WAIT_MS = 50;
-/** The blank page goes after this in any case, also when Chromium never answers. Longer than anyone waits for the answer (`signed-in.ts`). */
+/** The blank page goes this long after the last call began, also when Chromium never answers. Longer than anyone waits for the answer (`signed-in.ts`). */
 const PAGE_MS = 20_000;
 
 export const hostOf = (cookie: Pick<JarCookie, "domain">): string => cookie.domain.replace(/^\./, "");
@@ -70,23 +72,60 @@ type Ask = (call: string, given?: Record<string, unknown>) => Promise<unknown>;
 
 /** `store` hands out the session with everything it is held to. */
 export function createCookieJar(store: () => Session): CookieJar {
-  async function asking<T>(work: (ask: Ask) => Promise<T>): Promise<T> {
-    const view = new WebContentsView({ webPreferences: { session: store(), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  interface Blank {
+    readonly of: Session;
+    readonly ask: Promise<Ask>;
+    /** Puts its end off. */
+    stay(): void;
+    close(): void;
+    gone(): boolean;
+  }
+  let holders = 0;
+  let shared: Blank | undefined;
+  function open(of: Session): Blank {
+    const view = new WebContentsView({ webPreferences: { session: of, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     const page = view.webContents;
     inUse.add(view);
+    let timer: NodeJS.Timeout | undefined;
     const close = (): void => {
+      clearTimeout(timer);
       inUse.delete(view);
       if (!page.isDestroyed()) page.close({ waitForBeforeUnload: false });
     };
-    const timer = setTimeout(close, PAGE_MS);
-    try {
+    const ready = async (): Promise<Ask> => {
       page.setWindowOpenHandler(() => ({ action: "deny" }));
       await page.loadURL("about:blank");
       page.debugger.attach("1.3");
-      return await work((call, given) => page.debugger.sendCommand(call, given));
+      return (call, given) => page.debugger.sendCommand(call, given);
+    };
+    return {
+      of,
+      ask: ready(),
+      stay: () => {
+        clearTimeout(timer);
+        timer = setTimeout(close, PAGE_MS);
+      },
+      close,
+      gone: () => page.isDestroyed(),
+    };
+  }
+  async function asking<T>(work: (ask: Ask) => Promise<T>): Promise<T> {
+    const of = store();
+    // One that a call failed on, that is gone or that belongs to a store given up isn't used again.
+    const blank = shared?.of === of && !shared.gone() ? shared : open(of);
+    if (holders > 0 && shared !== blank) {
+      shared?.close();
+      shared = blank;
+    }
+    blank.stay();
+    try {
+      return await work(await blank.ask);
+    } catch (error) {
+      if (shared === blank) shared = undefined;
+      blank.close();
+      throw error;
     } finally {
-      clearTimeout(timer);
-      close();
+      if (shared !== blank) blank.close();
     }
   }
   const all = (): Promise<readonly JarCookie[]> =>
@@ -119,6 +158,18 @@ export function createCookieJar(store: () => Session): CookieJar {
         await new Promise((done) => setTimeout(done, CLEAR_WAIT_MS));
         await own.clearData();
       }
+    },
+    hold: () => {
+      holders += 1;
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        holders -= 1;
+        if (holders > 0) return;
+        shared?.close();
+        shared = undefined;
+      };
     },
     onChange: (listener) => void store().cookies.on("changed", listener),
   };

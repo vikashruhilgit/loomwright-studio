@@ -31,7 +31,12 @@ const PAGES: Readonly<Record<string, string>> = {
   "/advert": `<iframe src="http://advert.test/inner" style="width:100%;height:300px"></iframe>`,
   "/letter": `<iframe sandbox="allow-scripts allow-popups" srcdoc='${link(`${SHOP}basket`)}' style="width:100%;height:300px"></iframe>`,
   "/inner": link(`${SHOP}basket`),
+  "/to-out": link(`${SHOP}out`),
+  "/to-on": link(`${SHOP}on`),
+  "/on": `<script>location.replace("${MAIL}basket")</script>`,
 };
+/** Lets the server answer what was asked of `/late`. */
+let answerLate: (() => void)[] = [];
 let server: Server;
 /** `host/path cookies` of every request. */
 let sent: string[] = [];
@@ -47,6 +52,8 @@ test.beforeAll(async () => {
     const signIn = url.pathname === "/sign-in" ? { "Set-Cookie": [`lasting=${MARKER}; Max-Age=86400; HttpOnly; SameSite=Strict`, `short=${MARKER}`] } : {};
     // Cookies that keep coming, as many as the page can ask for.
     if (url.pathname === "/more") return void res.writeHead(200, { "Set-Cookie": `${url.search.slice(1)}=${MARKER}; Max-Age=86400; HttpOnly` }).end();
+    if (url.pathname === "/late") return void answerLate.push(() => void res.writeHead(200, { "Set-Cookie": `late=${MARKER}; Max-Age=86400` }).end());
+    if (url.pathname === "/out") return void res.writeHead(302, { Location: `${MAIL}basket` }).end();
     if (url.pathname === "/busy") return void res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `lasting=${MARKER}; Max-Age=86400` }).end(`<!doctype html><script>let n = 0; const go = () => fetch("/more?n" + (n++ % 50)).then(go, go); for (let i = 0; i < 30; i++) go();</script>`);
     res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "max-age=3600", ...signIn });
     res.end(`<!doctype html><title>${url.hostname}</title>${PAGES[url.pathname] ?? `<h1>${MARKER}</h1><input id="q"><script>localStorage.setItem("kept", "${MARKER}")</script>`}`);
@@ -56,6 +63,7 @@ test.beforeAll(async () => {
 test.afterAll(() => void server.close());
 test.beforeEach(() => {
   sent = [];
+  answerLate = [];
   output = "";
   profile = mkdtempSync(join(tmpdir(), "studio-tabs-e2e-"));
 });
@@ -199,6 +207,32 @@ test("signing out of one site leaves the other's tab as it is, and takes everyth
   expect(await held()).toEqual(["mail.test lasting"]);
 });
 
+test("an answer that comes after a site has left a store brings no cookie back", async () => {
+  await start();
+  const ask = `void fetch("/late", { method: "POST", keepalive: true })`;
+  const late = async (): Promise<void> => {
+    await expect.poll(() => answerLate.length).toBe(1);
+  };
+  const answered = async (): Promise<void> => {
+    for (const answer of answerLate.splice(0)) answer();
+    await new Promise((done) => setTimeout(done, 1_500));
+  };
+  const id = await go(`${SHOP}sign-in`);
+  await inPage(`${SHOP}sign-in`, ask);
+  await late();
+  expect(await call("keep", id)).toEqual({ kept: true, saved: true, left: false, also: [] });
+  await answered();
+  expect(await held("own")).toEqual([]);
+
+  await there(id, `${SHOP}sign-in`);
+  await signIn(MAIL);
+  await inPage(`${SHOP}sign-in`, ask);
+  await late();
+  expect(await call("signOutOf", "shop.test")).toEqual({ ok: true });
+  await answered();
+  expect([await held(), await held("own")]).toEqual([["mail.test lasting", "mail.test short"], []]);
+});
+
 test("a new tab stays kept only when a page of the same site opens it", async () => {
   await start();
   await signIn(SHOP);
@@ -226,6 +260,11 @@ test("a new tab stays kept only when a page of the same site opens it", async ()
   // Pages with nothing of their own in the way of the press.
   expect(await press(`${SHOP}links`, false)).toBe(signedInAt("shop.test"));
   expect(await press(`${SHOP}to-mail`, false)).toBe("mail.test/basket ");
+  // Sent on from the same site to another one, by its server or by its page: there the tab is an ordinary one.
+  for (const way of ["to-out", "to-on"]) {
+    expect(await press(`${SHOP}${way}`, false), way).toBe("mail.test/basket ");
+    await expect.poll(async () => (await shown()).at(-1), { message: way }).toBe(`${MAIL}basket ordinary`);
+  }
   expect(await press(`${SHOP}advert`, true)).toBe("shop.test/basket ");
   expect(await press(`${SHOP}letter`, true)).toBe("shop.test/basket ");
   expect(await press("http://advert.test/inner", false)).toBe("shop.test/basket ");

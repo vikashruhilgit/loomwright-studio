@@ -85,12 +85,14 @@ export interface OwnerBrowser {
   readonly origins: (store: TabStore) => readonly string[] | undefined;
   /** The store was emptied, so its origins no longer matter. Ignored while it has a tab, which can have stored something since. */
   readonly emptied: (store: TabStore) => void;
-  /** The hosts the tab was on or headed for in its present store, each with its first and its last turn. Undefined when there were too many. Never for the window or a log. */
+  /** The hosts the tab was on in its present store or came through on the way there, each with its first and its last turn. Undefined when there were too many. Never for the window or a log. */
   readonly visits: (tab: number) => ReadonlyMap<string, Visit> | undefined;
   /** The store itself, with everything its pages are held to. */
   readonly session: (store: TabStore) => Session;
   /** The store's tabs with their whole addresses, in their order. Never for the window or a log. */
   readonly tabs: (store: TabStore) => readonly { readonly id: number; readonly address: string }[];
+  /** What these hosts still have to answer in this store counts no more: it is dropped, cookies and all. A request can outlive the page that made it. */
+  readonly dropAnswers: (store: TabStore, theirs: (host: string) => boolean) => void;
   /** Loads the tab's address again in the other store, as a new page. */
   readonly move: (tab: number, into: TabStore) => void;
   /** Adds a tab behind the others that loads its address once the owner picks it. Its id, or undefined when there is no room. */
@@ -128,6 +130,11 @@ export interface OwnerBrowserOptions {
    * it. One that isn't named, and any page in an ordinary tab, gets an ordinary tab without a question. Missing: everything is ordinary.
    */
   readonly storeFor?: (address: string, opener?: string) => TabStore;
+  /**
+   * Whether a kept tab that Studio sent to `from` stays kept when it is sent on to `to` before the owner has done anything in it.
+   * `byLink`: a page chose `from`, not the owner. If not, `to` loads in an ordinary tab. Missing: it stays.
+   */
+  readonly mayFollow?: (from: string, to: string, byLink: boolean) => boolean;
   /** The owner's own mouse or keys in a kept page. What a page does by itself isn't told. */
   readonly used?: () => void;
   /** For the tests. */
@@ -144,6 +151,9 @@ interface Store {
   /** Bumped when it is ended, so that a start in progress doesn't outlive that. */
   ends: number;
   readonly origins: Set<string>;
+  /** Requests that aren't answered yet, with the host each goes to, and those whose answer is to be dropped. */
+  readonly asked: Map<number, string>;
+  readonly dropped: Set<number>;
 }
 
 interface Page {
@@ -156,6 +166,8 @@ interface Page {
   /** The host it is on its way to, and why that was refused. */
   heading: string | undefined;
   refusal: BrowserReason | undefined;
+  /** The last request for a page of its own, and the hosts that one was sent through. They count as visits once it arrives. */
+  way: { readonly request: number; readonly hosts: string[] } | undefined;
   /** A notice was shown since the owner last pressed something in it. */
   noted: boolean;
   /** When the owner last clicked or typed in it. */
@@ -172,9 +184,17 @@ interface Page {
   heldBack: { readonly address: string; readonly opener: string; readonly at: number } | undefined;
 }
 
+/** Where Studio itself sent a tab. Until the owner presses something in the page that came of it, whatever moves the tab on belongs to that way. */
+interface Sent {
+  readonly from: string;
+  readonly byLink: boolean;
+  arrived: boolean;
+}
+
 interface Tab {
   readonly id: number;
   store: Store;
+  sent: Sent | undefined;
   visits: Map<string, Visit>;
   turn: number;
   page: Page | undefined;
@@ -196,13 +216,13 @@ const refuse = (address: string): BrowserReason | undefined => refuseAddress(add
 const told = (reason: BrowserReason | OwnTabReason): OwnTabReason => OWN_TAB_REASONS.find((known) => known === reason) ?? "could-not-load";
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, search, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", used = () => undefined, mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
   let open: number | undefined;
   let nextId = 1;
-  const newStore = (name: TabStore): Store => ({ name, renewed: 0, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set() });
+  const newStore = (name: TabStore): Store => ({ name, renewed: 0, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set(), asked: new Map(), dropped: new Set() });
   const stores: Readonly<Record<TabStore, Store>> = { own: newStore("own"), kept: newStore("kept") };
   let wanted: unknown = null;
   let covered = false;
@@ -340,7 +360,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   }
 
   /** Everything a store's pages are held to. No session of a store is handed out without it. */
-  function lockStore({ name, renewed, origins }: Store): Session {
+  function lockStore({ name, renewed, origins, asked, dropped }: Store): Session {
     const store = session.fromPartition(renewed === 0 ? PARTITIONS[name] : `${PARTITIONS[name]}-${renewed}`, { cache: false });
     store.setPermissionRequestHandler((contents, permission, decide, { isMainFrame }) => decide(permission === "clipboard-sanitized-write" && isMainFrame && mayCopy(contents)));
     store.setPermissionCheckHandler(() => false);
@@ -365,21 +385,28 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       page.heading = page.refusal === undefined ? hostOf(details.url) : undefined;
       if (page.heading === undefined) return answer({ cancel: true });
       const { hostname, port, protocol } = new URL(details.url);
-      const turn = tab === undefined ? 0 : (tab.turn += 1);
+      if (page.way !== undefined && page.way.request === details.id) page.way.hosts.push(hostname);
+      else page.way = { request: details.id, hosts: [hostname] };
       // The proxy judges it again when it connects. Here only so that the owner is told why.
       void vet(hostname, Number(port || (protocol === "https:" ? 443 : 80))).then((judged) => {
         if (!judged.ok) page.refusal = judged.reason;
-        else if (tab?.page === page) {
-          seen(origins, details.url);
-          visited(tab, hostname, turn);
-        }
+        else if (tab?.page === page) seen(origins, details.url);
         answer({ cancel: !judged.ok });
       });
     });
     store.webRequest.onBeforeSendHeaders((details, answer) => {
-      answer({ cancel: unasked(details.requestHeaders) !== undefined });
+      const cancel = unasked(details.requestHeaders) !== undefined;
+      if (!cancel) asked.set(details.id, hostOf(details.url));
+      answer({ cancel });
     });
+    const over = ({ id }: { readonly id: number }): void => {
+      asked.delete(id);
+      dropped.delete(id);
+    };
+    store.webRequest.onCompleted(over);
+    store.webRequest.onErrorOccurred(over);
     store.webRequest.onHeadersReceived((details, answer) => {
+      if (dropped.has(details.id)) return answer({ cancel: true });
       if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame" && details.resourceType !== "object") return answer({});
       const headers = Object.entries(details.responseHeaders ?? {});
       const valuesOf = (header: string): string[] => headers.filter(([name]) => name.toLowerCase() === header).flatMap(([, values]) => values);
@@ -447,8 +474,18 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     noteOfPage(tab, reason);
   }
 
+  /** Before the owner has done anything in it, a kept tab can be sent on only to where `mayFollow` allows. Elsewhere it goes on as an ordinary tab. */
+  function follows(tab: Tab, page: Page, event: { readonly url: string; readonly defaultPrevented?: boolean; preventDefault(): void }): void {
+    if (event.defaultPrevented === true || tab.page !== page || tab.store !== stores.kept || tab.sent === undefined || mayFollow(tab.sent.from, event.url, tab.sent.byLink)) return;
+    event.preventDefault();
+    const { url } = event;
+    // Not from inside the event of the page that this ends.
+    setTimeout(() => tab.page === page && byId(tab.id) === tab && void load(tab, url, stores.own), 0);
+  }
   function pressedIn(page: Page | undefined): void {
     if (page === undefined) return;
+    const tab = byContents(page.id);
+    if (tab?.sent?.arrived === true) tab.sent = undefined;
     page.pressed = page.copies = performance.now();
     page.noted = page.asked = false;
   }
@@ -510,7 +547,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       },
     });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -548,8 +585,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       keyboard = "page";
       tellSoon();
     });
-    contents.on("will-navigate", (event) => stays(tab, event));
-    contents.on("will-redirect", (event) => event.isMainFrame && stays(tab, event));
+    contents.on("will-navigate", (event) => {
+      stays(tab, event);
+      follows(tab, page, event);
+    });
+    contents.on("will-redirect", (event) => {
+      if (!event.isMainFrame) return;
+      stays(tab, event);
+      follows(tab, page, event);
+    });
     contents.on("will-frame-navigate", (event) => {
       if (!event.isMainFrame && !/^(https?|about|data|blob):/i.test(event.url)) event.preventDefault();
     });
@@ -590,8 +634,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         if (open === tab.id) next.arrived = true;
         else next = undefined;
       }
-      // Going back may ask for nothing, and is a visit all the same.
-      if (live() && /^https?:/i.test(address)) visited(tab, new URL(address).hostname, (tab.turn += 1));
+      // Where it was only headed for doesn't count. Going back may ask for nothing, and is a visit all the same.
+      if (live() && /^https?:/i.test(address)) {
+        const { hostname } = new URL(address);
+        for (const host of page.way?.hosts.at(-1) === hostname ? page.way.hosts : [hostname]) visited(tab, host, (tab.turn += 1));
+        page.way = undefined;
+        if (tab.sent !== undefined) tab.sent.arrived = true;
+      }
       // The line above the page goes, and the page moves up to where the owner may be about to press "Not now".
       if (live() && tab.trouble?.reason === "window" && shown?.view === view && !shown.covered) holdClicksAgain();
       update(() => {
@@ -639,7 +688,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   }
 
   /** `into`: the store to load it in. Another than the tab's own is only ever for an address the owner typed. */
-  async function load(tab: Tab, address: string, into = tab.store): Promise<void> {
+  async function load(tab: Tab, address: string, into = tab.store, sent: Sent = { from: address, byLink: false, arrived: false }): Promise<void> {
     const reason = refuse(address);
     if (reason !== undefined) {
       if (tab.page?.there !== true) tab.address = "";
@@ -652,6 +701,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       tab.title = "";
       tab.visits = new Map();
     }
+    tab.sent = sent;
     tab.waiting = false;
     tab.trouble = undefined;
     tab.loading = true;
@@ -682,7 +732,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }
     // From a kept tab, `choose` says whether the new one stays kept. From an ordinary one it never becomes so.
     const store = after?.store.name === "kept" && address !== undefined && opener !== "" ? choose(address, opener) : stores.own;
-    const tab: Tab = { id: nextId, store, visits: new Map(), turn: 0, page: undefined, address: "", title: "", loading: false, trouble: undefined, waiting: false };
+    const tab: Tab = { id: nextId, store, sent: undefined, visits: new Map(), turn: 0, page: undefined, address: "", title: "", loading: false, trouble: undefined, waiting: false };
     nextId += 1;
     const at = after === undefined ? tabs.length : tabs.indexOf(after) + 1;
     // A window a page opens on an address that isn't the web says so where the owner is, and opens nothing.
@@ -693,7 +743,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     // Who was in the page that opened it is in the new one.
     if (show && address !== undefined && keyboard === "page") next = { tab: tab.id, ofPage: true, arrived: false };
     if (address === undefined) changed();
-    else void load(tab, address);
+    else void load(tab, address, store, { from: address, byLink: opener !== "", arrived: false });
   }
 
   function end(tab: Tab): void {
@@ -774,7 +824,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       return changed();
     }
     // What failed never became a page that could be loaded again.
-    if (what === "reload" && tab.trouble?.instead === true && tab.trouble.reason !== "crashed") return void (tab.address !== "" && load(tab, tab.address));
+    if (what === "reload" && tab.trouble?.instead === true && tab.trouble.reason !== "crashed") return void (tab.address !== "" && load(tab, tab.address, tab.store, { ...(tab.sent ?? { from: tab.address, byLink: true }), arrived: false }));
     if (what === "reload") {
       tab.trouble = undefined;
       if (tab.page !== undefined) tab.page.noted = tab.page.asked = false;
@@ -901,6 +951,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     },
     session: (name) => (stores[name].session ??= lockStore(stores[name])),
     tabs: (name) => tabs.filter((tab) => tab.store.name === name && tab.address !== "").map(({ id, address }) => ({ id, address })),
+    dropAnswers: (name, theirs) => {
+      const { asked, dropped } = stores[name];
+      for (const [id, host] of asked) if (theirs(host)) dropped.add(id);
+    },
     move: (id, into) => {
       const tab = byId(id);
       if (tab !== undefined && tab.store.name !== into && tab.address !== "") void load(tab, tab.address, stores[into]);
@@ -908,7 +962,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     wait: (address) => {
       if (tabs.length >= MOST_TABS || refuse(address) !== undefined) return undefined;
       const id = nextId;
-      tabs = [...tabs, { id, store: choose(address), visits: new Map(), turn: 0, page: undefined, address, title: "", loading: false, trouble: undefined, waiting: true }];
+      tabs = [...tabs, { id, store: choose(address), sent: undefined, visits: new Map(), turn: 0, page: undefined, address, title: "", loading: false, trouble: undefined, waiting: true }];
       nextId += 1;
       changed();
       return id;
@@ -922,11 +976,14 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       store.session = undefined;
       store.renewed += 1;
       store.origins.clear();
+      store.asked.clear();
+      store.dropped.clear();
     },
     heard: () => {
       const tab = byId(open);
       if (tab?.store !== stores.kept || tab.page === undefined || shown?.covered !== false || shown.view !== tab.page.view || tab.page.contents.isDestroyed()) return false;
-      return studio()?.isFocused() === true && tab.page.contents.isCurrentlyAudible() && !tab.page.contents.isAudioMuted();
+      // Elsewhere it is no kept site that the owner listens to.
+      return choose(tab.address) === stores.kept && studio()?.isFocused() === true && tab.page.contents.isCurrentlyAudible() && !tab.page.contents.isAudioMuted();
     },
   };
 }
