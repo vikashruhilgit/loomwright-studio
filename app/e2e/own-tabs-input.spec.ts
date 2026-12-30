@@ -39,6 +39,9 @@ const FRAMED = `<iframe src="/copy" allow="clipboard-write" style="${FILL};top:0
 const SHOP = `<iframe src="http://two.test/button" style="${FILL};top:0;height:100%"></iframe><script>onmessage = (e) => { document.title = "Signed in as " + e.data; }</script>`;
 const BUTTON = `<button style="${FILL};top:0;height:100%" onclick="window.open('/sign-in', 'w', 'width=400')">Sign in</button><script>onmessage = (e) => parent.postMessage(e.data, "*");</script>`;
 const SIGN_IN = `<button style="${FILL};top:0;height:100%" onclick="window.opener.postMessage('Ada', '*'); window.close()">Yes</button>`;
+/** Opens a page with a field that wants the keyboard, a while after the click. */
+const LATE = `<button style="${FILL};top:0;height:100%" onclick="setTimeout(() => window.open('/greedy-field'), 1500)">Late</button>`;
+const FIELD = `<input id="q" autofocus style="${FILL};top:0;height:100%"><script>setInterval(() => q.focus(), 50)</script>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -46,7 +49,7 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-input-"));
-  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED, "/shop": SHOP, "/button": BUTTON, "/sign-in": SIGN_IN });
+  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED, "/late": LATE, "/greedy-field": FIELD, "/shop": SHOP, "/button": BUTTON, "/sign-in": SIGN_IN });
   kernel = await startFixtureKernel();
   app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
 });
@@ -306,4 +309,24 @@ test("a sign-in button in a frame of another site opens its window at the owner'
   await expect(list.getByRole("button", { name: "Signed in as Ada", exact: true })).toBeVisible();
   await expect(list.getByRole("button", { name: "Page /sign-in", exact: true })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Address or search" })).toHaveValue("http://one.test/shop");
+});
+
+test("a window from a page the owner has left takes neither the screen nor the keyboard", async () => {
+  const page = await app.firstWindow();
+  const input = realInput();
+  await pageAt(page, "http://one.test/");
+  const at = await pageAt(page, "http://one.test/late");
+  const list = page.getByRole("list", { name: "Tabs" });
+  await page.waitForTimeout(500);
+  await input.click(await at(0.5));
+  await list.getByRole("button", { name: "Page /", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Address or search" })).toHaveValue("http://one.test/");
+  await expect(page.getByTestId("own-page")).toHaveAttribute("data-there", "");
+  await input.click(await at(0.2));
+  await expect(list.getByRole("button", { name: "Page /greedy-field", exact: true })).toBeVisible();
+  await page.waitForTimeout(700);
+  await input.key("b");
+  await expect.poll(typed).toBe("b");
+  await expect(page.getByRole("textbox", { name: "Address or search" })).toHaveValue("http://one.test/");
+  expect(await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/greedy-field"))?.executeJavaScript("q.value") as Promise<string>)).toBe("");
 });

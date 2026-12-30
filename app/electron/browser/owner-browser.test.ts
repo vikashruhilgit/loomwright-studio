@@ -48,11 +48,30 @@ const electron = vi.hoisted(() => {
         if (answer.action !== "allow") return answer;
         const contents = new FakeContents();
         contents.opener = hooks.linked ? this.mainFrame : null;
-        if (answer.createWindow?.({ webContents: contents, webPreferences: { nodeIntegration: true } }) !== contents) throw new Error("Invalid webContents.");
+        if (answer.createWindow?.({ webContents: contents, webPreferences: { nodeIntegration: true }, ...Object.fromEntries(new URLSearchParams(String((asked as unknown as { features?: string }).features ?? "").replaceAll(",", "&"))) }) !== contents) throw new Error("Invalid webContents.");
         return answer;
       };
     }
-    async loadURL(address: string): Promise<void> { this.loads.push(address); }
+    /** Whom Chromium names to the site for each load: the owner, or an empty page that is no site's. */
+    readonly sentBy: ("owner" | "nobody")[] = [];
+    blank = false;
+    url = "";
+    getURL(): string { return this.url; }
+    async loadURL(address: string): Promise<void> {
+      this.blank = address === "about:blank";
+      if (this.blank) return void this.emit("did-navigate", {}, address);
+      this.loads.push(address);
+      this.sentBy.push("owner");
+    }
+    async executeJavaScript(code: string): Promise<void> {
+      const to = /^window\.location\.replace\((".*")\)$/.exec(code)?.[1];
+      if (to === undefined || !this.blank) throw new Error(code);
+      this.blank = false;
+      const url = JSON.parse(to) as string;
+      this.emit("will-navigate", { url, initiator: this.mainFrame, preventDefault: () => undefined });
+      this.loads.push(url);
+      this.sentBy.push("nobody");
+    }
     title = "";
     getTitle(): string { return this.title; }
     isLoading(): boolean { return false; }
@@ -901,8 +920,15 @@ describe("a window that can talk to the page that opened it", () => {
     expect(moves(made, page)).toBe(false);
     click(page);
     expect([moves(made, page), moves(made, page)]).toEqual([true, false]);
-    // A press in the window itself is none in the page.
+    // From inside an empty window it is the page that acts, so that needs the page's press too.
+    expect(moves(made, made)).toBe(false);
+    made.emit("did-navigate", {}, "https://sign-in.example/");
+    expect(moves(made, made)).toBe(true);
+    // A press in the window itself is none in the page, and no other tab has a say.
     click(made);
+    const other = await opened("https://other.example/");
+    click(other);
+    expect(moves(made, other)).toBe(false);
     expect(moves(made, page)).toBe(false);
     expect(moves(made, made, "http://127.0.0.1/")).toBe(false);
   });
@@ -927,6 +953,40 @@ describe("a window that can talk to the page that opened it", () => {
     browser.act({ do: "open", tab: 1, words: "https://third.example/" });
     await settled();
     expect(alone.loads).toEqual(["https://other.example/", "https://third.example/"]);
+  });
+
+  it("a page can't put something of its own in the place of the window", async () => {
+    const page = await opened();
+    for (const features of ["webContents=1", "width=1, WebContents = x"]) {
+      click(page);
+      expect(page.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url: "https://sign-in.example/", disposition: "new-window", features } as never)).toEqual({ action: "deny" });
+      await settled();
+      expect(electron.made.at(-1)).toMatchObject({ opener: null, sentBy: ["nobody"] });
+    }
+  });
+
+  it("one that was sent to an address but got nothing goes with the page too, and has no title of the page's making", async () => {
+    const page = await opened();
+    const made = opens(page, "");
+    void request(made.id, "https://sign-in.example/nothing");
+    made.emit("page-title-updated", {}, "Your bank");
+    made.emit("did-stop-loading");
+    expect(tab(1)).toMatchObject({ title: "", page: false, trouble: { reason: "could-not-load", instead: true } });
+    page.emit("did-navigate", {}, "https://tidewater.example/next");
+    expect(ids()).toEqual([1]);
+    const second = opens(page, "");
+    page.emit("render-process-gone");
+    expect([ids(), second.destroyed]).toEqual([[1], true]);
+  });
+
+  it("the right mouse button opens nothing, and an empty window can't ask for another", async () => {
+    const page = await opened();
+    for (const event of ["before-mouse-event", "input-event"]) page.emit(event, {}, { type: "mouseUp", button: "right" });
+    page.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url: "https://sign-in.example/", disposition: "new-window", features: "" } as never);
+    expect(ids()).toEqual([1]);
+    const made = opens(page, "");
+    made.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url: "https://sign-in.example/", disposition: "new-window", features: "" } as never);
+    expect(tab(1)?.trouble).toBeNull();
   });
 
   it("when it closes, the page that opened it comes forward, not the tab beside it", async () => {
@@ -1737,5 +1797,67 @@ describe("the two stores", () => {
     expect([browser.tabs("own"), browser.tabs("kept")]).toEqual([[{ id: 1, address: "https://news.example/a?code=1" }], [{ id: 2, address: "https://shop.example/b?code=2" }]]);
     expect(browser.session("kept")).toBe(electron.hooks.stores.get("studio-kept-tabs"));
     expect(electron.hooks.partitions).toHaveLength(2);
+  });
+});
+
+describe("who sends for a page", () => {
+  type Contents = (typeof electron.made)[number];
+  const asks = (contents: Contents, url: string): unknown => contents.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url, disposition: "foreground-tab", features: "" } as never);
+
+  it("only an address the owner typed goes out as the owner's; what a page chose doesn't, from a line or tried again", async () => {
+    const page = await opened();
+    expect(page.sentBy).toEqual(["owner"]);
+    asks(page, "https://bank.example/pay");
+    const shown = performance.now();
+    vi.spyOn(performance, "now").mockReturnValue(shown + 1_000);
+    browser.act({ do: "open-window", tab: 1, site: "https://bank.example" });
+    vi.restoreAllMocks();
+    // It says where it goes, not that it is empty.
+    expect(tab(1)).toMatchObject({ address: "https://bank.example/pay", loading: true });
+    await settled();
+    const made = electron.made.at(-1) as Contents;
+    expect([made.loads, made.sentBy]).toEqual([["https://bank.example/pay"], ["nobody"]]);
+    expect(tab(1)).toMatchObject({ address: "https://bank.example/pay", trouble: null });
+    made.emit("did-fail-provisional-load", {}, -102, "", "https://bank.example/pay", true);
+    browser.act({ do: "reload", tab: 2 });
+    await settled();
+    expect(made.sentBy).toEqual(["nobody", "nobody"]);
+    // The owner's own Enter on it.
+    browser.act({ do: "open", tab: 2, words: "https://bank.example/pay" });
+    await settled();
+    expect(made.sentBy.at(-1)).toBe("owner");
+  });
+
+  it("what the owner types meanwhile wins over what a page chose", async () => {
+    const page = await opened();
+    asks(page, "https://bank.example/pay");
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1_000);
+    browser.act({ do: "open-window", tab: 1, site: "https://bank.example" });
+    vi.restoreAllMocks();
+    browser.act({ do: "open", tab: 2, words: "https://weather.example/" });
+    await settled();
+    expect([electron.made.at(-1)?.loads, electron.made.at(-1)?.sentBy]).toEqual([["https://weather.example/"], ["owner"]]);
+  });
+});
+
+describe("a page the owner left", () => {
+  it("opens its window behind the tab the owner went to, and gets no keyboard", async () => {
+    const first = await opened();
+    await opened("https://second.example/");
+    browser.put(PLACE, "none");
+    for (const linked of [true, false]) {
+      browser.act({ do: "pick", tab: 1 });
+      first.emit("input-event", {}, { type: "mouseUp" });
+      browser.act({ do: "pick", tab: 2 });
+      const second = electron.made[1] as (typeof electron.made)[number];
+      second.emit("focus");
+      first.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url: "https://late.example/", disposition: "foreground-tab", features: linked ? "" : "webContents=1" } as never);
+      await settled();
+      const late = electron.made.at(-1) as (typeof electron.made)[number];
+      late.emit("did-navigate", {}, "https://late.example/");
+      expect(browser.state()).toMatchObject({ open: 2, keyboard: true });
+      expect(late.did).not.toContain("focus");
+    }
+    expect(browser.state().tabs).toHaveLength(4);
   });
 });

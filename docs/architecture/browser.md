@@ -221,7 +221,9 @@ The main process also remembers which sites a store's pages and frames asked for
 - **An empty one** isn't shown. It says "Opening…" until a page from the web is in it, and after four seconds that Studio doesn't show it. An address the page gives it without loading anything counts for nothing. It is one of the 30 tabs, and it closes when the page that opened it goes.
 - **Neither page can swap the other.** The window can't send the page behind it elsewhere: the sandbox policy forbids it. The page can send its window somewhere until that has shown its first page, and after that only right after the owner's press in the page: Electron says which page moves another, and Studio refuses the rest.
 - **The link ends** when the owner types an address in either tab, or moves one to those that stay signed in: the next page is a new one.
-- **When it closes,** the tab that opened it comes forward. No page can bring its own tab forward.
+- **When it closes,** the tab that opened it comes forward. No page can bring its own tab forward, and a window from a page the owner has left opens behind the tab they went to.
+
+**Who sent for a page.** Chromium tells a site whether the owner, the site's own page or another site sent for its page, and holds back `SameSite=Strict` cookies from other sites. `loadURL` always says the owner. So `load` uses it for typed addresses only. A page's own window is Chromium's, and anything else a page chose starts from an empty page that belongs to no site (`startsFor`). `e2e/own-tabs-windows.spec.ts` shows which cookies come along.
 
 Two linked pages can still send each other messages and close each other, and two of the same site can read and change each other. No real sign-in was tried, only made-up pages that work the same way.
 

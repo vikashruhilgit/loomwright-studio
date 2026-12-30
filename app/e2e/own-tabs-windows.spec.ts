@@ -27,6 +27,15 @@ const PAGES = {
     <a id="link" target="_blank" href="${SIGN_IN}" style="display:block;height:36px">link</a>`,
   "/sign-in": `<h1>Sign in</h1>${button("yes", "opener.postMessage('Ada', '*'); window.close()")}`,
   "/next": "<h1>Next</h1>",
+  "/cookies": "<h1>Cookies</h1>",
+  "/echo": "<h1>Echo</h1>",
+  "/leads": `${button("cross", "window.open('http://two.test/echo')")}
+    ${button("cut", "window.open('http://two.test/echo', '_blank', 'noopener')")}
+    ${button("onward", "window.open('/to-two')")}
+    ${button("late", "setTimeout(() => window.open('http://two.test/next'), 1200)")}
+    ${button("own", "window.open('/echo')")}
+    <a id="link" target="_blank" href="http://two.test/echo" style="display:block;height:36px">link</a>
+    <a id="ownLink" target="_blank" href="/echo" style="display:block;height:36px">own link</a>`,
 };
 let app: ElectronApplication;
 let kernel: FixtureKernel;
@@ -168,4 +177,67 @@ test("an address the owner types in the window ends the link", async () => {
   expect(await inside("/next", "opener === null")).toBe(true);
   expect(await inside("/shop", "w.closed")).toBe(true);
   await expect.poll(all).toEqual(["/shop", "/next"]);
+});
+
+async function type(address: string): Promise<void> {
+  await field().fill(address);
+  await field().press("Enter");
+  await expect(field()).toHaveValue(address);
+  await expect(box()).toHaveAttribute("data-there", "");
+}
+
+test("a site gets the cookies it keeps from other sites only from the owner's typing or its own pages", async () => {
+  await type("http://two.test/cookies");
+  await type("http://two.test/echo");
+  expect(pages.brought.splice(0)).toEqual(["lax strict"]);
+  const opened = async (id: string): Promise<string[]> => {
+    await press("/leads", id);
+    await expect(tab("Page /echo")).toBeVisible();
+    await expect(box()).toHaveAttribute("data-there", "");
+    await page.getByRole("button", { name: "Close Page /echo" }).click();
+    await expect(tab("Page /echo")).toHaveCount(0);
+    await page.waitForTimeout(700);
+    return pages.brought.splice(0);
+  };
+  await type("http://one.test/leads");
+  for (const id of ["cross", "cut", "onward", "link"]) expect([id, await opened(id)]).toEqual([id, ["lax"]]);
+  // Held back, and opened at the owner's word.
+  await inside("/leads", "window.open('http://two.test/echo'); 1");
+  await expect(page.getByTestId("own-note")).toContainText("It leads to http://two.test");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Open it" }).click();
+  await expect(tab("Page /echo")).toBeVisible();
+  await expect(box()).toHaveAttribute("data-there", "");
+  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeDisabled();
+  expect(pages.brought.splice(0)).toEqual(["lax"]);
+  // The address that stands there, typed by the owner.
+  await type("http://two.test/echo");
+  await expect.poll(() => pages.brought.splice(0)).toEqual(["lax strict"]);
+  await page.getByRole("button", { name: "Close Page /echo" }).click();
+  await page.waitForTimeout(700);
+  await type("http://two.test/leads");
+  for (const id of ["own", "ownLink"]) expect([id, await opened(id)]).toEqual([id, ["lax strict"]]);
+});
+
+test("a window from a page the owner has left opens behind the tab they went to", async () => {
+  await type("http://one.test/leads");
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await type("http://one.test/shop");
+  await tab("Page /leads").click();
+  await press("/leads", "late");
+  await tab("Page /shop").click();
+  await expect(tab("Page /next")).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(tab("Page /shop")).toHaveAttribute("aria-current", "true");
+  await expect(field()).toHaveValue("http://one.test/shop");
+});
+
+test("a page can't name what stands in its window's place", async () => {
+  await inside("/shop", `document.getElementById("nothing").onclick = () => { window.w = window.open('${SIGN_IN}', 'w', 'webContents=1,width=300'); }; 1`);
+  await press("/shop", "nothing");
+  await expect(tab("Page /sign-in")).toBeVisible();
+  await expect(box()).toHaveAttribute("data-there", "");
+  expect(await inside("/sign-in", "window.opener === null")).toBe(true);
+  expect(await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length)).toBe(1);
+  await expect.poll(all).toEqual(["/shop", "/sign-in"]);
 });
