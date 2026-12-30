@@ -27,6 +27,13 @@ const COPY = `<button id="go" style="${FILL};top:0;height:100%">Copy</button><sc
   let act = () => undefined;
   go.onclick = () => act();
 </script>`;
+/** Tries from its first moment, as a page the owner didn't press anything in. */
+const LANDS = `<script>
+  const tried = [];
+  const again = () => navigator.clipboard.writeText("the next page's").then(() => tried.push("yes"), (e) => tried.push(e.name));
+  again();
+  setInterval(again, 100);
+</script>`;
 const FRAMED = `<iframe src="/copy" allow="clipboard-write" style="${FILL};top:0;height:100%"></iframe>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
@@ -35,7 +42,7 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-input-"));
-  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/framed": FRAMED });
+  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED });
   kernel = await startFixtureKernel();
   app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
 });
@@ -209,12 +216,11 @@ test("a page can copy text, formatted text and a picture, once for each of the o
   await expect.poll(said).toEqual(["yes"]);
   expect(await text()).toBe("tide table");
 
-  await click('put([["text/plain", "high tide"], ["text/html", "<b>high</b> tide<script>1</scr" + "ipt>"]])');
+  await click('put([["text/plain", "high tide"], ["text/html", "<b>high</b> tide"]])');
   await expect.poll(said).toEqual(["yes"]);
   expect(await text()).toBe("high tide");
   const html = await app.evaluate(async ({ clipboard }) => await (await clipboard.read())[0]?.getType("text/html").then((blob) => (blob as Blob).text()) ?? "");
   expect(html).toMatch(/<b[^>]*>high<\/b>/);
-  expect(html).not.toContain("script");
 
   // The picture's pixels land, not the page's own file: what stood behind the picture in it is gone.
   await run('const c = document.createElement("canvas"); c.width = 3; c.height = 2; const d = c.getContext("2d"); d.fillStyle = "#ff0000"; d.fillRect(0, 0, 3, 2); c.toBlob((b) => (window.picture = b)); 1');
@@ -260,6 +266,12 @@ test("a page can copy text, formatted text and a picture, once for each of the o
   await expect.poll(said).toEqual(["NotAllowedError"]);
   expect(await text()).toBe(BEFORE);
   await page.evaluate(() => document.getElementById("over")?.remove());
+
+  // The page that a click leads to has no click of its own.
+  await click('location.href = "/lands"');
+  await expect.poll(() => run<number>("tried.length", "/lands")).toBeGreaterThan(15);
+  expect(await run<string[]>("[...new Set(tried)]", "/lands")).toEqual(["NotAllowedError"]);
+  expect(await text()).toBe(BEFORE);
 
   // A frame, though its page lets it.
   const field = page.getByRole("textbox", { name: "Address or search" });

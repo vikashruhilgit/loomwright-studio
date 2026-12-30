@@ -503,6 +503,20 @@ describe("what a page may copy", () => {
     click(contents);
     expect([asks(contents, COPY, false), asks(contents)]).toEqual([false, true]);
   });
+  it("not the page a press led to, which can't open a window with it either", async () => {
+    const contents = await shownPage();
+    click(contents);
+    contents.emit("did-navigate-in-page", {}, "https://tidewater.example/#two", true);
+    expect(asks(contents)).toBe(true);
+    click(contents);
+    contents.emit("did-navigate", {}, "https://weather.example/");
+    expect(asks(contents)).toBe(false);
+    click(contents);
+    contents.emit("did-navigate", {}, "https://weather.example/two");
+    contents.openHandler({ url: "https://ferry.example/", disposition: "foreground-tab", referrer: { url: "", policy: "strict-origin-when-cross-origin" } } as never);
+    expect(browser.state().tabs).toHaveLength(1);
+    expect(tab()?.trouble).toEqual({ reason: "window", instead: false, site: "https://ferry.example" });
+  });
   it("nothing else, reading above all", async () => {
     const contents = await shownPage();
     click(contents);

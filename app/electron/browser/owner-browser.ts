@@ -546,6 +546,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       tellSoon();
     });
     contents.on("did-navigate", (_event, address) => {
+      // A press was meant for the page it was in, not for the one it led to.
+      page.pressed = page.copies = -Infinity;
       if (live() && next?.tab === tab.id) {
         if (open === tab.id) next.arrived = true;
         else next = undefined;
