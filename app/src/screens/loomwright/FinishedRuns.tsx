@@ -9,10 +9,11 @@ import { safe } from "../settings/model";
 import type { TabProps } from "./ProjectTabs";
 import { useOpenedByLink } from "./RunCard";
 import { RunOpened } from "./RunDetails";
+import type { OtherRunsOf } from "./other-runs";
 import { Chevron } from "./parts";
 import { itemsDone, runName, runTimes, statusBadge } from "./runs-model";
 
-export function FinishedRow({ api, workspace, pollMs, run, meta, open, toggle, linked }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number; readonly run: LoomwrightAutomateRun; readonly meta: LoomwrightMetaState; readonly open: boolean; readonly toggle: () => void; readonly linked: boolean }) {
+export function FinishedRow({ api, workspace, pollMs, run, meta, open, toggle, linked, otherRuns }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number; readonly run: LoomwrightAutomateRun; readonly meta: LoomwrightMetaState; readonly open: boolean; readonly toggle: () => void; readonly linked: boolean; readonly otherRuns?: OtherRunsOf }) {
   const ref = useOpenedByLink<HTMLLIElement>(linked);
   if (run.kind === "problem") {
     return (
@@ -42,7 +43,7 @@ export function FinishedRow({ api, workspace, pollMs, run, meta, open, toggle, l
         <span data-testid="loomwright-automate-facts">{facts.filter((p) => p !== null).join(" · ")}</span>
       </div>
       {run.status !== "done" && run.pause_reason !== null ? <p className="loomwright-quiet">{`Paused: ${safe(run.pause_reason.replace(/_/g, " "))}`}</p> : null}
-      {open ? <RunOpened id={listId} api={api} workspace={workspace} run={run} pollMs={pollMs} finished /> : null}
+      {open ? <RunOpened id={listId} api={api} workspace={workspace} run={run} pollMs={pollMs} finished otherRuns={otherRuns} /> : null}
     </li>
   );
 }

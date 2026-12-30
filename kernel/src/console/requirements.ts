@@ -23,6 +23,8 @@
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { addToRequirementTurn, closeRequirementThread, closeThreadDrafts, getThread, listRequirementThreads, reopenRequirementThread, replyRequirementThread, requirementThreadView, startRequirementThread } from "../loomwright/requirement-threads.js";
 import type { RequirementThreadDeps } from "../loomwright/requirement-threads.js";
+import { readHoldingRuns } from "../automate/run-history.js";
+import { metaReadOf } from "../loomwright/meta-mirror.js";
 import { readRequirementFile, requirementsView } from "../loomwright/requirements.js";
 import { startOutlook } from "../loomwright/actions.js";
 import { waitingItems } from "../loomwright/picked-items.js";
@@ -95,9 +97,10 @@ const listRoute = withDeps((deps, req) => {
   const ws = id === undefined ? undefined : getSavedWorkspace(req.store, id);
   if (ws === undefined) return notFound("saved workspace", req.params.id);
   const target = deps.actions.targetOf(ws.id);
+  // D295: the runs that hold each item, for the mark that says it is in another run too.
   // D194: what ticking an item would do now, and the items already waiting in a queued run. Null: no usable Loomwright here.
   const start = "error" in target ? null : startOutlook(deps.actions, target);
-  return { status: 200, body: { ...requirementsView(req.store, ws), start, waiting: waitingItems(req.store, ws), threads: listRequirementThreads(deps, ws.id) } };
+  return { status: 200, body: { ...requirementsView(req.store, ws), start, waiting: waitingItems(req.store, ws), holding_runs: readHoldingRuns(ws.path, metaReadOf(req.store.dataDir, ws).read), threads: listRequirementThreads(deps, ws.id) } };
 });
 
 const fileRoute = withDeps((_deps, req) => {

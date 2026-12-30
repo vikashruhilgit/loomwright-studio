@@ -1090,6 +1090,55 @@ export function readItemFacts(checkout: string, paths: readonly string[], meta?:
   return (path) => ({ ...facts(path), status: statuses.get(path) ?? null });
 }
 
+/** D295: one item as a run's Queue holds it. */
+export interface HeldItem extends Pick<RunHistoryItem, "path" | "check" | "reason" | "current" | "current_status"> {
+  /** Its place in the Queue, from 1. */
+  readonly place: number;
+  /** Its newest own PR, else the newest wave PR that carried it, else null. */
+  readonly pr: RunHistoryPr | null;
+}
+
+/** D295: a run with the items an "also in another run" mark may name it for. */
+export interface HoldingRun extends Pick<RunHistoryRun, "run_id" | "title" | "status" | "origin"> {
+  /** How many items its Queue has. */
+  readonly total: number;
+  readonly items: readonly HeldItem[];
+}
+
+/**
+ * D295: the runs that hold the project's items, newest first, so a row can say which others it is in. A lane's run file
+ * is its parent's (as in `runFactsOf`).
+ *
+ * - An unfinished run of this checkout: every item of its Queue, whatever its check-off.
+ * - A finished run: only an item it built (its check-off is `done`) that is still open somewhere: another unfinished run
+ *   holds it unchecked, or its own file isn't done or abandoned. The newest such run of each item, and no other: any
+ *   further one is history.
+ */
+export function readHoldingRuns(checkout: string, meta?: MetaRunRead): readonly HoldingRun[] {
+  const all = collectRuns(checkout, meta);
+  if (!all.ok) return [];
+  const runs = all.rows.filter((r): r is RunHistoryRun => r.kind === "run" && r.lane === null);
+  const unfinished = (r: RunHistoryRun): boolean => r.origin === "checkout" && r.status !== "done";
+  const heldOpen = new Set(runs.filter(unfinished).flatMap((r) => r.items.filter((i) => i.check === "open").map((i) => i.path)));
+  const built = new Map<string, string>();
+  for (const r of runs) if (r.status === "done") for (const i of r.items) if (i.check === "done" && !built.has(i.path)) built.set(i.path, r.run_id);
+  const statuses = itemStatuses(checkout, [...built.keys()].filter((p) => !heldOpen.has(p)), meta);
+  const stillOpen = (path: string): boolean => {
+    if (heldOpen.has(path)) return true;
+    const status = statuses.get(path) ?? null;
+    return status !== null && status !== "done" && status !== "abandoned";
+  };
+  return runs.flatMap((r): HoldingRun[] => {
+    const keep = unfinished(r) ? () => true : (i: RunHistoryItem) => built.get(i.path) === r.run_id && i.check === "done" && stillOpen(i.path);
+    const items = r.items.flatMap((i, index): HeldItem[] => {
+      if (!keep(i)) return [];
+      const own = i.prs.filter((p) => p.kind === "item");
+      return [{ path: i.path, check: i.check, reason: i.reason, current: i.current, current_status: i.current_status, place: index + 1, pr: own.at(-1) ?? i.prs.at(-1) ?? null }];
+    });
+    return items.length === 0 ? [] : [{ run_id: r.run_id, title: r.title, status: r.status, origin: r.origin, total: r.items.length, items }];
+  });
+}
+
 /**
  * Every plan doc of `checkout` and its meta branch (each path once, the checkout's wins), newest first by the date in
  * its name, each with the runs in `rows` that worked on it: a run whose `## Source` names the doc, or whose Queue

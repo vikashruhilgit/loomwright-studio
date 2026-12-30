@@ -11,7 +11,7 @@ import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureAnswer, FixtureKernel, FixtureRequest } from "./fixture-kernel";
 import type { LoomwrightActionStartBody } from "../src/api/contract";
-import { LIVE_RUN, PARKED_RUN, PLAN_INSIDE, PLAN_READY, boardOf, finishedRuns, idle, liveScene, longScene, parkedPaused, parkedRun, readyPlan, runsRoutes } from "./fixtures/runs";
+import { CONTACTS_RUN, DOCS_RUN, LIVE_RUN, PARKED_RUN, PLAN_INSIDE, PLAN_READY, boardOf, finishedRuns, idle, liveScene, longScene, parkedPaused, parkedRun, readyPlan, runsRoutes, sharedScene } from "./fixtures/runs";
 import type { RunsScene } from "./fixtures/runs";
 
 let app: ElectronApplication | undefined;
@@ -321,4 +321,33 @@ test("no runs, a missing board, a failed read and an unreadable run state each s
   scene.runsAnswer = undefined;
   await page.getByTestId("loomwright-runs-retry").click();
   await expect(page.getByTestId("loomwright-run-card")).toHaveCount(1);
+});
+
+test("D295: an item in another run too says so on Requirements and in a run's own list, by pointer and by keyboard", async () => {
+  const page = await open(sharedScene(), `#/loomwright/1/runs?run=${CONTACTS_RUN}`);
+  const details = page.getByTestId("lw-also-details");
+  const inRun = page.getByTestId("loomwright-automate-item").filter({ hasText: "import-csv" }).getByTestId("lw-also-mark");
+  await inRun.hover();
+  await expect(details).toContainText("Also in 2 other runs");
+  await expect(details).toContainText("This item: being built");
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+
+  await go(page, "#/loomwright/1/requirements");
+  const row = page.getByTestId("lw-req").getByRole("button", { name: /^Also in 2 other runs\. contacts and search, parked\. This item: waiting, 3rd of 4\./ });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await expect(details).toBeVisible();
+  // Whole, in the window and clear of the sidebar, though its row's box cuts off what overflows it.
+  await expect(details).toBeInViewport({ ratio: 1 });
+  const [box, main] = [await details.boundingBox(), await page.locator("main").first().boundingBox()];
+  expect(box?.x ?? 0).toBeGreaterThanOrEqual(main?.x ?? 0);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.location.hash)).toBe(`#/loomwright/1/runs?run=${CONTACTS_RUN}`);
+
+  await go(page, "#/loomwright/1/requirements");
+  const one = page.getByTestId("lw-req").getByRole("link", { name: "Also in another run. docs, first pass, done. This item: done, PR 398." });
+  await one.click();
+  await expect.poll(() => page.evaluate(() => window.location.hash)).toBe(`#/loomwright/1/runs?run=${DOCS_RUN}`);
 });

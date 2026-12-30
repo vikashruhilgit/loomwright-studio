@@ -212,7 +212,7 @@ export function RunCard({ api, workspace, pollMs, card, plan, reads, items, item
         <Chevron />
         Items, speed and timeline
       </button>
-      {open ? <RunOpened id={openedId} api={api} workspace={workspace} run={run} pollMs={pollMs} finished={false} /> : null}
+      {open ? <RunOpened id={openedId} api={api} workspace={workspace} run={run} pollMs={pollMs} finished={false} otherRuns={itemCtx.otherRuns} /> : null}
     </li>
   );
 }

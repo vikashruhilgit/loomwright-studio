@@ -35,6 +35,7 @@ import type { ItemContext } from "./RequirementItems";
 import { type SharedItem, byFolder, folderWords, itemCount, itemMatches, itemTitle, placed as placedItems, sharedItems } from "./requirement-groups";
 import { NO_FILES } from "./requirement-items";
 import { readRequirements } from "./requirements-api";
+import { otherRunsOf } from "./other-runs";
 import { lanesLink, requirementsFolderLink, workspaceLink } from "./route";
 import { AUTOMATE_RUNS_PAGE, PLAN_BADGE_LEGEND, RUN_FILTERS, SEARCH_DEBOUNCE_MS, cardRunning, cardsFor, metaWords, placePlans, planQueued, restWords, runCards, runUnfinished } from "./runs-model";
 import type { PlanRowView, RunFilter } from "./runs-model";
@@ -174,7 +175,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const readyItems = placedItems(items, "ready");
   const blockedItems = placedItems(items, "blocked");
   const queuedItems = placedItems(items, "queued");
-  const itemCtx: ItemContext = { api, workspace, repo: data.repo, lanes };
+  const itemCtx: ItemContext = { api, workspace, repo: data.repo, lanes, otherRuns: otherRunsOf(workspace, files, reads) };
   const filesProblem = files === undefined && filesRead.read.latest !== undefined && filesRead.read.latest.kind !== "ok" ? filesRead.read.latest : null;
   // A `plan=` link narrows the plans to the one it names until the owner types a search.
   const planTerms = searching ? terms : searchTerms(args.plan ?? "");
@@ -457,7 +458,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
           )}
           {linkedRun === undefined ? null : (
             <ul className="loomwright-items" aria-label="The run you opened" data-testid="loomwright-runs-linked">
-              <FinishedRow api={api} workspace={workspace} pollMs={pollMs} run={linkedRun} meta={head.meta} open={opened.has(wanted ?? "")} toggle={toggle(wanted ?? "")} linked />
+              <FinishedRow api={api} workspace={workspace} pollMs={pollMs} run={linkedRun} meta={head.meta} open={opened.has(wanted ?? "")} toggle={toggle(wanted ?? "")} linked otherRuns={itemCtx.otherRuns} />
             </ul>
           )}
           {page === undefined ? (
@@ -468,7 +469,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
             <ul className="loomwright-items" aria-label="Finished runs, newest first">
               {rows.map((run) => {
                 const id = openId(run);
-                return <FinishedRow key={`${run.origin}:${run.run_id}`} api={api} workspace={workspace} pollMs={pollMs} run={run} meta={head.meta} open={opened.has(id)} toggle={toggle(id)} linked={id === wanted} />;
+                return <FinishedRow key={`${run.origin}:${run.run_id}`} api={api} workspace={workspace} pollMs={pollMs} run={run} meta={head.meta} open={opened.has(id)} toggle={toggle(id)} linked={id === wanted} otherRuns={itemCtx.otherRuns} />;
               })}
             </ul>
           )}

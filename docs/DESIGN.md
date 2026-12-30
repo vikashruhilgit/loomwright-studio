@@ -512,6 +512,8 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **Waiting to start** lists what waits in a queued run, on both tabs.
 - Pictures, light and dark: [evidence](evidence/requirements-start/README.md) (fixture kernel).
 
+**Also in another run (D295, 2026-12-30).** Approved from a picture; no new token. The mark is a 28px quiet button with two overlapping frames, and the number of runs when there are several. Under the pointer it takes the accent on its soft ground. Its details are a 336px raised card under the mark, which no row or box cuts off and which stays clear of the sidebar.
+
 **Turning drafts into requirements (D195, 2026-12-25).** From the same approved mockup; no new token.
 
 - **Ticks and the bar** are the ones above. Ticked drafts are kept apart from ticked items, and the bar's button is "Turn into a requirement" or "Turn into requirements". A draft its run still asks about has no tick, only that reason.

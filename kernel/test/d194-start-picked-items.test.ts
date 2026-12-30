@@ -118,7 +118,7 @@ describe("nothing running: a run of exactly the ticked items", () => {
     expect(text.match(/^- \[ \] .+$/gm)).toEqual([`- [ ] ${ITEM(1)}`, `- [ ] ${ITEM(3)}`]);
     expect(text).toContain("## Status: done (index document");
     expect(flagsOf(queued!.queue_id)).toEqual({ limit: 2 });
-    expect(waitingItems(store, target().workspace)).toEqual([ITEM(1), ITEM(3)].map((path) => ({ path, queue_id: 1 })));
+    expect(waitingItems(store, target().workspace)).toEqual([ITEM(1), ITEM(3)].map((path) => ({ path, queue_id: 1, title: expect.any(String) as string })));
   });
 
   it("the owner's own limit wins", async () => {
