@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { CHIP, PARTS, archive, download, fetchPart, run, sha256 } from "./parts.mjs";
+import { CHIP, PARTS, archive, archivePlaces, download, fetchPart, run, sha256 } from "./parts.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const { values: options } = parseArgs({ options: { out: { type: "string" }, "own-use": { type: "boolean", default: false } } });
@@ -42,7 +42,7 @@ async function ubuntu() {
   run("tar", ["-xzf", await fetchPart("base", work), "-C", root]);
   const debs = inRoot("debs");
   mkdirSync(debs);
-  const waiting = packages().map(({ path, sum }) => () => download(archive(path), sum, debs));
+  const waiting = packages().map(({ path, sum }) => () => download(archivePlaces(path), sum, debs));
   await Promise.all(Array.from({ length: 6 }, async () => {
     for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) await next();
   }));
