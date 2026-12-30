@@ -38,6 +38,9 @@ export function useBrowserNow(api: StudioBridge): BrowserNow {
   return { known: list !== undefined, running, newest, name, error: tasks?.error };
 }
 
+/** It opens nothing: it reads the text of a page that the owner sent (D299). */
+export const readsText = (task: BrowserTask | undefined): boolean => task?.limits.pages === 0;
+
 /** One task's steps, again and again while it runs, and once more when it ends. The last good answer stays. */
 export function useSteps(api: StudioBridge, task: BrowserTask | undefined): { readonly seen: BrowserTaskResponse | undefined; readonly failure: Reply<unknown> | undefined } {
   const [read, setRead] = useState<{ readonly seen?: BrowserTaskResponse; readonly failure?: Reply<unknown> }>({});
@@ -202,16 +205,18 @@ const ENDED: Readonly<Record<string, string>> = {
 export const endedText = (task: BrowserTask): string => (task.status === "done" ? "Finished" : (wordsFor(ENDED, task.outcome) ?? "It failed and gave no report"));
 
 /** Says once that work began and once that it ended, for a screen reader. Nothing for what was so when the window opened. */
-export function useSaidOnce({ known, running, name }: BrowserNow): string {
+export function useSaidOnce({ known, running, newest, name }: BrowserNow): string {
   const [said, setSaid] = useState("");
   const was = useRef<number | null | undefined>(undefined);
   const now = known ? (running?.id ?? null) : undefined;
+  const text = readsText(newest);
   useEffect(() => {
     const before = was.current;
     if (now === undefined) return;
     was.current = now;
     if (before === undefined || before === now) return;
-    setSaid(now === null ? `${name} stopped using the browser.` : `${name} is using the browser.`);
-  }, [now, name]);
+    if (text) setSaid(now === null ? `${name} is done with the page you sent.` : `${name} is reading the page you sent.`);
+    else setSaid(now === null ? `${name} stopped using the browser.` : `${name} is using the browser.`);
+  }, [now, name, text]);
   return said;
 }

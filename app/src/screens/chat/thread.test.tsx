@@ -659,6 +659,16 @@ describe("thread", () => {
     expect(screen.queryByRole("button", { name: /^Reply/ })).toBeNull();
   });
 
+  it("a page's text that the owner sent is told by its site and size, and what came of it says you (D299)", async () => {
+    const k = kit({ threads: { wright: thread([message(1, { text: "When is it open?", detail: "page_read_cut: 10412 harbourbooks.example", session_id: null, reply_text: null }), message(2, { source: "browser:7", text: "Browser task 7 is done. It read the page the owner sent. Its report:\n\nFrom 9 to 2.", reply_text: "From 9 to 2." })]) } });
+    k.fake.route("GET /browser/tasks", () => ok({ running: null, tasks: [{ id: 7, agent: "wright", asked_message: 1, status: "done" }] }));
+    const view = await renderChat(k);
+    await screen.findByText("Wright was given the text of the page. Studio keeps only the site and the number of words. The page was very long, so only its beginning went.");
+    expect(view.container.textContent).toContain("With the text of a page on harbourbooks.example, about 10,400 words");
+    expect(view.container.textContent).toContain("Browser task 7 is done. It read the page you sent.");
+    expect(view.container.textContent).not.toContain("page_read");
+  });
+
   it("a kernel approval decision (source approval:<id>) renders as the kernel's card, never the owner's bubble", async () => {
     const decision = message(1, { source: "approval:6", text: "approved approval 6: github_comment.", reply_text: "Posted the review." });
     const k = kit({ threads: { wright: thread([decision]) } });

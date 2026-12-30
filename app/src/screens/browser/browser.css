@@ -474,12 +474,54 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   padding: 10px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+.ask-way[data-chosen] {
+  border-color: var(--accent);
   background: var(--accent-soft);
 }
-.ask-way b {
+.ask-way:has(> input) {
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 10px;
+}
+.ask-way:has(> input) > :not(input) {
+  grid-column: 2;
+}
+.ask-way > input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+.ask-way label {
   font-weight: 600;
+}
+.ask-way:has(> input:disabled) label {
+  color: var(--ink-secondary);
+}
+.ask-see {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+}
+/* The text that goes, all of it. It scrolls by itself, so the button below stays in reach. */
+.ask-text {
+  max-height: 190px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .ask-way p {
   color: var(--ink-secondary);

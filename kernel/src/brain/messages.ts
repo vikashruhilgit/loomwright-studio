@@ -131,6 +131,25 @@ export function pageSent(row: Pick<BrainMessageRow, "source" | "status" | "detai
   return row.detail.startsWith(PAGE_SENT_CUT) ? { address: row.detail.slice(PAGE_SENT_CUT.length), cut: true } : undefined;
 }
 
+/** The page whose text a message sent (D299): only this is kept of it, never the text. */
+export interface PageRead {
+  readonly site: string;
+  readonly words: number;
+  /** The page was longer than what goes, so only its beginning went. */
+  readonly cut: boolean;
+}
+export const PAGE_PART_NOTE = "The page the owner sent was long, so only its beginning was read. Say so in your answer, whatever the report says about it.";
+export const pageReadDetail = ({ site, words, cut }: PageRead): string => `page_read${cut ? "_cut" : ""}: ${words} ${site}`;
+export function pageRead(row: Pick<BrainMessageRow, "source" | "status" | "detail"> | undefined): PageRead | undefined {
+  const [, cut, words, site] = (row?.source === "ask" && row.status === "replied" && /^page_read(_cut)?: (\d+) (\S+)$/.exec(row.detail ?? "")) || [];
+  return site === undefined ? undefined : { site, words: Number(words), cut: cut !== undefined };
+}
+
+/** What Studio must say of the page a message sent, by address or by text, or `undefined`. */
+export function pageNote(row: Pick<BrainMessageRow, "source" | "status" | "detail"> | undefined): string | undefined {
+  return pageSent(row)?.cut === true ? PAGE_CUT_NOTE : pageRead(row)?.cut === true ? PAGE_PART_NOTE : undefined;
+}
+
 export function getBrainMessage(store: Store, id: number): BrainMessageRow | undefined {
   return store.prepare<[number], BrainMessageRow>(`SELECT ${COLUMNS} FROM brain_messages WHERE id = ?`).get(id);
 }

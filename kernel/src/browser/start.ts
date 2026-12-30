@@ -1,14 +1,14 @@
 // The one way to start a browser task for a member (D230, step 5): by what the owner saved on that member's Edit form, read
 // now, so turning it Off holds from the next task on. The caller gives the task and at most a wish for a model; it can give
 // no limit, no site and no permission. `./looking.ts` runs what this lets through. A session asks through `./task-tool.ts`,
-// the owner's own press beside a page of theirs through `./ask-wright.ts` (D296).
+// the owner's own press beside a page of theirs through `./ask-wright.ts` (D296, D299).
 import { readAgentSettings } from "../agents/settings.js";
 import type { PageSent } from "../brain/messages.js";
 import type { ModelRow } from "../detect/models.js";
 import { chooseModel, typedMessageOf } from "./model-choice.js";
 import type { ModelChoice } from "./model-choice.js";
 import { startLooking } from "./looking.js";
-import type { LookingAnswer, LookingDeps, LookingParams } from "./looking.js";
+import type { LookingAnswer, LookingDeps, LookingParams, PageGiven } from "./looking.js";
 
 export interface BrowserTaskAsk {
   readonly agent: string;
@@ -19,6 +19,7 @@ export interface BrowserTaskAsk {
   readonly session: number | "owner";
   readonly task: string;
   readonly page?: PageSent;
+  readonly given?: PageGiven;
   readonly wanted?: string | undefined;
   readonly models: readonly ModelRow[];
   /** The message it is asked for in: the report goes back there. */
@@ -29,7 +30,7 @@ export type BrowserTaskAnswer = LookingAnswer | (Extract<ModelChoice, { error: "
 /** `www.nodejs.org` and `nodejs.org` are one site to the owner, as in the app's browser. */
 const plain = (host: string): string => host.replace(/^www\./, "");
 
-export async function startBrowserTask(deps: LookingDeps, { agent, session, task, page, wanted, models, askedIn }: BrowserTaskAsk): Promise<BrowserTaskAnswer> {
+export async function startBrowserTask(deps: LookingDeps, { agent, session, task, page, given, wanted, models, askedIn }: BrowserTaskAsk): Promise<BrowserTaskAnswer> {
   const { store } = deps;
   const refuse = (error: string, message: string): BrowserTaskAnswer => ({ ok: false, error, message });
   const read = readAgentSettings(store.dataDir, agent);
@@ -47,5 +48,7 @@ export async function startBrowserTask(deps: LookingDeps, { agent, session, task
   // What the app's browser would refuse as well, but only after a session was paid for.
   if (page !== undefined && browser.access === "sites" && !(browser.sites ?? []).some((site) => plain(site) === plain(new URL(page.address).hostname))) return refuse("site_not_listed", "This site isn't on the list of sites this member may open. Nothing has started.");
   const { pages, tokens, pause_seconds, minutes } = browser.limits;
+  // The owner hands over one page. It opens nothing, so the list of sites, which says where the member may go by itself, doesn't bind it (D299).
+  if (given !== undefined) return startLooking(deps, { agent, task, model: choice.model, modelBy: choice.by, sites: null, limits: { pages: 0, tokens, pauseMs: 0, minutes }, given, ...(askedIn === undefined ? {} : { askedIn }) });
   return startLooking(deps, { agent, task, model: choice.model, modelBy: choice.by, sites: browser.access === "sites" ? (browser.sites ?? []) : null, limits: { pages, tokens, pauseMs: pause_seconds * 1_000, minutes }, ...(page === undefined ? {} : { page }), ...(askedIn === undefined ? {} : { askedIn }) });
 }

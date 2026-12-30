@@ -13,11 +13,21 @@
 //   caller's label, as everywhere in Studio, which is not a credential (`ContributedRouteRequest.caller`).
 // - The question stands in a new chat with Wright, written in the moment the session has started. The report comes back there
 //   as every browser task's does. A refusal writes nothing and says why.
-import { pageSentDetail, ensureBrainMessage, updateBrainMessage } from "../brain/messages.js";
+//
+//   POST /browser/read-page   {question, site, text, cut}
+//
+// The other way (D299): the text of that page goes, once, as the owner was shown it. It is for what only their page shows, so:
+//
+// - A session with the report tool alone reads it. A sentence on the page meant for Wright finds nothing there to use.
+// - The text is in that session's prompt and nowhere else. The message keeps the site and the number of words, and no answer,
+//   error or log of this route repeats any of it.
+// - Which pages are never offered (a password field, a site that forbids it) is the window's to know: `own-page-text.ts` there.
+import { ensureBrainMessage, pageReadDetail, pageSentDetail, updateBrainMessage } from "../brain/messages.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { enqueueEvent } from "../loop/queue.js";
-import { TASK_MAX } from "./looking.js";
+import { TASK_MAX, cleanText } from "./looking.js";
 import { startBrowserTask } from "./start.js";
+import type { BrowserTaskAsk } from "./start.js";
 
 const AGENT = "wright";
 /** The step record keeps as much of an address (`note`, `./looking.ts`). */
@@ -30,32 +40,71 @@ export function maySend(raw: unknown): raw is string {
   return url !== null && /^https?:$/.test(url.protocol) && url.username === "" && url.password === "" && url.href === raw;
 }
 
-async function askWright(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
-  if (req.caller?.client !== "app") return { status: 403, body: { error: "owner_only", message: "Only the owner sends a page to Wright, in Studio's window." } };
-  const body = (typeof req.body === "object" && req.body !== null ? req.body : {}) as { readonly question?: unknown; readonly address?: unknown; readonly cut?: unknown };
-  const { address } = body;
-  const question = typeof body.question === "string" ? body.question.replace(/\s+/g, " ").trim() : "";
-  if (question === "" || question.length > TASK_MAX) return { status: 400, body: { error: "bad_question", message: `question must be 1 to ${TASK_MAX} characters` } };
-  if (!maySend(address)) return { status: 400, body: { error: "bad_address", message: `address must be a web address of at most ${ADDRESS_MAX} characters without a query, a fragment, a name or a password` } };
-  if (typeof body.cut !== "boolean") return { status: 400, body: { error: "bad_cut", message: "cut must be true or false" } };
-  const page = { address, cut: body.cut };
-  const { store, sessions, now } = req;
-  if (sessions === undefined) return { status: 503, body: { error: "not_available", message: "This kernel starts no sessions." } };
+/** The most of a page's text that goes. The window cuts it there and says so. */
+export const PAGE_TEXT_MAX = 60_000;
 
+const words = new Intl.Segmenter("en", { granularity: "word" });
+/**
+ * How much text it is, in words, also for a language that puts no spaces between them. Signs and endless "words" count by their length,
+ * so that a page can't make much look like little.
+ */
+export const countWords = (text: string): number => Math.max([...words.segment(text)].filter((part) => part.isWordLike === true).length, Math.ceil(text.length / 12));
+
+const refuse = (status: number, error: string, message: string): ContributedRouteResponse => ({ status, body: { error, message } });
+
+/** The question, or the answer that refuses the request. */
+function questionOf(req: ContributedRouteRequest, raw: unknown): string | ContributedRouteResponse {
+  if (req.caller?.client !== "app") return refuse(403, "owner_only", "Only the owner sends a page to Wright, in Studio's window.");
+  const question = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+  return question === "" || question.length > TASK_MAX ? refuse(400, "bad_question", `question must be 1 to ${TASK_MAX} characters`) : question;
+}
+
+const bodyOf = (req: ContributedRouteRequest): Readonly<Record<string, unknown>> => (typeof req.body === "object" && req.body !== null ? req.body : {}) as Readonly<Record<string, unknown>>;
+
+/** `detail` is what the question's message keeps of the page. */
+async function start(req: ContributedRouteRequest, question: string, what: Pick<BrowserTaskAsk, "page" | "given">, detail: string): Promise<ContributedRouteResponse> {
+  const { store, sessions, now } = req;
+  if (sessions === undefined) return refuse(503, "not_available", "This kernel starts no sessions.");
   let message: number | undefined;
   const askedIn = (): number => {
     const at = now();
     const queued = enqueueEvent(store, { kind: "message", payload: { agent: AGENT, text: question } }, at);
     const row = ensureBrainMessage(store, { queueId: queued.id, agent: AGENT, source: "ask", text: question }, at);
-    // Answered by the task's report, so the queue starts no session for it. The address isn't in `text`: whatever reads a
+    // Answered by the task's report, so the queue starts no session for it. Nothing of the page is in `text`: whatever reads a
     // message takes that for the owner's words.
-    updateBrainMessage(store, row.id, ["queued"], { status: "replied", detail: pageSentDetail(page) }, at);
+    updateBrainMessage(store, row.id, ["queued"], { status: "replied", detail }, at);
     return (message = row.id);
   };
   const models = req.auth?.inUse == null ? [] : (req.detector?.modelsOf?.(req.auth.inUse) ?? []);
-  const answer = await startBrowserTask({ store, sessions, now }, { agent: AGENT, session: "owner", task: question, page, models, askedIn });
-  if (!answer.ok) return { status: 409, body: { error: answer.error, message: answer.message } };
-  return { status: 202, body: { task: answer.id, message } };
+  const answer = await startBrowserTask({ store, sessions, now }, { agent: AGENT, session: "owner", task: question, ...what, models, askedIn });
+  return answer.ok ? { status: 202, body: { task: answer.id, message } } : refuse(409, answer.error, answer.message);
 }
 
-export const askWrightRoutes: readonly ContributedRoute[] = Object.freeze([{ method: "POST", path: "/browser/ask-wright", handler: askWright }]);
+async function askWright(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const { address, cut, question: asked } = bodyOf(req);
+  const question = questionOf(req, asked);
+  if (typeof question !== "string") return question;
+  if (!maySend(address)) return refuse(400, "bad_address", `address must be a web address of at most ${ADDRESS_MAX} characters without a query, a fragment, a name or a password`);
+  if (typeof cut !== "boolean") return refuse(400, "bad_cut", "cut must be true or false");
+  const page = { address, cut };
+  return start(req, question, { page }, pageSentDetail(page));
+}
+
+/** A site's name as Chromium writes it, and nothing beside it. */
+const isSite = (raw: unknown): raw is string => typeof raw === "string" && raw.length <= 253 && URL.parse(`https://${raw}/`)?.hostname === raw;
+
+async function readPage(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const { site, text, cut, question: asked } = bodyOf(req);
+  const question = questionOf(req, asked);
+  if (typeof question !== "string") return question;
+  if (!isSite(site)) return refuse(400, "bad_site", "site must be the name of the page's site");
+  // Refused, not cleaned: what goes must be what the owner was shown.
+  if (typeof text !== "string" || text.trim() === "" || text.length > PAGE_TEXT_MAX || cleanText(text) !== text) return refuse(400, "bad_text", `text must be 1 to ${PAGE_TEXT_MAX} characters without hidden ones`);
+  if (typeof cut !== "boolean") return refuse(400, "bad_cut", "cut must be true or false");
+  return start(req, question, { given: { site, text, cut } }, pageReadDetail({ site, words: countWords(text), cut }));
+}
+
+export const askWrightRoutes: readonly ContributedRoute[] = Object.freeze([
+  { method: "POST", path: "/browser/ask-wright", handler: askWright },
+  { method: "POST", path: "/browser/read-page", handler: readPage },
+] satisfies ContributedRoute[]);

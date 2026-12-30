@@ -14,7 +14,7 @@ import type { StatusState } from "../../components/StatusDot/StatusDot";
 import { liveStoreFor } from "../../store/react";
 import type { ResourceName } from "../../store/resources";
 import type { ResourceError } from "../../store/store";
-import { dateTimeText, timeText } from "../../components/format";
+import { countText, dateTimeText, timeText } from "../../components/format";
 
 export const WRIGHT = "wright";
 
@@ -155,6 +155,24 @@ export function specialists(roster: readonly RosterEntry[] | undefined): readonl
 export function pageSent(item: { readonly source: string; readonly status: string; readonly detail: string | null }): { readonly address: string; readonly cut: boolean } | undefined {
   const [, cut, address] = (item.source === "ask" && item.status === "replied" && /^page_sent(_cut)?: (.+)$/.exec(item.detail ?? "")) || [];
   return address === undefined ? undefined : { address, cut: cut !== undefined };
+}
+
+/** "about 240 words": the count is a program's, so it isn't given to the last word. */
+export function aboutWords(n: number): string {
+  const step = n < 20 ? 1 : n < 1_000 ? 10 : 100;
+  return `about ${countText(Math.round(n / step) * step)} ${n === 1 ? "word" : "words"}`;
+}
+
+/**
+ * What stands under the owner's question in a message that sent Wright a page, by its address (D296) or by its text (D299), and what
+ * is said of it after the task. Of a text the kernel keeps only the site and the number of words (`pageRead` there).
+ */
+export function sentAlong(item: Parameters<typeof pageSent>[0]): { readonly line: string; readonly after: string } | undefined {
+  const page = pageSent(item);
+  if (page !== undefined) return { line: page.address, after: `This address went to Wright, to open in its own page, signed out.${page.cut ? " A part of it was left out, so Wright may have seen a different page." : ""}` };
+  const [, cut, words, site] = (item.source === "ask" && item.status === "replied" && /^page_read(_cut)?: (\d+) (\S+)$/.exec(item.detail ?? "")) || [];
+  if (site === undefined) return undefined;
+  return { line: `With the text of a page on ${site}, ${aboutWords(Number(words))}`, after: `Wright was given the text of the page. Studio keeps only the site and the number of words.${cut === undefined ? "" : " The page was very long, so only its beginning went."}` };
 }
 
 /** An agent's avatar state from the roster and the pending approvals. */

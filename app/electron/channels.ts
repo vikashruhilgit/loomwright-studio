@@ -99,6 +99,8 @@ export const CHANNELS = Object.freeze({
   ownTabsAct: "studio:own-tabs:act",
   /** Renderer -> main: where the open tab's page goes in the window, and whether something lies over it; the main process validates it. */
   ownTabsPlace: "studio:own-tabs:place",
+  /** The text of the page the owner has open, for "Ask Wright" (D299). */
+  ownTabsRead: "studio:own-tabs:read",
   /** Main -> renderer: one `OwnTabsState`. It goes to Studio's window and nowhere else. */
   ownTabsState: "studio:own-tabs:state",
   /** Renderer -> main: the sites the owner stays signed in to (`browser/signed-in.ts`). Carries no argument. */
@@ -186,6 +188,7 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.ownTabsGet,
   CHANNELS.ownTabsAct,
   CHANNELS.ownTabsPlace,
+  CHANNELS.ownTabsRead,
   CHANNELS.keptTabsGet,
   CHANNELS.keptTabsAct,
 ];

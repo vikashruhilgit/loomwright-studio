@@ -53,7 +53,7 @@ import {
   THREAD_DOWN,
   refId,
   resolveBridge,
-  pageSent,
+  sentAlong,
   titleChipFor,
   writeSeen,
 } from "./model";
@@ -117,8 +117,8 @@ export function answeringSession(items: readonly ThreadItem[]): number | undefin
   return row?.session_id ?? undefined;
 }
 
-/** Under a page's address that the owner sent (D296), until what came of it stands below. That comes however the task ends. */
-function SentPage({ api, message, cut }: { readonly api: StudioBridge; readonly message: number; readonly cut: boolean }) {
+/** Under a page that the owner sent (D296, D299), until what came of it stands below. That comes however the task ends. */
+function SentPage({ api, message, after }: { readonly api: StudioBridge; readonly message: number; readonly after: string }) {
   const tasks = useResource("browserTasks", api)?.data;
   const working = tasks?.tasks.some((task) => task.asked_message === message && task.status === "running") === true;
   return working ? (
@@ -126,7 +126,7 @@ function SentPage({ api, message, cut }: { readonly api: StudioBridge; readonly 
       Wright is reading the page
     </p>
   ) : (
-    <p className="chat-state">This address went to Wright, to open in its own page, signed out.{cut ? " A part of it was left out, so Wright may have seen a different page." : ""}</p>
+    <p className="chat-state">{after}</p>
   );
 }
 
@@ -153,7 +153,7 @@ interface MessageViewProps {
 function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit, links }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   const named = (id: string): string => nameOf(roster, id);
-  const page = pageSent(item);
+  const page = sentAlong(item);
   // What this agent asked another one: a line of the kernel's. The other one's chat has the rest.
   if (isAsked(item, agent)) {
     return (
@@ -166,8 +166,8 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
   if (item.status === "replied" && item.spoken === true && isNotForWright(item.reply_text)) {
     outcome = <p className="chat-state">This didn't sound meant for Wright, so it stayed quiet.</p>;
   } else if (page !== undefined) {
-    // A page's address the owner sent (D296): no session answers the question itself, what came of the task does, further down.
-    outcome = <SentPage api={api} message={item.id} cut={page.cut} />;
+    // A page the owner sent (D296, D299): no session answers the question itself, what came of the task does, further down.
+    outcome = <SentPage api={api} message={item.id} after={page.after} />;
   } else if (item.status === "replied") {
     outcome = (
       <ChatBubble
@@ -220,7 +220,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
           <p className="chat-kernel-label">
             Kernel · Browser task · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
           </p>
-          <p className="chat-kernel-text">{report.length === 0 ? line : line.replace(/ Its report:$/, "")}</p>
+          <p className="chat-kernel-text">{report.length === 0 ? line : line.replace(/ Its report:$/, "").replace("the page the owner sent", "the page you sent")}</p>
           {report.length === 0 ? null : (
             <details className="chat-kernel-report">
               <summary>What {name} was told</summary>
@@ -238,7 +238,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
       ) : item.from_agent === null ? (
         <>
           {replyLabel === undefined ? null : <p className="chat-thread-replyto">{replyLabel}</p>}
-          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={page === undefined ? item.text : `${item.text}\n\n${page.address}`} />
+          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={page === undefined ? item.text : `${item.text}\n\n${page.line}`} />
           {item.place == null ? null : (
             <p className="chat-thread-replyto" data-testid="chat-sent-place">
               Wright was told you had open: {placeText(item.place)}
