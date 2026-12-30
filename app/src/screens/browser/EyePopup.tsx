@@ -74,7 +74,7 @@ interface PopupProps {
   readonly onClose: (back: boolean) => void;
 }
 
-/** The last two names of a host. Near enough to say "your tabs" where there is more than one. */
+/** As the owner is shown it. Empty while the tab has no page of a site. */
 const hostOf = (tab: OwnTab): string => (tab.page && tab.trouble?.instead !== true && /^https?:/.test(tab.address) ? siteOf(tab.address) : "");
 
 function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
