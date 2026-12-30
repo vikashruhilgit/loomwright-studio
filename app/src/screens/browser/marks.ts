@@ -27,8 +27,8 @@ export function isMark(mark: Mark): boolean {
   if (mark.tip === "text") return mark.words !== "";
   const [first, last] = mark.tip === "box" ? [mark.from, mark.to] : [mark.path[0], mark.path.at(-1)];
   if (first === undefined || last === undefined) return false;
-  // A pen can come back to where it began.
-  if (mark.tip === "pen") return mark.path.length > 1;
+  // A pen can come back to where it began. A click with it is no line.
+  if (mark.tip === "pen") return mark.path.some(([x, y]) => Math.hypot(x - first[0], y - first[1]) >= 2);
   return Math.hypot(last[0] - first[0], last[1] - first[1]) >= 6;
 }
 

@@ -42,6 +42,8 @@ export function useBrowserNow(api: StudioBridge): BrowserNow {
 export const readsText = (task: BrowserTask | undefined): boolean => task?.limits.pages === 0;
 /** What it reads, as the owner knows it: the page's text, or the parts they picked (D302). */
 export const sentText = (task: BrowserTask): string => (/\(parts of a page(?: on \S+)?\)$/.test(task.task) ? "Parts of a page you sent" : /\(a drawing on a page(?: on \S+)?\)$/.test(task.task) ? "Your drawing on a page" : "The text of a page you sent");
+/** The same in a sentence. */
+export const whatSent = (task: BrowserTask): string => (sentText(task).startsWith("The text") ? "the page you sent" : "what you sent");
 
 /** One task's steps, again and again while it runs, and once more when it ends. The last good answer stays. */
 export function useSteps(api: StudioBridge, task: BrowserTask | undefined): { readonly seen: BrowserTaskResponse | undefined; readonly failure: Reply<unknown> | undefined } {
@@ -211,13 +213,13 @@ export function useSaidOnce({ known, running, newest, name }: BrowserNow): strin
   const [said, setSaid] = useState("");
   const was = useRef<number | null | undefined>(undefined);
   const now = known ? (running?.id ?? null) : undefined;
-  const text = readsText(newest);
+  const text = newest !== undefined && readsText(newest) ? whatSent(newest) : undefined;
   useEffect(() => {
     const before = was.current;
     if (now === undefined) return;
     was.current = now;
     if (before === undefined || before === now) return;
-    if (text) setSaid(now === null ? `${name} is done with the page you sent.` : `${name} is reading the page you sent.`);
+    if (text !== undefined) setSaid(now === null ? `${name} is done with ${text}.` : `${name} is reading ${text}.`);
     else setSaid(now === null ? `${name} stopped using the browser.` : `${name} is using the browser.`);
   }, [now, name, text]);
   return said;

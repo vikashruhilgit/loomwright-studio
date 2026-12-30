@@ -1,16 +1,16 @@
 // The owner's page in a corner of Studio's other screens (D307), to keep an eye on while they do something else. The page itself is the
 // main process's and lies over the window, so this looks all the time whether anything is there that must stay in sight, and then takes
 // the page away. The page gets the wheel, no click and no key.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CORNER_BAR } from "../../api/corner-size";
 import type { OwnTab, StudioBridge, WindowPlace } from "../../api/contract";
 import { modalOpen } from "../../commands/keyboard";
 import { Glyph } from "../../components/Glyph";
 import { HIDDEN } from "./glyphs";
 import { act, useOwnTabs } from "./own-tabs";
 
-/** The page's part of the frame, the bar above it, and how far the frame stays from the window's right and lower edge. */
+/** The page's part of the frame, and how far the frame stays from the window's right and lower edge. */
 const PAGE = { width: 360, height: 226 };
-const BAR = 32;
 const FROM = { right: 16, bottom: 100, field: 8 };
 /** In a window narrower than this it would lie over what the owner is reading. */
 export const NARROWEST_WINDOW = 1_100;
@@ -22,7 +22,7 @@ const KEEP_CLEAR = [
   '.chat-composer, .composer, input, textarea, select, [contenteditable="true"], .btn[data-variant="primary"], .btn[data-variant="danger"]',
 ].join(", ");
 /** Nor over a button that ends something or answers a question. */
-const ANSWERS = /^\W*(stop|kill|end|cancel|pause|retire|keep|discard|delete|remove|abandon|archive|clear|reset|revoke|turn off|send|allow|approve|accept|confirm|deny|reject|refuse|merge|yes|no|not now)\b/i;
+const ANSWERS = /^\W*(stop|kill|end|cancel|pause|retire|keep|discard|delete|remove|abandon|archive|clear|reset|revoke|turn off|send|allow|approve|accept|confirm|deny|reject|refuse|merge|yes|no|not now|disconnect|unpair|decline|sign out)\b/i;
 
 const wide = (): boolean => window.innerWidth >= NARROWEST_WINDOW;
 function onResize(listener: () => void): () => void {
@@ -47,7 +47,7 @@ export function frameOf(): WindowPlace | undefined {
   if (!wide() || modalOpen() || document.querySelector(".cp-overlay") !== null) return undefined;
   const field = document.querySelector(".chat-composer")?.getBoundingClientRect();
   const bottom = Math.max(FROM.bottom, field === undefined || field.height === 0 ? 0 : window.innerHeight - field.top + FROM.field);
-  const height = PAGE.height + BAR;
+  const height = PAGE.height + CORNER_BAR;
   const at = { x: window.innerWidth - FROM.right - PAGE.width, y: window.innerHeight - bottom - height, width: PAGE.width, height };
   if (at.y < 0) return undefined;
   const touches = (one: Element): boolean => {
@@ -88,6 +88,8 @@ function Framed({ api, tab, muted }: { readonly api: StudioBridge; readonly tab:
   const [at, setAt] = useState<WindowPlace | undefined>(undefined);
   /** The page is there. Until then the frame would be empty. */
   const [there, setThere] = useState(false);
+  // Before the frame is taken out of the window, while it is still known where the keyboard was.
+  useLayoutEffect(() => leaveFrame, []);
   useEffect(() => {
     let [over, frame] = [false, 0];
     let last: string | undefined;
@@ -97,7 +99,7 @@ function Framed({ api, tab, muted }: { readonly api: StudioBridge; readonly tab:
       // The frame goes with the page, and may hold the keyboard.
       if (now === undefined) leaveFrame();
       setAt((before) => (same(before, now) ? before : now));
-      const place = now === undefined ? null : { x: now.x, y: now.y + BAR, width: PAGE.width, height: PAGE.height };
+      const place = now === undefined ? null : { x: now.x, y: now.y + CORNER_BAR, width: PAGE.width, height: PAGE.height };
       const words = JSON.stringify(place);
       if (words === last) return;
       last = words;

@@ -441,6 +441,47 @@ describe("tabs", () => {
     expect(tab()?.trouble?.reason).toBe("could-not-load");
   });
 
+  it("Stop holds for the address before the last one too, and on the way from the empty page", async () => {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: 1, words: "tidewater.example" });
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    browser.act({ do: "stop", tab: 1 });
+    await settled();
+    expect(electron.made.flatMap((one) => one.loads)).toEqual([]);
+    const contents = await opened("https://a.example/");
+    const id = tab(1)?.id;
+    contents.can = { back: true, forward: false };
+    contents.emit("did-navigate", {}, "https://b.example/");
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://b.example/", true);
+    let move = (): boolean => false;
+    contents.executeJavaScript = (async () => {
+      move = () => {
+        let stopped = false;
+        contents.emit("will-navigate", { url: "https://b.example/", initiator: contents.mainFrame, preventDefault: () => (stopped = true) });
+        return stopped;
+      };
+    }) as never;
+    browser.act({ do: "reload", tab: id });
+    await settled();
+    browser.act({ do: "stop", tab: id });
+    expect(move()).toBe(true);
+    // Going back is a new way, and ends as one.
+    browser.act({ do: "back", tab: id });
+    contents.emit("did-start-loading");
+    contents.emit("did-navigate", {}, "https://a.example/");
+    contents.emit("did-stop-loading");
+    expect(tab(1)).toMatchObject({ loading: false, trouble: null, address: "https://a.example/" });
+  });
+
+  it("a page that crashed, was loaded again and is stopped says that it was stopped", async () => {
+    const contents = await opened("https://a.example/");
+    contents.emit("render-process-gone");
+    browser.act({ do: "reload", tab: 1 });
+    contents.emit("did-start-loading");
+    browser.act({ do: "stop", tab: 1 });
+    expect(tab()).toMatchObject({ loading: false, trouble: { reason: "stopped", instead: true } });
+  });
+
   it("one that is stopped before it could set out never sets out", async () => {
     browser.act({ do: "new" });
     browser.act({ do: "open", tab: 1, words: "tidewater.example" });
@@ -2760,7 +2801,8 @@ describe("the page in a corner (D307)", () => {
     };
     await cornered();
     browser.put(null, "none", true);
-    expect([click(600, 400), click(100, 400), click(600, 299)]).toEqual([true, false, false]);
+    // The bar above it, 32 high, goes too.
+    expect([click(600, 400), click(100, 400), click(600, 269), click(600, 267)]).toEqual([true, false, true, false]);
     browser.put(CORNER, "none", true);
     browser.act({ do: "corner-end", tab: 2 });
     expect(click(600, 400)).toBe(false);

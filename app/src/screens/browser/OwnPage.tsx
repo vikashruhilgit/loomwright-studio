@@ -292,24 +292,32 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       ]),
     [api, id],
   );
+  // "Load again" stands where "Stop loading" was a moment ago: the second of two presses there was still meant for that.
+  const stopped = useRef(-Infinity);
+  const again = (): void => void (performance.now() - stopped.current >= 500 && act(api, { do: "reload", tab: id }));
+  // Studio says something in the page's place, so there is nothing to make narrower or keep.
+  const instead = tab.trouble?.instead === true;
   return (
     <header className="browser-row own-row" data-testid="own-row">
       <h1 className="vh">Browser</h1>
       <RowButton icon="back" label="Back" off={!tab.back} onPress={() => act(api, { do: "back", tab: id })} />
       <RowButton icon="forward" label="Forward" off={!tab.forward} onPress={() => act(api, { do: "forward", tab: id })} />
       {tab.loading ? (
-        <RowButton icon="stop" label="Stop loading" onPress={() => act(api, { do: "stop", tab: id })} />
+        <RowButton icon="stop" label="Stop loading" onPress={() => {
+          stopped.current = performance.now();
+          act(api, { do: "stop", tab: id });
+        }} />
       ) : (
-        <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={() => act(api, { do: "reload", tab: id })} />
+        <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={again} />
       )}
       <AddressField key={id} api={api} tab={tab} field={field} eye={<EyeButton api={api} tab={tab} />} />
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>
-      <WidthChip api={api} tab={tab} />
+      {instead ? null : <WidthChip api={api} tab={tab} />}
       <HoldButtons key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
-      <PageMenu key={`more-${id}`} api={api} tab={tab} />
+      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} />}
       {talk}
     </header>
   );

@@ -245,3 +245,9 @@ it("what goes is no longer waiting, also when the owner closed the box meanwhile
   await act(async () => answer());
   expect(page.queryByRole("button", { name: "Ask Wright, 1 added" })).toBeNull();
 });
+
+it("a click with the pen is no line", async () => {
+  await open();
+  await drag([100, 100]);
+  expect(things()).toBe("The page, with 0 things drawn on it");
+});

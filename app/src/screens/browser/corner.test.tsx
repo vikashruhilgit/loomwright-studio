@@ -67,6 +67,7 @@ it.each([
   ["a menu", '<div role="menu"></div>'],
   ["a message", '<div class="toast"></div>'],
   ["what stops something", "<button>Stop the lane</button>"],
+  ["what ends a connection", "<button>Disconnect</button>"],
   ["what ends a run", "<button>Retire run</button>"],
   ["what deletes", '<button class="btn" data-variant="danger">Delete on origin</button>'],
   ["what is offered", '<button class="btn" data-variant="primary">Start</button>'],
@@ -138,5 +139,13 @@ it("puts the keyboard back in the screen when it goes", async () => {
   page.getByRole("button", { name: "Close the corner" }).focus();
   put('<div role="alert"></div>', UNDER);
   await later();
+  expect(document.activeElement).toBe(page.getByTestId("screen-tasks"));
+});
+
+it("puts the keyboard back also when the page ends by itself", async () => {
+  render(<><div className="content"><div data-testid="screen-tasks" /></div><Corner api={api} screen="tasks" /></>);
+  await later();
+  page.getByRole("button", { name: "Back to the page" }).focus();
+  await act(async () => tell({ tabs: [], open: null, keyboard: false }));
   expect(document.activeElement).toBe(page.getByTestId("screen-tasks"));
 });

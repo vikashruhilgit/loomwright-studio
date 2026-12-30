@@ -12,6 +12,7 @@
 //   While Studio draws something over that rectangle, the page lies below it and gets no click, and under a dialog no key.
 import { createHash } from "node:crypto";
 import { WebContentsView, nativeImage, session, webContents } from "electron";
+import { CORNER_BAR } from "../../src/api/corner-size";
 import type { BaseWindow, HandlerDetails, Input, MouseInputEvent, Rectangle, Session, WebContents, WebFrameMain, WebPreferences, WindowOpenHandlerResponse } from "electron";
 import { OWN_TAB_REASONS } from "../../src/api/contract";
 import type { OwnPageStill, OwnPageText, OwnTab, OwnTabReason, OwnTabTrouble, OwnTabsState, SearchEngine } from "../../src/api/contract";
@@ -243,6 +244,8 @@ interface Page {
   size: { readonly width: number; readonly height: number } | undefined;
   /** The corner's size it is drawn for now. UNKNOWN: it was, and another document came since. */
   small: string | undefined;
+  /** It crashed, and nothing has come in its place yet. */
+  gone: boolean;
 }
 
 interface Way {
@@ -404,7 +407,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (shown === undefined) return;
     const { view, window, small } = shown;
     shown = undefined;
-    if (small && !window.isDestroyed()) uncovered = { at: view.getBounds(), until: performance.now() + HOLD_MS };
+    if (small && !window.isDestroyed()) {
+      // Its bar goes too, and the owner may just be pressing something there.
+      const [at, bar] = [view.getBounds(), Math.ceil(CORNER_BAR * (studio()?.webContents.getZoomFactor() ?? 1))];
+      uncovered = { at: { ...at, y: at.y - bar, height: at.height + bar }, until: performance.now() + HOLD_MS };
+    }
     if (!window.isDestroyed()) window.contentView.removeChildView(view);
     if (keyboard === "page") giveKeyboardBack(true);
   }
@@ -755,7 +762,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     // Given again for a window that Chromium made: with the page alone some of them are lost.
     const view = new WebContentsView({ ...(given === undefined ? {} : { webContents: given.contents }), webPreferences: limitsOf(store) });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
+    const page: Page = { view, contents, id: contents.id, there: false, gone: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -817,6 +824,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       setsOut(page, url);
     });
     contents.on("will-navigate", (event) => {
+      // Stopped between Studio's own step and the page's first move.
+      if (page.startsFor === event.url && tab.sent?.stopped === true) return event.preventDefault();
       // A frame that is gone by now may have been anybody's.
       setsOut(page, event.url, page.startsFor === event.url ? undefined : (event.initiator?.origin ?? "null"));
       if (mayMove(page, event.url, event.initiator)) stays(tab, event);
@@ -874,6 +883,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     });
     contents.on("did-navigate", (_event, address) => {
       // The next page can have another process, which knows nothing of the size.
+      page.gone = false;
       if (page.small !== undefined) page.small = UNKNOWN;
       if (page.startsFor !== undefined && EMPTY.test(address)) return;
       // A press was meant for the page it was in, not for the one it led to.
@@ -935,6 +945,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     contents.on("render-process-gone", () => {
       if (!live()) return;
       page.startsFor = undefined;
+      page.gone = true;
       closeEmpty(page);
       trouble(tab, "crashed", true);
     });
@@ -1027,8 +1038,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     }
     changed();
     const { ends } = into;
-    /** The owner stopped it, the tab is gone or went to the other store, or its store was ended meanwhile. */
-    const over = (): boolean => sent.stopped === true || byId(tab.id) !== tab || tab.store !== into || into.ends !== ends;
+    /** The owner stopped it or sent the tab elsewhere, the tab is gone or went to the other store, or its store was ended meanwhile. */
+    const over = (): boolean => sent.stopped === true || tab.sent !== sent || byId(tab.id) !== tab || tab.store !== into || into.ends !== ends;
     try {
       const { store, proxy } = await start(into);
       if (over()) return;
@@ -1115,6 +1126,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     tab.page.noted = tab.page.asked = false;
     const history = tab.page.contents.navigationHistory;
     if ( !(way === "back" ? history.canGoBack() : history.canGoForward())) return;
+    // Where it was sent before no longer counts.
+    tab.page.startsFor = undefined;
     if (way === "back") history.goBack();
     else history.goForward();
   }
@@ -1189,7 +1202,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (tab.page?.contents.isDestroyed() === true) return;
     if (what === "stop") {
       // Said here, because Chromium tells of an end but not of whose doing it was. Without a page yet, `load` sees that it is over.
-      if (tab.loading && tab.page?.there !== true && tab.address !== "") {
+      if (tab.loading && (tab.page?.there !== true || tab.page.gone) && tab.address !== "") {
         if (tab.sent !== undefined) tab.sent.stopped = true;
         tab.loading = false;
         trouble(tab, "stopped", true);

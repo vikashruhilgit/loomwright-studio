@@ -137,3 +137,20 @@ it("each tab has its own width, and a tab without a page has no menu", async () 
   grow();
   expect(chip()).toBe("Phone, 390 wide");
 });
+
+it("a page that failed has no width to change and no corner to go to", () => {
+  render(<OwnRow api={api} tab={tab({ trouble: { reason: "crashed", instead: true } })} />);
+  expect(page.queryByRole("button", { name: "More for this page" })).toBeNull();
+});
+
+it("the second of two presses on Stop doesn't load the page again", async () => {
+  const { rerender } = render(<OwnRow api={api} tab={tab({ loading: true })} />);
+  fireEvent.click(page.getByRole("button", { name: "Stop loading" }));
+  rerender(<OwnRow api={api} tab={tab()} />);
+  fireEvent.click(page.getByRole("button", { name: "Load again" }));
+  expect(did.mock.calls).toEqual([[{ do: "stop", tab: 1 }]]);
+  const now = performance.now();
+  vi.spyOn(performance, "now").mockReturnValue(now + 600);
+  fireEvent.click(page.getByRole("button", { name: "Load again" }));
+  expect(did.mock.calls.at(-1)).toEqual([{ do: "reload", tab: 1 }]);
+});

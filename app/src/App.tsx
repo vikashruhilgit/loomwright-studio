@@ -167,7 +167,11 @@ function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly 
           )}
         </main>
         <Dock api={bridge} onGo={go} folded={folded} onToggleFold={toggleFold} />
-        {bridge.ownTabs === undefined ? null : <Corner api={bridge} screen={current.id} />}
+        {bridge.ownTabs === undefined ? null : (
+          <ScreenBoundary at={hash} instead={null}>
+            <Corner api={bridge} screen={current.id} />
+          </ScreenBoundary>
+        )}
       </div>
       <KeyboardHost registry={registry} onGo={go} />
     </ScreensContext.Provider>
