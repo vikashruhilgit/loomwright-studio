@@ -430,6 +430,15 @@ describe("a task that reads the text of a page the owner sent (D299)", () => {
     expect(document.body.textContent).not.toContain("0 pages");
   });
 
+  it("says that it is parts of a page where the owner picked some (D302)", async () => {
+    for (const named of [" on harbourbooks.example", ""]) {
+      const fake = kernel([reads({ task: `Can it match? (parts of a page${named})` })], { wright: "public" }, []);
+      const { unmount } = render(<BrowserRow api={fake.bridge} />);
+      expect(await page.findByText("Parts of a page you sent")).toBeTruthy();
+      unmount();
+    }
+  });
+
   it("afterwards says only what it used", async () => {
     const fake = kernel([reads({ status: "done", outcome: "reported", ended_at: at })], { wright: "public" }, []);
     render(<TaskBody api={fake.bridge} />);

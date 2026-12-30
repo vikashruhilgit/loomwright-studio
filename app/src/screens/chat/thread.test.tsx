@@ -669,6 +669,16 @@ describe("thread", () => {
     expect(view.container.textContent).not.toContain("page_read");
   });
 
+  it("parts of a page that the owner sent are told by their number and the site (D302)", async () => {
+    const k = kit({ threads: { wright: thread([message(1, { text: "When is it open?", detail: "page_parts: 2 1 harbourbooks.example", session_id: null, reply_text: null }), message(2, { source: "browser:7", text: "Browser task 7 is done. It read what the owner sent of a page. Its report:\n\nFrom 9 to 2.", reply_text: "From 9 to 2." })]) } });
+    k.fake.route("GET /browser/tasks", () => ok({ running: null, tasks: [{ id: 7, agent: "wright", asked_message: 1, status: "done" }] }));
+    const view = await renderChat(k);
+    await screen.findByText("Wright was given what you picked. Studio keeps only how many there were and the site.");
+    expect(view.container.textContent).toContain("With 2 parts and 1 distance of a page on harbourbooks.example");
+    expect(view.container.textContent).toContain("Browser task 7 is done. It read what you sent of a page.");
+    expect(view.container.textContent).not.toContain("page_parts");
+  });
+
   it("a kernel approval decision (source approval:<id>) renders as the kernel's card, never the owner's bubble", async () => {
     const decision = message(1, { source: "approval:6", text: "approved approval 6: github_comment.", reply_text: "Posted the review." });
     const k = kit({ threads: { wright: thread([decision]) } });

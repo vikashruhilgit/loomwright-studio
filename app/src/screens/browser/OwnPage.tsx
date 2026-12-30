@@ -10,6 +10,7 @@ import { commandRegistry } from "../../commands/registry";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { AskWright } from "./AskWright";
+import { HeldPage, HoldButton } from "./HeldPage";
 import { EyeButton } from "./EyePopup";
 import { ENGINE_NAMES, act, shownAddress, tabName, troubleText } from "./own-tabs";
 
@@ -180,6 +181,7 @@ export function OwnPage({ api, tab }: { readonly api: StudioBridge; readonly tab
     <>
       <Trouble api={api} tab={tab} />
       {instead ? null : tab.page ? <PageBox key={tab.id} api={api} /> : tab.address === "" && tab.empty !== true ? <NewTab api={api} /> : <p className="browser-quiet own-opening">{tab.address === "" ? "Opening…" : `Opening ${shownAddress(tab.address)}…`}</p>}
+      {instead || !tab.page ? null : <HeldPage key={`held-${tab.id}`} api={api} tab={tab} />}
     </>
   );
 }
@@ -285,6 +287,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>
+      <HoldButton key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
       {talk}
     </header>

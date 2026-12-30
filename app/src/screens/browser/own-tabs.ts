@@ -54,6 +54,12 @@ export function useOwnTabs(api: StudioBridge): OwnTabsState {
   return useSyncExternalStore(copy.subscribe, () => copy.now);
 }
 
+/** Tells of every new state of the tabs, until the answer is called. */
+export function watchOwnTabs(api: StudioBridge, listener: (state: OwnTabsState) => void): () => void {
+  const copy = copyOf(api);
+  return copy.subscribe(() => listener(copy.now));
+}
+
 /** The tab the owner has open, or undefined while Wright's is. */
 export function useOpenTab(api: StudioBridge): OwnTab | undefined {
   const { tabs, open } = useOwnTabs(api);

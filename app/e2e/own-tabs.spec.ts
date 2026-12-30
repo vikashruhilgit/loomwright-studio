@@ -15,6 +15,8 @@ import { SEEN, TEXT_PAGE } from "./fixtures/page-text";
 import { fetchAhead } from "./fixtures/fetch-ahead";
 
 const FORM = `<form method="post" action="/sent"><input name="q" value="1"></form>`;
+/** What is typed stands on a colour of its own, so that it can be looked for in a picture; so does a part that is no field. */
+const PARTS_PAGE = `<body style="margin:0;background:#fff;font:15px sans-serif" onpointerdown="window.pressed = 1" onpointermove="window.moved = 1"><section style="padding:20px;background:#eee"><button style="display:block;width:160px;height:40px;border:0;background:#00c800;color:#fff">Order it</button><textarea style="display:block;margin-top:20px;width:200px;height:40px;background:#ff00ff;color:#ff00ff">TYPED 77ab</textarea></section><h2 style="margin:50px 20px 0;height:30px">Below</h2>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -28,7 +30,7 @@ test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-tabs-"));
   output = "";
   asked = [];
-  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/text": TEXT_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
+  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/form": FORM, "/text": TEXT_PAGE, "/parts": PARTS_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
   const scene = browserScene("idle");
   kernel = await startFixtureKernel({
     routes: {
@@ -36,6 +38,7 @@ test.beforeEach(async () => {
       "GET /agents": () => ({ status: 200, body: scene.agents }),
       "GET /agents/:id/edit": ({ params }) => ({ status: 200, body: scene.edit(params.id ?? "") }),
       "POST /browser/read-page": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
+      "POST /browser/read-parts": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
       "POST /browser/ask-wright": ({ body }) => (asked.push(body), { status: 202, body: { task: 1, message: 1 } }),
     },
   });
@@ -277,6 +280,78 @@ test("Let Wright read this page: the owner sees the text, and it goes by the pre
     }
   }).toPass({ timeout: 10_000 });
   await expect(pick).toBeDisabled();
+  await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
+});
+
+/** How many points of a picture are green, and how many have the colour of what was typed. */
+const colours = (source: string): Promise<{ readonly width: number; readonly green: number; readonly typed: number }> =>
+  page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+    const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
+    pen.drawImage(image, 0, 0);
+    const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
+    const found = { width: image.width, green: 0, typed: 0 };
+    // A screen's own colours can shift them a little.
+    for (let i = 0; i < data.length; i += 4) {
+      const [r = 0, g = 0, b = 0] = data.subarray(i, i + 3);
+      if (g > 150 && r < 130 && b < 90) found.green += 1;
+      if (r > 170 && b > 170 && g < 110) found.typed += 1;
+    }
+    return found;
+  }, source);
+
+test("Select and Measure: the page is held still with its field covered, learns nothing, and only what was added goes", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/parts?token=secret-77ab");
+  await expect.poll(order).toEqual(["studio", "page"]);
+  await expect.poll(() => inside<string>("document.querySelector('h2')?.textContent ?? ''")).toBe("Below");
+  await page.getByRole("button", { name: "Select a part of the page" }).click();
+  const picture = page.getByTestId("held-picture");
+  await expect(picture).toBeVisible();
+  await expect.poll(order).toEqual(["page", "studio"]);
+  const whole = await colours((await picture.locator("img").getAttribute("src")) ?? "");
+  expect(whole.green).toBeGreaterThan(4_000);
+  expect(whole.typed).toBe(0);
+  // One point of the picture for each of the window's, so that things lie where they lay.
+  const [still, place] = [await picture.boundingBox(), await box().boundingBox()];
+  expect(Math.abs(whole.width - (place?.width ?? 0))).toBeLessThanOrEqual(1);
+  expect(Math.abs((still?.y ?? 0) - (place?.y ?? 0))).toBeLessThanOrEqual(1);
+
+  // The section, beside its button; then the button.
+  await picture.click({ position: { x: 300, y: 30 } });
+  const card = page.getByTestId("held-card");
+  await expect(card).toContainText("Section “Order it”");
+  await card.getByRole("button", { name: "Add", exact: true }).click();
+  await picture.click({ position: { x: 60, y: 40 } });
+  await expect(card).toContainText("160 × 40 points");
+  await page.getByLabel("Your note on this part").fill("Make it larger");
+  await card.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Measure" }).click();
+  await picture.dragTo(picture, { sourcePosition: { x: 60, y: 40 }, targetPosition: { x: 60, y: 205 } });
+  const gap = Number(/^\d+/.exec((await page.getByTestId("held-line").textContent()) ?? "")?.[0]);
+  expect(gap).toBe(await inside<number>("Math.round(document.querySelector('h2').getBoundingClientRect().top - document.querySelector('button').getBoundingClientRect().bottom)"));
+  await page.getByTestId("held-bar").getByRole("button", { name: "Add" }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect.poll(order).toEqual(["studio", "page"]);
+  expect(await inside("[window.pressed, window.moved].filter(Boolean).length")).toBe(0);
+  expect(asked).toEqual([]);
+
+  await page.getByRole("button", { name: "Ask Wright, 3 added" }).click();
+  await page.getByLabel("Your question about this page").fill("Is it large enough?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Wright looks at it now. The answer comes in Chat.")).toBeVisible();
+  const [sent] = asked as { readonly address: string; readonly parts: readonly { readonly kind: string; readonly text: string; readonly note: string; readonly picture: { readonly type: string; readonly data: string } }[]; readonly gaps: unknown }[];
+  expect(asked).toHaveLength(1);
+  expect(sent).toMatchObject({ address: "http://one.test/parts", parts: [{ kind: "section", text: "Order it", note: "" }, { kind: "button", text: "Order it", note: "Make it larger" }], gaps: [{ points: gap, way: "down" }] });
+  for (const { picture: part } of sent?.parts ?? []) {
+    const seen = await colours(`data:${part.type};base64,${part.data}`);
+    expect(seen.green).toBeGreaterThan(4_000);
+    expect(seen.typed).toBe(0);
+  }
+  expect(JSON.stringify(kernel.requests)).not.toMatch(/77ab|TYPED/);
   await page.getByTestId("ask-popup").getByRole("button", { name: "Close" }).click();
 });
 

@@ -6060,6 +6060,8 @@ export type OwnPageStill =
       readonly picture: string;
       readonly width: number;
       readonly height: number;
+      /** How large one point of the page is in it: 1 unless the owner made the page larger or smaller. */
+      readonly scale: number;
       /** From the outermost to the innermost. */
       readonly parts: readonly (PagePart & { readonly at: WindowPlace })[];
     }

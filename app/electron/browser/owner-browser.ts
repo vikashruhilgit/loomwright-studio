@@ -1198,7 +1198,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         const size = picture.getSize();
         if (bytes.length !== size.width * size.height * 4) return { ok: false, why: "unread" };
         coverUp(bytes, size, after);
-        return { ok: true, picture: nativeImage.createFromBitmap(bytes, size).toDataURL(), ...size, parts: partsIn(after, size) };
+        return { ok: true, picture: nativeImage.createFromBitmap(bytes, size).toDataURL(), ...size, scale: (size.width / after.width) * after.scale, parts: partsIn(after, size) };
       }
       before = after;
     }

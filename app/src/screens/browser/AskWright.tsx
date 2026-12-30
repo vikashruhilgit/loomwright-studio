@@ -1,13 +1,16 @@
-// "Ask Wright" beside the owner's own page: their question goes with one of two things, by a press and not before.
+// "Ask Wright" beside the owner's own page: their question goes with one of three things, by a press and not before.
 //
 // - The page's address (D296). Wright opens it in its own page, signed out. It gives away less, so it is the one chosen at first.
 // - The page's text (D299), for what only the owner's page shows. Studio reads it once, when this opens, and it stays in this window
 //   until the press. The owner can see all of it, and what they could see is what goes. Closing this drops it.
 //
+// - Parts of it that the owner picked, and distances they measured (D302, `HeldPage.tsx`). Once there are any, they are what goes: each
+//   stands in a list, and can be taken out.
+//
 // The address is the one the page had when this opened, shown in full. A page can change its address at any moment, also right under
 // a press, so what goes is what the owner has read.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ApiResult, AskWrightBody, AskWrightResponse, OwnPageText, OwnTab, ReadPageBody, StudioBridge } from "../../api/contract";
+import type { ApiResult, AskWrightBody, AskWrightResponse, OwnPageText, OwnTab, ReadPageBody, ReadPartsBody, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { failed } from "../../components/Failure/failure-log";
 import { Glyph } from "../../components/Glyph";
@@ -16,7 +19,10 @@ import { liveStoreFor } from "../../store/react";
 import { aboutWords, messageHash } from "../chat/model";
 import { fetchAgentEdit } from "../team/actions";
 import { memberBrowserHash } from "../team/model";
+import { PartsForm } from "./AskParts";
 import { HIDDEN } from "./glyphs";
+import { takeOut, useHeld } from "./held";
+import type { PickedGap, PickedPart } from "./held";
 import { useBrowserNow } from "./task";
 
 /** As the kernel takes them (`kernel/src/browser/ask-wright.ts`). */
@@ -44,7 +50,7 @@ const REFUSED: Readonly<Record<string, string>> = {
 };
 
 /** Why the text can't go. */
-const NO_TEXT: Readonly<Record<Extract<OwnPageText, { ok: false }>["why"], string>> = {
+export const NO_TEXT: Readonly<Record<Extract<OwnPageText, { ok: false }>["why"], string>> = {
   password: "Not on this page: it has a password field.",
   forbidden: "Not on this site: it forbids reading by programs.",
   empty: "Not on this page: Studio found no text on it.",
@@ -59,6 +65,8 @@ export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly t
   const [page, setPage] = useState<{ readonly tab: number; readonly address: string; readonly cut: boolean } | undefined>(undefined);
   const button = useRef<HTMLButtonElement>(null);
   const now = addressToSend(tab);
+  const picked = useHeld(api, tab.id, page?.address ?? now);
+  const count = picked.parts.length + picked.gaps.length;
   const close = useCallback((back: boolean): void => {
     setPage(undefined);
     if (back) button.current?.focus();
@@ -66,11 +74,16 @@ export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly t
   if (now === undefined && page === undefined) return null;
   return (
     <div className="ask-wright">
-      <button ref={button} type="button" className="ask-wright-button" aria-haspopup="dialog" aria-expanded={page !== undefined} aria-label="Ask Wright" title="Ask Wright about this page" onClick={() => setPage(page === undefined && now !== undefined ? { tab: tab.id, address: now, cut: leftOut(tab) } : undefined)}>
+      <button ref={button} type="button" className="ask-wright-button" aria-haspopup="dialog" aria-expanded={page !== undefined} aria-label={count === 0 ? "Ask Wright" : `Ask Wright, ${count} added`} title="Ask Wright about this page" onClick={() => setPage(page === undefined && now !== undefined ? { tab: tab.id, address: now, cut: leftOut(tab) } : undefined)}>
         <WrightMark />
         <span>Ask Wright</span>
+        {count === 0 ? null : (
+          <b className="ask-count" aria-hidden="true">
+            {count}
+          </b>
+        )}
       </button>
-      {page === undefined ? null : <AskPopup api={api} tab={page.tab} address={page.address} cut={page.cut} button={button} onClose={close} />}
+      {page === undefined ? null : <AskPopup api={api} tab={page.tab} address={page.address} cut={page.cut} parts={picked.parts} gaps={picked.gaps} button={button} onClose={close} />}
     </div>
   );
 }
@@ -80,14 +93,17 @@ interface PopupProps {
   readonly tab: number;
   readonly address: string;
   readonly cut: boolean;
+  /** What the owner picked of this page. */
+  readonly parts: readonly PickedPart[];
+  readonly gaps: readonly PickedGap[];
   readonly button: { readonly current: HTMLButtonElement | null };
   /** `back`: the button gets the keyboard. */
   readonly onClose: (back: boolean) => void;
 }
 
-function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
+function AskPopup({ api, tab, address, cut, parts, gaps, button, onClose }: PopupProps) {
   const box = useRef<HTMLDivElement>(null);
-  const field = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const shown = useRef<HTMLDivElement>(null);
   const [question, setQuestion] = useState("");
   const [sending, setSending] = useState(false);
@@ -99,8 +115,13 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
   /** Undefined while it is read. */
   const [text, setText] = useState<OwnPageText | undefined>(undefined);
   const [open, setOpen] = useState(false);
+  const [named, setNamed] = useState(true);
   const id = useId();
   const { running } = useBrowserNow(api);
+  const picked = parts.length + gaps.length > 0;
+  /** What was sent last, for its words. */
+  const gone = useRef<readonly number[]>([]);
+  const [did, setDid] = useState<"address" | "text" | "parts">("address");
 
   useEffect(() => {
     let over = false;
@@ -110,15 +131,15 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
       const none = read.ok && (read.body.values.browser?.access ?? "off") === "off";
       setOff(none);
       // Not read for nothing.
-      if (none || api.ownTabs?.read === undefined) return;
+      if (none || picked || sent !== undefined || api.ownTabs?.read === undefined) return;
       const got = await api.ownTabs.read(tab, address).catch((): OwnPageText => ({ ok: false, why: "unread" }));
       if (!over) setText(got);
     });
     return () => {
       over = true;
     };
-  }, [api, tab, address]);
-  useEffect(() => (field.current ?? box.current)?.focus(), [off, sent]);
+  }, [api, tab, address, picked, sent]);
+  useEffect(() => (field.current ?? box.current)?.focus(), [off, sent, picked]);
   useEffect(() => {
     const away = (event: Event): void => {
       if (event.target instanceof Node && !box.current?.contains(event.target) && !button.current?.contains(event.target)) onClose(false);
@@ -127,9 +148,14 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
     return () => document.removeEventListener("pointerdown", away, true);
   }, [button, onClose]);
 
+  // What went is no longer waiting to go.
+  useEffect(() => {
+    if (sent !== undefined) takeOut(api, gone.current);
+  }, [api, sent]);
+
   const words = question.trim();
-  const given = way === "text" && text?.ok === true ? text : undefined;
-  const long = given === undefined && address.length > ADDRESS_MAX;
+  const given = !picked && way === "text" && text?.ok === true ? text : undefined;
+  const long = !(picked && !named) && given === undefined && address.length > ADDRESS_MAX;
   const busy = running !== undefined;
   const ready = words !== "" && !long && !busy;
 
@@ -141,9 +167,12 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
     setSending(true);
     setTrouble(undefined);
     let result: ApiResult<AskWrightResponse> | undefined;
+    const what = picked ? "parts" : given === undefined ? "address" : "text";
+    setDid(what);
     try {
-      result =
-        given === undefined
+      result = picked
+        ? await api.request<AskWrightResponse>({ method: "POST", path: "/browser/read-parts", body: { question: words, address: named ? address : null, parts: parts.map(({ part, note, picture }) => ({ ...part, note, picture: picture === null ? null : { type: picture.type, data: picture.data } })), gaps: gaps.map(({ gap }) => gap) } satisfies ReadPartsBody })
+        : given === undefined
           ? await api.request<AskWrightResponse>({ method: "POST", path: "/browser/ask-wright", body: { question: words, address, cut } satisfies AskWrightBody })
           : await api.request<AskWrightResponse>({ method: "POST", path: "/browser/read-page", body: { question: words, site: given.site, text: given.text, cut: given.cut } satisfies ReadPageBody });
     } catch {
@@ -152,8 +181,11 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
     setSending(false);
     const store = liveStoreFor(api);
     for (const name of ["browserTasks", "thread:wright", "messages"] as const) store.refetch(name);
-    if (result?.ok === true) return setSent(result.body.message);
-    setTrouble(failed(result, { ...(given === undefined ? { action: "Send a page's address to Wright", request: "POST /browser/ask-wright" as const } : { action: "Send a page's text to Wright", request: "POST /browser/read-page" as const }), undone: "nothing was sent", check: "Look in Chat before you send it again.", refused: (code) => (Object.hasOwn(REFUSED, code) ? REFUSED[code] : undefined) }).text);
+    if (result?.ok === true) {
+      gone.current = [...parts, ...gaps].map((one) => one.id);
+      return setSent(result.body.message);
+    }
+    setTrouble(failed(result, { ...(what === "parts" ? { action: "Send parts of a page to Wright", request: "POST /browser/read-parts" as const } : given === undefined ? { action: "Send a page's address to Wright", request: "POST /browser/ask-wright" as const } : { action: "Send a page's text to Wright", request: "POST /browser/read-page" as const }), undone: "nothing was sent", check: "Look in Chat before you send it again.", refused: (code) => (what === "parts" && code === "text_over_limit" ? "This is more than the tokens you allow for one browser task. You can take something out, or change that in Team, under Edit. Nothing was sent." : Object.hasOwn(REFUSED, code) ? REFUSED[code] : undefined) }).text);
   }
 
   const second = api.ownTabs?.read !== undefined;
@@ -199,7 +231,7 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
       </div>
       {sent !== undefined ? (
         <>
-          <p role="status">{given === undefined ? "Wright opens the address in its own page now." : "Wright reads the text now."} The answer comes in Chat.</p>
+          <p role="status">{did === "address" ? "Wright opens the address in its own page now." : did === "text" ? "Wright reads the text now." : "Wright looks at it now."} The answer comes in Chat.</p>
           <div className="eye-acts">
             <Button size="row" onClick={() => go(messageHash("wright", sent, "reply"))}>
               Open the chat
@@ -233,47 +265,53 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
                 void send();
               }}
             >
-              <input ref={field} className="ask-question" type="text" aria-label="Your question about this page" placeholder="What do you want to know?" maxLength={QUESTION_MAX} value={question} readOnly={sending} onChange={(event) => setQuestion(event.currentTarget.value)} />
-              <div ref={given === undefined ? shown : undefined} className="ask-way" data-chosen={given === undefined ? "" : undefined}>
-                {second ? pick("address") : null}
-                <label id={`${id}-address`} htmlFor={second ? `${id}-address-pick` : undefined}>
-                  Wright opens this address in its own page, signed out
-                </label>
-                <div id={`${id}-address-text`}>
-                  <p>
-                    {/* Character for character what goes, never as short as in the address field. */}
-                    Only the address goes, with your question: <bdi data-testid="ask-address">{address}</bdi>
-                  </p>
-                  {cut ? <p>The part after “?” or “#” was left out, because it can hold secrets. Wright may see a different page.</p> : null}
-                </div>
-              </div>
-              {second ? (
-                <div ref={given === undefined ? undefined : shown} className="ask-way" data-chosen={given === undefined ? undefined : ""} data-testid="ask-text-way">
-                  {pick("text")}
-                  <label id={`${id}-text`} htmlFor={`${id}-text-pick`}>
-                    Let Wright read this page
-                  </label>
-                  <div id={`${id}-text-text`}>
-                    {text === undefined ? (
-                      <p>Reading how much text it has…</p>
-                    ) : !text.ok ? (
-                      <p>{NO_TEXT[text.why]}</p>
-                    ) : (
+              {picked ? (
+                <PartsForm api={api} address={address} named={named} onUnname={() => setNamed(false)} parts={parts} gaps={gaps} question={question} field={field} sending={sending} onQuestion={setQuestion} />
+              ) : (
+                <>
+                  <input ref={field} className="ask-question" type="text" aria-label="Your question about this page" placeholder="What do you want to know?" maxLength={QUESTION_MAX} value={question} readOnly={sending} onChange={(event) => setQuestion(event.currentTarget.value)} />
+                  <div ref={given === undefined ? shown : undefined} className="ask-way" data-chosen={given === undefined ? "" : undefined}>
+                    {second ? pick("address") : null}
+                    <label id={`${id}-address`} htmlFor={second ? `${id}-address-pick` : undefined}>
+                      Wright opens this address in its own page, signed out
+                    </label>
+                    <div id={`${id}-address-text`}>
                       <p>
-                        {text.cut ? `This page is very long. Its first ${aboutWords(text.words).replace("about ", "")} or so go to Claude.` : `The text of this whole page goes to Claude, ${aboutWords(text.words)}.`} If you are signed in, that includes what only you can see. Pictures and what stands in text fields don&apos;t.{" "}
-                        <button type="button" className="ask-see" aria-expanded={open} aria-controls={`${id}-see`} onClick={() => setOpen(!open)}>
-                          {open ? "Hide the text" : "See the text"}
-                        </button>
+                        {/* Character for character what goes, never as short as in the address field. */}
+                        Only the address goes, with your question: <bdi data-testid="ask-address">{address}</bdi>
                       </p>
-                    )}
+                      {cut ? <p>The part after “?” or “#” was left out, because it can hold secrets. Wright may see a different page.</p> : null}
+                    </div>
                   </div>
-                  {text?.ok === true && open ? (
-                    <div id={`${id}-see`} className="ask-text" role="region" aria-label="The text that goes" tabIndex={0} data-testid="ask-text">
-                      {text.text}
+                  {second ? (
+                    <div ref={given === undefined ? undefined : shown} className="ask-way" data-chosen={given === undefined ? undefined : ""} data-testid="ask-text-way">
+                      {pick("text")}
+                      <label id={`${id}-text`} htmlFor={`${id}-text-pick`}>
+                        Let Wright read this page
+                      </label>
+                      <div id={`${id}-text-text`}>
+                        {text === undefined ? (
+                          <p>Reading how much text it has…</p>
+                        ) : !text.ok ? (
+                          <p>{NO_TEXT[text.why]}</p>
+                        ) : (
+                          <p>
+                            {text.cut ? `This page is very long. Its first ${aboutWords(text.words).replace("about ", "")} or so go to Claude.` : `The text of this whole page goes to Claude, ${aboutWords(text.words)}.`} If you are signed in, that includes what only you can see. Pictures and what stands in text fields don&apos;t.{" "}
+                            <button type="button" className="ask-see" aria-expanded={open} aria-controls={`${id}-see`} onClick={() => setOpen(!open)}>
+                              {open ? "Hide the text" : "See the text"}
+                            </button>
+                          </p>
+                        )}
+                      </div>
+                      {text?.ok === true && open ? (
+                        <div id={`${id}-see`} className="ask-text" role="region" aria-label="The text that goes" tabIndex={0} data-testid="ask-text">
+                          {text.text}
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
-                </div>
-              ) : null}
+                </>
+              )}
               {long ? <p className="eye-quiet">This address is too long to send.</p> : busy ? <p className="eye-quiet">The browser is on another task. It does one at a time.</p> : null}
               {trouble === undefined ? null : (
                 <p className="eye-failed" role="alert">
@@ -282,8 +320,13 @@ function AskPopup({ api, tab, address, cut, button, onClose }: PopupProps) {
               )}
               <div className="eye-acts">
                 <Button type="submit" size="row" variant="primary" loading={sending} disabled={!ready && !sending}>
-                  {given === undefined ? "Send the address" : "Send the text"}
+                  {picked ? "Send" : given === undefined ? "Send the address" : "Send the text"}
                 </Button>
+                {picked ? (
+                  <Button size="row" disabled={sending} onClick={() => onClose(true)}>
+                    Keep for later
+                  </Button>
+                ) : null}
               </div>
             </form>
           )}

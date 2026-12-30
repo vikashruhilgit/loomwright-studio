@@ -2,7 +2,7 @@
 // looks, and a small picture of it. Also gaps they measured.
 //
 // - Everything here was shown to the owner before the press, so what isn't as it should be is refused, never put right.
-// - The page's words go as data. The owner's notes are the owner's, and stand apart from them.
+// - The page's words go as data. The owner's notes are the owner's and stand apart from them, on one line as their question does.
 // - A picture is a PNG or a JPEG of a normal size. The kernel looks at its first bytes and its size only, and keeps none of it: it is
 //   in the message to the session, which is not saved.
 import { wrapUntrusted } from "../brain/context.js";
@@ -77,9 +77,10 @@ function pictureOf(raw: unknown): SessionPicture | null | undefined {
 
 function partOf(raw: unknown): PagePart | undefined {
   if (!isRecord(raw) || !only(raw, ["kind", "text", "width", "height", "ink", "ground", "letters", "note", "picture"])) return undefined;
-  const { kind, text, width, height, ink, ground, letters, note } = raw;
+  const { kind, text, width, height, ink, ground, letters } = raw;
+  const note = typeof raw.note === "string" ? cleanText(raw.note).replace(/\s+/g, " ").trim() : undefined;
   const picture = pictureOf(raw.picture);
-  if (!PART_KINDS.some((k) => k === kind) || !line(text, PART_TEXT_MAX) || !size(width) || !size(height) || !colour(ink) || !colour(ground) || !(letters === null || size(letters)) || !line(note, NOTE_MAX) || picture === undefined) return undefined;
+  if (!PART_KINDS.some((k) => k === kind) || !line(text, PART_TEXT_MAX) || !size(width) || !size(height) || !colour(ink) || !colour(ground) || !(letters === null || size(letters)) || note === undefined || note.length > NOTE_MAX || picture === undefined) return undefined;
   return { kind: kind as PartKind, text, width, height, ink, ground, letters, note, picture };
 }
 

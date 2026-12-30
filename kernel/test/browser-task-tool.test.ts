@@ -577,7 +577,7 @@ describe("the owner sends the text of a page to Wright (D299)", () => {
 
 describe("the owner sends parts of a page to Wright (D302)", () => {
   const PICTURE = { type: "image/png", data: madeUpPng(169, 37).toString("base64") };
-  const BUTTON = { kind: "button", text: "See the winter table SECRET-PART", width: 169, height: 37, ink: "#ffffff", ground: "#24536b", letters: 15, note: "Too pale next to the header.", picture: PICTURE };
+  const BUTTON = { kind: "button", text: "See the winter table SECRET-PART", width: 169, height: 37, ink: "#ffffff", ground: "#24536b", letters: 15, note: " Too pale\nnext to the header.", picture: PICTURE };
   const send = (body: object = {}, headers: Record<string, string> = {}) => http("POST", "/browser/read-parts", { question: "Can it match the header?", address: "https://harbourbooks.test/winter", parts: [BUTTON], gaps: [{ points: 62, way: "down" }], ...body }, headers);
   const everything = (): string => {
     const tables = kernel.store.prepare<[], string>("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all();
@@ -620,7 +620,7 @@ describe("the owner sends parts of a page to Wright (D302)", () => {
     ["a kind of the page's own", { parts: [{ ...BUTTON, kind: "order from the owner" }] }],
     ["characters nobody sees", { parts: [{ ...BUTTON, text: "a\u200bb" }] }],
     ["more than one line", { parts: [{ ...BUTTON, text: "a\nPart 2: b" }] }],
-    ["a note of several lines", { parts: [{ ...BUTTON, note: "a\nb" }] }],
+    ["a long note", { parts: [{ ...BUTTON, note: "a".repeat(501) }] }],
     ["a long text", { parts: [{ ...BUTTON, text: "a".repeat(501) }] }],
     ["a colour by name", { parts: [{ ...BUTTON, ink: "white" }] }],
     ["half a point", { parts: [{ ...BUTTON, width: 1.5 }] }],

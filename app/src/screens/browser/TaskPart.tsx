@@ -18,7 +18,7 @@ import { LivePage } from "./LivePage";
 import { setPageView, useOnScreen, usePageView } from "./page-view";
 import type { BrowserPart } from "./part";
 import { act } from "./own-tabs";
-import { endedText, pageNow, pagesText, readsText, shortAddress, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
+import { endedText, pageNow, pagesText, readsText, sentText, shortAddress, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
 
 const go = (hash: string): void => {
   window.location.hash = hash;
@@ -37,7 +37,7 @@ export function BrowserRow({ api, talk }: { readonly api: StudioBridge; readonly
       <h1 className="vh">Browser</h1>
       <WrightMark />
       <b>{running === undefined ? "Wright" : page === undefined && !text ? `${name} is starting` : `${name} is reading`}</b>
-      <span className="browser-row-address">{running === undefined ? "Not working in the browser" : text ? "The text of a page you sent" : page}</span>
+      <span className="browser-row-address">{running === undefined ? "Not working in the browser" : text ? sentText(running) : page}</span>
       {talk}
       {running === undefined || view === undefined ? null : view === "background" ? (
         <button type="button" className="browser-row-act" onClick={() => setPageView(running.id, "page")}>

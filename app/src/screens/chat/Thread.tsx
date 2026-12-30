@@ -220,7 +220,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
           <p className="chat-kernel-label">
             Kernel · Browser task · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
           </p>
-          <p className="chat-kernel-text">{report.length === 0 ? line : line.replace(/ Its report:$/, "").replace("the page the owner sent", "the page you sent")}</p>
+          <p className="chat-kernel-text">{report.length === 0 ? line : line.replace(/ Its report:$/, "").replace("the page the owner sent", "the page you sent").replace("what the owner sent of a page", "what you sent of a page")}</p>
           {report.length === 0 ? null : (
             <details className="chat-kernel-report">
               <summary>What {name} was told</summary>

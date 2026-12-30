@@ -21,6 +21,8 @@ export interface Laid {
   /** The size of the page's window as the page counts it. */
   readonly width: number;
   readonly height: number;
+  /** How far the owner pinched it larger. */
+  readonly scale: number;
   readonly covers: readonly Box[];
   readonly parts: readonly unknown[];
 }
@@ -36,17 +38,17 @@ const isBox = (value: unknown): value is Box => Array.isArray(value) && value.le
 /** What the script answered of the page at `address`, or why there is no still of it. */
 export function readLaid(raw: unknown, address: string): Laid | Extract<OwnPageStill, { ok: false }>["why"] {
   if (!isRecord(raw)) return "unread";
-  const { address: said, password, width, height, covers, parts } = raw;
+  const { address: said, password, width, height, scale, covers, parts } = raw;
   const url = URL.parse(address);
   if (url === null || typeof said !== "string" || !isPage(said, url.origin + url.pathname)) return "unread";
   if (password !== false) return "password";
-  if (!number(width, 20_000) || !number(height, 20_000) || width < 1 || height < 1 || !Array.isArray(covers) || covers.length > COVERS_MAX || !covers.every(isBox) || !Array.isArray(parts)) return "unread";
-  return { width, height, covers, parts };
+  if (!number(width, 20_000) || !number(height, 20_000) || width < 1 || height < 1 || !number(scale, 100) || scale < 0.01 || !Array.isArray(covers) || covers.length > COVERS_MAX || !covers.every(isBox) || !Array.isArray(parts)) return "unread";
+  return { width, height, scale, covers, parts };
 }
 
 /** Whether everything that is covered lies where it lay. */
 export const atRest = (a: Laid, b: Laid): boolean =>
-  a.width === b.width && a.height === b.height && a.covers.length === b.covers.length && a.covers.every((box, i) => box.every((n, side) => Math.abs(n - (b.covers[i]?.[side] ?? NaN)) < 0.5));
+  a.width === b.width && a.height === b.height && a.scale === b.scale && a.covers.length === b.covers.length && a.covers.every((box, i) => box.every((n, side) => Math.abs(n - (b.covers[i]?.[side] ?? NaN)) < 0.5));
 
 /** Paints a plain block over every covered place, in the picture's own bytes. `bitmap` has four bytes a pixel and is `size` large. */
 export function coverUp(bitmap: Buffer, size: Size, laid: Laid): void {

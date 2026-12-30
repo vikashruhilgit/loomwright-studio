@@ -164,12 +164,19 @@ export function aboutWords(n: number): string {
 }
 
 /**
- * What stands under the owner's question in a message that sent Wright a page, by its address (D296) or by its text (D299), and what
- * is said of it after the task. Of a text the kernel keeps only the site and the number of words (`pageRead` there).
+ * What stands under the owner's question in a message that sent Wright a page, by its address (D296) or by its text (D299) or parts
+ * of it (D302), and what is said of it after the task. Of a text the kernel keeps only the site and the number of words (`pageRead`
+ * there), of parts the site and how many (`pagePartsSent`).
  */
 export function sentAlong(item: Parameters<typeof pageSent>[0]): { readonly line: string; readonly after: string } | undefined {
   const page = pageSent(item);
   if (page !== undefined) return { line: page.address, after: `This address went to Wright, to open in its own page, signed out.${page.cut ? " A part of it was left out, so Wright may have seen a different page." : ""}` };
+  const [, parts, gaps, where] = (item.source === "ask" && item.status === "replied" && /^page_parts: (\d+) (\d+) (\S+)$/.exec(item.detail ?? "")) || [];
+  if (where !== undefined) {
+    const some = (n: number, one: string, more: string): string | undefined => (n === 0 ? undefined : `${n} ${n === 1 ? one : more}`);
+    const what = [some(Number(parts), "part", "parts"), some(Number(gaps), "distance", "distances")].filter(Boolean).join(" and ");
+    return { line: `With ${what} of a page${where === "-" ? "" : ` on ${where}`}`, after: `Wright was given what you picked. Studio keeps only how many there were${where === "-" ? "" : " and the site"}.` };
+  }
   const [, cut, words, site] = (item.source === "ask" && item.status === "replied" && /^page_read(_cut)?: (\d+) (\S+)$/.exec(item.detail ?? "")) || [];
   if (site === undefined) return undefined;
   return { line: `With the text of a page on ${site}, ${aboutWords(Number(words))}`, after: `Wright was given the text of the page. Studio keeps only the site and the number of words.${cut === undefined ? "" : " The page was very long, so only its beginning went."}` };

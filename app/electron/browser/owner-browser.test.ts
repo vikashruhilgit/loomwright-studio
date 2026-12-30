@@ -2567,7 +2567,7 @@ describe("the text of the open page, for the owner to send (D299)", () => {
 
 describe("the open page held still, for the owner to pick parts of (D302)", () => {
   const AT = "https://tidewater.example/";
-  const laid = (more: object = {}): object => ({ address: AT, password: false, width: 100, height: 80, covers: [[10, 10, 30, 20]], parts: [{ kind: "button", text: "Tide\ntable", at: [40, 40, 60, 50], width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15 }], ...more });
+  const laid = (more: object = {}): object => ({ address: AT, password: false, width: 100, height: 80, scale: 1, covers: [[10, 10, 30, 20]], parts: [{ kind: "button", text: "Tide\ntable", at: [40, 40, 60, 50], width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15 }], ...more });
   const on = async (...answers: unknown[]): Promise<(typeof electron.made)[number]> => {
     const contents = await opened(AT);
     contents.url = AT;
@@ -2581,7 +2581,7 @@ describe("the open page held still, for the owner to pick parts of (D302)", () =
   it("is one picture in points with the fields covered, and the parts in it", async () => {
     const contents = await on(laid());
     const still = await browser.still(tab()?.id, AT);
-    expect(still).toMatchObject({ ok: true, width: 100, height: 80, parts: [{ kind: "button", text: "Tide table", width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15, at: { x: 40, y: 40, width: 20, height: 10 } }] });
+    expect(still).toMatchObject({ ok: true, width: 100, height: 80, scale: 1, parts: [{ kind: "button", text: "Tide table", width: 20, height: 10, ink: "#ffffff", ground: "#24536b", letters: 15, at: { x: 40, y: 40, width: 20, height: 10 } }] });
     for (const [x, y] of [[10, 10], [29, 19], [9, 9], [30, 20]] as const) expect(pixel(still, x, y)).toEqual([0x9a, 0x92, 0x8b, 0xff]);
     for (const [x, y] of [[8, 10], [31, 10], [20, 8], [20, 21], [0, 0]] as const) expect(pixel(still, x, y)).toEqual([255, 255, 255, 255]);
     // Asked before the picture and after it.

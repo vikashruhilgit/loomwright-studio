@@ -102,7 +102,7 @@ function script(still: boolean): string {
   const ended = !still ? "" : "if (slot !== undefined) parts[slot] = partOf(e, name, s, mine, out.slice(from0));";
   const answer = !still
     ? `{ address: from("URL"), text: out.slice(0, MAX + 1), cut: out.length > MAX, password: password(document) }`
-    : `{ address: from("URL"), password: password(document), width: window.innerWidth, height: window.innerHeight, covers: covers.map(seenAt), parts: parts.filter((p) => p !== undefined).slice(0, 3000) }`;
+    : `{ address: from("URL"), password: password(document), width: window.innerWidth, height: window.innerHeight, scale: lens.scale, covers: covers.map(seenAt), parts: parts.filter((p) => p !== undefined).slice(0, 3000) }`;
   return `(() => {
 const MAX = ${PAGE_TEXT_MAX};
 const getter = (type, name) => { const get = Object.getOwnPropertyDescriptor(type.prototype, name)?.get; return (it) => get?.call(it); };

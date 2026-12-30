@@ -5,13 +5,14 @@ import type { Laid } from "./own-page-still";
 
 const AT = "https://harbourbooks.example/hours?token=1";
 const PART = { kind: "text", text: "Open 9 to 6", at: [10, 10, 110, 30], width: 100, height: 20, ink: "#222222", ground: null, letters: 15 };
-const answer = (more: object = {}): object => ({ address: AT, password: false, width: 1_000, height: 800, covers: [], parts: [PART], ...more });
+const answer = (more: object = {}): object => ({ address: AT, password: false, width: 1_000, height: 800, scale: 1, covers: [], parts: [PART], ...more });
 
 describe("a page's still", () => {
   it.each([
     ["nothing", null],
     ["another page", answer({ address: "https://harbourbooks.example/other" })],
     ["no size", answer({ width: 0 })],
+    ["no scale", answer({ scale: undefined })],
     ["covers that aren't places", answer({ covers: [[1, 2, 3]] })],
     ["a cover without an end", answer({ covers: [[1, 2, 3, Infinity]] })],
     ["too many covers", answer({ covers: Array.from({ length: 2_001 }, () => [1, 2, 3, 4]) })],
