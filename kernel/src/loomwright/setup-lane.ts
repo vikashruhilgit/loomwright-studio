@@ -61,21 +61,22 @@ async function stoppedMeanwhile(store: Store, run: LaneRunRow, lane: string, at:
 
 /**
  * The same look for a start that a kernel ended in the middle of: `wait`'s lane, begun at `began`. Loomwright's command can
- * outlive that kernel, so while its time lasts and the lane table names no process of it, the answer is false: ask again.
+ * outlive that kernel, so while its time lasts and the lane table names no process of it, there is no answer yet.
  * A process from after that time is not its own: the lane was started anew outside Studio, and is left alone. Throws when
- * the lane can't be looked at now.
+ * the lane can't be looked at now. Answers what became of the start, or undefined to be asked again.
  */
-export async function endStoppedOrphan(store: Store, workspace: number, wait: { readonly run_id: string; readonly lane: string }, began: string, deps: SetupLaneDeps, now: () => Date): Promise<boolean> {
+export async function endStoppedOrphan(store: Store, workspace: number, wait: { readonly run_id: string; readonly lane: string }, began: string, deps: SetupLaneDeps, now: () => Date): Promise<"started" | "moved_on" | "not_started" | undefined> {
   const path = store.prepare<[number, number], string>("SELECT path FROM saved_workspaces WHERE id = ? UNION ALL SELECT path FROM removed_workspaces WHERE id = ? LIMIT 1").pluck().get(workspace, workspace);
   const run = path === undefined ? undefined : linkedRun(store, path, wait.run_id);
-  if (run === undefined || run.settled_at !== null) return true;
+  if (run === undefined || run.settled_at !== null) return "not_started";
   const row = readLaneTable(run.checkout, wait.run_id)?.find((t) => t.lane === wait.lane);
   const later = (ms: number): boolean => row !== undefined && startedAfter(row, new Date(Date.parse(began) + ms).toISOString());
-  if (later(LAUNCH_MS)) return true;
+  if (later(LAUNCH_MS)) return "moved_on";
   // `ps` gives whole seconds, so a start in the same second reads a little earlier.
-  if (!later(-3_000) && now().getTime() - Date.parse(began) <= LAUNCH_MS) return false;
-  await stoppedMeanwhile(store, run, wait.lane, began, began, deps, now);
-  return true;
+  const there = later(-3_000);
+  if (!there && now().getTime() - Date.parse(began) <= LAUNCH_MS) return undefined;
+  const stopped = await stoppedMeanwhile(store, run, wait.lane, began, began, deps, now);
+  return there && !stopped ? "started" : "not_started";
 }
 
 const linkedRun = (store: Store, checkout: string, runId: string): LaneRunRow | undefined =>

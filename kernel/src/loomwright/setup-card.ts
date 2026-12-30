@@ -442,10 +442,10 @@ export async function endSetupOrphans(deps: Pick<SetupCardDeps, "store" | "now" 
       // One look at a time, and written down after it: a kernel that ends in the middle leaves it to the next.
       starting.add(key);
       try {
-        const over = t.lane === null || deps.lanes === undefined || (await endStoppedOrphan(store, workspace, { ...t, lane: t.lane }, t.said_at, deps.lanes, deps.now));
+        const end = t.lane === null || deps.lanes === undefined ? "not_started" : await endStoppedOrphan(store, workspace, { ...t, lane: t.lane }, t.said_at, deps.lanes, deps.now);
         if (!store.isOpen) return;
         lookFailed.delete(key);
-        if (over) recordResume(store, id, t, "not_started", deps.now());
+        if (end !== undefined) recordResume(store, id, t, end, deps.now());
       } catch {
         // Loomwright can't be found, or a file can't be read: asked again, but not for good. The run's Stop is there to press.
         if (!store.isOpen) return;

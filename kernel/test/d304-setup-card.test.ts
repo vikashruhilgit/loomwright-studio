@@ -907,7 +907,7 @@ describe("what goes on", () => {
       } finally {
         off();
       }
-      expect(view(id).setup!.runs[0]!.state).toBe("not_started");
+      expect(view(id).setup!.runs[0]!.state).toBe("started");
     });
 
     it("a lane started anew while no kernel ran is not the one that was being started: it is left alone", async () => {
@@ -922,7 +922,17 @@ describe("what goes on", () => {
       nextKernel();
       now = T0 + 4 * 3_600_000;
       await setupPass(starting());
-      expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([[4242], "not_started"]);
+      expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([[4242], "moved_on"]);
+    });
+
+    it("no Stop at all: the next kernel finds the lane running, and the card says it was started", async () => {
+      withL2();
+      meanwhile = kernelEnds;
+      const id = await approveLane();
+      nextKernel();
+      now += 20_000;
+      await setupPass(starting());
+      expect([[...procs].sort(), view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual([[4242, 77], "started", 1]);
     });
 
     it("Loomwright's start outlived the kernel: the next one looks until the lane is there, and starts nothing", async () => {
@@ -980,7 +990,7 @@ describe("what goes on", () => {
       expect([...procs]).toContain(4242);
       now += 5_000;
       await setupPass(starting());
-      expect([procs.has(4242), view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual([true, "not_started", 1]);
+      expect([procs.has(4242), view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual([true, "started", 1]);
     });
 
     it("the owner starts it again and stops it before it is there: it is ended when it comes", async () => {

@@ -693,7 +693,7 @@ describe("D90: who chose an answer", () => {
     expect(AUDIT_SENTENCES.help_hold_minutes_set!({ workspace_id: 3, minutes: 30 }, r)).toBe('You set the Manager to wait 30 minutes after "Help me decide" for one project.');
     // D304: a card for changed setup. The live feed leaves only the card's number, and every sentence is still true.
     const setup = (kind: string, more: Record<string, unknown> = {}): string => AUDIT_SENTENCES[`approval_setup_${kind}`]!({ approval_id: 7, ...more }, r);
-    expect(setup("updated")).toBe("Setup card 7 was updated: what changed is different now.");
+    expect(setup("updated")).toBe("Setup card 7 was updated.");
     expect(setup("left")).toBe("You left setup card 7 for later.");
     expect(setup("started")).toBe("You pressed Approve on setup card 7. Loomwright checks everything again before it records that.");
     expect(setup("tried", { outcome: "recorded" })).toBe("Loomwright recorded your approval of setup card 7.");
@@ -704,9 +704,9 @@ describe("D90: who chose an answer", () => {
     expect(setup("settled", { outcome: "recorded" })).toBe("Setup card 7 was approved by you.");
     expect(setup("settled", { outcome: "matches" })).toBe("Setup card 7 closed: nothing is different any more. Nothing was approved.");
     expect(setup("settled")).toBe("Setup card 7 closed.");
-    expect(setup("resumed", { outcome: "started", run_id: "automate-1", lane: "L2" })).toBe("After your answer to setup card 7: Studio started lane L2 of run automate-1 again.");
-    expect(setup("resumed", { outcome: "not_started", run_id: "automate-1", lane: null })).toBe("After your answer to setup card 7: Studio did not start run automate-1 again. Resume it yourself.");
-    expect(setup("resumed")).toBe("After your answer to setup card 7: Studio looked again at what waited for it.");
+    expect(setup("resumed", { outcome: "started", run_id: "automate-1", lane: "L2" })).toBe("For setup card 7: Studio started lane L2 of run automate-1 again.");
+    expect(setup("resumed", { outcome: "not_started", run_id: "automate-1", lane: null })).toBe("For setup card 7: Studio did not start run automate-1 again. Resume it yourself.");
+    expect(setup("resumed")).toBe("For setup card 7: Studio looked again at what waited for it.");
     expect(AUDIT_SENTENCES.approval_decided!({ id: 7, decision: "deny", by: "kernel", action: "x", withdrawn_question: "setup_over" }, r)).toBe("The kernel closed setup card 7 without an answer.");
     // D190: a kept answer, what became of it, and the card that asks again.
     expect(AUDIT_SENTENCES.approval_answer_held!({ id: 356, lane: "L31", label: "Push and open PR" }, r)).toBe('The answer "Push and open PR" to question card 356 is waiting to reach lane L31: Loomwright hands it over when it can start the lane again.');
