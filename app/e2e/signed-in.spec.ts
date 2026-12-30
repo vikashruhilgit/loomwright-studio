@@ -407,6 +407,7 @@ test("what another site chose isn't the owner's choice after a lock: its window,
   const own = await go(`${SHOP}sign-in`);
   await go(`${MAIL}links`);
   await press(`${MAIL}links`);
+  await inPage(`${MAIL}links`, `document.getElementById("a").click()`);
   await expect.poll(shown).toContain(`${SHOP}basket ordinary`);
   await expect.poll(async () => (await state()).tabs.find((tab) => tab.address === `${SHOP}basket`)?.loading).toBe(false);
   expect(signedIn("/basket")).toBe(false);
