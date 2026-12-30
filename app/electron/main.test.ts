@@ -14,6 +14,8 @@ const electron = vi.hoisted(() => {
     navigate?: (e: { preventDefault(): void }) => void;
     contextMenu?: (e: unknown, params: unknown) => void;
     loaded?: string;
+    /** How often its page was loaded again. */
+    reloads?: number;
     /** `nativeTheme.themeSource` at the moment this window was constructed. */
     themeAtCreation?: string;
   }[] = [];
@@ -139,12 +141,14 @@ vi.mock("electron", () => {
         isDestroyed: () => false,
         once: () => undefined,
         loadFile: async (path: string) => void (record.loaded = path),
+        reload: () => void (record.reloads = (record.reloads ?? 0) + 1),
       };
       record.contents = this.webContents;
     }
     setBounds(): void {}
     setBackgroundColor(): void {}
   }
+  const SCREEN = { id: 1, workArea: { x: 0, y: 25, width: 1440, height: 875 } };
   class BaseWindow {
     readonly contentView = { addChildView: (): void => undefined, on: (): void => undefined, getBounds: () => ({ x: 0, y: 0, width: 1180, height: 760 }) };
     constructor() {
@@ -230,6 +234,7 @@ vi.mock("electron", () => {
         return electron.picker.answer;
       },
     },
+    screen: { getPrimaryDisplay: () => SCREEN, getAllDisplays: () => [SCREEN] },
     nativeTheme: {
       on: () => undefined,
       get themeSource() {
@@ -785,6 +790,13 @@ describe("the feed relay", () => {
     await third;
     expect(kernel.feeds[1]?.closed).toBe(true);
     expect(kernel.feeds[2]?.closed).toBe(true);
+  });
+});
+
+describe("a window whose page ended", () => {
+  it("B2: loads it again", () => {
+    for (const listener of electron.events.get("page render-process-gone") ?? []) listener({}, { reason: "crashed" });
+    expect(electron.windows[0]?.reloads).toBe(1);
   });
 });
 

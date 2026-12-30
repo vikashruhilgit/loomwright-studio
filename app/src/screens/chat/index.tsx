@@ -4,7 +4,7 @@
 // commands. The pieces live beside this file: `Thread.tsx`, `cards.tsx`,
 // `ChatComposer.tsx`, `CrewSection.tsx`, `commands.ts` and `model.ts`.
 import type { ScreenDefinition } from "../types";
-import { CrewSection } from "./CrewSection";
+import { ChatMark, CrewSection } from "./CrewSection";
 import { ChatScreen } from "./Thread";
 
 export const screen: ScreenDefinition = {
@@ -13,4 +13,5 @@ export const screen: ScreenDefinition = {
   nav: { label: "Chat", order: 1, shortcut: "⌘1" },
   Component: ChatScreen,
   SidebarSection: CrewSection,
+  NavMark: ChatMark,
 };

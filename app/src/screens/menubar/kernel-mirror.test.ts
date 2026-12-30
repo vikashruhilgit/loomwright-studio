@@ -24,6 +24,7 @@ import { DEEP_LINK_PREFIX, parseDeepLink } from "./state";
 // renderer's tsconfig has no Node types), as in the approvals mirror.
 interface NodeFs {
   readFileSync(path: string, encoding: "utf8"): string;
+  readdirSync(path: string, options: { readonly recursive: true }): string[];
 }
 const nodeFs = (globalThis as unknown as { process: { getBuiltinModule(id: "node:fs"): NodeFs } }).process.getBuiltinModule("node:fs");
 const here = (import.meta as unknown as { dirname: string }).dirname;
@@ -34,7 +35,7 @@ const connector = nodeFs.readFileSync(`${KERNEL}/integrations/mcp/connector.ts`,
 const notificationTool = nodeFs.readFileSync(`${KERNEL}/notifications/tool.ts`, "utf8");
 
 /** The approval notification the kernel records: `{ source: "…", title: clip(`…`, 199), …}`. */
-const APPROVAL_NOTIFICATION = /recordNotification\(\s*store,\s*\{\s*source: "([^"]+)",\s*title: clip\(`([^`]*)`, 199\),/;
+const APPROVAL_NOTIFICATION = /recordNotification\(\s*store,\s*\{\s*source: "([^"]+)",\s*about: \{ card: id \},\s*title: clip\(`([^`]*)`, 199\),/;
 
 function kernelApprovalNotification(): { readonly source: string; readonly template: string } {
   const match = APPROVAL_NOTIFICATION.exec(approvalsStore);
@@ -66,15 +67,29 @@ describe("the kernel mirror", () => {
     }
   });
 
-  it("a Gmail sign-in that ended opens its own account (D226); one with no number leaves the window where it is", () => {
+  it("a Gmail sign-in that ended opens its own account (D226); one with no number opens Integrations", () => {
     expect(connector).toContain("`kernel:mcp_connector_expired_${");
     const target = (source: string) => linkTarget({ ok: true, status: 200, body: { notification: { source, title: "Gmail needs you: sam@example.test" } } });
     expect(target("kernel:mcp_connector_expired_gmail:12")).toEqual({ kind: "open", hash: "#/integrations/gmail/12" });
     expect(gmailAccountFromHash("#/integrations/gmail/12")).toBe(12);
-    expect(target("kernel:mcp_connector_expired_gmail")).toEqual({ kind: "stay" });
+    expect(target("kernel:mcp_connector_expired_gmail")).toEqual({ kind: "open", hash: "#/integrations" });
     expect(target("kernel:mcp_connector_expired_google_calendar:50")).toEqual({ kind: "open", hash: "#/integrations/google-calendar" });
     expect(target("kernel:mcp_connector_expired_google_calendar:0/../x")).toEqual({ kind: "stay" });
     expect(target("kernel:mcp_connector_expired_gmail:12/../x")).toEqual({ kind: "stay" });
+  });
+
+  it("B1: every reason the kernel gives a notification opens a page (D312)", () => {
+    const found = new Set<string>();
+    for (const file of nodeFs.readdirSync(KERNEL, { recursive: true })) {
+      if (!file.endsWith(".ts")) continue;
+      const text = nodeFs.readFileSync(`${KERNEL}/${file}`, "utf8");
+      for (const m of text.matchAll(/(?:_?SOURCE = |source: )"kernel:([a-z_-]+)"/g)) found.add(m[1] as string);
+    }
+    expect([...found]).toEqual(expect.arrayContaining(["approval", "lane-question", "lw-manager", "usage-alert", "power"]));
+    for (const reason of [...found, "github_token_expiring_7d", "mcp_connector_expired_slack"]) {
+      if (reason === "approval") continue; // Its title names the card (above).
+      expect(linkTarget({ ok: true, status: 200, body: { notification: { source: `kernel:${reason}`, title: "t" }, session: { id: 4, status: "completed" } } }), reason).toMatchObject({ kind: "open" });
+    }
   });
 
   it("the link prefix is the kernel's, and a link it builds parses", () => {

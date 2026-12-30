@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Glyph } from "../../components/Glyph";
-import { openExternalUrl } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import type { OtherRun } from "./other-runs";
 import { otherRunsTitle, otherRunsWords } from "./other-runs";
 import "./other-runs.css";
@@ -159,7 +159,7 @@ function Mark({ api, runs }: { readonly api: StudioBridge; readonly runs: readon
                   {r.pr === null ? null : (
                     <>
                       {", "}
-                      <button type="button" className="loomwright-link" title={r.pr.url} onClick={() => void openExternalUrl(api, (r.pr as { readonly url: string }).url)}>
+                      <button type="button" className="loomwright-link" title={r.pr.url} onClick={() => void openLink(api, (r.pr as { readonly url: string }).url)}>
                         {`PR ${r.pr.number}`}
                       </button>
                     </>

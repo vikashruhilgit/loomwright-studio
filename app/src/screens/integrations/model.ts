@@ -155,6 +155,8 @@ export const INTEGRATIONS_TEST_IDS = {
   telegramDetails: "integrations-telegram-details",
   telegramError: "integrations-telegram-error",
   telegramNotice: "integrations-telegram-notice",
+  telegramRetry: "integrations-telegram-retry",
+  githubRetry: "integrations-github-retry",
   telegramBotfather: "integrations-telegram-botfather",
   telegramToken: "integrations-telegram-token",
   telegramSave: "integrations-telegram-save",

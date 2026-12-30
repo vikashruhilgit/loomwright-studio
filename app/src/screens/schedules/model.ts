@@ -186,6 +186,12 @@ export function reasonView(reason: string | null): ReasonView {
   return { label: "missed", tone: "neutral" };
 }
 
+/** A trigger's `last_result` in words: "fired", or why it wasn't. */
+export function lastResultWords(result: string | null): string {
+  if (result === null) return "none yet";
+  return result === "fired" ? "fired" : reasonView(result.replace(/^missed_/, "")).label;
+}
+
 /** A fire's result badge: "fired", or the missed reason's label. */
 export function fireView(fire: Pick<TriggerFire, "kind" | "reason">): ReasonView {
   return fire.kind === "trigger_fired" ? { label: "fired", tone: "ok" } : reasonView(fire.reason);

@@ -409,7 +409,7 @@ export function watchRunStall(store: Store, run: LaneRunRow, doc: WakeDoc, deps:
       now,
     );
     const said = message === undefined ? "The coordinator left no message Studio can read." : `The coordinator's last message, in plain words:\n${cleaned(ownerMessage(message.text), 3_000)}`;
-    recordNotification(store, { source: RUN_STALL_SOURCE, title: `Run ${run.parent_run_id} needs you: stopped for ${minutes} min with nothing coming`.slice(0, 200), body: `${said}\nCard ${card.id} in Approvals resumes the coordinator on your yes.`.slice(0, 4_000), sessionId: run.coordinator_session }, now);
+    recordNotification(store, { source: RUN_STALL_SOURCE, title: `Run ${run.parent_run_id} needs you: stopped for ${minutes} min with nothing coming`.slice(0, 200), body: `${said}\nCard ${card.id} in Approvals resumes the coordinator on your yes.`.slice(0, 4_000), sessionId: run.coordinator_session, about: { card: card.id, checkout: run.checkout, run: run.parent_run_id } }, now);
     appendEvent(store, RUN_STALL_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, stall: stall.id, step: "card", approval_id: card.id, quiet_minutes: minutes, message_from: message?.from ?? null }, at);
     return { lane_run: run.id, stall: stall.id, step: "card", approval_id: card.id };
   });

@@ -545,7 +545,21 @@ describe("the subscription cap", () => {
     fireEvent.click(screen.getByTestId(IDS.capReadNow));
     await waitFor(() => expect(reads(kernel, "POST /budget/usage/read-now")).toHaveLength(1));
     expect(reads(kernel, "POST /budget/usage/read-now")[0]?.body).toEqual({ provider: "cli-login" });
-    expect((await screen.findByTestId(IDS.capReadNote)).textContent).toBe("Reading now (session 931). The card updates when it ends, in about half a minute.");
+    expect((await screen.findByTestId(IDS.capReadNote)).textContent).toBe("Reading now. It takes about half a minute.");
+    // D312: once its session ended, it says whether the read worked.
+    const end = async (id: number, session: number): Promise<void> =>
+      act(async () => kernel.fake.emit({ type: "event", id, at: NOW.toISOString(), kind: "session_status", session_id: session, task_id: null, payload: { from: "running", to: "completed" } }));
+    await end(1, 931);
+    await waitFor(() => expect(screen.getByTestId(IDS.capReadNote).textContent).toBe("The read ended without new figures. Try Read now again."));
+    kernel.fake.route("POST /budget/usage/read-now", () => ({ ok: true, status: 202, body: { session: 934 } }));
+    fireEvent.click(screen.getByTestId(IDS.capReadNow));
+    await waitFor(() => expect(screen.getByTestId(IDS.capReadNote).textContent).toContain("Reading now"));
+    kernel.fake.route("GET /budget/usage", () =>
+      ok({ ...usage, cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [{ rate_limit_type: "seven_day", status: "allowed", resets_at: SEVEN_DAY_RESET, utilization: 0.9, reset_source: null, updated_at: NOW.toISOString() }] }] }),
+    );
+    await end(2, 934);
+    await waitFor(() => expect(screen.getByTestId(IDS.capReadNote).textContent).toBe("The read worked: these are the new figures."));
+    expect((screen.getByTestId(IDS.capReadNow) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("D166: with two logins in use, each Read now names its own account, and the note shows under that account only", async () => {
@@ -566,13 +580,13 @@ describe("the subscription cap", () => {
     await waitFor(() => expect(answers).toHaveLength(2));
     expect(reads(kernel, "POST /budget/usage/read-now").map((r) => r.body)).toEqual([{ provider: "subscription-token" }, { provider: "cli-login" }]);
     act(() => answers[0]?.({ ok: true, status: 202, body: { session: 932 } }));
-    expect((await within(accounts[1] as HTMLElement).findByTestId(IDS.capReadNote)).textContent).toContain("session 932");
+    expect((await within(accounts[1] as HTMLElement).findByTestId(IDS.capReadNote)).textContent).toContain("Reading now");
     // The other account's read is still in flight: its button stays disabled and it shows no note.
     expect(button(0).disabled).toBe(true);
     expect(within(accounts[0] as HTMLElement).queryByTestId(IDS.capReadNote)).toBeNull();
     act(() => answers[1]?.({ ok: true, status: 202, body: { session: 933 } }));
-    expect((await within(accounts[0] as HTMLElement).findByTestId(IDS.capReadNote)).textContent).toContain("session 933");
-    expect(within(accounts[1] as HTMLElement).getByTestId(IDS.capReadNote).textContent).toContain("session 932");
+    expect((await within(accounts[0] as HTMLElement).findByTestId(IDS.capReadNote)).textContent).toContain("Reading now");
+    expect(within(accounts[1] as HTMLElement).getByTestId(IDS.capReadNote).textContent).toContain("Reading now");
   });
 
   it("D166: a refused read says why; an API key's account has no Read now", async () => {

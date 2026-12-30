@@ -79,6 +79,11 @@ describe("appMenuTemplate", () => {
     }
   });
 
+  it("B3: ⌘W closes the window on a Mac, where the Window menu has no Close; elsewhere that menu has it", () => {
+    expect(appMenuTemplate(true, "darwin").map((m) => m.role)).toContain("fileMenu");
+    expect(appMenuTemplate(true, "win32").map((m) => m.role)).not.toContain("fileMenu");
+  });
+
   it("starts with the macOS app menu on macOS only", () => {
     expect(appMenuTemplate(true, "darwin")[0]?.role).toBe("appMenu");
     expect(appMenuTemplate(true, "linux")[0]?.label).toBe("Edit");

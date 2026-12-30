@@ -77,8 +77,8 @@ export function contextMenuTemplate(params: MenuParams, actions: MenuActions): M
 
 /**
  * The application menu. Electron's default menu has an Edit menu too, but only while the app sets none; this one
- * is explicit so ⌘C, ⌘V, ⌘X, ⌘A, ⌘Z and ⇧⌘Z can't be lost to a later change. The macOS shape: the app menu, Edit,
- * View, Window. View keeps reload and the developer tools only in an unpackaged run.
+ * is explicit so ⌘C, ⌘V, ⌘X, ⌘A, ⌘Z and ⇧⌘Z can't be lost to a later change. The macOS shape: the app menu, File,
+ * Edit, View, Window. View keeps reload and the developer tools only in an unpackaged run.
  */
 export function appMenuTemplate(isPackaged: boolean, platform: NodeJS.Platform): MenuItemConstructorOptions[] {
   const view: MenuItemConstructorOptions[] = [
@@ -90,7 +90,8 @@ export function appMenuTemplate(isPackaged: boolean, platform: NodeJS.Platform):
     { role: "togglefullscreen" },
   ];
   return [
-    ...(platform === "darwin" ? [{ role: "appMenu" } as const] : []),
+    // File is there for ⌘W: the Mac's Window menu has no Close, unlike the others'. A page that uses the key keeps it from the menu.
+    ...(platform === "darwin" ? [{ role: "appMenu" } as const, { role: "fileMenu" } as const] : []),
     {
       label: "Edit",
       submenu: [

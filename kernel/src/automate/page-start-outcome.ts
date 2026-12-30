@@ -275,7 +275,7 @@ function settle(
       .run(outcome === "failed" ? "failed" : "done", notice.outcome, row.id, row.outcome).changes;
     if (changed !== 1) return undefined;
     const notified = notify && notice.title !== undefined && notice.body !== undefined;
-    const note = notified ? recordNotification(store, { source: PAGE_START_SOURCE, title: notice.title as string, body: notice.body as string, sessionId: facts.session }, now) : undefined;
+    const note = notified ? recordNotification(store, { source: PAGE_START_SOURCE, title: notice.title as string, body: notice.body as string, sessionId: facts.session, about: { project: row.workspace_id } }, now) : undefined;
     appendEvent(
       store,
       PAGE_START_SETTLED_EVENT,

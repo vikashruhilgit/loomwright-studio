@@ -392,6 +392,7 @@ function settle(store: Store, m: RunStepMarker, outcome: string, deps: RunStepCh
         title: `Run step ${what}: ${stepKind(m.command)}`.slice(0, 200),
         body: `Run step ${m.step} of ${m.run_id === null ? "a run" : `run ${m.run_id}`} (started by session ${m.session}) ${what}${outcome === "died" ? " with no exit status" : ""}. Last output: ${lastOutputLine(m.output) ?? "(none)"}.${slept} No coordinator was woken: ${why}. Its output: ${m.output}`.slice(0, 2000),
         sessionId: m.session,
+        about: { checkout: m.checkout, run: m.run_id },
       },
       now,
     );

@@ -6,7 +6,7 @@ import type { LoomwrightDoingMisses, LoomwrightDoingProject, LoomwrightDoingResp
 import { Badge } from "../../components/Badge/Badge";
 import { countText } from "../../components/format";
 import { useKept } from "../../shell/navigation";
-import { openExternalUrl } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import { safe } from "../settings/model";
 import { readDoingStep, usePolledRead } from "./cockpit-api";
 import { countOf, dayOf, monthText } from "./doing-model";
@@ -205,7 +205,7 @@ function StepRuns({ api, workspace, step }: { readonly api: StudioBridge; readon
                 <th scope="row">
                   {page === null ? item : <a className="loomwright-link" href={automateRunLink(workspace, page)}>{item}</a>}
                   {pr === null ? null : (
-                    <button type="button" className="loomwright-link doing-pr" title={safe(pr)} onClick={() => void openExternalUrl(api, pr)}>
+                    <button type="button" className="loomwright-link doing-pr" title={safe(pr)} onClick={() => void openLink(api, pr)}>
                       {/\/pull\/(\d+)/.test(pr) ? `PR #${/\/pull\/(\d+)/.exec(pr)?.[1]}` : "PR"}
                     </button>
                   )}

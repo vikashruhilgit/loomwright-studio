@@ -6,7 +6,7 @@
 // Words: a run is a run, an item is an item. "Job" means only the Launch Pad brief an item's stamp names.
 import type { LoomwrightRunItem } from "../../api/contract";
 import { ClippedValue, CopyButton } from "../../components/CopyValue/CopyValue";
-import { openExternalUrl } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import { safe } from "../settings/model";
 import { AnswerItem } from "./ProjectSettings";
 import type { TabProps } from "./ProjectTabs";
@@ -41,7 +41,7 @@ function ItemRow({ api, workspace, item, reviewers, others }: { readonly api: Ta
         <span className="loomwright-item-evidence">
           {item.prs.map((pr) => (
             <span key={pr.url} className="loomwright-copyable">
-              <button type="button" className="loomwright-link" data-testid="loomwright-automate-pr" title={safe(pr.url)} onClick={() => void openExternalUrl(api, pr.url)}>
+              <button type="button" className="loomwright-link" data-testid="loomwright-automate-pr" title={safe(pr.url)} onClick={() => void openLink(api, pr.url)}>
                 {pr.kind === "wave" ? `Wave PR #${pr.number}` : `PR #${pr.number}`}
               </button>
               <CopyButton value={pr.url} what="PR link" quiet />
@@ -167,7 +167,7 @@ function LaneRuns({ api, workspace, run }: { readonly api: TabProps["api"]; read
             {l.prs.length === 0 ? null : (
               <span className="loomwright-item-evidence">
                 {l.prs.map((pr) => (
-                  <button key={pr.url} type="button" className="loomwright-link" title={safe(pr.url)} onClick={() => void openExternalUrl(api, pr.url)}>
+                  <button key={pr.url} type="button" className="loomwright-link" title={safe(pr.url)} onClick={() => void openLink(api, pr.url)}>
                     {`PR #${pr.number}`}
                   </button>
                 ))}

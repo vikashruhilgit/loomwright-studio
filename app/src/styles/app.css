@@ -120,6 +120,12 @@ input[type="range"],
 .nav-item.selected .nav-key {
   color: var(--accent);
 }
+/* On the rail the mark sits on the glyph's corner. */
+.window.folded .nav-mark {
+  position: absolute;
+  left: calc(50% + 6px);
+  top: var(--space-1);
+}
 .nav-group {
   margin-top: var(--space-4);
 }
@@ -142,7 +148,6 @@ input[type="range"],
 }
 
 .window.folded .sidebar {
-  overflow: visible;
   align-items: stretch;
 }
 .window.folded .nav-item {
@@ -181,13 +186,18 @@ input[type="range"],
   white-space: nowrap;
   pointer-events: none;
 }
-.window.folded .nav-item {
+/* The rail scrolls in a short window, which would cut a tip off, so the tip is placed on the window, beside its own entry. */
+.window.folded .sidebar [data-tip] {
   position: relative;
+  anchor-name: --rail-entry;
+  anchor-scope: --rail-entry;
 }
 .window.folded .nav-item:hover::after,
 .window.folded .nav-item:focus-visible::after {
-  left: calc(100% + var(--space-2));
-  top: 50%;
+  position: fixed;
+  position-anchor: --rail-entry;
+  left: calc(anchor(right) + var(--space-2));
+  top: anchor(center);
   transform: translateY(-50%);
 }
 

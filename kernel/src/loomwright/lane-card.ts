@@ -140,7 +140,7 @@ function record(store: Store, approvalId: number, sessionId: number, out: CardDe
   store.transaction(() => {
     appendEvent(store, LANE_CARD_DELIVERY_EVENT, { sessionId, taskId: null }, { approval_id: approvalId, ...out }, at.toISOString());
     if (notice !== undefined) {
-      recordNotification(store, { source: LANE_CARD_SOURCE, title: notice.title.slice(0, MAX_NOTIFICATION_TITLE), body: notice.body.slice(0, MAX_NOTIFICATION_BODY), sessionId }, at);
+      recordNotification(store, { source: LANE_CARD_SOURCE, title: notice.title.slice(0, MAX_NOTIFICATION_TITLE), body: notice.body.slice(0, MAX_NOTIFICATION_BODY), sessionId, about: { card: approvalId } }, at);
     }
   });
   return out;
@@ -574,6 +574,7 @@ export async function sendRelayedCardAnswer(store: Store, sessionId: number, rel
         title: `The answer on card #${relay.approval_id} didn't reach lane ${relay.lane}`.slice(0, MAX_NOTIFICATION_TITLE),
         body: `Session ${sessionId} relayed the "${relay.labels.join(" / ")}" answer on card #${relay.approval_id} to lane ${relay.lane} of run ${relay.parent_run_id}; Studio sent it itself, and Loomwright refused it: ${message.slice(0, 400)}. Answer it again on the Loomwright page, Lanes tab, if the lane still asks.`.slice(0, MAX_NOTIFICATION_BODY),
         sessionId,
+        about: { checkout: r.checkout, run: relay.parent_run_id, lane: relay.lane },
       },
       deps.now(),
     );
