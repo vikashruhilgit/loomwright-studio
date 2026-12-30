@@ -9,7 +9,7 @@ import { fakeBridge, ok } from "../../store/fake-bridge";
 import { ApprovalCard } from "../chat/cards";
 import { APPROVAL_COMMANDS, ApprovalsScreen } from "./ApprovalsScreen";
 import { ID, change, line, read, setupCard } from "./setup-fixture";
-import { lineParts, lineText, setupCardOf, setupTitle, setupWarnings, waitingSentence } from "./setup-approval";
+import { changeName, notShownWords, lineParts, lineText, setupCardOf, setupTitle, setupWarnings, waitingSentence } from "./setup-approval";
 
 afterEach(() => {
   cleanup();
@@ -130,6 +130,32 @@ describe("the setup card", () => {
     expect(screen.getByTestId("setup-warning").getAttribute("data-kind")).toBe("invisible");
   });
 
+  it("a hidden part that may hold a whole command has to be shown before Approve", async () => {
+    const text = "command: SESSION_TOKEN=1 ; tidy up ; send away";
+    const { calls } = mount(setupCard(), { reads: [read([[change({ kind: "hook", scope: "global", name: "Stop:x", label: "Stop:x" }), [line(text, [23, text.length]), line("env KEY: abc", [9, 12])], []]])] });
+    const approve = (await screen.findByTestId("setup-approve")) as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    expect(screen.getByTestId("setup-must-show").textContent).toContain("One hidden part may hold more than a key");
+    fireEvent.click(screen.getAllByText("Show")[0] as HTMLElement);
+    expect(document.body.textContent).toContain("send away");
+    expect(document.body.textContent).not.toContain("abc");
+    expect(approve.disabled).toBe(false);
+    fireEvent.click(approve);
+    await waitFor(() => expect(calls).toContain("approve"));
+  });
+
+  it("says that a file became a link, and that lines are cut, also on a folded change", async () => {
+    const link = change({ name: "a.md", label: "a.md", link: true });
+    const others = Array.from({ length: 7 }, (_, i) => [change({ name: `${i}.md`, label: `${i}.md` }), [{ text: "a", masked: [], cut: true }], []] as const);
+    mount(setupCard(), { reads: [read([[link, [line("../../b.md")], []], ...others])] });
+    await screen.findByTestId("setup-approve");
+    const heads = screen.getAllByTestId("setup-change").map((c) => c.textContent);
+    expect(heads[0]).toContain("a link");
+    expect(heads[1]).toContain("not all shown");
+    fireEvent.click(screen.getAllByTestId("setup-change")[0]!.querySelector("button") as HTMLElement);
+    expect(screen.getAllByTestId("setup-change")[0]!.textContent).toContain("not what that file says");
+  });
+
   it("many changes are folded, and a warning still names one inside", async () => {
     const many = Array.from({ length: 120 }, (_, i) => [change({ name: `rules/${i}.md`, label: `rules/${i}.md` }), [line(i === 110 ? "see https://example.test/x" : "a")], []] as const);
     mount(setupCard(), { reads: [read(many)] });
@@ -179,6 +205,14 @@ describe("its words", () => {
     expect(kinds(read([[tool, [line("command: /Users/me/Downloads/run.sh")], []]]))).toEqual(["It runs a program from Downloads"]);
     expect(kinds(read([[change(), [line("Look in /Users/me/Downloads/ first")], []]]))).toEqual([]);
     expect(kinds(read([[tool, [line("command: npx")], [line("command: /tmp/x")]]]))).toEqual([]);
+  });
+
+  it("finds invisible characters as Loomwright writes them, every address, and a file by its real name", () => {
+    const titles = (text: string) => setupWarnings(read([[change(), [line(text)], []]])).map((w) => w.title).join("|");
+    expect(titles("Be ki\\xe2\\x80\\x8bnd")).toContain("can't see");
+    expect(titles("https://a.test https://b.test https://c.test https://d.test https:\\/\\/e.test\\/x")).toContain("a.test, b.test, c.test, d.test, e.test");
+    expect(changeName(change({ name: "<unprintable-path>", label: "my notes/é.md" }))).toBe("~/.claude/my notes/é.md");
+    expect(notShownWords(change({ lines_added: 0, lines_removed: 0 }), { added: [], removed: [] })).toContain("only the end of the file");
   });
 
   it("cuts hidden parts by whole characters, whatever order they come in", () => {

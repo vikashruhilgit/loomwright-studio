@@ -69,8 +69,9 @@ export function changeHeading(c: SetupReviewChange, card: SetupCardPayload): str
 
 /** A change's own name: a file as a path, a tool or plugin by its name. */
 export function changeName(c: SetupReviewChange): string {
-  if (c.kind === "instruction" && c.scope === "user:claude") return `~/.claude/${printable(c.name)}`;
-  return printable(c.label === "" ? c.name : c.label);
+  // `label` is the name as text, also where Loomwright's own `name` is only a placeholder.
+  const name = printable(c.label === "" ? c.name : c.label);
+  return c.kind === "instruction" && c.scope === "user:claude" ? `~/.claude/${name}` : name;
 }
 
 const NOT_SHOWN: Readonly<Record<string, string>> = {
@@ -87,7 +88,8 @@ export function notShownWords(c: SetupReviewChange, lines: SetupReviewRead["line
   const words = c.not_shown === null ? undefined : (NOT_SHOWN[c.not_shown] ?? "Not all of this change can be shown here.");
   const cut = [...(lines?.added ?? []), ...(lines?.removed ?? [])].some((l) => l.cut);
   const more = c.lines_omitted > 0 ? `${c.lines_omitted === 1 ? "1 line isn't" : `${c.lines_omitted} lines aren't`} shown.` : cut ? "Some long lines are cut short." : undefined;
-  const all = [words, more].filter((w) => w !== undefined);
+  const end = words === undefined && more === undefined && c.kind === "instruction" && c.change === "changed" && c.lines_added + c.lines_removed === 0 ? "No line changed: only the end of the file or what kind of file it is." : undefined;
+  const all = [c.link === true ? "This is a link to another file. Loomwright checks where it leads, not what that file says, so that file can change later without asking you." : undefined, words, more, end].filter((w) => w !== undefined);
   return all.length === 0 ? undefined : all.join(" ");
 }
 
@@ -99,8 +101,15 @@ export function cannotApproveWords(why: string): string {
 
 // ---- lines ---------------------------------------------------------------------------------------------------------
 
+/** Kinds of change that name a program to run. */
+const RUNS_PROGRAMS: readonly string[] = ["mcp_server", "hook"];
+
 /** Characters that show nothing, or change the order of what is shown. */
 const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]|[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu;
+
+/** The same characters as Loomwright writes them: each byte as `\xHH`. */
+const WRITTEN_OUT = /\\x[0-9a-f]{2}/;
+const hasInvisible = (text: string): boolean => text.search(INVISIBLE) >= 0 || WRITTEN_OUT.test(text);
 
 /** A line's text with every character that shows nothing written out. A tab stays: it is what indents a line. */
 export function lineText(text: string): string {
@@ -128,6 +137,15 @@ export function lineParts(line: SetupReviewLine): LinePart[] {
   return parts;
 }
 
+/**
+ * Whether a hidden part of a line may hold more than a key: in something that is run, words between separators. Loomwright
+ * hides up to the next quote or comma, which can take a whole command along. Such a part has to be shown before Approve.
+ */
+export function mayHideMore(c: Pick<SetupReviewChange, "kind" | "name">, line: SetupReviewLine): boolean {
+  if (!RUNS_PROGRAMS.includes(c.kind) && !/\.json$/i.test(c.name)) return false;
+  return lineParts(line).some((p) => p.hidden && /[;|&<>`\n]|\$\(|\$\{|\s\S+\s/.test(p.text));
+}
+
 const outline = (line: SetupReviewLine): string => lineParts(line).map((p) => (p.hidden ? "\u0000" : p.text)).join("");
 
 /** The outlines of lines with a hidden value that is there before and after: that value changed. */
@@ -153,10 +171,10 @@ const PLACES: readonly (readonly [RegExp, string])[] = [
   [/(?:^|[\s"'=:([])(?:\/private)?\/(?:tmp|var\/tmp|var\/folders)\//i, "a temporary folder"],
   [/\/\.Trash\//i, "the Trash"],
 ];
-const RUNS_PROGRAMS: readonly string[] = ["mcp_server", "hook"];
 
 function hostsIn(text: string): string[] {
-  return (text.match(/\b(?:https?|wss?):\/\/[^\s"'<>`)\]}]+/gi) ?? []).flatMap((url) => {
+  // JSON may write a slash as `\/`.
+  return (text.replaceAll("\\/", "/").match(/\b(?:https?|wss?):\/\/[^\s"'<>`)\]}]+/gi) ?? []).flatMap((url) => {
     try {
       const { host } = new URL(url);
       return host === "" ? [] : [host];
@@ -179,13 +197,13 @@ export function setupWarnings(read: SetupReviewRead): SetupWarning[] {
     for (const { text } of read.lines[i]?.added ?? []) {
       if (RUNS_PROGRAMS.includes(c.kind) || /"(?:command|args)"/.test(text)) for (const [pattern, place] of PLACES) if (pattern.test(text)) note(places, place, name);
       for (const host of hostsIn(text)) note(hosts, host, name);
-      if (text.search(INVISIBLE) >= 0) invisible.add(name);
+      if (hasInvisible(text)) invisible.add(name);
     }
   });
   return [
     ...[...places].map(([place, names]): SetupWarning => ({ kind: "place", title: `It runs a program from ${place}`, names: [...names] })),
-    ...(hosts.size === 0 ? [] : [{ kind: "address" as const, title: `It names ${hosts.size === 1 ? "a web address" : "web addresses"}: ${lineText(list([...hosts.keys()], 4))}`, names: [...new Set([...hosts.values()].flatMap((n) => [...n]))] }]),
-    ...(invisible.size === 0 ? [] : [{ kind: "invisible" as const, title: "It has characters you can't see (they are written out below)", names: [...invisible] }]),
+    ...(hosts.size === 0 ? [] : [{ kind: "address" as const, title: `It names ${hosts.size === 1 ? "a web address" : "web addresses"}: ${lineText([...hosts.keys()].join(", "))}`, names: [...new Set([...hosts.values()].flatMap((n) => [...n]))] }]),
+    ...(invisible.size === 0 ? [] : [{ kind: "invisible" as const, title: "It has characters you can't see, written out below as codes like \\xe2,", names: [...invisible] }]),
   ];
 }
 export const warningNames = (w: SetupWarning): string => list(w.names, 3);

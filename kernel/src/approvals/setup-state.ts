@@ -23,15 +23,15 @@ export interface SetupWait {
  */
 export type SetupOutcome = "recorded" | "covered" | "matches" | "over";
 
-/** `moved_on`: no longer in that stop. `not_started`: the owner resumes it on the run itself. */
-export type ResumeOutcome = "starting" | "started" | "moved_on" | "not_started";
+/** `held`: Loomwright held it back and started nothing, so it is tried again. `moved_on`: no longer in that stop. `not_started`: the owner resumes it on the run itself. */
+export type ResumeOutcome = "starting" | "held" | "started" | "moved_on" | "not_started";
 
 export interface SetupState {
   /** When the owner last pressed Not now, or null. */
   readonly left_at: string | null;
   readonly outcome: SetupOutcome | null;
   /** Each run and lane that goes on after the approval; `waiting` until Studio has tried it. */
-  readonly runs: readonly { readonly run_id: string; readonly lane: string | null; readonly state: ResumeOutcome | "waiting" }[];
+  readonly runs: readonly { readonly run_id: string; readonly lane: string | null; readonly state: Exclude<ResumeOutcome, "held"> | "waiting" }[];
 }
 
 export const sameWait = (a: SetupWait, b: SetupWait): boolean => a.run_id === b.run_id && a.lane === b.lane && a.at === b.at;
@@ -46,6 +46,14 @@ export function resumesOf(store: Store, id: number): (SetupWait & { readonly out
     .filter((r, i, all) => all.findIndex((o) => sameWait(o, r)) === i);
 }
 
+const stateOf = (o: ResumeOutcome | undefined): SetupState["runs"][number]["state"] => (o === undefined || o === "held" ? "waiting" : o);
+
+/** An event as a session may read it: of a setup card, only which card it is about. The live feed sends this to everyone. */
+export function eventForSession<E extends { readonly kind: string; readonly payload: unknown }>(event: E): E {
+  if (!event.kind.startsWith("approval_setup_")) return event;
+  return { ...event, payload: { approval_id: (event.payload as { approval_id?: unknown } | null)?.approval_id ?? null } };
+}
+
 export function setupStateOf(store: Store, id: number): SetupState {
   const last = (kind: string): { at: string; payload_json: string } | undefined =>
     store.prepare<[string, number], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1").get(kind, id);
@@ -55,6 +63,6 @@ export function setupStateOf(store: Store, id: number): SetupState {
   return {
     left_at: last(SETUP_LEFT)?.at ?? null,
     outcome: end?.outcome ?? null,
-    runs: (end?.goes ?? []).map((g) => ({ run_id: g.run_id, lane: g.lane, state: tried.find((t) => sameWait(t, g))?.outcome ?? "waiting" })),
+    runs: (end?.goes ?? []).map((g) => ({ run_id: g.run_id, lane: g.lane, state: stateOf(tried.find((t) => sameWait(t, g))?.outcome) })),
   };
 }

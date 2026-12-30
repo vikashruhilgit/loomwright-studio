@@ -38,6 +38,8 @@ import type { SetupLaneDeps } from "./setup-lane.js";
 export const SETUP_PASS_MS = 20_000;
 /** How long a run that can't start yet is tried after the approval. */
 export const RESUME_FOR_MS = 30 * 60_000;
+/** How long a lane that Loomwright held is left before the next try. */
+const HELD_AGAIN_MS = 60_000;
 const NO_REF = { sessionId: null, taskId: null };
 
 /** The card's payload. No file name and no line of a changed file is ever in it. */
@@ -64,7 +66,8 @@ export interface SetupPressDeps {
 }
 
 export interface SetupCardDeps extends SetupPressDeps {
-  readonly killSwitchEngaged: () => boolean;
+  /** False while the kill switch or the hold for an update is on. Asked before each start. */
+  readonly mayStart: () => boolean;
   /** Absent where the kernel starts no lanes. */
   readonly lanes?: SetupLaneDeps;
 }
@@ -79,17 +82,23 @@ interface Memory {
   readonly approving: Set<number>;
   /** Cards whose unanswered press this kernel has already looked into. */
   readonly rechecked: Set<number>;
+  /** Cards that waited when another one was approved: read once more, that approval may have covered them. */
+  readonly maybeCovered: Set<number>;
+  /** Lanes being started now, and when a held one was last tried. */
+  readonly starting: Set<string>;
+  readonly heldAt: Map<string, number>;
 }
 const MEMORY = new WeakMap<Store, Memory>();
 function memoryOf(store: Store): Memory {
   let m = MEMORY.get(store);
-  if (m === undefined) MEMORY.set(store, (m = { lastPass: Number.NEGATIVE_INFINITY, passing: false, readFor: new Map(), shown: new Map(), approving: new Set(), rechecked: new Set() }));
+  if (m === undefined) MEMORY.set(store, (m = { lastPass: Number.NEGATIVE_INFINITY, passing: false, readFor: new Map(), shown: new Map(), approving: new Set(), rechecked: new Set(), maybeCovered: new Set(), starting: new Set(), heldAt: new Map() }));
   return m;
 }
 
 // ---- What waits -----------------------------------------------------------------------------------------------------
 
 interface Stopped extends SetupWait {
+  readonly why: SetupStop["why"];
   readonly title: string;
   readonly workspace_id: number;
   readonly checkout: string;
@@ -103,8 +112,8 @@ function stoppedNow(store: Store): { readonly stopped: readonly Stopped[]; reado
     if (r.workspace_id === null) return [];
     const of = { workspace_id: r.workspace_id, checkout: r.checkout, agent: r.agent, run_id: r.run_id, title: r.title };
     // A run that is stopped itself brings its lanes back when it goes on.
-    if (waitsForApproval(r.setup_stop)) return [{ ...of, lane: null, at: r.setup_stop.at }];
-    return r.lane_runs.flatMap((l) => (waitsForApproval(l.setup_stop) ? [{ ...of, lane: l.lane, at: l.setup_stop.at }] : []));
+    if (waitsForApproval(r.setup_stop)) return [{ ...of, lane: null, at: r.setup_stop.at, why: r.setup_stop.why }];
+    return r.lane_runs.flatMap((l) => (waitsForApproval(l.setup_stop) ? [{ ...of, lane: l.lane, at: l.setup_stop.at, why: l.setup_stop.why }] : []));
   });
   return { stopped, unread: new Set(unreadable.map((u) => u.checkout)) };
 }
@@ -138,22 +147,29 @@ function targetOf(store: Store, card: Pick<SetupCard, "workspace_id" | "lane">):
 
 const KINDS: readonly string[] = ["plugin", "marketplace", "mcp_server", "hook", "instruction"];
 
+/** What `approved_file` says while something was approved. */
+const ON: readonly string[] = ["present", "malformed", "unreadable"];
+
 type ReviewFacts = Pick<SetupCard, "state" | "review_id" | "can_approve" | "counts" | "kinds">;
 
-/** What a card says of a read, or null when there is nothing to ask: no change, or a check that isn't on. */
-function factsOf(review: SetupReview): ReviewFacts | null {
+/** What a card says of a read, or null when there is nothing to ask: no change, or a check that isn't on. `on`: whether it is known to be on when the read can't tell. */
+function factsOf(review: SetupReview, on: boolean): ReviewFacts | null {
   const counts = { changes: review.counts.changes, cannot_approve: review.counts.cannot_approve };
   if (review.state === "changes" && review.approved_file === "present") return { state: "changes", review_id: review.review_id, can_approve: review.can_approve, counts, kinds: KINDS.filter((k) => review.changes.some((c) => c.kind === k)) };
-  return review.state === "unreadable" ? { state: "unreadable", review_id: null, can_approve: false, counts, kinds: [] } : null;
+  return review.state === "unreadable" && (review.approved_file === null ? on : ON.includes(review.approved_file)) ? { state: "unreadable", review_id: null, can_approve: false, counts, kinds: [] } : null;
 }
 
 const TITLE = "Your setup or instructions changed. A run is waiting for you";
+const UNREAD_TITLE = "Studio can't read your setup. A run is waiting for you";
+/** Only a check that is on finds a difference. */
+const checkIsOn = (stopped: readonly Stopped[]): boolean => stopped.some((s) => s.why === "drift");
 
 function raise(store: Store, of: Pick<SetupCard, "workspace_id" | "project" | "lane">, waiting: readonly Stopped[], facts: ReviewFacts, now: Date): void {
   const payload: SetupCard = { source: SETUP_APPROVAL_CARD_SOURCE, ...of, waiting: waiting.map(shownWait), ...facts };
+  const title = facts.state === "unreadable" ? UNREAD_TITLE : TITLE;
   store.transaction(() => {
-    const row = requestApproval(store, { agent: "Loomwright", sessionId: null, action: TITLE, payload, source: "tool", notify: false }, now);
-    recordNotification(store, { source: "kernel:setup-approval", title: TITLE, body: `Open card ${row.id} in Approvals to see what changed. Nothing runs again until you answer it there.` }, now);
+    const row = requestApproval(store, { agent: "Loomwright", sessionId: null, action: title, payload, source: "tool", notify: false }, now);
+    recordNotification(store, { source: "kernel:setup-approval", title, body: `Open card ${row.id} in Approvals to see what changed. Nothing runs again until you answer it there.` }, now);
   });
 }
 
@@ -168,6 +184,13 @@ function update(store: Store, row: ApprovalRow, next: SetupCard, now: Date): voi
   });
 }
 
+/** The stops a card is for: as they are now, or as the card last knew them when the project can't be read now. */
+function stopsOf(store: Store, card: SetupCard): readonly SetupWait[] {
+  const { stopped, unread } = stoppedNow(store);
+  const path = setupReviewsOf(store)?.targets().find((t) => t.workspace_id === card.workspace_id)?.path;
+  return path !== undefined && unread.has(path) ? card.waiting : stopped.filter((s) => covers(card, s));
+}
+
 /** Settle a waiting card, naming the stops that go on after it. */
 function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date): void {
   const at = now.toISOString();
@@ -175,7 +198,7 @@ function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date
     if (getApproval(store, row.id)?.status !== "pending") return;
     const others = pendingSetupCards(store).filter((c) => c.row.id !== row.id && c.card.lane !== null);
     const card = cardOf(row);
-    const goes = outcome === "recorded" || outcome === "covered" ? stoppedNow(store).stopped.filter((s) => covers(card, s) && !(card.lane === null && others.some((o) => covers(o.card, s)))) : [];
+    const goes = outcome === "recorded" || outcome === "covered" ? stopsOf(store, card).filter((s) => !(card.lane === null && others.some((o) => o.card.waiting.some((w) => sameWait(w, s))))) : [];
     if (outcome === "recorded") decideApproval(store, { id: row.id, decision: "once", by: OWNER, client: "app", setupRecorded: true }, now);
     else {
       store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, row.id);
@@ -196,18 +219,15 @@ function pressUnanswered(store: Store, id: number, reviewId: string | null): boo
   return p.review_id === reviewId && (last.kind === SETUP_STARTED || p.outcome === "unknown");
 }
 
-/** Whether the owner approved any card since `at`. */
-const approvedSince = (store: Store, at: string): boolean =>
-  store.prepare<[string, string], number>("SELECT 1 FROM events WHERE kind = ? AND at >= ? AND json_extract(payload_json, '$.outcome') = 'recorded' LIMIT 1").pluck().get(SETUP_SETTLED, at) !== undefined;
-
 /** Bring a waiting card in line with a fresh read of what it is about. */
 function applyRead(store: Store, row: ApprovalRow, review: SetupReview, now: Date): void {
-  const facts = factsOf(review);
+  const covered = memoryOf(store).maybeCovered.delete(row.id);
+  const facts = factsOf(review, true);
   if (facts !== null) return update(store, row, { ...cardOf(row), ...facts }, now);
   // No review at all says nothing about what was approved.
   if (review.state !== "none") return settle(store, row, "over", now);
   if (pressUnanswered(store, row.id, review.review_id)) return settle(store, row, "recorded", now);
-  settle(store, row, approvedSince(store, row.requested_at) ? "covered" : "matches", now);
+  settle(store, row, covered ? "covered" : "matches", now);
 }
 
 // ---- The owner's three presses ----------------------------------------------------------------------------------------
@@ -266,6 +286,7 @@ export async function approveSetupCard(deps: SetupPressDeps, id: number, reviewI
     if (outcome === "recorded") {
       settle(store, found.row, "recorded", deps.now());
       // The same change may have stopped runs of other projects: their cards are read again on the next pass.
+      for (const { row } of pendingSetupCards(store)) memory.maybeCovered.add(row.id);
       memory.readFor.clear();
       memory.lastPass = Number.NEGATIVE_INFINITY;
     }
@@ -331,19 +352,19 @@ async function readProject(deps: SetupCardDeps, workspace: number, stopped: read
     const at = targetOf(store, card);
     if (at === undefined || memory.approving.has(row.id)) continue;
     const unanswered = !memory.rechecked.has(row.id) && pressUnanswered(store, row.id, card.review_id);
-    if (!unanswered && (!first || !approvedSince(store, row.requested_at))) continue;
+    if (!unanswered && !memory.maybeCovered.has(row.id)) continue;
     memory.rechecked.add(row.id);
     const { review } = await reviews.readLines(at);
     if (getApproval(store, row.id)?.status === "pending" && !memory.approving.has(row.id)) applyRead(store, row, review, deps.now());
   }
   const bare = stopped.filter((s) => !cards.some((c) => covers(c.card, s)) && !goesOn(store, waitOf(s), deps.now()));
-  if (!first) return;
+  // A stop that an approval starts again is looked at once more when it is still there afterwards.
+  if (!first || bare.length === 0) return;
   memory.readFor.set(workspace, key);
-  if (bare.length === 0) return;
   const project = basename(target.path);
   const { review } = await reviews.readLines(target);
   if (!store.isOpen) return;
-  const facts = factsOf(review);
+  const facts = factsOf(review, checkIsOn(bare));
   if (facts !== null) return raise(store, { workspace_id: workspace, project, lane: null }, bare, facts, deps.now());
   if (review.state !== "none") return;
   for (const s of bare) {
@@ -351,7 +372,7 @@ async function readProject(deps: SetupCardDeps, workspace: number, stopped: read
     const of = { workspace_id: workspace, lane: { run_id: s.run_id, lane: s.lane } };
     const at = targetOf(store, of);
     if (at === undefined) continue;
-    const own = factsOf((await reviews.readLines(at)).review);
+    const own = factsOf((await reviews.readLines(at)).review, checkIsOn([s]));
     if (!store.isOpen) return;
     if (own !== null) raise(store, { ...of, project }, [s], own, deps.now());
   }
@@ -373,7 +394,11 @@ export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
   for (const { at, payload_json } of settled) {
     const { approval_id: id, goes, workspace_id: workspace } = JSON.parse(payload_json) as { approval_id: number; goes: readonly SetupWait[]; workspace_id: number };
     const tried = resumesOf(store, id);
-    const left = goes.filter((g) => !tried.some((t) => sameWait(t, g)));
+    const memory = memoryOf(store);
+    const startKey = (g: SetupWait): string => JSON.stringify([id, waitOf(g)]);
+    // Begun by a kernel that ended before the answer: it may run, so it is never started again.
+    for (const t of tried) if (t.outcome === "starting" && !memory.starting.has(startKey(t))) recordResume(store, id, t, "not_started", deps.now());
+    const left = goes.filter((g) => !tried.some((t) => sameWait(t, g) && t.outcome !== "held"));
     if (left.length === 0) continue;
     const late = deps.now().getTime() - Date.parse(at) > RESUME_FOR_MS;
     const { stopped, unread } = stoppedNow(store);
@@ -384,7 +409,7 @@ export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
         recordResume(store, id, wait, now === undefined && !late ? "moved_on" : "not_started", deps.now());
         continue;
       }
-      if (deps.killSwitchEngaged()) continue;
+      if (!deps.mayStart()) continue;
       if (now.lane === null) {
         store.transaction(() => {
           const queued = queueRunResume(store, { agent: now.agent, checkout: now.checkout, run_id: now.run_id }, deps.now());
@@ -393,10 +418,19 @@ export async function resumeStopped(deps: SetupCardDeps): Promise<void> {
         continue;
       }
       // Recorded first: a kernel that ends in the middle never starts the same lane twice.
-      recordResume(store, id, wait, "starting", deps.now());
-      const ok = await restartSetupLane(store, now.checkout, now.run_id, now.lane, deps.lanes as SetupLaneDeps);
-      if (!store.isOpen) return;
-      recordResume(store, id, wait, ok ? "started" : "not_started", deps.now());
+      const k = startKey(wait);
+      if (deps.now().getTime() - (memory.heldAt.get(k) ?? Number.NEGATIVE_INFINITY) < HELD_AGAIN_MS) continue;
+      memory.starting.add(k);
+      try {
+        recordResume(store, id, wait, "starting", deps.now());
+        const end = await restartSetupLane(store, now.checkout, now.run_id, now.lane, deps.lanes as SetupLaneDeps);
+        if (!store.isOpen) return;
+        recordResume(store, id, wait, end === "started" ? "started" : end === "held" ? "held" : "not_started", deps.now());
+        if (end === "held") memory.heldAt.set(k, deps.now().getTime());
+        else memory.heldAt.delete(k);
+      } finally {
+        memory.starting.delete(k);
+      }
     }
   }
 }
@@ -421,7 +455,9 @@ const NEW_STOP_MS = 10 * 60_000;
 export function setupStopHeld(store: Store, runId: string, lane: string | null, stop: SetupStop | undefined, now: Date): boolean {
   if (!waitsForApproval(stop)) return false;
   const wait: SetupWait = { run_id: runId, lane, at: stop.at };
-  if (stop.at !== null && now.getTime() - Date.parse(stop.at) < NEW_STOP_MS) return true;
+  // A time that hasn't come yet is no time.
+  const age = stop.at === null ? Number.NaN : now.getTime() - Date.parse(stop.at);
+  if (age > -60_000 && age < NEW_STOP_MS) return true;
   if (pendingSetupCards(store).some((c) => c.card.waiting.some((w) => sameWait(w, wait)))) return true;
   return goesOn(store, wait, now);
 }

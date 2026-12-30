@@ -7,7 +7,7 @@
 // - Approve sends the fingerprint of the lines on the screen. When anything moved, nothing was approved: the card reads
 //   again and marks what is new. There is no key for it, and no "always".
 // - "Put the old version back" (D225, step 6) isn't built, so its button isn't here.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Approval, SetupCardApproveResponse, SetupCardLaterResponse, SetupCardOpenResponse, SetupCardPayload, SetupReviewChange, SetupReviewLine, SetupReviewRead, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
@@ -27,6 +27,7 @@ import {
   lineKeys,
   lineParts,
   lineText,
+  mayHideMore,
   notShownWords,
   refusedWords,
   setupEndWords,
@@ -45,6 +46,13 @@ import "./setup-approval.css";
 const OPEN_UP_TO = 6;
 /** Changes of one group drawn at a time. */
 const PAGE = 100;
+
+/** Lines whose hidden part has to be shown before Approve, and how a line says that it was. */
+interface MustShow {
+  readonly left: ReadonlySet<string>;
+  readonly shown: (key: string) => void;
+}
+const MustShowContext = createContext<MustShow>({ left: new Set(), shown: () => undefined });
 
 interface Band {
   readonly title: string;
@@ -65,13 +73,14 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
   const [fresh, setFresh] = useState<ReadonlySet<string> | null>(null);
   const [band, setBand] = useState<Band | null>(null);
   const [busy, setBusy] = useState<"open" | "approve" | "later" | null>(null);
+  const [showed, setShowed] = useState<ReadonlySet<string>>(new Set());
   const seen = useRef<ReadonlySet<string> | null>(null);
   const alive = useRef(true);
   const store = liveStoreFor(api);
 
   /** Read what changed now. `keep`: leave the band, and mark what wasn't there at the last read. */
   const open = useCallback(
-    async (keep: boolean): Promise<void> => {
+    async (keep: boolean, moved = false): Promise<void> => {
       setBusy("open");
       if (!keep) setBand(null);
       const result = await api.request<SetupCardOpenResponse>({ method: "POST", path: "/loomwright/setup-cards/:id/open", params: { id: a.id } }).catch(() => undefined);
@@ -81,7 +90,9 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
         const now = { review: result.body.review, lines: result.body.lines };
         const keys = lineKeys(now);
         const before = seen.current;
-        setFresh(keep && before !== null ? new Set([...keys].filter((k) => !before.has(k))) : null);
+        const newer = keep && before !== null ? new Set([...keys].filter((k) => !before.has(k))) : null;
+        setFresh(newer);
+        if (moved) setBand({ title: "Nothing was approved", text: `Something changed after this was read. Read it again. ${newer !== null && newer.size > 0 ? "What is new is marked." : "Nothing can be marked: what changed is something taken away, or a part that isn't shown."}` });
         seen.current = keys;
         setRead(now);
       } else {
@@ -114,7 +125,8 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
       return;
     }
     const code = result !== undefined && !result.ok && "body" in result ? result.body.error : undefined;
-    if (result?.ok === true ? result.body.outcome === "moved" : code === "not_shown") setBand({ title: "Nothing was approved", text: "Something changed after this was read. Read it again. What is new is marked." });
+    const moved = result?.ok === true ? result.body.outcome === "moved" : code === "not_shown";
+    if (moved) setBand({ title: "Nothing was approved", text: "Something changed after this was read. Studio is reading it again." });
     else if (result?.ok === true && result.body.outcome === "partly") setBand({ title: "Part of it was approved", text: "Loomwright can't approve the rest as it is, so nothing was started. What is left is below." });
     else if (result?.ok === true && result.body.outcome === "refused") setBand({ title: "Nothing was approved", text: refusedWords(result.body.why) });
     else if (result?.ok === true) setBand({ title: "Studio didn't get an answer", text: "It is reading your setup again to see whether your approval was recorded." });
@@ -122,7 +134,7 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
       const failure = failed(result, { action: "Approve a setup change", request: "POST /loomwright/setup-cards/:id/approve", undone: "nothing was approved", check: "Look at the card again before you press a second time." });
       setBand({ title: "This press may not have arrived", text: failure.text, report: failure.report });
     }
-    await open(true);
+    await open(true, moved);
   };
 
   const later = async (): Promise<void> => {
@@ -138,6 +150,11 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
     store.refetch("approvals");
   };
 
+  const left = useMemo(() => {
+    const keys = (read?.review.changes ?? []).flatMap((c, i) => (read?.lines[i]?.added ?? []).filter((l) => mayHideMore(c, l)).map((l) => lineKey(c, "added", l)));
+    return new Set(keys.filter((k) => !showed.has(k)));
+  }, [read, showed]);
+  const mustShow = useMemo((): MustShow => ({ left, shown: (key) => setShowed((s) => new Set(s).add(key)) }), [left]);
   const runs = new Set(card.waiting.map((w) => w.run_id)).size;
   const goesOn = card.lane !== null ? `lane ${printable(card.lane.lane)}` : card.waiting.every((w) => w.lane !== null) ? (card.waiting.length === 1 ? "the lane" : "the lanes") : runs > 1 ? "the runs" : "the run";
   if (!pending) return <Settled approval={a} titleId={titleId} title={setupTitle(card)} />;
@@ -157,7 +174,9 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
       </header>
       {busy === "open" ? <LoadingLine text="Reading what changed. This can take half a minute." className="approvals-note" /> : null}
       {read === null || review === undefined ? null : review.state === "changes" ? (
-        <Changes key={review.review_id ?? review.read_at} read={read} card={card} fresh={fresh} />
+        <MustShowContext value={mustShow}>
+          <Changes key={review.review_id ?? review.read_at} read={read} card={card} fresh={fresh} />
+        </MustShowContext>
       ) : review.state === "none" ? (
         <p>Nothing is different any more.</p>
       ) : (
@@ -174,7 +193,7 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
       <footer className="setup-foot">
         <div className="approvals-actions">
           {canApprove && busy !== "open" ? (
-            <Button variant="primary" loading={busy === "approve"} disabled={busy === "later"} onClick={() => void approve(review.review_id as string)} data-testid="setup-approve">
+            <Button variant="primary" loading={busy === "approve"} disabled={busy === "later" || left.size > 0} onClick={() => void approve(review.review_id as string)} data-testid="setup-approve">
               {`Approve and start ${goesOn}`}
             </Button>
           ) : busy === "open" || canApprove ? null : (
@@ -182,10 +201,11 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
               Check again
             </Button>
           )}
-          <Button variant="ghost" loading={busy === "later"} disabled={busy === "approve"} onClick={() => void later()} data-testid="setup-later">
+          <Button variant="ghost" loading={busy === "later"} disabled={busy === "approve" || busy === "open"} onClick={() => void later()} data-testid="setup-later">
             Not now
           </Button>
         </div>
+        {canApprove && left.size > 0 && busy !== "open" ? <p data-testid="setup-must-show">{`${left.size === 1 ? "One hidden part" : `${left.size} hidden parts`} may hold more than a key. Press Show there first, then you can approve.`}</p> : null}
         <p className="approvals-note">Only a press here approves this. Wright, LW Manager, lanes, voice and your phone can&apos;t.</p>
       </footer>
     </div>
@@ -272,8 +292,8 @@ function Group({ heading, items, folded, fresh }: { readonly heading: string; re
         {heading}
         {items.length === 1 ? null : <span className="approvals-note">{` ${items.length}`}</span>}
       </h3>
-      {items.slice(0, shown).map((item) => (
-        <Change key={`${item.change.scope}:${item.change.name}`} item={item} folded={folded} fresh={fresh} />
+      {items.slice(0, shown).map((item, i) => (
+        <Change key={`${i}:${item.change.scope}:${item.change.name}`} item={item} folded={folded} fresh={fresh} />
       ))}
       {items.length <= shown ? null : (
         <Button size="row" onClick={() => setShown((n) => n + PAGE)}>
@@ -287,12 +307,14 @@ function Group({ heading, items, folded, fresh }: { readonly heading: string; re
 function Change({ item: { change: c, lines }, folded, fresh }: { readonly item: Item; readonly folded: boolean; readonly fresh: ReadonlySet<string> | null }) {
   const isNew = (side: "added" | "removed", l: SetupReviewLine): boolean => fresh?.has(lineKey(c, side, l)) === true;
   const marked = (["added", "removed"] as const).some((side) => (lines?.[side] ?? []).some((l) => isNew(side, l)));
-  const [open, setOpen] = useState(!folded || marked || c.cannot_approve !== null);
+  const { left } = useContext(MustShowContext);
+  const [open, setOpen] = useState(!folded || marked || c.cannot_approve !== null || (lines?.added ?? []).some((l) => left.has(lineKey(c, "added", l))));
   const changed = useMemo(() => (lines === undefined ? new Set<string>() : changedValues(lines)), [lines]);
   const hidden = notShownWords(c, lines);
   const head: ReactNode = (
     <>
       <code className="setup-name">{changeName(c)}</code>
+      {folded && hidden !== undefined ? <span className="setup-word">{c.link === true ? "a link" : "not all shown"}</span> : null}
       {c.change === "changed" ? null : <span className="setup-word">{c.change === "new" ? "new" : "gone"}</span>}
       <span className="setup-counts" aria-label={`${c.lines_added} lines added, ${c.lines_removed} removed`}>
         {c.lines_added === 0 ? null : <span data-side="added">{`+${c.lines_added}`}</span>} {c.lines_removed === 0 ? null : <span data-side="removed">{`−${c.lines_removed}`}</span>}
@@ -314,7 +336,7 @@ function Change({ item: { change: c, lines }, folded, fresh }: { readonly item: 
           {hidden === undefined ? null : <p className="setup-hidden-note">{hidden}</p>}
           <div className="setup-lines">
             {(["removed", "added"] as const).flatMap((side) =>
-              (lines?.[side] ?? []).map((l, i) => <Line key={`${side}:${i}`} line={l} side={side} fresh={isNew(side, l)} changed={valueChanged(l, changed)} />),
+              (lines?.[side] ?? []).map((l, i) => <Line key={`${side}:${i}`} line={l} side={side} id={lineKey(c, side, l)} fresh={isNew(side, l)} changed={valueChanged(l, changed)} />),
             )}
           </div>
         </>
@@ -323,8 +345,10 @@ function Change({ item: { change: c, lines }, folded, fresh }: { readonly item: 
   );
 }
 
-function Line({ line, side, fresh, changed }: { readonly line: SetupReviewLine; readonly side: "added" | "removed"; readonly fresh: boolean; readonly changed: boolean }) {
+function Line({ id, line, side, fresh, changed }: { readonly id: string; readonly line: SetupReviewLine; readonly side: "added" | "removed"; readonly fresh: boolean; readonly changed: boolean }) {
   const [shown, setShown] = useState(false);
+  const { left, shown: tell } = useContext(MustShowContext);
+  const more = left.has(id);
   const parts = lineParts(line);
   return (
     <div className="setup-line" data-side={side} data-new={fresh || undefined} data-testid="setup-line">
@@ -332,10 +356,13 @@ function Line({ line, side, fresh, changed }: { readonly line: SetupReviewLine; 
         {side === "added" ? "+" : "−"}
       </span>
       <span className="setup-text">
-        {parts.map((p, i) => (p.hidden && !shown ? <span className="setup-value" key={i}>{changed ? "value hidden, changed" : "value hidden"}</span> : <span key={i}>{lineText(p.text)}</span>))}
+        {parts.map((p, i) => (p.hidden && !shown ? <span className="setup-value" key={i}>{more ? `${Array.from(p.text).length} characters hidden, maybe more than a key` : changed ? "value hidden, changed" : "value hidden"}</span> : <span key={i}>{lineText(p.text)}</span>))}
         {line.cut ? <span className="setup-value">cut short</span> : null}
         {parts.some((p) => p.hidden) ? (
-          <button type="button" className="setup-show" onClick={() => setShown((s) => !s)}>
+          <button type="button" className="setup-show" onClick={() => {
+              setShown((s) => !s);
+              tell(id);
+            }}>
             {shown ? "Hide" : "Show"}
           </button>
         ) : null}

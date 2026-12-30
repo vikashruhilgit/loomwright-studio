@@ -30,5 +30,5 @@ function words(stop: RunSetupStop, lanes: readonly string[], card: boolean): str
   if (stop.why === "hooks_not_loaded") return `${who} stopped: Loomwright's own checks didn't load. Resume to try again.`;
   const one = lanes.length > 1 ? ` One answer covers all ${lanes.length} lanes.` : "";
   const why = stop.why === "unreadable" ? "Loomwright couldn't read your setup" : "your setup or instructions changed";
-  return card ? `Waiting for your yes: ${why}.${one}` : `${who} stopped: ${why}. Studio is checking what is different.`;
+  return card ? `Waiting for your yes: ${why}.${one}` : `${who} stopped: ${why}. If no card for it comes up in Approvals, resume it yourself.`;
 }

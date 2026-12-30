@@ -28,20 +28,27 @@ export function laneFolderOf(checkout: string, runId: string, lane: string): str
   return row !== undefined && isLaneDirOf(row.path, checkout, runId) ? row.path : undefined;
 }
 
-/** Start `lane` of the linked run `runId` again. False: Loomwright didn't start it, or nothing was asked of it. */
-export async function restartSetupLane(store: Store, checkout: string, runId: string, lane: string, deps: SetupLaneDeps): Promise<boolean> {
+/** `held`: Loomwright said it started nothing because the computer is busy. `no`: it didn't start it, or wasn't asked. */
+export type LaneRestart = "started" | "held" | "no";
+
+/** Start `lane` of the linked run `runId` again. */
+export async function restartSetupLane(store: Store, checkout: string, runId: string, lane: string, deps: SetupLaneDeps): Promise<LaneRestart> {
   try {
     const run = store
       .prepare<[string, string], LaneRunRow>("SELECT id, checkout, parent_run_id, coordinator_session, agent, owner_command, settled_at FROM lane_runs WHERE checkout = ? AND parent_run_id = ?")
       .get(resolvedPath(checkout), runId);
-    if (run === undefined || run.settled_at !== null || run.owner_command === "") return false;
+    if (run === undefined || run.settled_at !== null || run.owner_command === "") return "no";
     const row = readLaneTable(run.checkout, runId)?.find((t) => t.lane === lane);
-    if (row === undefined || !isRunId(row.run_id) || !isLaneDirOf(row.path, run.checkout, runId)) return false;
-    if (readLanesOf(run.checkout, runId, deps.ps ?? psRead)?.states.find((s) => s.lane === lane)?.state !== "stopped") return false;
+    if (row === undefined || !isRunId(row.run_id) || !isLaneDirOf(row.path, run.checkout, runId)) return "no";
+    // A lane that was held keeps that word until it starts.
+    if (row.state !== "held_for_load" && readLanesOf(run.checkout, runId, deps.ps ?? psRead)?.states.find((s) => s.lane === lane)?.state !== "stopped") return "no";
     const args = ["lane-launch", row.path, "--owner-command", run.owner_command, "--resume-run", row.run_id];
     const out = await (deps.run ?? runScript)(laneScriptOf(deps.installOf(run.checkout)), args, { cwd: run.checkout, env: withoutGateOptout(deps.envOf(run.coordinator_session)), timeoutMs: 180_000 });
-    return networkRetryOutcome(lane, out.code, out.stdout, out.stderr).ok;
+    const end = networkRetryOutcome(lane, out.code, out.stdout, out.stderr);
+    if (end.ok) return "started";
+    // The owner's own hold stays: it ends only when they lift it.
+    return end.error === "lane_launch_held" && !/HELD — \S+ — hold:/.test(end.line ?? "") ? "held" : "no";
   } catch {
-    return false;
+    return "no";
   }
 }

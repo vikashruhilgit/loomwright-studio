@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SETUP_APPROVAL_CARD_SOURCE, approvalView, decideApproval, forSession, getApproval, requestApproval } from "../src/approvals/store.js";
 import type { ApprovalView } from "../src/approvals/store.js";
+import { SETUP_RESUMED, eventForSession } from "../src/approvals/setup-state.js";
+import { appendEvent } from "../src/loop/internal.js";
 import { VOICE_CARDS } from "../src/approvals/voice.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { SETUP_STOP_LINE, setupStopIn, setupStopWords, waitsForApproval } from "../src/automate/setup-stop.js";
@@ -60,7 +62,7 @@ const calls = (word = ""): string[] => (existsSync(join(tmp, "log")) ? readFileS
 const deps = (): SetupCardDeps => ({
   store,
   now: () => new Date(now),
-  killSwitchEngaged: () => killed,
+  mayStart: () => !killed,
   lanes: {
     installOf: () => install,
     envOf: () => ({ PATH: "/usr/bin" }),
@@ -227,7 +229,7 @@ describe("the card", () => {
   });
 
   it("a setup that can't be read gets a card that can't be approved; opening it again reads again", async () => {
-    writeRun(refusedRun("unreadable"));
+    writeRun(refusedRun("drift"));
     setReview(doc({ status: "unreadable", unreadable: [{ kind: "tool", name: "jq", why: "missing" }] }));
     writeFileSync(join(tmp, "x"), "");
     // Exit 1 is Loomwright's for unreadable; the stub answers 0, which the parser refuses: unreadable either way.
@@ -239,6 +241,14 @@ describe("the card", () => {
     expect(calls("approve")).toEqual([]);
     setReview(doc());
     expect(await press("open", id)).toMatchObject({ status: 200, body: { card: { id, payload: { state: "changes", review_id: ID } } } });
+  });
+
+  it("no card where nothing was ever approved, also when Loomwright couldn't read the setup", async () => {
+    writeRun(refusedRun("unreadable"));
+    setReview({ broken: true });
+    await pass();
+    expect(cards()).toEqual([]);
+    expect(store.prepare("SELECT count(*) FROM notifications").pluck().get()).toBe(0);
   });
 
   it("is updated where it is when the setup moves on, and withdrawn when nothing waits or the change is gone", async () => {
@@ -337,6 +347,13 @@ describe("only the owner's press in the app approves", () => {
     const seen = JSON.stringify(forSession(view(id)));
     for (const word of [ID, "proj", RUN, "left_at", "counts"]) expect(seen).not.toContain(word);
     expect(seen).toContain("a setup change waits");
+  });
+
+  it("an event of a card tells a session only which card it is about", () => {
+    const event = { kind: "approval_setup_settled", payload: { approval_id: 4, review_id: ID, goes: [{ run_id: RUN }] } };
+    expect(eventForSession(event).payload).toEqual({ approval_id: 4 });
+    const other = { kind: "session_status", payload: { a: 1 } };
+    expect(eventForSession(other)).toBe(other);
   });
 
   it("away from the Mac it is text with no button, and says where to answer", async () => {
@@ -499,6 +516,60 @@ describe("what goes on", () => {
     expect(laneCalls.map((c) => [c[0], c.at(-2), c.at(-1)])).toEqual([["lane-launch", "--resume-run", `${RUN}-L1`], ["lane-launch", "--resume-run", `${RUN}-L2`]]);
     expect(queued()).toEqual([]);
     expect(view(id).setup!.runs.map((r) => [r.lane, r.state])).toEqual([["L1", "started"], ["L2", "started"]]);
+  });
+
+  it("a lane Loomwright held is tried again a minute later; one held by the owner, or left in the middle, is the owner's", async () => {
+    let says = "HELD — L1 — load busy";
+    const held = (): SetupCardDeps => ({ ...deps(), lanes: { ...deps().lanes!, run: async (_s, args) => (laneCalls.push([...args]), says === "" ? { code: 0, stdout: "lane-launch: launched L1 (pid 9, session s) resume r\n", stderr: "" } : { code: 4, stdout: `lane-launch: ${says}\n`, stderr: "" }) } });
+    const state = (id: number): string => view(id).setup!.runs[0]!.state;
+    const begin = async (at: string): Promise<number> => {
+      writeRun(refusedRun("drift", at, `${RUN}-L1`), `${RUN}-L1`, join(lanesRootOf(resolvedPath(project), RUN), "L1"));
+      setReview(doc());
+      await setupPass(held());
+      const id = cardId();
+      await press("open", id);
+      await press("approve", id, { review_id: ID });
+      setReview(doc(NOTHING));
+      return id;
+    };
+    writeLanes({ L1: "" });
+    const first = await begin("2026-12-30T11:00:00Z");
+    await setupPass(held());
+    await setupPass(held());
+    expect([laneCalls.length, state(first)]).toEqual([1, "waiting"]);
+    now += 61_000;
+    says = "";
+    await setupPass(held());
+    expect([laneCalls.length, state(first)]).toEqual([2, "started"]);
+
+    says = "HELD — L1 — hold: owner since t";
+    const second = await begin("2026-12-30T11:05:00Z");
+    await setupPass(held());
+    now += 61_000;
+    await setupPass(held());
+    expect([laneCalls.length, state(second)]).toEqual([3, "not_started"]);
+
+    const third = await begin("2026-12-30T11:10:00Z");
+    appendEvent(store, SETUP_RESUMED, { sessionId: null, taskId: null }, { approval_id: third, run_id: RUN, lane: "L1", at: "2026-12-30T11:10:00Z", outcome: "starting" }, new Date(now).toISOString());
+    await setupPass(held());
+    expect([laneCalls.length, state(third)]).toEqual([3, "not_started"]);
+  });
+
+  it("a change taken back long after another approval was not approved by it", async () => {
+    const other = saveProject("other");
+    writeCrewSettings(store.dataDir, "mason", [project, other]);
+    writeRun(refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}x`), `${RUN}x`, other);
+    setReview(doc({ review_id: ID2 }), other);
+    const id = await opened();
+    const their = pendingSetupCards(store).find((c) => c.row.id !== id)!.row.id;
+    await press("approve", id, { review_id: ID });
+    await pass();
+    now += 3 * 3_600_000;
+    setReview(doc(NOTHING), other);
+    await press("open", their);
+    expect(view(their).setup).toMatchObject({ outcome: "matches", runs: [] });
+    await pass();
+    expect(queued()).toEqual([RUN]);
   });
 
   it("when only a lane's own folder differs, that lane gets the card and its folder is what is read and approved", async () => {

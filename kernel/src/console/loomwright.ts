@@ -2216,7 +2216,7 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   setupCardsDue({
     store: engine.store,
     now: engine.deps.now,
-    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)),
+    mayStart: () => !(engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))() && !isUpdateHeld(engine.store.dataDir),
     ...(engine.deps.lanes === undefined ? {} : { lanes: { installOf: (path: string) => engine.resolveInstall(path).installPath, envOf: engine.deps.lanes.laneCommandEnv } }),
   })?.catch(() => undefined);
   await startSignalActions(engine, saved);

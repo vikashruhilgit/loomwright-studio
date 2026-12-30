@@ -23,6 +23,8 @@ export interface SetupChange {
   readonly refuses_run: boolean;
   /** Why Loomwright won't approve it as it stands, or null. */
   readonly cannot_approve: string | null;
+  /** Whether an instruction file is a link: its text is where it leads. */
+  readonly link: boolean;
   /** Why some of its text is not shown, or null. */
   readonly not_shown: string | null;
   readonly lines_added: number;
@@ -135,6 +137,7 @@ function changeOf(value: unknown): { readonly change: SetupChange; readonly line
       change: raw.change as SetupChange["change"],
       refuses_run: flag(raw.refuses_run),
       cannot_approve: textOrNull(raw.cannot_approve),
+      link: raw.entry === "symlink",
       not_shown: textOrNull(raw.not_shown),
       lines_added: count(raw.lines_added),
       lines_removed: count(raw.lines_removed),

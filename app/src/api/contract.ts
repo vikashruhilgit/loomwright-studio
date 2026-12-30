@@ -7221,6 +7221,8 @@ export interface SetupReviewChange {
   readonly change: "new" | "changed" | "removed";
   readonly refuses_run: boolean;
   readonly cannot_approve: string | null;
+  /** D304: an instruction file that is a link: its text is where it leads. */
+  readonly link?: boolean;
   readonly not_shown: string | null;
   readonly lines_added: number;
   readonly lines_removed: number;

@@ -9,7 +9,8 @@
 // Mechanism only (invariant 1), and read-only. A payload is untrusted data
 // (invariant 3): it is parsed as JSON and passed on, never interpreted.
 // Type-only imports beside `./types.js`: the `studio` CLI loads this part.
-import type { ContributedRoute, ContributedRouteResponse } from "../features/contribution.js";
+import { eventForSession } from "../approvals/setup-state.js";
+import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
@@ -99,6 +100,11 @@ export function eventFrameOf(row: EventRow): EventFrame {
   };
 }
 
+const frameFor =
+  (req: ContributedRouteRequest) =>
+  (row: EventRow): EventFrame =>
+    req.caller?.client === "session" ? eventForSession(eventFrameOf(row)) : eventFrameOf(row);
+
 const NON_NEGATIVE_INT = /^(?:0|[1-9][0-9]{0,15})$/;
 const POSITIVE_INT = /^[1-9][0-9]{0,15}$/;
 
@@ -111,7 +117,7 @@ const tailRoute: ContributedRoute = {
       return { status: 400, body: { error: "invalid_limit" } };
     }
     const limit = rawLimit === undefined ? MAX_EVENTS_TAIL : Number(rawLimit);
-    return { status: 200, body: { events: readEventsTail(req.store, limit).map(eventFrameOf) } };
+    return { status: 200, body: { events: readEventsTail(req.store, limit).map(frameFor(req)) } };
   },
 };
 
@@ -130,7 +136,7 @@ const eventsRoute: ContributedRoute = {
     const after = rawAfter === undefined ? 0 : Number(rawAfter);
     const limit = rawLimit === undefined ? DEFAULT_EVENTS_LIMIT : Number(rawLimit);
     // Always in full: only the feed truncates a frame over 1 MiB.
-    return { status: 200, body: { events: readEventsAfter(req.store, after, limit).map(eventFrameOf) } };
+    return { status: 200, body: { events: readEventsAfter(req.store, after, limit).map(frameFor(req)) } };
   },
 };
 

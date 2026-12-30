@@ -68,7 +68,7 @@ Drawn on 2026-12-30 by a headless browser from the app's own components with mad
 | [`built-approved-light.png`](built-approved-light.png), [dark](built-approved-dark.png) | After the approval, each lane's restart | none taken |
 | [`built-run-light.png`](built-run-light.png), [dark](built-run-dark.png) | The line on a stopped run and on a run with stopped lanes | none taken |
 
-**Where it differs from the drawing.** No unchanged lines around a change, no "Likely from" and no time of saving: Loomwright's review doesn't give them. No "Put the old version back" (step 6). A lane's button says "Approve and start lane L3". The buttons stay at the bottom of the card. A web address is pointed out too, as the drawing's text says. Settled cards show what became of each run.
+**Where it differs from the drawing.** No unchanged lines around a change, no "Likely from" and no time of saving: Loomwright's review doesn't give them. No "Put the old version back" (step 6). A lane's button says "Approve and start lane L3". The buttons stay at the bottom of the card. A web address is pointed out too, as the drawing's text says. A hidden part that may be more than a key has to be shown before Approve (no picture). Settled cards show what became of each run.
 
 ## Not verified
 

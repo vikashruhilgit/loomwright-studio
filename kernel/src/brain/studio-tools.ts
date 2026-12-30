@@ -65,6 +65,7 @@
 // readers above and their route modules, `../auth/choice.js`, the feature
 // seam): never the Agent SDK, the session manager, `../tools/server.js`,
 // `../budget/cap.js` or `kernel.ts` (`kernel/test/feature-seams.test.ts`).
+import { eventForSession } from "../approvals/setup-state.js";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -548,7 +549,7 @@ const eventList = defineTool({
       const rows = ctx.store
         .prepare<unknown[], EventRow>(`SELECT e.id, e.at, e.kind, e.session_id, e.task_id, e.payload_json FROM ${from} WHERE ${where} ORDER BY e.id DESC LIMIT ?`)
         .all(...args, limit);
-      const events: EventFrame[] = rows.map(eventFrameOf);
+      const events: EventFrame[] = rows.map((r) => eventForSession(eventFrameOf(r)));
       return answer(scope, { field: "events", rows: events, total, limit, cursor: (e) => e.id });
     }),
 });

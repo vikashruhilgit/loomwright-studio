@@ -193,7 +193,7 @@ A marked session is refused both `POST`s before their body is read (`403 session
 | `POST /loomwright/setup-cards/:id/later` | `{card}`, with `setup.left_at`. The card stays pending. |
 
 - **Who may ask.** The app's window alone; every other caller gets `403 session_refused` before the body is read. `decideApproval` refuses any answer to this card that didn't come through the approve route, and any lasting one.
-- **What a session sees** of the card: that a setup change waits. Not its counts, runs or project.
+- **What a session sees** of the card: that a setup change waits. Not its counts, runs or project. The `approval_setup_*` events give it, and the live feed, only the card's number.
 - **What is stored.** Counts, sorts of change, run ids and the fingerprint. What happens to a card is in `approval_setup_*` events (`kernel/src/approvals/setup-state.ts`), which the app reads as `setup` on the approval.
 - **Going on.** A run takes `queueRunResume`, the same as the owner's Resume; a lane `lane-launch --resume-run` (`setup-lane.ts`). Each checks first that it is still in the same stop.
 - **Meanwhile** a stopped lane is `waits_for_setup` to the coordinator's wake and to the stall check, so neither wakes a session for it.
