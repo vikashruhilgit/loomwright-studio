@@ -383,6 +383,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/add", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/reopen", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
@@ -3132,6 +3133,7 @@ export interface ContractRouteMap {
   "POST /loomwright/requirement-threads/:id/turns": Route<NoQuery, RequirementTurnBody, RequirementTurnResponse>;
   "POST /loomwright/requirement-threads/:id/add": Route<NoQuery, RequirementAddBody, RequirementAddResponse>;
   "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
+  "POST /loomwright/requirement-threads/:id/reopen": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
   "POST /loomwright/requirement-threads/:id/close-drafts": Route<NoQuery, RequirementCloseDraftsBody, RequirementCloseDraftsResponse>;
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
   "PUT /loomwright/workspaces/:id/ai-routing": Route<NoQuery, AiRoutingSaveBody, AiRoutingWriteResponse>;
