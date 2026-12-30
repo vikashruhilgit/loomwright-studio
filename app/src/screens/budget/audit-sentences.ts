@@ -366,7 +366,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   // D304: a card for changed setup or instruction files (`kernel/src/loomwright/setup-card.ts`). It never names a file, and
   // the live feed carries only the card's number, so each sentence is also true without the rest.
-  approval_setup_updated: (p) => `${setupCard(p)} was updated: what changed is different now.`,
+  approval_setup_updated: (p) => `${setupCard(p)} was updated.`,
   approval_setup_left: (p) => `You left ${setupCard(p, false)} for later.`,
   approval_setup_started: (p) => `You pressed Approve on ${setupCard(p, false)}. Loomwright checks everything again before it records that.`,
   approval_setup_tried: (p) => {
@@ -404,7 +404,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       not_started: `Studio did not start ${what} again. Resume it yourself`,
     };
     const outcome = g("outcome");
-    return `After your answer to ${setupCard(p, false)}: ${outcome !== undefined && Object.hasOwn(became, outcome) ? became[outcome] : "Studio looked again at what waited for it"}.`;
+    return `For ${setupCard(p, false)}: ${outcome !== undefined && Object.hasOwn(became, outcome) ? became[outcome] : "Studio looked again at what waited for it"}.`;
   },
   approval_grant_revoked: (p) => {
     const g = reader(p);
