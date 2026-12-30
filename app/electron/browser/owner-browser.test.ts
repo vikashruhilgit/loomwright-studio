@@ -16,7 +16,7 @@ const electron = vi.hoisted(() => {
     }
   }
   const made: FakeContents[] = [];
-  const hooks = { store: undefined as unknown as FakeStore, partitions: [] as unknown[], stores: new Map<unknown, FakeStore>() };
+  const hooks = { linked: true, store: undefined as unknown as FakeStore, partitions: [] as unknown[], stores: new Map<unknown, FakeStore>() };
   class FakeStore extends Emitter {
     readonly web = new Map<string, Listener>();
     readonly set = new Map<string, unknown>();
@@ -39,7 +39,19 @@ const electron = vi.hoisted(() => {
     readonly navigationHistory = { canGoBack: () => this.can.back, canGoForward: () => this.can.forward, goBack: () => void this.did.push("back"), goForward: () => void this.did.push("forward") };
     constructor() { super(); made.push(this); }
     setWebRTCIPHandlingPolicy(policy: string): void { this.did.push(policy); }
-    setWindowOpenHandler(handler: Listener): void { this.openHandler = handler; }
+    opener: object | null = null;
+    readonly mainFrame = { of: this };
+    /** As Electron does it: the window is made at once, handed over, and only then goes anywhere. */
+    setWindowOpenHandler(handler: Listener): void {
+      this.openHandler = (asked) => {
+        const answer = handler(asked) as { action: string; createWindow?: (options: object) => unknown };
+        if (answer.action !== "allow") return answer;
+        const contents = new FakeContents();
+        contents.opener = hooks.linked ? this.mainFrame : null;
+        if (answer.createWindow?.({ webContents: contents, webPreferences: { nodeIntegration: true } }) !== contents) throw new Error("Invalid webContents.");
+        return answer;
+      };
+    }
     async loadURL(address: string): Promise<void> { this.loads.push(address); }
     title = "";
     getTitle(): string { return this.title; }
@@ -59,16 +71,21 @@ const electron = vi.hoisted(() => {
     isCurrentlyAudible(): boolean { return this.audible; }
     close(): void { this.destroyed = true; }
   }
+  const limits = new Map<FakeContents, Record<string, unknown>>();
   class WebContentsView {
-    readonly webContents = new FakeContents();
+    readonly webContents: FakeContents;
     bounds: unknown;
-    constructor(readonly options: { webPreferences: Record<string, unknown> }) {}
+    constructor(readonly options: { webContents?: FakeContents; webPreferences: Record<string, unknown> }) {
+      this.webContents = options.webContents ?? new FakeContents();
+      limits.set(this.webContents, options.webPreferences);
+    }
     setBounds(bounds: unknown): void { this.bounds = bounds; }
   }
-  return { Emitter, FakeStore, WebContentsView, made, hooks };
+  return { Emitter, FakeStore, WebContentsView, made, hooks, limits };
 });
 vi.mock("electron", () => ({
   WebContentsView: electron.WebContentsView,
+  webContents: { fromFrame: (frame: { of: unknown }) => frame.of },
   session: { fromPartition: (...args: unknown[]) => (electron.hooks.partitions.push(args), (electron.hooks.store = new electron.FakeStore()), electron.hooks.stores.set(args[0], electron.hooks.store), electron.hooks.store) },
 }));
 const proxy = vi.hoisted(() => ({ closed: 0, given: undefined as unknown as { onRefused(host: string, reason: string): void }, all: [] as { onRefused(host: string, reason: string): void }[] }));
@@ -110,6 +127,7 @@ let left: string[];
 let browser: ReturnType<typeof createOwnerBrowser>;
 beforeEach(() => {
   electron.made.length = 0;
+  electron.hooks.linked = true;
   electron.hooks.partitions.length = 0;
   electron.hooks.stores.clear();
   proxy.closed = 0;
@@ -751,6 +769,180 @@ describe("a window a page opens", () => {
   });
 });
 
+describe("a window that can talk to the page that opened it", () => {
+  type Contents = (typeof electron.made)[number];
+  const click = (contents: Contents): void => contents.emit("input-event", {}, { type: "mouseUp" });
+  /** The page opens a window right after the owner's click in it. */
+  const opens = (contents: Contents, url: string, disposition = "new-window"): Contents => {
+    click(contents);
+    contents.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url, disposition, features: "width=400" } as never);
+    return electron.made.at(-1) as Contents;
+  };
+  /** `by` sends the page elsewhere. True when Studio lets it. */
+  const moves = (contents: Contents, by: Contents | null, url = "https://elsewhere.example/"): boolean => {
+    const preventDefault = vi.fn();
+    contents.emit("will-navigate", { url, initiator: by?.mainFrame ?? null, preventDefault });
+    return preventDefault.mock.calls.length === 0;
+  };
+  const ids = (): number[] => browser.state().tabs.map((t) => t.id);
+
+  it("is Chromium's own, with every limit of the first page, and its first request finds its tab", async () => {
+    const page = await opened();
+    const made = opens(page, "https://sign-in.example/");
+    expect(electron.limits.get(made)).toEqual(electron.limits.get(page));
+    expect(Object.keys(electron.limits.get(made) ?? {})).toEqual(expect.arrayContaining(["javascript", "zoomFactor", "contextIsolation", "webviewTag", "nodeIntegration"]));
+    expect([made.loads, made.did[0], made.owners.length, made.rules]).toEqual([[], page.did[0], 1, []]);
+    expect(browser.state()).toMatchObject({ open: 2, tabs: [{ id: 1 }, { id: 2, address: "https://sign-in.example/", page: false, loading: true }] });
+    expect(await request(made.id, "https://sign-in.example/")).toEqual({ cancel: false });
+    expect(await request(made.id, "http://127.0.0.1/")).toEqual({ cancel: true });
+  });
+
+  it("an address on this computer is refused before there is a window", async () => {
+    const page = await opened();
+    opens(page, "http://127.0.0.1/");
+    expect([electron.made.length, tab()?.trouble]).toEqual([1, { reason: "private-address", instead: false }]);
+  });
+
+  it("an empty one isn't shown until it has a page from the web, whatever it says of itself", async () => {
+    const page = await opened();
+    browser.put(PLACE, "none");
+    const made = opens(page, "");
+    expect(tab(1)).toMatchObject({ empty: true, address: "", title: "", page: false, trouble: null });
+    made.emit("page-title-updated", {}, "Your bank");
+    made.emit("did-navigate-in-page", {}, "https://tidewater.example/pretend", true);
+    made.emit("did-navigate", {}, "about:blank");
+    made.emit("did-stop-loading");
+    expect(tab(1)).toMatchObject({ empty: true, address: "", title: "", page: false, trouble: null });
+    expect(browser.put(PLACE, "none")).toBe(false);
+    void request(made.id, "https://sign-in.example/");
+    expect(tab(1)).toMatchObject({ address: "https://sign-in.example/", page: false });
+    expect(tab(1)).not.toHaveProperty("empty");
+    made.emit("did-navigate", {}, "https://sign-in.example/");
+    expect(browser.put(PLACE, "none")).toBe(true);
+    // Sent back to nothing, it is hidden again.
+    made.emit("did-navigate", {}, "about:blank");
+    expect(tab(1)).toMatchObject({ empty: true, address: "", page: false });
+    expect(browser.put(PLACE, "none")).toBe(false);
+  });
+
+  it("an empty one that stays so is said, until it has an address", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      browser.act({ do: "new" });
+      browser.act({ do: "open", tab: 1, words: "https://tidewater.example/" });
+      await vi.advanceTimersByTimeAsync(1);
+      const page = electron.made[0] as Contents;
+      page.emit("did-navigate", {}, "https://tidewater.example/");
+      const made = opens(page, "about:blank");
+      await vi.advanceTimersByTimeAsync(3_900);
+      expect(tab(1)?.trouble).toBeNull();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(tab(1)?.trouble).toEqual({ reason: "empty-window", instead: true });
+      void request(made.id, "https://sign-in.example/");
+      expect(tab(1)?.trouble).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an empty one goes with the page that opened it: its tab closes, another page comes, or the owner types an address there", async () => {
+    for (const goes of [
+      (page: Contents, id: number) => void (browser.act({ do: "close", tab: id }), page),
+      (page: Contents) => page.emit("did-navigate", {}, "https://tidewater.example/next"),
+      (page: Contents, id: number) => void (browser.act({ do: "open", tab: id, words: "https://other.example/" }), page),
+      (page: Contents) => page.emit("destroyed"),
+    ]) {
+      const page = await opened();
+      const id = browser.state().open ?? 0;
+      const [empty, full] = [opens(page, ""), opens(page, "https://sign-in.example/")];
+      goes(page, id);
+      expect([empty.destroyed, full.destroyed]).toEqual([true, false]);
+      for (const other of ids()) browser.act({ do: "close", tab: other });
+    }
+  });
+
+  it("empty ones count among the most tabs there can be", async () => {
+    const page = await opened();
+    for (let at = 1; at < MOST_TABS; at += 1) opens(page, "");
+    expect(ids()).toHaveLength(MOST_TABS);
+    opens(page, "");
+    expect([ids().length, electron.made.length]).toEqual([MOST_TABS, MOST_TABS]);
+  });
+
+  it("the page sends it on until its first page, and later only right after the owner's press in the page", async () => {
+    const page = await opened();
+    const made = opens(page, "");
+    expect(moves(made, page)).toBe(true);
+    made.emit("did-navigate", {}, "https://sign-in.example/");
+    expect(moves(made, page)).toBe(false);
+    expect(moves(made, null)).toBe(false);
+    expect(moves(made, made)).toBe(true);
+    // Emptied first, it is still the window that had a page.
+    made.emit("did-navigate", {}, "about:blank");
+    expect(moves(made, page)).toBe(false);
+    click(page);
+    expect([moves(made, page), moves(made, page)]).toEqual([true, false]);
+    // A press in the window itself is none in the page.
+    click(made);
+    expect(moves(made, page)).toBe(false);
+    expect(moves(made, made, "http://127.0.0.1/")).toBe(false);
+  });
+
+  it("an address the owner types in either of the two gets a page of its own; a refused one changes nothing", async () => {
+    const page = await opened();
+    const made = opens(page, "https://sign-in.example/");
+    made.emit("did-navigate", {}, "https://sign-in.example/");
+    browser.act({ do: "open", tab: 2, words: "http://127.0.0.1/" });
+    await settled();
+    expect(made.destroyed).toBe(false);
+    browser.act({ do: "open", tab: 2, words: "https://bank.example/" });
+    await settled();
+    expect([made.destroyed, page.destroyed, electron.made.at(-1)?.loads, ids()]).toEqual([true, false, ["https://bank.example/"], [1, 2]]);
+    expect([...(browser.visits(2)?.keys() ?? [])]).toContain("sign-in.example");
+    browser.act({ do: "open", tab: 1, words: "https://other.example/" });
+    await settled();
+    expect(page.destroyed).toBe(true);
+    // A tab without such a window keeps its page and its way back.
+    const alone = electron.made.at(-1) as Contents;
+    alone.emit("did-navigate", {}, "https://other.example/");
+    browser.act({ do: "open", tab: 1, words: "https://third.example/" });
+    await settled();
+    expect(alone.loads).toEqual(["https://other.example/", "https://third.example/"]);
+  });
+
+  it("when it closes, the page that opened it comes forward, not the tab beside it", async () => {
+    const page = await opened();
+    await opened("https://beside.example/");
+    browser.act({ do: "pick", tab: 1 });
+    const made = opens(page, "https://sign-in.example/");
+    expect([ids(), browser.state().open]).toEqual([[1, 3, 2], 3]);
+    made.emit("destroyed");
+    expect([ids(), browser.state().open]).toEqual([[1, 2], 1]);
+  });
+
+  it("one without a link is a tab like any other", async () => {
+    const page = await opened();
+    electron.hooks.linked = false;
+    const made = opens(page, "https://weather.example/", "foreground-tab");
+    made.emit("did-navigate", {}, "https://weather.example/");
+    browser.act({ do: "open", tab: 2, words: "https://bank.example/" });
+    await settled();
+    expect(made.loads).toEqual(["https://bank.example/"]);
+    expect(page.destroyed).toBe(false);
+  });
+
+  it("one that was held back and opened at the owner's word has no link", async () => {
+    const page = await opened();
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 10_000);
+    page.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url: "https://sign-in.example/", disposition: "new-window" } as never);
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 20_000);
+    browser.act({ do: "open-window", tab: 1, site: "https://sign-in.example" });
+    await settled();
+    vi.restoreAllMocks();
+    expect(electron.made[1]).toMatchObject({ opener: null, loads: ["https://sign-in.example/"] });
+  });
+});
+
 describe("the page's place", () => {
   it("lies above Studio, and below it while Studio draws over it", async () => {
     await opened();
@@ -1085,6 +1277,24 @@ describe("the two stores", () => {
     // A private address is refused in both.
     expect(await ask("studio-kept-tabs", shop.id, "http://127.0.0.1/", "image")).toEqual({ cancel: true });
     expect(await ask("studio-kept-tabs", shop.id, "http://127.0.0.1/")).toEqual({ cancel: true });
+  });
+
+  it("a kept tab and its windows never have a link, and moving a tab there ends the one it had", async () => {
+    const shop = await opened("https://shop.example/");
+    expect(tab()?.kept).toBe(true);
+    shop.emit("input-event", {}, { type: "mouseUp" });
+    expect(shop.openHandler({ referrer: { url: "https://shop.example/", policy: "strict-origin-when-cross-origin" }, url: "https://shop.example/sign-in", disposition: "new-window" } as never)).toEqual({ action: "deny" });
+    await settled();
+    expect(electron.made.at(-1)?.opener).toBeNull();
+    const plain = await opened("https://plain.example/");
+    const id = browser.state().open ?? 0;
+    plain.emit("input-event", {}, { type: "mouseUp" });
+    plain.openHandler({ referrer: { url: "", policy: "strict-origin-when-cross-origin" }, url: "", disposition: "new-window" } as never);
+    const empty = electron.made.at(-1);
+    expect(empty?.opener).not.toBeNull();
+    browser.move(id, "kept");
+    await settled();
+    expect([plain.destroyed, empty?.destroyed]).toEqual([true, true]);
   });
 
   it("a page in an ordinary tab never opens a kept one, and nobody is asked", async () => {
