@@ -55,6 +55,7 @@ import {
   themeDescription,
 } from "./model";
 import { KernelUpdateRow } from "../../shell/KernelUpdate";
+import { StuckSection } from "../health/StuckSection";
 import { PowerSection } from "../power/PowerSection";
 import { FenceSection } from "./FenceSection";
 import { BrowserSection } from "./BrowserSection";
@@ -355,6 +356,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         </section>
         <BrowserSection api={api} preferences={preferences} />
         <PowerSection api={api} offline={offline} active={show("mac")} />
+        <StuckSection api={api} offline={offline} active={show("mac")} />
         </div>
         <div hidden={!show("talk")}>
           {platform() === "windows" ? (

@@ -14,37 +14,48 @@ export function parseLstart(text: string): number | undefined {
   return Date.UTC(Number(m[6]), month, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
 }
 
-/** One `ps -A -o pid=,ppid=,pgid=,pcpu=,rss=,lstart=,args=` row. */
+/** One `ps -A -o pid=,ppid=,pgid=,pcpu=,rss=,time=,lstart=,args=` row. */
 export interface PsRow {
   readonly pid: number;
   readonly ppid: number;
   readonly pgid: number;
   readonly cpu_pct: number;
   readonly rss_kb: number;
+  /** The CPU time it has used since it started, in seconds; absent when `ps` did not give one. */
+  readonly cpu_s?: number;
   readonly startedAtMs: number;
   readonly args: string;
 }
 
 /** The `ps` arguments `parsePs` reads. `args` is last because it holds spaces; `lstart` is five fixed fields before it. */
-export const PS_ARGS: readonly string[] = ["-A", "-o", "pid=,ppid=,pgid=,pcpu=,rss=,lstart=,args="];
+export const PS_ARGS: readonly string[] = ["-A", "-o", "pid=,ppid=,pgid=,pcpu=,rss=,time=,lstart=,args="];
 
-const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+(?:[.,]\d+)?)\s+(\d+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.*)$/;
+const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+(?:[.,]\d+)?)\s+(\d+)\s+(?:([\d:.,-]+)\s+)?([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.*)$/;
+
+/** `ps`'s CPU time in seconds: `1141:34.96` (macOS: minutes) or `2-03:04:05` (Linux: days, hours). Else undefined. */
+export function parseCpuTime(text: string): number | undefined {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d{2}(?:[.,]\d+)?)$/.exec(text);
+  if (m === null) return undefined;
+  return Number(m[1] ?? 0) * 86_400 + Number(m[2] ?? 0) * 3_600 + Number(m[3]) * 60 + Number((m[4] as string).replace(",", "."));
+}
 
 export function parsePs(text: string): PsRow[] {
   const rows: PsRow[] = [];
   for (const line of text.split("\n")) {
     const m = PS_LINE.exec(line);
     if (m === null) continue;
-    const startedAtMs = parseLstart(m[6] as string);
+    const startedAtMs = parseLstart(m[7] as string);
     if (startedAtMs === undefined) continue;
+    const cpu_s = m[6] === undefined ? undefined : parseCpuTime(m[6]);
     rows.push({
       pid: Number(m[1]),
       ppid: Number(m[2]),
       pgid: Number(m[3]),
       cpu_pct: Number((m[4] as string).replace(",", ".")),
       rss_kb: Number(m[5]),
+      ...(cpu_s === undefined ? {} : { cpu_s }),
       startedAtMs,
-      args: (m[7] as string).trimEnd(),
+      args: (m[8] as string).trimEnd(),
     });
   }
   return rows;

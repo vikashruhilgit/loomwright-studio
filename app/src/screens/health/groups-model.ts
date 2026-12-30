@@ -5,11 +5,12 @@ import { formatHomePath } from "../../shell/home-path";
 import { lastPart } from "../../platform/paths";
 import { platform } from "../../platform/platform";
 import { WORDS } from "../../platform/words";
+import { stuckAbout } from "./stuck-model";
 
 /** On Windows the list is what runs in Studio's Linux: its processes are not in Windows' own Task Manager. */
 export const inLinux = (): boolean => platform() === "windows";
 
-/** The most lines, unless tests and leftovers alone need more: those always have one. */
+/** The most lines, unless tests, leftovers and stuck processes alone need more: those always have one. */
 export const LINES_MAX = 8;
 /** The processes an opened line shows before "Show more". */
 export const MEMBERS_SHOWN = 5;
@@ -19,8 +20,8 @@ export const GROUPS_POLL_MS = 10_000;
 /** The kernel answers with its last reading while it takes a newer one: ask again this soon to show that one. */
 export const GROUPS_REFRESHING_MS = 2_000;
 
-export const groupsAbout = (): string =>
-  `Processes with the same starter and the same kind of work share a line, and an app's processes share one. The lines that use the most come first, at most eight, but test runs and leftovers always have a line. CPU counts one core as 100%${inLinux() ? "" : ", as Activity Monitor does"}. A leftover is a process in one of your saved checkouts, their worktrees or lanes with no live session on its parent chain: open its line for Kill…, which asks for an approval card. Everything else is only shown.`;
+export const groupsAbout = (afterMin: number | undefined): string =>
+  `Processes with the same starter and the same kind of work share a line, and an app's processes share one. The lines that use the most come first, at most eight, but test runs, leftovers and a process that looks stuck always have a line. CPU counts one core as 100%${inLinux() ? "" : ", as Activity Monitor does"}. A leftover is a process in one of your saved checkouts, their worktrees or lanes with no live session on its parent chain: open its line for Kill…, which asks for an approval card. Everything else is only shown.${stuckAbout(afterMin)}`;
 
 export interface Totals {
   readonly count: number;
@@ -46,6 +47,7 @@ export const processKey = (p: { readonly pid: number; readonly started_at: strin
 export function linesOf(reading: HealthGroupsResponse["groups"] | undefined, processes: readonly HealthProcess[]): Lines {
   const groups = reading?.groups ?? [];
   const rest = reading?.rest ?? { count: 0, cpu_pct: 0, memory_mb: 0 };
+  const stuck = new Set(reading?.stuck?.processes.map((p) => p.group));
   const waiting = new Map(processes.filter((p) => p.kill.offered).map((p) => [processKey(p), p]));
   const all = groups.map((group): Line => {
     const leftovers = group.processes.flatMap((m) => {
@@ -59,7 +61,7 @@ export function linesOf(reading: HealthGroupsResponse["groups"] | undefined, pro
   const cpu = Math.max(1, rest.cpu_pct + groups.reduce((n, g) => n + g.cpu_pct, 0));
   const memory = Math.max(1, rest.memory_mb + groups.reduce((n, g) => n + g.memory_mb, 0));
   const share = (g: HealthGroup): number => Math.max(g.cpu_pct / cpu, g.memory_mb / memory);
-  const shown = new Set(all.filter((l) => l.group.kind === "tests" || l.leftovers.length > 0));
+  const shown = new Set(all.filter((l) => l.group.kind === "tests" || l.leftovers.length > 0 || stuck.has(l.group.key)));
   for (const line of [...all].sort((a, b) => share(b.group) - share(a.group))) if (shown.size < LINES_MAX) shown.add(line);
   const folded = all.filter((l) => !shown.has(l)).map((l) => l.group);
   return {

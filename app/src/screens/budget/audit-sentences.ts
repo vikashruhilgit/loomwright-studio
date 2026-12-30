@@ -1380,6 +1380,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   keep_awake_held: () => `Studio started to keep the ${WORDS.computer} awake.`,
   keep_awake_released: () => `Studio stopped keeping the ${WORDS.computer} awake.`,
+  // D303: the owner's minutes before a process looks stuck: `{after_min}` (null: back to the default).
+  stuck_process_set: (p) => {
+    const n = fields(p).after_min;
+    return typeof n === "number" ? `You set a process to look stuck after ${n} minutes.` : "You set the minutes before a process looks stuck back to the default.";
+  },
   run_stall_started: (p) => `Run${withText(reader(p)("parent_run_id"), " ")} went still: no lane working, nothing starting or running for it, and no card pending.`,
   run_stall_ended: (p) => {
     const g = reader(p);

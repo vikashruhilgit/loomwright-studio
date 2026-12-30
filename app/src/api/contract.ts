@@ -116,6 +116,7 @@ export type RouteOrigin =
   | "d240"
   | "d235"
   | "d227"
+  | "d303"
   | "d195"
   | "d201";
 
@@ -400,6 +401,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
+  { method: "GET", path: "/health/stuck", origin: "d303" },
+  { method: "PUT", path: "/health/stuck", origin: "d303" },
   { method: "POST", path: "/health/kill", origin: "d70" },
   { method: "GET", path: "/health/storage", origin: "d70" },
   { method: "POST", path: "/health/hold", origin: "d70" },
@@ -3086,6 +3089,8 @@ export interface ContractRouteMap {
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
   "GET /health/groups": Route<NoQuery, undefined, HealthGroupsResponse>;
+  "GET /health/stuck": Route<NoQuery, undefined, HealthStuckResponse>;
+  "PUT /health/stuck": Route<NoQuery, HealthStuckBody, HealthStuckResponse>;
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
@@ -4050,6 +4055,35 @@ export interface HealthGroup {
   readonly processes: readonly HealthGroupMember[];
 }
 
+/** A process that looks stuck (D303): all three of D227's conditions hold. Mirrors `kernel/src/health/groups.ts`. */
+export interface HealthStuckProcess {
+  readonly pid: number;
+  readonly started_at: IsoTime;
+  readonly name: string;
+  /** The test tool it belongs to, or null. */
+  readonly test: string | null;
+  /** The program that started it still runs, but what started that one has ended. */
+  readonly under_another: boolean;
+  /** How long it was busy without a break while the kernel watched, and the CPU time it used in that time. */
+  readonly busy_s: number;
+  readonly cpu_s: number;
+  /** `busy_s` goes back to the process's own start. */
+  readonly from_start: boolean;
+  readonly folder: string | null;
+  /** The key of its group. */
+  readonly group: string;
+}
+
+/** `GET` and `PUT /health/stuck` (D303): the owner's minutes before a process looks stuck. `PUT` is the owner's only. */
+export interface HealthStuckResponse {
+  readonly stuck: { readonly after_min: number; readonly state: "set" | "unset" | "invalid" };
+}
+
+/** 5 to 240 whole minutes, or null for the default. */
+export interface HealthStuckBody {
+  readonly after_min: number | null;
+}
+
 /** `GET /health/groups` (D227): the processes in groups. Its own read, taken only when asked. Mirrors `kernel/src/health/groups.ts`. */
 export interface HealthGroupsResponse {
   readonly groups: {
@@ -4057,6 +4091,8 @@ export interface HealthGroupsResponse {
     readonly at: IsoTime;
     readonly groups: readonly HealthGroup[];
     readonly rest: { readonly count: number; readonly cpu_pct: number; readonly memory_mb: number };
+    /** Absent on a kernel without it. `can_tell` false: the list then says nothing. `count` is all, `processes` the longest busy. */
+    readonly stuck?: { readonly after_min: number; readonly can_tell: boolean; readonly count: number; readonly processes: readonly HealthStuckProcess[] };
     /** Why there are no groups, or null. */
     readonly note: string | null;
   };
