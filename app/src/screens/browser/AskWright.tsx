@@ -28,9 +28,6 @@ export function addressToSend(tab: OwnTab): string | undefined {
   return url !== null && /^https?:$/.test(url.protocol) && url.username === "" && url.password === "" ? url.origin + url.pathname : undefined;
 }
 
-/** As in the address field, but never shortened: the owner sees all that goes. */
-export const wholeAddress = (address: string): string => address.replace(/^https:\/\//, "").replace(/^([^/]+)\/$/, "$1");
-
 /** This step's own words for a refusal of the kernel's. For any other the kernel's words are said. */
 const REFUSED: Readonly<Record<string, string>> = {
   busy: "The browser is on another task. It does one at a time, so nothing was sent.",
@@ -179,7 +176,8 @@ function AskPopup({ api, address, button, onClose }: PopupProps) {
               <div className="ask-way">
                 <b>Wright opens this address in its own page, signed out</b>
                 <p>
-                  Only the address goes, with your question: <bdi data-testid="ask-address">{wholeAddress(address)}</bdi>
+                  {/* Character for character what goes, never as short as in the address field. */}
+                  Only the address goes, with your question: <bdi data-testid="ask-address">{address}</bdi>
                 </p>
               </div>
               {long ? <p className="eye-quiet">This address is too long to send.</p> : busy ? <p className="eye-quiet">The browser is on another task. It does one at a time.</p> : null}

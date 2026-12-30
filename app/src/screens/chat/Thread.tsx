@@ -116,6 +116,19 @@ export function answeringSession(items: readonly ThreadItem[]): number | undefin
   return row?.session_id ?? undefined;
 }
 
+/** Under a page's address that the owner sent (D296), until what came of it stands below. That comes however the task ends. */
+function SentPage({ api, message }: { readonly api: StudioBridge; readonly message: number }) {
+  const tasks = useResource("browserTasks", api)?.data;
+  const working = tasks?.tasks.some((task) => task.asked_message === message && task.status === "running") === true;
+  return working ? (
+    <p className="chat-state pending" role="status">
+      Wright is reading the page
+    </p>
+  ) : (
+    <p className="chat-state">Wright opened this address in its own page, signed out.</p>
+  );
+}
+
 interface MessageViewProps {
   readonly api: StudioBridge;
   /** Called when the reply being written grows: keeps the end in view. */
@@ -152,7 +165,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
     outcome = <p className="chat-state">This didn't sound meant for Wright, so it stayed quiet.</p>;
   } else if (item.status === "replied" && item.session_id === null && item.reply_text === null) {
     // A page's address the owner sent (D296): no session answers the question itself, what came of the task does, further down.
-    outcome = <p className="chat-state">Wright opens this address in its own page, signed out. The answer comes below.</p>;
+    outcome = <SentPage api={api} message={item.id} />;
   } else if (item.status === "replied") {
     outcome = (
       <ChatBubble
@@ -401,7 +414,9 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   usePlaceName(isWright ? undefined : `Chat with ${name}`);
   const entry = roster?.find((a) => a.id === agent);
   // A running session wins the title row; pending approvals ride along as the meta (`titleChipFor`).
-  const chip = titleChipFor(entry, approvals);
+  // A browser task counts as working at once: no roster event comes with its start.
+  const browsing = useResource("browserTasks", api)?.data?.tasks.some((task) => task.agent === agent && task.status === "running") === true;
+  const chip = titleChipFor(entry === undefined || !browsing ? entry : { ...entry, sessions_running: Math.max(1, entry.sessions_running) }, approvals);
   // Two agents of the same name: the header shows which one this thread is with.
   const idShown = sharedNames(roster ?? []).has(agent);
   const data: ThreadResponse | undefined = thread?.data;

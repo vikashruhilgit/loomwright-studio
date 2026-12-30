@@ -308,6 +308,30 @@ describe("the owner sends a page to Wright (D296)", () => {
     await ask("And on New Year's Day?", { continues: 2 });
   });
 
+  it.each([
+    ["the owner stops it", "The owner stopped it", async (id: number) => void (await http("POST", `/browser/tasks/${id}/stop`))],
+    ["Studio stops", "cut off because Studio stopped", async () => recoverLooking(kernel.store, new Date())],
+    ["its tokens run out", "used up its tokens", async (_: number, looking: FakeCall) => {
+      for (const id of ["a", "b", "c", "d", "e"]) looking.stream.push({ type: "assistant", message: { id, usage: { input_tokens: 6_000 } }, session_id: looking.options.sessionId } as unknown as SDKMessage);
+      await flush();
+    }],
+    ["it fails", "", async (_: number, looking: FakeCall) => {
+      looking.stream.end();
+      await flush();
+    }],
+  ] as const)("the chat hears of it also when %s", async (_, words, ends) => {
+    const { body } = await send({});
+    await ends(body.task, last());
+    await expect.poll(() => lookingRow(kernel.store, body.task)?.status).not.toBe("running");
+    const told = kernel.store.prepare<[string], string>("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().all(`browser-task:${body.task}`);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain(`Browser task ${body.task} is over`);
+    expect(told[0]).toContain(words);
+    await kernel.loop.tick();
+    await expect.poll(() => messages()[1]?.source).toBe(`browser:${body.task}`);
+    expect(getMessageThread(kernel.store, 2)).toMatchObject({ thread_id: 1, continues: 1 });
+  });
+
   it("never for a session or the command line", async () => {
     for (const headers of [{ "x-studio-client": "cli" }, { "x-studio-session": "1" }] as Record<string, string>[]) expect(await send({}, headers)).toMatchObject({ status: 403, body: { error: "owner_only" } });
     expect([count("browser_tasks"), count("brain_messages"), fakes.calls.length]).toEqual([0, 0, 0]);

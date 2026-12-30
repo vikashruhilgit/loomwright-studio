@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ApiResult, OwnTab, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
-import { AskWright, addressToSend, wholeAddress } from "./AskWright";
+import { AskWright, addressToSend } from "./AskWright";
 
 const tab = (address: string, more: Partial<OwnTab> = {}): OwnTab => ({ id: 1, address, title: "", loading: false, page: true, back: false, forward: false, trouble: null, ...more });
 const refused = (status: number, body: { readonly error: string; readonly message: string }): ApiResult<unknown> => ({ ok: false, status, body });
@@ -54,11 +54,13 @@ describe("the address that would go", () => {
     expect(page.queryByRole("button", { name: "Ask Wright" }) !== null).toBe(address !== undefined);
   });
 
-  it("is shown whole, however long its site's name is", () => {
-    const long = `${"a.".repeat(60)}example`;
-    expect(wholeAddress(`https://${long}/x`)).toBe(`${long}/x`);
-    expect(wholeAddress("https://harbourbooks.example/")).toBe("harbourbooks.example");
-    expect(wholeAddress("http://harbourbooks.example/")).toBe("http://harbourbooks.example/");
+  it.each([`https://${"a.".repeat(60)}example/x`, "https://harbourbooks.example/", "http://harbourbooks.example/", `https://harbourbooks.example/reset/${"4f".repeat(200)}`, "https://xn--hrbourbooks-k7a.example/%E2%80%AEa%20b", "https://harbourbooks.example/paid/a@b/https://other.example/"])("shows character for character what goes: %s", async (address) => {
+    await open(tab(`${address}?q=1`));
+    fireEvent.change(field(), { target: { value: "When?" } });
+    const shown = page.getByTestId("ask-address").textContent;
+    await act(async () => void fireEvent.click(button()));
+    expect(shown).toBe(address);
+    expect(sent()).toEqual([{ question: "When?", address: shown }]);
   });
 });
 
@@ -73,7 +75,7 @@ describe("asking", () => {
     fireEvent.change(field(), { target: { value: "  When is it open?  " } });
     // The page moves under the owner's eyes: what goes is still what stands there.
     rerender(<AskWright api={api} tab={tab("https://other.example/your-secret")} />);
-    expect(page.getByTestId("ask-address").textContent).toBe("harbourbooks.example/opening-hours");
+    expect(page.getByTestId("ask-address").textContent).toBe(SHOP);
     expect(sent()).toEqual([]);
     fireEvent.click(button());
     fireEvent.submit(button().form as HTMLFormElement);
