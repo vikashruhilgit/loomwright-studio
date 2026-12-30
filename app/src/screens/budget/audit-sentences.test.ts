@@ -396,6 +396,10 @@ describe("the sentences", () => {
     expect(auditSentence("automate_run_dequeued", { queue_id: 16110, reason: "joined_live_run" }, refs())).toBe("Queued run 16110 left the run queue: its items joined the running run instead.");
   });
 
+  it("automate_run_items_left_out counts what a queued run left out at its turn (D293)", () => {
+    expect(auditSentence("automate_run_items_left_out", { queue_id: 7, left_out: [{ path: "a" }, { path: "b" }] }, refs())).toBe("Queued run 7 left out 2 items at its turn: done, or in another run by then.");
+  });
+
   it("automate_run_retired says whether Loomwright closed the run (28c), and reads a record from before 28c as before", () => {
     const base = { checkout: "/w/s", run_id: "r1", items: ["ticket-a.md"] };
     const old = "You retired run r1 (1 item): it is no longer listed, and no later handover carries its items.";

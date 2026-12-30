@@ -5548,7 +5548,10 @@ export interface LoomwrightActionRun {
   readonly id: number;
   readonly workspace_id: number;
   readonly action: string;
-  /** JSON text of the envelope it started with: `{source: "cockpit", kind, args, input, signal?}`. */
+  /**
+   * JSON text of the envelope it started with: `{source: "cockpit", kind, args, input, signal?}`. D293: a start from a
+   * plan adds `left_out`, the kernel's sentence on the items it left out and where they are, once it has started.
+   */
   readonly args: string | null;
   readonly started_by: LoomwrightActionStarter;
   readonly mode_at_start: LoomwrightActionMode;
