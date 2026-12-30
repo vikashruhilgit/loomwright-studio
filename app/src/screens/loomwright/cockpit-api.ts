@@ -17,6 +17,7 @@ import type {
   LoomwrightActionStartResponse,
   LoomwrightAutomateRunsResponse,
   LoomwrightRunDetailResponse,
+  LoomwrightPrReviewersResponse,
   LoomwrightRunMetricsResponse,
   LoomwrightModesResponse,
   LoomwrightDoingAskBody,
@@ -167,6 +168,10 @@ export const readRunDetail = (api: StudioBridge, id: number, runId: string): Pro
 /** D121: one run's speed figures, each with its source and window, or why there is none. */
 export const readRunMetrics = (api: StudioBridge, id: number, runId: string): Promise<Reply<LoomwrightRunMetricsResponse>> =>
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics", params: { id, run_id: runId } });
+
+/** D294: what the two reviewers did on each of `prs` ("12,15"), from one report run. */
+export const readPrReviewers = (api: StudioBridge, id: number, prs: string): Promise<Reply<LoomwrightPrReviewersResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/pr-reviewers", params: { id }, query: { prs } });
 
 /** lq2: the project's Manager slot and where it stands. */
 export const readManager = (api: StudioBridge, id: number): Promise<Reply<ProjectManagerResponse>> =>

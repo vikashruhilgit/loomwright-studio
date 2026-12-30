@@ -35,12 +35,12 @@ export const count = (value: unknown): number | null => (typeof value === "numbe
 const amount = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
 const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
 export const monthOf = (value: unknown): string | null => (typeof value === "string" && /^[0-9]{4}-[0-9]{2}$/.test(value) ? value : null);
-const part = (raw: Raw, key: string): Raw => (isRecord(raw[key]) ? (raw[key] as Raw) : {});
-const records = (value: unknown, max = LIST_MAX): readonly Raw[] => (Array.isArray(value) ? value.filter(isRecord).slice(0, max) : []);
-const texts = (value: unknown): readonly string[] => (Array.isArray(value) ? value.slice(0, LIST_MAX).flatMap((v) => text(v) ?? []) : []);
+export const part = (raw: Raw, key: string): Raw => (isRecord(raw[key]) ? (raw[key] as Raw) : {});
+export const records = (value: unknown, max = LIST_MAX): readonly Raw[] => (Array.isArray(value) ? value.filter(isRecord).slice(0, max) : []);
+export const texts = (value: unknown): readonly string[] => (Array.isArray(value) ? value.slice(0, LIST_MAX).flatMap((v) => text(v) ?? []) : []);
 /** `{word: count}` as pairs, in the report's order. */
-const pairs = (value: unknown): readonly DoingCount[] => (isRecord(value) ? Object.entries(value).slice(0, LIST_MAX).flatMap(([id, n]) => (text(id) === null || count(n) === null ? [] : [{ id: text(id) as string, count: count(n) as number }])) : []);
-const word = (value: unknown): string => text(value) ?? "unknown";
+export const countsOf = (value: unknown): readonly DoingCount[] => (isRecord(value) ? Object.entries(value).slice(0, LIST_MAX).flatMap(([id, n]) => (text(id) === null || count(n) === null ? [] : [{ id: text(id) as string, count: count(n) as number }])) : []);
+export const word = (value: unknown): string => text(value) ?? "unknown";
 
 export interface DoingCount {
   readonly id: string;
@@ -116,7 +116,7 @@ function stepOf(raw: Raw): DoingStep | null {
     judged: count(raw.judged),
     met: count(raw.met),
     recorded: count(raw.recorded),
-    outcomes: pairs(raw.outcomes),
+    outcomes: countsOf(raw.outcomes),
     repeated: happened(part(raw, "repeats"), "runs_repeated"),
     asked: happened(part(raw, "asked_owner"), "runs_that_asked"),
     seconds: measure(part(raw, "seconds")),
@@ -222,8 +222,8 @@ export interface DoingReviewers {
   readonly notes: readonly string[];
 }
 
-const known = (value: unknown): string | null => (value === "unknown" ? null : text(value));
-const sumOf = (raw: Raw): DoingSum => ({ total: count(raw.total), known: count(raw.rounds_known), rounds: count(raw.rounds) });
+export const known = (value: unknown): string | null => (value === "unknown" ? null : text(value));
+export const sumOf = (raw: Raw): DoingSum => ({ total: count(raw.total), known: count(raw.rounds_known), rounds: count(raw.rounds) });
 
 export function readReviewers(workspaceId: number, body: unknown): DoingReviewers | null {
   if (!isRecord(body) || !(Array.isArray(body.reviewers) || typeof body.error === "string")) return null;
@@ -246,7 +246,7 @@ export function readReviewers(workspaceId: number, body: unknown): DoingReviewer
       runs: count(r.runs),
       rounds_ran: count(r.rounds_ran),
       rounds_did_not_run: count(r.rounds_did_not_run),
-      did_not_run: pairs(r.did_not_run_reasons),
+      did_not_run: countsOf(r.did_not_run_reasons),
       raised: count(r.raised),
       survived: count(r.survived),
       refuted: count(r.refuted),
@@ -376,7 +376,7 @@ export function readRounds(workspaceId: number, body: unknown): DoingRounds | nu
     self_rounds: roundCount(part(body, "self_review_rounds")),
     escalated: { state: word(escalated.state), prs: count(escalated.prs), escalated: count(escalated.escalated) },
     merged: { state: word(merged.state), prs: count(merged.prs), no_data: count(merged.no_data) },
-    causes: { state: word(causes.state), with_cause: count(causes.rounds_with_cause), unknown: count(causes.cause_unknown), each: pairs(causes.by_cause), most_common: texts(causes.most_common), oldest: text(causes.oldest), newest: text(causes.newest) },
+    causes: { state: word(causes.state), with_cause: count(causes.rounds_with_cause), unknown: count(causes.cause_unknown), each: countsOf(causes.by_cause), most_common: texts(causes.most_common), oldest: text(causes.oldest), newest: text(causes.newest) },
     months: (Array.isArray(body.by_month) ? body.by_month.filter(isRecord) : []).slice(-MONTHS_MAX).map((m) => ({ month: monthOf(m.month), rounds: roundCount(part(m, "rounds")) })),
   };
 }

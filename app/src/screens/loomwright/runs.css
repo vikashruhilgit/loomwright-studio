@@ -244,3 +244,43 @@
     justify-content: flex-start;
   }
 }
+
+/* An item's two reviewers (D294), one row each. */
+.loomwright-item > .loomwright-fold {
+  order: 1;
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.loomwright-item > .loomwright-fold > summary {
+  padding-block: var(--space-1);
+}
+.loomwright-item > .loomwright-fold .loomwright-fold-body > p {
+  margin: var(--space-1) 0 0;
+}
+.lw-reviewers-wrap {
+  overflow-x: auto;
+}
+.lw-reviewers {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.lw-reviewers th,
+.lw-reviewers td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+  font-weight: inherit;
+}
+.lw-reviewers thead th {
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.lw-reviewers span.loomwright-quiet {
+  display: block;
+}
+.lw-reviewers th[scope="row"],
+.lw-reviewers td {
+  overflow-wrap: normal;
+}

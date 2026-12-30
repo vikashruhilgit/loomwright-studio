@@ -609,6 +609,50 @@ async function runOne(
   }
 }
 
+/** What a report that takes input answered, or why it gave nothing. */
+export type InputReportAnswer =
+  | { readonly ok: true; readonly body: unknown; readonly plugin_version: string }
+  | { readonly ok: false; readonly error: "loomwright_unavailable" | "not_declared" | "report_failed"; readonly message: string; readonly plugin_version: string | null };
+
+/**
+ * D294: run the declared report `name` once with its one input `input` filled with `value`, and give back what it
+ * printed. Nothing is stored: the answer belongs to the value asked for. It takes one of the kernel's report seats like
+ * any other run, in the same environment (host switch on, no credential), and never throws. `value` is one argv entry;
+ * the caller has checked its form.
+ */
+export async function runInputReport(deps: ReportsDeps, workspace: ReportWorkspace, name: string, input: string, value: string): Promise<InputReportAnswer> {
+  let install: ReportInstall;
+  try {
+    install = (deps.resolveInstall ?? defaultResolveInstall(deps.loomwright))(workspace.path);
+  } catch (err) {
+    return { ok: false, error: "loomwright_unavailable", message: messageOf(err), plugin_version: null };
+  }
+  const { host_switch: hostSwitch, plugin_version } = install.contract;
+  const no = (error: "not_declared" | "report_failed", message: string): InputReportAnswer => ({ ok: false, error, message, plugin_version });
+  const report = resolveInstallCockpit(install.contract, install.installPath, deps.store.dataDir).input_reports.find((r) => r.name === name);
+  if (report === undefined || hostSwitch === null || isHostModeUnsafe(report, plugin_version, deps.unsafeReports)) return no("not_declared", `Loomwright ${plugin_version} has no report ${name} that Studio can run`);
+  if (report.needs_input?.length !== 1 || report.needs_input[0] !== input || !report.args.includes(`<${input}>`)) return no("not_declared", `${name} takes another input than Studio knows`);
+  const script = resolve(install.installPath, report.script);
+  if (!isInsideResolved(script, install.installPath)) return no("report_failed", "script is outside the install");
+  let answer = no("report_failed", "the report did not run");
+  await withSeat(deps, true, async () => {
+    try {
+      const stateDir = join(deps.store.dataDir, LOOMWRIGHT_REPORTS_STATE_DIR, String(workspace.id));
+      mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+      const out = await (deps.run ?? runReportScript)(script, report.args.map((a) => (a === `<${input}>` ? value : a)), workspace.path, {
+        env: reportEnv(deps.baseEnv ?? process.env, hostSwitch, stateDir),
+        timeoutMs: reportTimeoutMs(report.typical_seconds),
+        maxBytes: REPORT_MAX_OUTPUT_BYTES,
+      });
+      const parsed = parseReportOutput(out);
+      answer = parsed.ok ? { ok: true, body: parsed.body, plugin_version } : no("report_failed", clipReportReason(parsed.reason));
+    } catch (err) {
+      answer = no("report_failed", runFailure(err, REPORT_MAX_OUTPUT_BYTES).reason ?? "the report failed");
+    }
+  });
+  return answer;
+}
+
 // ---- Cached results -------------------------------------------------------------------------------------------------
 
 /** A cached body as read back: the parsed value and its fingerprint (sha256 of the stored bytes). */

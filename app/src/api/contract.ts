@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287"
+  | "d286" | "d287" | "d294"
   | "brain"
   | "notifications"
   | "approvals"
@@ -388,6 +388,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
+  { method: "GET", path: "/loomwright/workspaces/:id/pr-reviewers", origin: "d294" },
   { method: "GET", path: "/loomwright/doing", origin: "d286" },
   { method: "GET", path: "/loomwright/doing/step", origin: "d286" },
   { method: "GET", path: "/loomwright/doing/ask", origin: "d287" },
@@ -3024,6 +3025,7 @@ export interface ContractRouteMap {
   "POST /away/off": Route<NoQuery, undefined, AwayResponse>;
   "POST /away/keep": Route<NoQuery, undefined, AwayResponse>;
   "GET /loomwright/overview": Route<NoQuery, undefined, LoomwrightOverviewResponse>;
+  "GET /loomwright/workspaces/:id/pr-reviewers": Route<LoomwrightPrReviewersQuery, undefined, LoomwrightPrReviewersResponse>;
   "GET /loomwright/doing": Route<LoomwrightDoingQuery, undefined, LoomwrightDoingResponse>;
   "GET /loomwright/doing/step": Route<LoomwrightDoingStepQuery, undefined, LoomwrightDoingStepResponse>;
   "GET /loomwright/doing/ask": Route<LoomwrightDoingQuery, undefined, LoomwrightDoingAskResponse>;
@@ -5372,6 +5374,50 @@ export interface LoomwrightDoingTrial {
   readonly needed_stops: number | null;
   readonly ends_at: number | null;
   readonly count_started_again: boolean | null;
+}
+
+/** One reviewer on one PR (`kernel/src/loomwright/pr-reviewers.ts`). null: the report has no number for it. */
+export interface LoomwrightPrReviewer {
+  readonly role: string;
+  readonly providers: readonly { readonly provider: string | null; readonly model: string | null }[];
+  readonly rounds_ran: number | null;
+  readonly rounds_did_not_run: number | null;
+  readonly did_not_run: readonly LoomwrightDoingCount[];
+  readonly raised: number | null;
+  readonly survived: number | null;
+  readonly refuted: number | null;
+  readonly not_checked: number | null;
+  readonly fixed: number | null;
+  readonly only_this: number | null;
+  readonly only_survived_and_fixed: number | null;
+  readonly tokens: LoomwrightDoingSum;
+  readonly seconds: LoomwrightDoingSum;
+}
+
+/** One PR's two reviewers: `line` is the folded row's words and `text` the sentence, both Loomwright's own. */
+export interface LoomwrightPrReviewers {
+  readonly pr: number;
+  readonly status: string;
+  readonly line: string | null;
+  readonly text: string | null;
+  readonly runs: number | null;
+  readonly rounds: number | null;
+  readonly rounds_both_ran: number | null;
+  readonly reviewers: readonly LoomwrightPrReviewer[];
+}
+
+/** `GET /loomwright/workspaces/:id/pr-reviewers?prs=1,2` (D294). `state` says why `prs` is empty when it isn't `ok`. */
+export interface LoomwrightPrReviewersResponse {
+  readonly workspace_id: number;
+  readonly state: "ok" | "no_report" | "kill_switch" | "failed";
+  readonly reason: string | null;
+  readonly plugin_version: string | null;
+  readonly prs: readonly LoomwrightPrReviewers[];
+  readonly notes: readonly string[];
+}
+
+export interface LoomwrightPrReviewersQuery {
+  readonly prs: string;
 }
 
 /** `GET /loomwright/doing/step?workspace=<id>&step=<id>`: the runs behind one step, newest first. */

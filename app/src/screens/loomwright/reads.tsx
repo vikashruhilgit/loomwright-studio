@@ -23,6 +23,7 @@ export const READS = {
   "GET /loomwright/workspaces/:id/append-files": "Read the files many items may add to",
   "GET /loomwright/workspaces/:id/automate-runs": "Read the project's runs",
   "GET /loomwright/workspaces/:id/automate-runs/:run_id": "Read a run's details",
+  "GET /loomwright/workspaces/:id/pr-reviewers": "Read a PR's reviewers",
   "GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics": "Read a run's figures",
   "GET /loomwright/workspaces/:id/cleanup-mode": "Read the cleanup setting",
   "GET /loomwright/workspaces/:id/item-refresh": "Read the item list setting",

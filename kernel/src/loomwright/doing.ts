@@ -407,7 +407,7 @@ export function doingView(inputs: readonly DoingProjectInput[], workspace: numbe
     const scorecard = readScorecard(input.workspace_id, scorecardIn.body);
     const loop = readTotals(input.workspace_id, loopIn.body);
     /** Reads one report into its part, for a project on show. */
-    const own = <T>(name: string, read: (id: number, body: unknown) => T | null, into: T[]): DoingReport => {
+    const partFrom = <T>(name: string, read: (id: number, body: unknown) => T | null, into: T[]): DoingReport => {
       const at = find(name);
       const got = read(input.workspace_id, at.body);
       if (chosen && got !== null) into.push(got);
@@ -422,12 +422,12 @@ export function doingView(inputs: readonly DoingProjectInput[], workspace: numbe
       is_loomwright: input.is_loomwright,
       reports: [
         reportOf(scorecardIn, scorecard !== null),
-        own(TRIAL_REPORT, readTrial, trials),
-        own(REVIEWERS_REPORT, readReviewers, reviewers),
-        own(ROUNDS_REPORT, readRounds, rounds),
+        partFrom(TRIAL_REPORT, readTrial, trials),
+        partFrom(REVIEWERS_REPORT, readReviewers, reviewers),
+        partFrom(ROUNDS_REPORT, readRounds, rounds),
         reportOf(loopIn, loop !== null),
-        own(STEPS_REPORT, readSteps, steps),
-        own(MISSES_REPORT, readMisses, misses),
+        partFrom(STEPS_REPORT, readSteps, steps),
+        partFrom(MISSES_REPORT, readMisses, misses),
       ],
       plain_verdicts: scorecard === null ? null : scorecard.plain,
       new_reports: input.reports.filter((r) => r.declared && !SHOWN_ELSEWHERE.has(r.report) && !(DOING_REPORTS as readonly string[]).includes(r.report)).map((r) => r.report),
