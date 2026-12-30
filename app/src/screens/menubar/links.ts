@@ -67,6 +67,7 @@ export const PAGES: Readonly<Record<string, string>> = Object.freeze({
   "run-login": APPROVALS_HASH,
   "run-stall": APPROVALS_HASH,
   "run-step-loop": APPROVALS_HASH,
+  "setup-approval": APPROVALS_HASH,
   "lane-stop": LOOMWRIGHT_HASH,
   loomwright_update: LOOMWRIGHT_HASH,
   loomwright_update_hold: LOOMWRIGHT_HASH,

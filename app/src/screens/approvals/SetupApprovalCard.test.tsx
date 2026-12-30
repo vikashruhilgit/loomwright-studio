@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ApiRequest, ApiResult, Approval, SetupReviewRead, StudioBridge } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
+import { linkTarget } from "../menubar/links";
 import { ApprovalCard } from "../chat/cards";
 import { APPROVAL_COMMANDS, ApprovalsScreen } from "./ApprovalsScreen";
 import { ID, change, line, read, setupCard } from "./setup-fixture";
@@ -22,13 +23,14 @@ interface Script {
   readonly reads?: readonly SetupReviewRead[];
   readonly approve?: (req: ApiRequest) => ApiResult<unknown>;
   readonly after?: Approval;
+  readonly others?: readonly Approval[];
 }
 
-function mount(card: Approval, { reads = [BASIC], approve, after }: Script = {}) {
+function mount(card: Approval, { others = [],  reads = [BASIC], approve, after }: Script = {}) {
   const fake = fakeBridge();
   const calls: string[] = [];
   const bodies: unknown[] = [];
-  let list = [card];
+  let list = [...others, card];
   let at = 0;
   fake.route("GET /approvals", (req) => ok({ approvals: list.filter((a) => a.status === "pending" || req.query?.all === "1") }));
   fake.route("GET /approvals/grants", () => ok({ grants: [] }));
@@ -62,6 +64,19 @@ describe("the setup card", () => {
     expect(screen.getByTestId("setup-card").textContent).toContain("Unattended runs stay stopped in every project");
     await waitFor(() => expect(bodies).toEqual([{ review_id: ID }]));
     expect(calls.slice(0, 2)).toEqual(["open", "approve"]);
+  });
+
+  it("a click on its notice opens that very card, and Approvals once the notice names none (D312)", async () => {
+    const click = (about: unknown) => linkTarget({ ok: true, status: 200, body: { notification: { source: "kernel:setup-approval", title: "Your setup or instructions changed" }, about } });
+    const rest = { project: null, run: null, lane: null };
+    expect(click({ card: null, ...rest })).toEqual({ kind: "open", hash: "#/approvals" });
+    const to = click({ card: { id: 7, pending: true }, ...rest });
+    expect(to).toEqual({ kind: "open", hash: "#/approvals/7" });
+    window.location.hash = to.kind === "open" ? to.hash : "";
+    mount(setupCard(), { others: [setupCard({ id: 6, requested_at: "2026-12-30T08:00:00.000Z" })] });
+    await screen.findByTestId("setup-approve");
+    expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("7");
+    window.location.hash = "";
   });
 
   it("no key and no command answers it: only a press on its own button", async () => {

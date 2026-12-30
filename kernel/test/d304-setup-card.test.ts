@@ -34,6 +34,7 @@ import { LANE_AUTH_EVENT, LANE_WATCH_MS, laneStopsDue, startLaneStopTimer, stopA
 import type { LaneRunRow, LaneWatchSessions } from "../src/loomwright/lane-watch.js";
 import type { StopLaneDeps } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
+import { aboutOf } from "../src/notifications/about.js";
 import { Store } from "../src/store/store.js";
 import { makePluginDir } from "./session-fakes.js";
 import { makeCheckout, writeCrewSettings, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
@@ -214,7 +215,9 @@ describe("the card", () => {
     expect(cards()[0]!.waiting).toHaveLength(2);
     // The same stops are read once.
     expect(calls("review")).toHaveLength(1);
-    expect(store.prepare("SELECT count(*) FROM notifications").pluck().get()).toBe(1);
+    // One notice, and it names its card for the click on it (D312).
+    const notices = store.prepare<[], { id: number; source: string }>("SELECT id, source FROM notifications").all();
+    expect(notices.map((n) => [n.source, aboutOf(store, n.id)?.card])).toEqual([["kernel:setup-approval", { id: cardId(), pending: true }]]);
     const listed = await resumeRoutes[0]!.handler({ store, params: {}, query: {} } as unknown as ContributedRouteRequest);
     expect((listed.body as { runs: { setup_cards?: unknown }[] }).runs.map((r) => r.setup_cards)).toEqual([[{ lane: null, card: cardId() }], [{ lane: null, card: cardId() }]]);
   });
