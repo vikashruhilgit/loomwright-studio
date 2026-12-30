@@ -367,9 +367,9 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     ownTabs?.act(action);
   });
-  ipcMain.handle(CHANNELS.ownTabsPlace, async (event, place: unknown, cover: unknown) => {
+  ipcMain.handle(CHANNELS.ownTabsPlace, async (event, place: unknown, cover: unknown, corner: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
-    return ownTabs?.put(place, cover) ?? false;
+    return ownTabs?.put(place, cover, corner) ?? false;
   });
   ipcMain.handle(CHANNELS.ownTabsRead, async (event, tab: unknown, address: unknown): Promise<OwnPageText> => {
     if (!fromOwner(event)) throw new Error("refused");

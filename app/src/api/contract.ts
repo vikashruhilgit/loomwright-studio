@@ -6024,10 +6024,12 @@ export interface OwnTabsState {
   readonly open: number | null;
   /** The open tab's page has the keyboard, so the window sees none of what the owner types there. */
   readonly keyboard: boolean;
+  /** The tab whose page is kept in a corner of the other screens (D307), and whether its sound is off. Missing while there is none. */
+  readonly corner?: { readonly tab: number; readonly muted: boolean };
 }
 export type OwnTabsAction =
   | { readonly do: "new" | "wright" }
-  | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss"; readonly tab: number }
+  | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss" | "corner" | "corner-end" | "corner-mute"; readonly tab: number }
   /** `words`: an address, or words to search for. */
   | { readonly do: "open"; readonly tab: number; readonly words: string }
   /** The window that was held back. `site` is the one the owner saw, so that another can't take its place under the press. */
@@ -6071,8 +6073,8 @@ export type OwnPageStill =
 export interface OwnTabsBridge {
   get(): Promise<OwnTabsState>;
   act(action: OwnTabsAction): Promise<void>;
-  /** Where the open tab's page goes, or null, and what lies over that place. Answers whether the page is there. */
-  place(place: WindowPlace | null, cover: PageCover): Promise<boolean>;
+  /** Where the open tab's page goes, or null, and what lies over that place. Answers whether the page is there. `corner`: the place of the page in the corner. */
+  place(place: WindowPlace | null, cover: PageCover, corner?: true): Promise<boolean>;
   /** Reads the open tab's page once, for the owner to see, if it is still the one at `address`. Never a kept tab's. Optional: a window without it offers only the address. */
   read?(tab: number, address: string): Promise<OwnPageText>;
   /** A picture of the open tab's page as it is in sight, and its parts, under the same conditions. */
