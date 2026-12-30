@@ -1,14 +1,17 @@
 // The cookie store over a stand-in Electron: what is asked of Chromium, and that Studio's blank page always goes. Chromium's own part is
 // tried in `e2e/signed-in.spec.ts`.
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const electron = vi.hoisted(() => ({ made: [] as { closed: boolean; preferences: Record<string, unknown>; loads: string[] }[], answer: vi.fn() }));
+const electron = vi.hoisted(() => ({ made: [] as { closed: boolean; preferences: Record<string, unknown>; loads: string[] }[], views: [] as WeakRef<object>[], answer: vi.fn() }));
 vi.mock("electron", () => ({
   WebContentsView: class {
     readonly webContents;
     constructor({ webPreferences }: { webPreferences: Record<string, unknown> }) {
       const page = { closed: false, preferences: webPreferences, loads: [] as string[] };
       electron.made.push(page);
+      electron.views.push(new WeakRef(this));
       this.webContents = {
         setWindowOpenHandler: () => undefined,
         loadURL: async (url: string) => void page.loads.push(url),
@@ -32,6 +35,7 @@ function store() {
 const jarOf = (made: ReturnType<typeof store>) => createCookieJar(() => made as never);
 beforeEach(() => {
   electron.made.length = 0;
+  electron.views.length = 0;
   electron.answer.mockReset();
 });
 
@@ -63,6 +67,25 @@ describe("reading and writing", () => {
     expect(electron.made).toMatchObject([{ closed: true, loads: ["about:blank"], preferences: { session: made, sandbox: true, contextIsolation: true, nodeIntegration: false } }]);
     expect(await jarOf(made).put([])).toBe(0);
     expect(electron.made).toHaveLength(1);
+  });
+  it("holds the page's view as long as the call takes, and no longer", async () => {
+    // Electron ends the page of a view that JavaScript has cleaned up, in the middle of whatever it does.
+    setFlagsFromString("--expose-gc");
+    const cleanUp = runInNewContext("gc") as () => void;
+    const there = async (): Promise<boolean> => {
+      for (let i = 0; i < 3; i += 1) {
+        await new Promise((done) => setTimeout(done, 5));
+        cleanUp();
+      }
+      return electron.views[0]?.deref() !== undefined;
+    };
+    let during: boolean | undefined;
+    electron.answer.mockImplementation(async () => {
+      during = await there();
+      return { cookies: [] };
+    });
+    await jarOf(store()).all();
+    expect([during, await there()]).toEqual([true, false]);
   });
 });
 

@@ -63,13 +63,19 @@ function toSet({ session, expires, domain, ...cookie }: JarCookie): Record<strin
   return { ...cookie, url, ...(domain.startsWith(".") ? { domain } : {}), ...(session ? {} : { expires }) };
 }
 
+/** The views of the blank pages. In no window, a view that nothing holds is cleaned up at any moment, and Electron ends its page with it. */
+const inUse = new Set<WebContentsView>();
+
 type Ask = (call: string, given?: Record<string, unknown>) => Promise<unknown>;
 
 /** `store` hands out the session with everything it is held to. */
 export function createCookieJar(store: () => Session): CookieJar {
   async function asking<T>(work: (ask: Ask) => Promise<T>): Promise<T> {
-    const { webContents: page } = new WebContentsView({ webPreferences: { session: store(), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const view = new WebContentsView({ webPreferences: { session: store(), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const page = view.webContents;
+    inUse.add(view);
     const close = (): void => {
+      inUse.delete(view);
       if (!page.isDestroyed()) page.close({ waitForBeforeUnload: false });
     };
     const timer = setTimeout(close, PAGE_MS);
