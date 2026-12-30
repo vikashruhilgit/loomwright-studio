@@ -42,6 +42,7 @@ import { isMachineWatchWrite } from "../automate/machine-watch.js";
 import { isWrightAccessWrite } from "../brain/access.js";
 import { isDiskActionWrite } from "../console/disk.js";
 import { isRequirementWrite } from "../console/requirements.js";
+import { isDoingAskWrite } from "../loomwright/doing-ask.js";
 import { isHealthActionWrite } from "../console/health.js";
 import { isKeepAwakeWrite } from "../health/keep-awake.js";
 import { isPowerAlertsWrite } from "../health/power-alerts.js";
@@ -990,6 +991,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D133: a disk cleanup is the owner's command from the disk page; a kernel-started session never asks for one.
       req.resume();
       send(res, 403, { error: "session_refused", message: "a disk cleanup is the owner's command from the disk page: a session can't ask for one" });
+      return;
+    }
+    if (isDoingAskWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D287: a model's view of how Loomwright is doing is the owner's press; a session never spends on one.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "asking a model for its view is the owner's press: a session can't start or stop one" });
       return;
     }
     if (isRequirementWrite(req.method, path) && seenClientOf(req.headers) === "session") {

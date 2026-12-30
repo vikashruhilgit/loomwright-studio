@@ -270,7 +270,7 @@ function TryAgain({ polled }: { readonly polled: ReadStand }) {
 }
 
 /** One plain line: why an area has nothing to show, or a state. */
-export function Note({ testId, children }: { readonly testId?: string | undefined; readonly children: string }) {
+export function Note({ testId, children }: { readonly testId?: string | undefined; readonly children: ReactNode }) {
   return (
     <p className="loomwright-note" data-testid={testId}>
       {children}

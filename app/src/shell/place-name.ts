@@ -47,6 +47,7 @@ export function placeName(hash: string): string {
   if (id === "loomwright") {
     const route = parseLoomwrightHash(hash);
     if (route.kind === "overview") return "Loomwright";
+    if (route.kind === "doing") return "How Loomwright is doing";
     const { lane, thread } = route.args;
     if (route.tab === "lanes" && lane !== undefined && LANE.test(lane)) return `Lane ${lane}`;
     if (route.tab === "requirements" && thread !== undefined) return "Requirement conversation";
