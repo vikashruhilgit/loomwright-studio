@@ -158,6 +158,7 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
     return inPage("({ drawn, timed, seen: document.visibilityState })");
   };
   expect(await fills()).toEqual({ drawn: 120, timed: 40, seen: "visible" });
+  const spotBefore = await spotOf(place);
   await launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((one) => "webContents" in one)?.minimize());
   await expect.poll(minimised).toBe(true);
   expect(await fills()).toEqual({ drawn: 120, timed: 40, seen: "visible" });
@@ -170,6 +171,8 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   await expect.poll(minimised).toBe(false);
   expect(await browser("open", "http://site.test/")).toMatchObject({ ok: true });
   await expect.poll(shown).toBe(true);
+  // On Linux the window takes a moment to have its place again.
+  await expect.poll(() => spotOf(place)).toEqual(spotBefore);
 
   // They are Studio's, the keyboard too, at once and every time: Studio lies above the page.
   const inStudio = (): Promise<Record<string, number>> => studio.evaluate(() => (window as unknown as { got: Record<string, number> }).got);
