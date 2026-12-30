@@ -461,8 +461,11 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 ### D174: Re-check a parked lane's moved PR (NEEDS VERIFICATION on the live run)
 
 - **Verified 2026-12-22:** the installed Loomwright is 18.32.2 and its `docs/cockpit.json` declares `automate-lane-redrain` as Studio reads it. Its `automate-next-step.sh` `ns_head_moved_due` re-drains only an OPEN, MERGEABLE PR whose head descends from the lane's. `gh pr view …/pull/1268 --json state,headRefOid,mergeable` and `gh api …/compare/A...B` print the shapes Studio parses.
-- **Verified 2026-12-30:** the installed Loomwright is 19.5.0. Its real `automate-next-step.sh --start pick`, run in a throwaway checkout with a stand-in for `gh`, parked a run whose two items another run held as `claimed_elsewhere`. The run file it wrote is `kernel/test/fixtures/loomwright/claimed-elsewhere-19.5.0.md`, and the D298 test reads it. **Not seen yet:** the same pause of a parallel run, whose line the coordinator (a model) writes in its own words, and either of them in a real run. Studio then shows the text as it stands, or only its own sentence.
 - **Not verified:** L9 showing the button, and a live press. At this writing #1268 is still at 9484f123 (`CONFLICTING`), so the page correctly shows nothing. **To check once the push lands:** read `GET /loomwright/workspaces/3/lanes/automate-2026-12-17-202218` and confirm L9 carries `recheck` with `parked_sha` 9484f123… and the pushed head; the owner presses it, then confirm one `lane_recheck` event, a `head moved:` line in L9's run file, and a re-park for the merge at the new head.
+
+### D298: A run whose items are all in another run
+
+- **Verified 2026-12-30:** the installed Loomwright is 19.5.0. Its real `automate-next-step.sh --start pick`, run in a throwaway checkout with a stand-in for `gh`, parked a run whose two items another run held as `claimed_elsewhere`. The run file it wrote is `kernel/test/fixtures/loomwright/claimed-elsewhere-19.5.0.md`, and the D298 test reads it. **Not seen yet:** the same pause of a parallel run, whose line the coordinator (a model) writes in its own words, and either of them in a real run. Studio then shows the text as it stands, or only its own sentence.
 
 ### D163: a lane stopped on the network, and the owner's Retry (NEEDS VERIFICATION once installed)
 
