@@ -40,6 +40,7 @@
 // launch pins (`--plugin-dir` = the script's own install). Seen live on 2026-12-10 03:06Z: the owner ran exactly this
 // command with 18.13.0 for lane L1 of a run started on an earlier install, and the lane recorded and acted on the note.
 
+import { asOwnerStart } from "../approvals/setup-state.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -460,7 +461,7 @@ async function tellOnce(store: Store, r: LaneRunRow, input: LaneNoteInput, deps:
     else {
       const first = unsure && support.working ? await leave() : undefined;
       // Only "it does not run" says the note is not there: then it goes with the resume, as any note to a parked lane.
-      result = first === undefined || (!first.ok && first.error === "note_not_running") ? await resume() : first;
+      result = first === undefined || (!first.ok && first.error === "note_not_running") ? await asOwnerStart(store, r.parent_run_id, input.lane, deps.now, resume, (told) => told.ok) : first;
       // It was started again between the read and the launch: the same note waits for its next step instead.
       if (!result.ok && result.error === "note_lane_running" && support.working) result = await leave();
     }

@@ -33,6 +33,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
+import { asOwnerStart } from "../approvals/setup-state.js";
 import { isRunId } from "../automate/run-state.js";
 import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psShared, readLaneTable, readLanesOf, runScript, shownLaneState } from "./lanes.js";
 import type { LaneCounts, LaneKernelState, LaneStopOutcome, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
@@ -769,8 +770,9 @@ export async function continueOneLane(store: Store, checkout: string, input: Lan
     requestWake: (lr, req) => requestWake(store, lr, req),
     queuedLaunch: (runId, co) => queuedLaunchOf(store, runId, co),
   };
-  if (r.settled_at === null && ownerStopSince(r.checkout, r.parent_run_id, input.lane) !== undefined) return continueStopped(store, r, input.lane, recovery, run, deps);
-  return continueLane(store, r, input.lane, recovery);
+  const go = (): Promise<ContinueOutcome> =>
+    r.settled_at === null && ownerStopSince(r.checkout, r.parent_run_id, input.lane) !== undefined ? continueStopped(store, r, input.lane, recovery, run, deps) : continueLane(store, r, input.lane, recovery);
+  return asOwnerStart(store, r.parent_run_id, input.lane, deps.now, go, (out) => out.ok);
 }
 
 /** What `continueOneLane` needs. */

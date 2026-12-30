@@ -50,6 +50,37 @@ export function recordResume(store: Store, approval: number, { run_id, lane, at 
   appendEvent(store, SETUP_RESUMED, { sessionId: null, taskId: null }, { approval_id: approval, run_id, lane, at, outcome }, now.toISOString());
 }
 
+/** The lanes the owner is starting now, `[run id, lane]`, with how many such starts are under way. */
+const ownerStarts = new WeakMap<Store, Map<string, number>>();
+
+export const ownerStarting = (store: Store, wait: SetupWait): boolean => ownerStarts.get(store)?.has(JSON.stringify([wait.run_id, wait.lane])) === true;
+
+/**
+ * The owner's own `start` of a lane, by whichever button. A start of that lane that an earlier kernel began for an
+ * approval may still be looked for, to end it when it was stopped meanwhile (`endSetupOrphans`). While the owner's start
+ * is under way nothing is ended, and once it `took`, that look begins at their press: a Stop from before it no longer
+ * counts, and one after it still does.
+ */
+export async function asOwnerStart<T>(store: Store, runId: string, lane: string, now: () => Date, start: () => Promise<T>, took: (result: T) => boolean): Promise<T> {
+  const under = ownerStarts.get(store) ?? new Map<string, number>();
+  ownerStarts.set(store, under);
+  const key = JSON.stringify([runId, lane]);
+  const pressed = now();
+  under.set(key, (under.get(key) ?? 0) + 1);
+  try {
+    const result = await start();
+    if (took(result) && store.isOpen) {
+      const ids = store.prepare<[string, string, string], number>("SELECT DISTINCT json_extract(payload_json, '$.approval_id') FROM events WHERE kind = ? AND json_extract(payload_json, '$.run_id') = ? AND json_extract(payload_json, '$.lane') = ?").pluck().all(SETUP_RESUMED, runId, lane);
+      for (const id of ids) for (const t of resumesOf(store, id)) if (t.run_id === runId && t.lane === lane && t.outcome === "starting") recordResume(store, id, t, "starting", pressed);
+    }
+    return result;
+  } finally {
+    const left = (under.get(key) ?? 1) - 1;
+    if (left > 0) under.set(key, left);
+    else under.delete(key);
+  }
+}
+
 /** D313: project `workspace` is being removed, so what an approval was still to start there is over, also after an Undo. */
 export function endSetupResumes(store: Store, workspace: number, now: Date): void {
   const settled = store

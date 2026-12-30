@@ -19,8 +19,8 @@ import { lanesStopSince } from "./lane-watch.js";
 import type { LaneRunRow, LaneWatchSessions } from "./lane-watch.js";
 import { pageRunRemoved } from "./removed-project.js";
 
-/** The most time a lane's start gets. */
-const LAUNCH_MS = 180_000;
+/** The most time a lane's start gets. One that outlives its kernel has no such limit: when it takes longer than this, a Stop made before its lane is there misses it. */
+export const LAUNCH_MS = 180_000;
 
 export interface SetupLaneDeps {
   readonly run?: ScriptRun;
@@ -62,22 +62,19 @@ async function stoppedMeanwhile(store: Store, run: LaneRunRow, lane: string, at:
 /**
  * The same look for a start that a kernel ended in the middle of: `wait`'s lane, begun at `began`. Loomwright's command can
  * outlive that kernel, so while its time lasts and the lane table names no process of it, the answer is false: ask again.
- * A process from after that time is not its own: the lane was started anew outside Studio, and is left alone.
+ * A process from after that time is not its own: the lane was started anew outside Studio, and is left alone. Throws when
+ * the lane can't be looked at now.
  */
-export async function endStoppedOrphan(store: Store, workspace: number, wait: { readonly run_id: string; readonly lane: string; readonly at: string | null }, began: string, deps: SetupLaneDeps, now: () => Date): Promise<boolean> {
-  try {
-    const path = store.prepare<[number, number], string>("SELECT path FROM saved_workspaces WHERE id = ? UNION ALL SELECT path FROM removed_workspaces WHERE id = ? LIMIT 1").pluck().get(workspace, workspace);
-    const run = path === undefined ? undefined : linkedRun(store, path, wait.run_id);
-    if (run === undefined || run.settled_at !== null) return true;
-    const row = readLaneTable(run.checkout, wait.run_id)?.find((t) => t.lane === wait.lane);
-    const later = (ms: number): boolean => row !== undefined && startedAfter(row, new Date(Date.parse(began) + ms).toISOString());
-    if (later(LAUNCH_MS)) return true;
-    // `ps` gives whole seconds, so a start in the same second reads a little earlier.
-    if (!later(-3_000) && now().getTime() - Date.parse(began) <= LAUNCH_MS) return false;
-    await stoppedMeanwhile(store, run, wait.lane, wait.at ?? "", began, deps, now);
-  } catch {
-    // The run still says what it does, and its Stop is there to press again.
-  }
+export async function endStoppedOrphan(store: Store, workspace: number, wait: { readonly run_id: string; readonly lane: string }, began: string, deps: SetupLaneDeps, now: () => Date): Promise<boolean> {
+  const path = store.prepare<[number, number], string>("SELECT path FROM saved_workspaces WHERE id = ? UNION ALL SELECT path FROM removed_workspaces WHERE id = ? LIMIT 1").pluck().get(workspace, workspace);
+  const run = path === undefined ? undefined : linkedRun(store, path, wait.run_id);
+  if (run === undefined || run.settled_at !== null) return true;
+  const row = readLaneTable(run.checkout, wait.run_id)?.find((t) => t.lane === wait.lane);
+  const later = (ms: number): boolean => row !== undefined && startedAfter(row, new Date(Date.parse(began) + ms).toISOString());
+  if (later(LAUNCH_MS)) return true;
+  // `ps` gives whole seconds, so a start in the same second reads a little earlier.
+  if (!later(-3_000) && now().getTime() - Date.parse(began) <= LAUNCH_MS) return false;
+  await stoppedMeanwhile(store, run, wait.lane, began, began, deps, now);
   return true;
 }
 

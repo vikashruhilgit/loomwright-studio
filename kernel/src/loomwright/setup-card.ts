@@ -20,7 +20,7 @@
 import { basename } from "node:path";
 import { OWNER, SETUP_APPROVAL_CARD_SOURCE, decideApproval, getApproval, requestApproval } from "../approvals/store.js";
 import type { ApprovalRow } from "../approvals/store.js";
-import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, recordResume, resumesOf, sameWait } from "../approvals/setup-state.js";
+import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, ownerStarting, recordResume, resumesOf, sameWait } from "../approvals/setup-state.js";
 import type { ResumeOutcome, SetupOutcome, SetupWait } from "../approvals/setup-state.js";
 import { latestRunSessionOf, runLaunchOf, runSessionAt } from "../automate/run-sessions.js";
 import { waitsForApproval } from "../automate/setup-stop.js";
@@ -34,7 +34,7 @@ import type { SetupLines, SetupRefusal, SetupReview, SetupReviewRead } from "./s
 import { setupReviewsOf } from "./setup-review.js";
 import type { SetupTarget } from "./setup-review.js";
 import { projectOfLaneRun, projectOfRun } from "./removed-project.js";
-import { endStoppedOrphan, laneFolderOf, restartSetupLane } from "./setup-lane.js";
+import { LAUNCH_MS, endStoppedOrphan, laneFolderOf, restartSetupLane } from "./setup-lane.js";
 import type { SetupLaneDeps } from "./setup-lane.js";
 
 /** How often the runs are looked at. */
@@ -94,12 +94,14 @@ interface Memory {
   /** Lanes being started now, and when a held one was last tried. */
   readonly starting: Set<string>;
   readonly heldAt: Map<string, number>;
+  /** When the look for a start that an earlier kernel began first failed. */
+  readonly lookFailed: Map<string, number>;
 }
 const MEMORY = new WeakMap<Store, Memory>();
 function memoryOf(store: Store): Memory {
   let m = MEMORY.get(store);
   if (m === undefined) {
-    MEMORY.set(store, (m = { lastPass: Number.NEGATIVE_INFINITY, passing: false, readFor: new Map(), shown: new Map(), approving: new Set(), rechecked: new Set(), maybeCovered: new Map(), readAgain: new Map(), starting: new Set(), heldAt: new Map() }));
+    MEMORY.set(store, (m = { lastPass: Number.NEGATIVE_INFINITY, passing: false, readFor: new Map(), shown: new Map(), approving: new Set(), rechecked: new Set(), maybeCovered: new Map(), readAgain: new Map(), starting: new Set(), heldAt: new Map(), lookFailed: new Map() }));
     // An approval just before the kernel ended: the cards that waited then are still to be read.
     const last = store.prepare<[string], string>("SELECT max(at) FROM events WHERE kind = ? AND json_extract(payload_json, '$.outcome') = 'recorded'").pluck().get(SETUP_SETTLED);
     if (typeof last === "string") for (const { row } of pendingSetupCards(store)) if (row.requested_at <= last) m.maybeCovered.set(row.id, { until: Date.parse(last) + RESUME_FOR_MS, next: 0 });
@@ -434,15 +436,23 @@ export async function endSetupOrphans(deps: Pick<SetupCardDeps, "store" | "now" 
   for (const { payload_json } of settledCards(store)) {
     const { approval_id: id, workspace_id: workspace } = JSON.parse(payload_json) as { approval_id: number; workspace_id: number };
     for (const t of resumesOf(store, id)) {
-      const { starting } = memoryOf(store);
+      const { starting, lookFailed } = memoryOf(store);
       const key = startKeyOf(id, t);
-      if (t.outcome !== "starting" || starting.has(key)) continue;
+      if (t.outcome !== "starting" || starting.has(key) || ownerStarting(store, t)) continue;
       // One look at a time, and written down after it: a kernel that ends in the middle leaves it to the next.
       starting.add(key);
       try {
         const over = t.lane === null || deps.lanes === undefined || (await endStoppedOrphan(store, workspace, { ...t, lane: t.lane }, t.said_at, deps.lanes, deps.now));
         if (!store.isOpen) return;
+        lookFailed.delete(key);
         if (over) recordResume(store, id, t, "not_started", deps.now());
+      } catch {
+        // Loomwright can't be found, or a file can't be read: asked again, but not for good. The run's Stop is there to press.
+        if (!store.isOpen) return;
+        const now = deps.now().getTime();
+        const first = lookFailed.get(key) ?? now;
+        lookFailed.set(key, first);
+        if (now - first > LAUNCH_MS) recordResume(store, id, t, "not_started", deps.now());
       } finally {
         starting.delete(key);
       }

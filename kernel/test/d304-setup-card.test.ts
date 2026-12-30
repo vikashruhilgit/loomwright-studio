@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SETUP_APPROVAL_CARD_SOURCE, approvalView, decideApproval, forSession, getApproval, requestApproval } from "../src/approvals/store.js";
 import type { ApprovalView } from "../src/approvals/store.js";
-import { SETUP_RESUMED, eventForSession } from "../src/approvals/setup-state.js";
+import { SETUP_RESUMED, asOwnerStart, eventForSession } from "../src/approvals/setup-state.js";
 import { appendEvent } from "../src/loop/internal.js";
 import { VOICE_CARDS } from "../src/approvals/voice.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
@@ -27,6 +27,7 @@ import { enqueueEvent } from "../src/loop/index.js";
 import { removeSavedWorkspace, restoreSavedWorkspace } from "../src/console/workspaces.js";
 import { engageKillSwitch, releaseKillSwitch } from "../src/api/kill-switch.js";
 import { OWNER_STOP_REASON } from "../src/loomwright/lane-owner-stop.js";
+import { LANE_STOP_OWNER_EVENT } from "../src/loomwright/lane-one-stop.js";
 import { stopOneLane } from "../src/loomwright/lane-page.js";
 import { LANE_STOP_EVENT, openLaneStop, stopRunLanes } from "../src/loomwright/lane-stops.js";
 import { LANE_AUTH_EVENT, LANE_WATCH_MS, laneStopsDue, startLaneStopTimer, stopAllLanes, watchLanes } from "../src/loomwright/lane-watch.js";
@@ -939,6 +940,75 @@ describe("what goes on", () => {
       l1Runs();
       await setupPass(starting());
       expect([[...procs], view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual([[], "not_started", 1]);
+    });
+
+    /** L1 was being started when its kernel ended, and the owner stopped it while the next one looks for it. */
+    const stoppedInTheLook = async (stopIt: () => Promise<void> | void): Promise<number> => {
+      withL2();
+      meanwhile = () => store.close();
+      const id = await approveLane();
+      procs.delete(4242);
+      tableRow(76, "x");
+      nextKernel();
+      now += 20_000;
+      await setupPass(starting());
+      await stopIt();
+      now += 20_000;
+      return id;
+    };
+    const wholeStop = async (): Promise<void> => {
+      ownerStop();
+      await stopRunLanes(store, sessions, run(), "stop", "owner_stop", stop, { now: () => new Date(now) });
+    };
+    const oneStop = (): void => {
+      appendEvent(store, LANE_STOP_OWNER_EVENT, { sessionId: 846, taskId: null }, { lane_run: run().id, lane: "L1", outcome: "stopped" }, new Date(now).toISOString());
+    };
+
+    it.each([["the run", wholeStop], ["that lane", oneStop]])("the owner stops %s in that look and starts the lane again: it is left alone", async (_what, stopIt) => {
+      const id = await stoppedInTheLook(stopIt);
+      const start = async (): Promise<boolean> => {
+        now += 5_000;
+        l1Runs();
+        // A look made while the owner's start is under way ends nothing.
+        await setupPass(starting());
+        return true;
+      };
+      await asOwnerStart(store, RUN, "L1", () => new Date(now), start, (ok) => ok);
+      expect([...procs]).toContain(4242);
+      now += 5_000;
+      await setupPass(starting());
+      expect([procs.has(4242), view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual([true, "not_started", 1]);
+    });
+
+    it("the owner starts it again and stops it before it is there: it is ended when it comes", async () => {
+      const id = await stoppedInTheLook(oneStop);
+      await asOwnerStart(store, RUN, "L1", () => new Date(now), async () => true, (ok) => ok);
+      now += 5_000;
+      oneStop();
+      now += 5_000;
+      l1Runs();
+      await setupPass(starting());
+      expect([procs.has(4242), view(id).setup!.runs[0]!.state]).toEqual([false, "not_started"]);
+    });
+
+    it("the owner's start did not take: their Stop still counts", async () => {
+      const id = await stoppedInTheLook(oneStop);
+      await asOwnerStart(store, RUN, "L1", () => new Date(now), async () => false, (ok) => ok);
+      l1Runs();
+      await setupPass(starting());
+      expect([procs.has(4242), view(id).setup!.runs[0]!.state]).toEqual([false, "not_started"]);
+    });
+
+    it("Loomwright can't be found for a moment: the look is made again, also long after the start, and is over in the end", async () => {
+      const id = await stoppedInTheLook(oneStop);
+      l1Runs();
+      now += 600_000;
+      const lost = (): SetupCardDeps => ({ ...starting(), lanes: { ...starting().lanes!, installOf: () => { throw new Error("no install"); } } });
+      await setupPass(lost());
+      expect([procs.has(4242), view(id).setup!.runs[0]!.state]).toEqual([true, "starting"]);
+      now += 20_000;
+      await setupPass(starting());
+      expect([procs.has(4242), view(id).setup!.runs[0]!.state]).toEqual([false, "not_started"]);
     });
 
     it("a start that never comes is over once its time is", async () => {
