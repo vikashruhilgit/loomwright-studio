@@ -1024,6 +1024,23 @@ describe("what goes on", () => {
       expect([procs.has(4242), view(id).setup!.runs[0]!.state]).toEqual([false, "not_started"]);
     });
 
+    it("Loomwright can't be found, and Studio ends again and again before its time is: the look is over half an hour after the start", async () => {
+      const id = await stoppedInTheLook(oneStop);
+      l1Runs();
+      const lost = (): SetupCardDeps => ({ ...starting(), lanes: { ...starting().lanes!, installOf: () => { throw new Error("no install"); } } });
+      const said: string[] = [];
+      for (let kernels = 0; kernels < 16; kernels++) {
+        await setupPass(lost());
+        now += 20_000;
+        await setupPass(lost());
+        said.push(view(id).setup!.runs[0]!.state);
+        now += 100_000;
+        store.close();
+        nextKernel();
+      }
+      expect([said[0], said[13], said.at(-1)]).toEqual(["starting", "starting", "not_started"]);
+    });
+
     it("a start that never comes is over once its time is", async () => {
       meanwhile = () => store.close();
       const id = await approveLane();
