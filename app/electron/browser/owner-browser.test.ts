@@ -1210,6 +1210,16 @@ describe("the two stores", () => {
     expect(window.views.at(-1)).not.toBe("studio");
   });
 
+  it("a store that goes with the only tab costs no click: the owner may press \"locked tab\" at once", async () => {
+    browser.attend(window as unknown as StudioWindow);
+    await opened("https://shop.example/");
+    browser.put(PLACE, "over");
+    browser.end("kept");
+    const preventDefault = vi.fn();
+    (window.webContents as unknown as { emit: (name: string, ...given: unknown[]) => void }).emit("before-mouse-event", { preventDefault }, { type: "mouseDown" });
+    expect(preventDefault).not.toHaveBeenCalled();
+  });
+
   it("a store that goes while the owner is elsewhere in Studio costs no click there", async () => {
     await opened("https://weather.example/");
     await opened("https://shop.example/");

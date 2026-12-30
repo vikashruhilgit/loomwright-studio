@@ -787,9 +787,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
   function closeAll(which: (tab: Tab) => boolean, before = (): void => undefined): void {
     const going = tabs.filter(which);
     const stays = (tab: Tab): boolean => !which(tab);
-    // Another page may come forward right where the owner is clicking. Not while they are elsewhere in Studio: it would cost them a click there.
-    if (shown !== undefined && going.some((tab) => tab.id === open)) holdClicks();
-    if (going.some((tab) => tab.id === open)) open = nextTo(open, stays);
+    if (going.some((tab) => tab.id === open)) {
+      const inSight = shown !== undefined;
+      open = nextTo(open, stays);
+      // Another page comes forward right where the owner may be clicking. Otherwise their next click is for Studio and must count.
+      if (inSight && open !== undefined) holdClicks();
+    }
     tabs = tabs.filter(stays);
     for (const tab of going) end(tab);
     before();
