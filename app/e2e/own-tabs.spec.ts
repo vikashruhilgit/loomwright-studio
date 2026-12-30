@@ -420,6 +420,13 @@ test("a page at a phone's width is as narrow as it says, also in a Studio made l
   // Studio is laid out again a moment later.
   await expect.poll(async () => Math.round((await box().boundingBox())?.width ?? 0)).toBe(390);
 
+  // The computer's own mouse rests somewhere, without a button down. Where it lies over the window, Windows tells of it as soon as
+  // something moves there, and the drag ends. So the window goes from under it.
+  await app.evaluate(({ BrowserWindow, screen }) => {
+    const { x, y } = screen.getCursorScreenPoint();
+    BrowserWindow.getAllWindows()[0]?.setPosition(x + 40, y + 40);
+  });
+
   // Dragged over the page itself, which must not take the mouse.
   const edge = await page.getByTestId("own-edge").boundingBox();
   const [x, y] = [(edge?.x ?? 0) + 7, (edge?.y ?? 0) + 200];
