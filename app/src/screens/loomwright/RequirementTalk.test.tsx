@@ -30,14 +30,14 @@ function show(answer: TalkStart = "started", talks = true) {
   fake.route("POST /loomwright/requirement-threads/:id/close", () => ok({ thread: 3, status: "closed" }));
   fake.route("POST /sessions/:id/stop", () => ok({}));
   const api: StudioBridge = talks
-    ? { ...fake.bridge, talk: { start: async () => answer, stop: async () => undefined, tone: async () => "off", setTone: async (t) => t, hold: async () => undefined, limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async () => undefined, cards: async () => true, stopCard: async () => undefined, onEvent: (l) => ((hear = l), () => undefined) } }
+    ? { ...fake.bridge, talk: { start: async () => answer, stop: async () => undefined, tone: async () => "off", setTone: async (t) => t, hold: async () => undefined, mute: async () => true, limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async () => undefined, cards: async () => true, stopCard: async () => undefined, onEvent: (l) => ((hear = l), () => undefined) } }
     : fake.bridge;
   const settle = (ms = 0): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
   const page = <RequirementThread api={api} workspace={5} thread={3} pollMs={60_000} />;
-  const view = render(<>{page}<TalkStrip api={api} /><TalkProblemPanel api={api} /></>);
+  const view = render(<>{page}<TalkStrip api={api} place="bar" /><TalkStrip api={api} place="row" /><TalkProblemPanel api={api} /></>);
   return {
     fake, api, settle, turns,
-    leave: () => view.rerender(<><TalkStrip api={api} /><TalkProblemPanel api={api} /></>),
+    leave: () => view.rerender(<><TalkStrip api={api} place="bar" /><TalkStrip api={api} place="row" /><TalkProblemPanel api={api} /></>),
     hear: async (event: TalkEvent) => (act(() => hear(event)), settle()),
     press: async (name: string) => (fireEvent.click(screen.getByRole("button", { name })), settle()),
   };
@@ -140,6 +140,25 @@ it("on hold it can carry on from the box; closing the chat ends it", async () =>
   expect(talkOf(t.api).snapshot().phase).not.toBe("hold");
   await t.press("Close chat");
   expect(talkOf(t.api).snapshot().phase).toBe("off");
+});
+
+it("Mute is in the box too: it says so, and the talk goes on", async () => {
+  const t = show();
+  await t.settle();
+  await t.press("Talk");
+  await t.hear({ t: "ready" });
+  await t.hear({ t: "live", text: "Staff want" });
+  await t.press("Mute");
+  expect(talkOf(t.api).snapshot()).toMatchObject({ phase: "on", muted: true });
+  expect(box()?.querySelector("[role=status]")?.textContent).toBe("Muted");
+  expect(box()?.textContent).toContain("Not sent, because you muted first: “Staff want”");
+  await t.hear({ t: "turn", text: "Staff want to swap shifts." });
+  expect(t.turns).toHaveLength(1);
+  await t.press("Unmute");
+  await t.hear({ t: "ready" });
+  await t.hear({ t: "turn", text: "Staff want to swap shifts." });
+  await t.settle(50);
+  expect(t.turns).toHaveLength(2);
 });
 
 it("a talk that can't start says so in the product owner's name, and Type instead stays in this chat", async () => {

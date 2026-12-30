@@ -8,6 +8,8 @@
 // one icon. The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
 // screen keeps its own 7-day read. D143: each budget icon opens its own section of the budget page.
 // D230: while a task works in Studio's browser, a globe says so in words, with Stop.
+// D310: between the bar's icons is the talk, while one is on and it isn't in a row of its own. When not everything fits, the four
+// budget icons are one button with a menu (`DockBudget.tsx`).
 // D222: the cup beside Pause all is keep awake (`screens/power/KeepAwakeCup.tsx`).
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -29,7 +31,10 @@ import { useHealthSummary } from "../screens/health/useHealthSummary";
 import { requestPalette } from "./palette-event";
 import { kernelWord } from "./Sidebar";
 import type { KernelWord } from "./Sidebar";
-import { WrightButton } from "./TalkView";
+import { DockButton } from "./DockButton";
+import { DockBudget } from "./DockBudget";
+import type { BudgetItem } from "./DockBudget";
+import { TalkStrip, WrightButton, talkOf } from "./TalkView";
 import { reportMachineLoad } from "../components/Loader/motion";
 import { showKeys } from "../platform/keys";
 
@@ -169,6 +174,16 @@ export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
   const preferences = usePreferences(api);
   const word = kernelWord(connection, status);
   const waiting = approvals?.data?.approvals.filter((item) => item.status === "pending").length ?? 0;
+  // During a talk Studio says when something new waits (D310). The bar is always there, so it is told here.
+  const cards = approvals?.data?.approvals;
+  useEffect(() => {
+    if (cards === undefined || api.talk === undefined) return;
+    const answer = (payload: unknown): number | null => {
+      const by = (payload as { readonly asked_session?: unknown } | null)?.asked_session;
+      return typeof by === "number" ? by : null;
+    };
+    talkOf(api).waits(cards.filter((c) => c.status === "pending").map((c) => ({ id: c.id, session: c.requesting_session, answer: answer(c.payload) })));
+  }, [api, cards]);
   const paused = status?.paused === true;
   const pauseAction = paused ? "unpause" : "pause-all";
   const theme = preferences.prefs?.theme ?? "system";
@@ -199,6 +214,13 @@ export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
       if (failure !== undefined) menubarActions.toast(prefFailureToast(failure));
     });
   };
+
+  const budget: readonly BudgetItem[] = [
+    { tip: tokenCount === undefined ? "Tokens today" : `Tokens today · ${TOKEN_FORMAT.format(tokenCount)}`, label: "Tokens today", onClick: goBudget("tokens"), icon: <><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></> },
+    { tip: weeklyLimitTip(status, usage.read.lastOk?.cap_state, now), label: "Weekly limit", onClick: goBudget("limits"), icon: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></> },
+    { tip: costTip, label: "Spend at API rates", onClick: goBudget("spend"), icon: API_RATES_ICON },
+    { tip: unusual?.tip ?? (usage.read.lastOk === undefined ? "Unusual use · not read yet" : "Unusual use · nothing open"), label: unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`, onClick: goBudget("unusual"), badge: unusual?.count, badgeTone: unusual?.tone, icon: UNUSUAL_ICON },
+  ];
 
   return (
     <footer className="dock" aria-label="Status, budget and account" data-testid="dock">
@@ -231,27 +253,14 @@ export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
         <KeepAwakeCup api={api} live={live} eventId={newestKeepAwakeEventId(eventLog)} beat={health} />
         <DockButton tip={`Command palette  ${showKeys("⌘K")}`} label="Command palette" onClick={requestPalette} icon={<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>} />
       </div>
-      <div className="dock-group" role="group" aria-label="Budget">
-        <DockButton tip={tokenCount === undefined ? "Tokens today" : `Tokens today · ${TOKEN_FORMAT.format(tokenCount)}`} label="Tokens today" onClick={goBudget("tokens")} icon={<><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></>} />
-        <DockButton tip={weeklyLimitTip(status, usage.read.lastOk?.cap_state, now)} label="Weekly limit" onClick={goBudget("limits")} icon={<><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>} />
-        <DockButton tip={costTip} label="Spend at API rates" onClick={goBudget("spend")} icon={API_RATES_ICON} />
-        <DockButton tip={unusual?.tip ?? (usage.read.lastOk === undefined ? "Unusual use · not read yet" : "Unusual use · nothing open")} label={unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`} onClick={goBudget("unusual")} badge={unusual?.count} badgeTone={unusual?.tone} icon={UNUSUAL_ICON} />
-      </div>
+      <DockBudget items={budget} />
       <DockSign api={api} />
+      {api.talk === undefined ? null : <TalkStrip api={api} place="bar" />}
       <div className="dock-end">
         <DockButton tip={`Theme · ${themeLabel(theme)}`} label={`Theme · ${themeLabel(theme)}`} disabled={preferences.prefs === undefined} onClick={nextTheme} icon={themeIcon(theme)} />
         <DockButton tip="API key" label="API key" onClick={() => { window.location.hash = "#/settings/ai-providers"; }} icon={API_KEY_ICON} />
         <DockButton tip="Settings" label="Settings" onClick={() => { window.location.hash = "#/settings/mac"; }} icon={SETTINGS_ICON} />
       </div>
     </footer>
-  );
-}
-
-function DockButton({ tip, label, disabled, onClick, icon, badge, badgeTone }: { readonly tip: string; readonly label: string; readonly disabled?: boolean; readonly onClick: () => void; readonly icon: ReactNode; readonly badge?: number; readonly badgeTone?: "attention" | "danger" }) {
-  return (
-    <button type="button" className={badge === undefined ? "dock-btn" : "dock-btn dock-btn-badge"} data-tip={tip} aria-label={label} disabled={disabled} onClick={onClick}>
-      <Glyph className="dock-glyph">{icon}</Glyph>
-      {badge === undefined ? null : <span className="dock-badge" data-tone={badgeTone}>{badge}</span>}
-    </button>
   );
 }

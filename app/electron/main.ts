@@ -50,6 +50,7 @@ import type { TalkLimitsStore } from "./talk-limits";
 import { createTalkTone } from "./talk-tone";
 import type { TalkToneStore } from "./talk-tone";
 import { allWays, clashes, createTalkPhrases } from "./talk-phrases";
+import { MUTE } from "../src/shell/said";
 import type { TalkPhrasesSetup } from "./talk-phrases";
 import type { Talk } from "./talk";
 import { createTray, trayShown } from "./tray";
@@ -236,6 +237,14 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     talk.hold();
   });
+  ipcMain.handle(CHANNELS.talkMute, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    // On hold Settings may try a phrase. Muted, nothing has the microphone.
+    voice.stop();
+    phrase.cancel();
+    talkPhrases.cancel();
+    return talk.mute();
+  });
   ipcMain.handle(CHANNELS.talkLimitsGet, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     return talkLimits.get();
@@ -260,7 +269,7 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   ipcMain.handle(CHANNELS.talkCards, async (event, which: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
     const checked = parseCards(which);
-    return checked !== null && talk.on() && approval.cards(checked);
+    return checked !== null && talk.hears() && approval.cards(checked);
   });
   ipcMain.handle(CHANNELS.talkStopCard, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -537,7 +546,7 @@ async function main(): Promise<void> {
   const phrase = createVoiceApprovalSetup({
     store: phrases,
     tries: approvalTries,
-    clashes: async (spellings) => clashes(allWays(await talkPhrases.get()), spellings),
+    clashes: async (spellings) => clashes([...allWays(await talkPhrases.get()), MUTE], spellings),
     kernel: (method, body) => kernel.voiceApproval(method, "/voice-approval", body),
     use: (spellings) => approval.use(spellings),
   });

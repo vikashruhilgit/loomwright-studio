@@ -6432,7 +6432,7 @@ export type TalkCard = { readonly t: "card" } & (
   | {
       readonly s: "over";
       readonly id: number | null;
-      readonly how: "approved" | "sent" | "unsent" | "unclear" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "deaf" | "voice" | "failed" | "off" | "none" | "hold" | "end-talk" | "ended";
+      readonly how: "approved" | "sent" | "unsent" | "unclear" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "deaf" | "voice" | "failed" | "off" | "none" | "hold" | "mute" | "end-talk" | "ended";
       readonly text?: string;
     }
 );
@@ -6564,6 +6564,11 @@ export interface TalkBridge {
   start(): Promise<TalkStart>;
   /** Closes the microphone and ends Wright's voice, as `stop`, but the talk goes on at the next `start`. */
   hold(): Promise<void>;
+  /**
+   * D310: closes the microphone, and the talk goes on: `speak` still works. The next `start` opens it again. A talk on hold goes on
+   * without it. `false`: no talk is on.
+   */
+  mute(): Promise<boolean>;
   /** Closes the microphone, and ends Wright's voice, at once. */
   stop(): Promise<void>;
   /** Wright's voice, only during a talk. Outside one it does nothing. */

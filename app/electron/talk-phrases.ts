@@ -8,7 +8,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TALK_PHRASES, TALK_PHRASES_MOST } from "../src/api/contract";
 import type { PhraseHeard, TalkPhrase, TalkPhraseKind, TalkPhraseProblem, TalkPhraseTried, TalkPhrases } from "../src/api/contract";
-import { isAllCards, isBare, isCardAgain, isNo, isStop, isYes, plainWords } from "../src/shell/said";
+import { MUTE, isMute, isAllCards, isBare, isCardAgain, isNo, isStop, isYes, plainWords } from "../src/shell/said";
 import { HEARD, TONE, hasPhrase, isClose, isEveryday, isPiece, phraseWords } from "./approval-phrase";
 import type { PhraseRead } from "./approval-phrase";
 import type { PhraseTries } from "./phrase-tries";
@@ -107,6 +107,8 @@ export function createTalkPhrases(parts: { readonly dir: () => string; readonly 
   const problem = (text: string, now: TalkPhrases, kind: TalkPhraseKind): TalkPhraseProblem | null => {
     const wrong = wrongWith(text);
     if (wrong !== null) return wrong;
+    // Checked here only: one saved before "mute" had a job stays, and keeps what the owner picked it for.
+    if (isMute(text) || isClose(MUTE, text)) return "taken";
     if (allWays(now).some((way) => way === plain(text) || isClose(way, text))) return "mine";
     return now[kind].length >= TALK_PHRASES_MOST ? "full" : null;
   };
