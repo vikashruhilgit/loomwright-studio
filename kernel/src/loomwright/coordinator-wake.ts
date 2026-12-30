@@ -88,7 +88,7 @@ import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { requestWake } from "./wake-supervisor.js";
 import { recheckRunCards } from "../sessions/step-loop.js";
-import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
+import { LANE_AUTH_EVENT, LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
 import { LANE_OWNER_STOPPED_STATE, withOwnerStop } from "./lane-owner-stop.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -519,9 +519,9 @@ export function wakeBlock(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
   const reason = endReason(store, run.coordinator_session);
   if (reason === "owner_stop" || reason === "owner_kill") return reason;
   const stopped = store
-    .prepare<[string, number, number], number>("SELECT 1 FROM events WHERE kind = ? AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? LIMIT 1")
+    .prepare<[string, string, number, number], number>("SELECT 1 FROM events WHERE kind IN (?, ?) AND session_id = ? AND json_extract(payload_json, '$.lane_run') = ? LIMIT 1")
     .pluck()
-    .get(LANE_STOP_EVENT, run.coordinator_session, run.id);
+    .get(LANE_STOP_EVENT, LANE_AUTH_EVENT, run.coordinator_session, run.id);
   if (stopped !== undefined) return "lanes_stopped";
   const want = resolvedPath(run.checkout);
   const live = liveRunSessions(store).find((s) => s.checkout === want);

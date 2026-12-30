@@ -794,6 +794,15 @@ it("D240: a failure the owner was shown can be found later, an email's reason to
   expect(stop({ lanes: [], error: "the lane table cannot be read" })).toMatch(/^The kernel tried to stop the lanes/);
 });
 
+it("D311: a stop tried again says which try it was, and one that gave up names the lanes left", () => {
+  const p = { parent_run_id: "r1", why: "owner_stop", lanes: [{ lane: "L2", outcome: "term_sent" }] };
+  expect(auditSentence("lane_stop", { ...p, try: 1 }, refs())).not.toContain("try 1");
+  expect(auditSentence("lane_stop", { ...p, try: 3 }, refs())).toMatch(/^The kernel tried to stop .* \(try 3\)\.$/);
+  expect(auditSentence("lane_stop", { ...p, lanes: [{ lane: "L1", outcome: "stopped" }, { lane: "L2", outcome: "started_again" }], try: 2 }, refs())).toBe("The kernel stopped the lanes of run r1 (owner_stop): L1 stopped, L2 was started again after the stop and left running (try 2).");
+  expect(auditSentence("lane_stop_gave_up", { parent_run_id: "r1", tries: 5, left: ["L2"] }, refs())).toBe("The kernel tried 5 times to stop the lanes of run r1 and could not confirm that L2 stopped, so it told you.");
+  expect(auditSentence("lane_stop_gave_up", { parent_run_id: "r1", tries: 5, left: [] }, refs())).toContain("that every lane stopped");
+});
+
 it("D240: stop_all_completed names what could not be confirmed stopped", () => {
   const said = (payload: object): string => auditSentence("stop_all_completed", payload, refs());
   expect(said({ sessions: [{ id: 1, status: "stopped" }] })).toBe("Stop all finished for 1 session.");

@@ -51,6 +51,7 @@ import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { isProcessGroupAlive, killGroupUntilGone, readGroupLeaderAsync, spawnDetachedToFd } from "./spawner.js";
 import type { GroupLeader } from "./types.js";
+import { foldEvents } from "../store/since-event.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { endReason, queuedLaunchOf, wakeBlock } from "../loomwright/coordinator-wake.js";
@@ -195,25 +196,18 @@ interface StepLedger {
   settled: boolean;
 }
 
-function ledger(store: Store): Map<string, StepLedger> {
-  const rows = store
-    .prepare<[string, string, string], { kind: string; at: string; payload_json: string }>(
-      "SELECT kind, at, payload_json FROM events WHERE kind IN (?, ?, ?) AND json_valid(payload_json) ORDER BY id",
-    )
-    .all(RUN_STEP_STARTED_EVENT, RUN_STEP_ENDED_EVENT, RUN_STEP_SETTLED_EVENT);
-  const out = new Map<string, StepLedger>();
-  for (const r of rows) {
+function ledger(store: Store): ReadonlyMap<string, StepLedger> {
+  return foldEvents(store, "run-steps", [RUN_STEP_STARTED_EVENT, RUN_STEP_ENDED_EVENT, RUN_STEP_SETTLED_EVENT], () => new Map<string, StepLedger>(), (out, r) => {
     const p = JSON.parse(r.payload_json) as Record<string, unknown>;
-    if (typeof p.step !== "string") continue;
+    if (typeof p.step !== "string") return;
     if (r.kind === RUN_STEP_STARTED_EVENT) out.set(p.step, { marker: p as unknown as RunStepMarker, ended: undefined, settled: false });
     else {
       const e = out.get(p.step);
-      if (e === undefined) continue;
+      if (e === undefined) return;
       if (r.kind === RUN_STEP_ENDED_EVENT) e.ended = { outcome: typeof p.outcome === "string" ? p.outcome : "ended", at: r.at };
       else e.settled = true;
     }
-  }
-  return out;
+  });
 }
 
 /** A step not yet seen to end. */

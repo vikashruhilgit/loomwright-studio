@@ -51,6 +51,7 @@ const STOP_WORDS: Readonly<Record<string, string>> = Object.freeze({
   term_sent: "asked to stop, still running",
   not_running: "was not running",
   failed: "could not be stopped",
+  started_again: "was started again after the stop, and left running",
 });
 
 /** Why the last stop ran, in words. */

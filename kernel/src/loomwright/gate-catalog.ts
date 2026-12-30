@@ -4,6 +4,7 @@
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { held } from "../loop/holds.js";
 import { activeInstallMark, resolveLoomwrightInstall } from "./active-install.js";
 import { isOptoutGate } from "./gate-optout-env.js";
 import { looseLabel } from "./lane-mirror.js";
@@ -72,10 +73,12 @@ export function ownerOnlyPick(kind: string | null | undefined, row: CatalogRow |
 let cached: { readonly key: string; readonly installPath: string; mark: string; readonly at: number; readonly read: CatalogRead } | undefined;
 const CATALOG_TTL_MS = 60_000;
 
+const reasonOf = (err: unknown): string => (err instanceof Error ? (err.message.split("\n")[0] ?? "unreadable") : "unreadable");
+
 /**
  * The active install's gate catalog: `bash <install>/scripts/lane-policy.sh catalog`, by exact path, cwd the install,
  * no stdin, read-only (it prints the catalog and writes nothing; run 2026-12-05 and 2026-12-06 from a checkout and
- * from the install). Cached for a minute per install path; the install itself is resolved again only when one of the
+ * from the install). Cached for a minute per install path, a failure too; the install itself is resolved again only when one of the
  * files that name it changed (`activeInstallMark`), as this is read on every tick. Never throws.
  */
 export function readGateCatalog(): CatalogRead {
@@ -89,13 +92,19 @@ export function readGateCatalog(): CatalogRead {
       cached.mark = activeInstallMark(install.installPath);
       return cached.read;
     }
-    const out = execFileSync("/bin/bash", [script, "catalog"], { cwd: install.installPath, stdio: ["ignore", "pipe", "ignore"], timeout: 10_000, maxBuffer: 1_048_576, encoding: "utf8" });
-    const rows = parseCatalog(out);
-    const read: CatalogRead = rows.length === 0 ? { ok: false, reason: "the catalog printed no rows" } : { ok: true, version: install.contract.plugin_version, rows };
+    let read: CatalogRead;
+    try {
+      const out = held("gate catalog", () => execFileSync("/bin/bash", [script, "catalog"], { cwd: install.installPath, stdio: ["ignore", "pipe", "ignore"], timeout: 10_000, maxBuffer: 1_048_576, encoding: "utf8" }));
+      const rows = parseCatalog(out);
+      read = rows.length === 0 ? { ok: false, reason: "the catalog printed no rows" } : { ok: true, version: install.contract.plugin_version, rows };
+    } catch (err) {
+      // Kept as an answer is: a script that hangs would otherwise hold the loop for its 10 s on every tick.
+      read = { ok: false, reason: reasonOf(err) };
+    }
     cached = { key, installPath: install.installPath, mark: activeInstallMark(install.installPath), at: Date.now(), read };
     return read;
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message.split("\n")[0] ?? "unreadable" : "unreadable" };
+    return { ok: false, reason: reasonOf(err) };
   }
 }
 

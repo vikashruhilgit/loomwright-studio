@@ -38,7 +38,7 @@ import type { AgentLimitsLookup } from "./budget/index.js";
 import { registerLoomwrightCockpit } from "./console/loomwright.js";
 import { registerGateway } from "./gateway/gateway.js";
 import type { GatewayAdapter } from "./gateway/types.js";
-import { stopAllLanes } from "./loomwright/lane-watch.js";
+import { startLaneStopTimer, stopAllLanes } from "./loomwright/lane-watch.js";
 import { updateHoldRefusal } from "./loomwright/update-hold.js";
 import { shortWakeRefusal } from "./health/mac-state.js";
 import type { MacReaders } from "./health/mac-state.js";
@@ -60,6 +60,7 @@ import { toolsForConnectors } from "./integrations/tool-filter.js";
 import type { ConnectorKind, GitHubClient } from "./integrations/types.js";
 import { NO_REF, appendEvent } from "./loop/internal.js";
 import { EventLoop } from "./loop/loop.js";
+import { takeWorstHold } from "./loop/holds.js";
 import { startLoopLagWatch } from "./loop/loop-lag.js";
 import type { LoopLagWatchDeps } from "./loop/loop-lag.js";
 import type { EventHandlers, EventLoopDeps } from "./loop/types.js";
@@ -503,6 +504,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
   let loop: EventLoop | undefined;
   // D142: the event-loop lag watch, stopped before the loop.
   let stopLoopLagWatch: (() => void) | undefined;
+  // D311: goes on with the lane stops while the kill switch has the loop stopped.
+  let stopLaneStopTimer: (() => void) | undefined;
   let api: ApiServer | undefined;
   let runNotes: RunNotes | undefined;
   // lc-2: the Loomwright cockpit engine registered over this store (Design decision 2); dropped before the store closes.
@@ -527,6 +530,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     await step(() => stopLooking(store, "studio_stopped"));
     if (api !== undefined) await step(() => (api as ApiServer).close());
     if (stopLoopLagWatch !== undefined) await step(() => (stopLoopLagWatch as () => void)());
+    if (stopLaneStopTimer !== undefined) await step(() => (stopLaneStopTimer as () => void)());
     if (loop !== undefined) await step(() => (loop as EventLoop).stop());
     if (sessions !== undefined) await step(() => (sessions as SessionManager).stopAll({ mode: "shutdown" }));
     if (runNotes !== undefined) await step(() => (runNotes as RunNotes).stop());
@@ -723,7 +727,16 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     );
     loop = eventLoop;
     // D142: the API and every periodic job share this one event loop, so a stall is logged with the loop step that held it.
-    stopLoopLagWatch = startLoopLagWatch({ timings: () => eventLoop.takeTimings() }, deps.loopLagDeps);
+    stopLoopLagWatch = startLoopLagWatch(
+      {
+        timings: () => {
+          const hold = takeWorstHold();
+          return { ...eventLoop.takeTimings(), ...(hold === undefined ? {} : { hold }) };
+        },
+      },
+      { asleepMs: () => computer.power.asleepSinceBoot(), ...deps.loopLagDeps },
+    );
+    stopLaneStopTimer = startLaneStopTimer(store, manager, now);
     if (!isKillSwitchEngaged(store)) eventLoop.start();
 
     const keychainWriter = deps.keychainWriter ?? computer.secrets;

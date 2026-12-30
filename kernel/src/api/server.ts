@@ -4,6 +4,7 @@
 // only (invariant 1): it reports state, pulls the kill switch and carries the
 // owner's abandon of an unverifiable orphan or (D128) dismiss of an interrupted session, nothing more. Later features add
 // routes through their contributions (`FeatureContribution.routes`).
+import { held } from "../loop/holds.js";
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -1192,7 +1193,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
     let text: string;
     let extra: Record<string, string> | undefined;
     try {
-      const { status: answered, body: answerBody, browser } = await match.route.handler({
+      const { status: answered, body: answerBody, browser } = await held(`${match.route.method} ${match.route.path}`, () => match.route.handler({
         params: match.params,
         query,
         body,
@@ -1209,7 +1210,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
         ...catalogued,
         ...detected,
         ...authed,
-      });
+      }));
       // The seam's body is JSON: serialized here, so a string answers a JSON
       // string (`send` writes a string as already-serialized text, phase 1's use).
       // Checked before anything is written: an invalid status reaches the 500 path,
