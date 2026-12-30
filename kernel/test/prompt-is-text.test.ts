@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { stripCredentialEnv } from "../src/auth/credential-env.js";
-import { LOOKING_POLICY } from "../src/browser/looking.js";
+import { LOOKING_POLICY, READING_POLICY } from "../src/browser/looking.js";
 import { SessionManager } from "../src/sessions/index.js";
 import type { ToolPolicy } from "../src/sessions/index.js";
 import { ONLY_THE_PROMPT } from "../src/sessions/kernel-env.js";
@@ -116,8 +116,8 @@ describe("a session's prompt is only text", () => {
     expect(request).not.toContain(INSIDE);
   }, 60_000);
 
-  it("a session that reads web pages gets its prompt as well", async () => {
-    const { request } = await sent(WORDS, LOOKING_POLICY);
+  it.each([["web pages", LOOKING_POLICY], ["a page's text that the owner sent", READING_POLICY]])("a session that reads %s gets its prompt as well", async (_, policy) => {
+    const { request } = await sent(WORDS, policy);
     expect(request).toContain(written(WORDS));
     expect(request).not.toContain(INSIDE);
   }, 60_000);
