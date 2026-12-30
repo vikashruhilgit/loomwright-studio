@@ -136,7 +136,7 @@ const tick = (page: Page, name: string) => page.getByTestId("lw-req-ready").getB
 test("D194: ticked items join the run that is going, and the page says what its limit leaves room for", async ({}, testInfo) => {
   const scene = liveScene();
   const s = starts(scene, "added: Added 2 items to the running run; they start as lanes free up.", (items) => {
-    scene.runs = scene.runs.map((r) => (r.kind === "run" && r.run_id === LIVE_RUN ? { ...r, items: [...r.items, ...items.map((path) => ({ path, check: "open" as const, pr: null }))] as never } : r));
+    scene.runs = scene.runs.map((r) => (r.kind === "run" && r.run_id === LIVE_RUN ? { ...r, items: [...r.items, ...items.map((path) => ({ path, check: "open" as const, reason: null, current: false, current_status: null, branch: null, prs: [], brief: null }))] } : r));
   });
   const page = await open(scene, undefined, s.routes);
   await page.getByRole("link", { name: "Choose items in docs" }).click();
