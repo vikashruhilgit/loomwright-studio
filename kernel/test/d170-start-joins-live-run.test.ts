@@ -19,7 +19,7 @@ import { startApiServer } from "../src/api/server.js";
 import type { ApiServer } from "../src/api/server.js";
 import { approvalView, decideApproval, getApproval } from "../src/approvals/store.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
-import { queuedRuns } from "../src/automate/run-queue.js";
+import { dequeueRun, queuedRuns } from "../src/automate/run-queue.js";
 import { enqueueEvent } from "../src/loop/queue.js";
 import { readRunState } from "../src/automate/run-state.js";
 import { SESSION_MARKER_HEADER } from "../src/console/away.js";
@@ -160,6 +160,9 @@ function deps(o: { run?: ScriptRun; target?: Partial<CockpitTarget>; contract?: 
 
 const start = (d: CockpitActionDeps, args: readonly string[] = ["--backlog", PLAN], o: { ownerJoin?: boolean; startedBy?: "owner" | "wright" } = {}) =>
   startCockpitAction(d, { workspaceId: ws, action: "automate", startedBy: o.startedBy ?? "owner", args, ownerJoin: o.ownerJoin ?? true });
+
+/** Take every queued run out, so the plan's items are free for the next start (D293: a queued run holds them). */
+const clearQueue = (): void => queuedRuns(store).forEach((q) => void dequeueRun(store, q.queue_id, T0));
 
 async function settled(d: CockpitActionDeps, args?: readonly string[], o?: { ownerJoin?: boolean; startedBy?: "owner" | "wright" }) {
   const s = await start(d, args, o);
@@ -378,8 +381,9 @@ describe("the owner's page start joins the live run (startCockpitAction)", () =>
       expect(row.status).toBe("done");
       expect(row.outcome).toMatch(code === "run_busy" ? /^queued: run queue \d+, lwm's run — Couldn't add to the running run: the running run stayed busy.* That is not a refusal, so Studio tries again/ : /^queued: run queue \d+, lwm's run — Couldn't add to the running run, which takes all of a plan's items or none: .*has no ## Touches/);
       expect(r.calls).toHaveLength(1);
+      expect(queuedRuns(store)).toHaveLength(1);
+      clearQueue();
     }
-    expect(queuedRuns(store)).toHaveLength(2);
     expect(events(RUN_JOIN_EVENT).map((e) => e.joined)).toEqual([false, false]);
   });
 
@@ -388,6 +392,7 @@ describe("the owner's page start joins the live run (startCockpitAction)", () =>
     link();
     const garbled = await settled(deps({ run: recorder("automate-queue: usage: …", 2).run }));
     expect(garbled.outcome).toMatch(/— Loomwright's add gave no answer Studio can read \(automate-queue: usage: …\)/);
+    clearQueue();
     const noEnv = await settled(deps({ run: recorder({}).run, env: () => { throw new Error("no coordinator"); } }));
     expect(noEnv.outcome).toMatch(/— Studio couldn't build the running run's command env \(no coordinator\)/);
   });
@@ -397,8 +402,10 @@ describe("the owner's page start joins the live run (startCockpitAction)", () =>
     const r = recorder({});
     writeRun(runFileText());
     expect((await settled(deps({ run: r.run }), ["--backlog", PLAN, "--limit", "5"])).outcome).toMatch(/^queued: run queue \d+, lwm's run — You set a limit of 5; the running run .* keeps its own \(43\)/);
+    clearQueue();
     writeRun(runFileText({ wave: "on (source: profile)" }));
     expect((await settled(deps({ run: r.run }))).outcome).toMatch(/— The running run .* builds waves/);
+    clearQueue();
     writeRun(runFileText());
     expect((await settled(deps({ run: r.run, contract: contract(false) }))).outcome).toMatch(/declares no automate-queue-add/);
     expect(r.calls).toEqual([]);
@@ -409,6 +416,7 @@ describe("the owner's page start joins the live run (startCockpitAction)", () =>
     link();
     const r = recorder({ added: [{ item: ITEM(2), fill: "start", reason: "r" }] });
     expect((await settled(deps({ run: r.run }), undefined, { ownerJoin: false })).outcome).toMatch(/^queued: run queue \d+, lwm's run$/);
+    clearQueue();
     // Wright starts through its own tool; even marked, a non-owner start never joins.
     store.prepare("UPDATE loomwright_action_modes SET mode = 'auto' WHERE workspace_id = ?").run(ws);
     expect((await settled(deps({ run: r.run }), undefined, { startedBy: "wright" })).outcome).toMatch(/^queued: run queue \d+, lwm's run$/);

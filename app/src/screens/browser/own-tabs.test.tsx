@@ -262,6 +262,20 @@ describe("when there is no page", () => {
     expect(did).toEqual([{ do: "open-window", tab: 1, site: "https://harbour-map.example" }, { do: "dismiss", tab: 1 }]);
   });
 
+  it("a window without an address is no new tab: it says that it opens, or that Studio doesn't show it", () => {
+    const window = tab(2, { empty: true, loading: true });
+    draw({ tabs: [BOATS, window], open: 2 });
+    expect(page.getByText("Opening…")).toBeTruthy();
+    expect(within(page.getByRole("list", { name: "Tabs" })).getByRole("button", { name: "New window" })).toBeTruthy();
+    expect(page.queryByTestId("own-new")).toBeNull();
+    expect(document.activeElement).not.toBe(field());
+    acts(() => tell({ tabs: [BOATS, { ...window, loading: false, trouble: { reason: "empty-window", instead: true } }], open: 2 }));
+    expect(page.getByTestId("own-trouble").textContent).toContain("Studio doesn't show this window");
+    expect(page.queryByText("Opening…")).toBeNull();
+    expect(page.queryByTestId("own-page")).toBeNull();
+    expect(within(page.getByTestId("own-trouble")).queryByRole("button")).toBeNull();
+  });
+
   it("there are words for every reason", () => {
     for (const reason of OWN_TAB_REASONS) expect(troubleText(reason).every((words) => words.length > 5)).toBe(true);
   });

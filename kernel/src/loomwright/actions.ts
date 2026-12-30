@@ -89,7 +89,8 @@ import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } fro
 import type { JoinPlan, LiveRunRead } from "./run-join.js";
 import { readBacklogPlans, readItemFacts } from "../automate/run-history.js";
 import { removePickedList, requirementsWords, writePickedList } from "../automate/picked-list.js";
-import { pickRefusal, pickedItems } from "./picked-items.js";
+import { leftOutWords, nothingLeftWords, pickRefusal, pickedItems, planReadiness } from "./picked-items.js";
+import type { LeftOut } from "./picked-items.js";
 import { metaReadOf } from "./meta-mirror.js";
 import { grantCardLines } from "./ai-routing-write.js";
 import type { RunStateRead } from "../automate/run-state.js";
@@ -441,6 +442,8 @@ interface RunEnvelope {
   readonly owner_join?: true;
   /** D194: the requirement files the owner ticked, in the order they run, for a page start that names items instead of a plan doc. */
   readonly picked?: readonly string[];
+  /** D293: what this plan start left out and where it is, in the owner's words (`leftOutWords`); written when it starts, and again when a queued run's turn leaves out more. */
+  readonly left_out?: string;
 }
 
 function envelopeOf(json: string | null): RunEnvelope | undefined {
@@ -717,7 +720,8 @@ function runRefusal(
   args: readonly string[],
   selfRun?: number,
   picked?: readonly string[],
-  seenPlan?: (plan: Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>) => void,
+  seenPlan?: (plan: PagePlan) => void,
+  ownerJoin = false,
 ): { error: string; message: string } | undefined {
   if (killSwitchOf(deps)()) return { error: "kill_switch", message: "the kill switch is engaged; nothing starts until the owner releases it" };
   // D225: a start answers the Manual step before it gets here. This is for a card opened before Loomwright marked the action.
@@ -731,6 +735,8 @@ function runRefusal(
     if (unready !== undefined) return unready;
     const plan = pageRunPlan(deps, target, args, picked);
     if ("error" in plan) return plan;
+    // D293: nothing left to take. Only a start the live run already holds in full goes on, to say so (D170's `already`).
+    if (nothingLeft(plan) && !(ownerJoin && readJoin(deps, target, { owner_join: true }, plan).decided.kind === "already")) return { error: "items_not_ready", message: nothingLeftWords(plan.left_out) };
     seenPlan?.(plan);
     return undefined;
   }
@@ -749,7 +755,34 @@ export function isPageRunAction(action: CockpitActionDef): boolean {
   return action.kind === "command" && action.name === PAGE_RUN_COMMAND;
 }
 
+/** A page start's plan (`pageRunPlan`). */
+interface PagePlan {
+  readonly manager: string;
+  readonly attribution: PageRunAttribution;
+  /** The plan doc the run reads; null when the run needs a list of `items` written first (`queueRunOf`). */
+  readonly backlog: string | null;
+  readonly title: string;
+  readonly flags: RunFlags;
+  readonly owner_flags: RunFlags;
+  /** The items this start takes. */
+  readonly items: readonly string[];
+  /** D293: the plan's items it leaves out, and where each is. */
+  readonly left_out: readonly LeftOut[];
+  /** The plan doc as the start named it; null for ticked items. */
+  readonly plan_doc: string | null;
+  /** Whether the plan doc lists any item: one that lists none is Loomwright's to read. */
+  readonly lists_items: boolean;
+}
+
+/** D293: the plan lists items and none is left to take. */
+const nothingLeft = (plan: PagePlan): boolean => plan.lists_items && plan.items.length === 0;
+
 /**
+ * D293: a start from a plan leaves out the items another unfinished run holds, that wait in a queued run (but not in
+ * `ownQueue`, this start's own), or that are done, by the check a tick goes through (`planReadiness`). `items` can then
+ * be empty (`nothingLeft`): the caller says why and starts nothing. When Loomwright would take a left out item from the
+ * plan doc, `backlog` is null and the run reads a list of the rest.
+ *
  * D194: with `picked` (the requirements the owner ticked), `args` holds the flags alone, the items are the picked ones
  * still to do, and `backlog` is null until a run is really queued (`queueRunOf` writes their list then).
  *
@@ -765,7 +798,8 @@ export function pageRunPlan(
   target: CockpitTarget,
   args: readonly string[],
   picked?: readonly string[],
-): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string | null; readonly title: string; readonly flags: RunFlags; readonly owner_flags: RunFlags; readonly items: readonly string[] } | { readonly error: string; readonly message: string } {
+  ownQueue?: number,
+): PagePlan | { readonly error: string; readonly message: string } {
   if (picked === undefined && (args.length < 2 || args[0] !== "--backlog")) return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc> [--limit N] [--parallel N] [--max-tokens T]; resume a paused run from its card" };
   // lq8 (D60): Loomwright's own flags, each at most once within its bounds; no Studio default (invariant 1).
   const parsed = parseRunFlagArgs(picked === undefined ? args.slice(2) : args);
@@ -789,6 +823,10 @@ export function pageRunPlan(
   }
   const page = pageRunTarget(deps.store, target.workspace.id);
   if ("error" in page) return page;
+  const ready = picked !== undefined ? { start: startItemPaths(plan.items), left_out: [], needs_list: true } : planReadiness(deps.store, target.workspace, plan.items, { queue: true, ...(ownQueue === undefined ? {} : { except: ownQueue }) });
+  const open = ready.start.length;
+  const answer = (runFlags: RunFlags): PagePlan => ({ manager: page.manager, attribution: page.attribution, backlog: ready.needs_list ? null : want, title: (plan as { readonly title: string }).title, flags: runFlags, owner_flags: ownerFlags, items: ready.start, left_out: ready.left_out, plan_doc: picked === undefined ? (args[1] as string) : null, lists_items: (plan as { readonly items: readonly unknown[] }).items.length > 0 });
+  if (open === 0 && plan.items.length > 0) return answer(flags);
   if (flags.parallel === PARALLEL_SEQUENTIAL && !(deps.hasParallelResolve ?? hasParallelResolve)(target.installPath)) {
     // D175: `--parallel 0` (one item at a time) is Loomwright 18.34.0's; an install without its `parallel-resolve` reader
     // predates it, so the kernel sends that install no flag it never defined. Without a --parallel it runs sequentially.
@@ -801,14 +839,18 @@ export function pageRunPlan(
     const resolved = (deps.parallelResolve ?? parallelResolve)(target.installPath, ws);
     if (resolved.kind === "count" && resolved.source === "profile") {
       // D60 (owner, 2026-12-06): a single item never runs in parallel mode, so a one-item plan runs sequentially.
-      flags = { ...flags, parallel: openItemCount(plan.items) < PARALLEL_MIN_OPEN_ITEMS ? PARALLEL_SEQUENTIAL : resolved.value };
+      flags = { ...flags, parallel: open < PARALLEL_MIN_OPEN_ITEMS ? PARALLEL_SEQUENTIAL : resolved.value };
     } else if (resolved.kind === "unknown" && (deps.hasParallelResolve ?? hasParallelResolve)(target.installPath)) {
       return { error: "parallel_unresolved", message: `Studio can't read how many lanes this project's runs take by default (${resolved.why}), so it starts nothing rather than guess; set Parallel, or tick one item at a time` };
     }
   }
+  if (isParallel(flags) && open < PARALLEL_MIN_OPEN_ITEMS && ready.left_out.some((i) => i.place.in !== "done")) {
+    // D293: the plan had more, and they are in other runs. The one item that is left runs alone, not in lanes.
+    const { parallel: _lanes, ...rest } = flags;
+    flags = (deps.hasParallelResolve ?? hasParallelResolve)(target.installPath) ? { ...rest, parallel: PARALLEL_SEQUENTIAL } : rest;
+  }
   if (isParallel(flags)) {
     // D60 (owner, 2026-12-06): a single item never runs in parallel mode; --parallel needs two or more items still to do.
-    const open = openItemCount(plan.items);
     if (open < PARALLEL_MIN_OPEN_ITEMS) return { error: "parallel_single_item", message: `--parallel needs ${PARALLEL_MIN_OPEN_ITEMS} or more items still to do; this plan has ${open}` };
     // D60 (owner, 2026-12-07, question b revised): Loomwright's work, lanes included, bills to the CLI login, so a parallel
     // run needs the run provider `cli-login` (a lane inherits the coordinator's env). Loomwright's own init-check decides
@@ -823,8 +865,8 @@ export function pageRunPlan(
   }
   // D194: "start a run of these" means all of these, so Loomwright's own default of 5 never leaves some behind unsaid. The
   // page says the number before the start, and the owner's own Limit wins. Not an owner flag: a run that joins ignores it.
-  if (picked !== undefined && flags.limit === undefined) flags = { ...flags, limit: openItemCount(plan.items) };
-  return { manager: page.manager, attribution: page.attribution, backlog: want, title: plan.title, flags, owner_flags: ownerFlags, items: startItemPaths(plan.items) };
+  if (picked !== undefined && flags.limit === undefined) flags = { ...flags, limit: open };
+  return answer(flags);
 }
 
 /**
@@ -858,7 +900,7 @@ export function cockpitCardSummary(
   action: CockpitActionDef,
   project: string,
   args: readonly string[],
-  opts: { readonly plan?: { readonly title: string; readonly items: readonly string[] }; readonly ownerJoin?: boolean; readonly sends?: boolean; readonly picked?: boolean } = {},
+  opts: { readonly plan?: Pick<PagePlan, "title" | "items" | "left_out">; readonly ownerJoin?: boolean; readonly sends?: boolean; readonly picked?: boolean } = {},
 ): string {
   const changes = changesOf(action, project, args, opts.sends === true);
   if (isPageRunAction(action) && opts.plan !== undefined) {
@@ -867,7 +909,8 @@ export function cockpitCardSummary(
     const join = opts.ownerJoin === true ? " If a run is already going here, the items join it when it can take them, or wait their turn behind it." : "";
     const outward = effectOfStart(action, args) === "outward" ? " It may push branches and open PRs; it never merges." : ` ${changes}`;
     const what = opts.picked === true ? title : `${title} (${n} ${n === 1 ? "item" : "items"})`;
-    return `Start a run of ${what} in ${project}.${join}${outward}`;
+    const left = leftOutWords(opts.plan.left_out);
+    return `Start a run of ${what} in ${project}.${left === undefined ? "" : ` ${left}`}${join}${outward}`;
   }
   return `Run Loomwright's ${action.name} in ${project}. ${changes}`;
 }
@@ -1013,8 +1056,8 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   // exclusive action can't both pass single drain.
   type Opened = { kind: "refused"; row: LoomwrightActionRunRow; error: string; message: string } | { kind: "card"; row: LoomwrightActionRunRow } | { kind: "run"; id: number };
   const opened = store.transaction((): Opened => {
-    let plan: { readonly title: string; readonly items: readonly string[] } | undefined;
-    const refused = runRefusal(deps, target, action, words.args, undefined, picked, (p) => (plan = p));
+    let plan: PagePlan | undefined;
+    const refused = runRefusal(deps, target, action, words.args, undefined, picked, (p) => (plan = p), mode !== "ask" && envelope.owner_join === true);
     if (refused !== undefined) {
       const id = insertRun(store, { workspaceId: target.workspace.id, action: action.name, envelope, startedBy: req.startedBy, mode, status: "refused", outcome: `${refused.error}: ${refused.message}`, at, finished: true });
       return { kind: "refused", row: getCockpitRun(store, id) as LoomwrightActionRunRow, ...refused };
@@ -1099,7 +1142,7 @@ export async function settleCockpitApproval(deps: CockpitActionDeps, runId: numb
   const envelope = envelopeOf(row.args);
   if (action === undefined || envelope === undefined || envelope.kind !== action.kind) return close("inert", "action_unknown: the installed Loomwright no longer lists this action; nothing ran");
   const claimed = store.transaction((): { error: string; message: string } | "claimed" | "gone" => {
-    const refused = runRefusal(deps, target, action, envelope.args, runId, envelope.picked);
+    const refused = runRefusal(deps, target, action, envelope.args, runId, envelope.picked, undefined, envelope.owner_join === true);
     if (refused !== undefined) return refused;
     const changed = store.prepare("UPDATE loomwright_action_runs SET status = 'running', outcome = NULL WHERE id = ? AND status = 'awaiting_approval'").run(runId).changes;
     return changed === 1 ? "claimed" : "gone";
@@ -1420,9 +1463,9 @@ function queueRunOf(deps: CockpitActionDeps, target: CockpitTarget, plan: PagePl
   let backlog = plan.backlog;
   if (backlog === null) {
     try {
-      backlog = writePickedList(target.workspace.path, plan.items, at);
+      backlog = writePickedList(target.workspace.path, plan.items, at, plan.plan_doc ?? undefined);
     } catch (err) {
-      return { error: `items_not_written: Studio couldn't write the list of picked requirements (${firstLine(errorMessage(err))}), so nothing started` };
+      return { error: `items_not_written: Studio couldn't write the list of requirements to run (${firstLine(errorMessage(err))}), so nothing started` };
     }
   }
   try {
@@ -1433,8 +1476,15 @@ function queueRunOf(deps: CockpitActionDeps, target: CockpitTarget, plan: PagePl
   }
 }
 
-/** A page start's plan, as `pageRunPlan` answers it when it can start. */
-type PagePlan = Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>;
+/** D293: keep what start `id` left out on its row, for the page and the run's record; nothing left out clears it. */
+function recordLeftOut(store: Store, id: number, items: readonly LeftOut[]): void {
+  const words = leftOutWords(items);
+  if (words === undefined) store.prepare("UPDATE loomwright_action_runs SET args = json_remove(args, '$.left_out') WHERE id = ? AND json_valid(args) AND json_type(args, '$.left_out') IS NOT NULL").run(id);
+  else store.prepare("UPDATE loomwright_action_runs SET args = json_set(args, '$.left_out', ?) WHERE id = ? AND json_valid(args)").run(words, id);
+}
+
+/** What `plan` left out that is not in the live run `runId`: a start that joins that run names those itself. */
+const leftElsewhere = (plan: PagePlan, runId: string): readonly LeftOut[] => plan.left_out.filter((i) => i.place.in !== "run" || i.place.run_id !== runId);
 
 /** The outcome of a queued page start: `queued: run queue N, <manager>'s run[ — <why>]` (the app reads the id and the why). */
 const queuedOutcome = (queueId: number, manager: string, why?: string): string => `queued: run queue ${queueId}, ${manager}'s run${why === undefined ? "" : ` — ${why}`}`;
@@ -1453,7 +1503,7 @@ interface JoinRead {
 }
 
 /** D170: decide whether this start joins the checkout's live run, from what the kernel reads now (`joinPlanOf`). */
-function readJoin(deps: CockpitActionDeps, target: CockpitTarget, envelope: Pick<RunEnvelope, "owner_join">, plan: Pick<PagePlan, "manager" | "owner_flags" | "items">): JoinRead {
+function readJoin(deps: CockpitActionDeps, target: CockpitTarget, envelope: Pick<RunEnvelope, "owner_join">, plan: Pick<PagePlan, "manager" | "owner_flags" | "items"> & { readonly left_out?: readonly LeftOut[] }): JoinRead {
   const ws = target.workspace.path;
   const read = (deps.readRunState ?? ((c: string) => readActiveRunState(deps.store, c)))(ws);
   // An unreadable run state is no live run to join: the start is queued and the queue's own launch reads it again (D55).
@@ -1469,7 +1519,8 @@ function readJoin(deps: CockpitActionDeps, target: CockpitTarget, envelope: Pick
     manager: plan.manager,
     // D175: only the flags the owner typed: a count resolved from the profile is not a difference from the live run.
     flags: plan.owner_flags,
-    items: plan.items,
+    // D293: the items this run itself holds are offered too: the join skips and names them, and says `already` when they are all.
+    items: [...plan.items, ...(plan.left_out ?? []).filter((i) => i.place.in === "run" && i.place.run_id === live?.run_id).map((i) => i.path)],
   });
   return { decided, running_run: running?.run_id ?? null, action: queueAdd };
 }
@@ -1486,6 +1537,8 @@ function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number
   if ("error" in plan) return Promise.resolve(finish(deps, id, "failed", `${plan.error}: ${plan.message}`));
   const { decided, running_run, action } = readJoin(deps, target, envelope, plan);
   const ref = { sessionId: null, taskId: null };
+  if (decided.kind !== "already" && nothingLeft(plan)) return Promise.resolve(finish(deps, id, "failed", `items_not_ready: ${nothingLeftWords(plan.left_out)}`));
+  recordLeftOut(deps.store, id, decided.kind === "already" ? leftElsewhere(plan, decided.run_id) : plan.left_out);
   if (decided.kind === "none") return Promise.resolve(queuePage(deps, target, id, plan));
   if (decided.kind === "already") {
     appendEvent(deps.store, RUN_JOIN_EVENT, ref, { action_run: id, workspace_id: target.workspace.id, run_id: decided.run_id, joined: false, already: true }, deps.now().toISOString());
@@ -1610,6 +1663,7 @@ async function joinLiveRun(deps: CockpitActionDeps, target: CockpitTarget, id: n
   const tried = await tryJoin(deps, target, id, envelope, decided, action);
   if (tried.kind === "joined") {
     record(tried.record);
+    recordLeftOut(deps.store, id, leftElsewhere(plan, decided.run_id));
     return finish(deps, id, "done", `added: ${tried.words}`);
   }
   if (tried.kind === "refused") {
@@ -1746,7 +1800,7 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
   };
   const pending = (): boolean => store.prepare<[number], string>("SELECT status FROM event_queue WHERE id = ?").pluck().get(p.queue_id) === "pending";
   const target = deps.targetOf(run.workspace_id);
-  const plan = "error" in target ? target : pageRunPlan(deps, target, envelope.args, envelope.picked);
+  const plan = "error" in target ? target : pageRunPlan(deps, target, envelope.args, envelope.picked, p.queue_id);
   const manager = "error" in plan ? null : plan.manager;
   // The try's record and outcome commit together (with a dequeue, `settleWith`'s `first`); the notice is told after,
   // outside that commit, so a notice that fails can never undo the try: the try state always advances.
@@ -1778,6 +1832,12 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
     return;
   }
   const { decided, running_run, action } = readJoin(deps, target, envelope, plan);
+  if (decided.kind !== "already" && nothingLeft(plan)) {
+    // D293: its items went elsewhere while it waited. The queued run says so itself at its turn and starts nothing.
+    const why = nothingLeftWords(plan.left_out);
+    settle("refused", queued(why), "Your items were not added to the running run", why, { joined: false, run_id: running_run, reason: why });
+    return;
+  }
   const joined = (words: string, prefix: "added" | "already", runId: string, extra: Record<string, unknown>): void => {
     const list = queuedRuns(store).find((q) => q.queue_id === p.queue_id)?.backlog ?? null;
     // Taken off the queue only while it still waits: a run that started meanwhile is never marked done. The dequeue,
@@ -1789,6 +1849,7 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
       if (off === 1) appendEvent(store, "automate_run_dequeued", { sessionId: null, taskId: null }, { queue_id: p.queue_id, reason: JOINED_LIVE_RUN, agent: plan.manager, kind: "backlog", checkout: target.workspace.path }, at);
       return { joined: prefix === "added", dequeued: off === 1 };
     };
+    recordLeftOut(store, p.action_run, leftElsewhere(plan, runId));
     settleWith(dequeue, "joined", `${prefix}: ${words}`, `Your items joined the running run ${runId}`, words, extra);
     // D194: the items are the running run's now, so nothing runs their own list. Kept if the queued run started meanwhile.
     if (off === 1) removePickedList(target.workspace.path, list);

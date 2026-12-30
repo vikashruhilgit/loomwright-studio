@@ -5,6 +5,7 @@
 //                                                         schedule, readiness, what is running (lc-3)
 //   GET  /loomwright/doing[?workspace=<id>]               D286, read only: how Loomwright is doing, over every saved
 //                                                         workspace's stored reports, or one's (`../loomwright/doing.ts`)
+//   GET  /loomwright/doing/step?workspace=<id>&step=<id>  D292, read only: the runs behind one step of one workspace
 //   GET  /loomwright/workspaces/:id                       the same row plus each report's cached body (untrusted data)
 //                                                         and the action catalogue (lc-3, `../loomwright/catalogue.ts`)
 //   POST /loomwright/workspaces/:id/refresh               run its reports now ({reports?}): started / joined / skipped;
@@ -82,6 +83,8 @@
 //                                                         seat?}); refused to a session
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
+//   GET  /loomwright/workspaces/:id/pr-reviewers?prs=1,2  D294, read only: what the two self-review reviewers did on each
+//                                                         PR asked for, from one report run (`../loomwright/pr-reviewers.ts`)
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id/metrics  D121, read only: the run's speed figures, each with
 //                                                         its source and window, or "not enough data" and why
 //
@@ -132,7 +135,7 @@ import type { GhRunner, ReadinessDeps } from "../loomwright/readiness.js";
 import { registerSetupReviews } from "../loomwright/setup-review.js";
 import { cockpitSignalValue, registerCockpitToolEngine } from "../loomwright/cockpit-tools.js";
 import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
-import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCachedReportBody, readJsonPointer, readReportResults, refreshReports, runDueReportRefreshes, runDueReportRetries, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
+import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCachedReportBody, readJsonPointer, readReportResults, refreshReports, runInputReport, runDueReportRefreshes, runDueReportRetries, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import { WAVE_PROFILE_ACTION, WAVE_PROFILE_REPORT, WAVE_SPEC, profileKeyView, waveWriteOf } from "../loomwright/wave-mode.js";
 import { ROUTING_REPORT, aiRoutingView } from "../loomwright/ai-routing.js";
 import { grantConfirmed, grantWriteOf, providerWords, saveUnconfirmed, saveWriteOf } from "../loomwright/ai-routing-write.js";
@@ -193,7 +196,9 @@ import { connectorView, createResolvingGitHubClient, githubConnectorRow, isCrede
 import type { GitHubClient, GitHubMergedPullReads } from "../integrations/types.js";
 import { createRepoPolicyClient } from "../integrations/github/repo-policy.js";
 import { readBuilt, readBuiltAfterBoard } from "../loomwright/built-evidence.js";
+import { MAX_REVIEWER_PRS, PR_REVIEWERS_INPUT, PR_REVIEWERS_REPORT, parsePrList, readPrReviewers } from "../loomwright/pr-reviewers.js";
 import { askState, startAsk, stopAsk } from "../loomwright/doing-ask.js";
+import { STEPS_REPORT, readStepRuns } from "../loomwright/doing-parts.js";
 import { DOING_REPORTS, doingView, isLoomwrightSource } from "../loomwright/doing.js";
 import type { DoingProjectInput, DoingView } from "../loomwright/doing.js";
 import { ITEM_REFRESH_FILE, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../loomwright/item-refresh.js";
@@ -275,7 +280,9 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },
+  { method: "GET", path: "/loomwright/workspaces/:id/pr-reviewers" },
   { method: "GET", path: "/loomwright/doing" },
+  { method: "GET", path: "/loomwright/doing/step" },
   { method: "GET", path: "/loomwright/doing/ask" },
   { method: "POST", path: "/loomwright/doing/ask" },
   { method: "POST", path: "/loomwright/doing/ask/stop" },
@@ -708,6 +715,16 @@ const doingRoute = withEngine((engine, req) => {
   return "status" in view ? view : { status: 200, body: view };
 });
 
+/** The runs behind one step of one project (`run-steps`), read from its stored body when the owner opens the step. */
+const doingStepRoute = withEngine((engine, req) => {
+  const id = idParam(req.query.workspace);
+  const ws = id === undefined ? undefined : listSavedWorkspaces(engine.store).find((w) => w.id === id);
+  if (ws === undefined) return notFound("saved workspace", req.query.workspace ?? "");
+  const row = readReportResults(engine.store, ws.id).find((r) => r.report === STEPS_REPORT);
+  const runs = row === undefined ? null : readStepRuns(readCachedReportBody(engine.store.dataDir, row)?.body, req.query.step ?? "");
+  return runs === null ? notFound("recorded step", req.query.step ?? "") : { status: 200, body: { workspace_id: ws.id, step: req.query.step, runs } };
+});
+
 const doingAskRoute = withEngine((engine, req) => {
   const view = doingOf(engine, req.query.workspace);
   return "status" in view ? view : { status: 200, body: askState(req.store, view) };
@@ -1032,6 +1049,25 @@ const runMetricsRoute = withEngine((_engine, req) => {
   const read = readRunMetrics(req.store, ws.path, req.params.run_id ?? "", req.now(), metaReadOf(req.store.dataDir, ws).read);
   if (!read.ok) return refusal(read.error === "not_found" ? "not_found" : read.error === "invalid_input" ? "invalid_input" : "run_state_unreadable", read.message);
   return { status: 200, body: { workspace_id: ws.id, ...read.metrics } };
+});
+
+/**
+ * D294: what the two self-review reviewers did on each PR in `?prs=`, from one run of Loomwright's report. `state` says
+ * why there is nothing: this Loomwright has no such report, the kill switch is on, or the run failed.
+ */
+const prReviewersRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const prs = parsePrList(req.query.prs);
+  if (prs === undefined) return refusal("invalid_input", `prs must be 1 to ${MAX_REVIEWER_PRS} PR numbers joined with commas`);
+  if (ws.state !== "ready") return refusal("workspace_unavailable", `${ws.path} reads ${ws.state}`);
+  const none = (state: "no_report" | "kill_switch" | "failed", reason: string, plugin_version: string | null): ContributedRouteResponse => ({ status: 200, body: { workspace_id: ws.id, state, reason, plugin_version, prs: [], notes: [] } });
+  if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return none("kill_switch", "the kill switch is on", null);
+  const answer = await runInputReport(engine.reports, ws, PR_REVIEWERS_REPORT, PR_REVIEWERS_INPUT, prs.join(","));
+  if (!answer.ok) return none(answer.error === "report_failed" ? "failed" : "no_report", answer.message, answer.plugin_version);
+  const read = readPrReviewers(answer.body);
+  if ("reason" in read) return none("failed", read.reason, answer.plugin_version);
+  return { status: 200, body: { workspace_id: ws.id, state: "ok", reason: null, plugin_version: answer.plugin_version, ...read } };
 });
 
 /** The slot route's answer: the slot and where the Manager stands (`managerStatus`), which the page shows. */
@@ -1959,7 +1995,9 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/lane-sessions": laneSessionsRoute,
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,
   "GET /loomwright/overview": overviewRoute,
+  "GET /loomwright/workspaces/:id/pr-reviewers": prReviewersRoute,
   "GET /loomwright/doing": doingRoute,
+  "GET /loomwright/doing/step": doingStepRoute,
   "GET /loomwright/doing/ask": doingAskRoute,
   "POST /loomwright/doing/ask": doingAskWrite(true),
   "POST /loomwright/doing/ask/stop": doingAskWrite(false),

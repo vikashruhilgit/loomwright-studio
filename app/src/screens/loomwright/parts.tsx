@@ -66,9 +66,9 @@ export function About({ label = "About", testId, children }: { readonly label?: 
  * One line that opens to more (D202's Upkeep sections, the AI steps): a native `<details>`, so Back puts it back as it
  * was. `open` is where it starts, and moves it when it changes (a search that finds something inside).
  */
-export function Fold({ title, note, side, open = false, testId, children }: { readonly title: string; readonly note?: string; readonly side?: ReactNode; readonly open?: boolean; readonly testId: string; readonly children: ReactNode }) {
+export function Fold({ title, note, side, open = false, onToggle, testId, children }: { readonly title: string; readonly note?: string; readonly side?: ReactNode; readonly open?: boolean; readonly onToggle?: (open: boolean) => void; readonly testId: string; readonly children: ReactNode }) {
   return (
-    <details className="loomwright-fold" open={open} data-testid={testId}>
+    <details className="loomwright-fold" open={open} onToggle={onToggle === undefined ? undefined : (e) => onToggle(e.currentTarget.open)} data-testid={testId}>
       <summary>
         <Chevron />
         <span className="loomwright-fold-title">

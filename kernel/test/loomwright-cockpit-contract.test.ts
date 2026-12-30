@@ -277,6 +277,17 @@ describe("a declared section comes from the contract alone, never merged with th
     expect(cockpit.actions.map((a) => [a.name, a.source])).toEqual([["janitor-act", "pinned"]]);
   });
 
+  it("a report that takes input is read with it, and is not among the reports a refresh runs (D294)", () => {
+    const c = contract1830();
+    const plain = { name: "plain", script: "scripts/good.sh", args: ["--json"] };
+    c.reports = [plain, { ...plain, name: "by-pr", args: ["prs", "<prs>"], needs_input: ["prs"] }, { ...plain, name: "odd", needs_input: "prs" }];
+    const contract = readLoomwrightContract(install(c), quiet());
+    expect(contract.cockpit?.dropped).toEqual(["reports[2].needs_input: must be an array of strings"]);
+    const cockpit = resolveCockpitContract(contract);
+    expect(cockpit.reports.map((r) => r.name)).toEqual(["plain"]);
+    expect(cockpit.input_reports.map((r) => [r.name, r.needs_input])).toEqual([["by-pr", ["prs"]], ["odd", []]]);
+  });
+
   it("a wrong-typed reports object with an 18.3.0 plugin_version yields zero reports and a dropped note, not the pinned six", () => {
     const c = contract1830();
     c.reports = {};

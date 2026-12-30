@@ -140,6 +140,7 @@ import { wakeReasonNote, wakeStartReason } from "../loomwright/coordinator-wake.
 import { ownerStoppedIn, ownerStoppedNote } from "../loomwright/lane-owner-stop.js";
 import type { StartReason } from "../sessions/start-reason.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
+import { NOTHING_LEFT, planAtTurn } from "../loomwright/plan-turn.js";
 import { declaredCheckWords, readDeclaredChecks, unrunnableDeclaredChecks } from "./declared-checks.js";
 import type { DeclaredChecksRead } from "./declared-checks.js";
 import { automateInvocation } from "./tickets-to-items.js";
@@ -995,7 +996,7 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   // the event is parked, not consumed (`deferForDiscard`), so a launch queued meanwhile (an approval of another run's
   // session decided during the Discard among them) still runs once, after it. Before any effect below.
   if (discardRunningIn(checkout)) deferForDiscard();
-  const built = promptOf(store, run, checkout);
+  let built = promptOf(store, run, checkout);
   if ("skipped" in built) return skip(built.skipped);
   const { policy: runPolicy } = built;
   // lq8 (D60, owner question b revised 2026-12-07): a lane inherits the coordinator's env, so a parallel run starts only
@@ -1119,6 +1120,16 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   // The interrupted session being resumed is not another live run: its group is confirmed dead.
   const live = liveRunSession(store, sessions, run.agent, checkout, resumeInterrupted ? continuation?.session : undefined);
   if (live !== undefined) return skip(`run_session_live: session ${live}`);
+
+  // D293: a page run's turn has come. What another unfinished run took, or finished, while it waited is left out.
+  if (run.kind === "backlog" && continuation === undefined && typeof run.workspace_id === "number") {
+    const plan = planAtTurn(store, ctx.event.id, { workspace_id: run.workspace_id, checkout, backlog: run.backlog }, new Date());
+    if (plan.kind === "nothing") return skip(`${NOTHING_LEFT}: ${plan.why}`);
+    if (plan.kind === "list") {
+      built = promptOf(store, { ...run, backlog: plan.backlog }, checkout);
+      if ("skipped" in built) return skip(built.skipped);
+    }
+  }
 
   // 26a: a fix naming the owner's comment re-reads it now through the loop's client (it may have been edited or
   // deleted since the route) and re-checks its author; only the owner's own is carried, as data, into the prompt.

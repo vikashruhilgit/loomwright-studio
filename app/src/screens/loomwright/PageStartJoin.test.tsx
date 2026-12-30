@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it } from "vitest";
 import type { LoomwrightBacklogPlan } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { runOutcomeWords } from "./ActionCard";
+import { runOutcomeWords, withLeftOut } from "./ActionCard";
 import { MODE_WORDS, StartButton, queuedIdOf, startShownOf } from "./PageStart";
 import type { StartContext } from "./PageStart";
 import { run } from "./test-fixtures";
@@ -38,6 +38,11 @@ describe("words", () => {
     });
     expect(startShownOf({ status: "done", outcome: "queued: run queue 412, lw-manager's run" })).toEqual({ kind: "queued", queueId: 412, text: "queued: run queue 412, lw-manager's run" });
     expect(startShownOf({ status: "failed", outcome: "invalid_backlog: gone" })).toEqual({ kind: "problem", text: "The start ended failed: invalid_backlog: gone." });
+    // D293: what the start left out is its own field, after any answer.
+    const args = JSON.stringify({ source: "cockpit", left_out: 'Left out 1 item. In the run automate-1: "A".' });
+    expect(startShownOf({ status: "done", outcome: ADDED, args })).toEqual({ kind: "added", text: ADDED.slice("added: ".length), leftOut: 'Left out 1 item. In the run automate-1: "A".' });
+    expect(withLeftOut({ args }, "queued: run queue 3, m's run")).toBe('queued: run queue 3, m\'s run. Left out 1 item. In the run automate-1: "A".');
+    expect(withLeftOut({ args: "not json" }, "Done")).toBe("Done");
     expect(queuedIdOf(FELL_BACK)).toBe(14);
     expect(runOutcomeWords(ADDED)).toBe(ADDED.slice("added: ".length));
     expect(MODE_WORDS.auto).toMatch(/or adds its items to the running run when that run can take them/);
@@ -77,6 +82,15 @@ describe("Start follows a start that is adding to the live run", () => {
     expect(screen.getByTestId("loomwright-plan-start-outcome").textContent).toBe(
       "Couldn't join the running run: You set a limit of 5; the running run automate-2026-12-21-100000 keeps its own (43), so it would ignore yours. Queued. See the Queue tab for its place.",
     );
+  });
+
+  it("says what a plan start left out and where it is, after where the run stands (D293)", async () => {
+    const left = 'Left out 1 item. In the run automate-1: "A".';
+    const fake = fakeBridge();
+    fake.route("POST /loomwright/workspaces/:id/actions/:action/start", () => ok({ mode: "auto", run: run(31, { action: "automate", status: "done", outcome: "queued: run queue 14, m's run", args: JSON.stringify({ left_out: left }) }), step: null, deduped: false }));
+    render(<StartButton ctx={ctx(fake)} plan={PLAN} />);
+    fireEvent.click(screen.getByTestId("loomwright-plan-start-button"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-plan-start-outcome").textContent).toBe(`Queued. See the Queue tab for its place. ${left}`));
   });
 
   it("offers no separate add control", () => {
