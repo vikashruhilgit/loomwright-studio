@@ -505,6 +505,8 @@ test("Zoom changes one tab alone, also on its next page, in the corner and in a 
   const wide = (): Promise<number> => there<number>("window.innerWidth");
   for (const address of ["http://one.test/parts", "http://one.test/two"]) {
     await list().getByRole("button", { name: /^New tab/ }).click();
+    // The new tab's own field, not the last one's.
+    await expect(field()).toHaveValue("");
     await go(address);
     await expect(list().getByRole("button", { name: `Page ${new URL(address).pathname}`, exact: true })).toBeVisible();
   }
