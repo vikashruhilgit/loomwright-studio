@@ -157,6 +157,13 @@ test("the mouse and the keys reach the page, a dialog over it keeps them, and St
   await input.click(await spot(0.7));
   await expect(page.getByRole("list", { name: "Tabs" }).getByRole("button", { name: "Page /next", exact: true })).toHaveAttribute("aria-current", "true");
   expect(pages.asked.filter((a) => a === "GET one.test/next")).toHaveLength(1);
+
+  // In an open tab the key that closes the window closes only that tab.
+  if (process.platform === "linux") return;
+  await input.key("w", "held");
+  await expect(page.getByRole("list", { name: "Tabs" }).getByRole("button", { name: "Page /next", exact: true })).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length)).toBe(1);
 });
 
 test("a page can't keep the keys for minimising, hiding and quitting, and a window it wants at a letter waits for the owner", async () => {

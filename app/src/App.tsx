@@ -17,6 +17,7 @@ import { KeyboardHost } from "./shell/KeyboardHost";
 import { useKernelReach } from "./shell/last-known";
 import { NavNotice, NavStatus, useNavigationInputs } from "./shell/NavBack";
 import { navigation } from "./shell/navigation";
+import { ScreenBoundary } from "./shell/ScreenBoundary";
 import { ScreensContext } from "./shell/ScreensContext";
 import { Dock } from "./shell/Dock";
 import { Sidebar } from "./shell/Sidebar";
@@ -42,14 +43,14 @@ export function screenForHash(hash: string): ScreenDefinition {
   return SCREENS.find((s) => s.id === id) ?? (SCREENS.find((s) => s.id === DEFAULT_SCREEN) as ScreenDefinition);
 }
 
-function useHashScreen(): ScreenDefinition {
+function useHashScreen(): { readonly current: ScreenDefinition; readonly hash: string } {
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const onChange = (): void => setHash(window.location.hash);
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
-  return screenForHash(hash);
+  return { current: screenForHash(hash), hash };
 }
 
 function go(id: string): void {
@@ -109,7 +110,9 @@ export function App({ api, registry = commandRegistry }: AppProps) {
   const bridge = useMemo(() => api ?? getBridge(), [api]);
   return (
     <WindowsSetup api={bridge}>
-      <Studio bridge={bridge} registry={registry} />
+      <ScreenBoundary at="">
+        <Studio bridge={bridge} registry={registry} />
+      </ScreenBoundary>
     </WindowsSetup>
   );
 }
@@ -117,7 +120,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
 function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly registry: CommandRegistry }) {
   const connection = useKernelConnection(bridge);
   const reach = useKernelReach(bridge);
-  const current = useHashScreen();
+  const { current, hash } = useHashScreen();
   const [folded, setFolded] = useState(() => window.localStorage.getItem(SIDEBAR_FOLDED) === "1");
   useScreenCommands(registry);
   const starting = useStarting(bridge, connection.state === "connecting");
@@ -136,14 +139,24 @@ function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly 
       <div className={folded ? "window folded" : "window"}>
         <Sidebar screens={SCREENS} currentId={current.id} onGo={go} />
         <main className={Row === undefined ? "main" : "main with-row"}>
-          {Row === undefined ? <Titlebar screen={current} talk={talk} /> : <Row talk={talk} />}
+          {Row === undefined ? (
+            <Titlebar screen={current} talk={talk} />
+          ) : (
+            <ScreenBoundary at={hash} instead={<Titlebar screen={current} talk={talk} />}>
+              <Row talk={talk} />
+            </ScreenBoundary>
+          )}
           <NavStatus />
           <div className="content" data-starting={starting.on ? "" : undefined}>
             {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}
             <KernelUpdateBand api={bridge} otherwise={reach.shellBand ? <KernelBand answer={"answer" in connection ? connection.answer : undefined} /> : null} />
             <NavNotice />
             <WrightOpens api={bridge} />
-            {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : <Screen />}
+            {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : (
+              <ScreenBoundary key={current.id} at={hash}>
+                <Screen />
+              </ScreenBoundary>
+            )}
           </div>
           {bridge.talk === undefined ? null : (
             <>

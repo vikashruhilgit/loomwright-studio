@@ -147,10 +147,12 @@ export interface ThreadControlsProps {
   readonly onCopyReference: () => void;
   /** The thread this one was summarized into, as the app saw it, with its title. */
   readonly summarizedInto?: { readonly thread: number; readonly title: string };
+  /** An archived member's thread (D312): read, copied from, not renamed or replied to. */
+  readonly readOnly?: boolean;
 }
 
 /** A thread's header: title (or the rename field), count, Rename and Copy reference; then the summarized mark. */
-export function ThreadControls({ thread, figures, offline, renaming, renameRefusal, onRenameStart, onRenameText, onRenameSave, onRenameCancel, onCopyReference, summarizedInto: into }: ThreadControlsProps) {
+export function ThreadControls({ thread, figures, offline, renaming, renameRefusal, onRenameStart, onRenameText, onRenameSave, onRenameCancel, onCopyReference, summarizedInto: into, readOnly = false }: ThreadControlsProps) {
   const title = threadTitle(figures, thread);
   const onRenameKey = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -188,7 +190,7 @@ export function ThreadControls({ thread, figures, offline, renaming, renameRefus
         <span className="chat-thread-cap chat-thread-num">{messagesText(figures.messages)}</span>
         {into === undefined ? null : <Badge tone="parked">Summarized</Badge>}
         <span className="chat-spacer" />
-        {renaming === null ? (
+        {renaming === null && !readOnly ? (
           <Button variant="ghost" size="row" icon={<PencilIcon />} aria-label={`Rename the thread ${title}`} data-rename={thread} disabled={offline} title={offline ? NEEDS_KERNEL : undefined} onClick={onRenameStart}>
             Rename
           </Button>
@@ -211,7 +213,7 @@ export function ThreadControls({ thread, figures, offline, renaming, renameRefus
             </button>
             .
           </span>
-          <span className="chat-thread-cap">This thread stays, and Reply still continues it.</span>
+          {readOnly ? null : <span className="chat-thread-cap">This thread stays, and Reply still continues it.</span>}
         </div>
       )}
     </div>
@@ -286,6 +288,8 @@ export interface UseThreadContinuityArgs {
   readonly data: ThreadResponse | undefined;
   readonly items: readonly ThreadItem[];
   readonly focusComposer: () => void;
+  /** An archived member's chat: nothing in it is replied to, summarized or renamed. */
+  readonly readOnly?: boolean;
 }
 
 export interface ThreadContinuity {
@@ -328,7 +332,7 @@ export interface ThreadContinuity {
 
 type ReadSummary = { readonly ok: true; readonly body: ThreadSummaryResponse } | { readonly ok: false; readonly refusal: RefusalInput };
 
-export function useThreadContinuity({ api, agent, nameOf, data, items, focusComposer }: UseThreadContinuityArgs): ThreadContinuity {
+export function useThreadContinuity({ api, agent, nameOf, data, items, focusComposer, readOnly = false }: UseThreadContinuityArgs): ThreadContinuity {
   const reach = useKernelReach(api);
   const offline = reach.offline;
   const on = Array.isArray(data?.threads);
@@ -575,7 +579,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
   useLayoutEffect(() => {
     latest.current = { startReply, summarize, copyReference, newestReply, newestMessage };
   });
-  const offered = on && newestReply !== undefined;
+  const offered = on && !readOnly && newestReply !== undefined;
   useEffect(() => {
     if (!offered) return;
     return setOpenThread({
@@ -603,12 +607,13 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
     if (!on || !first || thread === undefined) return null;
     const f = figures.get(thread);
     if (f === undefined) return null;
-    const into = summarizedInto(api, agent, thread);
+    const into = summarizedInto(api, agent, thread, f);
     return (
       <ThreadControls
         thread={thread}
         figures={f}
         offline={offline}
+        readOnly={readOnly}
         renaming={renaming !== null && renaming.thread === thread ? renaming.text : null}
         renameRefusal={renameRefusal !== null && renameRefusal.thread === thread ? renameRefusal.text : ""}
         onRenameStart={() => {
@@ -649,7 +654,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
   };
 
   const actions = (item: MessageItem): ReactNode => {
-    if (!on || item.status !== "replied" || isAsked(item, agent) || sentAlong(item) !== undefined) return null;
+    if (!on || readOnly || item.status !== "replied" || isAsked(item, agent) || sentAlong(item) !== undefined) return null;
     const thread = threadOf(item);
     const isLatest = latestReply.get(thread) === item.id;
     const f = figures.get(thread);

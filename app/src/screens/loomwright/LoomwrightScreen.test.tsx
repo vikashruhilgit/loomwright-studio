@@ -234,3 +234,26 @@ describe("LoomwrightScreen", () => {
     expect(registry.list()).toHaveLength(0);
   });
 });
+
+it("what a Refresh said stays with the project it was pressed on, also when it answers after the owner left (D312)", async () => {
+  const fake = kernel();
+  let answer: (reply: unknown) => void = () => undefined;
+  fake.route("POST /loomwright/workspaces/:id/refresh", () => new Promise((resolve) => { answer = resolve; }) as never);
+  window.location.hash = "#/loomwright/5";
+  render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={60_000} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh owner/repo-5" }));
+  const goTo = async (id: number) => {
+    await act(async () => {
+      window.location.hash = `#/loomwright/${id}`;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await screen.findByRole("button", { name: `Refresh owner/repo-${id}` });
+  };
+  await goTo(6);
+  await act(async () => answer({ ok: false, status: 409, body: { error: "busy", message: "a read is running" } }));
+  expect(screen.queryByTestId("loomwright-notice")).toBeNull();
+  await goTo(5);
+  expect(screen.getByTestId("loomwright-notice").textContent).toContain("a read is running");
+  await goTo(6);
+  expect(screen.queryByTestId("loomwright-notice")).toBeNull();
+});

@@ -15,7 +15,7 @@ import { useResource } from "../../store/react";
 import { sharedNames } from "../team/model";
 import { buildChatCommands } from "./commands";
 import { openThreadSnapshot, subscribeOpenThread } from "./continuity";
-import { WRIGHT, agentAvatarState, hashAgent, navigate, readSeen, requestComposerFocus, resolveBridge, seenSnapshot, specialists, subscribeSeen, threadHash } from "./model";
+import { WRIGHT, agentAvatarState, answerUnread, hashAgent, navigate, readSeen, requestComposerFocus, resolveBridge, seenSnapshot, specialists, startAnswers, subscribeSeen, threadHash } from "./model";
 import "./chat.css";
 import { LoadingLine } from "../../components/Loader/Loader";
 
@@ -56,6 +56,22 @@ function lastLineOf(message: BrainMessage | undefined): string {
 /** Off members after every other one; `Array.prototype.sort` is stable, so the kernel's order holds inside each group. */
 export const offLast = (a: RosterEntry, b: RosterEntry): number => Number(a.status === "off") - Number(b.status === "off");
 
+/** The mark on Chat's own entry: an answer of Wright's the owner has not seen (D312). A crew member's is on its own row. */
+export function ChatMark({ api: apiProp }: { readonly api?: StudioBridge }) {
+  const api = useMemo(() => resolveBridge(apiProp), [apiProp]);
+  const messages = useResource("messages", api)?.data?.messages;
+  const hash = useHash();
+  useSyncExternalStore(subscribeSeen, seenSnapshot);
+  const open = hash.startsWith("#/chat") && (hashAgent(hash) ?? WRIGHT) === WRIGHT;
+  if (open || !answerUnread(messages, WRIGHT)) return null;
+  return (
+    <>
+      <span className="vh">, unread</span>
+      <span className="chat-crew-unread nav-mark" data-testid="chat-unread" aria-hidden="true" />
+    </>
+  );
+}
+
 export function CrewSection({ api: apiProp, registry = commandRegistry }: CrewSectionProps) {
   const api = useMemo(() => resolveBridge(apiProp), [apiProp]);
   const agents = useResource("agents", api);
@@ -68,6 +84,10 @@ export function CrewSection({ api: apiProp, registry = commandRegistry }: CrewSe
   useSyncExternalStore(subscribeSeen, seenSnapshot);
   const openThread = useSyncExternalStore(subscribeOpenThread, openThreadSnapshot);
   const [notice, setNotice] = useState("");
+  const sent = messages?.data?.messages;
+  useEffect(() => {
+    if (sent !== undefined) startAnswers(sent);
+  }, [sent]);
   const rowIds = useId();
 
   const roster = agents?.data?.agents;
@@ -110,7 +130,7 @@ export function CrewSection({ api: apiProp, registry = commandRegistry }: CrewSe
           {rows.map((agent, index) => {
             const newest = newestMessage(messages?.data?.messages, agent.id);
             const selected = current === agent.id;
-            const unread = !selected && newest !== undefined && newest.id > readSeen(agent.id);
+            const unread = !selected && newest !== undefined && (newest.id > readSeen(agent.id) || answerUnread(messages?.data?.messages, agent.id));
             const state = agentAvatarState(agent, approvals?.data?.approvals);
             const off = agent.status === "off";
             const idShown = shared.has(agent.id);

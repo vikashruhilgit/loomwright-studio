@@ -11,6 +11,7 @@ import { openerScreen } from "../screens/keymap/opener";
 import type { ScreenDefinition } from "../screens/types";
 import type { LiveConnection } from "../store/store";
 import { KEYMAP_SCREEN } from "./KeyboardHost";
+import { ScreenBoundary } from "./ScreenBoundary";
 import { showKeys } from "../platform/keys";
 
 /** The divider sits after this entry, as the mockup's `NAV_ORDER` has it (Chat … Integrations, then Tasks … Settings). */
@@ -118,7 +119,13 @@ export function Sidebar({ screens, currentId, onGo }: SidebarProps) {
           <NavEntry key={s.id} screen={s} selected={s.id === markedId} divider={index === dividerAfter && index < entries.length - 1} onGo={onGo} />
         ))}
       </nav>
-      {screens.map((s) => (s.SidebarSection === undefined ? null : <s.SidebarSection key={s.id} />))}
+      {screens.map((s) =>
+        s.SidebarSection === undefined ? null : (
+          <ScreenBoundary key={s.id} at={currentId} instead={null}>
+            <s.SidebarSection />
+          </ScreenBoundary>
+        ),
+      )}
     </aside>
   );
 }
@@ -137,14 +144,23 @@ function NavEntry({ screen, selected, divider, onGo }: { readonly screen: Screen
       >
         {glyph === undefined ? null : <Glyph className="nav-glyph">{glyph}</Glyph>}
         <span className="nav-text">{nav.label}</span>
-        {/* A hint for the eye: the entry's accessible name is its label alone (the glyph and the key are aria-hidden). */}
+        {screen.NavMark === undefined ? null : (
+          <ScreenBoundary at={screen.id} instead={null}>
+            <screen.NavMark />
+          </ScreenBoundary>
+        )}
+        {/* A hint for the eye: the entry's accessible name is its label and what its mark says (the glyph and the key are aria-hidden). */}
         {nav.shortcut === undefined ? null : (
           <span className="nav-key" aria-hidden="true">
             {showKeys(nav.shortcut)}
           </span>
         )}
       </button>
-      {selected && screen.NavList !== undefined ? <screen.NavList /> : null}
+      {selected && screen.NavList !== undefined ? (
+        <ScreenBoundary at={screen.id} instead={null}>
+          <screen.NavList />
+        </ScreenBoundary>
+      ) : null}
       {divider ? <hr className="nav-divider" /> : null}
     </>
   );

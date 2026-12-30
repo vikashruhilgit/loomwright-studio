@@ -26,6 +26,7 @@ import { CheckGlyph, ChevronGlyph, LockGlyph, ClockGlyph, ServiceTile, WarnGlyph
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { WORDS } from "../../platform/words";
+import { openLink } from "../../shell/open-link";
 import { FailureLine } from "../../components/Failure/Failure";
 import type { FailedStep, Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
@@ -33,6 +34,8 @@ import { replyFailed } from "../schedules/model";
 const BOTFATHER = "https://t.me/BotFather";
 /** While a pairing code is live, the pane asks the kernel again this often, so a pairing from the phone shows. */
 export const PAIRING_POLL_MS = 3_000;
+/** While the pane is open, how often it asks how Telegram stands: losing Telegram, and finding it again, leave no event. */
+export const PANE_POLL_MS = 15_000;
 
 async function call<R>(api: StudioBridge, request: ApiRequest): Promise<Reply<R>> {
   let result: ApiResult<R> | undefined;
@@ -51,8 +54,11 @@ export interface TelegramRead {
   readonly error: Unread | undefined;
 }
 
-/** `GET /gateway/telegram` and `GET /gateway` (Remote mode), read on mount and on `refetch`. */
-export function useTelegram(api: StudioBridge): { readonly read: TelegramRead; readonly refetch: () => void; readonly replace: (view: TelegramChannelView) => void } {
+/**
+ * `GET /gateway/telegram` and `GET /gateway` (Remote mode), read on mount, on `refetch`, when the gateway's newest event
+ * (`eventId`) is a new one, and when the feed is `live` again after a read that failed.
+ */
+export function useTelegram(api: StudioBridge, eventId: number, live: boolean): { readonly read: TelegramRead; readonly refetch: () => void; readonly replace: (view: TelegramChannelView) => void } {
   const [read, setRead] = useState<TelegramRead>({ telegram: undefined, remote: undefined, error: undefined });
   const generation = useRef(0);
   const refetch = useCallback(() => {
@@ -73,6 +79,13 @@ export function useTelegram(api: StudioBridge): { readonly read: TelegramRead; r
       generation.current += 1;
     };
   }, [refetch]);
+  useEffect(() => {
+    if (eventId !== 0) refetch();
+  }, [eventId, refetch]);
+  const failed = read.error !== undefined;
+  useEffect(() => {
+    if (live && failed) refetch();
+  }, [live, failed, refetch]);
   const replace = useCallback((view: TelegramChannelView) => setRead((prev) => ({ ...prev, telegram: view, error: undefined })), []);
   return { read, refetch, replace };
 }
@@ -131,11 +144,25 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
   const tokenRef = useRef<HTMLInputElement>(null);
   const fieldId = useId();
 
-  // A pairing in flight: ask again until the phone's /start lands (or the code expires).
-  const waiting = pairing !== undefined;
+  // A code works until its time is up. A phone that answered just before still shows, with the read made then.
+  const [ranOut, setRanOut] = useState<string | undefined>(undefined);
+  const over = pairing !== undefined && ranOut === pairing.code;
   useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setInterval(refetch, PAIRING_POLL_MS);
+    if (pairing === undefined) return;
+    const timer = window.setTimeout(
+      () => {
+        setRanOut(pairing.code);
+        refetch();
+      },
+      Math.max(0, Date.parse(pairing.expires_at) - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [pairing, refetch]);
+
+  // A pairing in flight: ask again until the phone's /start lands (or the code expires).
+  const waiting = pairing !== undefined && !over;
+  useEffect(() => {
+    const timer = window.setInterval(refetch, waiting ? PAIRING_POLL_MS : PANE_POLL_MS);
     return () => window.clearInterval(timer);
   }, [waiting, refetch]);
   useEffect(() => {
@@ -183,7 +210,7 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
     refetch();
   };
   const open = (url: string): void => {
-    void api.openExternal?.(url);
+    void openLink(api, url);
   };
 
   const disabled = offline || busy;
@@ -212,6 +239,9 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
         <ReadSentence latest={read.error} step={{ action: "Read Telegram's setup", request: "GET /gateway/telegram" }} down="The kernel isn't answering.">
           {(why) => <p>{`Couldn't read Telegram's setup. ${why}`}</p>}
         </ReadSentence>
+        <Button variant="secondary" onClick={refetch} data-testid={IDS.telegramRetry}>
+          Try again
+        </Button>
       </div>
     );
   } else if (t.token_stored !== true && !settingUp) {
@@ -322,9 +352,9 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
                 <WarnGlyph />
                 {t.paired ? "Pair another phone" : "One step left: pair your phone"}
               </h3>
-              <p>{pairing === undefined ? `Studio makes a one-time code, good for 10 minutes, that tells ${bot} the phone is yours.` : `Before ${timeOf(pairing.expires_at)}, open the link on the phone or ${WORDS.computer} where your Telegram is, and press Start. Or send the code to ${bot} in a private chat.`}</p>
+              <p>{pairing === undefined ? `Studio makes a one-time code, good for 10 minutes, that tells ${bot} the phone is yours.` : over ? "The code ran out before a phone answered. Make a new one." : `Before ${timeOf(pairing.expires_at)}, open the link on the phone or ${WORDS.computer} where your Telegram is, and press Start. Or send the code to ${bot} in a private chat.`}</p>
             </div>
-            {pairing === undefined ? null : (
+            {pairing === undefined || over ? null : (
               <div className="integrations-sec" data-testid={IDS.telegramPairing}>
                 <p className="integrations-mono" data-testid={IDS.telegramCode}>{`/start ${pairing.code}`}</p>
                 <p className="integrations-cap" role="status">
@@ -333,12 +363,12 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
               </div>
             )}
             <div className="integrations-actions" data-align="start">
-              {pairing === undefined ? null : (
+              {pairing === undefined || over ? null : (
                 <Button variant="primary" disabled={api.openExternal === undefined} onClick={() => open(pairing.link)} data-testid={IDS.telegramOpenLink}>
                   Open the pairing link
                 </Button>
               )}
-              <Button variant={pairing === undefined ? "primary" : "secondary"} disabled={disabled} onClick={pair} data-testid={IDS.telegramPair}>
+              <Button variant={pairing === undefined || over ? "primary" : "secondary"} disabled={disabled} onClick={pair} data-testid={IDS.telegramPair}>
                 {pairing === undefined ? "Pair my phone" : "New code"}
               </Button>
               {t.paired ? (

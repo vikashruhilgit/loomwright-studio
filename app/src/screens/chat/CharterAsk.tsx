@@ -222,7 +222,7 @@ export interface DraftingRead {
   readonly failed: Unread | undefined;
   /** The drafting thread's title, as the kernel names it. */
   readonly title: string | undefined;
-  /** The thread the drafting one was summarized into in this window, if any. */
+  /** The thread the drafting one was summarized into, if any. */
   readonly summarizedInto: number | undefined;
   /** The thread items the drafting message was looked for in (the sent Reply's row is read from them too). */
   readonly items: readonly ThreadItem[] | undefined;
@@ -238,7 +238,8 @@ export function useDrafting(api: StudioBridge, approval: Approval, items?: reado
   const shown = items ?? resource?.data?.items;
   const figures = threads ?? resource?.data?.threads;
   const drafting = shown === undefined ? undefined : draftingMessage(shown, approval);
-  const title = drafting === undefined ? undefined : threadTitle(figures?.find((t) => t.id === drafting.thread), drafting.thread, drafting.item.session_title);
+  const own = drafting === undefined ? undefined : figures?.find((t) => t.id === drafting.thread);
+  const title = drafting === undefined ? undefined : threadTitle(own, drafting.thread, drafting.item.session_title);
   return {
     drafting,
     // A successful read that lacks the message is a miss; a failed read is its own state, never shown as a miss.
@@ -246,7 +247,7 @@ export function useDrafting(api: StudioBridge, approval: Approval, items?: reado
     loaded: shown !== undefined,
     failed: shown === undefined && resource?.error !== undefined ? resource.error : undefined,
     title,
-    summarizedInto: drafting === undefined ? undefined : summarizedInto(api, drafting.agent, drafting.thread),
+    summarizedInto: drafting === undefined ? undefined : summarizedInto(api, drafting.agent, drafting.thread, own),
     items: shown,
   };
 }

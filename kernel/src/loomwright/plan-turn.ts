@@ -52,7 +52,7 @@ export function planAtTurn(store: Store, queueId: number, run: { readonly worksp
       const start = startOf(store, queueId);
       if (start !== undefined) store.prepare("UPDATE loomwright_action_runs SET args = json_set(args, '$.left_out', ?) WHERE id = ? AND json_valid(args)").run(words, start);
       appendEvent(store, PLAN_LEFT_OUT_EVENT, { sessionId: null, taskId: null }, { queue_id: queueId, action_run: start ?? null, workspace_id: run.workspace_id, items: ready.start, left_out: ready.left_out.map((i) => ({ path: i.path, place: i.place })) }, now.toISOString());
-      recordNotification(store, { source: "kernel:run-items", title: "Your queued run starts without some items", body: `They went somewhere else while the run waited. ${words}`.slice(0, MAX_NOTIFICATION_BODY) }, now);
+      recordNotification(store, { source: "kernel:run-items", title: "Your queued run starts without some items", body: `They went somewhere else while the run waited. ${words}`.slice(0, MAX_NOTIFICATION_BODY), about: { checkout: run.checkout } }, now);
     });
   } catch (err) {
     removePickedList(run.checkout, backlog);

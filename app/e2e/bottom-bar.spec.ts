@@ -129,6 +129,14 @@ test("the bar starts with the fold button and Wright; nothing in it moves during
   await shot(page, "after-smallest", info.outputDir);
   await fold.click();
   await fits(page);
+  // D312: too short for every entry, the rail scrolls to the last, and its tip still stands beside it, over the page.
+  await page.setViewportSize({ width: SMALLEST.width, height: 300 });
+  const last = page.locator(".nav-item").last();
+  await last.hover();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await last.evaluate((el) => parseFloat(getComputedStyle(el, "::after").left) >= el.getBoundingClientRect().right)).toBe(true);
+  await page.mouse.move(600, 100);
+  await page.setViewportSize(SMALLEST);
   await fold.click();
   await page.setViewportSize(USUAL);
   appendFileSync(join(dir, "talk-fake.jsonl"), `${JSON.stringify({ t: "turn", text: "End the talk." })}\n`);

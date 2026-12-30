@@ -51,6 +51,7 @@ export {
   pendingNotificationIds,
   recordNotification,
 } from "./record.js";
+export type { NotificationAbout, NotificationTarget } from "./about.js";
 export type { NotificationInput, NotificationRow, NotificationStatus } from "./record.js";
 export { DEFAULT_NOTIFICATION_LIST, MAX_NOTIFICATION_LIST, notificationDetail, notificationRoutes } from "./routes.js";
 export type { NotificationDetail, NotificationSession, NotificationTrigger } from "./routes.js";

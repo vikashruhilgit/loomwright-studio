@@ -790,6 +790,13 @@ export interface NotificationDetailResponse {
   readonly notification: NotificationRow;
   readonly trigger?: { readonly id: number; readonly action: string; readonly next_fire_at: IsoTime | null } | null;
   readonly session?: { readonly id: number; readonly status: SessionStatus | null } | null;
+  /** D312: what a `kernel:` one is about, as the kernel states it. Absent on one from before. */
+  readonly about?: {
+    readonly card: { readonly id: number; readonly pending: boolean } | null;
+    readonly project: number | null;
+    readonly run: { readonly id: string; readonly parallel: boolean } | null;
+    readonly lane: string | null;
+  };
 }
 
 // ---- Approvals ---------------------------------------------------------------------
@@ -1795,6 +1802,8 @@ export interface ThreadFigures {
   readonly latest_reply_tokens: number | null;
   /** The summary file's size in tokens, an ESTIMATE (characters / 4); null when the thread has no summary file. */
   readonly summary_estimated_tokens: number | null;
+  /** The thread this one was summarized into, null while it was not. Optional: a kernel before D312 sends none. */
+  readonly summarized_into?: number | null;
 }
 
 export type ThreadItem =

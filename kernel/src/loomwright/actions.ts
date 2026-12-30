@@ -1810,7 +1810,7 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
       reviseOutcome(store, p.action_run, outcome);
     });
     try {
-      recordNotification(store, { source: RUN_JOIN_SOURCE, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: body.slice(0, MAX_NOTIFICATION_BODY) }, deps.now());
+      recordNotification(store, { source: RUN_JOIN_SOURCE, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: body.slice(0, MAX_NOTIFICATION_BODY), about: { project: run.workspace_id } }, deps.now());
     } catch (err) {
       try {
         // It carries the try's own `retry`, so the last event still reads as the settled try (never a pre-D183 row).

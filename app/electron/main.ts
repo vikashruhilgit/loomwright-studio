@@ -10,7 +10,7 @@ import "./quiet-failures";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
+import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnPageText, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
@@ -63,6 +63,8 @@ import type { Voice } from "./voice";
 import { createStudioWindow } from "./studio-window";
 import type { StudioWindow } from "./studio-window";
 import { MAC_FRAME, followTheme, windowsFrame } from "./window-frame";
+import { SMALLEST, createWindowPlaces } from "./window-place";
+import { createWindowReload } from "./window-reload";
 import { isUninstallStart, runUninstall } from "./uninstall";
 
 const WINDOWS = process.platform === "win32";
@@ -73,8 +75,8 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
     title: "Loomwright Studio",
     width: 1180,
     height: 760,
-    minWidth: 900,
-    minHeight: 560,
+    minWidth: SMALLEST.width,
+    minHeight: SMALLEST.height,
     show: false,
     ...frame,
     webPreferences: {
@@ -549,8 +551,13 @@ async function main(): Promise<void> {
   };
   const shows = showsWindow(process.env, app.isPackaged);
 
+  const places = createWindowPlaces(voiceDir, () => {
+    const main = screen.getPrimaryDisplay();
+    return [main, ...screen.getAllDisplays().filter(({ id }) => id !== main.id)].map(({ workArea }) => workArea);
+  });
+
   const createWindow = (): StudioWindow => {
-    const options = windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs"), WINDOWS ? windowsFrame() : MAC_FRAME);
+    const options = { ...windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs"), WINDOWS ? windowsFrame() : MAC_FRAME), ...places.next() };
     // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
     // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
     const drawn = (): void => (shows ? created.show() : undefined);
@@ -558,9 +565,14 @@ async function main(): Promise<void> {
     const created = createStudioWindow(words.length === 0 ? options : { ...options, webPreferences: { ...options.webPreferences, additionalArguments: words } }, drawn);
     if (!shows) created.webContents.setBackgroundThrottling(false);
     if (WINDOWS) followTheme(created);
+    places.attend(created);
     lockDown(created);
     addContextMenu(created.webContents, () => created);
     ownTabs?.attend(created);
+    // ⌘W held down is one press: the rest of it, once the last tab closed, must not close the window too.
+    created.webContents.on("before-input-event", (event, input) => {
+      if (input.isAutoRepeat && (input.meta || input.control) && input.key.toLowerCase() === "w") event.preventDefault();
+    });
     // Swipe between pages. `left` is macOS's own back (a positive deltaX, as in Apple's `swipeWithEvent:`).
     created.on("swipe", (_event, direction) => {
       if (direction !== "left" && direction !== "right") return;
@@ -582,11 +594,20 @@ async function main(): Promise<void> {
       quiet("stopped");
       onScreen.forget();
     });
-    created.webContents.on("render-process-gone", () => {
+    const load = (): void => void created.webContents.loadFile(join(app.getAppPath(), "dist", "index.html"));
+    const reload = createWindowReload((fresh) => {
+      if (created.isDestroyed() || created.webContents.isDestroyed()) return;
+      if (fresh) load();
+      else created.webContents.reload();
+    });
+    created.webContents.on("render-process-gone", (_event, { reason }) => {
       quiet("stopped");
       onScreen.forget();
+      console.warn(`loomwright-studio: the window's page ended (${reason})`);
+      reload.gone(reason);
     });
-    void created.webContents.loadFile(join(app.getAppPath(), "dist", "index.html"));
+    created.on("focus", () => reload.focused());
+    load();
     window = created;
     return created;
   };
