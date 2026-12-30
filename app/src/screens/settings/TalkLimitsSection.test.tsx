@@ -21,7 +21,7 @@ it("begins with 1 minute, 30 minutes and 30 minutes, and offers what was approve
   await show();
   const read = (name: string) => [pick(name).selectedOptions[0]?.textContent, [...pick(name).options].map((o) => o.textContent)];
   expect(read("Go on hold after quiet")).toEqual(["1 minute", ["30 seconds", "1 minute", "2 minutes", "5 minutes", "Never"]]);
-  expect(read("End a talk left on hold")).toEqual(["30 minutes", ["10 minutes", "30 minutes", "2 hours", "Never"]]);
+  expect(read("End a talk left on hold or muted")).toEqual(["30 minutes", ["10 minutes", "30 minutes", "2 hours", "Never"]]);
   expect(read("Longest talk")).toEqual(["30 minutes", ["15 minutes", "30 minutes", "1 hour", "2 hours", "Never"]]);
 });
 

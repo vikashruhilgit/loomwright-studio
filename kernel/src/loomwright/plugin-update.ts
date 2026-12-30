@@ -733,9 +733,10 @@ export interface UnattendedDeps extends PluginUpdateDeps {
 }
 
 /** What one tick of the unattended update did. */
+/** `blocked`: work that runs now stands in the way (`updateCheck`, which reads every saved project). */
 export type UnattendedOutcome =
   | { readonly kind: "off" }
-  | { readonly kind: "not_now"; readonly reason: string }
+  | { readonly kind: "not_now"; readonly reason: string; readonly blocked?: true }
   | { readonly kind: "started"; readonly run: UpdateRun; readonly done: Promise<UpdateRun> };
 
 interface EndedEvent {
@@ -801,7 +802,7 @@ export function unattendedUpdateDue(deps: UnattendedDeps): UnattendedOutcome {
     if (nowMs - since < UNATTENDED_REFRESH_MS) return { kind: "not_now", reason: "nothing pending, and the marketplace was refreshed within the hour" };
   }
   const check = updateCheck(deps.store, deps.workspaces(), deps.readRunState);
-  if (check.blockers.length > 0) return { kind: "not_now", reason: `not a safe point: ${check.blockers.map((b) => b.text).join("; ")}` };
+  if (check.blockers.length > 0) return { kind: "not_now", reason: `not a safe point: ${check.blockers.map((b) => b.text).join("; ")}`, blocked: true };
   const started = startPluginUpdate(deps, { by: "unattended", newerOnly: true, pending });
   if (!started.ok) return { kind: "not_now", reason: started.message };
   const done = started.done.then((run) => {

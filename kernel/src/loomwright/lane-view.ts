@@ -1119,6 +1119,7 @@ function askLaneQuestionAgain(store: Store, r: LaneRunRow, q: LaneQuestion, lost
       title: `Lane ${q.lane} asks again: ${q.header ?? "a question"}`.slice(0, MAX_NOTIFICATION_TITLE),
       body: `${whose} "${lost.label.slice(0, 200)}" didn't reach lane ${q.lane}: Loomwright no longer has it.\n${notice.body}`.slice(0, MAX_NOTIFICATION_BODY),
       sessionId: r.coordinator_session,
+      about: { card: id, checkout: r.checkout, run: r.parent_run_id, lane: q.lane },
     },
     now,
   );
@@ -1364,7 +1365,7 @@ export async function notifyLaneQuestions(
           if (approvalId !== undefined && asksOwnerRuling(q.parts)) kernelHoldApproval(store, { id: approvalId, rule: OWNER_RULING, kind: q.header ?? "a question", lane: q.lane }, at);
           if (notified) return false;
           const notice = laneQuestionNotice(r, q, payload !== undefined);
-          const row = recordNotification(store, { source: LANE_QUESTION_SOURCE, title: notice.title, body: notice.body, sessionId: r.coordinator_session }, at);
+          const row = recordNotification(store, { source: LANE_QUESTION_SOURCE, title: notice.title, body: notice.body, sessionId: r.coordinator_session, about: { card: approvalId, checkout: r.checkout, run: r.parent_run_id, lane: q.lane } }, at);
           appendEvent(
             store,
             LANE_QUESTION_NOTIFIED_EVENT,

@@ -159,6 +159,14 @@ describe("Summarize & start fresh (AC3)", () => {
     expect(screen.getByText(/^Summarized: continued in/).textContent).toBe("Summarized: continued in Thread #30.");
   });
 
+  it("a thread the kernel says was summarized says where it continues, in a window that never saw it happen (D312)", async () => {
+    const k = threadsKit();
+    const page = k.state.threads.wright!;
+    k.state.threads.wright = { ...page, threads: (page.threads ?? []).map((f) => (f.id === 4 ? { ...f, summarized_into: 8 } : f)) };
+    await renderChat(k);
+    expect((await screen.findByText(/^Summarized: continued in/)).textContent).toBe("Summarized: continued in Review PR 12.");
+  });
+
   it("a summarize refusal shows under the thread in plain words (AC6)", async () => {
     const k = threadsKit();
     k.fake.route("POST /threads/:agent/:thread/summarize", () => ({ ok: false, status: 409, body: { error: "nothing_to_summarize", message: "no message of thread 4 had a session" } }));

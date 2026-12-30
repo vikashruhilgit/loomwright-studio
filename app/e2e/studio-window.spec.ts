@@ -182,7 +182,9 @@ test("closing the window ends what it held, and the next one works like the firs
   const page = await app.firstWindow();
   await inFront(page);
   const ended = new Promise<void>((done) => app.process().once("exit", () => done()));
-  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.close()).catch(() => undefined);
+  // With its key, which on Linux the menu has too, but no page keeps there.
+  if (process.platform === "linux") await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.close()).catch(() => undefined);
+  else await input.key("w", "held");
   // Without a menu bar or tray to come back from, closing the window ends Studio.
   if (process.platform === "linux") return ended;
   await expect.poll(() => app.evaluate(({ BaseWindow, webContents }) => [BaseWindow.getAllWindows().length, webContents.getAllWebContents().length])).toEqual([0, 0]);

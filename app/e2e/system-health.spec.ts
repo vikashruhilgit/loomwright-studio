@@ -172,7 +172,7 @@ const LW_MEMORY_READING: HealthReading = {
   memory: { total_mb: 24576, use: { used_mb: 16413, app_mb: 9400, wired_mb: 2812, compressed_mb: 4201 }, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096 },
 };
 
-async function open(withActions = false, reading: HealthReading = READING, freshness?: unknown): Promise<Page> {
+async function open(withActions = false, reading: HealthReading = READING, freshness?: unknown, routes: Record<string, unknown> = {}): Promise<Page> {
   const health = withActions ? { health: { ...reading, loomwright: { ...reading.loomwright, version: "18.20.0", hold: true } }, kills: KILLS, holds: HOLDS } : { health: reading, ...(freshness === undefined ? {} : { freshness }) };
   fixture = await startFixtureKernel({
     routes: {
@@ -182,6 +182,7 @@ async function open(withActions = false, reading: HealthReading = READING, fresh
       "GET /health/groups": ok(GROUPS),
       "POST /health/kill": ok({ approval_id: 42, deduped: false }),
       "GET /health/storage": ok(STORAGE),
+      ...routes,
     } as never,
   });
   app = await launchApp(fixture.env);
@@ -311,6 +312,52 @@ test("What is using this Mac: a crowd of processes is one line that opens to wha
     await page.setViewportSize({ width: 1280, height: 1100 });
     await shotsOf(page.getByTestId("health-screen"), "list-page-wide", dir, testInfo);
   }
+});
+
+// D303: a process that looks stuck stands above the list, with what is sure and what isn't, and no way to stop it here.
+const STUCK_FOLDER = `${homedir()}/Documents/shop/.claude/worktrees/old-search`;
+const STUCK: HealthGroupsResponse = {
+  ...GROUPS,
+  groups: {
+    ...GROUPS.groups,
+    groups: [group({ key: "tests:ended", kind: "tests", name: "Vitest", runs: 1, count: 1, cpu_pct: 99, memory_mb: 212, age_s: 2_400, started_by: { kind: "ended" }, folders: [STUCK_FOLDER] }), ...GROUPS.groups.groups.filter((g) => g.kind !== "tests")],
+    stuck: { after_min: 10, can_tell: true, count: 1, processes: [{ pid: 2210, started_at: new Date(AT_MS - 2_400_000).toISOString(), name: "node vitest", test: "Vitest", under_another: false, busy_s: 2_400, cpu_s: 2_390, from_start: true, folder: STUCK_FOLDER, group: "tests:ended" }] },
+  },
+};
+
+test("What is using this Mac: a process that looks stuck stands above the list, and the owner's minutes are in Settings", async ({}, testInfo) => {
+  let after_min = 10;
+  const page = await open(false, READING, undefined, {
+    "GET /health/groups": ok(STUCK),
+    "GET /health/stuck": () => ok({ stuck: { after_min, state: "set" } }),
+    "PUT /health/stuck": ({ body }: { readonly body: unknown }) => {
+      ({ after_min } = body as { after_min: number });
+      return ok({ stuck: { after_min, state: "set" } });
+    },
+  });
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await page.getByRole("button", { name: "System health" }).click();
+  const list = page.getByTestId("health-processes");
+  const card = page.getByTestId("health-stuck");
+  await expect(card).toContainText("A test run has kept one core busy for 40 minutes, and what started it has ended.");
+  await expect(card).toContainText("Whether it is still doing something useful.");
+  await expect(list.getByRole("button", { name: /kill|stop/i })).toHaveCount(0);
+  for (const [size, width] of [["wide", 1280], ["narrow", 800]] as const) {
+    await page.setViewportSize({ width, height: 1600 });
+    expect(await list.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    await shotsOf(list, `stuck-${size}`, process.env.HEALTH_STUCK_SHOTS, testInfo);
+  }
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.evaluate(() => {
+    location.hash = "#/settings/mac";
+  });
+  const minutes = page.getByTestId("settings-stuck-minutes");
+  await expect(minutes).toHaveValue("10");
+  await minutes.fill("30");
+  await minutes.press("Enter");
+  await expect(minutes).toBeEnabled();
+  await expect(minutes).toHaveValue("30");
+  expect(after_min).toBe(30);
 });
 
 // The live case: `HEALTH_LIVE_READING=<file>` is a HealthReading the kernel's `readHealth` read from this Mac's own

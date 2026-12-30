@@ -561,7 +561,7 @@ describe("the cockpit routes' built answers (AC4, AC5, AC7)", () => {
     }
   });
 
-  it("PUT …/schedule: whole minutes ≥ 5 or null, anything else 400 invalid_input; stored in config/loomwright-schedules.json, dropped on remove", async () => {
+  it("PUT …/schedule: whole minutes ≥ 5 or null, anything else 400 invalid_input; stored in config/loomwright-schedules.json, kept on remove for Undo", async () => {
     register();
     const ws = saveRow();
     const put = route("PUT", "/loomwright/workspaces/:id/schedule");
@@ -577,9 +577,11 @@ describe("the cockpit routes' built answers (AC4, AC5, AC7)", () => {
     expect((await put(req({ id: String(ws.id) }, { interval_minutes: null }))).body).toEqual({ workspace_id: ws.id, schedule: null });
     await put(req({ id: String(ws.id) }, { interval_minutes: 30 }));
     expect((await put(req({ id: "999" }, { interval_minutes: 30 }))).status).toBe(404);
-    // Removing the workspace drops its entry (and its readiness).
+    // Removing the workspace keeps its entry for Undo (D313); its id is never another folder's.
+    const kept = JSON.parse(readFileSync(join(store.dataDir, LOOMWRIGHT_SCHEDULES_FILE), "utf8")) as Record<string, unknown>;
+    expect(Object.keys(kept)).toEqual([String(ws.id)]);
     expect((await workspacesRoute("POST", "/workspaces/:id/remove")(req({ id: String(ws.id) }))).status).toBe(200);
-    expect(JSON.parse(readFileSync(join(store.dataDir, LOOMWRIGHT_SCHEDULES_FILE), "utf8"))).toEqual({});
+    expect(JSON.parse(readFileSync(join(store.dataDir, LOOMWRIGHT_SCHEDULES_FILE), "utf8"))).toEqual(kept);
   });
 
   it("GET /loomwright/overview: per saved workspace each report's status and age and the signal hits; GET …/:id adds the cached bodies as clipped data", async () => {

@@ -38,7 +38,7 @@ function register(opts: { readonly version?: string; readonly kill?: boolean; re
   unregister();
   unregister = registerLoomwrightCockpit(store, {
     now: () => T0,
-    sessions: { startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
+    sessions: { resumeSession: () => Promise.reject(new Error("never")), startSession: async () => Promise.reject(new Error("no session in this test")), getSession: () => undefined },
     wrightSettings: () => undefined,
     baseEnv: {},
     resolveInstall: (path: string) => {

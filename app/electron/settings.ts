@@ -3,7 +3,7 @@
 // the window exists and answers the three prefs channels, each for the owner's
 // window alone.
 //
-// - Stored: `prefs.json` in `app.getPath("userData")`, `{ notifications, theme }`.
+// - Stored: `prefs.json` in `app.getPath("userData")`, `{ theme }` and the browser's two choices.
 //   A missing, unreadable or invalid file means the defaults (never a throw),
 //   and the file is rewritten only by the next change, atomically (temp file,
 //   then rename). Never in the kernel's store or data dir.
@@ -36,7 +36,6 @@ export const THEMES: readonly ThemePreference[] = ["system", "light", "dark"];
 
 /** What `prefs.json` holds. */
 export interface StoredPreferences {
-  readonly notifications: boolean;
   readonly theme: ThemePreference;
   /** Where a browser task starts (D230). Absent is the background: a file from before this setting has none. */
   readonly browserTasks?: BrowserTaskPlace;
@@ -44,7 +43,7 @@ export interface StoredPreferences {
   readonly searchEngine?: SearchEngine;
 }
 
-export const DEFAULT_PREFERENCES: StoredPreferences = Object.freeze({ notifications: true, theme: "system" });
+export const DEFAULT_PREFERENCES: StoredPreferences = Object.freeze({ theme: "system" });
 
 /** One call the fake OS recorded (`os-calls.json`, `calls`). */
 export type FakeOsCall = { readonly op: "setLoginItemSettings"; readonly openAtLogin: boolean } | { readonly op: "reveal"; readonly path: string };
@@ -74,19 +73,18 @@ export function parseStoredPreferences(text: string | undefined): StoredPreferen
   } catch {
     return DEFAULT_PREFERENCES;
   }
-  if (!isRecord(parsed) || typeof parsed.notifications !== "boolean" || !isTheme(parsed.theme)) return DEFAULT_PREFERENCES;
-  return { notifications: parsed.notifications, theme: parsed.theme, ...(isTaskPlace(parsed.browserTasks) ? { browserTasks: parsed.browserTasks } : {}), ...(isSearchEngine(parsed.searchEngine) ? { searchEngine: parsed.searchEngine } : {}) };
+  if (!isRecord(parsed) || !isTheme(parsed.theme)) return DEFAULT_PREFERENCES;
+  return { theme: parsed.theme, ...(isTaskPlace(parsed.browserTasks) ? { browserTasks: parsed.browserTasks } : {}), ...(isSearchEngine(parsed.searchEngine) ? { searchEngine: parsed.searchEngine } : {}) };
 }
 
-const PATCH_KEYS = ["launchAtLogin", "notifications", "theme", "browserTasks", "searchEngine"] as const;
+const PATCH_KEYS = ["launchAtLogin", "theme", "browserTasks", "searchEngine"] as const;
 
 /** A patch the renderer sent, or `undefined` when it is anything but known keys with valid values. Never throws. */
 export function validatePatch(patch: unknown): AppPreferencesPatch | undefined {
   if (!isRecord(patch)) return undefined;
   for (const key of Object.keys(patch)) if (!(PATCH_KEYS as readonly string[]).includes(key)) return undefined;
-  const { launchAtLogin, notifications, theme, browserTasks, searchEngine } = patch;
+  const { launchAtLogin, theme, browserTasks, searchEngine } = patch;
   if (launchAtLogin !== undefined && typeof launchAtLogin !== "boolean") return undefined;
-  if (notifications !== undefined && typeof notifications !== "boolean") return undefined;
   if (theme !== undefined && !isTheme(theme)) return undefined;
   if (browserTasks !== undefined && !isTaskPlace(browserTasks)) return undefined;
   if (searchEngine !== undefined && !isSearchEngine(searchEngine)) return undefined;
@@ -94,7 +92,6 @@ export function validatePatch(patch: unknown): AppPreferencesPatch | undefined {
   for (const key of Object.keys(patch)) if (patch[key] === undefined) return undefined;
   return {
     ...(launchAtLogin === undefined ? {} : { launchAtLogin }),
-    ...(notifications === undefined ? {} : { notifications }),
     ...(theme === undefined ? {} : { theme }),
     ...(browserTasks === undefined ? {} : { browserTasks }),
     ...(searchEngine === undefined ? {} : { searchEngine }),
@@ -243,7 +240,6 @@ export function createPreferences(options: PreferencesOptions): Preferences {
 
   const snapshot = async (): Promise<AppPreferences> => ({
     launchAtLogin: await readLoginItem(),
-    notifications: stored.notifications,
     theme: stored.theme,
     ...(stored.browserTasks === undefined ? {} : { browserTasks: stored.browserTasks }),
     ...(stored.searchEngine === undefined ? {} : { searchEngine: stored.searchEngine }),
@@ -264,10 +260,10 @@ export function createPreferences(options: PreferencesOptions): Preferences {
         if (valid.launchAtLogin !== undefined) await setLoginItem(valid.launchAtLogin);
         const place = valid.browserTasks ?? stored.browserTasks;
         const engine = valid.searchEngine ?? stored.searchEngine;
-        const next: StoredPreferences = { notifications: valid.notifications ?? stored.notifications, theme: valid.theme ?? stored.theme, ...(place === undefined ? {} : { browserTasks: place }), ...(engine === undefined ? {} : { searchEngine: engine }) };
+        const next: StoredPreferences = { theme: valid.theme ?? stored.theme, ...(place === undefined ? {} : { browserTasks: place }), ...(engine === undefined ? {} : { searchEngine: engine }) };
         let why: string | undefined;
-        const chosen = valid.notifications !== undefined || valid.theme !== undefined || valid.browserTasks !== undefined || valid.searchEngine !== undefined;
-        if (next.notifications !== stored.notifications || next.theme !== stored.theme || next.browserTasks !== stored.browserTasks || next.searchEngine !== stored.searchEngine || (unsaved && chosen)) {
+        const chosen = valid.theme !== undefined || valid.browserTasks !== undefined || valid.searchEngine !== undefined;
+        if (next.theme !== stored.theme || next.browserTasks !== stored.browserTasks || next.searchEngine !== stored.searchEngine || (unsaved && chosen)) {
           // The theme first: it takes effect at once, before the file is written.
           nativeTheme.themeSource = next.theme;
           stored = next;

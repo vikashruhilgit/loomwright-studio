@@ -36,7 +36,8 @@
 //                                   saved) as a ready checkout of `o/r`, or with no repo and the kernel's note when the path
 //                                   ends `no-remote`
 //   POST /workspaces/:id/remove     forgets that row only (`404 not_found` otherwise)
-// Without `workspaces`, none of the three is routed, as before.
+//   POST /workspaces/:id/restore    brings the row removed last back as it was (`404 not_found` otherwise)
+// Without `workspaces`, none of the four is routed, as before.
 //
 // D51 (Settings → Away): `GET /away` always answers the setting off (`{away: null}`), the kernel's answer on a data dir
 // where the owner never turned it on; the section's states are covered by `AwaySection.test.tsx`.
@@ -50,7 +51,7 @@ import type {
   DetectResponse,
   EventFrame,
   LoomwrightAdapterStatus,
-  NotifierKind,
+  NotificationsSwitch, NotifierKind,
   RosterEntry,
   RouteKey,
   SavedWorkspace,
@@ -204,8 +205,8 @@ export const FIXTURE_HOME = "/Users/owner";
 const PROTECTED = ["Documents", "Desktop", "Downloads", "Library/Mobile Documents"];
 const PROTECTED_WHY = "macOS blocks the kernel, which runs in the background, from reading anything there (D31)";
 
-/** The saved list and the three routes behind Settings → Workspaces, editing `held` in place. */
-function workspacesRoutes(held: { list: SavedWorkspace[]; nextId: number }, notCheckout: readonly string[], clock: () => number): Partial<Record<RouteKey, FixtureRoute>> {
+/** The saved list and the four routes behind Settings → Workspaces, editing `held` in place. */
+function workspacesRoutes(held: { list: SavedWorkspace[]; removed?: SavedWorkspace[]; nextId: number }, notCheckout: readonly string[], clock: () => number): Partial<Record<RouteKey, FixtureRoute>> {
   return {
     "GET /workspaces": () => ({ status: 200, body: { workspaces: held.list } }),
     "POST /workspaces": (req) => {
@@ -227,8 +228,16 @@ function workspacesRoutes(held: { list: SavedWorkspace[]; nextId: number }, notC
     "POST /workspaces/:id/remove": (req) => {
       const id = Number(req.params.id);
       if (!held.list.some((w) => w.id === id)) return { status: 404, body: { error: "not_found", message: `no saved workspace ${JSON.stringify(req.params.id ?? "")}` } };
+      held.removed = held.list.filter((w) => w.id === id);
       held.list = held.list.filter((w) => w.id !== id);
       return { status: 200, body: { removed: id } };
+    },
+    "POST /workspaces/:id/restore": (req) => {
+      const workspace = (held.removed ?? []).find((w) => w.id === Number(req.params.id));
+      if (workspace === undefined) return { status: 404, body: { error: "not_found", message: `no removed workspace ${JSON.stringify(req.params.id ?? "")}` } };
+      held.removed = [];
+      held.list = [...held.list, workspace];
+      return { status: 200, body: { workspace, note: null } };
     },
   };
 }
@@ -277,6 +286,7 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
     provider: providerOf(options.state ?? "ok", clock()),
     data_dir: dataDir,
     notifier: "osascript",
+    notifications_on: true,
     loomwright: { status: "ok", install_path: "/Users/owner/.claude/plugins/cache/atelier/loomwright/17.22.0", plugin_version: "17.22.0", contract_schema_version: 1, host_switch: true },
   };
   let kernel: FixtureKernel | undefined;
@@ -300,6 +310,11 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
   const routes: Partial<Record<RouteKey, FixtureRoute>> = {
     "GET /status": () => ({ status: 200, body: cannedStatus() }),
     "GET /settings": settings,
+    "PUT /settings/notifications": ({ body }) => {
+      const { on } = body as NotificationsSwitch;
+      view = { ...view, notifications_on: on };
+      return { status: 200, body: { on } satisfies NotificationsSwitch };
+    },
     // The sidebar's Crew section reads these; nothing here is about them.
     "GET /agents": () => ({ status: 200, body: { agents: [] } }),
     "GET /approvals": () => ({ status: 200, body: { approvals: [] } }),
@@ -342,6 +357,7 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
         provider: change.state === undefined ? view.provider : providerOf(change.state, clock()),
         data_dir: change.data_dir ?? view.data_dir,
         notifier: change.notifier ?? view.notifier,
+        notifications_on: view.notifications_on ?? true,
         loomwright: change.loomwright ?? view.loomwright,
       };
       kernel?.appendEvent(event(kind, payload));

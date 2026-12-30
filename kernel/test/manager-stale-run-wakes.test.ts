@@ -23,6 +23,10 @@ import type { EventContext } from "../src/loop/types.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import { SessionManager } from "../src/sessions/index.js";
 import { Store } from "../src/store/index.js";
+import { removeSavedWorkspace } from "../src/console/workspaces.js";
+import { decideApproval, requestApproval } from "../src/approvals/store.js";
+import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
+import { questionAction, questionPayload } from "../src/sessions/owner-question.js";
 import { fakeSessions, makePluginDir, stubProvider } from "./session-fakes.js";
 
 const T0 = new Date("2026-12-10T12:00:00.000Z");
@@ -195,5 +199,52 @@ describe("a run wake whose state no longer holds starts no session", () => {
     const { id } = enqueueEvent(store, { kind: "message", payload: { text: "hello", agent: MANAGER } }, T0);
     await handle(id);
     expect(fakes.calls).toHaveLength(1);
+  });
+});
+
+// ---- D313: the project was removed meanwhile ----
+
+const T1 = new Date("2026-12-10T12:05:00.000Z");
+function second(): number {
+  const other = join(tmp, "work", "other");
+  mkdirSync(other, { recursive: true });
+  return Number(store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, 'o/other', ?, ?)").run(other, T0.toISOString(), T0.toISOString()).lastInsertRowid);
+}
+function runSession(status: string): number {
+  const id = Number(store.prepare("INSERT INTO sessions (agent, status, cwd) VALUES (?, ?, ?)").run(MANAGER, status, checkout).lastInsertRowid);
+  const payload = { agent: MANAGER, [AUTOMATE_RUN_KEY]: { kind: "backlog", checkout, repo: "o/r", workspace_id: ws, backlog: join(checkout, ".supervisor", "requirements", "x", "_BACKLOG.md") } };
+  const q = Number(store.prepare("INSERT INTO event_queue (kind, payload_json, status) VALUES ('message', ?, 'done')").run(JSON.stringify(payload)).lastInsertRowid);
+  store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: id }));
+  return id;
+}
+const Q = [{ question: "Keep it?", header: "AUT-SUMMARY", multiSelect: false, options: ["Keep summary", "Drop summary"].map((label) => ({ label, description: "" })) }];
+const wakes = (): { id: number; source_ref: string; status: string }[] => store.prepare<[], { id: number; source_ref: string; status: string }>("SELECT id, source_ref, status FROM event_queue WHERE source_ref LIKE 'lw-manager-question:%' ORDER BY id").all();
+
+describe("a Manager wake for a removed project's card", () => {
+  it("starts no session once the project is removed (the Manager has another project)", async () => {
+    expect(setQuestionSettings(store, ws, { allowed_kinds: ["AUT-SUMMARY"] }, CATALOG, T0)).toEqual({ ok: true });
+    ownRun("2026-12-10-120000-solo", "x", "running");
+    const other = second();
+    store.prepare("INSERT INTO loomwright_project_crew (workspace_id, manager, set_at) VALUES (?, ?, ?)").run(other, MANAGER, T0.toISOString());
+    requestApproval(store, { agent: MANAGER, sessionId: runSession("running"), action: questionAction(Q), payload: questionPayload(Q), source: "rail" }, T0);
+    wakeManagersOnRunEvents(store, T0, CATALOG);
+    expect(wakes()).toHaveLength(1);
+    removeSavedWorkspace(store, ws, T1);
+    await handle(wakes()[0]!.id);
+    expect(fakes.calls).toHaveLength(0);
+  });
+});
+
+describe("a card of a removed project's run, approved while it is removed", () => {
+  it("is said not to have run", async () => {
+    ownRun("2026-12-10-120000-solo", "x", "running");
+    const run = runSession("completed");
+    const card = requestApproval(store, { agent: MANAGER, sessionId: run, action: "git push", payload: { tool: "Bash", command: "git push -u origin x", cwd: checkout }, source: "rail" }, T0).id;
+    removeSavedWorkspace(store, ws, T1);
+    decideApproval(store, { id: card, decision: "once", by: "owner", client: "app" }, T1);
+    const q = store.prepare<[], { id: number; payload_json: string }>("SELECT id, payload_json FROM event_queue WHERE status = 'pending' ORDER BY id DESC LIMIT 1").get();
+    await handle(q!.id);
+    expect(fakes.calls).toHaveLength(0);
+    expect(store.prepare("SELECT title FROM notifications ORDER BY id DESC LIMIT 1").pluck().get()).toBe("Your decision changed nothing: its project was removed");
   });
 });

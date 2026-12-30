@@ -486,6 +486,8 @@ export interface AppliedModeReset extends KernelModeReset {
  */
 export function applyCockpitUpdate(store: Store, plan: CockpitUpdatePlan, now: Date): AppliedModeReset[] {
   const resets = resetBroadenedAutoModes(store, [...plan.broadened, ...plan.reconsent.map((c) => c.name)], now);
+  // D313: a removed project keeps its modes for Undo, so it is narrowed too, but there is nothing to tell about it.
   const pathOf = store.prepare<[number], string>("SELECT path FROM saved_workspaces WHERE id = ?").pluck();
-  return resets.map((r) => ({ ...r, path: pathOf.get(r.workspace_id) ?? null }));
+  const removed = store.prepare<[number], number>("SELECT 1 FROM removed_workspaces WHERE id = ?").pluck();
+  return resets.filter((r) => removed.get(r.workspace_id) === undefined).map((r) => ({ ...r, path: pathOf.get(r.workspace_id) ?? null }));
 }

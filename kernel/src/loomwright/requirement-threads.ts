@@ -19,6 +19,9 @@
 // - When the session ends, the turn row records its status and its final message (`reply`), then the meta mirror is
 //   fetched again so a publish shows in the lists. A kernel that stopped mid-turn leaves the row `running`: the next
 //   read closes it from its session's row as `lost` (its reply was never recorded).
+// - D313: a chat Studio stopped mid-turn goes on. Its interrupted session is resumed in place (`resumeSession`), told
+//   which words of the owner got no answer (`unheardNote`). Nothing does that by itself: the owner's next message does,
+//   or a step the owner approved whose one-shot grant is unspent (`releaseRelays`); a spent one is never asked for again.
 // - The owner's decision on a card one of the thread's sessions raised is recorded (`requirement_relays`). An approval
 //   starts the thread's next turn (`drainRequirementRelays`), once no turn runs; a denial waits for the owner's next
 //   message. That is the only turn the kernel starts without the owner's words, and only on the owner's decision.
@@ -246,36 +249,102 @@ function closeTurn(store: Store, turnId: number, status: TurnStatus, outcome: st
   });
 }
 
+/**
+ * D313: turn `turnId` never ran its approved steps, so they are told again: each decision it carried whose one-shot
+ * grant is unspent. One whose grant was spent ran, or may have, and stays told.
+ */
+function releaseRelays(store: Store, turnId: number): void {
+  store
+    .prepare<[number]>(
+      `UPDATE requirement_relays SET turn_id = NULL WHERE turn_id = ?
+        AND NOT EXISTS (SELECT 1 FROM events u WHERE u.kind = 'approval_used' AND json_extract(u.payload_json, '$.id') = requirement_relays.approval_id)`,
+    )
+    .run(turnId);
+}
+
+/** D313: Studio stopped during turn `t`. Its approved steps that did not run continue the conversation (`drainWaitingRelays`). */
+function loseTurn(store: Store, t: Pick<RequirementTurnRow, "id" | "thread_id">, outcome: string, at: string): void {
+  store.transaction(() => {
+    closeTurn(store, t.id, "lost", outcome, null, at);
+    releaseRelays(store, t.id);
+    noteWaits(store, t.thread_id, true, at);
+  });
+}
+
+/** Where a conversation goes on: in session `session` (`resume` when Studio stopped it mid-turn), or afresh (null) when none of its sessions got as far as a conversation. */
+interface GoesOnIn {
+  readonly session: number | null;
+  readonly resume: boolean;
+}
+
+function goesOnIn(deps: RequirementThreadDeps, turns: readonly RequirementTurnRow[]): GoesOnIn | { readonly why: string } {
+  for (const t of [...turns].reverse()) {
+    if (t.session_id === null) continue;
+    const s = deps.actions.sessions.getSession(t.session_id);
+    // Stopped before its conversation began: the one before it goes on.
+    if (s?.status === "interrupted" && !s.sdk_session_id) continue;
+    if (s === undefined || !hasEnded(s.status) || s.status === "abandoned") return { why: `the last session (${t.session_id}) is ${s?.status ?? "gone"} and can't be continued; start a new conversation` };
+    return { session: s.id, resume: s.status === "interrupted" };
+  }
+  return { session: null, resume: false };
+}
+
+/** The bubble of a turn the kernel started for an approved step starts so. */
+const RELAY_BUBBLE = "Approved in Studio: ";
+
+/** D313: the owner's words since the last answer that Studio's stop left without one, for the session that goes on; undefined with none. */
+function unheardNote(turns: readonly RequirementTurnRow[]): string | undefined {
+  const unheard: RequirementTurnRow[] = [];
+  for (const t of [...turns].reverse()) {
+    if (t.status !== "lost" && t.session_id !== null) break;
+    unheard.unshift(t);
+  }
+  if (!unheard.some((t) => t.status === "lost")) return undefined;
+  const words = unheard.filter((t) => !t.text.startsWith(RELAY_BUBBLE)).map((t) => t.text);
+  return [
+    "Studio stopped before your last answer was finished, so the owner has not seen it. A step you had begun may have finished: look before you do it again.",
+    ...(words.length === 0 ? [] : [`What the owner wrote and got no answer to:\n${words.join("\n\n")}`]),
+  ].join("\n");
+}
+
 const SESSION_TURN: Partial<Record<SessionStatus, TurnStatus>> = { completed: "done", stopped: "stopped" };
 
 /** Start one turn's session and watch its end. */
-async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow, turnId: number, prompt: string, continueFrom: number | null): Promise<ThreadAnswer> {
+async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow, turnId: number, prompt: string, from: GoesOnIn): Promise<ThreadAnswer> {
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
   const store = deps.actions.store;
   const at = (): string => deps.actions.now().toISOString();
   if (!shape.ok) {
     closeTurn(store, turnId, "failed", `${shape.error}: ${shape.message}`, null, at());
+    releaseRelays(store, turnId);
     return shape;
   }
   let handle: SessionHandle;
   try {
-    handle = await deps.actions.sessions.startSession({ ...shape.params, prompt, ...(continueFrom === null ? {} : { continueFrom }), startReason: { kind: "owner_chat", detail: { via: "requirements" } } });
+    if (from.resume && from.session !== null) {
+      const { effort, permissionMode, cwd, policy, claimHolder } = shape.params;
+      handle = await deps.actions.sessions.resumeSession(from.session, { prompt, effort, permissionMode, cwd, policy, ...(claimHolder === undefined ? {} : { claimHolder }) });
+    } else handle = await deps.actions.sessions.startSession({ ...shape.params, prompt, ...(from.session === null ? {} : { continueFrom: from.session }), startReason: { kind: "owner_chat", detail: { via: "requirements" } } });
   } catch (err) {
     const code = typeof (err as { code?: unknown }).code === "string" ? `${(err as { code: string }).code}: ` : "";
     const message = `${code}${errorMessage(err)}`;
     closeTurn(store, turnId, "failed", `session_not_started: ${message}`, null, at());
+    releaseRelays(store, turnId);
     return refuse("session_not_started", message);
   }
   store.prepare<[number, number]>("UPDATE requirement_turns SET session_id = ? WHERE id = ?").run(handle.id, turnId);
   liveHandles(store).add(handle.id);
   // Words were added to this turn, and another session answers it now.
   const replaced = (): boolean => getTurn(store, turnId).session_id !== handle.id;
+  let interrupted = false;
   void handle.done
     .then(async (status) => {
+      interrupted = status === "interrupted" || status === "orphaned";
       const reply = status === "completed" ? await handle.result.catch(() => null) : null;
       if (replaced()) return;
       // D266: a turn that ended without words has no reply to show, so it is never done. The owner can reply again.
-      if (status === "completed" && isSilent(reply)) closeTurn(store, turnId, "failed", "no reply came: the session ended without saying anything", null, at());
+      if (interrupted) loseTurn(store, { id: turnId, thread_id: thread.id }, `the session ended ${status}: Studio stopped while it ran`, at());
+      else if (status === "completed" && isSilent(reply)) closeTurn(store, turnId, "failed", "no reply came: the session ended without saying anything", null, at());
       else closeTurn(store, turnId, SESSION_TURN[status] ?? "failed", cutShortWords(store, handle.id) ?? `the session ended ${status}`, reply, at());
     })
     .catch((err: unknown) => (replaced() ? undefined : closeTurn(store, turnId, "failed", `session_error: ${errorMessage(err)}`, null, at())))
@@ -283,7 +352,8 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
       liveHandles(store).delete(handle.id);
       deps.metaFetch?.(thread.workspace_id);
       // D135: a decision that came in while this turn ran is the conversation's next turn.
-      void drainRequirementRelays(deps, thread.id).catch(() => undefined);
+      // Not while Studio is stopping: the due work asks once it runs again.
+      if (!interrupted) void drainRequirementRelays(deps, thread.id).catch(() => undefined);
     });
   return { ok: true, thread: getThread(store, thread.id) as RequirementThreadRow, turn: getTurn(store, turnId) };
 }
@@ -321,7 +391,7 @@ export async function startRequirementThread(deps: RequirementThreadDeps, input:
     const turnId = Number(store.prepare<[number, string, string]>("INSERT INTO requirement_turns (thread_id, text, status, started_at) VALUES (?, ?, 'running', ?)").run(threadId, text, now).lastInsertRowid);
     return { threadId, turnId };
   });
-  return runTurn(deps, getThread(store, threadId) as RequirementThreadRow, turnId, withChoicesNote(firstPrompt(text, brainstorm, refines, drafts)), null);
+  return runTurn(deps, getThread(store, threadId) as RequirementThreadRow, turnId, withChoicesNote(firstPrompt(text, brainstorm, refines, drafts)), { session: null, resume: false });
 }
 
 /** The owner replies in thread `threadId`: a new session continuing the last turn's conversation. */
@@ -337,12 +407,10 @@ export async function replyRequirementThread(deps: RequirementThreadDeps, input:
   const spoken = input.spoken === true;
   const turns = threadTurns(store, thread.id);
   if (turns.some((t) => t.status === "running")) return refuse("turn_running", "the product-owner is still working on the last message; answer its questions, or Stop it first");
-  const last = [...turns].reverse().find((t) => t.session_id !== null);
-  if (last === undefined || last.session_id === null) return refuse("not_continuable", "no earlier session of this conversation ran, so there is nothing to continue; start a new conversation");
-  const session = deps.actions.sessions.getSession(last.session_id);
-  if (session === undefined || !hasEnded(session.status) || session.status === "interrupted" || session.status === "orphaned") {
-    return refuse("not_continuable", `the last session (${last.session_id}) is ${session?.status ?? "gone"} and can't be continued; start a new conversation`);
-  }
+  const from = goesOnIn(deps, turns);
+  if ("why" in from) return refuse("not_continuable", from.why);
+  const first = turns[0];
+  if (first === undefined || (from.session === null && !turns.some((t) => t.status === "lost"))) return refuse("not_continuable", "no earlier session of this conversation ran, so there is nothing to continue; start a new conversation");
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
   if (!shape.ok) return shape;
   const now = deps.actions.now().toISOString();
@@ -353,8 +421,11 @@ export async function replyRequirementThread(deps: RequirementThreadDeps, input:
     if (spoken) markSpoken(store, id, deps.actions.now());
     return id;
   });
-  const prompt = replyPrompt(text, [...(pending.length === 0 ? [] : [relayNote(pending)]), ...(spoken ? [SPOKEN_TURN_NOTE] : [])]);
-  return runTurn(deps, thread, turnId, spoken ? prompt : withChoicesNote(prompt), last.session_id);
+  // Afresh, the command starts with the first message, so only what came after it is told again.
+  const unheard = unheardNote(from.session === null ? turns.slice(1) : turns);
+  const start = from.session === null ? [firstPrompt(first.text, thread.brainstorm === 1, thread.refines, draftsOfRow(thread.drafts_json))] : [];
+  const prompt = replyPrompt(text, [...start, ...(unheard === undefined ? [] : [unheard]), ...(pending.length === 0 ? [] : [relayNote(pending)]), ...(spoken ? [SPOKEN_TURN_NOTE] : [])]);
+  return runTurn(deps, thread, turnId, spoken ? prompt : withChoicesNote(prompt), from);
 }
 
 /** A reply's prompt: what the kernel says about it, then the owner's words. */
@@ -382,7 +453,7 @@ export function addToRequirementTurn(deps: RequirementThreadDeps, sessions: Pick
   // Its own conversation once that began, or else the one it was to go on in.
   const from = joined.begun ? joined.stopped : (turns.filter((t) => t.id < turn.id && t.session_id !== null).at(-1)?.session_id ?? null);
   const relays = store.prepare<[number], RequirementRelayRow>("SELECT * FROM requirement_relays WHERE turn_id = ? ORDER BY approval_id").all(turn.id);
-  const again = (): Promise<unknown> => runTurn(deps, thread, turn.id, replyPrompt(joined.text, [...(relays.length === 0 ? [] : [relayNote(relays)]), SPOKEN_TURN_NOTE, JOINED_TURN_NOTE]), from);
+  const again = (): Promise<unknown> => runTurn(deps, thread, turn.id, replyPrompt(joined.text, [...(relays.length === 0 ? [] : [relayNote(relays)]), SPOKEN_TURN_NOTE, JOINED_TURN_NOTE]), { session: from, resume: false });
   // It goes on in the stopped session's conversation, so that must have ended.
   void joined.ended.then(again, again).catch(() => undefined);
   return { ok: true, text: joined.text, restarts: joined.restarts };
@@ -463,7 +534,7 @@ function relayNote(rows: readonly RequirementRelayRow[]): string {
 
 /** The owner's bubble for an approval-relay turn. */
 function relayBubble(rows: readonly RequirementRelayRow[]): string {
-  return turnTextOf(`Approved in Studio: ${rows.map((r) => r.action).join("; ")}`);
+  return turnTextOf(`${RELAY_BUBBLE}${rows.map((r) => r.action).join("; ")}`);
 }
 
 function turnTextOf(text: string): string {
@@ -482,9 +553,9 @@ function noteWaits(store: Store, threadId: number, waits: boolean, at: string): 
   for (const r of rows) if ((r.waits === 1) !== waits) appendEvent(store, RELAY_WAITS_EVENT, NO_REF, { approval_id: r.approval_id, waits }, at);
 }
 
-/** The due work: asks again for each approved step that waits for its project. */
+/** The due work: asks again for each approved step that waits for its project, or that Studio's stop kept from running (D313). */
 export async function drainWaitingRelays(deps: RequirementThreadDeps): Promise<void> {
-  if (deps.actions.runWaits === undefined) return;
+  reconcileRequirementTurns(deps);
   const ids = deps.actions.store
     .prepare<[], number>(`SELECT DISTINCT r.thread_id FROM requirement_relays r JOIN requirement_threads t ON t.id = r.thread_id AND t.status = 'open' WHERE r.turn_id IS NULL AND r.decision = 'approved' AND ${RELAY_WAITS}`)
     .pluck()
@@ -506,10 +577,8 @@ export async function drainRequirementRelays(deps: RequirementThreadDeps, thread
   if (turns.some((t) => t.status === "running")) return undefined;
   const pending = pendingRelays(store, threadId);
   if (!pending.some((r) => r.decision === "approved")) return undefined;
-  const last = [...turns].reverse().find((t) => t.session_id !== null);
-  if (last === undefined || last.session_id === null) return undefined;
-  const session = deps.actions.sessions.getSession(last.session_id);
-  if (session === undefined || !hasEnded(session.status) || session.status === "interrupted" || session.status === "orphaned") return undefined;
+  const from = goesOnIn(deps, turns);
+  if ("why" in from || from.session === null) return undefined;
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
   if (!shape.ok) {
     noteWaits(store, threadId, shape.error === "project_busy", deps.actions.now().toISOString());
@@ -526,7 +595,8 @@ export async function drainRequirementRelays(deps: RequirementThreadDeps, thread
     return { id, rows };
   });
   if (turnId === undefined) return undefined;
-  return runTurn(deps, thread, turnId.id, withChoicesNote(relayNote(turnId.rows)), last.session_id);
+  const unheard = unheardNote(turns);
+  return runTurn(deps, thread, turnId.id, withChoicesNote([...(unheard === undefined ? [] : [unheard]), relayNote(turnId.rows)].join("\n\n")), from);
 }
 
 /** The owner closes thread `threadId` (kept, never deleted). Refused while a turn runs. */
@@ -568,12 +638,12 @@ export function reconcileRequirementTurns(deps: RequirementThreadDeps): void {
   const now = deps.actions.now();
   for (const t of store.prepare<[], RequirementTurnRow>("SELECT * FROM requirement_turns WHERE status = 'running'").all()) {
     if (t.session_id === null) {
-      if (now.getTime() - Date.parse(t.started_at) > STARTING_GRACE_MS) closeTurn(store, t.id, "lost", "no session was recorded for this turn (Studio stopped while starting it)", null, now.toISOString());
+      if (now.getTime() - Date.parse(t.started_at) > STARTING_GRACE_MS) loseTurn(store, t, "no session was recorded for this turn (Studio stopped while starting it)", now.toISOString());
       continue;
     }
     const s = deps.actions.sessions.getSession(t.session_id);
-    if (s === undefined) closeTurn(store, t.id, "lost", `session ${t.session_id} is gone`, null, now.toISOString());
-    else if (hasEnded(s.status) && !liveHandles(store).has(t.session_id)) closeTurn(store, t.id, "lost", `the session ended ${s.status} while Studio was not recording it, so its reply was lost`, null, now.toISOString());
+    if (s === undefined) loseTurn(store, t, `session ${t.session_id} is gone`, now.toISOString());
+    else if (hasEnded(s.status) && !liveHandles(store).has(t.session_id)) loseTurn(store, t, `the session ended ${s.status} while Studio was not recording it, so its reply was lost`, now.toISOString());
   }
 }
 
@@ -622,7 +692,7 @@ function summaryOf(store: Store, t: RequirementThreadRow): ThreadSummary {
     updated_at: t.updated_at,
     turns: turns.length,
     last_turn: turns.at(-1)?.status ?? null,
-    session_ids: turns.flatMap((x) => (x.session_id === null ? [] : [x.session_id])),
+    session_ids: [...new Set(turns.flatMap((x) => (x.session_id === null ? [] : [x.session_id])))],
     draft_paths: draftsOfRow(t.drafts_json),
   };
 }

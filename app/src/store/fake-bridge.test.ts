@@ -21,7 +21,7 @@ describe("fakeBridge", () => {
     const { bridge } = fakeBridge();
     const before = await bridge.prefs?.get();
     // @ts-expect-error not one of the two places a browser task works in
-    expect(await bridge.prefs?.set({ browserTasks: "corner", notifications: false })).toEqual(before);
+    expect(await bridge.prefs?.set({ browserTasks: "corner", theme: "dark" })).toEqual(before);
     expect(await bridge.prefs?.set({ browserTasks: "window" })).toEqual({ ...before, browserTasks: "window" });
   });
 });

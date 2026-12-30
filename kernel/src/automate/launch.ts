@@ -903,6 +903,7 @@ function retargetAnswer(store: Store, sessions: EventSessions, eventId: number, 
         source: RUN_ANSWER_SOURCE,
         title: `An answer to run ${runId ?? "?"}'s question could not be delivered`.slice(0, MAX_NOTIFICATION_TITLE),
         body: [`Session ${from.session} was answered after the run went on in session ${newest}, and ${why}.`, "Reply on the run with the answer if it still applies. The answer:", from.prompt].join("\n").slice(0, MAX_NOTIFICATION_BODY),
+        about: { checkout, run: runId },
       },
       at,
     );
@@ -923,13 +924,13 @@ function retargetAnswer(store: Store, sessions: EventSessions, eventId: number, 
 }
 
 /** D111: one `run_answer_retargeted` event and one owner notification for a started re-target. It never throws: the session has started. */
-function recordRetargeted(store: Store, eventId: number, sessionId: number, taskId: number | null, r: { readonly from: number; readonly to: number; readonly run_id: string | null }): void {
+function recordRetargeted(store: Store, eventId: number, sessionId: number, taskId: number | null, r: { readonly from: number; readonly to: number; readonly run_id: string | null; readonly checkout: string }): void {
   try {
     const at = new Date();
     appendEvent(store, RUN_ANSWER_RETARGETED_EVENT, { sessionId, taskId }, { run_id: r.run_id, from_session: r.from, to_session: r.to, queue_id: eventId, session: sessionId }, at.toISOString());
     recordNotification(
       store,
-      { source: RUN_ANSWER_SOURCE, title: `Run ${r.run_id ?? "?"}: an answer went to its newest session`.slice(0, MAX_NOTIFICATION_TITLE), body: `The answer to session ${r.from}'s question arrived after the run went on in session ${r.to}, so it continues session ${r.to} (now session ${sessionId}).` },
+      { source: RUN_ANSWER_SOURCE, title: `Run ${r.run_id ?? "?"}: an answer went to its newest session`.slice(0, MAX_NOTIFICATION_TITLE), body: `The answer to session ${r.from}'s question arrived after the run went on in session ${r.to}, so it continues session ${r.to} (now session ${sessionId}).`, about: { checkout: r.checkout, run: r.run_id } },
       at,
     );
   } catch {
@@ -980,7 +981,18 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
     played = { playbook, pb, caller };
   } else {
     const refused = pageRunRefusal(store, run.workspace_id, run.agent, run.checkout);
-    if (refused !== undefined) return skip(refused);
+    if (refused !== undefined) {
+      // D313: the owner decided a card of a removed project's run: say that nothing came of it.
+      if (queuedContinuation !== undefined && refused.startsWith("workspace_not_saved:")) {
+        const { path } = store.prepare<[number], { path: string }>("SELECT path FROM removed_workspaces WHERE id = ?").get(run.workspace_id) ?? { path: run.checkout };
+        recordNotification(
+          store,
+          { source: RUN_ANSWER_SOURCE, title: "Your decision changed nothing: its project was removed", body: `Session ${queuedContinuation.session} waited for it, but its run can't go on while ${path} is removed from Studio.`.slice(0, MAX_NOTIFICATION_BODY) },
+          new Date(),
+        );
+      }
+      return skip(refused);
+    }
   }
 
   const read = readAgentSettings(store.dataDir, run.agent);
@@ -1262,7 +1274,7 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   if (runPolicy.loomwrightLaneCoordinator === true) linkAtStart(store, run, checkout, continuation?.session, handle.id, taskId);
   // 28l: one event per run session started or resumed with the claim off (a resume or continuation records its own), so Tasks reads a skipped claim, never a broken one.
   if (claimOff !== undefined) recordClaimSkipped(store, handle.id, taskId, run.repo, claimOff);
-  if (retargeted !== undefined) recordRetargeted(store, ctx.event.id, handle.id, taskId, retargeted);
+  if (retargeted !== undefined) recordRetargeted(store, ctx.event.id, handle.id, taskId, { ...retargeted, checkout });
   // 27a: the run session inherits the kernel's env (the manager sets no PATH of its own), so the kernel's PATH is the run's.
   if (declared !== undefined) recordDeclaredChecks(store, handle.id, taskId, run, checkout, declared, process.env.PATH);
   return { session_id: handle.id, ...(releasedLockOf === undefined ? {} : { released_lock_of: releasedLockOf }), ...(comment === undefined ? {} : { comment }) };

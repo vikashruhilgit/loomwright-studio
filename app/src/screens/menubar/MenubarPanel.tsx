@@ -66,7 +66,7 @@ export function newAboveText(count: number): string {
 export const RECENT_EMPTY_TEXT = "No notifications yet";
 
 /** The kernel's closed set of delivery statuses (`NOTIFICATION_STATUSES` in `kernel/src/notifications/record.ts`, pinned by `kernel-mirror.test.ts`). */
-export type DeliveryStatus = "pending" | "delivered" | "failed" | "unsupported";
+export type DeliveryStatus = "pending" | "delivered" | "failed" | "unsupported" | "not_shown";
 
 /**
  * Each delivery status's dot; the status word is always the meta line and the
@@ -81,6 +81,7 @@ export const DELIVERY_DOTS: Readonly<Record<DeliveryStatus, StatusState>> = Obje
   delivered: "idle",
   failed: "failed",
   unsupported: "paused",
+  not_shown: "idle",
 });
 
 function isDeliveryStatus(status: string): status is DeliveryStatus {
@@ -102,7 +103,7 @@ export function ageText(iso: string, now: number): string {
 
 /** One Recent row: the title as subject, the delivery status (and the kernel's detail) as meta, the age aside. Kernel text through `printable`. */
 export function recentItem(row: NotificationRow, now: number): ListDataItem {
-  const word = printable(row.delivery_status);
+  const word = row.delivery_status === "not_shown" ? "not shown" : printable(row.delivery_status);
   return {
     kind: "data",
     key: String(row.id),

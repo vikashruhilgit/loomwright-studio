@@ -7,7 +7,7 @@
 // children through `printable`, never markup, and no link inside it can be clicked.
 import type { ReactNode } from "react";
 import type { Approval, EmailFailureReason, StudioBridge } from "../../api/contract";
-import { openExternalUrl } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import { gmailAccountHash } from "../integrations/gmail-link";
 import { CheckGlyph, ExternalGlyph, ExternalLink, WarnGlyph } from "../integrations/parts";
 import { Button } from "../../components/Button/Button";
@@ -211,7 +211,7 @@ function EndedBand({ ended, email }: { readonly ended: NonNullable<Approval["ema
 /** Opens a page of the owner's Gmail in their browser. */
 export function OpenInGmail({ api, url, children }: { readonly api: StudioBridge; readonly url: string; readonly children: ReactNode }) {
   return (
-    <Button variant="secondary" icon={<ExternalGlyph />} onClick={() => void openExternalUrl(api, url)} data-testid="email-open">
+    <Button variant="secondary" icon={<ExternalGlyph />} onClick={() => void openLink(api, url)} data-testid="email-open">
       {children}
     </Button>
   );

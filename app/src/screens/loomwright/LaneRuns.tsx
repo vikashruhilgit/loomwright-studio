@@ -20,7 +20,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { countText } from "../../components/format";
-import { openExternalUrl } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import { safe } from "../settings/model";
 import { EarlierTries, foldTries, putOffWords } from "./lane-tries";
 import { answerLane, readLanes, usePolledRead } from "./cockpit-api";
@@ -51,6 +51,7 @@ const STOP_WORDS: Readonly<Record<string, string>> = Object.freeze({
   term_sent: "asked to stop, still running",
   not_running: "was not running",
   failed: "could not be stopped",
+  started_again: "was started again after the stop, and left running",
 });
 
 /** Why the last stop ran, in words. */
@@ -63,7 +64,7 @@ const WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
 
 /**
  * A PR link only for a github.com pull request URL; anything else is text. S11: a click opens it in the browser through
- * `openExternalUrl` (the main process's allowlisted channel), as `integrations/parts.tsx` `ExternalLink` does: the window
+ * `openLink` (the main process's allowlisted channel), as `integrations/parts.tsx` `ExternalLink` does: the window
  * denies every new window and navigation (`lockDown`), so a plain new-window anchor did nothing.
  */
 export function PrLink({ api, pr }: { readonly api: StudioBridge; readonly pr: string | null }) {
@@ -75,7 +76,7 @@ export function PrLink({ api, pr }: { readonly api: StudioBridge; readonly pr: s
         href={pr}
         onClick={(event) => {
           event.preventDefault();
-          void openExternalUrl(api, pr);
+          void openLink(api, pr);
         }}
       >
         {`PR #${pr.slice(pr.lastIndexOf("/") + 1)}`}

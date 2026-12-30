@@ -3,12 +3,13 @@
 // is set up and sets no policy. Every gui route is an owner route that needs the
 // API token: none sets `unauthenticated`. The route is read-only: nothing is written.
 //
-//   GET /settings                {provider, providers, provider_source, pending_provider, data_dir, notifier, loomwright, wright_tools, build}
+//   GET /settings                {provider, providers, provider_source, pending_provider, data_dir, notifier, notifications_on, loomwright, wright_tools, build}
 //   PUT /settings/auth-provider  {provider}  the owner's choice of provider (D42)
 //   PUT /settings/api-key        {key}       store the owner's API key in the Keychain (D42)
 //   PUT /settings/runs-auth-provider {provider|null}  the provider Loomwright's runs use (lq8, D60)
+//   PUT /settings/notifications  {on}        the owner's switch for every pop-up (D313); a session's write is refused
 //
-// The two PUTs are the owner's own settings, made in the app: the key is
+// The auth PUTs are the owner's own settings, made in the app: the key is
 // written to the Keychain and never echoed, logged or put in an event. A switch
 // is refused while a session runs (it restarts the kernel), while a flag or env
 // var overrides the choice, or while the chosen provider has no usable
@@ -56,6 +57,7 @@ import { KERNEL_TOOL_PREFIX, TOOL_JOBS, catalogueTool } from "../features/catalo
 import { slackBuildClientId } from "../integrations/mcp/slack.js";
 import { host } from "../host/current.js";
 import type { NotifierChoice } from "../notifications/notifier.js";
+import { notificationsOn, setNotifications } from "../notifications/switch.js";
 import type { GuiPart } from "./types.js";
 import { words } from "../host/words.js";
 
@@ -119,6 +121,7 @@ async function settings(req: ContributedRouteRequest): Promise<ContributedRouteR
       runs_provider: runsProviderView(req),
       data_dir: req.store.dataDir,
       notifier: notifierKindOf(host().notices.choice()),
+      notifications_on: notificationsOn(req.store.dataDir),
       loomwright,
       wright_tools: wrightTools(req),
       build: { slack_app: slackBuildClientId() !== undefined },
@@ -333,11 +336,24 @@ function storeKey(auth: NonNullable<ContributedRouteRequest["auth"]>, secret: st
   }
 }
 
+/** D313: `PUT /settings/notifications {on}`: the owner's switch for every pop-up. Answers `{on}` as it stands now. */
+async function putNotifications(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const on = typeof req.body === "object" && req.body !== null ? (req.body as { on?: unknown }).on : undefined;
+  if (typeof on !== "boolean") return { status: 400, body: { error: "invalid_body", message: "the body is {on}, true or false" } };
+  return { status: 200, body: { on: setNotifications(req.store, on, req.now()) } };
+}
+
+/** Whether `method path` writes the switch: refused to a session the kernel started. */
+export function isNotificationsWrite(method: string | undefined, path: string): boolean {
+  return method === "PUT" && /^\/settings\/notifications\/?$/.test(path);
+}
+
 export const settingsRoutes: readonly ContributedRoute[] = Object.freeze([
   Object.freeze({ method: "GET", path: "/settings", handler: settings }),
   Object.freeze({ method: "PUT", path: "/settings/auth-provider", handler: chooseProvider }),
   Object.freeze({ method: "PUT", path: "/settings/api-key", handler: setApiKey }),
   Object.freeze({ method: "PUT", path: "/settings/runs-auth-provider", handler: chooseRunsProvider }),
+  Object.freeze({ method: "PUT", path: "/settings/notifications", handler: putNotifications }),
 ]);
 
 export const settingsPart: GuiPart = Object.freeze({

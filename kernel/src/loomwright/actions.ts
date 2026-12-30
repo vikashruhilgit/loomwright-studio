@@ -4,7 +4,7 @@
 // What is an action (AC6). Every command the resolved contract lists and every guarded action it declares
 // (`resolveCockpitContract`, `./cockpit-contract.ts`) is one; Studio adds none (`cockpitActionsOf`). An action the
 // contract no longer lists is inert: a start answers `action_unknown` and nothing runs, and its stored mode row is
-// kept (nothing here deletes a mode row; only removing the workspace does, `deleteLoomwrightCockpitRows`).
+// kept (nothing deletes a mode row; a removed workspace keeps its own, D313).
 //
 // Who sets a mode (AC7). Only the owner, through `setCockpitMode`, which the owner console route calls
 // (`set_by = 'owner'`). The kernel only ever narrows one (lc-4): `resetBroadenedAutoModes` sets an `auto` mode back
@@ -104,6 +104,7 @@ import { isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
+import { foldEvents } from "../store/since-event.js";
 import type { Store } from "../store/store.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { workHome } from "../sessions/work-user.js";
@@ -494,8 +495,8 @@ export interface CockpitActionDeps {
   readonly now: () => Date;
   /** The workspace and its resolved cockpit, or why there is none (`workspace_unknown`, an install that does not resolve). */
   readonly targetOf: (workspaceId: number) => CockpitTarget | { readonly error: string; readonly message: string };
-  /** The session manager's start and read (type only: never imported here). */
-  readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
+  /** The session manager's start, resume and read (type only: never imported here). */
+  readonly sessions: Pick<EventSessions, "startSession" | "resumeSession" | "getSession">;
   /** D259: why nothing without a box may start in this checkout now, or `undefined`. Absent: nothing waits. */
   readonly runWaits?: (checkout: string) => string | undefined;
   /** Wright's model and permission mode, read at each command start (the owner's settings); `undefined` starts nothing. */
@@ -700,11 +701,12 @@ export function singleDrainRefusal(deps: CockpitActionDeps, target: CockpitTarge
   if (summarizeRuns(read).state === "live") return { error: "run_live", message: "a Loomwright run is live in this workspace; an exclusive action waits until it ends" };
   const exclusive = cockpitActionsOf(target.contract).filter((a) => a.exclusive).map((a) => a.name);
   const running = deps.store
-    .prepare<[number, number, string], number>(
-      "SELECT id FROM loomwright_action_runs WHERE workspace_id = ? AND status = 'running' AND id <> ? AND action IN (SELECT value FROM json_each(?)) LIMIT 1",
+    .prepare<[number, string, number, string], number>(
+      // D313: one still going from before the folder was removed and added again holds it too.
+      "SELECT id FROM loomwright_action_runs WHERE (workspace_id = ? OR workspace_id IN (SELECT id FROM removed_workspaces WHERE path = ?)) AND status = 'running' AND id <> ? AND action IN (SELECT value FROM json_each(?)) LIMIT 1",
     )
     .pluck()
-    .get(target.workspace.id, selfRun ?? 0, JSON.stringify(exclusive));
+    .get(target.workspace.id, target.workspace.path, selfRun ?? 0, JSON.stringify(exclusive));
   if (running !== undefined) return { error: "run_live", message: `a cockpit run of an exclusive action is still running in this workspace (run ${running})` };
   return undefined;
 }
@@ -1334,20 +1336,21 @@ function chainTipOf(store: Store, runId: number): LoomwrightActionRunRow | undef
  */
 export function continueRelayedCockpitRuns(deps: CockpitActionDeps): LoomwrightActionRunRow[] {
   const store = deps.store;
-  const relayed = store
-    .prepare<[string, string], { approval_id: number; run_id: number }>(
-      `SELECT json_extract(e.payload_json, '$.approval_id') AS approval_id, json_extract(e.payload_json, '$.run_id') AS run_id FROM events e
-        WHERE e.kind = ? AND json_extract(e.payload_json, '$.decision') = 'approved'
-          AND NOT EXISTS (SELECT 1 FROM events c WHERE c.kind = ? AND json_extract(c.payload_json, '$.approval_id') = json_extract(e.payload_json, '$.approval_id'))
-        ORDER BY e.id`,
-    )
-    .all(ACTION_RELAY_EVENT, ACTION_CONTINUED_EVENT);
+  // The approved relayed cards no run has taken up, by card. A card is taken up once and never relayed again after it.
+  const waiting = foldEvents(store, "relayed-cards", [ACTION_RELAY_EVENT, ACTION_CONTINUED_EVENT], () => ({ open: new Map<number, number>(), taken: new Set<number>() }), (state, e) => {
+    const p = JSON.parse(e.payload_json) as { approval_id?: unknown; run_id?: unknown; decision?: unknown };
+    if (typeof p.approval_id !== "number") return;
+    if (e.kind === ACTION_CONTINUED_EVENT) {
+      state.taken.add(p.approval_id);
+      state.open.delete(p.approval_id);
+    } else if (p.decision === "approved" && typeof p.run_id === "number" && !state.taken.has(p.approval_id)) state.open.set(p.approval_id, p.run_id);
+  }).open;
   const chains = new Map<number, { tip: LoomwrightActionRunRow; approvals: number[] }>();
-  for (const r of relayed) {
-    const tip = chainTipOf(store, r.run_id);
+  for (const [approvalId, runId] of [...waiting]) {
+    const tip = chainTipOf(store, runId);
     if (tip === undefined) continue;
     const chain = chains.get(tip.id) ?? { tip, approvals: [] };
-    chain.approvals.push(r.approval_id);
+    chain.approvals.push(approvalId);
     chains.set(tip.id, chain);
   }
   const out: LoomwrightActionRunRow[] = [];
@@ -1810,7 +1813,7 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
       reviseOutcome(store, p.action_run, outcome);
     });
     try {
-      recordNotification(store, { source: RUN_JOIN_SOURCE, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: body.slice(0, MAX_NOTIFICATION_BODY) }, deps.now());
+      recordNotification(store, { source: RUN_JOIN_SOURCE, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: body.slice(0, MAX_NOTIFICATION_BODY), about: { project: run.workspace_id } }, deps.now());
     } catch (err) {
       try {
         // It carries the try's own `retry`, so the last event still reads as the settled try (never a pre-D183 row).

@@ -89,22 +89,157 @@
   gap: var(--space-2);
 }
 
-/* The strip */
+/* The talk (D310): in the bottom bar, or in its own slim row above it. */
 .talk-strip {
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) auto;
-  gap: var(--space-3);
+  position: relative;
+  display: flex;
   align-items: center;
-  min-height: 104px;
-  padding: var(--space-3) var(--space-5);
+  min-width: 0;
+}
+/* It comes from where it was, shortly. While it is dragged it follows. The row never goes lower than the bar under it is high:
+   past the window's edge it would make the window scroll. */
+@media (prefers-reduced-motion: no-preference) {
+  .talk-strip[data-moved] {
+    animation: talk-moved 140ms var(--ease-standard) 1;
+  }
+  .talk-strip[data-dragged] {
+    transform: translateY(min(var(--talk-drag, 0px), var(--row-height)));
+  }
+}
+@keyframes talk-moved {
+  from {
+    transform: translateY(var(--talk-from));
+  }
+}
+.talk-strip[data-dragged] {
+  z-index: 6;
+  cursor: grabbing;
+}
+.talk-bar {
+  /* The room between the bar's icons. The words give way first; the buttons and "Muted" never do. */
+  --talk-from: -30px;
+  flex: 1 1 0;
+  min-width: min-content;
+  gap: var(--space-1);
+  height: 26px;
+  margin: 0 var(--space-2);
+  padding: 0 var(--space-1) 0 10px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+}
+.talk-row {
+  --talk-from: var(--row-height);
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: 0 var(--space-3);
   border-top: 1px solid var(--hairline);
   background: var(--surface);
 }
-.talk-strip[data-tone="danger"] {
+.talk-row[data-tone="danger"] {
   background: var(--danger-soft);
 }
-.talk-strip[data-tone="held"] {
+.talk-bar[data-tone="held"],
+.talk-bar[data-muted],
+.talk-row[data-tone="held"],
+.talk-row[data-muted] {
   background: var(--surface-sunken);
+}
+.talk-row .wright-figure {
+  width: 42px;
+}
+.talk-says {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: min-content;
+}
+.talk-says > .talk-state {
+  flex: none;
+}
+/* The line that moves the talk. The button reaches over the edge, so the way to the arrow never leaves the talk. */
+.dock-btn.talk-move,
+.dock-btn.talk-move:hover {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% - 6px);
+  left: 50%;
+  width: 52px;
+  height: 7px;
+  background: none;
+  transform: translateX(-50%);
+}
+.talk-tab {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--on-accent);
+  transform: translateX(-50%);
+}
+.talk-tab svg {
+  display: none;
+}
+.talk-strip:is(:hover, [data-dragged], :has(:focus-visible)) .talk-move {
+  height: 26px;
+}
+.talk-strip:is(:hover, [data-dragged], :has(:focus-visible)) .talk-tab {
+  bottom: 9px;
+  width: 38px;
+  height: 15px;
+  border-radius: 7px 7px 0 0;
+  background: var(--accent);
+}
+.talk-strip:is(:hover, [data-dragged], :has(:focus-visible)) .talk-tab svg {
+  display: block;
+}
+.talk-row:is(:hover, [data-dragged], :has(:focus-visible)) .talk-tab {
+  bottom: 6px;
+}
+/* A page of Studio's browser lies over everything of the window, so there the arrow stays on the talk. */
+.window:has(.browser-live[data-there], .own-page[data-there]) .talk-strip:is(:hover, [data-dragged], :has(:focus-visible)) .talk-move {
+  bottom: calc(100% - 16px);
+  height: 16px;
+}
+.window:has(.browser-live[data-there], .own-page[data-there]) .talk-strip:is(:hover, [data-dragged], :has(:focus-visible)) .talk-tab {
+  bottom: 0;
+}
+.talk-acts {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+}
+.talk-acts .dock-btn {
+  width: 26px;
+  color: var(--ink);
+}
+.talk-row .talk-acts .dock-btn {
+  width: 28px;
+  height: 26px;
+}
+.talk-acts .dock-btn:hover {
+  background: var(--border);
+}
+/* The last ones are near the window's edge: their words open leftwards. */
+.talk-row .talk-acts .dock-btn:hover::after,
+.talk-row .talk-acts .dock-btn:focus-visible::after {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+.talk-mute[data-off],
+.talk-acts .talk-mute[data-off],
+.talk-acts .talk-mute[data-off]:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.talk-mute[aria-disabled] {
+  color: var(--ink-disabled);
 }
 .talk-wright {
   padding: 0;
@@ -138,14 +273,8 @@
   color: var(--ink);
   font-weight: 600;
 }
-.talk-strip[data-tone="danger"] .talk-state b {
+.talk-row[data-tone="danger"] .talk-state b {
   color: var(--danger);
-}
-.talk-with {
-  margin: 0;
-  color: var(--ink-secondary);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
 }
 /* A talk in a requirement chat's own message box (D281). */
 .talking-box {
@@ -176,17 +305,48 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Two lines: a long answer is read in Chat, and the screen above keeps its room. */
+/* One line in the bar. The row has two, and as many as it takes for what has to be read. A long answer is read in Chat. */
 .talk-words {
-  display: -webkit-box;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
-  max-width: 68ch;
-  margin: 2px 0 0;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.talk-bar .talk-words {
+  /* So its own length doesn't count for the least the bar needs. */
+  width: 0;
+  flex: 1 1 0;
+}
+.talk-row .talk-words {
+  display: -webkit-box;
+  max-width: 90ch;
   overflow-wrap: anywhere;
+  white-space: normal;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+/* To be read: what it is and what to say on one line, and all of the words under it. */
+.talk-row[data-reads] .talk-says {
+  flex-wrap: wrap;
+  row-gap: 0;
+  min-width: 0;
+  padding: var(--space-1) 0;
+}
+.talk-row[data-reads] .talk-words {
+  display: block;
+  flex: 1 0 100%;
+}
+.talk-row[data-reads] .talk-says > .talk-hint {
+  order: 0;
+}
+.talk-row .talk-says > .talk-hint {
+  order: 1;
+  flex: 0 100 auto;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
 }
 /* The time to say the phrase, or to stop it, running out. It says nothing the words don't. */
 .talk-left {

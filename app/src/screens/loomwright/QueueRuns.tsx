@@ -9,7 +9,7 @@
 import { useLayoutEffect } from "react";
 import type { LoomwrightAutomateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
-import { openExternalUrl } from "../integrations/actions";
+import { openLink } from "../../shell/open-link";
 import { safe } from "../settings/model";
 import { readAutomateRuns, usePolledRead } from "./cockpit-api";
 import { Chevron, Note, ReadNote } from "./parts";
@@ -47,7 +47,7 @@ function ItemRow({ api, workspace, runId, row }: { readonly api: StudioBridge; r
         <span className="loomwright-item-evidence" data-testid="loomwright-queue-item-prs">
           {item.prs.map((pr) => (
             <span key={pr.url} className="loomwright-copyable">
-              <button type="button" className="loomwright-link" title={safe(pr.url)} onClick={() => void openExternalUrl(api, pr.url)}>
+              <button type="button" className="loomwright-link" title={safe(pr.url)} onClick={() => void openLink(api, pr.url)}>
                 {pr.kind === "wave" ? `Wave PR #${pr.number}` : `PR #${pr.number}`}
               </button>
               <CopyButton value={pr.url} what="PR link" quiet />

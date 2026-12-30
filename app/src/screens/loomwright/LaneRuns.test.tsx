@@ -217,7 +217,7 @@ describe("the Queue tab's lanes", () => {
     const fake = fakeBridge();
     const r = laneRun({
       not_cli_login: [{ lane: "L2", api_key_source: "ANTHROPIC_API_KEY" }],
-      last_stop: { at: "t", why: "stop_all", lanes: [{ lane: "L1", outcome: "stopped", detail: "lane-remove: refused — L1 — dirty working tree" }, { lane: "L2", outcome: "removed", detail: "" }] },
+      last_stop: { at: "t", why: "stop_all", lanes: [{ lane: "L1", outcome: "stopped", detail: "lane-remove: refused — L1 — dirty working tree" }, { lane: "L2", outcome: "removed", detail: "" }, { lane: "L3", outcome: "started_again", detail: "" }] },
     });
     fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [r] }));
     fake.route("POST /loomwright/workspaces/:id/lanes/answer", () => refused(409, "question_not_pending", "L2 has no pending question toolu_9"));
@@ -225,7 +225,8 @@ describe("the Queue tab's lanes", () => {
     expect((await screen.findByTestId("loomwright-lane-auth")).textContent).toBe("L2 (ANTHROPIC_API_KEY) ran on a key, not the CLI login, so Studio stopped this run.");
     const stop = screen.getByTestId("loomwright-lane-stop");
     expect(stop.textContent).toMatch(/Last stop \(Stop all\)/);
-    expect(within(stop).getAllByTestId("loomwright-lane-stop-outcome").map((o) => o.getAttribute("data-outcome"))).toEqual(["stopped", "removed"]);
+    expect(within(stop).getAllByTestId("loomwright-lane-stop-outcome").map((o) => o.getAttribute("data-outcome"))).toEqual(["stopped", "removed", "started_again"]);
+    expect(stop.textContent).toContain("L3 was started again after the stop, and left running");
     expect(stop.textContent).toMatch(/kept its work; it can be continued/);
     fireEvent.click(screen.getByText("Plan A"));
     await waitFor(() => expect(screen.getAllByRole("alert").some((a) => /no pending question/.test(a.textContent ?? ""))).toBe(true));

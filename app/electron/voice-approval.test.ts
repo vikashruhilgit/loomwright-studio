@@ -36,8 +36,10 @@ async function setup(cards: Record<number, Card> = { 7: { voice: true, email: tr
     const answer = line ?? (o.t === "ring" ? { t: "voice", s: ears_.tone, n: o.n } : o.t === "watched" ? ears_.answer(o.n) : undefined);
     if (answer !== undefined) void Promise.resolve().then(() => on?.line(JSON.stringify(answer)));
   };
+  let speaker: Parameters<Ears["speak"]>[0] | undefined;
   const ears: Ears = {
     problem: () => null,
+    speak: (given) => ((speaker = given), { close: () => void (speaker = undefined), tell: (line) => (JSON.parse(line).t === "voice" ? undefined : void voice.push(JSON.parse(line))) }),
     open: (given) => ((on = given), { close: () => void (on = undefined), tell: (line) => (JSON.parse(line).t === "voice" ? undefined : void voice.push(JSON.parse(line)), heard(JSON.parse(line))) }),
   };
   const ok = (body: unknown): ApiResult<unknown> => ({ ok: true, status: 200, body });
@@ -69,6 +71,8 @@ async function setup(cards: Record<number, Card> = { 7: { voice: true, email: tr
     talk,
     started,
     mic: () => on !== undefined,
+    /** A line from the helper that only speaks, while the owner is muted. */
+    muted: async (o: unknown) => (speaker?.line(JSON.stringify(o)), settle()),
     approval,
     told,
     calls,
@@ -898,4 +902,38 @@ it("a cough while the cards are fetched doesn't lose them", async () => {
 it("a text keeps every word when it is cut into sentences", () => {
   const text = 'Hi Ana,\nSaturday works. "Really?" Yes, at 10.30 a.m. See you\n\nVik';
   expect(linesOf(text).join(" ")).toBe(text.replace(/\s+/g, " "));
+});
+
+describe("muted (D310)", () => {
+  it("while the card is read, the phrase is waited for or can be called off, a mute leaves the card waiting", async () => {
+    for (const at of ["read", "listen", "stop"] as const) {
+      const t = await setup();
+      if (at === "read") void t.approval.cards({ message: 3 });
+      else await t.listening();
+      await t.settle();
+      if (at === "stop") await t.say(PHRASE);
+      t.talk.mute();
+      expect(t.mic()).toBe(false);
+      for (const text of [PHRASE, "yes"]) await t.muted({ t: "turn", text });
+      await t.settle(LISTEN_MS + STOP_MS + AFTER_MS + 60_000);
+      expect(t.calls).not.toContain("finish");
+      expect(t.states().at(-1)).toBe("over ended");
+      expect(t.calls.filter((c) => c === "stop").length).toBe(1);
+    }
+  });
+
+  it("said, it is acted on, and neither a try nor a yes", async () => {
+    for (const at of ["read", "listen", "stop"] as const) {
+      const t = await setup();
+      if (at === "read") void t.approval.cards({ message: 3 });
+      else await t.listening();
+      await t.settle();
+      if (at === "stop") await t.say(PHRASE);
+      await t.say("Mute.");
+      await t.settle(STOP_MS + AFTER_MS + 1_000);
+      expect(t.states().at(-1)).toBe("over mute");
+      expect(t.calls).not.toContain("finish");
+      expect(t.calls).not.toContain("heard not_matched");
+    }
+  });
 });

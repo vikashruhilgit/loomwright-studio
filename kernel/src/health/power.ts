@@ -2,6 +2,7 @@
 // Reads only: `ioreg`, `pmset -g batt` and `sysctl`. Nothing here changes a power setting.
 //
 // Mechanism only (invariant 1): facts, no threshold and no verdict. A fact the Mac does not give is null, never a guess.
+import { held } from "../loop/holds.js";
 import { execFile, execFileSync } from "node:child_process";
 
 /** One reading of the Mac's power. */
@@ -68,7 +69,7 @@ export function parseAsleepSinceBoot(out: string, nowMs: number): number | undef
 function read(file: string, args: readonly string[]): string {
   if (process.platform !== "darwin") return "";
   try {
-    return execFileSync(file, [...args], { encoding: "utf8", timeout: 1_000, stdio: ["ignore", "pipe", "ignore"] });
+    return held("power reading", () => execFileSync(file, [...args], { encoding: "utf8", timeout: 1_000, stdio: ["ignore", "pipe", "ignore"] }));
   } catch {
     return "";
   }
