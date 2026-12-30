@@ -35,6 +35,10 @@ export const replyRequirementThread = (api: StudioBridge, thread: number, text: 
 export const closeRequirementThread = (api: StudioBridge, thread: number): Promise<Reply<RequirementThreadCloseResponse>> =>
   send(api, { method: "POST", path: "/loomwright/requirement-threads/:id/close", params: { id: thread } });
 
+/** The owner opens a closed one again. Nothing starts until they write. */
+export const reopenRequirementThread = (api: StudioBridge, thread: number): Promise<Reply<RequirementThreadCloseResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/requirement-threads/:id/reopen", params: { id: thread } });
+
 /** D195: close the drafts this conversation's published requirements cover. Answers at once; the page's read shows the rest. */
 export const closeThreadDrafts = (api: StudioBridge, thread: number, body: RequirementCloseDraftsBody): Promise<Reply<RequirementCloseDraftsResponse>> =>
   send(api, { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", params: { id: thread }, body });

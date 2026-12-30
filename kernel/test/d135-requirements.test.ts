@@ -34,6 +34,7 @@ import {
   publishHeld,
   relayRequirementDecision,
   listRequirementThreads,
+  reopenRequirementThread,
   replyRequirementThread,
   requirementThreadView,
   startRequirementThread,
@@ -351,6 +352,23 @@ describe("a turn's end and the owner's reply", () => {
     expect(await replyRequirementThread(deps, { threadId: 999, text: "x" })).toMatchObject({ ok: false, error: "thread_unknown" });
   });
 
+  it("a reopened thread goes on where it was, and reopening starts nothing", async () => {
+    const { deps, fake, ws } = env();
+    const started = await startRequirementThread(deps, { workspaceId: ws, text: "first" });
+    if (!started.ok) throw new Error("not started");
+    const id = started.thread.id;
+    fake.end(300, "completed");
+    await flush();
+    closeRequirementThread(deps, id);
+    expect(reopenRequirementThread(deps, id)).toMatchObject({ ok: true, thread: { status: "open" } });
+    // Once more changes nothing.
+    expect(reopenRequirementThread(deps, id)).toMatchObject({ ok: true, thread: { status: "open" } });
+    expect(fake.started).toHaveLength(1);
+    expect((await replyRequirementThread(deps, { threadId: id, text: "go on" })).ok).toBe(true);
+    expect(fake.started[1]).toMatchObject({ continueFrom: 300 });
+    expect(reopenRequirementThread(deps, 999)).toMatchObject({ ok: false, error: "thread_unknown" });
+  });
+
   it("closing waits for the running turn", async () => {
     const { deps, ws } = env();
     const started = await startRequirementThread(deps, { workspaceId: ws, text: "first" });
@@ -521,6 +539,7 @@ describe("the routes", () => {
     expect(isRequirementWrite("POST", "/loomwright/workspaces/3/requirements/threads")).toBe(true);
     expect(isRequirementWrite("POST", "/loomwright/requirement-threads/4/turns")).toBe(true);
     expect(isRequirementWrite("POST", "/loomwright/requirement-threads/4/close")).toBe(true);
+    expect(isRequirementWrite("POST", "/loomwright/requirement-threads/4/reopen")).toBe(true);
     expect(isRequirementWrite("POST", "/loomwright/requirement-threads/4/add")).toBe(true);
     expect(isRequirementWrite("GET", "/loomwright/requirement-threads/4")).toBe(false);
     expect(isRequirementWrite("GET", "/loomwright/workspaces/3/requirements")).toBe(false);
@@ -576,6 +595,10 @@ describe("the routes", () => {
     await flush();
     await flush();
     expect(await handler("POST", "/loomwright/requirement-threads/:id/close")(req("POST", "", { id: String(threadId) }))).toMatchObject({ status: 200, body: { status: "closed" } });
+    const reopen = handler("POST", "/loomwright/requirement-threads/:id/reopen");
+    expect(await reopen(req("POST", "", { id: String(threadId) }, undefined, {}, true))).toMatchObject({ status: 403, body: { error: "session_refused" } });
+    expect((await handler("POST", "/loomwright/requirement-threads/:id/turns")(req("POST", "", { id: String(threadId) }, { text: "more" })))).toMatchObject({ status: 409, body: { error: "thread_closed" } });
+    expect(await reopen(req("POST", "", { id: String(threadId) }))).toMatchObject({ status: 200, body: { status: "open" } });
     expect((await handler("GET", "/loomwright/requirement-threads/:id")(req("GET", "", { id: "9999" }))).status).toBe(404);
   });
 });
@@ -685,6 +708,18 @@ describe("an owner decision on a conversation's card", () => {
     await drainWaitingRelays(depsNow({}));
     expect(fake.started).toHaveLength(2);
     expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'requirement_relay_waits'").pluck().get()).toBe(1);
+  });
+
+  it("one that waited when the chat was closed goes with the owner's next message after a reopen, not by itself", async () => {
+    const { fake, depsNow } = await approvedStep({ runWaits: () => "Not now." });
+    const free = depsNow({});
+    closeRequirementThread(free, 1);
+    await drainWaitingRelays(free);
+    expect(reopenRequirementThread(free, 1)).toMatchObject({ ok: true });
+    await drainWaitingRelays(free);
+    expect(fake.started).toHaveLength(1);
+    expect((await replyRequirementThread(free, { threadId: 1, text: "Go on" })).ok).toBe(true);
+    expect(fake.started[1]!.prompt).toContain("The owner approved this held step in Studio");
   });
 
   it("one that waits for another reason is left for the owner's next message, also after a restart and after a wait for the project", async () => {

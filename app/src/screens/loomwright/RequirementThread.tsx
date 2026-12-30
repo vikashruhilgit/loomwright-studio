@@ -7,6 +7,7 @@
 // writes the files or the meta branch; Publish is the product-owner's own `meta-publish` step, held by Loomwright's
 // declared approval step until the owner approves its card here.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { RequirementThreadFile, RequirementThreadResponse, RequirementTurn, StudioBridge } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -22,7 +23,7 @@ import { usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note, ReadNote } from "./parts";
 import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
-import { closeRequirementThread, readRequirementThread, replyRequirementThread, stopRequirementTurn } from "./requirements-api";
+import { closeRequirementThread, readRequirementThread, reopenRequirementThread, replyRequirementThread, stopRequirementTurn } from "./requirements-api";
 import { workspaceLink } from "./route";
 import { ThreadDrafts } from "./ThreadDrafts";
 import { useReadSoon, useWaitingCards } from "./waiting-cards";
@@ -204,6 +205,45 @@ function ReplyBox({ api, workspace, thread, last, running, liveSession, onSent }
   );
 }
 
+/** How high the project's tab strip is now: it wraps in a narrow window, and the chat's row sticks right under it. */
+function useTabsHeight(): number {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    const tabs = document.querySelector(".loomwright-tabs");
+    if (tabs === null || typeof ResizeObserver === "undefined") return undefined;
+    const measure = (): void => setHeight(Math.floor(tabs.getBoundingClientRect().height));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(tabs);
+    return () => watch.disconnect();
+  }, []);
+  return height;
+}
+
+/** The row under the tabs: the way back and what this is, and at its end what can be done with the chat. It stays while the chat scrolls. */
+function ChatBar({ parent, title, problem, children }: { readonly parent: string; readonly title?: string; readonly problem?: Failure | null; readonly children?: ReactNode }) {
+  return (
+    <div className="lw-req-bar" style={{ top: useTabsHeight() }} data-testid="lw-req-bar">
+      <nav className="lw-req-trail" aria-label="Breadcrumb">
+        <a className="lw-req-back" href={parent}>
+          Requirements
+        </a>
+        <span aria-hidden="true">/</span>
+        {title === undefined ? (
+          <span aria-current="page">Chat</span>
+        ) : (
+          <h3 className="lw-req-conv-title" aria-current="page" title={title} data-testid="lw-req-thread-title">
+            {title}
+          </h3>
+        )}
+      </nav>
+      {children === undefined ? null : <div className="lw-req-bar-end">{children}</div>}
+      {/* In the row: the button can be pressed far down the chat, where the page's top is out of sight. */}
+      <FailureText failure={problem ?? null} className="loomwright-problem" />
+    </div>
+  );
+}
+
 export function RequirementThread({ api, workspace, thread, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly thread: number; readonly pollMs: number }) {
   const soon = useReadSoon();
   const polled = usePolledRead(`requirement-thread:${thread}`, () => readRequirementThread(api, thread), (b) => b.thread.live_session !== null || b.thread.closing_drafts === true || soon.due(), pollMs);
@@ -211,7 +251,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
     soon.start();
     polled.reload();
   });
-  const [closing, setClosing] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [problem, setProblem] = useState<Failure | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const data: RequirementThreadResponse | undefined = polled.read.lastOk;
@@ -224,21 +264,11 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
   // D191: Back or Forward to a conversation the kernel no longer has lands on Requirements, and says so.
   const missing = data === undefined && polled.read.latest?.kind === "refused" && polled.read.latest.status === 404;
   useGoneAfterReturn(data !== undefined ? "here" : missing ? "gone" : "reading", () => navigation.fallBack(parent, "That conversation is no longer there, so this is the project's Requirements."));
-  // What this page is part of; the window's own Back control says where Back goes.
-  const trail = (
-    <nav className="lw-req-trail" aria-label="Breadcrumb">
-      <a className="lw-req-back" href={parent}>
-        Requirements
-      </a>
-      <span aria-hidden="true">/</span>
-      <span aria-current="page">Conversation</span>
-    </nav>
-  );
   if (data === undefined) {
     const latest = polled.read.latest;
     return (
       <div className="loomwright-area lw-req" data-testid="lw-req-thread-view">
-        {trail}
+        <ChatBar parent={parent} />
         <ReadNote testId="lw-req-thread-state" latest={latest} reading="Reading the conversation…" failed="The conversation can't be read" route="GET /loomwright/requirement-threads/:id" of={thread} shape="text" onRetry={polled.reload} />
       </div>
     );
@@ -246,45 +276,44 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
   const t = data.thread;
   if (t.workspace_id !== workspace) return <Note testId="lw-req-thread-state">This conversation belongs to another project.</Note>;
   const running = t.live_session !== null || t.last_turn === "running";
-  const close = (): void => {
-    setClosing(true);
+  const closed = t.status === "closed";
+  const change = (): void => {
+    setChanging(true);
     setProblem(null);
-    void closeRequirementThread(api, thread).then((r) => {
-      setClosing(false);
+    void (closed ? reopenRequirementThread : closeRequirementThread)(api, thread).then((r) => {
+      setChanging(false);
       if (r.kind === "ok") {
         const talk = talkOf(api);
-        if (talk.snapshot().chat?.thread === thread) talk.stop();
+        if (!closed && talk.snapshot().chat?.thread === thread) talk.stop();
         polled.reload();
-      } else setProblem(replyFailed(r, { action: "Close a requirement chat", request: "POST /loomwright/requirement-threads/:id/close", undone: "nothing was closed", check: "Look at the chat before you press it again." }));
+      } else if (closed) setProblem(replyFailed(r, { action: "Reopen a requirement chat", request: "POST /loomwright/requirement-threads/:id/reopen", undone: "the chat is still closed", check: "Look at the chat before you press it again." }));
+      else setProblem(replyFailed(r, { action: "Close a requirement chat", request: "POST /loomwright/requirement-threads/:id/close", undone: "nothing was closed", check: "Look at the chat before you press it again." }));
     });
   };
   return (
     <div className="loomwright-area lw-req lw-req-conv" data-testid="lw-req-thread-view" data-thread={t.id}>
-      {trail}
-      <header className="lw-req-conv-head">
-        <div className="lw-req-head-text">
-          <h3 className="lw-req-conv-title" data-testid="lw-req-thread-title">
-            {t.title}
-          </h3>
-          <p className="loomwright-quiet">
-            {(t.drafts ?? []).length > 0 ? `From ${draftCount((t.drafts ?? []).length)}` : t.refines === null ? "A new requirement" : (
-              <>
-                {"Refining "}
-                <span className="loomwright-mono">{t.refines}</span>
-              </>
-            )}
-            {` · /product-owner${t.brainstorm ? " --brainstorm" : ""} · started ${timeText(t.created_at)}`}
-          </p>
-        </div>
-        {t.status === "closed" ? (
-          <Badge tone="neutral">Closed</Badge>
-        ) : (
-          <Button variant="ghost" onClick={close} loading={closing} disabled={running} title={running ? "Stop the running turn first" : undefined} data-testid="lw-req-close">
-            Close conversation
-          </Button>
+      <ChatBar parent={parent} title={t.title} problem={problem}>
+        {running ? (
+          <span className="lw-req-working" data-testid="lw-req-bar-working">
+            <span className="lw-req-pulse" aria-hidden="true" />
+            Working
+          </span>
+        ) : null}
+        {closed ? <Badge tone="neutral">Closed</Badge> : null}
+        {/* One button, so the keyboard stays on it when the chat closes or opens. */}
+        <Button size="row" onClick={change} loading={changing} disabled={running} title={running ? "You can close the chat when the answer is there, or after you stop it." : undefined} data-testid={closed ? "lw-req-reopen" : "lw-req-close"}>
+          {closed ? "Reopen" : "Close chat"}
+        </Button>
+      </ChatBar>
+      <p className="loomwright-quiet lw-req-about">
+        {(t.drafts ?? []).length > 0 ? `From ${draftCount((t.drafts ?? []).length)}` : t.refines === null ? "A new requirement" : (
+          <>
+            {"Refining "}
+            <span className="loomwright-mono">{t.refines}</span>
+          </>
         )}
-      </header>
-      <FailureText failure={problem} className="loomwright-problem" />
+        {` · /product-owner${t.brainstorm ? " --brainstorm" : ""} · started ${timeText(t.created_at)}`}
+      </p>
       {t.files.length === 0 ? null : (
         <section className="lw-req-section lw-req-conv-files" aria-label="Files from this conversation">
           <h4 className="lw-req-heading">
@@ -313,8 +342,8 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
         </section>
       )}
       <div ref={end} />
-      {t.status === "closed" ? (
-        <Note testId="lw-req-closed">This conversation is closed. Start a new one from the Requirements list, or Discuss one of its files.</Note>
+      {closed ? (
+        <Note testId="lw-req-closed">This chat is closed. Reopen it to go on.</Note>
       ) : (
         <ReplyBox api={api} workspace={workspace} thread={t.id} last={t.turns_list.at(-1)} running={running} liveSession={t.live_session?.id ?? null} onSent={polled.reload} />
       )}

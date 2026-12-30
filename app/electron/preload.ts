@@ -15,6 +15,10 @@ import type {
   KernelLogReveal,
   KernelUpdate,
   MicrophoneState,
+  KeptTabsAction,
+  KeptTabsAnswer,
+  KeptTabsLock,
+  KeptTabsState,
   OwnTabsAction,
   OwnTabsState,
   PageCover,
@@ -39,7 +43,7 @@ import type {
   VoiceSettings,
   WindowPlace,
 } from "../src/api/contract";
-import { CHANNELS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
+import { CHANNELS, HAS_KEPT_TABS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 
 /** Subscribe to a main -> renderer channel; the listener gets only the payload, never the IPC event. */
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
@@ -121,6 +125,14 @@ const windows: Pick<StudioBridge, "setup" | "kernelUpdate"> = {
   },
 };
 
+/** The sites the owner stays signed in to (D283), where the main process says they are on. */
+const keptTabs: Pick<StudioBridge, "keptTabs"> = {
+  keptTabs: {
+    get: () => ipcRenderer.invoke(CHANNELS.keptTabsGet) as Promise<KeptTabsState>,
+    act: (action: KeptTabsAction) => ipcRenderer.invoke(CHANNELS.keptTabsAct, action) as Promise<KeptTabsAnswer>,
+    onChange: (listener: (now: KeptTabsLock) => void) => listen(CHANNELS.keptTabsChanged, listener),
+  },
+};
 /** The owner's own tabs (D263), where the main process says they are on. */
 const ownTabs: Pick<StudioBridge, "ownTabs"> = {
   ownTabs: {
@@ -168,6 +180,7 @@ const api: StudioBridge = {
   },
   ...(WINDOWS ? windows : talking),
   ...(process.argv.includes(HAS_OWN_TABS) ? ownTabs : {}),
+  ...(process.argv.includes(HAS_KEPT_TABS) ? keptTabs : {}),
 };
 
 contextBridge.exposeInMainWorld("api", api);

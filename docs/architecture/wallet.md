@@ -2,7 +2,7 @@
 
 Part of [the architecture](../ARCHITECTURE.md). Decision: [D247](../decisions/D247.md). Code: `app/wallet/` (the Mac's helper, Swift) and `app/electron/wallet/helper.ts` (Studio's side).
 
-**Only the lock of the signed-in sites uses this** ([below](#the-signed-in-sites)), and no screen opens that yet. Only the app's main process may. The window, the kernel and the sessions have no way to it.
+**Only the signed-in sites use this** ([below](#the-signed-in-sites)). Only the app's main process may. The kernel and the sessions have no way to it, and the window can only ask for what the owner can press there.
 
 ## The calls
 
@@ -30,25 +30,33 @@ An item that is being written has a second file, `<name>.locked.new`, until it i
 
 ## The signed-in sites
 
-Decision: [D252](../decisions/D252.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it. It is a second [browser](browser.md) with the same refusals and a store in memory (`studio-signed-in`).
+Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it, over the kept tabs of [the owner's browser](browser.md#the-owners-own-tabs). It is off in the installed app (`mayKeepSignIns`).
+
+**The screens** are behind the eye in the address field (`app/src/screens/browser/EyePopup.tsx`), with the locked tabs in the sidebar (`TabList.tsx`). They reach it through `window.api.keptTabs`, which exists only where it is on. `kept-tabs-link.ts` checks the window's words and cuts the answers down: names, whether something is locked, and how many tabs wait, never a cookie or a whole address. "I'm signed in" sends the name the owner saw, and is refused if the tab is on another host by then. A lock takes the names out of the window at once, before the helper is asked anything. What the owner pressed goes on when the pop-up is closed, and its result is then said in a message. After a lock such a message has no kept site's name either. Locking and signing out of everything never wait for another press. Before signing out of everything, the window stops Wright's browser task, for three seconds at most.
 
 | Call | Asks the owner | Does |
 |---|---|---|
-| `unlock` | once, if anything is saved | brings the saved cookies back. `refused` can't be helped by asking again; signing out of everything clears the way |
-| `lock` | no | closes the page at once, empties the store, saves the last change |
-| `signOutOfEverything` | no | empties both browsers and deletes the saved sign-ins. The next start deletes the public browser's folder too, with whatever it has stored since. A failure means that something may be left |
-| `browser` | no | open, read and the rest; `stopped` while locked |
-| `used` | no | starts the five minutes again. Studio's calls and the owner's mouse and keys in the page do it by themselves |
+| `keep` | once, if others are saved and locked | moves the site of an ordinary tab, with its sign-in and all its tabs, to the kept store and saves it. `kept: false` leaves the tab as it was; otherwise `saved` and `left` say whether the file has it and whether ordinary tabs may still be signed in there, and `also` names the kept sites that had come in through it |
+| `saveAgain` | no | after an answer without `saved` |
+| `unlock` | once, if anything is saved | brings the saved cookies back, and the tabs, which load when picked. `refused` can't be helped by asking again; signing out of everything clears the way |
+| `lock` | no | closes the kept tabs at once, empties the store, saves the last change |
+| `signOutOf` | no | one site: writes the file without it, closes its tabs and those that had been there, clears what it stored. If something may be left, it locks |
+| `signOutOfEverything` | no | closes all the owner's tabs, empties every store and deletes the saved sign-ins. The next start deletes the public browser's folder too, with whatever it has stored since. A failure means that something may be left |
+| `storeFor` | no | which store an address opens in |
 
 `main.ts` calls `lock` when the screen locks, the Mac sleeps, another account comes to the front, and on quit. Quitting doesn't wait for the file: a change of the last five seconds can be lost.
 
-One locked file, `signed-in`, holds every lasting cookie. If it can't be written, the older one stays, and the next change or the lock tries again. If it would be over 4 MiB, the largest sites are left out. If Chromium's network process ends, its store is gone, so Studio locks without saving. The first call after that can go to the process that is gone and get no answer, so Studio asks again until the new one answers. A cookie with odd characters in its path or value may not come back the same. If a lock can't empty the store, it stays locked and every unlock empties it first or fails.
+One locked file, `signed-in`, holds the list of kept sites and their lasting cookies. If it can't be written, the older one stays, and the next change or the lock tries again. If it would be over 4 MiB, the largest sites are left out. If Chromium's network process ends, its store is gone, so Studio locks without saving. A mark in the store (a cookie for `studio.invalid`, sent to nobody) tells an empty store from a lost one, so a lost one never replaces the file. A store that can't be emptied, or doesn't answer within ten seconds, is given up for a new one (`renew`).
+
+**The cookies** go through `cookie-jar.ts`: Chromium's debugging calls on a blank page of Studio's own, because Electron's cookie calls leave out which surrounding site a cookie is tied to.
+
+**Nobody else hears of it.** No site, address or number goes to the kernel or a log. `e2e/signed-in.spec.ts` looks for them there.
 
 ## For the next steps
 
 - **The folder** is `wallet` in the packaged app's own folder. A development build has `wallet-development`, because it runs a helper that a session may have changed.
-- **The list of logins, with their sites, must be a locked item too,** and so must a list of the sites that are signed in to.
-- **Tell the owner when a sign-in could not be saved.** Today the lock tries again and says nothing.
+- **The list of logins, with their sites, must be a locked item too.**
+- **Tell the owner when a later change could not be saved.** `keep` says it; after that the lock tries again and says nothing.
 - **One touch for a login and the saved sign-ins together:** the helper can (`open` takes both), `unlock` doesn't offer it yet.
 
 ## Another system
@@ -59,4 +67,4 @@ It needs a program that answers the same calls, in the same place (`walletProgra
 
 `npm run test:wallet` in `app/`, on a Mac; CI runs it in `package-macos`. It builds two programs that never go into the app: one with a stand-in for the finger, and one that goes to the real chip without a finger, which has to refuse. That last one is skipped where there is no chip or no finger, as on GitHub's Macs, so run it on a real one after a change to `app/wallet`. No test asks anybody. `check-package.mjs` fails if the helper is missing, is the stand-in, or has another program beside it.
 
-The lock has `electron/browser/signed-in.test.ts` on stand-ins, and `e2e/signed-in.spec.ts` in the real app: a made-up site, Chromium's real store, and `e2e/fixtures/wallet-stand-in.mjs` for the helper. A packaged app ignores that stand-in.
+The signed-in sites have `signed-in.test.ts` and `cookie-jar.test.ts` in `electron/browser/` on stand-ins, and `e2e/signed-in.spec.ts` in the real app: made-up sites, Chromium's real stores, and `e2e/fixtures/wallet-stand-in.mjs` for the helper. A packaged app ignores that stand-in.

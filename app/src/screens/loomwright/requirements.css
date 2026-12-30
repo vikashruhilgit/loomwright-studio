@@ -1,8 +1,7 @@
 /* D135: the Requirements tab and a /product-owner conversation. Tokens only, in loomwright.css's vocabulary: hairline
    rows on the surface, sunken previews, quiet secondary text. No new colours; state is the Badge's tone. */
 
-.lw-req-head,
-.lw-req-conv-head {
+.lw-req-head {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -463,14 +462,49 @@
   gap: var(--space-2);
 }
 
-/* A conversation. */
+/* A conversation. Its row sticks under the tab strip (`top` is that strip's height) and the chat scrolls behind it. */
+.lw-req-bar {
+  position: sticky;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--ground);
+}
+.lw-req-bar-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+}
+.lw-req-bar > .loomwright-problem,
+.lw-req-bar > .failure-line {
+  flex-basis: 100%;
+}
+.lw-req-bar-end .lw-req-working {
+  margin: 0;
+}
 .lw-req-trail {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
   color: var(--ink-tertiary);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
+.lw-req-about {
+  margin: 0;
+}
+/* What gets the keyboard is not left behind the tabs and the row. */
+.lw-req-conv :focus-visible {
+  scroll-margin-top: 120px;
 }
 .lw-req-back {
   display: inline-flex;
@@ -479,8 +513,6 @@
   width: max-content;
   color: var(--ink-secondary);
   text-decoration: none;
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
 }
 .lw-req-back:hover {
   color: var(--ink);
@@ -492,12 +524,15 @@
 }
 .lw-req-conv-title {
   margin: 0;
-  font-family: var(--type-title-2-family);
-  font-size: var(--type-title-2-size);
-  line-height: var(--type-title-2-line);
-  font-weight: var(--type-title-2-weight);
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
   color: var(--ink);
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .lw-req-turns {
   display: flex;
