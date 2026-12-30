@@ -147,7 +147,7 @@ function Studio({ bridge, registry }: { readonly bridge: StudioBridge; readonly 
           </div>
           {bridge.talk === undefined ? null : (
             <>
-              <TalkStrip api={bridge} />
+              <TalkStrip api={bridge} place="row" />
               <TalkProblemPanel api={bridge} />
             </>
           )}

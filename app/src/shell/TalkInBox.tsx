@@ -6,7 +6,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { StudioBridge } from "../api/contract";
 import { Button } from "../components/Button/Button";
 import { Glyph } from "../components/Glyph";
-import { Level, shownOf, steadyOf, talkOf, useTalk } from "./TalkView";
+import { Level, MicButton, shownOf, steadyOf, talkOf, useTalk } from "./TalkView";
 import type { RequirementChat } from "./talk-with";
 
 export function TalkInBox({ api, chat = null }: { readonly api: StudioBridge; readonly chat?: RequirementChat | null }) {
@@ -83,6 +83,7 @@ export function TalkingBox({ api, stop }: { readonly api: StudioBridge; /** Stop
             Stop
           </Button>
         )}
+        <MicButton talk={talk} />
         <Button size="row" variant="secondary" onClick={() => talk.stop()}>
           End talk
         </Button>

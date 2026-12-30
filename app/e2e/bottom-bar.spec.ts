@@ -69,7 +69,8 @@ async function fits(page: Page): Promise<void> {
   expect(seen).toEqual({ inside: true, apart: true, window: true });
 }
 
-const lefts = (page: Page): Promise<number[]> => page.getByTestId("dock").evaluate((bar) => [...bar.querySelectorAll("button")].map((b) => b.getBoundingClientRect().left));
+/** Where the bar's own icons are, without the talk's between them (D310). */
+const lefts = (page: Page): Promise<number[]> => page.getByTestId("dock").evaluate((bar) => [...bar.querySelectorAll("button")].filter((b) => b.closest(".talk-strip") === null).map((b) => b.getBoundingClientRect().left));
 
 test("the bar starts with the fold button and Wright; nothing in it moves during a talk", async ({}, info) => {
   app = await launchApp({ ...(kernel as FixtureKernel).env, STUDIO_APP_PREFS_DIR: dir, STUDIO_APP_FAKE_OS: "1" }, dir);
@@ -122,6 +123,17 @@ test("the bar starts with the fold button and Wright; nothing in it moves during
   expect(await lefts(page)).toEqual(before);
   await wright.click();
   await expect(strip).toContainText("Listening");
+
+  // Pinned, the talk has a slim row of its own, and the bar is as it was.
+  const pin = strip.locator(".talk-pin");
+  await pin.click();
+  await expect(strip).toHaveAttribute("data-place", "row");
+  await expect(pin).toBeFocused();
+  expect((await strip.boundingBox())?.height).toBeLessThanOrEqual(46);
+  expect(await lefts(page)).toEqual(before);
+  await fits(page);
+  await pin.click();
+  await expect(strip).toHaveAttribute("data-place", "bar");
 
   // The smallest window, during a talk, open and folded.
   await page.setViewportSize(SMALLEST);

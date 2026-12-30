@@ -11,7 +11,7 @@ import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
 import { CHECKING, STILL_CHECKING, isFiller, isHalf, isNicety, plainlyAsks } from "./meant";
 import { ASKS_YES } from "./spoken";
-import { CHECKING_MS, HALF_MS, NOT_FOR_WRIGHT, SOON_MS, STILL_MS, Talk, afterStop, isEnd, isHold, isStop } from "./talk";
+import { ANSWER_MS, CHECKING_MS, CUT_SHORT_MS, GAP_MS, HALF_MS, NEEDS_YOU, NOT_FOR_WRIGHT, SOON_MS, STILL_MS, Talk, afterStop, isEnd, isHold, isStop } from "./talk";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -22,7 +22,7 @@ const HELD_MS = 30 * 60_000;
 function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) {
   const fake = fakeBridge();
   let hear: (event: TalkEvent) => void = () => undefined;
-  const mic = { starts: 0, stops: 0, holds: 0, answer };
+  const mic = { starts: 0, stops: 0, holds: 0, mutes: 0, takesMute: true, answer };
   const rows = new Map<number, Partial<BrainMessage>>();
   const refusals: ApiResult<unknown>[] = [];
   const kept: string[] = [];
@@ -43,6 +43,7 @@ function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) 
       start: async () => ((mic.starts += 1), mic.answer),
       stop: async () => void (mic.stops += 1),
       hold: async () => void (mic.holds += 1),
+      mute: async () => ((mic.mutes += 1), mic.takesMute),
       limits: async () => ({ ...TALK_LIMITS, ...limits }),
       setLimits: async () => TALK_LIMITS,
       tone: async () => tone.now,
@@ -1661,5 +1662,367 @@ describe("words added to a request (D280)", () => {
       await arrive();
       expect(t.asks().map((a) => a.text)).toEqual(["What is on Thursday?", "I meant Friday."]);
     });
+  });
+});
+
+describe("mute (D310)", () => {
+  /** Wright's answer to message 1, with the voice at its second sentence. */
+  async function answering() {
+    const t = await talking();
+    await t.say("What finished since lunch?");
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "Two runs finished. One waits for you." });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 1 });
+    t.spoken.length = 0;
+    return t;
+  }
+
+  it("closes the microphone at once, and nothing after the press is kept, sent, or stops anything", async () => {
+    const t = await talking();
+    await t.say("What finished since lunch?");
+    t.talk.mute();
+    // Synchronously: before the main process has even answered.
+    expect([t.mic.mutes, t.talk.snapshot().muted, t.talk.snapshot().phase]).toEqual([1, true, "on"]);
+    for (const text of ["stop", "Hold on.", "end the talk", "Tell Ana yes.", "yes"]) await t.say(text);
+    await t.hear({ t: "level", n: 5 });
+    await t.hear({ t: "thinking" });
+    await t.hear({ t: "about", faint: false, noise: true });
+    await t.hear({ t: "kept-back" });
+    expect(t.talk.snapshot()).toMatchObject({ phase: "on", muted: true, live: "", waiting: "", level: 0, thinking: false, working: { text: "What finished since lunch?" } });
+    expect([t.asks().length, t.stops(), t.mic.holds, t.mic.stops]).toEqual([1, [], 0, 0]);
+  });
+
+  it("Wright finishes, and its answer is spoken", async () => {
+    const t = await talking();
+    await t.say("What finished since lunch?");
+    t.talk.mute();
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "Two runs finished." });
+    expect(t.said().at(-1)).toMatch(/Two runs finished\.$/);
+    expect(t.talk.snapshot().last).toEqual({ kind: "answer", text: "Two runs finished." });
+  });
+
+  it("said, it is the whole sentence, and goes to nobody", async () => {
+    const t = await talking();
+    await t.say("Mute.");
+    expect([t.mic.mutes, t.talk.snapshot().muted, t.talk.snapshot().cutShort, t.asks().length]).toEqual([1, true, "", 0]);
+    const other = await talking();
+    await other.say("Mute the build notifications.");
+    expect([other.mic.mutes, other.asks().length]).toEqual([0, 1]);
+  });
+
+  it("while Wright speaks the rest is said, from the start of its sentence: another helper has the voice", async () => {
+    const t = await answering();
+    t.talk.mute();
+    expect(t.said().map((s) => s.slice(s.indexOf(" ") + 1))).toEqual(["One waits for you."]);
+    // Said over the voice, "mute" has cut it off first.
+    const said = await answering();
+    await said.hear({ t: "voice", s: "cut", n: 1 });
+    await said.say("Mute.");
+    expect(said.said().map((s) => s.slice(s.indexOf(" ") + 1))).toEqual(["One waits for you."]);
+    // An answer the owner cut off before stays cut off.
+    const before = await answering();
+    await before.hear({ t: "voice", s: "cut", n: 1 });
+    await before.hear({ t: "noise" });
+    before.talk.mute();
+    expect(before.said()).toEqual([]);
+  });
+
+  it("words half said are dropped, and shown as dropped; whole ones that wait still go", async () => {
+    const t = await talking();
+    await t.say("What finished since lunch?");
+    await t.say("Which one is the oldest?");
+    await t.hear({ t: "live", text: "And tell Ana that" });
+    t.talk.mute();
+    expect(t.talk.snapshot().cutShort).toBe("And tell Ana that");
+    await t.hear({ t: "turn", text: "And tell Ana that I agree." });
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "Two runs." });
+    await t.settle(CUT_SHORT_MS);
+    expect(t.talk.snapshot().cutShort).toBe("");
+    t.talk.mic();
+    await t.settle();
+    await t.hear({ t: "ready" });
+    await t.settle(HALF_MS);
+    expect(JSON.stringify(t.asks())).not.toContain("Ana");
+    expect([...t.asks().map((a) => a.text), ...t.added()].join(" ")).toContain("Which one is the oldest?");
+    expect(t.kept).toEqual([]);
+  });
+
+  it("the start of a sentence that waited for its end is dropped with it", async () => {
+    const t = await talking();
+    await t.say("I was wondering if");
+    t.talk.mute();
+    expect(t.talk.snapshot().cutShort).toBe("I was wondering if");
+    await t.settle(2 * HALF_MS);
+    expect(t.asks()).toEqual([]);
+  });
+
+  it("is not a quiet talk: it doesn't go on hold after the quiet minute, also when that had begun to count", async () => {
+    const t = await talking();
+    await t.settle(QUIET_MS - SOON_MS + 1);
+    expect(t.talk.snapshot().holdsAt).not.toBeNull();
+    t.talk.mute();
+    expect(t.talk.snapshot().holdsAt).toBeNull();
+    await t.settle(10 * QUIET_MS);
+    expect([t.talk.snapshot().phase, t.mic.holds]).toEqual(["on", 0]);
+  });
+
+  it("forgotten, it ends when a talk on hold would, counted from the last thing that happened", async () => {
+    const t = await talking();
+    await t.say("What finished since lunch?");
+    t.talk.mute();
+    // However long Wright works.
+    await t.settle(2 * HELD_MS);
+    expect(t.talk.snapshot().phase).toBe("on");
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "Two runs." });
+    await t.hear({ t: "voice", s: "done", n: t.spoken.at(-1)?.n ?? 0 });
+    await t.settle(HELD_MS - 60_000);
+    expect(t.talk.snapshot().phase).toBe("on");
+    await t.settle(2 * 60_000);
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "muted" });
+    const never = await talking({ held: null });
+    never.talk.mute();
+    await never.settle(5 * HELD_MS);
+    expect(never.talk.snapshot().phase).toBe("on");
+  });
+
+  it("unmuted, the owner is heard once the microphone is open, and quiet counts again", async () => {
+    const t = await talking();
+    t.talk.mute();
+    t.talk.mic();
+    await t.settle();
+    expect([t.mic.starts, t.talk.snapshot().phase, t.talk.snapshot().muted]).toEqual([2, "starting", true]);
+    await t.hear({ t: "live", text: "too early" });
+    expect(t.talk.snapshot().live).toBe("");
+    await t.hear({ t: "ready" });
+    expect(t.talk.snapshot()).toMatchObject({ phase: "on", muted: false });
+    await t.say("What is running?");
+    expect(t.asks().length).toBe(1);
+    await t.reply(1, { status: "failed" });
+    await t.settle(QUIET_MS + 1_000);
+    expect(t.talk.snapshot().held).toBe("quiet");
+  });
+
+  it("pressed again while the microphone opens, it stays muted; one that can't say why stays muted too", async () => {
+    const t = await talking();
+    t.talk.mute();
+    t.talk.mic();
+    t.talk.mic();
+    await t.settle();
+    await t.hear({ t: "ready" });
+    expect(t.talk.snapshot()).toMatchObject({ phase: "on", muted: true });
+    t.mic.answer = "unknown";
+    t.talk.mic();
+    await t.settle();
+    expect(t.talk.snapshot()).toMatchObject({ phase: "on", muted: true, problem: null });
+    t.mic.answer = "refused";
+    t.talk.mic();
+    await t.settle();
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "refused" });
+  });
+
+  it("hold, a lock and sleep still hold it, and carrying on is muted again", async () => {
+    const t = await answering();
+    t.talk.mute();
+    for (const hold of [() => t.talk.hold(), () => void t.hear({ t: "ended", why: "locked" }), () => void t.hear({ t: "ended", why: "asleep" }), () => void t.hear({ t: "ended", why: "dark" })]) {
+      hold();
+      await t.settle();
+      expect(t.talk.snapshot()).toMatchObject({ phase: "hold", muted: true });
+      await t.talk.carryOn();
+      expect(t.talk.snapshot()).toMatchObject({ phase: "on", muted: true, held: null });
+    }
+    // The microphone was opened once, at the start.
+    expect([t.mic.starts, t.mic.mutes]).toEqual([1, 5]);
+    // On hold the microphone's own button is the way back to being heard.
+    t.talk.hold();
+    t.talk.mic();
+    await t.settle();
+    await t.hear({ t: "ready" });
+    expect([t.mic.starts, t.talk.snapshot().muted]).toEqual([2, false]);
+  });
+
+  it("a mute that didn't work ends the talk: nobody may think that they are muted when they aren't", async () => {
+    const t = await talking();
+    t.mic.takesMute = false;
+    t.talk.mute();
+    await t.settle();
+    expect([t.talk.snapshot().phase, t.mic.stops]).toEqual(["off", 1]);
+  });
+
+  it("no card is read while muted, nor after; one that was being read waits", async () => {
+    const t = await talking();
+    await t.say("Write to Ana.");
+    t.talk.mute();
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "The email waits for you." });
+    await t.hear({ t: "voice", s: "done", n: t.spoken.at(-1)?.n ?? 0 });
+    await t.settle(5_000);
+    expect(t.cards).toEqual([]);
+    t.talk.mic();
+    await t.settle();
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "noise" });
+    expect(t.cards).toEqual([]);
+    const during = await talking();
+    await during.hear({ t: "card", s: "listening", id: 7, ask: "Say your phrase.", until: Date.now() + 10_000 });
+    during.talk.mute();
+    expect(during.talk.snapshot().card).toBeNull();
+    await during.hear({ t: "card", s: "over", id: 7, how: "ended" });
+    expect(during.talk.snapshot().last).toMatchObject({ kind: "card", how: "ended" });
+    const said = await talking();
+    await said.hear({ t: "card", s: "listening", id: 7, ask: "Say your phrase.", until: Date.now() + 10_000 });
+    await said.hear({ t: "card", s: "over", id: 7, how: "mute" });
+    expect([said.mic.mutes, said.talk.snapshot().muted]).toEqual([1, true]);
+  });
+
+  it("an owner's own phrase that is the same word keeps what they picked it for", async () => {
+    const t = setup();
+    (t.bridge as { talkPhrases?: unknown }).talkPhrases = { get: async () => ({ ...TALK_PHRASES, hold: [{ text: "mute", heard: [] }] }) };
+    await t.talk.start();
+    await t.hear({ t: "ready" });
+    await t.say("Mute.");
+    expect([t.mic.holds, t.mic.mutes]).toEqual([1, 0]);
+  });
+
+  it("works in a requirement chat's talk", async () => {
+    const t = setup();
+    await t.talk.start({ workspace: 5, thread: 3 });
+    await t.hear({ t: "ready" });
+    await t.say("Mute.");
+    await t.say("That's all.");
+    expect([t.talk.snapshot().muted, t.writes()]).toEqual([true, []]);
+  });
+});
+
+describe("Studio says that something waits (D310)", () => {
+  const cards = (...ids: number[]) => ids.map((id) => ({ id, session: null, answer: null }));
+  const needs = (t: Awaited<ReturnType<typeof talking>>) => t.said().filter((s) => s.endsWith(NEEDS_YOU)).length;
+  const gap = 3 * GAP_MS;
+
+  it("once for each new card, several in one sentence, and nothing for what waited before the talk", async () => {
+    const t = setup();
+    t.talk.waits(cards(1, 2));
+    await t.talk.start();
+    await t.hear({ t: "ready" });
+    t.talk.waits(cards(1, 2));
+    await t.settle(gap);
+    expect(needs(t)).toBe(0);
+    t.talk.waits(cards(1, 2, 3, 4));
+    await t.settle(gap);
+    expect(needs(t)).toBe(1);
+    expect(t.talk.snapshot().notice).toBe(NEEDS_YOU);
+    const n = t.spoken.at(-1)?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 0 });
+    await t.hear({ t: "voice", s: "done", n });
+    expect(t.talk.snapshot().notice).toBeNull();
+    t.talk.waits(cards(2, 3, 4));
+    t.talk.waits(cards(1, 2, 3, 4));
+    await t.settle(10 * gap);
+    expect(needs(t)).toBe(1);
+    expect([t.asks().length, t.cards.length]).toEqual([0, 0]);
+  });
+
+  it("muted too, and not on hold: then it comes after", async () => {
+    const t = await talking();
+    t.talk.waits([]);
+    t.talk.mute();
+    t.talk.waits(cards(1));
+    await t.settle(gap);
+    expect(needs(t)).toBe(1);
+    const held = await talking();
+    held.talk.waits([]);
+    held.talk.hold();
+    held.talk.waits(cards(1, 2));
+    await held.settle(10 * gap);
+    expect(needs(held)).toBe(0);
+    // One of them was settled meanwhile, and the other still waits.
+    held.talk.waits(cards(2));
+    await held.talk.carryOn();
+    await held.hear({ t: "ready" });
+    await held.settle(gap);
+    expect(needs(held)).toBe(1);
+  });
+
+  it("never over the owner or Wright: it waits for a gap, and after a question for its answer", async () => {
+    const t = await talking();
+    t.talk.waits([]);
+    await t.hear({ t: "live", text: "What is" });
+    t.talk.waits(cards(1));
+    await t.settle(gap);
+    expect(needs(t)).toBe(0);
+    await t.hear({ t: "turn", text: "What is the oldest one?" });
+    await t.settle(gap);
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "Lane 34. Shall I open it?" });
+    const n = t.spoken.at(-1)?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 1 });
+    await t.settle(5_000);
+    expect(needs(t)).toBe(0);
+    await t.hear({ t: "voice", s: "done", n });
+    await t.settle(ANSWER_MS - 2 * GAP_MS);
+    expect(needs(t)).toBe(0);
+    await t.settle(2 * gap);
+    expect(needs(t)).toBe(1);
+  });
+
+  it("a yes after it is not counted as an answer to what Wright read out before", async () => {
+    const t = await talking();
+    t.talk.waits([]);
+    await t.say("Pause lane 34.");
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: `I would pause lane 34. ${ASKS_YES}` });
+    const n = t.spoken.at(-1)?.n ?? 0;
+    await t.hear({ t: "voice", s: "on", n, i: 0 });
+    await t.hear({ t: "voice", s: "on", n, i: 1 });
+    await t.hear({ t: "voice", s: "done", n });
+    t.talk.waits(cards(1));
+    await t.settle(ANSWER_MS + gap);
+    expect(needs(t)).toBe(1);
+    await t.say("Yes.");
+    expect(t.asks()[1]?.heard).toBeUndefined();
+  });
+
+  it("leaves out a card that was settled before the gap, and one that is read out", async () => {
+    const t = await talking();
+    t.talk.waits([]);
+    await t.hear({ t: "live", text: "What is" });
+    t.talk.waits(cards(1));
+    t.talk.waits([]);
+    await t.hear({ t: "noise" });
+    await t.hear({ t: "card", s: "reading", id: 2, now: "An email.", rest: "" });
+    t.talk.waits(cards(2));
+    await t.hear({ t: "card", s: "over", id: 2, how: "kept" });
+    await t.settle(10 * gap);
+    expect(needs(t)).toBe(0);
+  });
+
+  it("muted before a word of it was heard, it is said again; cut off later, it isn't", async () => {
+    const t = await talking();
+    t.talk.waits([]);
+    t.talk.waits(cards(1));
+    await t.settle(gap);
+    t.talk.mute();
+    await t.settle(gap);
+    expect(needs(t)).toBe(2);
+    await t.hear({ t: "voice", s: "on", n: t.spoken.at(-1)?.n ?? 0, i: 0 });
+    t.talk.mic();
+    await t.settle();
+    await t.hear({ t: "ready" });
+    await t.settle(10 * gap);
+    expect(needs(t)).toBe(2);
+  });
+
+  it("then \u201cread the card\u201d reads the one that came with Wright's answer, once the owner is heard again", async () => {
+    const t = await talking();
+    t.takesCards.now = true;
+    t.talk.waits([]);
+    await t.say("Write to Ana.");
+    t.talk.mute();
+    await t.reply(1, { status: "replied", session_id: 101, reply_text: "The email is ready." });
+    await t.hear({ t: "voice", s: "done", n: t.spoken.at(-1)?.n ?? 0 });
+    t.talk.waits([{ id: 7, session: 101, answer: 101 }]);
+    await t.settle(gap);
+    expect([needs(t), t.cards]).toEqual([1, []]);
+    t.talk.mic();
+    await t.settle();
+    await t.hear({ t: "ready" });
+    await t.say("Read the card again.");
+    expect(t.cards).toEqual([{ card: 7 }]);
   });
 });

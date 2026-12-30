@@ -306,7 +306,7 @@ test('"hold on" turns the microphone off and keeps the place; Carry on, ⌘J and
   await expect.poll(mic).toEqual(["open", "close", "open"]);
   await expect.poll(said).toEqual(["It asks whether lane L31 may go on.", "The plan changes two screens.", "It asks whether lane L31 may go on.", "The plan changes two screens."]);
   hears({ t: "voice", s: "on", n: 2, i: 1 }, { t: "voice", s: "done", n: 2 });
-  await button(page, "Put on hold").click();
+  await button(page, "Put the talk on hold").click();
   await expect(page.getByTestId("talk-mic")).toHaveText("On hold: microphone off");
   await page.keyboard.press("Meta+j");
   await expect(strip(page)).toContainText("Listening");
@@ -316,6 +316,43 @@ test('"hold on" turns the microphone off and keeps the place; Carry on, ⌘J and
   await expect(strip(page)).toHaveCount(0);
   await expect.poll(mic).toEqual(["open", "close", "open", "close", "open", "close"]);
   expect(asks).toHaveLength(2);
+});
+
+test("mute closes the microphone and the talk goes on; hold keeps it muted; the button is the way back (D310)", async () => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "What does it ask?" });
+  await expect.poll(() => asks.length).toBe(1);
+  hears({ t: "live", text: "And tell Ana that" });
+  await expect(strip(page)).toContainText("And tell Ana that");
+  await button(page, "Mute").click();
+  await expect(strip(page).getByRole("status")).toHaveText("Muted");
+  await expect(page.getByTestId("talk-mic")).toHaveText("Muted: microphone off");
+  await expect.poll(mic).toEqual(["open", "close"]);
+  // What somebody says now is nothing, and Wright's answer is still spoken.
+  hears({ t: "turn", text: "Stop." }, { t: "turn", text: "And tell Ana that I agree." });
+  replies("It asks whether lane L31 may go on.");
+  await expect.poll(said).toEqual(["It asks whether lane L31 may go on."]);
+  await page.waitForTimeout(300);
+  expect([asks.length, stopped.length]).toEqual([1, 0]);
+
+  await button(page, "Put the talk on hold").click();
+  await expect(strip(page)).toContainText("On hold");
+  await page.keyboard.press("Meta+j");
+  await expect(strip(page).getByRole("status")).toHaveText("Muted");
+  expect(mic()).toEqual(["open", "close"]);
+  await button(page, "Unmute").click();
+  await expect(strip(page).getByRole("status")).toHaveText("Listening");
+  await expect.poll(mic).toEqual(["open", "close", "open"]);
+  hears({ t: "turn", text: "Okay, mute." });
+  await expect(strip(page).getByRole("status")).toHaveText("Muted");
+  await expect.poll(mic).toEqual(["open", "close", "open", "close"]);
+  expect(asks).toHaveLength(1);
+  await button(page, "End talk").click();
+  await expect(strip(page)).toHaveCount(0);
+  expect(mic()).toEqual(["open", "close", "open", "close"]);
 });
 
 test("the owner's own hold phrase is said three times in Settings, kept, and holds the next talk (D277)", async () => {

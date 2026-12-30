@@ -115,6 +115,7 @@ vi.mock("./talk", async (original) => {
       electron.talk.opened += 1;
       return { close: () => void (electron.talk.open -= 1) };
     },
+    speak: () => ({ close: () => undefined, tell: () => undefined }),
   };
   return { ...real, macEars: () => ears, createTalk: (parts: Parameters<typeof real.createTalk>[0]) => real.createTalk({ ...parts, microphone: async () => "allowed" }) };
 });
@@ -353,6 +354,7 @@ describe("the main window", () => {
       "studio:talk:hold",
       "studio:talk:limits:get",
       "studio:talk:limits:set",
+      "studio:talk:mute",
       "studio:talk:speak",
       "studio:talk:start",
       "studio:talk:stop",
@@ -796,6 +798,7 @@ describe("a talk's microphone", () => {
   // `why`: what the window is told, when it didn't end the talk itself. Closing comes last: no window is left after it.
   it.each([
     ["hold", null, () => electron.handlers.get("studio:talk:hold")?.(own())],
+    ["mute", null, () => electron.handlers.get("studio:talk:mute")?.(own())],
     ["End talk", null, () => electron.handlers.get("studio:talk:stop")?.(own())],
     ["a reload", null, () => fire("page did-start-navigation", { isMainFrame: true, isSameDocument: false })],
     ["a crashed page", null, () => fire("page render-process-gone", {}, { reason: "crashed" })],

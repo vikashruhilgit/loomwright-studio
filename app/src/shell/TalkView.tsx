@@ -1,10 +1,10 @@
-// The talk with Wright, on every screen (D216, D221; the approved mockup is `docs/design/mockups/voice-mode.html`): the one
-// control in the title bar with the microphone's state beside it (⌘J), the strip under the screen while a talk is on,
-// Wright's icon for the bottom bar, and a panel when a talk can't start. The rules are `talk.ts`'s.
+// The talk with Wright, on every screen (D216, D221, D310): Start in the title bar (⌘J), the talk itself inside the bottom bar or,
+// pinned, in a slim row of its own above it, Wright's icon for the bottom bar, and a panel when a talk can't start. The rules are
+// `talk.ts`'s.
 //
-// The strip's only button during a talk is Wright, who puts it on hold: Start, Carry on and End are one control in one place. Each part reads only what it draws,
+// What has to be read (a card, macOS's question, a problem) opens the row by itself, and it closes after. Each part reads only what it draws,
 // so the level, which changes several times a second, redraws five small bars and nothing else.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { StudioBridge } from "../api/contract";
 import type { CommandRegistry } from "../commands/registry";
@@ -25,6 +25,8 @@ import { ON_SCREEN } from "./talk-with";
 import type { RequirementChat } from "./talk-with";
 import { WrightFigure, WrightMark } from "./WrightFigure";
 import type { WrightPose } from "./WrightFigure";
+import { focusAfter, pinnedOf, setPinned, takeFocus, useTalkRow } from "./talk-place";
+import type { TalkPlace } from "./talk-place";
 import { ariaKeys, showKeys } from "../platform/keys";
 import "./talk.css";
 import { WORDS } from "../platform/words";
@@ -61,7 +63,7 @@ export function useTalk<T>(talk: Talk, read: (state: TalkState) => T): T {
   return useSyncExternalStore(talk.subscribe, () => read(talk.snapshot()));
 }
 
-/** Whether a talk has the microphone, for a page that must not make a sound over it. */
+/** Whether a talk is on, muted or not, for a page that must not make a sound over it. */
 export function useTalking(api: StudioBridge): boolean {
   return useTalk(talkOf(api), (s) => s.phase === "starting" || s.phase === "on");
 }
@@ -90,7 +92,7 @@ function PauseIcon() {
   );
 }
 
-function MicIcon({ off = false }: { readonly off?: boolean }) {
+export function MicIcon({ off = false }: { readonly off?: boolean }) {
   return (
     <Glyph className="talk-glyph">
       <rect x="9" y="2" width="6" height="12" rx="3" />
@@ -113,7 +115,7 @@ export function TalkFirstUse({ chat = null, onContinue, onCancel }: { readonly c
           <li>
             <b>The microphone is on only during a talk</b>, or while you try a phrase in Settings. You start it and you end it, and {WORDS.system} shows its own light.
           </li>
-          <li>Just talk. {chat === null ? "Wright answers aloud and in Chat." : "The product owner answers aloud and in this chat."} Say “stop” to stop it, or talk over it. Say “hold on”, or your own phrase for it, to pause the talk.</li>
+          <li>Just talk. {chat === null ? "Wright answers aloud and in Chat." : "The product owner answers aloud and in this chat."} Say “stop” to stop it, or talk over it. Say “hold on”, or your own phrase for it, to pause the talk, and “mute” to turn only your microphone off.</li>
           <li>
             Your {WORDS.computer} turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
           </li>
@@ -148,32 +150,53 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   const trying = useTalk(talk, (s) => s.trying);
   const keychain = useTalk(talk, (s) => s.keychain);
   const chat = useTalk(talk, (s) => s.chat);
+  const muted = useTalk(talk, (s) => s.muted);
   const killed = useLiveStore(api).status?.kill_switch.engaged === true;
 
   useEffect(
     () =>
       registry.register("talk", [
         { id: "talk.toggle", title: phase === "off" ? "Start talk with Wright" : named(held ? "Carry on talking with Wright" : "End talk with Wright", chat), group: "Wright", shortcut: "⌘J", keywords: ["voice", "speak", "microphone"], run: () => talk.toggle() },
-        ...(phase === "on" ? [{ id: "talk.hold", title: "Put the talk on hold", group: "Wright", keywords: ["pause", "mute", "microphone"], run: () => talk.hold() }] : []),
+        ...(phase === "on" ? [{ id: "talk.mute", title: muted ? "Unmute yourself" : "Mute yourself", group: "Wright", keywords: ["mute", "unmute", "microphone"], run: () => talk.mic() }] : []),
+        ...(phase === "on" ? [{ id: "talk.hold", title: "Put the talk on hold", group: "Wright", keywords: ["pause", "microphone"], run: () => talk.hold() }] : []),
         ...(held ? [{ id: "talk.end", title: named("End talk with Wright", chat), group: "Wright", keywords: ["voice", "stop"], run: () => talk.stop() }] : []),
       ]),
-    [registry, talk, phase, held, chat],
+    [registry, talk, phase, held, muted, chat],
   );
   // The kill switch stops everything, this too.
   useEffect(() => {
     if (killed && phase !== "off") talk.end("killed");
   }, [killed, phase, talk]);
 
-  const on = phase === "starting" || phase === "on";
-  const line = keychain ? "Waiting for your answer: microphone off" : on ? "Talking: microphone on" : trying ? "Trying your phrase: microphone on" : held ? "On hold: microphone off" : "Off: microphone off";
+  const start = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (phase === "off" && takeFocus("start")) start.current?.focus();
+  }, [phase]);
+
+  const off = phase === "off";
+  const line = keychain ? "Waiting for your answer: microphone off" : trying ? "Trying your phrase: microphone on" : held ? "On hold: microphone off" : muted ? "Muted: microphone off" : off ? "Off: microphone off" : "Talking: microphone on";
   return (
     <div className="talk-control" data-testid="talk-control">
-      <span className="talk-mic" data-on={(on && !keychain) || trying ? "" : undefined} title={line} data-testid="talk-mic">
+      {/* During a talk the talk itself shows this. For a screen reader it stays here, in one place on every screen. */}
+      <span className={off ? "talk-mic" : "vh"} data-on={off && trying ? "" : undefined} title={off ? line : undefined} data-testid="talk-mic">
         {line}
       </span>
-      <Button size="row" variant={held ? "primary" : "secondary"} icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
-        {on ? "End talk" : held ? "Carry on" : "Start talk"}
-      </Button>
+      {off ? (
+        <Button
+          ref={start}
+          size="row"
+          variant="secondary"
+          icon={<MicIcon />}
+          kbd="⌘J"
+          aria-keyshortcuts={ariaKeys("Meta+J")}
+          onClick={() => {
+            focusAfter("end");
+            talk.toggle();
+          }}
+        >
+          Start talk
+        </Button>
+      ) : null}
       {asking ? <TalkFirstUse chat={chat} onContinue={() => void talk.allow()} onCancel={() => talk.dismiss()} /> : null}
     </div>
   );
@@ -215,6 +238,7 @@ export const TALK_LINES: Readonly<Record<TalkProblem, Line>> = {
   broken: { title: "The talk ended", text: "The part of Studio that listens stopped working. Press Start talk to try again.", offers: TYPE },
   longest: { title: "The talk ended", text: "It reached the longest time a talk may last. You can change that in Settings, under Talk.", offers: [] },
   held: { title: "The talk ended", text: "It was on hold for too long. You can change that in Settings, under Talk.", offers: [] },
+  muted: { title: "The talk ended", text: "You were muted and nothing happened for too long. The time is the one for a talk on hold, in Settings, under Talk.", offers: [] },
   killed: { title: "The talk ended", text: "The kill switch is on, so Wright can't work. Release it, then start again.", offers: [] },
   unsent: { title: "That didn't reach Wright", text: "Your words wait in the message box.", offers: TYPE },
   waits: { title: "Wright can't talk now", text: "A limit is reached. Your message waits its turn in Chat. Typing works, and it waits too.", offers: TYPE },
@@ -391,6 +415,7 @@ const CARD_ENDS: Readonly<Record<Extract<TalkState["last"], { readonly kind: "ca
   off: { text: "Approving by voice is off. The card waits in Approvals." },
   none: { text: "No card can be approved by voice now." },
   hold: { text: "The card waits in Approvals." },
+  mute: { text: "The card waits in Approvals." },
   "end-talk": { text: "The card waits in Approvals." },
   ended: { text: "The card waits in Approvals." },
 };
@@ -409,16 +434,36 @@ function Answered({ says, boxed }: { readonly says: readonly string[]; readonly 
   );
 }
 
+/** What the talk shows. `level` stands where the owner is heard. */
 export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
+  const shown = doingOf(s, level, holdPhrase);
+  if (s.phase !== "on" || s.card !== null) return shown;
+  const words = s.notice !== null ? s.notice : s.cutShort !== "" ? <span className="talk-quiet">Not sent, because you muted first: “{s.cutShort}”</span> : shown.words;
+  if (!s.muted) return { ...shown, words };
+  // Muted, nothing can be said, so nothing tells the owner what to say. A state that needs their eye goes with the words.
+  const tells = shown.hint !== undefined && !/\bsay\b|^Take your/i.test(shown.hint) ? shown.hint : "Your microphone is off";
+  return {
+    ...shown,
+    pose: shown.pose === "listen" ? "muted" : shown.pose,
+    icon: shown.pose === "work" ? shown.icon : null,
+    state: "Muted",
+    hint: tells,
+    words: shown.tone === undefined || words !== shown.words ? words : <><b>{shown.state}.</b> {words}</>,
+  };
+}
+
+function doingOf(s: TalkState, level: ReactNode, holdPhrase: string): Shown {
   const busy = <Loader />;
   const { chat } = s;
   const of = (text: string): string => named(text, chat);
   const there = chat === null ? "in Chat" : "in the chat";
+  const by = chat === null ? <span className="talk-quiet">Wright: </span> : null;
   if (s.keychain) return { pose: "idle", icon: busy, state: `${WORDS.system} is asking`, hint: "Microphone off", words: `It asks if Studio may use the ${WORDS.keyStore}, where the key to your approval phrase is. The talk starts once you answer. End talk stops waiting.`, tone: "soon" };
   if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
   if (s.phase === "hold") {
     const went = s.working !== null ? of("Wright finishes its answer meanwhile, and tells you when you carry on.") : of("Wright kept its place.");
-    return { pose: "muted", icon: <PauseIcon />, state: "On hold", hint: s.trying ? "Microphone on, only for your phrase" : "Microphone off", words: <span className="talk-quiet">{HELD[s.held ?? "asked"]}{went} {s.trying ? of("Wright hears nothing you say.") : "Nothing you say is heard."}</span>, tone: "held" };
+    const heard = s.trying ? of("Wright hears nothing you say.") : s.muted ? "You stay muted when you carry on." : "Nothing you say is heard.";
+    return { pose: "muted", icon: <PauseIcon />, state: "On hold", hint: s.trying ? "Microphone on, only for your phrase" : "Microphone off", words: <span className="talk-quiet">{HELD[s.held ?? "asked"]}{went} {heard}</span>, tone: "held" };
   }
   if (s.card !== null) return shownCard(s.card, level);
   if (s.holdsAt !== null) return { pose: "listen", icon: level, state: "Quiet", hint: "Say anything to go on", words: <>On hold in <Countdown until={s.holdsAt} /></>, tone: "soon" };
@@ -428,10 +473,10 @@ export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Sho
   if (answer !== null && answer.at !== null && answer.over === null) {
     // The sentence being said is brighter than the ones still to come.
     const [now, ...rest] = answer.says.slice(answer.at);
-    return { pose: "speak", icon: <VoiceIcon />, state: "Speaking", hint: s.waiting === "" ? "Say “stop”, or just talk" : `Next: ${s.waiting}`, words: <>{chat === null || now === CARD_PRESS || now === ON_SCREEN ? null : <span className="talk-quiet">Product owner: </span>}{now} <span className="talk-quiet">{rest.join(" ")}</span></> };
+    return { pose: "speak", icon: <VoiceIcon />, state: "Speaking", hint: s.waiting === "" ? "Say “stop”, or just talk" : `Next: ${s.waiting}`, words: <>{by ?? (now === CARD_PRESS || now === ON_SCREEN ? null : <span className="talk-quiet">Product owner: </span>)}{now} <span className="talk-quiet">{rest.join(" ")}</span></> };
   }
   const mute = answer?.over === "failed" ? `This ${WORDS.computer}'s voice didn't work. The answer is ${there}` : undefined;
-  if (s.working !== null && s.waiting === "" && answer !== null) return { pose: "work", icon: busy, state: "Answering", hint: mute ?? (answer.over === "cut" ? `The rest is ${there}` : "Say “stop” to stop it"), words: answer.says.join(" ") };
+  if (s.working !== null && s.waiting === "" && answer !== null) return { pose: "work", icon: busy, state: "Answering", hint: mute ?? (answer.over === "cut" ? `The rest is ${there}` : "Say “stop” to stop it"), words: <>{by}{answer.says.join(" ")}</> };
   if (s.working !== null) {
     const you = <span className="talk-quiet">You: {s.working.text}</span>;
     if (s.retrying) return { pose: "work", icon: busy, state: of("That didn't reach Wright"), hint: "Trying again", words: you, tone: "danger" };
@@ -440,7 +485,7 @@ export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Sho
   switch (s.last?.kind) {
     case "answer":
       if (chat !== null) return { ...listening, hint: mute ?? (answer?.says.some((t) => t.includes(IS_THAT_ALL)) === true ? "Say “yes” to have it written, or add more" : "Say more, or “that's all” when you're done"), words: <Answered says={answer?.says ?? []} boxed={s.boxed} /> };
-      return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : answer?.over === "done" && answer.says.at(-1) === ASKS_YES ? "Say “yes” to go ahead" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
+      return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : answer?.over === "done" && answer.says.at(-1) === ASKS_YES ? "Say “yes” to go ahead" : "Wright answered in Chat"), words: <>{by}{answer?.says.join(" ") ?? s.last.text}</> };
     case "not-for-wright":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.{s.last.dropped ? " The change it read out was dropped. Ask again if you still want it." : ""}</span> };
     case "studio":
@@ -460,7 +505,7 @@ export function shownOf(s: TalkState, level: ReactNode, holdPhrase: string): Sho
     case "stopped":
       return { ...listening, hint: "Stopped", words: <span className="talk-quiet">Studio does nothing until you speak again.</span> };
     default:
-      return { ...listening, words: <span className="talk-quiet">{chat === null ? "Go ahead. Ask about what's on your screen." : "Go ahead. Explain it in pieces, and say “that's all” when you're done."}</span> };
+      return { ...listening, words: <span className="talk-quiet">{chat === null ? s.muted ? "You can't be heard. Wright finishes, and its answers are still read aloud." : "Go ahead. Ask about what's on your screen." : s.muted ? "You can't be heard. The product owner's answers are still read aloud." : "Go ahead. Explain it in pieces, and say “that's all” when you're done."}</span> };
   }
 }
 
@@ -477,10 +522,22 @@ export function steadyOf(state: TalkState): TalkState {
   return steady;
 }
 
-export function TalkStrip({ api }: { readonly api: StudioBridge }) {
+/** Whether what is shown now has to be read, so the row opens for it: as long as it is there (`true`), or for a while after this. */
+function reads(s: TalkState): true | object | null {
+  if (s.keychain || s.card !== null || s.retrying || s.lastMinute) return true;
+  if (s.phase !== "on") return null;
+  if (s.answer?.over === "failed") return s.answer;
+  if (s.last === null || s.working !== null) return null;
+  const { last } = s;
+  return last.kind === "kept-back" || last.kind === "dropped" || (last.kind === "not-for-wright" && last.dropped) || (last.kind === "card" && CARD_ENDS[last.how].state !== undefined) ? last : null;
+}
+
+/** The talk, in the bottom bar or in the row above it (D310). Both are always there, and one of them shows it. */
+export function TalkStrip({ api, place }: { readonly api: StudioBridge; readonly place: TalkPlace }) {
   const talk = talkOf(api);
   const state = useTalk(talk, steadyOf);
-  const card = state.card !== null && state.card.s !== "sending";
+  const at = useTalkRow(reads(state));
+  const card = place === "row" && state.card !== null && state.card.s !== "sending";
   // Esc keeps the card back, wherever the cursor is.
   useEffect(() => {
     if (!card) return;
@@ -493,47 +550,115 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [api, card]);
-  // The chat's own message box shows it.
-  if (state.phase === "off" || state.boxed) return null;
+  // A requirement chat's own message box shows its talk.
+  if (state.phase === "off" || state.boxed || at !== place) return null;
   const { chat } = state;
   const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />, talk.holdPhrase);
   const held = state.phase === "hold";
+  const row = place === "row";
+  // The moving bars say that Studio listens, and the words the rest. These the owner has to see.
+  const seen = held || state.muted || tone !== undefined || state.keychain || state.card !== null;
+  const press = held ? "Carry on" : "Put on hold";
   return (
-    <section className="talk-strip" aria-label={named("Talk with Wright", chat)} data-testid="talk-strip" data-tone={tone}>
-      {/* Hold replaces mute (D221): one click on Wright, and the next carries on. */}
-      {state.phase === "starting" ? (
+    <section className={row ? "talk-strip talk-row" : "talk-strip talk-bar"} aria-label={named("Talk with Wright", chat)} data-testid="talk-strip" data-place={place} data-tone={tone} data-muted={state.muted ? "" : undefined} data-reads={seen && !held && reads(state) !== null ? "" : undefined}>
+      {!row ? null : state.phase === "starting" ? (
         <WrightFigure pose={pose} />
       ) : (
-        <button type="button" className="talk-wright" aria-label={held ? "Carry on" : "Put on hold"} title={held ? "Carry on" : "Put on hold"} onClick={() => (held ? void talk.carryOn() : talk.hold())}>
+        <button type="button" className="talk-wright" aria-label={press} title={press} onClick={() => (held ? void talk.carryOn() : talk.hold())}>
           <WrightFigure pose={pose} />
         </button>
       )}
-      <div>
+      <div className="talk-says" title={row ? undefined : hint}>
         {/* Only the state is announced: reading the owner's own words back over them would get in their way. */}
-        <p className="talk-state">
+        <span className="talk-state">
           {icon}
-          <b role="status">{says}</b>
-          {hint === undefined ? null : <span className="talk-hint">{hint}</span>}
-        </p>
-        {chat === null ? null : (
-          <p className="talk-with">
-            With the product owner. <a href={threadLink(chat.workspace, chat.thread)}>Open the chat</a>
-          </p>
-        )}
-        <p className="talk-words">{words}</p>
+          <b role="status" className={seen ? undefined : "vh"}>{says}</b>
+        </span>
+        {hint === undefined ? null : <span className={row ? "talk-hint" : "vh"}>{hint}</span>}
+        <span className="talk-words">{words}</span>
       </div>
-      {held ? (
-        <Button size="row" variant="ghost" onClick={() => talk.stop()}>
-          End talk
-        </Button>
-      ) : card ? (
+      {state.lastMinute ? <span className="talk-last">This talk ends in a minute</span> : null}
+      {card ? (
         <Button size="row" variant="secondary" kbd="esc" onClick={() => void api.talk?.stopCard().catch(() => undefined)}>
           Cancel
         </Button>
-      ) : state.lastMinute ? (
-        <span className="talk-last">This talk ends in a minute</span>
       ) : null}
+      <span className="talk-acts">
+        {chat === null ? null : (
+          <a className="dock-btn" href={threadLink(chat.workspace, chat.thread)} aria-label="Open the chat" data-tip="Open the chat with the product owner">
+            <Glyph className="dock-glyph">
+              <path d="M4 5h16v11H9l-5 4z" />
+            </Glyph>
+          </a>
+        )}
+        <TalkButtons talk={talk} place={place} />
+      </span>
     </section>
+  );
+}
+
+/** Pin, microphone and end: icons, each with its words on hover. */
+function TalkButtons({ talk, place }: { readonly talk: Talk; readonly place: TalkPlace }) {
+  const pinned = useSyncExternalStore(pinnedOf.subscribe, pinnedOf.read);
+  const phase = useTalk(talk, (s) => s.phase);
+  const pin = useRef<HTMLButtonElement>(null);
+  const end = useRef<HTMLButtonElement>(null);
+  // The button that was pressed is gone, so the focus goes to the one that took its place.
+  useEffect(() => {
+    if (takeFocus("pin")) pin.current?.focus();
+    if (takeFocus("end")) end.current?.focus();
+  }, []);
+  const words = pinned ? "Put the talk in the bottom bar" : "Give the talk its own row";
+  return (
+    <>
+      <button
+        ref={pin}
+        type="button"
+        className="dock-btn talk-pin"
+        aria-pressed={pinned}
+        aria-label={words}
+        data-tip={words}
+        onClick={() => {
+          // Open for something to read, it stays where it is.
+          setPinned(!pinned);
+          if ((pinned ? "bar" : "row") !== place) focusAfter("pin");
+        }}
+      >
+        <Glyph className="dock-glyph">
+          <path d="M12 17v5M9 10.8V4h6v6.8l3 3.2v3H6v-3z" />
+        </Glyph>
+      </button>
+      <MicButton talk={talk} />
+      <button
+        ref={end}
+        type="button"
+        className="dock-btn"
+        aria-label="End talk"
+        aria-keyshortcuts={phase === "hold" ? undefined : ariaKeys("Meta+J")}
+        data-tip={phase === "hold" ? "End talk" : `End talk  ${showKeys("⌘J")}`}
+        onClick={() => {
+          focusAfter("start");
+          talk.stop();
+        }}
+      >
+        <span className="talk-square" />
+      </button>
+    </>
+  );
+}
+
+/** Mute (D310): the microphone really closes, and the talk goes on. */
+export function MicButton({ talk }: { readonly talk: Talk }) {
+  const phase = useTalk(talk, (s) => s.phase);
+  const muted = useTalk(talk, (s) => s.muted);
+  const held = phase === "hold";
+  // Being opened again after a mute, a press keeps it closed.
+  const opens = phase === "starting" && !muted;
+  const words = held ? (muted ? "Unmute and carry on" : "Carry on listening") : opens ? "The microphone is opening" : muted ? "Unmute" : "Mute";
+  return (
+    <button type="button" className="dock-btn talk-mute" data-off={muted || held ? "" : undefined} aria-disabled={opens ? true : undefined} aria-label={words} data-tip={words} onClick={() => talk.mic()}>
+      <MicIcon off={muted || held} />
+    </button>
   );
 }
 
@@ -541,7 +666,7 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
 
 /**
  * Wright's icon in the bottom bar (`Dock.tsx`), in its place whatever the talk does. With no talk a press starts one. During
- * one it is lit, and a press is the press on Wright in the strip: hold, and carry on. While one starts a press does nothing.
+ * one it is lit, and a press is the press on Wright in the row: hold, and carry on. While one starts a press does nothing.
  */
 export function WrightButton({ api }: { readonly api: StudioBridge }) {
   const talk = talkOf(api);

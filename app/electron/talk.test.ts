@@ -23,6 +23,8 @@ function setup(state: MicrophoneState = "allowed", problem: "older" | "missing" 
   const mic = { open: 0, opened: 0, state };
   const limit: { ms: number | null } = { ms: LONGEST_MS };
   let on: Parameters<Ears["open"]>[0] | undefined;
+  /** The helper that only speaks. */
+  const mute = { open: 0, opened: 0 };
   const ears: Ears = {
     problem: () => problem,
     open(given) {
@@ -31,10 +33,16 @@ function setup(state: MicrophoneState = "allowed", problem: "older" | "missing" 
       mic.opened += 1;
       return { close: () => void (mic.open -= 1), tell: (line) => void tells.push(JSON.parse(line)) };
     },
+    speak(given) {
+      on = given;
+      mute.open += 1;
+      mute.opened += 1;
+      return { close: () => void (mute.open -= 1), tell: (line) => void tells.push(JSON.parse(line)) };
+    },
   };
   const microphone = vi.fn(async () => mic.state);
   const talk = createTalk({ ears, microphone, voice: async () => chosen.voice, longest: async () => limit.ms, tell: (e) => void told.push(e) });
-  return { talk, told, tells, chosen, limit, mic, microphone, line: (o: unknown) => on?.line(JSON.stringify(o)), gone: () => on?.gone() };
+  return { talk, told, tells, chosen, limit, mic, mute, microphone, line: (o: unknown) => on?.line(JSON.stringify(o)), gone: () => on?.gone() };
 }
 
 describe("starting", () => {
@@ -284,4 +292,104 @@ it("the stand-in for window tests hears only the lines written once it is open",
   writes("In time.");
   await vi.waitFor(() => expect(told).toEqual([{ t: "ready" }, { t: "turn", text: "In time." }]));
   talk.stop("stopped");
+});
+
+describe("mute (D310)", () => {
+  const say = { t: "say", n: 1, i: 0, text: "Two runs finished." };
+
+  it("closes the microphone before it returns, and the voice goes on with a helper that only speaks", async () => {
+    const t = setup();
+    await t.talk.start();
+    t.line({ t: "ready" });
+    expect(t.talk.mute()).toBe(true);
+    expect([t.mic.open, t.mute.open, t.talk.on(), t.talk.hears()]).toEqual([0, 1, true, false]);
+    t.talk.speak(say);
+    await vi.waitFor(() => expect(t.tells).toContainEqual(expect.objectContaining({ t: "say", text: "Two runs finished." })));
+    t.line({ t: "voice", s: "on", n: (t.tells.at(-1) as { n: number }).n, i: 0 });
+    expect(t.told.at(-1)).toEqual({ t: "voice", s: "on", n: 1, i: 0 });
+  });
+
+  it("nothing that helper says counts as heard, and its end is not the talk's", async () => {
+    const t = setup();
+    await t.talk.start();
+    t.talk.mute();
+    t.told.length = 0;
+    for (const line of [{ t: "ready" }, { t: "live", text: "yes" }, { t: "turn", text: "Send it." }, { t: "level", n: 5 }, { t: "noise" }]) t.line(line);
+    expect(t.told).toEqual([]);
+    t.talk.speak(say);
+    await vi.waitFor(() => expect(t.tells).toContainEqual(expect.objectContaining({ t: "say" })));
+    t.gone();
+    expect([t.told, t.talk.on()]).toEqual([[{ t: "voice", s: "failed", n: 1 }], true]);
+    t.talk.speak({ ...say, n: 2 });
+    await vi.waitFor(() => expect(t.told.at(-1)).toEqual({ t: "voice", s: "failed", n: 2 }));
+  });
+
+  it("the next start opens the microphone again, and the voice is only taken away then", async () => {
+    const t = setup();
+    await t.talk.start();
+    t.talk.mute();
+    t.mic.state = "refused";
+    expect(await t.talk.start()).toBe("refused");
+    expect([t.mic.open, t.mute.open]).toEqual([0, 1]);
+    t.mic.state = "allowed";
+    expect(await t.talk.start()).toBe("started");
+    expect([t.mic.open, t.mute.open, t.talk.hears()]).toEqual([1, 0, true]);
+  });
+
+  it("pressed while the microphone is being opened, it never opens", async () => {
+    const t = setup();
+    await t.talk.start();
+    t.talk.mute();
+    const opening = t.talk.start();
+    t.talk.mute();
+    expect(await opening).toBe("unknown");
+    expect([t.mic.open, t.mic.opened, t.mute.open]).toEqual([0, 1, 1]);
+  });
+
+  it("a hold takes the voice too, and a talk on hold can go on muted; with no talk there is nothing to mute", async () => {
+    const t = setup();
+    expect(t.talk.mute()).toBe(false);
+    await t.talk.start();
+    t.talk.mute();
+    t.talk.hold();
+    expect([t.mic.open, t.mute.open]).toEqual([0, 0]);
+    expect(t.talk.mute()).toBe(true);
+    expect([t.mic.open, t.mute.open]).toEqual([0, 1]);
+    t.talk.stop("stopped");
+    expect([t.mute.open, t.talk.mute()]).toEqual([0, false]);
+  });
+
+  it.each(["locked", "asleep", "dark"] as const)("%s holds a muted talk as well", async (why) => {
+    const t = setup();
+    await t.talk.start();
+    t.talk.mute();
+    t.talk.stop(why);
+    expect([t.mute.open, t.told.at(-1)]).toEqual([0, { t: "ended", why }]);
+    expect(t.talk.mute()).toBe(true);
+  });
+
+  it("the longest talk counts the muted time", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+    const t = setup();
+    await t.talk.start();
+    t.line({ t: "ready" });
+    vi.advanceTimersByTime(LONGEST_MS / 2);
+    t.talk.mute();
+    vi.advanceTimersByTime(LONGEST_MS / 2 - NOTICE_MS);
+    expect(t.told.at(-1)).toEqual({ t: "last-minute" });
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect([t.told.at(-1), t.mute.open, t.talk.on()]).toEqual([{ t: "ended", why: "longest" }, 0, false]);
+  });
+
+  it("the real one starts the helper with `speak` and no model, and a test's records no open microphone", async () => {
+    const helper = join(dir, "wright-listener");
+    writeFileSync(helper, `#!/bin/sh\necho "$@" > "${dir}/args"\ncat > /dev/null\n`);
+    chmodSync(helper, 0o755);
+    const real = macEars({ platform: "darwin", arch: "arm64", macos: "26.0", dir }).speak({ line: () => undefined, gone: () => undefined });
+    await vi.waitFor(() => expect(readFileSync(join(dir, "args"), "utf8")).toBe("speak\n"));
+    real.close();
+    const fake = fakeEars(() => dir);
+    fake.speak({ line: () => undefined, gone: () => undefined }).close();
+    expect(existsSync(join(dir, "talk-calls.json"))).toBe(false);
+  });
 });

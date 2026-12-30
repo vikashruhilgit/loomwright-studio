@@ -77,6 +77,7 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
     start: () => ipcRenderer.invoke(CHANNELS.talkStart) as Promise<TalkStart>,
     stop: () => ipcRenderer.invoke(CHANNELS.talkStop) as Promise<void>,
     hold: () => ipcRenderer.invoke(CHANNELS.talkHold) as Promise<void>,
+    mute: () => ipcRenderer.invoke(CHANNELS.talkMute) as Promise<boolean>,
     limits: () => ipcRenderer.invoke(CHANNELS.talkLimitsGet) as Promise<TalkLimits>,
     tone: () => ipcRenderer.invoke(CHANNELS.talkToneGet) as Promise<TalkTone>,
     setTone: (tone: TalkTone) => ipcRenderer.invoke(CHANNELS.talkToneSet, tone) as Promise<TalkTone>,

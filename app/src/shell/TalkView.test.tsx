@@ -8,10 +8,13 @@ import { TALK_LIMITS } from "../api/contract";
 import type { MicrophoneState, StudioBridge, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
 import { createCommandRegistry } from "../commands/registry";
 import { fakeBridge, ok } from "../store/fake-bridge";
+import { GAP_MS, NEEDS_YOU } from "./talk";
+import { READ_MS } from "./talk-place";
 import { TALK_LINES, talkOf } from "./TalkView";
 
 beforeEach(() => {
   window.location.hash = "#/approvals";
+  window.localStorage.clear();
 });
 afterEach(() => {
   cleanup();
@@ -29,7 +32,7 @@ async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState =
   const api: StudioBridge = {
     ...fake.bridge,
     microphone: { get: async () => "ask", ask: async () => (seen.push("macOS"), asked), openSettings: async () => (seen.push("system"), false) },
-    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), tone: async () => "off", setTone: async (tone) => tone, hold: async () => void seen.push("hold"), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards: async (which) => (seen.push(JSON.stringify(which)), true), stopCard: async () => void seen.push("stop card"), onEvent: (l) => ((hear = l), () => undefined) },
+    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), tone: async () => "off", setTone: async (tone) => tone, hold: async () => void seen.push("hold"), mute: async () => (seen.push("mute"), true), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), cards: async (which) => (seen.push(JSON.stringify(which)), true), stopCard: async () => void seen.push("stop card"), onEvent: (l) => ((hear = l), () => undefined) },
   };
   render(<App api={api} registry={createCommandRegistry()} />);
   const settle = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
@@ -134,6 +137,7 @@ describe("a talk", () => {
   it("shows the sentence being said, that it was cut off, and a voice that failed; the answer stays", async () => {
     const t = await show();
     await t.press("Start talk");
+    await t.press("Give the talk its own row");
     await t.hear({ t: "ready" });
     await t.hear({ t: "turn", text: "What is running?" });
     act(() => t.fake.emit({ type: "reply_text", message_id: 1, agent: "wright", from: 0, text: "Two lanes are running. One waits for you. ", whole: false }));
@@ -141,7 +145,7 @@ describe("a talk", () => {
     expect(t.spoken.map((s) => (s.t === "say" ? s.text : s.t))).toEqual(["hush", "Two lanes are running.", "One waits for you."]);
     await t.hear({ t: "voice", s: "on", n: 1, i: 1 });
     expect(within(strip() as HTMLElement).getByRole("status").textContent).toBe("Speaking");
-    expect(strip()?.querySelector(".talk-words")?.textContent).toBe("One waits for you. ");
+    expect(strip()?.querySelector(".talk-words")?.textContent).toBe("Wright: One waits for you. ");
     expect(strip()?.querySelector(".wright-figure")?.getAttribute("data-pose")).toBe("speak");
     await t.hear({ t: "voice", s: "cut", n: 1 });
     expect(strip()?.textContent).toMatch(/Answering.*The rest is in Chat.*Two lanes are running/);
@@ -165,6 +169,7 @@ describe("a talk", () => {
   it("on hold it says that the microphone is off, and Carry on, ⌘J and Wright go on", async () => {
     const t = await show();
     await t.press("Start talk");
+    await t.press("Give the talk its own row");
     expect(screen.queryByRole("button", { name: "Put on hold" })).toBeNull();
     await t.hear({ t: "ready" });
     await t.press("Put on hold");
@@ -172,7 +177,7 @@ describe("a talk", () => {
     expect(strip()?.textContent).toMatch(/On hold.*Microphone off.*Wright kept its place\. Nothing you say is heard\./);
     expect(strip()?.querySelector(".wright-figure")?.getAttribute("data-pose")).toBe("muted");
     expect(strip()?.querySelector(".talk-level")).toBeNull();
-    for (const carryOn of [() => fireEvent.click(within(strip() as HTMLElement).getByRole("button", { name: "Carry on" })), cmdJ, () => fireEvent.click(within(screen.getByTestId("talk-control")).getByRole("button"))]) {
+    for (const carryOn of [() => fireEvent.click(within(strip() as HTMLElement).getByRole("button", { name: "Carry on" })), cmdJ, () => fireEvent.click(screen.getByRole("button", { name: "Carry on listening" }))]) {
       carryOn();
       await t.settle();
       await t.hear({ t: "ready" });
@@ -199,6 +204,101 @@ describe("a talk", () => {
     await quiet.hear({ t: "ready" });
     await act(async () => void (await vi.advanceTimersByTimeAsync(53_000)));
     expect(strip()?.textContent).toMatch(/Quiet.*Say anything to go on.*On hold in [67] s/);
+  });
+
+  it("sits in the bottom bar, between its icons, and the title bar shows nothing", async () => {
+    const t = await show();
+    const icons = () => within(screen.getByTestId("dock")).getAllByRole("button").filter((b) => !strip()?.contains(b)).map((b) => b.getAttribute("aria-label")?.replace(/^(?:Talk to Wright|The talk is starting|Put the talk on hold)$/, "Wright"));
+    const before = icons();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    expect(icons()).toEqual(before);
+    expect(screen.getByTestId("dock").contains(strip())).toBe(true);
+    expect([strip()?.parentElement?.className, strip()?.nextElementSibling?.className]).toEqual(["dock", "dock-end"]);
+    expect(within(screen.getByTestId("talk-control")).queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("talk-mic").className).toBe("vh");
+    expect(screen.getByRole("button", { name: "Put the talk on hold" }).hasAttribute("data-lit")).toBe(true);
+    // Icons only, each with its words; "Listening" is for a screen reader.
+    expect(within(strip() as HTMLElement).getAllByRole("button").map((b) => [b.textContent, b.getAttribute("aria-label"), b.getAttribute("data-tip")])).toEqual([
+      ["", "Give the talk its own row", "Give the talk its own row"],
+      ["", "Mute", "Mute"],
+      ["", "End talk", "End talk  ⌘J"],
+    ]);
+    expect(within(strip() as HTMLElement).getByRole("status").className).toBe("vh");
+    await t.press("End talk");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Start talk" }));
+  });
+
+  it("the pin moves it to its own row and back, keeps the focus, and is remembered", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.press("Give the talk its own row");
+    expect([strip()?.dataset.place, screen.getByTestId("dock").contains(strip())]).toEqual(["row", false]);
+    expect(strip()?.querySelector(".wright-figure")).not.toBeNull();
+    const pin = screen.getByRole("button", { name: "Put the talk in the bottom bar" });
+    expect([document.activeElement === pin, pin.getAttribute("aria-pressed")]).toEqual([true, "true"]);
+    cleanup();
+    const again = await show();
+    await again.press("Start talk");
+    expect(strip()?.dataset.place).toBe("row");
+    await again.press("Put the talk in the bottom bar");
+    expect(strip()?.dataset.place).toBe("bar");
+  });
+
+  it("muted it says so, in words, and the button turns the microphone on again", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "live", text: "And tell Ana that" });
+    await t.press("Mute");
+    expect(t.seen).toEqual(["open", "mute"]);
+    expect(screen.getByTestId("talk-mic").textContent).toBe("Muted: microphone off");
+    expect(strip()?.dataset.place).toBe("bar");
+    const says = within(strip() as HTMLElement).getByRole("status");
+    expect([says.textContent, says.className]).toEqual(["Muted", ""]);
+    expect(strip()?.textContent).toContain("Not sent, because you muted first: “And tell Ana that”");
+    expect(strip()?.querySelector(".talk-level")).toBeNull();
+    expect(strip()?.textContent).not.toMatch(/\bsay\b/i);
+    await t.press("Unmute");
+    await t.hear({ t: "ready" });
+    expect(within(strip() as HTMLElement).getByRole("status").textContent).toBe("Listening");
+    expect(t.seen).toEqual(["open", "mute", "open"]);
+  });
+
+  it("what has to be read opens the row by itself, and it closes again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "keychain" });
+    expect(strip()?.dataset.place).toBe("row");
+    await t.hear({ t: "ready" });
+    expect(strip()?.dataset.place).toBe("bar");
+    await t.hear({ t: "card", s: "reading", id: 7, now: "An email to ana at example dot org.", rest: "It says: Saturday works." });
+    expect(strip()?.dataset.place).toBe("row");
+    await t.hear({ t: "card", s: "over", id: 7, how: "wrong" });
+    expect([strip()?.dataset.place, strip()?.textContent?.includes("Not approved")]).toEqual(["row", true]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(READ_MS + 10)));
+    expect(strip()?.dataset.place).toBe("bar");
+    // One that needs nothing from the owner doesn't take the room.
+    await t.hear({ t: "card", s: "over", id: 7, how: "kept" });
+    expect(strip()?.dataset.place).toBe("bar");
+    await t.hear({ t: "kept-back" });
+    expect(strip()?.dataset.place).toBe("row");
+  });
+
+  it("says once that something new waits, and not what waited already", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const card = (id: number) => ({ id, status: "pending", payload: {}, requesting_session: null, requesting_agent: "crew", action: "x", requested_at: "2026-12-30T10:00:00Z", decision: null, decided_by: null, decided_at: null, playbook: null });
+    const t = await show();
+    t.fake.route("GET /approvals", () => ok({ approvals: [card(1)] }));
+    await act(async () => talkOf(t.api).waits([{ id: 1, session: null, answer: null }]));
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await act(async () => talkOf(t.api).waits([1, 2].map((id) => ({ id, session: null, answer: null }))));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3 * GAP_MS)));
+    expect(t.spoken.filter((s) => s.t === "say").map((s) => s.t === "say" && s.text)).toEqual([NEEDS_YOU]);
+    expect(strip()?.textContent).toContain(NEEDS_YOU);
   });
 
   it("the kill switch ends it", async () => {

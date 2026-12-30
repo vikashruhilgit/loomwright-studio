@@ -8,6 +8,7 @@
 // one icon. The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
 // screen keeps its own 7-day read. D143: each budget icon opens its own section of the budget page.
 // D230: while a task works in Studio's browser, a globe says so in words, with Stop.
+// D310: between the bar's icons is the talk, while one is on and it isn't pinned to a row of its own.
 // D222: the cup beside Pause all is keep awake (`screens/power/KeepAwakeCup.tsx`).
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -29,7 +30,7 @@ import { useHealthSummary } from "../screens/health/useHealthSummary";
 import { requestPalette } from "./palette-event";
 import { kernelWord } from "./Sidebar";
 import type { KernelWord } from "./Sidebar";
-import { WrightButton } from "./TalkView";
+import { TalkStrip, WrightButton, talkOf } from "./TalkView";
 import { reportMachineLoad } from "../components/Loader/motion";
 import { showKeys } from "../platform/keys";
 
@@ -169,6 +170,16 @@ export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
   const preferences = usePreferences(api);
   const word = kernelWord(connection, status);
   const waiting = approvals?.data?.approvals.filter((item) => item.status === "pending").length ?? 0;
+  // During a talk Studio says when something new waits (D310). The bar is always there, so it is told here.
+  const cards = approvals?.data?.approvals;
+  useEffect(() => {
+    if (cards === undefined || api.talk === undefined) return;
+    const answer = (payload: unknown): number | null => {
+      const by = (payload as { readonly asked_session?: unknown } | null)?.asked_session;
+      return typeof by === "number" ? by : null;
+    };
+    talkOf(api).waits(cards.filter((c) => c.status === "pending").map((c) => ({ id: c.id, session: c.requesting_session, answer: answer(c.payload) })));
+  }, [api, cards]);
   const paused = status?.paused === true;
   const pauseAction = paused ? "unpause" : "pause-all";
   const theme = preferences.prefs?.theme ?? "system";
@@ -238,6 +249,7 @@ export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
         <DockButton tip={unusual?.tip ?? (usage.read.lastOk === undefined ? "Unusual use · not read yet" : "Unusual use · nothing open")} label={unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`} onClick={goBudget("unusual")} badge={unusual?.count} badgeTone={unusual?.tone} icon={UNUSUAL_ICON} />
       </div>
       <DockSign api={api} />
+      {api.talk === undefined ? null : <TalkStrip api={api} place="bar" />}
       <div className="dock-end">
         <DockButton tip={`Theme · ${themeLabel(theme)}`} label={`Theme · ${themeLabel(theme)}`} disabled={preferences.prefs === undefined} onClick={nextTheme} icon={themeIcon(theme)} />
         <DockButton tip="API key" label="API key" onClick={() => { window.location.hash = "#/settings/ai-providers"; }} icon={API_KEY_ICON} />

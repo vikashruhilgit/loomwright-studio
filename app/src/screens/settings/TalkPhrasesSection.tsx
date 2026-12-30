@@ -143,7 +143,7 @@ export function TalkPhrasesSection({ api, active }: { readonly api: StudioBridge
         </h2>
       </div>
       <p className="settings-notice" data-tone="neutral">
-        A phrase counts only when it's all you say, and it's never sent to Claude. “OK” and “please” around it are fine. A change counts the next time a talk starts or carries on. The End talk button, Esc to silence Wright and the words that answer a card always stay the same.
+        A phrase counts only when it's all you say, and it's never sent to Claude. “OK” and “please” around it are fine. A change counts the next time a talk starts or carries on. “Mute” turns only your microphone off: Wright keeps working and answering, and you press the microphone to be heard again. “Mute”, the End talk button, Esc to silence Wright and the words that answer a card always stay the same.
       </p>
       {phrases === undefined ? null : (
         <ul className="settings-box" aria-label="Your phrases">
