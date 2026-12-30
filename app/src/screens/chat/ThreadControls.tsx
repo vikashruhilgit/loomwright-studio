@@ -378,7 +378,8 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
       if (before !== undefined) prev.set(item.id, before);
       lastOf.set(thread, item);
       newestAny = item;
-      if (item.status === "replied") {
+      // Not a page's address that was sent (D296): there is nothing of Wright's to reply to until the task's report came.
+      if (item.status === "replied" && !(item.session_id === null && item.reply_text === null)) {
         latest.set(thread, item.id);
         newest = item;
       }

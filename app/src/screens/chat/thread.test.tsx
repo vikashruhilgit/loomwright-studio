@@ -639,6 +639,15 @@ describe("thread", () => {
     expect(screen.queryByText("You")).toBeNull();
   });
 
+  it("a page's address that the owner sent says where the answer comes, with no empty answer and nothing to reply to (D296)", async () => {
+    const k = kit({ threads: { wright: thread([message(1, { text: "When is it open?\n\nhttps://harbourbooks.example/", session_id: null, reply_text: null })]) } });
+    const view = await renderChat(k);
+    await screen.findByText("Wright opens this address in its own page, signed out. The answer comes below.");
+    expect(screen.getByText("You")).not.toBeNull();
+    expect(view.container.querySelectorAll('[data-message="1"] .chat-bubble').length).toBeLessThanOrEqual(1);
+    expect(screen.queryByRole("button", { name: /^Reply/ })).toBeNull();
+  });
+
   it("a kernel approval decision (source approval:<id>) renders as the kernel's card, never the owner's bubble", async () => {
     const decision = message(1, { source: "approval:6", text: "approved approval 6: github_comment.", reply_text: "Posted the review." });
     const k = kit({ threads: { wright: thread([decision]) } });

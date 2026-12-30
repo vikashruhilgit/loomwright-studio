@@ -150,6 +150,9 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
   let outcome: ReactNode = null;
   if (item.status === "replied" && item.spoken === true && isNotForWright(item.reply_text)) {
     outcome = <p className="chat-state">This didn't sound meant for Wright, so it stayed quiet.</p>;
+  } else if (item.status === "replied" && item.session_id === null && item.reply_text === null) {
+    // A page's address the owner sent (D296): no session answers the question itself, what came of the task does, further down.
+    outcome = <p className="chat-state">Wright opens this address in its own page, signed out. The answer comes below.</p>;
   } else if (item.status === "replied") {
     outcome = (
       <ChatBubble
