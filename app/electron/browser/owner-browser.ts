@@ -215,10 +215,8 @@ interface Page {
   began: boolean;
   /** Where it goes from an empty page of Studio's own, so that the site doesn't take it for the owner's doing. */
   startsFor: string | undefined;
-  /** The origin of the page or frame that sent it on its present way, "null" if that is nobody's. Undefined if Studio or the owner did. For a page that goes back it is that page's, whoever chose the address before. */
-  sentBy: string | undefined;
-  /** The address its present way began with. A redirect may lead it to another. */
-  setOut: string | undefined;
+  /** Where it is on its way to, the latest first. Chromium may still let one arrive that another has overtaken. */
+  ways: readonly Way[];
   /** When the page that stands there came, and whether the owner has pressed something in it since. */
   since: number;
   used: boolean;
@@ -226,6 +224,12 @@ interface Page {
   left: boolean;
 }
 
+interface Way {
+  /** The address it set out for. A redirect may lead it to another. */
+  readonly from: string;
+  /** The origin of the page or frame that began it, "null" if that is nobody's. Undefined if Studio or the owner did. For a page that goes back it is that page's, whoever chose the address before. */
+  readonly by: string | undefined;
+}
 /** Where Studio itself sent a tab. Until the owner does something in the page that came of it, whatever moves the tab on belongs to that way. */
 interface Sent {
   readonly from: string;
@@ -299,7 +303,9 @@ const limitsOf = (store: Session): WebPreferences => ({
 });
 /** As Chromium decides which cookies go along: `http` isn't the same as `https`. */
 const crosses = (from: string, to: string): boolean => siteAt(from) === undefined || siteAt(from) !== siteAt(to) || URL.parse(from)?.protocol !== URL.parse(to)?.protocol;
-const sumOf = (address: string): string => createHash("sha256").update(address).digest("base64");
+/** Without what follows the "?" or the "#": a lock keeps neither. */
+const bare = (address: string): string => address.split(/[?#]/, 1)[0] ?? "";
+const sumOf = (address: string): string => createHash("sha256").update(bare(address)).digest("base64");
 /** The same address, however it is written. */
 const isSame = (one: string, other: string | undefined): boolean => other !== undefined && (one === other || URL.parse(one)?.href === URL.parse(other)?.href);
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
@@ -481,9 +487,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       if (page.heading === undefined) return answer({ cancel: true });
       if (tab !== undefined && isEmpty(tab)) {
         tab.address = details.url;
-        // Until it arrives, and it is known who sent it.
-        tab.brought = true;
-        tab.sent = byPage(details.url);
+        // Until it arrives. A page that was there before may only be going back.
+        tab.brought ||= !page.began || page.ways[0]?.by !== undefined;
+        if (!page.began) tab.sent = byPage(details.url);
         if (tab.trouble?.reason === "empty-window") tab.trouble = undefined;
         changed();
       }
@@ -600,12 +606,19 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
    * the address that this way set out for: the owner's, or one that the tab was at before.
    */
   function comesTo(tab: Tab, address: string): void {
-    const by = tab.page?.sentBy;
-    const from = tab.page?.setOut ?? (tab.address || address);
-    const typed = by === undefined && isSame(from, tab.owns);
-    if (typed) for (const one of [from, address]) tab.strange.delete(sumOf(one));
-    led(tab, address, isStrange(tab, from) || (by === undefined ? siteAt(from) !== siteAt(address) : crosses(by, address)));
+    const { ways } = tab.page ?? { ways: [] };
+    const found = ways.findIndex(({ from }) => isSame(from, address));
+    const way = ways[Math.max(found, 0)] ?? { from: tab.address || address, by: undefined };
+    const isTyped = ({ from, by }: Way): boolean => by === undefined && isSame(from, tab.owns);
+    // The last: a new window whose sender nobody named.
+    const isOthers = ({ from, by }: Way): boolean => (!isTyped({ from, by }) && isStrange(tab, from)) || (by === undefined ? siteAt(from) !== siteAt(address) || (tab.brought && !isTyped({ from, by }) && isSame(from, tab.address)) : crosses(by, address));
+    // Sent on from one of two: if either is another's, so is this.
+    const brought = isOthers(way) || (found < 0 && ways.some(isOthers));
+    if (isTyped(way) && !brought) for (const one of [way.from, address]) tab.strange.delete(sumOf(one));
+    if (tab.page !== undefined) tab.page.ways = ways.slice(0, Math.max(found, 0));
+    led(tab, address, brought);
   }
+  const setsOut = (page: Page, from: string, by?: string): void => void (page.ways = [{ from, by }, ...page.ways.filter((way) => !isSame(way.from, from))].slice(0, 2));
   const isStrange = ({ strange }: Tab, address: string): boolean => strange.size > mostPlaces || strange.has(sumOf(address));
   function led(tab: Tab, address: string, brought: boolean): void {
     tab.brought = brought;
@@ -681,7 +694,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     // Given again for a window that Chromium made: with the page alone some of them are lost.
     const view = new WebContentsView({ ...(given === undefined ? {} : { webContents: given.contents }), webPreferences: limitsOf(store) });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, sentBy: undefined, setOut: undefined, since: -Infinity, used: false, left: false };
+    const page: Page = { view, contents, id: contents.id, there: false, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -736,12 +749,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     // It comes before `will-navigate`, and for every way: also for those that no page began.
     contents.on("did-start-navigation", ({ url, isMainFrame, isSameDocument }) => {
       if (!isMainFrame || isSameDocument || (page.startsFor !== undefined && EMPTY.test(url))) return;
-      page.sentBy = undefined;
-      page.setOut = url;
+      setsOut(page, url);
     });
     contents.on("will-navigate", (event) => {
       // A frame that is gone by now may have been anybody's.
-      page.sentBy = page.startsFor === event.url ? undefined : (event.initiator?.origin ?? "null");
+      setsOut(page, event.url, page.startsFor === event.url ? undefined : (event.initiator?.origin ?? "null"));
       if (mayMove(page, event.url, event.initiator)) stays(tab, event);
       else event.preventDefault();
       // Studio's own step from the empty page to where the tab was sent.
@@ -819,9 +831,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         page.there = /^https?:/i.test(address);
         page.began ||= page.there;
         if (page.there) comesTo(tab, address);
+        else page.ways = [];
         // The tab went on. If another page sends it back there, that is no longer the owner's doing.
         if (page.there && !isSame(address, tab.owns)) tab.owns = undefined;
-        page.setOut = undefined;
         [page.since, page.used] = [performance.now(), false];
         page.heldBack = undefined;
         tab.address = page.there ? address : "";
@@ -835,18 +847,17 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     contents.on("did-navigate-in-page", (_event, address, isMainFrame) => {
       // A page can give an empty window an address without loading anything.
       if (!isMainFrame || !live() || !page.there) return;
-      // Only a page of the same site can change more than what follows the "#". Once the owner uses it, that is the site leading on.
-      const within = address.split("#", 1)[0] === tab.address.split("#", 1)[0];
-      led(tab, address, isStrange(tab, address) || (tab.brought && (within || !page.used)));
+      // Where the page changes its own address, the site leads on, but only once the owner uses it.
+      led(tab, address, isStrange(tab, address) || (tab.brought && !page.used));
       tab.address = address;
       tellSoon();
     });
     const failed = (_event: unknown, code: number, _text: string, address: string, isMainFrame: boolean): void => {
+      if (isMainFrame && code === ABORTED) page.ways = page.ways.filter(({ from }) => !isSame(from, address));
       if (!isMainFrame || code === ABORTED || !live()) return;
       // What the view holds now is Chromium's own error page.
       page.there = false;
       comesTo(tab, address);
-      page.setOut = undefined;
       tab.address = address;
       tab.title = "";
       tab.loading = false;
@@ -891,7 +902,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         const tab = addTab(stores.own, after, disposition !== "background-tab", EMPTY.test(url) ? "" : url);
         tab.loading = true;
         if (tab.address !== "") {
-          led(tab, url, crosses(referrer.url, url));
+          // A site can leave its name out, so this isn't remembered before it is known who sent it.
+          tab.brought = crosses(referrer.url, url);
           tab.sent = byPage(url);
         }
         tab.page = makePage(tab, store, proxy, { contents, from });
@@ -958,7 +970,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       // Chromium tells a site who sent for its page. For an address that Studio loads it says: the owner. Then the site gets all its
       // cookies, also those it keeps from other sites. So what a page chose starts from an empty page, which is no site's.
       page.startsFor = chosen ? address : undefined;
-      page.setOut = address;
+      setsOut(page, address);
       // It rejects for what the page's own events have told already.
       if (page.startsFor === undefined) {
         sent.going = true;

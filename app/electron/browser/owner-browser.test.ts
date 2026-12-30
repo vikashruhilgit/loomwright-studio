@@ -2040,7 +2040,60 @@ describe("the two stores", () => {
       expect(within("/chosen/tidy")).toBe(true);
       await new Promise((done) => setTimeout(done, 550));
       press();
-      expect([within("/chosen/tidy#a"), within("/mine"), within("/chosen")]).toEqual([true, false, true]);
+      // The lock keeps no "?" either, so what differs only there is still the address the other site chose.
+      expect([within("/chosen/tidy#a"), within("/chosen/tidy?a"), within("/mine"), within("/chosen?b")]).toEqual([true, true, false, true]);
+    });
+    it("a site's own link that names no sender is the site's own once it arrives, and a window that nobody names stays another's", async () => {
+      const shop = await opened(`${SHOP}/`);
+      browser.move(1, "own");
+      await settled();
+      way(last(), `${SHOP}/`);
+      expect(shop.destroyed).toBe(true);
+      const first = last();
+      asks(first, `${SHOP}/own`, "");
+      expect(led("own")).toBe(true);
+      way(last(), `${SHOP}/own`, SHOP);
+      expect(led("own")).toBe(false);
+      way(last(), `${SHOP}/own`);
+      expect(led("own")).toBe(false);
+      browser.act({ do: "pick", tab: 1 });
+      asks(first, `${SHOP}/nobody`, "");
+      const window = last();
+      way(window, `${SHOP}/nobody`);
+      expect(browser.tabs("own").find((one) => one.address === `${SHOP}/nobody`)?.brought).toBe(true);
+    });
+    it("knows which of two ways arrived, and trusts neither when it can't tell", async () => {
+      const contents = await opened(`${SHOP}/typed`);
+      const start = (address: string, by?: string): void => {
+        contents.emit("did-start-navigation", { url: address, isMainFrame: true, isSameDocument: false });
+        if (by !== undefined) contents.emit("will-navigate", { url: address, initiator: { of: contents, origin: by }, preventDefault: () => undefined });
+      };
+      const arrives = (address: string): boolean => (contents.emit("did-navigate", {}, address), led() as boolean);
+      way(contents, `${PAY}/`, SHOP);
+      // The owner goes back while what the other site chose is just arriving.
+      start(`${SHOP}/chosen`, PAY);
+      start(`${SHOP}/typed`);
+      expect([arrives(`${SHOP}/chosen`), arrives(`${SHOP}/typed`)]).toEqual([true, false]);
+      way(contents, `${PAY}/`, SHOP);
+      start(`${SHOP}/go`, PAY);
+      start(`${SHOP}/typed`);
+      expect(arrives(`${SHOP}/landed`)).toBe(true);
+      // One that Chromium said it had dropped no longer counts.
+      way(contents, `${PAY}/`, SHOP);
+      start(`${SHOP}/go/2`, PAY);
+      contents.emit("did-fail-provisional-load", {}, -3, "", `${SHOP}/go/2`, true);
+      start(`${SHOP}/typed`);
+      expect(arrives(`${SHOP}/landed/2`)).toBe(false);
+    });
+    it("a page that emptied itself and goes back is no link's", async () => {
+      const contents = await opened(`${SHOP}/typed`);
+      way(contents, `${SHOP}/next`, SHOP);
+      way(contents, "about:blank");
+      const store = electron.hooks.stores.get("studio-kept-tabs") as NonNullable<typeof electron.hooks.store>;
+      contents.emit("did-start-navigation", { url: `${SHOP}/next`, isMainFrame: true, isSameDocument: false });
+      await new Promise((done) => (store.web.get("onBeforeRequest") as Listener)({ webContentsId: contents.id, url: `${SHOP}/next`, resourceType: "mainFrame" } as never, done as never));
+      contents.emit("did-navigate", {}, `${SHOP}/next`);
+      expect(browser.tabs("kept")).toEqual([{ id: 1, address: `${SHOP}/next` }]);
     });
     it("a link's tab may go no further after a lock, or in the other store, than before", async () => {
       const asked: unknown[] = [];
@@ -2095,6 +2148,10 @@ describe("the two stores", () => {
       for (let i = 0; i <= 10; i += 1) way(shop, `${SHOP}/chosen/${i}`, PAY);
       way(shop, `${SHOP}/next`, SHOP);
       expect(led()).toBe(true);
+      browser.act({ do: "open", tab: 1, words: `${SHOP}/typed` });
+      await settled();
+      way(last(), `${SHOP}/typed`);
+      expect(led()).toBe(false);
     });
     it("a kept tab whose page emptied itself is still told of", async () => {
       const shop = await opened(`${SHOP}/`);
