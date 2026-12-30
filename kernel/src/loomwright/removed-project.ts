@@ -2,8 +2,39 @@
 // (`../console/workspaces.ts`), so everything that reads `saved_workspaces` leaves it out. A run is found by its folder
 // too, so what goes on with a run by itself (`./coordinator-wake.ts`, `./auto-resume.ts`) asks here. Reads only.
 import { resolve } from "node:path";
+import { runLaunchOf } from "../automate/run-sessions.js";
+import type { RunLaunch } from "../automate/run-sessions.js";
+import { resolvedPath } from "../protected-paths.js";
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
+
+/**
+ * The saved project a run belongs to. A run started from a project's page names it, and is that project's or no one's: a
+ * project added later at the same folder never answers for it. Any other run is the project's saved at its checkout.
+ */
+export function projectOfRun(store: Store, launch: RunLaunch | undefined, checkout?: string): { id: number; path: string } | undefined {
+  const named = launch?.run.workspace_id;
+  if (typeof named === "number") return store.prepare<[number], { id: number; path: string }>("SELECT id, path FROM saved_workspaces WHERE id = ?").get(named);
+  const at = checkout ?? launch?.run.checkout;
+  if (typeof at !== "string") return undefined;
+  const want = resolvedPath(at);
+  return store
+    .prepare<[], { id: number; path: string }>("SELECT id, path FROM saved_workspaces ORDER BY id")
+    .all()
+    .find((w) => resolvedPath(w.path) === want);
+}
+
+/** The saved project linked parallel run `laneRun` belongs to, by the launch of its coordinator (`projectOfRun`). */
+export function projectOfLaneRun(store: Store, laneRun: number): { id: number; path: string } | undefined {
+  const run = store.prepare<[number], { checkout: string; coordinator_session: number }>("SELECT checkout, coordinator_session FROM lane_runs WHERE id = ?").get(laneRun);
+  return run === undefined ? undefined : projectOfRun(store, runLaunchOf(store, run.coordinator_session), run.checkout);
+}
+
+/** Whether session `sessionId` is of a run started from a project's page, and that project is removed. */
+export function pageRunRemoved(store: Store, sessionId: number): boolean {
+  const launch = runLaunchOf(store, sessionId);
+  return typeof launch?.run.workspace_id === "number" && projectOfRun(store, launch) === undefined;
+}
 
 /** The cockpit command whose Automate mode a run's own steps respect. */
 const AUTOMATE_ACTION = "automate";

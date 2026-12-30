@@ -221,8 +221,9 @@ export function restoreSavedWorkspace(store: Store, id: number, homeDir: string)
   const { path, repo } = row;
   if (isProtectedPath(path, homeDir)) return { ok: false, response: refused("protected_folder", protectedFolderRefusal(path)) };
   const read = readState(path);
-  if (read.state === "ready" && repo !== null && !read.repos.some((r) => r.toLowerCase() === repo.toLowerCase())) {
-    return { ok: false, response: refused("folder_changed", `${path} is not a copy of ${repo} any more, so the project can't come back as it was; add the folder to start a new one`) };
+  // The repo that Save would record now. A folder that had none and names one now is another project as much.
+  if (read.state === "ready" && (read.repos[0] ?? null)?.toLowerCase() !== repo?.toLowerCase()) {
+    return { ok: false, response: refused("folder_changed", `${path} is not ${repo === null ? "the folder without a GitHub remote it was" : `a copy of ${repo}`} any more, so the project can't come back as it was; add the folder to start a new one`) };
   }
   return store.transaction(() => {
     if (store.prepare<[string], number>("SELECT 1 FROM saved_workspaces WHERE path = ?").pluck().get(path) !== undefined) {

@@ -700,11 +700,12 @@ export function singleDrainRefusal(deps: CockpitActionDeps, target: CockpitTarge
   if (summarizeRuns(read).state === "live") return { error: "run_live", message: "a Loomwright run is live in this workspace; an exclusive action waits until it ends" };
   const exclusive = cockpitActionsOf(target.contract).filter((a) => a.exclusive).map((a) => a.name);
   const running = deps.store
-    .prepare<[number, number, string], number>(
-      "SELECT id FROM loomwright_action_runs WHERE workspace_id = ? AND status = 'running' AND id <> ? AND action IN (SELECT value FROM json_each(?)) LIMIT 1",
+    .prepare<[number, string, number, string], number>(
+      // D313: one still going from before the folder was removed and added again holds it too.
+      "SELECT id FROM loomwright_action_runs WHERE (workspace_id = ? OR workspace_id IN (SELECT id FROM removed_workspaces WHERE path = ?)) AND status = 'running' AND id <> ? AND action IN (SELECT value FROM json_each(?)) LIMIT 1",
     )
     .pluck()
-    .get(target.workspace.id, selfRun ?? 0, JSON.stringify(exclusive));
+    .get(target.workspace.id, target.workspace.path, selfRun ?? 0, JSON.stringify(exclusive));
   if (running !== undefined) return { error: "run_live", message: `a cockpit run of an exclusive action is still running in this workspace (run ${running})` };
   return undefined;
 }
