@@ -17,7 +17,7 @@ import type { WalletAnswer, WalletHelper, WalletRefusal } from "../wallet/helper
 import type { StudioBrowser } from "./browser";
 import { hostOf, sameCookie } from "./cookie-jar";
 import type { CookieJar, JarCookie } from "./cookie-jar";
-import type { OwnerBrowser, TabStore } from "./owner-browser";
+import type { Led, OwnerBrowser, TabStore } from "./owner-browser";
 
 /** The locked file's name. It holds every kept cookie, so nobody sees from outside which sites there are. */
 const SAVED = Object.freeze({ item: "signed-in" });
@@ -155,7 +155,7 @@ export function siteOf(host: string): string {
 }
 const ownerOf = (cookie: JarCookie): string => siteOf(hostOf(cookie));
 /** Undefined for anything that isn't a web address. */
-function siteAt(address: string): string | undefined {
+export function siteAt(address: string): string | undefined {
   const url = URL.parse(address);
   return url !== null && /^https?:$/.test(url.protocol) && !url.hostname.endsWith(".") ? siteOf(url.hostname) : undefined;
 }
@@ -245,7 +245,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   let lastAsked: Promise<unknown> = Promise.resolve();
   let listed: readonly KeptSite[] = [];
   /** Where the tabs were that a lock closed. */
-  let parked: readonly string[] = [];
+  let parked: readonly ({ readonly address: string } & Led)[] = [];
   const listeners = new Set<() => void>();
   const tell = (): void => {
     for (const listener of listeners) listener();
@@ -356,7 +356,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const was = open;
     round += 1;
     open = false;
-    if (was) parked = [...tabs.tabs("kept").map(({ address }) => address).filter((address) => siteAt(address) !== undefined).map(plain), ...parked];
+    if (was) parked = [...tabs.tabs("kept").filter(({ address }) => siteAt(address) !== undefined).map(({ address, headed: _, id: __, ...led }) => ({ ...led, address: plain(address) })), ...parked];
     if (forget) parked = [];
     unlocking = undefined;
     clearTimeout(idle);
@@ -429,7 +429,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         // Only now, because `storeFor` needs the list. None loads before the owner picks it. What finds no room waits for the next unlock.
         const back = parked;
         parked = [];
-        parked = back.filter((address) => tabs.wait(address) === undefined);
+        parked = back.filter(({ address, ...led }) => tabs.wait(address, led) === undefined);
         tell();
         return DONE;
       } catch {
@@ -584,7 +584,9 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         return why ?? "failed";
       }
       // From here to the last tab nothing else can come in between.
-      const one: KeptSite = { name: new URL(address).hostname.replace(/^www\./, ""), site, through, asks, since: new Date().toISOString(), address: plain(address) };
+      // Where another site led the tab isn't where the owner's own list goes.
+      const led = tabs.tabs("own").some((tab) => tab.id === id && tab.brought === true);
+      const one: KeptSite = { name: new URL(address).hostname.replace(/^www\./, ""), site, through, asks, since: new Date().toISOString(), address: led ? `${new URL(address).origin}/` : plain(address) };
       also = listed.filter((other) => other.asks.includes(site)).map(({ name }) => name);
       listed = [...listed.map((other) => ({ ...other, through: other.through.filter((name) => name !== site) })), one];
       changes += 1;
@@ -645,6 +647,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     const one = listed.find((site) => site.name === name);
     if (!open || round !== mine || one === undefined) return no("missing");
     used();
+    const names = namesOf([one]);
+    const forgetParked = (): void => void (parked = parked.filter(({ address }) => !names.has(siteAt(address) ?? "")));
     listed = listed.filter((site) => site !== one);
     changes += 1;
     const upTo = changes;
@@ -655,7 +659,9 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     if (round !== mine) {
       // The lock has emptied everything, and saved without this site if it could.
       await locking;
-      return filed >= upTo ? outOfOrdinary(one) : no("failed");
+      if (filed < upTo) return no("failed");
+      forgetParked();
+      return outOfOrdinary(one);
     }
     if (!gone) {
       listed = [...listed, one];
@@ -663,8 +669,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       onCookie();
       return no("failed");
     }
-    const names = namesOf([one]);
-    parked = parked.filter((address) => !names.has(siteAt(address) ?? ""));
+    forgetParked();
     // Before the clearing, or a page would write its data back. Also those that have the site on their way back.
     tabs.close([
       ...ordinaryTabs(one),

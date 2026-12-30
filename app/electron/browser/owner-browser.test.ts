@@ -1845,6 +1845,338 @@ describe("the two stores", () => {
     expect(electron.made.at(-1)?.loads).toHaveLength(1);
   });
 
+  it("tells which tab another site led to where it is, until the owner or that site itself leads it on", async () => {
+    const brought = (): boolean => browser.tabs("kept")[0]?.brought === true;
+    const contents = await opened("https://shop.example/");
+    const seen = [brought()];
+    const at = (address: string, by?: string): void => {
+      contents.emit("did-start-navigation", { url: address, isMainFrame: true, isSameDocument: false });
+      if (by !== undefined) contents.emit("will-navigate", { url: address, initiator: { of: contents, origin: by }, preventDefault: () => undefined });
+      contents.emit("did-navigate", {}, address);
+      seen.push(brought());
+    };
+    at("https://shop.example/list", "https://shop.example");
+    at("https://pay.example/", "https://shop.example");
+    at("https://shop.example/thanks", "https://pay.example");
+    // Loaded again, or in vain and then once more, it is still that site's doing.
+    at("https://shop.example/thanks");
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://shop.example/thanks", true);
+    at("https://shop.example/thanks");
+    expect(seen).toEqual([false, false, true, true, true, true]);
+    at("https://www.shop.example/list", "https://shop.example");
+    expect(brought()).toBe(false);
+    // The owner's own way to another kept site, whose link back finds nothing.
+    browser.act({ do: "open", tab: 1, words: "https://mail.example/" });
+    await settled();
+    at("https://mail.example/");
+    expect(brought()).toBe(false);
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://shop.example/", true);
+    expect(brought()).toBe(true);
+    // The owner's own Enter on it, and an address of theirs that the site sends on within itself.
+    browser.act({ do: "open", tab: 1, words: "https://shop.example/" });
+    await settled();
+    at("https://shop.example/");
+    expect(brought()).toBe(false);
+    at("https://pay.example/");
+    browser.act({ do: "open", tab: 1, words: "https://shop.example/" });
+    await settled();
+    at("https://shop.example/home");
+    expect(brought()).toBe(false);
+  });
+
+  it("goes by who sent the tab on, not by the page that stood there", async () => {
+    const contents = await opened("https://shop.example/");
+    /** `by`: the origin of the page or frame that did it. Null: it is gone. Undefined: nobody in a page. */
+    const way = (address: string, by: string | null | undefined): boolean => {
+      contents.emit("did-start-navigation", { url: address, isMainFrame: true, isSameDocument: false });
+      if (by !== undefined) contents.emit("will-navigate", { url: address, initiator: by === null ? null : { of: contents, origin: by }, preventDefault: () => undefined });
+      contents.emit("did-navigate", {}, address);
+      return browser.tabs("kept")[0]?.brought === true;
+    };
+    expect(way("https://shop.example/1", "https://shop.example")).toBe(false);
+    // Two steps on another site: the second is that site's own, and it would have had its cookies for it before the lock, too.
+    expect([way("https://pay.example/1", "https://shop.example"), way("https://pay.example/2", "https://pay.example")]).toEqual([true, false]);
+    expect([way("https://shop.example/2", "https://pay.example"), way("https://www.shop.example/3", "https://shop.example")]).toEqual([true, false]);
+    // A frame of another site in the page, one that is nobody's, one that is gone, and the same site without its lock.
+    for (const [n, by] of ["https://advert.example", "null", null, "http://shop.example"].entries()) {
+      expect(way(`https://shop.example/by/${n}`, by), String(by)).toBe(true);
+      expect(way(`https://shop.example/own/${n}`, "https://shop.example")).toBe(false);
+    }
+    // The way back is nobody's in a page, so the page before counts. What a page had begun, and nothing came of, doesn't.
+    contents.emit("will-navigate", { url: "https://shop.example/file", initiator: { of: contents, origin: "https://advert.example" }, preventDefault: () => undefined });
+    expect(way("https://shop.example/1", undefined)).toBe(false);
+  });
+
+  it("a tab that another site had led there comes back from a lock as nobody's choice, any other as the owner's", async () => {
+    browser.wait("https://shop.example/a");
+    browser.wait("https://shop.example/b", { brought: true });
+    const loads = [];
+    for (const id of [1, 2]) {
+      browser.act({ do: "pick", tab: id });
+      await settled();
+      loads.push([electron.made.at(-1)?.loads, electron.made.at(-1)?.sentBy]);
+    }
+    expect(loads).toEqual([[["https://shop.example/a"], ["owner"]], [["https://shop.example/b"], ["nobody"]]]);
+    // Locked again before it was picked, or while it loads: still so.
+    expect(browser.tabs("kept").map((one) => one.brought)).toEqual([undefined, true]);
+  });
+
+  describe("what a tab still knows of who chose its address", () => {
+    type Contents = (typeof electron.made)[number];
+    const last = (): Contents => electron.made.at(-1) as Contents;
+    /** `by`: the origin of the page that did it. Undefined: nobody in a page. */
+    const way = (contents: Contents, address: string, by?: string, from = address): void => {
+      contents.emit("did-start-navigation", { url: from, isMainFrame: true, isSameDocument: false });
+      if (by !== undefined) contents.emit("will-navigate", { url: from, initiator: { of: contents, origin: by }, preventDefault: () => undefined });
+      contents.emit("did-navigate", {}, address);
+    };
+    const led = (store: "own" | "kept" = "kept"): unknown => browser.tabs(store).at(-1)?.brought === true;
+    const asks = (contents: Contents, url: string, by: string): void => {
+      contents.emit("input-event", {}, { type: "mouseUp" });
+      contents.openHandler({ url, disposition: "foreground-tab", referrer: { url: by } } as never);
+    };
+    const SHOP = "https://shop.example";
+    const PAY = "https://pay.example";
+
+    it("a window that another site opened, before and after it arrives, and in the kept store", async () => {
+      const pay = await opened(`${PAY}/`);
+      asks(pay, `${SHOP}/chosen`, `${PAY}/`);
+      expect(browser.tabs("own").at(-1)).toMatchObject({ brought: true, byLink: true });
+      way(last(), `${SHOP}/chosen`, PAY);
+      expect(led("own")).toBe(true);
+      browser.move(2, "kept");
+      await settled();
+      way(last(), `${SHOP}/chosen`);
+      expect([led(), last().sentBy]).toEqual([true, ["nobody"]]);
+    });
+    it("a window that was opened empty, and one of its own site", async () => {
+      const pay = await opened(`${PAY}/`);
+      asks(pay, "about:blank", `${PAY}/`);
+      const window = last();
+      window.emit("did-start-navigation", { url: `${SHOP}/chosen`, isMainFrame: true, isSameDocument: false });
+      window.emit("will-navigate", { url: `${SHOP}/chosen`, initiator: { of: pay, origin: PAY }, preventDefault: () => undefined });
+      await request(window.id, `${SHOP}/chosen`);
+      expect(browser.tabs("own").at(-1)).toMatchObject({ brought: true, byLink: true });
+      window.emit("did-navigate", {}, `${SHOP}/chosen`);
+      expect(led("own")).toBe(true);
+      browser.act({ do: "pick", tab: 1 });
+      asks(pay, `${PAY}/own`, `${PAY}/`);
+      expect(browser.tabs("own").map(({ address, brought }) => [address, brought])).toContainEqual([`${PAY}/own`, undefined]);
+    });
+    it("a kept site's page without encryption that opens one with it", async () => {
+      const shop = await opened(`${SHOP}/`);
+      asks(shop, `${SHOP}/x`, "http://shop.example/");
+      await settled();
+      way(last(), `${SHOP}/x`);
+      expect([led(), last().sentBy]).toEqual([true, ["nobody"]]);
+    });
+    it("where the site sends it on: after a lock, and when the owner loads it again", async () => {
+      browser.wait(`${SHOP}/go`, { brought: true });
+      browser.act({ do: "pick", tab: 1 });
+      await settled();
+      way(last(), `${SHOP}/landed`, undefined, `${SHOP}/go`);
+      expect(led()).toBe(true);
+      way(last(), `${SHOP}/landed/again`, undefined, `${SHOP}/landed`);
+      expect(led()).toBe(true);
+      way(last(), `${SHOP}/own`, SHOP);
+      expect(led()).toBe(false);
+    });
+    it.each([undefined, SHOP])("back to what another site chose (by %s)", async (by) => {
+      const shop = await opened(`${SHOP}/`);
+      way(shop, `${PAY}/`, SHOP);
+      way(shop, `${SHOP}/chosen`, PAY);
+      shop.emit("did-navigate-in-page", {}, `${SHOP}/chosen/2`, true);
+      way(shop, `${SHOP}/next`, SHOP);
+      expect(led()).toBe(false);
+      way(shop, `${SHOP}/chosen/2`, by);
+      expect(led()).toBe(true);
+      way(shop, `${SHOP}/next/2`, SHOP);
+      way(shop, `${SHOP}/chosen`, by);
+      expect(led()).toBe(true);
+    });
+    it.each([`${SHOP}/`, "https://other.example/"])("an address the owner typed that leads to another site, typed over %s", async (before) => {
+      await opened(before);
+      browser.act({ do: "open", tab: 1, words: "https://mail.example/r" });
+      await settled();
+      way(last(), `${SHOP}/chosen`, undefined, "https://mail.example/r");
+      expect(led()).toBe(true);
+    });
+    it("an address the owner typed and stopped doesn't make the next one theirs", async () => {
+      const contents = await opened(`${SHOP}/`);
+      way(contents, `${PAY}/`, SHOP);
+      way(contents, `${SHOP}/go`, PAY);
+      browser.act({ do: "open", tab: 1, words: `${SHOP}/mine` });
+      await settled();
+      contents.emit("did-stop-loading");
+      way(contents, `${SHOP}/landed`, undefined, `${SHOP}/go`);
+      expect(led()).toBe(true);
+      // Nor does one that Studio refuses.
+      way(contents, `${SHOP}/go`, PAY);
+      browser.act({ do: "open", tab: 1, words: "http://127.0.0.1/" });
+      way(contents, `${SHOP}/landed`, undefined, `${SHOP}/go`);
+      expect(led()).toBe(true);
+    });
+    it("the way back to the owner's own address is theirs, and to a stranger's it isn't, wherever that now leads", async () => {
+      const contents = await opened(`${SHOP}/typed`);
+      way(contents, `${PAY}/`, SHOP);
+      way(contents, `${SHOP}/typed`);
+      expect(led()).toBe(false);
+      way(contents, "about:blank");
+      way(contents, `${SHOP}/typed`);
+      expect(led()).toBe(false);
+      way(contents, `${PAY}/`, SHOP);
+      way(contents, `${SHOP}/chosen`, PAY);
+      way(contents, `${SHOP}/typed`);
+      way(contents, `${SHOP}/elsewhere`, undefined, `${SHOP}/chosen`);
+      expect(led()).toBe(true);
+    });
+    it("what the owner types is theirs however it is written, also where another site had led before", async () => {
+      const contents = await opened(`${PAY}/`);
+      way(contents, `${SHOP}/`, PAY);
+      browser.act({ do: "open", tab: 1, words: "shop.example" });
+      await settled();
+      way(last(), `${SHOP}/home`, undefined, `${SHOP}/`);
+      expect(led()).toBe(false);
+      way(last(), `${SHOP}/`);
+      expect(led()).toBe(false);
+    });
+    it("a page that changes its own address leads on only once the owner uses it", async () => {
+      const contents = await opened(`${SHOP}/`);
+      const press = (): void => void contents.emit("before-mouse-event", { preventDefault: () => undefined }, { type: "mouseDown", button: "left" });
+      const within = (path: string): boolean => (contents.emit("did-navigate-in-page", {}, SHOP + path, true), led() as boolean);
+      way(contents, `${SHOP}/chosen`, PAY);
+      // The second half of a double click is no use of it.
+      press();
+      expect(within("/chosen/tidy")).toBe(true);
+      await new Promise((done) => setTimeout(done, 550));
+      press();
+      // The lock keeps no "?" either, so what differs only there is still the address the other site chose.
+      expect([within("/chosen/tidy#a"), within("/chosen/tidy?a"), within("/mine"), within("/chosen?b")]).toEqual([true, true, false, true]);
+    });
+    it("a site's own link that names no sender is the site's own once it arrives, and a window that nobody names stays another's", async () => {
+      const shop = await opened(`${SHOP}/`);
+      browser.move(1, "own");
+      await settled();
+      way(last(), `${SHOP}/`);
+      expect(shop.destroyed).toBe(true);
+      const first = last();
+      asks(first, `${SHOP}/own`, "");
+      expect(led("own")).toBe(true);
+      way(last(), `${SHOP}/own`, SHOP);
+      expect(led("own")).toBe(false);
+      way(last(), `${SHOP}/own`);
+      expect(led("own")).toBe(false);
+      browser.act({ do: "pick", tab: 1 });
+      asks(first, `${SHOP}/nobody`, "");
+      const window = last();
+      way(window, `${SHOP}/nobody`);
+      expect(browser.tabs("own").find((one) => one.address === `${SHOP}/nobody`)?.brought).toBe(true);
+    });
+    it("knows which of two ways arrived, and trusts neither when it can't tell", async () => {
+      const contents = await opened(`${SHOP}/typed`);
+      const start = (address: string, by?: string): void => {
+        contents.emit("did-start-navigation", { url: address, isMainFrame: true, isSameDocument: false });
+        if (by !== undefined) contents.emit("will-navigate", { url: address, initiator: { of: contents, origin: by }, preventDefault: () => undefined });
+      };
+      const arrives = (address: string): boolean => (contents.emit("did-navigate", {}, address), led() as boolean);
+      way(contents, `${PAY}/`, SHOP);
+      // The owner goes back while what the other site chose is just arriving.
+      start(`${SHOP}/chosen`, PAY);
+      start(`${SHOP}/typed`);
+      expect([arrives(`${SHOP}/chosen`), arrives(`${SHOP}/typed`)]).toEqual([true, false]);
+      way(contents, `${PAY}/`, SHOP);
+      start(`${SHOP}/go`, PAY);
+      start(`${SHOP}/typed`);
+      expect(arrives(`${SHOP}/landed`)).toBe(true);
+      // However often the owner presses before it arrives.
+      way(contents, `${PAY}/`, SHOP);
+      start(`${SHOP}/chosen/2`, PAY);
+      for (const own of ["typed", "next", "other"]) start(`${SHOP}/${own}`);
+      expect(arrives(`${SHOP}/chosen/2`)).toBe(true);
+    });
+    it("a page that emptied itself and goes back is no link's", async () => {
+      const contents = await opened(`${SHOP}/typed`);
+      way(contents, `${SHOP}/next`, SHOP);
+      way(contents, "about:blank");
+      const store = electron.hooks.stores.get("studio-kept-tabs") as NonNullable<typeof electron.hooks.store>;
+      contents.emit("did-start-navigation", { url: `${SHOP}/next`, isMainFrame: true, isSameDocument: false });
+      await new Promise((done) => (store.web.get("onBeforeRequest") as Listener)({ webContentsId: contents.id, url: `${SHOP}/next`, resourceType: "mainFrame" } as never, done as never));
+      contents.emit("did-navigate", {}, `${SHOP}/next`);
+      expect(browser.tabs("kept")).toEqual([{ id: 1, address: `${SHOP}/next` }]);
+      // Back to what another site chose, it is that before it arrives.
+      way(contents, `${PAY}/`, SHOP);
+      way(contents, `${SHOP}/chosen`, PAY);
+      way(contents, `${SHOP}/next/2`, SHOP);
+      way(contents, "about:blank");
+      await new Promise((done) => (store.web.get("onBeforeRequest") as Listener)({ webContentsId: contents.id, url: `${SHOP}/chosen`, resourceType: "mainFrame" } as never, done as never));
+      expect(led()).toBe(true);
+    });
+    it("a link's tab may go no further after a lock, or in the other store, than before", async () => {
+      const asked: unknown[] = [];
+      browser.stop();
+      browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: () => "kept", mayFollow: (_from, _to, byLink) => (asked.push(byLink), true) });
+      const onward = async (): Promise<void> => {
+        await settled();
+        last().emit("will-redirect", { isMainFrame: true, url: `${PAY}/`, preventDefault: () => undefined });
+      };
+      const shop = await opened(`${SHOP}/`);
+      asks(shop, `${SHOP}/out`, `${SHOP}/`);
+      await onward();
+      const [, tabNow] = browser.tabs("kept");
+      expect(tabNow).toMatchObject({ byLink: true });
+      for (const how of [{}, { byLink: true as const }, { byLink: true as const, brought: true as const }, { brought: true as const }]) {
+        browser.act({ do: "pick", tab: browser.wait(`${SHOP}/out`, how) });
+        await onward();
+      }
+      // One that another site only led on asks its own sign-in again, as any tab in use does.
+      expect(asked).toEqual([true, false, true, true, false]);
+      // Into the other store.
+      browser.act({ do: "pick", tab: 1 });
+      asks(shop, `${SHOP}/other`, `${SHOP}/`);
+      await settled();
+      browser.move(browser.state().open ?? 0, "own");
+      await settled();
+      const [moved] = browser.tabs("own");
+      expect([moved?.byLink, moved?.brought]).toEqual([true, undefined]);
+      // Also while an address of the owner's is on its way in it.
+      browser.act({ do: "pick", tab: 1 });
+      asks(shop, `${SHOP}/third`, `${SHOP}/`);
+      await settled();
+      way(last(), `${SHOP}/third`);
+      const id = browser.state().open;
+      const third = (): unknown => browser.tabs("kept").find((one) => one.id === id)?.byLink;
+      browser.act({ do: "open", tab: id, words: `${SHOP}/typed` });
+      expect(third()).toBe(true);
+      await settled();
+      way(last(), `${SHOP}/typed`);
+      expect(third()).toBeUndefined();
+    });
+    it("the owner's own address is theirs before it arrives, also where another site had led before", async () => {
+      browser.wait(`${SHOP}/chosen`, { brought: true });
+      expect(led()).toBe(true);
+      browser.act({ do: "open", tab: 1, words: `${SHOP}/mine` });
+      expect(led()).toBe(false);
+      await settled();
+    });
+    it("doesn't take an address for the owner's once there were too many to remember", async () => {
+      const shop = await opened(`${SHOP}/`);
+      way(shop, `${PAY}/`, SHOP);
+      for (let i = 0; i <= 10; i += 1) way(shop, `${SHOP}/chosen/${i}`, PAY);
+      way(shop, `${SHOP}/next`, SHOP);
+      expect(led()).toBe(true);
+      browser.act({ do: "open", tab: 1, words: `${SHOP}/typed` });
+      await settled();
+      way(last(), `${SHOP}/typed`);
+      expect(led()).toBe(false);
+    });
+    it("a kept tab whose page emptied itself is still told of", async () => {
+      const shop = await opened(`${SHOP}/`);
+      way(shop, "about:blank");
+      expect(browser.tabs("kept")).toMatchObject([{ id: 1, address: "" }]);
+      expect(browser.visits(1)?.has("shop.example")).toBe(true);
+    });
+  });
+
   it("tabs that wait count among the most there can be", () => {
     for (let i = 0; i < MOST_TABS; i += 1) expect(browser.wait("https://shop.example/")).toBeDefined();
     expect(browser.wait("https://shop.example/")).toBeUndefined();
@@ -1897,7 +2229,10 @@ describe("the two stores", () => {
       await settled();
       await settled();
       const next = electron.made.at(-1) as (typeof electron.made)[number];
+      // Before it arrives, too.
+      expect(browser.tabs("own").map((one) => one.brought)).toEqual([true]);
       next.emit("did-navigate", {}, "https://elsewhere.example/a?b=1");
+      expect(browser.tabs("own").map((one) => [one.address, one.brought])).toContainEqual(["https://elsewhere.example/a?b=1", true]);
       expect([page.destroyed, shop.destroyed, storeOf(next), next.loads, kept()]).toEqual([true, false, "studio-own-tabs", ["https://elsewhere.example/a?b=1"], [true, undefined]]);
     });
     it("tells a link from an address the owner typed", async () => {
