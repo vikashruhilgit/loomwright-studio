@@ -982,9 +982,9 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       return;
     }
     if (isHealthActionWrite(req.method, path) && seenClientOf(req.headers) === "session") {
-      // D70: a kill or a run hold is the owner's command from System health; a kernel-started session never sends one.
+      // D70, D303: a kill, a run hold or the stuck minutes is the owner's command from System health; a kernel-started session never sends one.
       req.resume();
-      send(res, 403, { error: "session_refused", message: "kill and hold are the owner's commands from System health: a session can't send them" });
+      send(res, 403, { error: "session_refused", message: "kill, hold and the minutes before a process looks stuck are the owner's, from System health: a session can't send them" });
       return;
     }
     if (isDiskActionWrite(req.method, path) && seenClientOf(req.headers) === "session") {
