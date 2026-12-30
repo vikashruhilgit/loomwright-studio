@@ -5,11 +5,13 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { stripCredentialEnv } from "../src/auth/credential-env.js";
 import { LOOKING_POLICY } from "../src/browser/looking.js";
 import { SessionManager } from "../src/sessions/index.js";
 import type { ToolPolicy } from "../src/sessions/index.js";
+import { ONLY_THE_PROMPT } from "../src/sessions/kernel-env.js";
 import { LAST_LINE, userMessage } from "../src/sessions/prompt.js";
 import { Store } from "../src/store/index.js";
 import { makePluginDir, stubProvider } from "./session-fakes.js";
@@ -19,6 +21,7 @@ const INSIDE = "MADEUP-INSIDE-THE-FILE";
 const WORDS = `Look at @note.txt and @"note.txt" and @~/note.txt and @folder/ please, or write to ann@shop.example.`;
 
 let root: string;
+let plugin: string;
 let server: Server;
 let store: Store;
 let manager: SessionManager;
@@ -26,7 +29,7 @@ let requests: string[] = [];
 
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "pit-")));
-  const plugin = makePluginDir(root);
+  plugin = makePluginDir(root);
   for (const d of ["home", "ws", "ws/folder"]) mkdirSync(join(root, d), { recursive: true });
   for (const file of ["home/note.txt", "ws/note.txt", "ws/folder/MADEUP-INSIDE-THE-FILE.txt"]) writeFileSync(join(root, file), INSIDE);
   mkdirSync(join(plugin, "commands"), { recursive: true });
@@ -117,6 +120,19 @@ describe("a session's prompt is only text", () => {
     const { request } = await sent(WORDS, LOOKING_POLICY);
     expect(request).toContain(written(WORDS));
     expect(request).not.toContain(INSIDE);
+  }, 60_000);
+
+  it("the program obeys the switch that such a session gets, and lists no skill then", async () => {
+    const skillsListed = async (more: Readonly<Record<string, string | undefined>>): Promise<boolean> => {
+      requests = [];
+      const env = { PATH: process.env.PATH, HOME: join(root, "home"), ANTHROPIC_API_KEY: KEY, ANTHROPIC_BASE_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ...more };
+      const session = query({ prompt: "Hello", options: { cwd: join(root, "ws"), env, model: "claude-haiku-4-5", settingSources: [], tools: ["Skill"], plugins: [{ type: "local", path: plugin }], persistSession: false } });
+      for await (const message of session) void message;
+      expect(requests).toHaveLength(1);
+      return requests.join().includes("MADEUP-SKILL-IS-LISTED");
+    };
+    expect(await skillsListed({})).toBe(true);
+    expect(await skillsListed(ONLY_THE_PROMPT)).toBe(false);
   }, 60_000);
 });
 

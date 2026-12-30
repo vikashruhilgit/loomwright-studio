@@ -29,6 +29,7 @@ export const POWERSHELL_OFF: Readonly<ChildEnv> = Object.freeze({ CLAUDE_CODE_US
 /**
  * D301: a session that reads web pages also has the CLI's attachments turned off. Other sessions don't, because that leaves out
  * the list of their skills too; for them `./prompt.ts` is what holds. Spread last, as the switches above.
+ * `test/prompt-is-text.test.ts` shows on the bundled CLI (2.1.284) that it obeys this.
  */
 export const ONLY_THE_PROMPT: Readonly<ChildEnv> = Object.freeze({ CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" });
 
