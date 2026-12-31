@@ -11,7 +11,7 @@ export const hasRealInput = process.env[REAL_INPUT_ENV] === "1" && process.env.G
 
 export type Spot = readonly [x: number, y: number];
 /** Each key as the Mac, Windows and Linux name it. */
-const KEYS = { a: [0, 0x41, "a"], b: [11, 0x42, "b"], c: [8, 0x43, "c"], h: [4, 0x48, "h"], k: [40, 0x4b, "k"], m: [46, 0x4d, "m"], q: [12, 0x51, "q"], w: [13, 0x57, "w"], "-": [27, 0xbd, "minus"], "0": [29, 0x30, "0"], Escape: [53, 0x1b, "Escape"] } as const;
+const KEYS = { a: [0, 0x41, "a"], b: [11, 0x42, "b"], c: [8, 0x43, "c"], h: [4, 0x48, "h"], k: [40, 0x4b, "k"], m: [46, 0x4d, "m"], q: [12, 0x51, "q"], w: [13, 0x57, "w"], "-": [27, 0xbd, "minus"], "0": [29, 0x30, "0"], Escape: [53, 0x1b, "Escape"], Space: [49, 0x20, "space"], Tab: [48, 0x09, "Tab"] } as const;
 export type Key = keyof typeof KEYS;
 
 export interface RealInput {

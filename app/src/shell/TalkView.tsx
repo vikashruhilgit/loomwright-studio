@@ -73,7 +73,7 @@ export function useTrying(api: StudioBridge): boolean {
 }
 
 /** Studio's own words about a talk with Wright, for one with the product owner. */
-const named = (text: string, chat: RequirementChat | null): string =>
+export const named = (text: string, chat: RequirementChat | null): string =>
   chat === null ? text : text.replace(/\bWright\b/g, (_, at: number) => (at === 0 || /[.!?] $/.test(text.slice(0, at)) ? "The product owner" : "the product owner"));
 
 function VoiceIcon() {

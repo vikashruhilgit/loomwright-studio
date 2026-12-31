@@ -41,8 +41,10 @@
   justify-content: flex-end;
 }
 
+/* As wide as its words, up to a line that still reads well. */
 .chat-bubble__bubble {
-  max-width: 520px;
+  width: fit-content;
+  max-width: min(100%, 1100px);
   padding: 10px 14px;
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
@@ -53,6 +55,7 @@
   border: 1px solid var(--hairline);
 }
 .chat-bubble--right .chat-bubble__bubble {
+  max-width: min(100%, 760px);
   background: var(--accent-soft);
   border: 1px solid transparent;
   border-color: transparent;
