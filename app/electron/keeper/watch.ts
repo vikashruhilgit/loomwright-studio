@@ -60,6 +60,8 @@ export function createKeeperWatch({ gone, held, start, log, now = Date.now }: Ke
   let thereSince: number | undefined;
   let starts = 0;
   let nextAt = 0;
+  let keptUntil = 0;
+  let startedAt = Number.NEGATIVE_INFINITY;
   let said: string | undefined;
 
   /** Each reason once, not every five seconds. */
@@ -70,7 +72,7 @@ export function createKeeperWatch({ gone, held, start, log, now = Date.now }: Ke
 
   const once = async (): Promise<void> => {
     if (!(await gone())) {
-      goneMs = 0;
+      goneMs = keptUntil = 0;
       lookedAt = undefined;
       thereSince ??= now();
       if (now() - thereSince >= STEADY_MS) {
@@ -82,14 +84,15 @@ export function createKeeperWatch({ gone, held, start, log, now = Date.now }: Ke
     thereSince = undefined;
     goneMs += Math.max(0, Math.min(now() - (lookedAt ?? now()), 2 * LOOK_EVERY_MS));
     lookedAt = now();
-    if (goneMs < GONE_FOR_MS || now() < nextAt) return;
+    if (goneMs < GONE_FOR_MS || now() < Math.max(nextAt, keptUntil)) return;
     const wait = WAITS_MS[starts];
     if (wait === undefined) return say("the keeper ended each time, so it is not started again by itself. Opening Studio tries once more");
     const why = await held(goneMs);
     if (stopped) return;
     if (why !== undefined) return say(`no keeper answers, and none is started now: ${why}`);
     starts++;
-    nextAt = now() + wait;
+    startedAt = now();
+    nextAt = startedAt + wait;
     goneMs = 0;
     say(`no keeper answers, so one is started (${starts} of ${WAITS_MS.length})`);
     start();
@@ -109,10 +112,12 @@ export function createKeeperWatch({ gone, held, start, log, now = Date.now }: Ke
     },
     kept: () => {
       starts = Math.max(0, starts - 1);
-      nextAt = now() + KEPT_MS;
+      keptUntil = now() + KEPT_MS;
     },
     opened: () => {
-      starts = nextAt = 0;
+      starts = keptUntil = 0;
+      // Links open Studio too, and may come in a row.
+      nextAt = startedAt + WAITS_MS[0];
       said = undefined;
     },
     stop: () => void (stopped = true),

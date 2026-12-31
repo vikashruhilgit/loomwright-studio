@@ -19,7 +19,7 @@ While Studio is open it looks every 5 seconds whether a keeper is there (`watch.
 - **Never two.** The keeper's own lock ends the second.
 - **At most five times,** after longer and longer waits (half a minute, then 2, 5, 15 and 30). A keeper that worked for ten minutes makes it count anew, and so does opening Studio again.
 - **A kernel that the owner or the kernel itself stopped stays stopped:** its keeper is still there, and only a missing keeper is started. If that keeper ends too, the new one starts the kernel, as at a sign-in.
-- **Not while Studio is installed, updated or uninstalled,** which it knows by the names of the programs that run. Not for five minutes after an update of the kernel was cut off, because its script may still be at work in Linux. Not when Windows doesn't list Studio's Linux as ready. When Windows doesn't answer, it waits five minutes and then starts one all the same.
+- **Not while Studio is installed, updated or uninstalled,** which it knows by the names of the programs that run. Not for five minutes after an update of the kernel was cut off, because its script may still be at work in Linux. Not when Windows doesn't list Studio's Linux as ready. When Windows doesn't answer, it waits for at least five minutes and then starts one all the same.
 - **Not once Studio quits.**
 - **A keeper ended in Task Manager counts as one that ended by itself.** Windows doesn't say who ended it. To end it for good, quit Studio first.
 - **A keeper that hangs isn't replaced:** it is still there.

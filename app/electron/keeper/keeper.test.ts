@@ -688,6 +688,29 @@ describe("the app looks after its keeper, in odd cases", () => {
     starts.slice(1).forEach((at, i) => expect(at - starts[i]!).toBeGreaterThanOrEqual(KEPT_MS));
   });
 
+  it("starts one soon when the one that had no door has ended after all", async () => {
+    let time = 0;
+    let there = false;
+    const starts: number[] = [];
+    const watch = createKeeperWatch({ gone: async () => !there, held: async () => undefined, start: () => (starts.push(time), watch.kept()), log, now: () => time });
+    for (; time < 90_000; time += LOOK_EVERY_MS) {
+      there = time >= 20_000 && time < 40_000;
+      await watch.look();
+    }
+    expect(starts).toEqual([10_000, 50_000]);
+  });
+
+  it("starts one at most every half minute, however often Studio is opened", async () => {
+    let time = 0;
+    let starts = 0;
+    const watch = createKeeperWatch({ gone: async () => true, held: async () => undefined, start: () => void starts++, log, now: () => time });
+    for (; time < 10 * 60_000; time += LOOK_EVERY_MS) {
+      watch.opened();
+      await watch.look();
+    }
+    expect(starts).toBe(20);
+  });
+
   const fine = { linux: "whole", installer: false, cutOff: false } as const;
   it.each([
     ["all is well", {}, 0, false],
