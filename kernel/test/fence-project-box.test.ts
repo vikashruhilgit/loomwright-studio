@@ -204,6 +204,8 @@ describe("no box is only for a command outside every project", () => {
     for (const d of ["home", "data", "."]) expect(() => wrap(p(d), true)).toThrow(/no folder that a run/);
     boxes().args(p(A));
     expect(() => wrap(p("home/.studio-projects"))).toThrow(/no project/);
+    // Nor what a run can write in Studio's folder.
+    expect(() => wrap(p("data/loomwright-state/session-5"))).toThrow(/no project/);
     // The folder that all projects lie in is none, whoever asks, and leaves no record that would make it one.
     expect(() => wrap(p("home/projects"))).toThrow(/no project/);
     expect(() => wrap(p("home/projects"), true)).toThrow(/other projects/);

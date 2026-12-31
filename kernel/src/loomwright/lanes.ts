@@ -34,9 +34,9 @@
 
 import { execFileSync } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { readPlain } from "../fence/read-plain.js";
+import { readRunText } from "../fence/read-plain.js";
 import { held } from "../loop/holds.js";
 import { execWorkSync, programAt, signalWork, spawnWork } from "../sessions/work-user.js";
 
@@ -181,7 +181,7 @@ export function parseParallelResolve(out: string): ParallelResolve {
 /** Whether the install's lane script names `parallel-resolve` at all (18.34.0+): an older one has no profile default. */
 export function hasParallelResolve(installPath: string): boolean {
   try {
-    return readFileSync(laneScriptOf(installPath), "utf8").includes("parallel-resolve");
+    return readRunText(laneScriptOf(installPath)).includes("parallel-resolve");
   } catch {
     return false;
   }
@@ -392,7 +392,7 @@ export function laneQuestionMultiSelect(laneDir: string, toolUseId: string): boo
   try {
     const st = statSync(file);
     if (!st.isFile() || st.size > MAX_QUESTION_FILE_BYTES) return undefined;
-    const doc = JSON.parse(readPlain(file)) as unknown;
+    const doc = JSON.parse(readRunText(file)) as unknown;
     const qs = typeof doc === "object" && doc !== null ? (doc as { questions?: unknown }).questions : undefined;
     if (!Array.isArray(qs)) return undefined;
     return qs.map((q) => typeof q === "object" && q !== null && (q as { multiSelect?: unknown }).multiSelect === true);
@@ -445,7 +445,7 @@ export function readLaneAnswer(laneDir: string, toolUseId: string): LaneAnswerFi
   try {
     const st = statSync(file);
     if (!st.isFile() || st.size > MAX_ANSWER_FILE_BYTES) return undefined;
-    body = JSON.parse(readPlain(file)) as unknown;
+    body = JSON.parse(readRunText(file)) as unknown;
   } catch {
     return undefined;
   }
@@ -483,7 +483,7 @@ export function readHeldAnswer(r: { readonly checkout: string; readonly parent_r
   try {
     const st = statSync(file);
     if (!st.isFile() || st.size > MAX_HELD_FILE_BYTES) return undefined;
-    const parsed = JSON.parse(readPlain(file)) as unknown;
+    const parsed = JSON.parse(readRunText(file)) as unknown;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
     doc = parsed as Record<string, unknown>;
   } catch {
@@ -557,7 +557,7 @@ export function parseLaneTable(tsv: string): LaneTableRow[] {
 /** The `.lanes` table of `parentRunId` in `checkout`; a missing one is no lanes, an unreadable one `undefined`. */
 export function readLaneTable(checkout: string, parentRunId: string): LaneTableRow[] | undefined {
   try {
-    return parseLaneTable(readPlain(laneTablePath(checkout, parentRunId)));
+    return parseLaneTable(readRunText(laneTablePath(checkout, parentRunId)));
   } catch (err) {
     return (err as { code?: unknown }).code === "ENOENT" ? [] : undefined;
   }
@@ -773,7 +773,7 @@ export function laneWorkFinished(row: LaneTableRow): boolean {
   try {
     const st = lstatSync(file);
     if (!st.isFile() || st.size > LANE_RUN_FILE_MAX) return false;
-    text = readPlain(file);
+    text = readRunText(file);
   } catch {
     return false;
   }
@@ -885,7 +885,7 @@ function phaseProcsOf(row: LaneTableRow): PhaseProc[] {
   const root = join(row.path, ".supervisor", "automate", `${row.run_id}.phase`);
   return Object.keys(LANE_PHASES).flatMap((phase) => {
     try {
-      const m = /^([1-9]\d{0,9})\t(.+)$/.exec(readPlain(join(root, phase, "pid")).split("\n")[0] ?? "");
+      const m = /^([1-9]\d{0,9})\t(.+)$/.exec(readRunText(join(root, phase, "pid")).split("\n")[0] ?? "");
       return m === null ? [] : [{ phase, pid: Number(m[1]), start: m[2] as string, log: join(root, phase, "stream.log") }];
     } catch {
       return [];

@@ -73,7 +73,8 @@
 //
 // Mechanism only (invariant 1): every mode is the owner's; this module ships none. It imports no Agent SDK and no
 // session manager (the start function is injected, `deps.sessions`), so the CLI-safe console part may import it.
-import { lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { lstatSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
@@ -1601,7 +1602,7 @@ function boundedRunFile(path: string): string | undefined {
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_RUN_FILE_BYTES) return undefined;
-    return readFileSync(path, "utf8");
+    return readRunText(path);
   } catch {
     return undefined;
   }

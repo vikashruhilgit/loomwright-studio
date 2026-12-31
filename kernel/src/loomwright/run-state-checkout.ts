@@ -12,8 +12,9 @@
 // shape half is pure (`sessions/run-confinement.ts`). And it reads a run's declared checks from the base branch's
 // committed files (phase 8 item 25d, `committedReads`): the parsing half is `automate/declared-checks.ts`.
 
+import { readRunText } from "../fence/read-plain.js";
 import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import type { RunGateView } from "../sessions/policy.js";
@@ -149,7 +150,7 @@ function sameResolved(a: string, b: string): boolean {
 /** The text of a regular file (`lstat`: never through a symlink), else `undefined`. */
 function regularFileText(path: string): string | undefined {
   try {
-    return lstatSync(path).isFile() ? readFileSync(path, "utf8") : undefined;
+    return lstatSync(path).isFile() ? readRunText(path) : undefined;
   } catch {
     return undefined;
   }

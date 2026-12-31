@@ -46,7 +46,7 @@ if (process.argv[2] === "first") {
   let failed = 0;
   const say = (good, what, more = "") => {
     if (!good) failed++;
-    console.log(`${good ? "ok:" : "NOT OK:"} ${what}${good ? "" : `: ${String(more).replace(/\s+/g, " ").slice(0, 900)}`}`);
+    console.log(`${good ? "ok:" : "NOT OK:"} ${what}${good ? "" : `: ${String(more).replace(/\s+/g, " ").slice(0, 4000)}`}`);
   };
   /** As the sessions' user, with no box around it. */
   const open = (script) => {
@@ -109,8 +109,7 @@ if (process.argv[2] === "first") {
   const two = rows().find((r) => r.lane === "L2");
   const stopped = await stopLane(realStopDeps, LOOMWRIGHT, SHOP, RUN, two, "stop");
   say(["stopped", "removed"].includes(stopped.outcome) && open("pgrep -fc '^sleep 7777$'") === "0", "the owner's stop reaches a lane", JSON.stringify(stopped));
-  await new Promise((r) => setTimeout(r, 500));
-  say(mine().length === 0, "and then nothing of the run is left", JSON.stringify(mine()));
+  say(await until(() => mine().length === 0, 15), "and then nothing of the run is left", `${JSON.stringify(mine())}\n${open("ps -u studio-work -o pid,ppid,etimes,args | cut -c1-200")}`);
 
   store.close();
   signalWork(-daemon.pid, "SIGKILL");

@@ -29,7 +29,8 @@
 // script line it reads is untrusted data (invariant 3): clipped to one line, never run or followed. Value imports are
 // CLI-safe leaves (`node:*`, the Loomwright adapter, `../automate/checkout.js`, `../protected-paths.js`, the kill
 // switch reader): never the Agent SDK, the session manager or `kernel.ts`.
-import { mkdirSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
@@ -320,7 +321,7 @@ function baseBranchCheck(ctx: Ctx): ReadinessCheck {
   const path = join(ctx.workspace.path, LOOMWRIGHT_CONFIG);
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    text = readRunText(path);
   } catch (err) {
     const code = (err as { code?: unknown }).code;
     if (code === "ENOENT" || code === "ENOTDIR") return check("base_branch", "missing", `no ${LOOMWRIGHT_CONFIG}, so no base branch is pinned`, fix);

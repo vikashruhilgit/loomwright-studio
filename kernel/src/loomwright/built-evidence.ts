@@ -10,7 +10,8 @@
 //
 // The read follows the board: the due work reads again only after the board was read again, so it costs one request per
 // board read. A failed read keeps the last good answer and is not repeated until the next board read.
-import { mkdirSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { GitHubMergedPull, GitHubMergedPullReads } from "../integrations/types.js";
 import { writeFileAtomic } from "../tools/handoff.js";
@@ -90,7 +91,7 @@ const fileOf = (dataDir: string, workspaceId: number): string => join(dataDir, L
 export function readBuilt(dataDir: string, workspaceId: number, repo: string | null): BuiltRead | undefined {
   if (repo === null) return undefined;
   try {
-    const raw = JSON.parse(readFileSync(fileOf(dataDir, workspaceId), "utf8")) as Partial<BuiltRead>;
+    const raw = JSON.parse(readRunText(fileOf(dataDir, workspaceId))) as Partial<BuiltRead>;
     if (typeof raw.repo !== "string" || typeof raw.board !== "string" || !Array.isArray(raw.pulls)) return undefined;
     if (raw.repo !== repo) return undefined;
     const pulls = (raw.pulls as Partial<BuiltPull>[]).filter((p): p is BuiltPull => typeof p?.number === "number" && Array.isArray(p.names) && p.names.every((n) => typeof n === "string"));

@@ -25,7 +25,8 @@
 // owner's Mac (2026-11-28, `docs/evidence/23s-discard-attempt.md`), and a synchronous call would stop the kernel
 // daemon serving every other session that long. Every value read from janitor or state.md is untrusted data, cut
 // to one short line and never interpreted.
-import { lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { lstatSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { execWork } from "../sessions/work-user.js";
 import { oneReason } from "./attempt-branch.js";
@@ -287,7 +288,7 @@ export function readSupervisorState(checkout: string): SupervisorState | "absent
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_STATE_BYTES) return "unreadable";
-    body = readFileSync(path, "utf8");
+    body = readRunText(path);
   } catch (err) {
     const code = (err as { code?: unknown }).code;
     return code === "ENOENT" || code === "ENOTDIR" ? "absent" : "unreadable";

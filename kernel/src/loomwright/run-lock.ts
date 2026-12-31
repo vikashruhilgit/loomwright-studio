@@ -26,9 +26,9 @@
 // here, not under `src/automate/`, which starts no process (its scan test), and runs
 // nothing but `ps` and Loomwright's own `run-lock.sh`, with fixed argument shapes.
 import { held } from "../loop/holds.js";
-import { readPlain } from "../fence/read-plain.js";
+import { readRunText } from "../fence/read-plain.js";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { BOX_NUMBERS, execWorkSync, programAt, workStarter } from "../sessions/work-user.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -66,7 +66,7 @@ export type DeadLock =
 function readMeta(checkout: string): LockMeta | undefined {
   let text: string;
   try {
-    text = readPlain(join(lockDir(checkout), "meta"));
+    text = readRunText(join(lockDir(checkout), "meta"));
   } catch {
     return undefined;
   }
@@ -113,7 +113,7 @@ function boxedSessions(dataDir: string, pid: number): number[] {
     return readdirSync(states).flatMap((name) => {
       const id = /^session-(\d{1,15})$/.exec(name)?.[1];
       try {
-        return id !== undefined && readPlain(join(states, name, BOX_NUMBERS)).split("\n").includes(String(pid)) ? [Number(id)] : [];
+        return id !== undefined && readRunText(join(states, name, BOX_NUMBERS)).split("\n").includes(String(pid)) ? [Number(id)] : [];
       } catch {
         return [];
       }

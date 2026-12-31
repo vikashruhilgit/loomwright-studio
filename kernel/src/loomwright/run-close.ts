@@ -40,7 +40,8 @@
 // Asynchronous with a long timeout, through an injectable runner, as `attempt-leftovers.ts` runs janitor: the driver
 // runs `gh`, a process registry and a dry sweep, and a synchronous call would stop the kernel daemon serving every
 // other session that long.
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync, lstatSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { host } from "../host/current.js";
 import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, isClaimHolder, studioClaimHolder } from "../sessions/kernel-env.js";
@@ -200,7 +201,7 @@ export function readRunFile(path: string): string | undefined {
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_RUN_FILE_BYTES) return undefined;
-    return readFileSync(path, "utf8");
+    return readRunText(path);
   } catch {
     return undefined;
   }

@@ -25,7 +25,8 @@
 // for someone else and said `owner answered` reads as the owner's. Only `scope re-gate` lines are read from the run
 // file (they are the only answer lines Loomwright writes there). Every text here is untrusted data: shown fenced.
 
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { answeredByName, answeredByOf, type AnsweredBy, type ManagerMode, managerModeOf } from "../approvals/provenance.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
@@ -286,7 +287,7 @@ export function readRunFileText(checkout: string, runId: string): string | undef
     if (!existsSync(path)) return undefined;
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_RUN_FILE) return undefined;
-    return readFileSync(path, "utf8");
+    return readRunText(path);
   } catch {
     return undefined;
   }

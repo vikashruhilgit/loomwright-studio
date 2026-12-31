@@ -47,7 +47,8 @@
 //
 // Every text here is untrusted data (question text, model output, ticket text): checked and shown, never run.
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
 import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
@@ -381,7 +382,7 @@ export function citationProblem(store: Store, citations: readonly Citation[], ch
     }
     const st = statSync(real);
     if (!st.isFile() || st.size > MAX_CITED_FILE_BYTES) return `${c.file} is not a readable file of at most ${MAX_CITED_FILE_BYTES} bytes`;
-    if (!readFileSync(real, "utf8").includes(c.quote)) return `the quote is not found verbatim in ${c.file}`;
+    if (!readRunText(real).includes(c.quote)) return `the quote is not found verbatim in ${c.file}`;
   }
   return undefined;
 }

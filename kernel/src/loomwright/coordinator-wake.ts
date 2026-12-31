@@ -63,7 +63,8 @@
 // (those go through Loomwright's resumer claim, bug 6). A coordinator that is refused again ends a new session, which
 // a later kernel restart may re-arm once more: one extra wake per restart at most, never a loop within one process.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { appendEvent } from "../loop/internal.js";
@@ -491,7 +492,7 @@ function isFreshKey(key: string, seen: ReadonlySet<string>, ever: ReadonlySet<st
 /** Whether the run file still reads `running` (its own read, beside `lane-status`'s `run_status`). */
 function runFileRunning(checkout: string, runId: string): boolean {
   try {
-    return /^## Status:\s*running\s*$/m.test(readFileSync(join(checkout, ".supervisor", "automate", `${runId}.md`), "utf8"));
+    return /^## Status:\s*running\s*$/m.test(readRunText(join(checkout, ".supervisor", "automate", `${runId}.md`)));
   } catch {
     return false;
   }

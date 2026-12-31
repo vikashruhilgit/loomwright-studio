@@ -2,7 +2,8 @@
 // and `installed_plugins.json`): never more than `maxBytes + 1` bytes are read,
 // so an oversized file is refused without loading it. Imports only `node:*`
 // (the `studio` CLI loads this module, so never the Agent SDK).
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { openRunFile } from "../fence/read-plain.js";
+import { closeSync, fstatSync, readSync } from "node:fs";
 
 /** What a bounded read found. `missing`: the file (or a parent directory) does not exist. */
 export type BoundedRead =
@@ -20,7 +21,7 @@ function errorCode(err: unknown): string {
 export function readBounded(path: string, maxBytes: number, sizeOf: (fd: number) => number = (fd) => fstatSync(fd).size): BoundedRead {
   let fd: number;
   try {
-    fd = openSync(path, "r");
+    fd = openRunFile(path);
   } catch (err) {
     const code = errorCode(err);
     return code === "ENOENT" || code === "ENOTDIR" ? { kind: "missing" } : { kind: "error", detail: code };

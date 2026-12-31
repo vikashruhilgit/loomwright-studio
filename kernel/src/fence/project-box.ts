@@ -7,7 +7,7 @@
 // temporary folder that belong to this project alone, and those parts of Studio's folder that its start names.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import { PROJECT_BOX_MARK, runningPrograms } from "../sessions/project-hold.js";
@@ -356,7 +356,10 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
     const top = topOf(place) ?? (at.always === true || place === asked ? place : undefined);
     if (asked !== undefined && top !== asked) throw new Error(`${at.cwd} isn't in the session's project`);
     if (top === undefined) {
-      if (isInsideResolved(place, join(home, HOMES)) || (isInsideResolved(place, home) && mayWriteIn(place, home, data))) throw new Error(`${at.cwd} is in no project`);
+      // Where nothing in a box can write. Anywhere else, what lies there could be meant for git, or for what is started.
+      const its = statSync(place);
+      const shut = place === home || isInsideResolved(place, join(home, ".claude", "plugins")) || (!isInsideResolved(place, home) && !isInsideResolved(place, data) && its.uid === 0 && (its.mode & 0o022) === 0);
+      if (!shut) throw new Error(`${at.cwd} is in no project`);
       return undefined;
     }
     // Before anything is written down: what has a box counts as a project from then on.

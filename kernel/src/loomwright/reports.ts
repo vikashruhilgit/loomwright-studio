@@ -38,8 +38,9 @@
 // `../automate/text-rules.js`, `../api/kill-switch.js`, `../approvals/store.js` (`canonicalJson`), `../tools/handoff.js`
 // and the migration's constant: never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the console graph).
+import { readRunText } from "../fence/read-plain.js";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { canonicalJson } from "../approvals/store.js";
@@ -914,7 +915,7 @@ type RawSchedules = Record<string, unknown>;
 function readRawSchedules(dataDir: string): RawSchedules | undefined {
   let text: string;
   try {
-    text = readFileSync(join(dataDir, LOOMWRIGHT_SCHEDULES_FILE), "utf8");
+    text = readRunText(join(dataDir, LOOMWRIGHT_SCHEDULES_FILE));
   } catch (err) {
     return (err as { code?: unknown }).code === "ENOENT" ? {} : undefined;
   }

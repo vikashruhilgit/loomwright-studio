@@ -30,7 +30,8 @@
 // It lives here, not under `src/automate/` (which starts no process, its scan
 // test), and asks git only through `run-state-checkout.ts` (`gitIgnores`), the
 // one file here that runs git.
-import { existsSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { gitIgnores } from "./run-state-checkout.js";
@@ -124,7 +125,7 @@ function handOver(store: Store, repo: string, checkout: string): RequiredChecksO
   let config: Record<string, unknown> = {};
   if (existsSync(path)) {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+      const parsed: unknown = JSON.parse(readRunText(path));
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { kind: "skipped", reason: "config_unreadable" };
       config = parsed as Record<string, unknown>;
     } catch {

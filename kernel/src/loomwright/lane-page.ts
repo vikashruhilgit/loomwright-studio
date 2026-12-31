@@ -27,7 +27,7 @@
 // The API server refuses it to a kernel-started session (`isLaneStopWrite`). Everything read from Loomwright is data
 // (invariant 3).
 
-import { readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
 import { join } from "node:path";
 import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
@@ -517,7 +517,7 @@ function readHolds(checkout: string, parentRunId: string, row: { readonly lane: 
   const candidates = [...(isLaneDirOf(row.path, checkout, parentRunId) ? [join(row.path, ".supervisor", "automate", `${row.run_id}.md`)] : []), join(checkout, ".supervisor", "automate", `${row.run_id}.md`)];
   for (const file of candidates) {
     try {
-      return laneHoldsOf(readFileSync(file, "utf8"));
+      return laneHoldsOf(readRunText(file));
     } catch {
       // not there: the next place
     }
