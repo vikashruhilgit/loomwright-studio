@@ -630,6 +630,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
             // The folder is what the session's own process says, and something else in the box could speak for it.
             const of = store.prepare<[number], { cwd: string | null }>("SELECT cwd FROM sessions WHERE id = ?").get(at.sessionId)?.cwd;
             if (of == null) throw new Error("this session has no project");
+            // `signsIn`: a step starts lanes, which sign in. It gets no more than the session that started it has in the same box.
             const boxed = projectBox.wrap(command, { cwd: at.cwd, project: of, env: at.env, signsIn: true, writes: [at.dir], always: true });
             return boxed === undefined ? undefined : { ...boxed, from: workHome() };
           });
