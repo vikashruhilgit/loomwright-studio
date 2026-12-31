@@ -949,6 +949,37 @@ describe("what goes on", () => {
       expect([[...procs].sort(), view(id).setup!.runs[0]!.state, laneCalls.length]).toEqual([[4242, 77], "started", 1]);
     });
 
+    it.each([
+      ["ran", true, "started"],
+      ["never came", false, "moved_on"],
+    ])("the run finished before the next kernel looked, and the lane %s", async (_what, came, word) => {
+      meanwhile = came ? kernelEnds : () => store.close();
+      const id = await approveLane();
+      if (!came) {
+        procs.delete(4242);
+        tableRow(76, "x");
+      }
+      nextKernel();
+      store.prepare("UPDATE lane_runs SET settled_at = ?").run(new Date(now).toISOString());
+      now += 20_000;
+      await setupPass(starting());
+      expect([view(id).setup!.runs[0]!.state, stops().length]).toEqual([word, 0]);
+    });
+
+    it.each([
+      ["runs on", true, "started"],
+      ["has ended", false, "not_started"],
+    ])("Loomwright had started the lane itself a minute before, nobody pressed Stop, and it %s", async (_what, runs, word) => {
+      meanwhile = () => store.close();
+      const id = await approveLane();
+      l1Runs(lstart(now - 60_000));
+      if (!runs) procs.delete(4242);
+      nextKernel();
+      now += 181_000;
+      await setupPass(starting());
+      expect([procs.has(4242), view(id).setup!.runs[0]!.state, stops().length]).toEqual([runs, word, 0]);
+    });
+
     it("Loomwright's start outlived the kernel: the next one looks until the lane is there, and starts nothing", async () => {
       withL2();
       meanwhile = async () => {

@@ -10,7 +10,7 @@ import { withoutGateOptout } from "./gate-optout-env.js";
 import { isRunId } from "../automate/run-state.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { isLaneDirOf, laneScriptOf, psRead, realStopDeps, readLaneTable, readLanesOf, runScript } from "./lanes.js";
+import { isLaneDirOf, laneMayRun, laneScriptOf, psRead, realStopDeps, readLaneTable, readLanesOf, runScript } from "./lanes.js";
 import type { PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { networkRetryOutcome } from "./lane-network-retry.js";
 import { stopIfOwnerStopped } from "./lane-one-stop.js";
@@ -68,12 +68,16 @@ async function stoppedMeanwhile(store: Store, run: LaneRunRow, lane: string, at:
 export async function endStoppedOrphan(store: Store, workspace: number, wait: { readonly run_id: string; readonly lane: string }, began: string, deps: SetupLaneDeps, now: () => Date): Promise<"started" | "moved_on" | "not_started" | undefined> {
   const path = store.prepare<[number, number], string>("SELECT path FROM saved_workspaces WHERE id = ? UNION ALL SELECT path FROM removed_workspaces WHERE id = ? LIMIT 1").pluck().get(workspace, workspace);
   const run = path === undefined ? undefined : linkedRun(store, path, wait.run_id);
-  if (run === undefined || run.settled_at !== null) return "not_started";
+  if (run === undefined) return "not_started";
   if (ranSince(run.checkout, wait.run_id, wait.lane, began, LAUNCH_MS)) return "moved_on";
   const there = ranSince(run.checkout, wait.run_id, wait.lane, began, SAME_SECOND_MS);
+  if (run.settled_at !== null) return there ? "started" : "moved_on";
   if (!there && now().getTime() - Date.parse(began) <= LAUNCH_MS) return undefined;
   const stopped = await stoppedMeanwhile(store, run, wait.lane, began, began, deps, now);
-  return there && !stopped ? "started" : "not_started";
+  if (stopped) return "not_started";
+  // Loomwright may have started it by itself, just before.
+  const row = there ? undefined : readLaneTable(run.checkout, wait.run_id)?.find((t) => t.lane === wait.lane);
+  return there || (row !== undefined && laneMayRun(row, (deps.stop ?? realStopDeps).ps)) ? "started" : "not_started";
 }
 
 /** Whether the lane table names a process of `lane` from `ms` after `began` or later. */
