@@ -709,6 +709,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (isStuck(p)) return `You asked to stop ${stuckName(p)} from System health${withText(g("approval_id"), "; card #")} waits for your answer.`;
     return `You asked to kill leftover process${withText(g("pid"), " ")} from System health${withText(g("approval_id"), "; card #")} holds it for your approval.`;
   },
+  // D318: written right before the ask, so a kernel that ends there can't say later that nothing was done.
+  health_kill_asking: (p) => {
+    const g = reader(p);
+    return `After looking again, Studio is about to ask a process that looks stuck to end${paren(withText(g("approval_id"), "card #") || undefined)}.`;
+  },
   health_kill_signalled: (p) => {
     const g = reader(p);
     if (isStuck(p)) return `After looking again, Studio asked ${stuckName(p)} to end${paren(withText(g("approval_id"), "card #") || undefined)}.`;

@@ -272,16 +272,52 @@ describe("after the yes", () => {
     expect(w.signals).toEqual(["SIGTERM 4001"]);
   });
 
-  it("writes the signal down before it sends it, so a kernel that ends right there never says that nothing was done", async () => {
-    w.add();
-    w.run(12);
-    await decided("once");
-    const dies = { ...w.deps, stuck: w.rule, signaller: { signal: () => { throw new Error("the kernel ended"); } } };
-    await expect(settleKills(store, () => ctx, dies)).rejects.toThrow();
-    w.now += FORCE_WITHIN_MS + 1;
-    expect(await settleKills(store, () => ctx, { ...w.deps, stuck: { busy: new BusyWatch(), afterMin: () => 10 } })).toMatchObject([{ outcome: "signal_failed" }]);
-    expect(recentKills(store)[0]?.text).not.toContain("Nothing was stopped");
-  });
+  // The kernel ends right before TERM, or after TERM and before it wrote that down.
+  for (const sent of [false, true]) {
+    const crash = async (): Promise<void> => {
+      w.add();
+      w.run(12);
+      await decided("once");
+      const signal = (pid: number, sig: string): boolean => {
+        if (sent) w.signals.push(`${sig} ${pid}`);
+        throw new Error("the kernel ended");
+      };
+      await expect(settleKills(store, () => ctx, { ...w.deps, stuck: w.rule, signaller: { signal } })).rejects.toThrow("the kernel ended");
+    };
+    const before = sent ? ["SIGTERM 4001"] : [];
+
+    it(`asks again, and counts from there, when the kernel ended ${sent ? "after" : "before"} it asked`, async () => {
+      await crash();
+      w.pass(15_000);
+      expect(await settle()).toEqual([]);
+      expect(w.signals).toEqual([...before, "SIGTERM 4001"]);
+      w.now += KILL_GRACE_MS - 1;
+      expect(await settle()).toEqual([]);
+      w.now += 1;
+      expect(await settle()).toMatchObject([{ outcome: "killed" }]);
+      expect(w.signals).toEqual([...before, "SIGTERM 4001", "SIGKILL 4001"]);
+    });
+
+    it(`never says that nothing was done, nor forces it, when it can't check again after it ended ${sent ? "after" : "before"} it asked`, async () => {
+      await crash();
+      const fresh = { ...w.deps, stuck: { busy: new BusyWatch(), afterMin: () => 10 } };
+      expect(await settleKills(store, () => ctx, fresh)).toMatchObject([{ outcome: "signal_failed" }]);
+      expect(recentKills(store)[0]?.text).toContain("it may have asked");
+      expect(recentKills(store)[0]?.text).not.toContain("Nothing was stopped");
+      w.now += KILL_GRACE_MS;
+      expect(await settleKills(store, () => ctx, fresh)).toEqual([]);
+      expect(w.signals).toEqual(before);
+    });
+
+    it(`says that it ended, and that Studio may have asked, when it is gone after the kernel ended ${sent ? "after" : "before"} it asked`, async () => {
+      await crash();
+      w.procs.splice(0, 1);
+      expect(await settle()).toMatchObject([{ outcome: "gone" }]);
+      expect(recentKills(store)[0]?.text).toBe("It has ended. Studio may have asked it to, right before Studio itself stopped.");
+      expect(w.signals).toEqual(before);
+    });
+  }
+
 
   it("does not force it once it lost sight of it, and does not say it ended when it can't see", async () => {
     w.add();

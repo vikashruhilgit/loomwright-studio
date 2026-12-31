@@ -12,8 +12,10 @@
 //
 // State lives in the append-only `events` log, never in memory, so a kernel restart mid-kill loses at most one step:
 //   health_kill_requested  {approval_id, pid, started_at, cmd_hash}
+//   health_kill_asking     {approval_id, pid}   written right before TERM to a process that looks stuck: from here on TERM may have arrived
 //   health_kill_signalled  {approval_id, pid, signal: "SIGTERM"}
 //   health_kill_settled    {approval_id, pid, outcome, text}
+// KILL is only ever sent after a recorded `health_kill_signalled`.
 // `settleKills` runs each loop tick (the console's health part's due work) and moves each decided card one step on.
 import { HEALTH_KILL_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
@@ -35,6 +37,7 @@ import { signalWork } from "../sessions/work-user.js";
 export const KILL_GRACE_MS = 5_000;
 
 export const HEALTH_KILL_REQUESTED = "health_kill_requested";
+export const HEALTH_KILL_ASKING = "health_kill_asking";
 export const HEALTH_KILL_SIGNALLED = "health_kill_signalled";
 export const HEALTH_KILL_SETTLED = "health_kill_settled";
 
@@ -302,11 +305,19 @@ async function stepStuck(store: Store, card: CardRow, target: KillTarget, ctx: (
   const signalled = eventFor(store, HEALTH_KILL_SIGNALLED, card.id);
   if (signalled === undefined) {
     const checked = await recheckStuck(target, ctx(), deps, deps.stuck);
+    // The kernel ended around an earlier TERM, so that one may have arrived: no text here may say that nothing was done.
+    const mayHaveAsked = eventFor(store, HEALTH_KILL_ASKING, card.id) !== undefined;
+    if (!checked.ok && mayHaveAsked) {
+      return checked.outcome === "gone"
+        ? settle("gone", "It has ended. Studio may have asked it to, right before Studio itself stopped.")
+        : settle("signal_failed", "Studio itself stopped right when it was asking it to end, so it may have asked. It can't be sure enough about it now, so it did nothing more. It may still be running.");
+    }
     if (!checked.ok) return settle(checked.outcome, checked.text);
-    if (!(await stillThatOne(target, deps))) return settle("changed", "It changed while Studio checked it. Nothing was stopped.");
-    // Written down first: if the kernel ends right here, the card never says that nothing was done.
+    if (!(await stillThatOne(target, deps))) return mayHaveAsked ? undefined : settle("changed", "It changed while Studio checked it. Nothing was stopped.");
+    if (!mayHaveAsked) appendEvent(store, HEALTH_KILL_ASKING, NO_REF, { approval_id: card.id, pid: target.pid }, deps.now().toISOString());
+    if (!deps.signaller.signal(target.pid, "SIGTERM")) return settle("signal_failed", "Studio could not ask it to end. It may have just ended by itself.");
+    // Only now, for this is what lets the kernel force it later.
     appendEvent(store, HEALTH_KILL_SIGNALLED, NO_REF, { approval_id: card.id, pid: target.pid, signal: "SIGTERM", stuck: true }, deps.now().toISOString());
-    if (!deps.signaller.signal(target.pid, "SIGTERM")) settle("signal_failed", "Studio could not ask it to end. It may have just ended by itself.");
     return;
   }
   // Only a table that shows no such process says it ended. One that can't be read says nothing.
