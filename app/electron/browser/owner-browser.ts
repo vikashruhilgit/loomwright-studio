@@ -889,6 +889,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const page = byId(finding?.tab)?.page;
     if (finding === undefined || finding.words === "" || page?.there !== true || page.stills > 0 || page.contents.isDestroyed() || page.contents.isCrashed()) return;
     const on = way !== undefined && page.find !== undefined;
+    // Other words, with the last ones still marked: Chromium would find a match above, and not scroll back to it.
+    if (!on) endFind(page);
     page.find = { found: on ? page.find?.found : undefined, request: -1, at: performance.now() };
     page.find.request = page.contents.findInPage(finding.words, { forward: way !== "back", findNext: !on });
     tellBox();

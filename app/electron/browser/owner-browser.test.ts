@@ -3058,6 +3058,8 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     for (const raw of [null, 3, "next", { do: "words", words: 3 }, { do: "words", words: "x".repeat(201) }, { do: "words", words: "table" }, { do: "zoom" }]) box.events.act(raw);
     expect(contents.did.filter((did) => did.startsWith("find"))).toEqual([
       'find ta {"forward":true,"findNext":true}',
+      // The last ones first, or the page wouldn't scroll back up to a match.
+      "find-end clearSelection",
       'find table {"forward":true,"findNext":true}',
       'find table {"forward":true,"findNext":false}',
       'find table {"forward":false,"findNext":false}',

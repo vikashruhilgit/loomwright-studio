@@ -46,6 +46,12 @@ export function findPlace(page: Rectangle, right: number, zoom: number, match?: 
   const width = Math.round(Math.min(SIZE.width * zoom, right - page.x - 2 * beside));
   const usual = { x: Math.round(right - beside - width), y: Math.round(page.y + ROOM_ABOVE * zoom), width, height };
   if (match === undefined) return usual;
+  // Where it was before the page scrolls up to it. After that it is in the middle, or anywhere above it where the page begins.
+  if (match.y < page.y) {
+    if (match.x - around >= usual.x + width || match.x + match.width + around <= usual.x) return usual;
+    const left = Math.floor(match.x - around - width);
+    return left >= page.x + around ? { ...usual, x: left } : { ...usual, y: Math.max(usual.y, Math.floor(page.y + page.height - around - height)) };
+  }
   const kept = { x: match.x - around, y: match.y - around, width: match.width + 2 * around, height: match.height + 2 * around };
   if (!meet(kept, usual)) return usual;
   const left = { ...usual, x: Math.floor(kept.x - width) };

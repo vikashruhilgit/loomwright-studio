@@ -49,6 +49,15 @@ describe("Find's box", () => {
     expect(made.sent).toHaveLength(2);
   });
 
+  it("stays clear of a match that the page still has to scroll up to, wherever that will be", () => {
+    const page = { x: 200, y: 40, width: 800, height: 600 };
+    const usual = { x: 732, y: 44, width: 260, height: 32 };
+    const above = (x: number, wide = page): unknown => findPlace(wide, 1_000, 1, { x, y: -2_600, width: 40, height: 20 });
+    expect([above(300), above(900)]).toEqual([usual, { ...usual, x: 632 }]);
+    // No room beside it: at the bottom, where a match above never comes to lie.
+    expect(above(900, { ...page, x: 700, width: 300 })).toEqual({ ...usual, y: 600 });
+  });
+
   it("has room in the smallest window, and stays where it was if nothing else is free", () => {
     const page = { x: 0, y: 40, width: 200, height: 80 };
     expect(findPlace(page, 200, 1)).toEqual({ x: 8, y: 44, width: 184, height: 32 });
