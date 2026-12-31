@@ -85,7 +85,7 @@ import { platformFence } from "../fence/index.js";
 import type { Fence } from "../fence/index.js";
 import { credentialByPipe } from "./credential-pipe.js";
 import { POWERSHELL_TOOL, unreadableFolder } from "./windows-names.js";
-import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch, projectBoxLaunch } from "./session-fence.js";
+import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch, projectBoxLaunch, refuseWithoutStarter } from "./session-fence.js";
 import type { FencedLaunch } from "./session-fence.js";
 import { readFenceSetting } from "../fence/setting.js";
 import { UNSEEN, inTheWay, notNow, openRuns, projectBusy, projectFolders, runningPrograms } from "./project-hold.js";
@@ -2860,6 +2860,8 @@ export class SessionManager {
    * other kind is there. `same`: a session of its own conversation, whose programs are its own.
    */
   #holdProject(policy: ToolPolicy, auth: AuthProvider, cwd: string, agent: string | null, same: number | undefined): ProjectWork | undefined {
+    // First: the look at what still runs goes through the starter too, and would only say "busy, ask again".
+    refuseWithoutStarter(this.#store, agent ?? "A session", this.#now());
     if (this.#fence?.alone !== true || !canRunCommands(policy)) return undefined;
     const kind = this.#workKind(policy, auth);
     const mine: ProjectWork = { kind, folders: projectFolders(cwd), who: this.#isRun(policy, auth) ? "a Loomwright run or command" : (agent ?? "a session") };
