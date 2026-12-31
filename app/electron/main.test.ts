@@ -43,11 +43,14 @@ const electron = vi.hoisted(() => {
   const mic = { status: "not-determined", asked: [] as string[] };
   // A talk's stand-in microphone, and what listens to the app, the window, its page and the Mac, by event name.
   const talk = { open: 0, opened: 0 };
+  // What the app told its keeper, on Windows.
+  const keeper: string[] = [];
   const events = new Map<string, ((...args: unknown[]) => void)[]>();
   const on = (name: string, listener: unknown): void => void events.set(name, [...(events.get(name) ?? []), listener as (...args: unknown[]) => void]);
   Object.assign(process, { getSystemVersion: () => "26.0" });
   return {
     talk,
+    keeper,
     events,
     on,
     mic,
@@ -95,8 +98,20 @@ vi.mock("./kernel-connection", () => ({
 }));
 
 // The data dir is the test's own, and nothing reads a token.
-/** Tests never start a keeper: on Windows it would be a program of its own that outlives them. */
-vi.mock("./keeper", () => ({ isKeeperStart: () => false, keeperDir: () => "", runKeeper: async () => undefined, startKeeper: () => undefined }));
+/**
+ * Tests never start a keeper: on Windows it would be a program of its own that outlives them. Its type is the real one's,
+ * because only Windows uses it, and a stand-in that fell behind would be found only there.
+ */
+vi.mock("./keeper", () => {
+  const standIn: typeof import("./keeper") = {
+    KEEPER_WORD: "keeper",
+    isKeeperStart: () => false,
+    keeperDir: () => "",
+    runKeeper: async () => undefined,
+    createOwnKeeper: () => ({ start: () => void electron.keeper.push("start"), opened: () => void electron.keeper.push("opened"), leave: () => void electron.keeper.push("leave") }),
+  };
+  return standIn;
+});
 
 // Only Windows has one, and it would look at the computer that runs the tests.
 vi.mock("./setup", () => ({ isSetupAction: () => false, playedPcFile: () => undefined, setUpWindows: () => ({ begin: async () => undefined, get: async () => ({ step: "none" }), press: async () => undefined }) }));
@@ -162,6 +177,9 @@ vi.mock("electron", () => {
       electron.on(`window ${event}`, listener);
     }
     show(): void {}
+    isMinimized(): boolean {
+      return false;
+    }
   }
   return {
     BaseWindow,
@@ -838,5 +856,17 @@ describe("a talk's microphone", () => {
     expect(electron.talk.open).toBe(1);
     await electron.handlers.get("studio:talk:stop")?.(next);
     expect(electron.talk.open).toBe(0);
+  });
+});
+
+// Last, because Studio has quit then.
+describe.runIf(process.platform === "win32")("the app and its keeper, on Windows", () => {
+  it("tries a missing keeper anew when Studio is opened again, and starts none once Studio quits", () => {
+    electron.keeper.length = 0;
+    const tell = (event: string, ...args: unknown[]): void => electron.events.get(event)?.forEach((told) => told(...args));
+    tell("app second-instance", {}, []);
+    expect(electron.keeper).toEqual(["opened"]);
+    tell("app before-quit", { preventDefault: () => undefined });
+    expect(electron.keeper).toEqual(["opened", "leave"]);
   });
 });

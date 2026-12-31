@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { KernelRun } from "../keeper/run";
 import { writeAtomically } from "../write-atomically";
-import { cameWith, kernelFolder } from "./linux";
+import { SCRIPT_WITHIN_MS, cameWith, kernelFolder } from "./linux";
 import { createUpdate } from "./update";
 import type { KernelFolder, SavedUpdate, Update } from "./update";
 
@@ -23,6 +23,12 @@ export async function readSaved(file: string): Promise<SavedUpdate | undefined> 
     return undefined;
   }
 }
+
+/**
+ * Whether an update that was cut off may still be at work in Linux: a script there goes on when its keeper has ended. A
+ * keeper that starts then would go back in the middle of it. `goneMs` is how long no keeper has been there.
+ */
+export const mayBeAtWork = async (dir: string, goneMs: number): Promise<boolean> => goneMs < SCRIPT_WITHIN_MS && (await readSaved(join(dir, UPDATE_FILENAME)))?.at === "changing";
 
 /** How many sessions the kernel's own status lists. It lists only those that run. */
 export async function runningIn(port: number, token: string): Promise<number | undefined> {
