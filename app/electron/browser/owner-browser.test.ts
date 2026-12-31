@@ -3117,7 +3117,7 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     const frame = window.getContentBounds();
     const press = (at = [frame.x + 740, frame.y + 50]): boolean => {
       let taken = false;
-      contents.emit("before-mouse-event", { preventDefault: () => (taken = true) }, { type: "mouseDown", button: "left", globalX: at[0], globalY: at[1] });
+      contents.emit("before-mouse-event", { preventDefault: () => (taken = true) }, { type: "mouseDown", button: "left", x: (at[0] ?? 0) - frame.x - 240, y: (at[1] ?? 0) - frame.y - 40, globalX: at[0], globalY: at[1] });
       contents.emit("input-event", {}, { type: "mouseUp", button: "left" });
       return !taken;
     };
@@ -3141,6 +3141,18 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     const aside = box.at;
     found(0, 0, { matches: 0, finalUpdate: false, selectionArea: { x: 0, y: 0, width: 0, height: 0 } });
     expect(box.at).toEqual(aside);
+    // Two moves right after each other: both places are held.
+    found(20, 300);
+    found(600, 20);
+    expect([press([frame.x + 900, frame.y + 50]), press([frame.x + 600, frame.y + 50]), press([frame.x + 300, frame.y + 50])]).toEqual([false, false, true]);
+    now += 600;
+    // A screen with a scale: one of the two ways to say where is enough.
+    found(20, 300);
+    let taken = false;
+    contents.emit("before-mouse-event", { preventDefault: () => (taken = true) }, { type: "mouseDown", button: "left", x: 340, y: 10, globalX: 5_000, globalY: 5_000 });
+    expect(taken).toBe(true);
+    found(600, 20);
+    now += 600;
     box.events.pressed();
     box.events.act({ do: "end" });
     expect([press([frame.x + 900, frame.y + 50]), press([frame.x + 600, frame.y + 50])]).toEqual([true, false]);

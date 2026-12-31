@@ -393,7 +393,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   /** When the owner last pressed a mouse button in it. */
   let boxPressedAt = -Infinity;
   /** Where it just was: until then the page takes no press there, because the owner may still be clicking. */
-  let boxLeft: { readonly at: Rectangle; readonly until: number } | undefined;
+  let boxLeft: readonly { readonly at: Rectangle; readonly until: number }[] = [];
   let boxMoves: ReturnType<typeof setTimeout> | undefined;
   /** The box had the keyboard when the window lost it. */
   let boxHeld = false;
@@ -895,16 +895,17 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     page.find.request = page.contents.findInPage(finding.words, { forward: way !== "back", findNext: !on });
     tellBox();
   }
-  const leftFrom = (at: Rectangle): void => void (boxLeft = { at, until: performance.now() + HOLD_MS });
+  const leftFrom = (at: Rectangle): void => void (boxLeft = [...boxLeft.filter(({ until }) => performance.now() < until), { at, until: performance.now() + HOLD_MS }]);
   /** Whether a press in a page is one for the box, which was there a moment ago. */
-  function meantForBox({ globalX, globalY }: MouseInputEvent): boolean {
+  function meantForBox({ x, y, globalX, globalY }: MouseInputEvent, view: Rectangle): boolean {
     const window = studio();
-    if (boxLeft === undefined || performance.now() >= boxLeft.until || window === undefined || window.isDestroyed()) return false;
-    // On the screen, because a frame of another site counts from its own corner.
+    boxLeft = boxLeft.filter(({ until }) => performance.now() < until);
+    if (boxLeft.length === 0 || window === undefined || window.isDestroyed()) return false;
     if (globalX === undefined || globalY === undefined) return true;
-    const [frame, { at }] = [window.getContentBounds(), boxLeft];
-    const [x, y] = [globalX - frame.x - at.x, globalY - frame.y - at.y];
-    return x >= 0 && y >= 0 && x < at.width && y < at.height;
+    // Either will do: a frame of another site counts from its own corner, and a screen with a scale can count in other points.
+    const frame = window.getContentBounds();
+    const places = [[globalX - frame.x, globalY - frame.y], [view.x + x, view.y + y]] as const;
+    return boxLeft.some(({ at }) => places.some(([right, down]) => right >= at.x && down >= at.y && right < at.x + at.width && down < at.y + at.height));
   }
   /** `again`: the page was just put on top. */
   function putBox(window: StudioWindow, page: Rectangle, again: boolean): void {
@@ -997,7 +998,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     contents.on("before-mouse-event", (event, mouse) => {
       const { type, button } = mouse;
       if (isSmall(page)) return void (WATCHES.test(type) || event.preventDefault());
-      if (type === "mouseDown" && meantForBox(mouse)) {
+      if (type === "mouseDown" && meantForBox(mouse, view.getBounds())) {
         page.down = "before";
         event.preventDefault();
         // A press can bring the page the keyboard, even if the page never hears of it.
