@@ -55,8 +55,14 @@ const plain = (e) => {
   return [0.15, 0.4, 0.65].filter(hit).length >= 2;
 };
 const called = (e) => ["name", "id"].map((what) => attr(e, what) || "").join(" ");
+// Its names as words: "userNewPassword" and "user[new_password]" are both user, new, password.
+const wordsOf = (e) => called(e).slice(0, 500).replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
+const CODES = ["otp", "totp", "2fa", "mfa", "tfa", "cvv", "cvc", "csc", "captcha"];
+const FRESH = ["code", "passcode", "pin", "token", "verification", "verify", "security", "new", "confirm", "confirmation", "repeat", "reg", "register", "registration", "signup", "create", "card"];
+const FRESH_IN = /^(new|reg)_?pass|pass(word)?new$|^(otp|cvv|cvc)|(otp|cvv|cvc|code)$/;
 // A code, a card's number or a new password, all of which are often asked for in a password field.
-const other = (e) => says(e, ["new-password", "one-time-code"]) || /(^|\\s)cc-/i.test(attr(e, "autocomplete") || "") || /otp|2fa|mfa|cvv|cvc|csc|captcha|(^|[ _-])new/i.test(called(e)) || /[a-z]New/.test(called(e));
+const isCode = (e) => says(e, ["new-password", "one-time-code"]) || /(^|\\s)cc-/i.test(attr(e, "autocomplete") || "") || wordsOf(e).some((word) => CODES.includes(word));
+const other = (e) => isCode(e) || wordsOf(e).some((word) => FRESH.includes(word) || FRESH_IN.test(word));
 const usable = (e) => !e.readOnly && !e.matches(":disabled");
 const choose = () => {
   if (window !== window.top || self.origin !== location.origin || !isSecureContext) return null;
@@ -68,7 +74,7 @@ const choose = () => {
   const [word] = secrets;
   if (secrets.length !== 1 || word.type !== "password" || other(word) || !usable(word) || !plain(word)) return null;
   const { form } = word;
-  const names = all.filter((e) => e.form === form && ["text", "email", "tel"].includes(e.type) && !other(e) && !/passw|search|display/i.test(called(e)) && usable(e) && plain(e) && (Node.prototype.compareDocumentPosition.call(e, word) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  const names = all.filter((e) => e.form === form && ["text", "email", "tel"].includes(e.type) && !isCode(e) && !/passw|search|display/i.test(called(e)) && usable(e) && plain(e) && (Node.prototype.compareDocumentPosition.call(e, word) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
   // Without a form nothing says that a field above belongs to it, unless the field does.
   const name = names.filter((e) => says(e, ["username", "email"])).pop() || names.filter((e) => e.type === "email" || /user|login|mail|account|ident/i.test(called(e))).pop() || (form === null ? null : names.pop()) || null;
   const goes = [];

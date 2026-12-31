@@ -8,7 +8,7 @@ import { menubarActions } from "../menubar/MenubarHost";
 import { Row } from "./index";
 
 const SITE = "https://shop.example";
-const SHOP: OwnTab = { id: 1, address: `${SITE}/in`, title: "Shop", loading: false, page: true, back: false, forward: false, trouble: null, fills: SITE };
+const SHOP: OwnTab = { id: 1, address: `${SITE}/in`, title: "Shop", loading: false, page: true, back: false, forward: false, trouble: null, fills: SITE, fillsOn: 1 };
 const login = (n: string, username: string, site = SITE) => ({ id: n.repeat(32), site, username });
 const OPEN: KeptTabsState = { ready: true, saved: true, locked: false, waiting: 0, sites: [], logins: [login("a", "ada.lind"), login("b", "bea\u202E"), login("c", "cleo", "https://www.shop.example")] };
 const LOCKED: KeptTabsState = { ready: true, saved: true, locked: true, waiting: 0, sites: [] };
@@ -75,10 +75,14 @@ it("goes when the owner goes on, and comes back for the next page that asks, or 
   fireEvent.pointerDown(document.body);
   expect(line()).toBeNull();
   // Out of sight and back.
-  show({ ...SHOP, fills: undefined });
+  show({ ...SHOP, fills: undefined, fillsOn: undefined });
   show(SHOP);
   expect(line()).toBeNull();
-  show({ ...SHOP, address: `${SITE}/in?again` });
+  // The page moved within itself.
+  show({ ...SHOP, address: `${SITE}/in#more` });
+  expect(line()).toBeNull();
+  // Loaded again.
+  show({ ...SHOP, fillsOn: 2 });
   expect(line()).not.toBeNull();
   fireEvent.click(page.getByRole("button", { name: "Close" }));
   expect(line()).toBeNull();
@@ -89,8 +93,26 @@ it("goes when the owner goes on, and comes back for the next page that asks, or 
   fireEvent.click(key());
   expect(line()).not.toBeNull();
 });
+it("can be pressed, and goes, however often the page changes its title", async () => {
+  await draw(OPEN);
+  for (let turn = 0; turn < 5; turn += 1) {
+    await wait(200);
+    show({ ...SHOP, title: `Shop ${turn}` });
+  }
+  press();
+  await wait();
+  expect([did.length, line()]).toEqual([1, null]);
+  show({ ...SHOP, fillsOn: 2 });
+  for (let turn = 0; turn < 5; turn += 1) {
+    await wait(200);
+    show({ ...SHOP, fillsOn: 2, title: `Shop ${turn}` });
+  }
+  expect(line()).not.toBeNull();
+  fireEvent.pointerDown(document.body);
+  expect(line()).toBeNull();
+});
 it("comes in place of the list once the owner has unlocked there", async () => {
-  await draw(LOCKED, { ...SHOP, fills: undefined });
+  await draw(LOCKED, { ...SHOP, fills: undefined, fillsOn: undefined });
   fireEvent.click(page.getByRole("button", { name: "Sign-ins, locked" }));
   await wait(1_050);
   kept = OPEN;

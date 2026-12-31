@@ -404,7 +404,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       {some && !inMenu ? <KeyButton ref={key} onLost={onLost} locked={locked} open={listIn === id} onPress={() => setListIn(listIn === id ? undefined : id)} /> : null}
       {some && listIn === id ? <SignInsBox api={api} tab={tab} button={key} onClose={closeList} onSignedOut={setSignedOut} onLost={onLost} /> : null}
       {offers ? <StayOffer key={`offer-${id}-${host}`} api={api} tab={tab} button={key} /> : null}
-      {fills ? <FillOffer key={`fill-${id}-${tab.fills}`} api={api} tab={tab} button={key} onAway={putAway} /> : null}
+      {fills ? <FillOffer key={`fill-${id}-${tab.fills}-${tab.fillsOn}`} api={api} tab={tab} button={key} onAway={putAway} /> : null}
       <span className="vh" role="status">
         {fills ? "A password is saved for this page. Fill in is beside the address." : ""}
       </span>

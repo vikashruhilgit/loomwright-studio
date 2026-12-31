@@ -108,6 +108,9 @@ const LONGEST_HOST = 253;
 const PAUSE_MS = 900;
 /** How often the page in front is asked whether it wants a saved login (D333): only at an address that has one, while they are unlocked. */
 const FILL_LOOK_MS = 700;
+/** Between two looks lies this many times what the last one took, up to a limit. */
+const FILL_LOOK_REST = 50;
+const FILL_LOOK_MOST_MS = 5_000;
 /** Parts of Chromium that no page gets: drawing pages ahead, and the windows that hand a site files or folders to read and write. */
 const NOT_FOR_PAGES = "Prerender2,DocumentPictureInPictureAPI,FencedFrames,FileSystemAccess,FileSystemAccessLocal";
 
@@ -314,6 +317,8 @@ interface Page {
   gone: boolean;
   /** The site whose saved login it asks for, as it last said. */
   fills: string | undefined;
+  /** Which of all pages in Studio's tabs this is: another number for each that came, also at the same address. */
+  landed: number;
   /** A password was filled into the page that stands there. Until it goes, nobody reads it for Wright: it could write the password into its text. */
   filled: boolean;
   /** Pictures being taken of it now. */
@@ -516,7 +521,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       const login = offer === undefined ? undefined : hints?.login(id);
       const fills = page?.fills !== undefined && page.fills === fillSite(tab) ? page.fills : undefined;
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(store.name === "local" ? { local: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }), ...(offer === undefined ? {} : { offer }), ...(login === undefined ? {} : { login }), ...(fills === undefined ? {} : { fills }), ...(hints !== undefined && id === open && store.name === "own" && wentThrough(tab) ? { through: true as const } : {}) };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(store.name === "local" ? { local: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }), ...(offer === undefined ? {} : { offer }), ...(login === undefined ? {} : { login }), ...(fills === undefined ? {} : { fills, fillsOn: page?.landed ?? 0 }), ...(hints !== undefined && id === open && store.name === "own" && wentThrough(tab) ? { through: true as const } : {}) };
     }),
   });
   const tellSoon = (): void => {
@@ -847,28 +852,31 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const site = lookSite(tab);
     return site !== undefined && tab.page !== undefined && hasLogin?.(tab.page.contents.getURL()) === true ? site : undefined;
   }
+  let landings = 0;
   let fillLook: ReturnType<typeof setTimeout> | undefined;
-  let looking: Page | undefined;
+  /** Longer after a slow look, so that a heavy page isn't kept busy with it. */
+  let fillWait = FILL_LOOK_MS;
   /** Goes on only while the page in front is one of a site at all. Whether a login is saved for it makes no difference to the page: it can notice the look. */
   function lookSoon(): void {
     const tab = byId(open);
     if (fillLook !== undefined || hasLogin === undefined || tab?.page?.there !== true || tab.store.place !== undefined || !tab.address.startsWith("https:")) return;
     fillLook = setTimeout(() => {
-      fillLook = undefined;
-      void lookForFill();
-      lookSoon();
-    }, FILL_LOOK_MS);
+      void lookForFill().finally(() => {
+        fillLook = undefined;
+        lookSoon();
+      });
+    }, fillWait);
   }
   async function lookForFill(): Promise<void> {
     const tab = byId(open);
     const page = tab?.page;
-    if (tab === undefined || page === undefined || looking === page || shown?.view !== page.view || shown.small) return;
+    if (tab === undefined || page === undefined || studio()?.isMinimized() === true || shown?.view !== page.view || shown.small) return;
     const site = lookSite(tab);
     let fills: string | undefined;
     if (site !== undefined && !page.contents.isLoadingMainFrame()) {
-      looking = page;
+      const began = performance.now();
       const answer = await inTimeOr(page.contents.executeJavaScriptInIsolatedWorld(FILL_WORLD, [{ code: LOOK_SCRIPT }]));
-      if (looking === page) looking = undefined;
+      fillWait = Math.min(Math.max(FILL_LOOK_MS, (performance.now() - began) * FILL_LOOK_REST), FILL_LOOK_MOST_MS);
       if (tab.page !== page || page.contents.isDestroyed()) return;
       if (fillSite(tab) === site && mayFill(answer, site)) fills = site;
     }
@@ -886,6 +894,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   function hasFilled(page: Page): boolean {
     for (let from: Page | undefined = page; from !== undefined; from = from.from) if (from.filled) return true;
     return false;
+  }
+  /** The same, or a page of that site has one in another tab: the two can hand it on without either having opened the other. */
+  function mayHold(page: Page): boolean {
+    const site = siteAt(page.contents.getURL());
+    return hasFilled(page) || (site !== undefined && tabs.some(({ page: other }) => other?.filled === true && !other.contents.isDestroyed() && siteAt(other.contents.getURL()) === site));
   }
   /** The page goes. What it wrote into the windows it opened stays there. */
   function leaveFilled(page: Page): void {
@@ -1236,7 +1249,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     // Given again for a window that Chromium made: with the page alone some of them are lost.
     const view = new WebContentsView({ ...(given === undefined ? {} : { webContents: given.contents }), webPreferences: limitsOf(store) });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, gone: false, fills: undefined, filled: false, stills: 0, find: undefined, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
+    const page: Page = { view, contents, id: contents.id, there: false, gone: false, fills: undefined, landed: 0, filled: false, stills: 0, find: undefined, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -1378,6 +1391,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       page.gone = false;
       leaveFilled(page);
       page.fills = undefined;
+      page.landed = landings += 1;
+      fillWait = FILL_LOOK_MS;
       endFill(page);
       if (page.small !== undefined) page.small = UNKNOWN;
       endFind(page);
@@ -1826,7 +1841,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const unread = { ok: false, why: "unread" } as const;
     if (tab === undefined || tab.id !== id || tab.store === stores.kept || tab.trouble?.instead === true || page === undefined || page.contents.isDestroyed()) return unread;
     const before = page.contents.getURL();
-    const no = mayNotRead(before) ?? (hasFilled(page) ? ({ ok: false, why: "password" } as const) : undefined);
+    const no = mayNotRead(before) ?? (mayHold(page) ? ({ ok: false, why: "password" } as const) : undefined);
     if (no !== undefined) return no;
     // A page can lead the tab elsewhere between the owner's click and this. Then it isn't the one they were shown.
     if (!isPage(before, address)) return unread;
@@ -1836,7 +1851,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     clearTimeout(timer);
     if (got === undefined || tab.page !== page || page.contents.isDestroyed()) return unread;
     // Studio filled one in meanwhile.
-    if (hasFilled(page)) return { ok: false, why: "password" };
+    if (mayHold(page)) return { ok: false, why: "password" };
     // Where it is now: what came counts only if it came from there.
     const after = page.contents.getURL();
     return mayNotRead(after) ?? (isPage(after, address) ? read(got, after) : unread);

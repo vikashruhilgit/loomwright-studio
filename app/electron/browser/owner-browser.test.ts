@@ -188,6 +188,7 @@ function studio() {
     views,
     front: true,
     isFocused: () => window.front,
+    isMinimized: (): boolean => false,
     isDestroyed: () => false,
     getContentBounds: () => ({ x: 0, y: 0, width: 1000, height: 700 }),
     contentView: {
@@ -4085,5 +4086,47 @@ describe("filling in a saved login (D333)", () => {
     if (!gone) return;
     arrives(popup, `${SITE}/more`);
     expect((await read()).ok).toBe(true);
+  });
+  it("nor another tab of that site, for as long as the page stands", async () => {
+    const first = id;
+    const away = page;
+    await at("https://help.shop.example/");
+    const [second, other] = [id, page];
+    other.answer = async () => ({ address: other.url, text: "Hello there", cut: false, password: false });
+    const read = () => browser.read(second, other.url);
+    expect((await read()).ok).toBe(true);
+    browser.act({ do: "pick", tab: first });
+    browser.put({ x: 0, y: 0, width: 400, height: 300 }, "none");
+    const into = await browser.fillIn(first, SITE);
+    expect(await into?.fill("ada", word())).toBe("filled");
+    into?.end();
+    browser.act({ do: "pick", tab: second });
+    expect(await read()).toEqual({ ok: false, why: "password" });
+    arrives(away, `${SITE}/account`);
+    expect((await read()).ok).toBe(true);
+  });
+  it("gives each page that asks its own number, also at the same address", async () => {
+    const on = () => browser.state().tabs[0]?.fillsOn;
+    const first = on();
+    page.emit("did-navigate-in-page", {}, `${SHOP}#b`, true);
+    expect(on()).toBe(first);
+    arrives(page, SHOP);
+    await wait();
+    expect([typeof first, typeof on(), on() === first]).toEqual(["number", "number", false]);
+  });
+  it("looks less often after a slow look, and never while Studio is minimised", async () => {
+    const looks = async (ms: number): Promise<number> => {
+      const before = page.fillAsked.length;
+      await wait(ms);
+      return page.fillAsked.length - before;
+    };
+    page.fillAnswer = () => new Promise((done) => setTimeout(done, 60, []));
+    await wait(5_000);
+    expect(await looks(9_180)).toBeLessThanOrEqual(4);
+    page.fillAnswer = async () => [];
+    await wait(5_000);
+    expect(await looks(7_000)).toBe(10);
+    vi.spyOn(window, "isMinimized").mockReturnValue(true);
+    expect(await looks(7_000)).toBe(0);
   });
 });

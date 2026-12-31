@@ -124,7 +124,7 @@ async function save(window: Page): Promise<void> {
   await expect(offer).toContainText(USERNAME);
   await window.waitForTimeout(1_000);
   await offer.getByLabel("Stay signed in").uncheck();
-  await offer.getByRole("button", { name: "Remember" }).click();
+  await offer.getByRole("button", { name: "Remember", exact: true }).click();
   await expect.poll(() => files().filter(({ name }) => /^[0-9a-f]{32}\.locked$/.test(name)).length).toBe(1);
   await expect(offer).toHaveCount(0);
   sent = [];
@@ -142,14 +142,14 @@ test("the owner's way: unlocked, filled in after one press, and signed in by the
   await window.waitForTimeout(1_500);
   // Locked, nothing says that there is one.
   await expect(line(window)).toHaveCount(0);
-  await window.getByRole("button", { name: "Sign-ins, locked" }).click();
-  await window.getByTestId("sign-ins").getByRole("button", { name: "Unlock" }).click();
+  await window.getByTestId("own-row").getByRole("button", { name: "Sign-ins, locked", exact: true }).click();
+  await window.getByTestId("sign-ins").getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(line(window)).toContainText(USERNAME);
   await expect(line(window)).toContainText("Saved for shop.test");
   await expect(window.getByTestId("sign-ins")).toHaveCount(0);
   expect(await inPage(`${SITE}/form`, IN_FIELDS)).toEqual(["", ""]);
   await window.waitForTimeout(1_100);
-  await line(window).getByRole("button", { name: `Fill in ${USERNAME}` }).click();
+  await line(window).getByRole("button", { name: `Fill in ${USERNAME}`, exact: true }).click();
   await expect.poll(() => inPage(`${SITE}/form`, IN_FIELDS)).toEqual([USERNAME, PASSWORD]);
   await expect(line(window)).toHaveCount(0);
   // Nothing was sent, and the page isn't read for Wright now.
@@ -158,10 +158,11 @@ test("the owner's way: unlocked, filled in after one press, and signed in by the
   expect(await window.evaluate((word) => document.documentElement.outerHTML.includes(word), PASSWORD)).toBe(false);
   await inPage(`${SITE}/form`, `document.getElementById("go").click()`);
   await expect.poll(async () => (await front())?.address).toBe(`${SITE}/account`);
-  // Back, the page comes without what was filled in.
+  // Back, the page is loaded again. Chromium puts the username back, as after typing, and no password.
   await act({ do: "back", tab: (await state()).open });
   await expect.poll(front).toMatchObject({ address: `${SITE}/form`, loading: false });
-  expect(await inPage(`${SITE}/form`, IN_FIELDS)).toEqual(["", ""]);
+  expect((await inPage<string[]>(`${SITE}/form`, IN_FIELDS))[1]).toBe("");
+  expect(await inPage(`${SITE}/form`, "document.documentElement.outerHTML")).not.toContain(PASSWORD);
   expect(sent.map((body) => Object.fromEntries(new URLSearchParams(body)))).toEqual([{ who: USERNAME, word: PASSWORD }]);
   await studio().close();
   app = undefined;

@@ -21,15 +21,19 @@ const NOT_YET_MS = 800;
 /** The logins for the page in front. None while they are locked. */
 export const loginsFor = (tab: OwnTab, { locked, logins = [] }: KeptTabsState): readonly KeptLogin[] => (locked || tab.fills === undefined || tab.trouble?.instead === true ? [] : logins.filter(({ site }) => site === tab.fills));
 
-/** Whether the owner has put the line away, or used it, on this page. It comes back on another page, and when they open the key's list. */
+/** Whether the owner has put the line away, or used it, on this page. It comes back on the next page, also one at the same address, and when they open the key's list. */
 export function usePutAway(api: StudioBridge): { readonly away: (tab: OwnTab) => boolean; readonly put: (tab: OwnTab) => void; readonly back: (tab: number) => void } {
   const { tabs } = useOwnTabs(api);
-  const [gone, setGone] = useState<ReadonlyMap<number, string>>(new Map());
-  const stale = [...gone].filter(([id, address]) => tabs.find((one) => one.id === id)?.address !== address);
+  const [gone, setGone] = useState<ReadonlyMap<number, number | undefined>>(new Map());
+  const stale = [...gone].filter(([id, on]) => {
+    const tab = tabs.find((one) => one.id === id);
+    // While it asks for no password nothing says which page it is.
+    return tab === undefined || (tab.fills !== undefined && tab.fillsOn !== on);
+  });
   if (stale.length > 0) setGone(new Map([...gone].filter(([id]) => !stale.some(([other]) => other === id))));
-  const put = useCallback((tab: OwnTab): void => setGone((was) => new Map(was).set(tab.id, tab.address)), []);
+  const put = useCallback((tab: OwnTab): void => setGone((was) => new Map(was).set(tab.id, tab.fillsOn)), []);
   const back = useCallback((id: number): void => setGone((was) => (was.has(id) ? new Map([...was].filter(([other]) => other !== id)) : was)), []);
-  return { away: (tab) => gone.get(tab.id) === tab.address, put, back };
+  return { away: (tab) => gone.has(tab.id) && gone.get(tab.id) === tab.fillsOn, put, back };
 }
 
 /** It takes no keyboard, and goes as soon as the owner goes on with the page. `button`: the key. */
@@ -49,16 +53,19 @@ export function FillOffer({ api, tab, button, onAway }: { readonly api: StudioBr
     if (document.hasFocus() && (document.activeElement === document.body || box.current?.contains(document.activeElement) === true)) (button.current ?? document.querySelector<HTMLElement>(".page-more"))?.focus();
     onAway();
   };
+  // The window draws anew with every word from Studio, such as a title that changes. The line came only once.
+  const goes = useRef(onAway);
+  useEffect(() => void (goes.current = onAway));
   useEffect(() => {
     came.current = performance.now();
     const away = (event: Event): void => {
-      if (!busy.current && performance.now() - came.current >= NOT_YET_MS && event.target instanceof Node && !box.current?.contains(event.target) && !button.current?.contains(event.target)) onAway();
+      if (!busy.current && performance.now() - came.current >= NOT_YET_MS && event.target instanceof Node && !box.current?.contains(event.target) && !button.current?.contains(event.target)) goes.current();
     };
     for (const event of ["pointerdown", "wheel"] as const) document.addEventListener(event, away, { capture: true, passive: true });
     return () => {
       for (const event of ["pointerdown", "wheel"] as const) document.removeEventListener(event, away, { capture: true });
     };
-  }, [button, onAway]);
+  }, [button]);
   const press = (id: string): void => {
     if (performance.now() - came.current < NOT_YET_MS || work.busy !== undefined || work.leaving === true) return;
     // What went wrong is said in a message, and the line stays for another try.

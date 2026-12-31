@@ -77,13 +77,13 @@ Decisions: [D316](../decisions/D316.md), [D328](../decisions/D328.md), [D333](..
 | `removeAll` | no | works while locked |
 | `lock` | no | at once: the list and any opened password go. What is being written is finished |
 
-**Filling in** ([D333](../decisions/D333.md)). While they are unlocked, `owner-browser.ts` asks the page in front every 700 ms whether it wants a login. It asks every `https` page, also one without a login, because a page can notice being asked. The answer counts only where one is saved (`hasLogin`). It is `fills` in the tab's state, the exact site, and `FillLogin.tsx` shows the line. A press goes to `fillLogin` in `signed-in.ts`:
+**Filling in** ([D333](../decisions/D333.md)). While they are unlocked, `owner-browser.ts` asks the page in front every 700 ms, less often after a slow answer and never while minimised, whether it wants a login. It asks every `https` page, also one without a login, because a page can notice being asked. The answer counts only where one is saved (`hasLogin`). It is `fills` in the tab's state, the exact site, and `FillLogin.tsx` shows the line. A press goes to `fillLogin` in `signed-in.ts`:
 
 1. `fillIn` (`owner-browser.ts`) checks the tab and has the page choose and mark its fields. It gives back a signal, `over`, that ends with any move of the page or the tab.
 2. `use` asks for the finger. `over` takes the question back.
 3. `fill` checks the tab again and runs `fillScript`, once. The script looks at everything again in the page and fills only the marked fields.
 
-The scripts are in `fill-login.ts`, in a JavaScript world of their own. The mark is a random word known to that world alone, so a page that came in between has none. A script that a stuck page runs late does nothing: it has a time by which it must begin. `filled` on the page keeps `read` and `still` from it, and from the windows it opened, until another page comes. A script that gave no answer leaves it standing (`unsure`).
+The scripts are in `fill-login.ts`, in a JavaScript world of their own. The mark is a random word known to that world alone, so a page that came in between has none. A script that a stuck page runs late does nothing: it has a time by which it must begin. `filled` on the page keeps `read` and `still` from it, from the windows it opened, and from other tabs of its site, until another page comes. A script that gave no answer leaves it standing (`unsure`).
 
 **The files:** each login has one under a random name, with its site bound in: a line of JSON (`version`, `site`, `username`), then the password as it is. `logins` holds the list, and `going`, the files to be deleted.
 

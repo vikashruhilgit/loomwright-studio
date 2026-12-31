@@ -54,6 +54,8 @@ export const FILL_PAGES: readonly FillPage[] = [
   { name: "a card's check number", html: form(NAME + WORD.replace("<input", '<input autocomplete="cc-csc"')), fills: null },
   { name: "a code by its name", html: form(NAME + WORD.replace('name="word"', 'name="otp_code"')), fills: null },
   { name: "a new password by its name", html: form(NAME + WORD.replace('name="word"', 'name="userNewPassword"')), fills: null },
+  ...["code", "pin", "verificationCode", "token", "securityCode", "user[new_password]", "passwordnew", "reg_password", "smscode"].map((name): FillPage => ({ name: `a field called ${name}`, html: form(NAME + WORD.replace('name="word"', `name="${name}"`)), fills: null })),
+  ...["hotpass", "user[password]", "loginPassword", "newsPassword"].map((name): FillPage => ({ name: `a password called ${name}`, html: form(NAME + WORD.replace('name="word"', `name="${name}"`)), fills: BOTH })),
   { name: "a form that sends without encryption", html: form(NAME + WORD).replace("/in", "http://shop.test/in"), fills: null },
   { name: "every address leads elsewhere", html: `<base href="https://other.test/">${form(NAME + WORD).replace("/in", "in")}`, fills: null },
   { name: "a frame of the same site", html: `<iframe width="400" height="200" srcdoc="${form(NAME + WORD).replaceAll('"', "&quot;")}"></iframe>`, fills: null },

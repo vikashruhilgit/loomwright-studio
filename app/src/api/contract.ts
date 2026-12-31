@@ -6391,6 +6391,8 @@ export interface OwnTab {
   readonly login?: { readonly site: string; readonly username: string };
   /** The page asks for a password, and one is saved for this exact address, as `https://shop.example` (D333). A guess of Studio's from the page's fields. Missing while the saved ones are locked. */
   readonly fills?: string;
+  /** With `fills`: which page this is. Another page has another number, also at the same address. */
+  readonly fillsOn?: number;
   /** For the open tab: it has been on another site since it came to this one, so its sign-in may have gone through that. Told only where staying signed in is offered. */
   readonly through?: true;
 }
