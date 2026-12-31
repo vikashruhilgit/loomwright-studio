@@ -71,6 +71,10 @@ function reader(payload: unknown): (key: string) => string | undefined {
   return (key) => plain(f[key]);
 }
 
+/** D318: a process that looks stuck, not a leftover. */
+const isStuck = (payload: unknown): boolean => fields(payload).stuck === true;
+const stuckName = (payload: unknown): string => `a process that looks stuck${withText(reader(payload)("pid"), ", ID ")}`;
+
 const sessionNo = (r: SentenceRefs): string => (r.sessionId === null ? "A session" : `Session ${r.sessionId}`);
 const taskNo = (r: SentenceRefs): string => (r.taskId === null ? "A task" : `Task ${r.taskId}`);
 const withText = (text: string | undefined, lead: string): string => (text === undefined ? "" : `${lead}${text}`);
@@ -702,14 +706,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   // D70: System health's guarded kill of a leftover process. The card is the approval; these say what the kernel did.
   health_kill_requested: (p) => {
     const g = reader(p);
+    if (isStuck(p)) return `You asked to stop ${stuckName(p)} from System health${withText(g("approval_id"), "; card #")} waits for your answer.`;
     return `You asked to kill leftover process${withText(g("pid"), " ")} from System health${withText(g("approval_id"), "; card #")} holds it for your approval.`;
   },
   health_kill_signalled: (p) => {
     const g = reader(p);
+    if (isStuck(p)) return `After looking again, Studio asked ${stuckName(p)} to end${paren(withText(g("approval_id"), "card #") || undefined)}.`;
     return `After its re-check, the kernel sent TERM to leftover process${withText(g("pid"), " ")}${paren(withText(g("approval_id"), "card #") || undefined)}.`;
   },
   health_kill_settled: (p) => {
     const g = reader(p);
+    if (isStuck(p)) return `The stop of ${stuckName(p)} is settled${withText(g("text"), ": ")}`.replace(/([^.])$/, "$1.");
     return `Kill of leftover process${withText(g("pid"), " ")} ended ${words(g("outcome")) ?? "unrecorded"}${withText(g("text"), ": ")}`.replace(/([^.])$/, "$1.");
   },
   // D133: a cleanup from the disk page. The card is the approval; these say what the kernel did.

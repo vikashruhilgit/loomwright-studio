@@ -210,7 +210,7 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
         <OldList old={old} />
       )}
       {reading.processes_note === null ? null : <p className="health-detail">{`Leftovers could not be looked for: ${reading.processes_note}`}</p>}
-      {none ? null : <Stuck reading={groups.stuck} home={home} />}
+      {none ? null : <Stuck api={api} reading={groups.stuck} home={home} onAsked={onAsked} />}
       {lines.length + loose.length === 0 ? null : (
         <table className="health-table health-groups">
           <thead>

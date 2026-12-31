@@ -42,6 +42,21 @@ describe("a process that looks stuck", () => {
     expect(within(page).getByTestId(IDS.processesAbout).textContent).toContain("for 10 minutes or more");
   });
 
+  it("asks for a card for the one process, and says why where it won't", async () => {
+    const fake = fakeBridge();
+    const sent: unknown[] = [];
+    fake.route("GET /health/groups", () => ok(reading(stuckOf([{ ...STUCK, cmd_hash: "0123456789abcdef", kill: { offered: true, why: "" } }, { ...STUCK, pid: 2211, cmd_hash: "0123456789abcdef", kill: { offered: false, why: "A terminal window that is open holds it." } }]))));
+    fake.route("POST /health/kill", (req) => (sent.push(req.body), ok({ approval_id: 7, deduped: false })));
+    render(<Groups api={fake.bridge} reading={{ processes: [], processes_note: null, at: AT } as never} home="/Users/o" onAsked={() => undefined} refreshed={0} />);
+    const [first, second] = await screen.findAllByTestId(IDS.stuck);
+    expect(within(second as HTMLElement).queryByRole("button")).toBeNull();
+    expect(second?.textContent).toContain("No Kill buttonA terminal window that is open holds it.");
+    fireEvent.click(within(first as HTMLElement).getByRole("button", { name: /Kill/ }));
+    await act(async () => undefined);
+    expect(sent).toEqual([{ pid: 2210, started_at: STUCK.started_at, cmd_hash: "0123456789abcdef", stuck: true }]);
+    expect(first?.textContent).toContain("Nothing is stopped until you say yes there.");
+  });
+
   it("claims no more than was measured", () => {
     expect(stuckTitle({ ...STUCK, test: null, name: "node server.js", busy_s: 659, cpu_s: 340 })).toBe("node server.js has kept at least half a core busy for 10 minutes, and what started it has ended.");
     expect(stuckTitle({ ...STUCK, busy_s: 7500, cpu_s: 30_000, under_another: true })).toBe("A test run has kept about 4 cores busy for 2 h 5 min, and what started the program above it has ended.");

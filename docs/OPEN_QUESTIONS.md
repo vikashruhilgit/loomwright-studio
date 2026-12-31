@@ -748,6 +748,12 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] On a real PC, [the kernel's update](architecture/windows-updates.md): with real sessions running, and from one real build to a later one. GitHub's machine only tried one build under two names.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
 
+### D318 and D319: the stop card and the model question (NEEDS VERIFICATION in the installed app)
+
+- [ ] **A real stuck process** on the owner's Mac: Kill…, the card, the yes, and what the card then says. Tried on 2026-12-31 only with two small processes made for it, with the busy time filled in by hand; one ended when asked and one was forced.
+- [ ] **What a real Wright says to "What is this?"** It should read the card before it answers. No paid call was made.
+- [ ] **A real browser task** that starts from the model question.
+
 ### D266: a session cut short or silent (NEEDS VERIFICATION on a real session)
 
 Built and tested on a fake CLI only ([evidence](evidence/failed-turn-audit.md)); no paid call was made.
