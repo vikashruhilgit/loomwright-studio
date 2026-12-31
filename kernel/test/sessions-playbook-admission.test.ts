@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveChoice } from "../src/budget/token-limits.js";
 import { KeychainError } from "../src/auth/index.js";
 import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/index.js";
 import { brainContribution, brainMessageHandler, defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/index.js";
@@ -195,6 +196,8 @@ function playbook(
     },
     now,
   );
+  // Finish this one, then wait: a new number tells and goes on (D327), and these tests are about waiting.
+  if (o.limit !== undefined) saveChoice(store, { scope: "playbook", key: String(change.playbook.id) }, "wait", now.toISOString());
   if (o.enabled === true) store.prepare("UPDATE playbooks SET status = 'enabled' WHERE id = ?").run(change.playbook.id);
   return { id: change.playbook.id, slug: change.playbook.slug };
 }

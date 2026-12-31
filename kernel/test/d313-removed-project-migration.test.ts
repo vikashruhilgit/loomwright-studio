@@ -64,7 +64,7 @@ describe("a store from before migration 62", () => {
     const first = new Store({ dataDir });
     save(first, 4, "/w/a");
     manager(first, 4, OLD);
-    first.prepare("DELETE FROM schema_migrations WHERE version = 62").run();
+    first.prepare("DELETE FROM schema_migrations WHERE version >= 62").run();
     first.close();
     const again = new Store({ dataDir });
     expect(managed(again)).toEqual([4]);
