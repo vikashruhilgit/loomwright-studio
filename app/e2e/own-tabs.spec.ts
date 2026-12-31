@@ -156,12 +156,13 @@ test("Stop ends a page that never comes and one that never ends, says so where t
   expect(times("/never")).toBe(1);
 
   await go("http://one.test/endless");
-  await expect.poll(() => inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Begins");
+  // Not asked of the page itself: Electron runs no script in one that is still loading.
+  await expect(list()).toContainText("Endless");
   await stop.click();
   await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
   // What had come of it stays.
   await expect(box()).toHaveAttribute("data-there", "");
-  expect(await inside<string>("document.querySelector('h1').textContent")).toBe("Begins");
+  expect(await inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Begins");
   await go("http://one.test/two");
   await expect.poll(() => inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Two");
 });
