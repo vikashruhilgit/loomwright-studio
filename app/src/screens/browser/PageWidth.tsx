@@ -4,6 +4,7 @@ import type { RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { OwnTab, StudioBridge } from "../../api/contract";
 import { Glyph } from "../../components/Glyph";
+import { ariaKeys, showKeys } from "../../platform/keys";
 import { keepInCorner, useNoCorner } from "./Corner";
 import { MORE } from "./glyphs";
 import { act } from "./own-tabs";
@@ -29,7 +30,7 @@ export function WidthChip({ api, tab }: { readonly api: StudioBridge; readonly t
   );
 }
 
-export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
+export function PageMenu({ api, tab, onFind }: { readonly api: StudioBridge; readonly tab: OwnTab; /** Missing while the page can't be searched. */ readonly onFind?: (() => void) | undefined }) {
   const [open, setOpen] = useState(false);
   const { name } = useWidth(api, tab.id);
   const noCorner = useNoCorner(tab);
@@ -94,6 +95,19 @@ export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly ta
             Keep in a corner
           </button>
           {noCorner === undefined ? null : <p id={`${id}-corner`}>{noCorner}</p>}
+          <button
+            type="button"
+            className="page-menu-act"
+            aria-disabled={onFind === undefined ? true : undefined}
+            aria-keyshortcuts={ariaKeys("Meta+F")}
+            onClick={() => {
+              if (onFind === undefined) return;
+              setOpen(false);
+              onFind();
+            }}
+          >
+            Find in this page <kbd>{showKeys("⌘F")}</kbd>
+          </button>
           <div className="page-menu-line" role="group" aria-label="Zoom">
             <span>Zoom</span>
             <span className="page-zoom">

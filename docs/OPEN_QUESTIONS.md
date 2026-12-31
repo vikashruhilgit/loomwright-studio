@@ -687,7 +687,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
   - The look turned up a real gap, now closed. When a move led nowhere, what came in after it was counted apart from the page, or together with it but not held against the limit until something more came. A page could stay open at up to twice its limit.
   - Still so: until a move ends, what comes in counts as the move's alone, so for that moment a page and its move can each hold up to the limit.
 
-### D302, D305, D306, D307, D314: the owner's tools on a page (NEEDS VERIFICATION on real sites)
+### D302, D305, D306, D307, D314, D315: the owner's tools on a page (NEEDS VERIFICATION on real sites)
 
 - **Built and tested:** in a real window with local pages, on Linux and Windows. On a Mac, the real mouse and keyboard with the page in the corner. No real site and no real question to Wright.
 - [ ] Select, Measure and Draw on a few real sites: whether a page that moves all the time comes to rest for the picture, and whether every field is covered.
@@ -695,6 +695,8 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] A page with a video in the corner for an hour: what it costs the Mac, and whether it gives way each time something of Studio's comes up.
 - [ ] Zoom on a few real sites: whether a page stays usable at 50% and at 300%, and whether its fields stay covered in a picture taken then.
 - [ ] **Owner:** Open in my own browser, once: whether the page comes up in the browser the computer uses for links. The tests put a stand-in in its place, so no real browser has been opened by it.
+- [ ] Find on a few real sites: whether the count and the marks are right in a long page and in one that loads more as it scrolls, and whether the box ever covers what was found.
+- [ ] Find on a Windows screen at 125% or 150%: whether a press where the box just stood is still kept from the page.
 
 ### D244: the installed app refuses start options (NEEDS VERIFICATION on the owner's Mac)
 
