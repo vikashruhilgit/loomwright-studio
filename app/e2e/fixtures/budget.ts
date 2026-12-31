@@ -4,6 +4,7 @@
 // It answers the way the kernel's routes do where the screen can tell (`kernel/src/gui/budget-audit.ts`):
 //   GET /budget/usage   the last `days` days of per-agent, per-playbook counted tokens (cache reads beside
 //                       them, never added), each limit against today's use, and the cap state with its resets
+//   GET /budget/limits  the token limits (D327): nothing learned yet and no message, or with `suggestion` one better number
 //   GET /audit          events newest first, each with its `actor` (the session's agent, else "you" for an owner
 //                       action, else "kernel"); `kind`, `agent` (the payload's `agent`), `playbook` (the payload's
 //                       slug), `since` and `before` narrow them; `next_before` is the last id of a full page;
@@ -24,7 +25,7 @@
 // would answer; every audit payload follows the shape the kernel writes, so the screen's sentences read them.
 //
 // Every value here is fixture data: no real repo, account or task.
-import type { AuditEvent, AuditResponse, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, EventFrame, PlaybookListing, RosterEntry, RouteKey, UsageAlert, UsageAlertsResponse } from "../../src/api/contract";
+import type { AuditEvent, AuditResponse, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, EventFrame, PlaybookListing, RosterEntry, RouteKey, TokenLimit, TokenLimitsResponse, TokenLimitSuggestion, UsageAlert, UsageAlertsResponse } from "../../src/api/contract";
 import type { FixtureAnswer, FixtureKernel, FixtureKernelOptions, FixtureRequest, FixtureRoute } from "../fixture-kernel";
 import { cannedStatus } from "../fixture-kernel";
 
@@ -53,6 +54,8 @@ export interface BudgetFixtureOptions {
   readonly inUseCap?: boolean;
   /** D161: the kernel has one open unusual-use alert (the 2026-12-19 L7 repeat) and answers `GET /budget/alerts`. Default false. */
   readonly unusual?: boolean;
+  /** D327: Studio has learned from Mason's days and suggests a better number. Default false: nothing learned yet. */
+  readonly suggestion?: boolean;
 }
 
 export interface BudgetFixture {
@@ -69,6 +72,8 @@ export interface BudgetFixture {
   releaseUsage(): void;
   /** `GET /budget/usage` answers `500 {"error": "store_unreadable"}` from now on (`false`: it answers normally again). */
   failUsage(failing: boolean): void;
+  /** `GET /budget/limits` answers `500 {"error": "store_unreadable"}` from now on (`false`: it answers normally again). */
+  failLimits(failing: boolean): void;
   /**
    * A session of Mason's ends (+4,456 counted tokens today, a new `session_status` row at the top of the log) and
    * the meter records that Ada's limit is reached (a `budget_limit_reached` event). Both events reach the feed.
@@ -316,6 +321,18 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
   let hold: Promise<void> | undefined;
   let release: (() => void) | undefined;
   let failing = false;
+  let limitsFailing = false;
+  const suggestion: TokenLimitSuggestion | null =
+    options.suggestion === true ? { scope: "agent", key: "mason", kind: "raise", name: "Mason", number: 150_000, suggested: 200_000, per: "day", count: 7, well: null, usual: 155_000, most: 170_000 } : null;
+
+  const limits = (): FixtureAnswer => {
+    if (limitsFailing) return { status: 500, body: { error: "store_unreadable" } };
+    const all = ROSTER.map((a): TokenLimit => {
+      const number = a.tokens_per_day;
+      return { scope: "agent", key: a.id, name: a.display_name, number, choice: number === null ? null : "wait", stop_at: null, learned: suggestion?.key === a.id ? 5 : 0, learns_from: 5 };
+    });
+    return { status: 200, body: { limits: all, notices: [], suggestion } satisfies TokenLimitsResponse };
+  };
 
   const usage = async (req: FixtureRequest): Promise<FixtureAnswer> => {
     usageReads.push({ ...req.query });
@@ -324,7 +341,7 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
     const days = Number(req.query.days ?? 7);
     const oldest = dayOf(days - 1);
     const inWindow = rows.filter((r) => r.day >= oldest);
-    return { status: 200, body: { rows: inWindow, limits: makeLimits(state, rows), cap_state: inUseCap ? makeInUseCap() : makeCap(state, staleCap), ...(unusual ? { alerts: { open: 1, burning: 0, newest: { id: alert.id, rule: alert.rule, title: alert.title, opened_at: alert.opened_at } } } : {}) } satisfies BudgetUsageResponse };
+    return { status: 200, body: { rows: inWindow, limits: makeLimits(state, rows), cap_state: inUseCap ? makeInUseCap() : makeCap(state, staleCap), ...(suggestion === null ? {} : { limit_messages: 1 }), ...(unusual ? { alerts: { open: 1, burning: 0, newest: { id: alert.id, rule: alert.rule, title: alert.title, opened_at: alert.opened_at } } } : {}) } satisfies BudgetUsageResponse };
   };
 
   const payloadOf = (e: EventFrame): { agent?: unknown; playbook?: unknown } => (typeof e.payload === "object" && e.payload !== null ? (e.payload as { agent?: unknown; playbook?: unknown }) : {});
@@ -353,6 +370,7 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
   const routes: Partial<Record<RouteKey, FixtureRoute>> = {
     "GET /status": () => ({ status: 200, body: cannedStatus({ cap_state: [{ account: statusAccount, provider: "subscription-token", limits: [] }] }) }),
     "GET /budget/usage": usage,
+    "GET /budget/limits": limits,
     // D161: with `unusual`, one open alert; otherwise the kernel reads as one older than D161 (the section is left out,
     // so every other spec's screen is as it was).
     "GET /budget/alerts": () =>
@@ -395,6 +413,9 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
     },
     failUsage(value) {
       failing = value;
+    },
+    failLimits(value) {
+      limitsFailing = value;
     },
     liveUpdate() {
       const now = new Date().toISOString();

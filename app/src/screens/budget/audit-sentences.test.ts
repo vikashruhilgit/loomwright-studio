@@ -853,3 +853,14 @@ it("D268: says that an answer started a new conversation, and why when the paylo
   expect(said({ from: "mason", message_id: 4, why: "not_a_chat" })).toBe("Mason's answer started a new conversation: it was not asked in a chat.");
   expect(said({})).toBe("An agent's answer started a new conversation.");
 });
+
+it("D327: says what happened at a token limit", () => {
+  expect(auditSentence("token_limit_told", { name: "Mason", limit: 50_000 }, refs())).toBe("Mason reached its number of 50,000 tokens. You were told, and the work went on.");
+  expect(auditSentence("token_limit_stopped", { name: "Mason", counted_tokens: 250_000 }, refs())).toBe("Mason used 250,000 tokens, five times its number, and waits for your answer.");
+  const closed = (outcome: string): string => auditSentence("token_limit_stop_closed", { name: "Mason", outcome }, refs());
+  expect(["went_on", "ended", "changed", "over"].map(closed)).toEqual(["you let it go on", "you stopped it", "you changed the limit", "the task was over"].map((w) => `Mason no longer waits at five times its number: ${w}.`));
+  expect(auditSentence("token_limit_let_on", { name: "Mason" }, refs())).toBe("You let Mason start again today, past its number.");
+  expect(auditSentence("token_limit_choice_set", { name: "Mason", choice: "tell" }, refs())).toBe("You chose what Mason does at its number of tokens: tell you and go on.");
+  expect(auditSentence("token_limit_choice_set", { name: "Mason", choice: "wait" }, refs())).toContain("finish, then wait.");
+  for (const kind of ["token_limit_told", "token_limit_stopped", "token_limit_stop_closed", "token_limit_let_on", "token_limit_choice_set"]) expect(auditSentence(kind, {}, refs())).not.toMatch(/undefined|null/);
+});

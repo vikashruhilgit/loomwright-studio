@@ -1,3 +1,4 @@
+import type { HoldAnswer } from "../budget/token-limits.js";
 import { randomUUID as nodeRandomUUID } from "node:crypto";
 import { lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -179,7 +180,7 @@ function toolDecisionPayload(
 class OwnerHoldDeny extends Error {}
 
 /** The gate-local `tool_decision` reasons, beside the public `ToolDecisionReason` (`policy.ts`). */
-type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold" | "owner_help" | "not_the_owners_answer" | "kernel_step" | "kernel_relay" | "talk_yes" | "talk_read_back" | "talk_needs_typing";
+type GateReason = ToolDecisionReason | "kernel_gate_error" | "limit_stop" | "dry_run" | "held_refused" | "owner_hold" | "owner_help" | "not_the_owners_answer" | "kernel_step" | "kernel_relay" | "talk_yes" | "talk_read_back" | "talk_needs_typing";
 // D94 adds `not_gated`, recorded outside the gate (`#trackToolCalls`) for a call the CLI never asked the gate about.
 
 /**
@@ -1010,6 +1011,8 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => set
 
 /** 28o: how often a waiting owner question reads its approval: a one-row read, so once a second costs nothing. */
 const QUESTION_POLL_MS = 1_000;
+/** D327: how long the CLI waits for the gate, 14 days: longer than it ever holds a call (`HOLD_MAX_MS`, `../budget/token-limits.ts`). */
+const GATE_TIMEOUT_S = 14 * 24 * 60 * 60;
 
 /**
  * D95: whether a call is a run session's background command, which the kernel runs as a detached step
@@ -1087,6 +1090,7 @@ export class SessionManager {
   readonly #sleep: (ms: number) => Promise<void>;
   /** 28o: how often a waiting owner question reads its approval (`#canUseTool`). */
   readonly #questionPollMs: number;
+  readonly #beforeTool: SessionManagerOptions["beforeTool"];
   readonly #schedule: (fn: () => void, ms: number) => CancelTimer;
   readonly #now: () => Date;
   readonly #randomUUID: () => string;
@@ -1160,6 +1164,7 @@ export class SessionManager {
     this.#snapshot = deps.snapshotProcesses ?? (injectedLeader === undefined ? snapshotProcessTable : undefined);
     this.#sleep = deps.sleep ?? defaultSleep;
     this.#questionPollMs = deps.questionPollMs ?? QUESTION_POLL_MS;
+    this.#beforeTool = options.beforeTool;
     this.#schedule = deps.schedule ?? defaultSchedule;
     this.#now = deps.now ?? (() => new Date());
     this.#randomUUID = deps.randomUUID ?? nodeRandomUUID;
@@ -2299,7 +2304,9 @@ export class SessionManager {
       includeHookEvents: true,
       // Probe p26: the same calls to the model, with each piece of text as it comes.
       ...(live.onText === undefined ? {} : { includePartialMessages: true }),
-      hooks: { PreToolUse: [{ hooks: [this.#gate(live)] }] },
+      // D327: the gate may hold a call until the owner answers a stop, so the CLI must wait for it that long. When it runs
+      // out the CLI refuses the call (probed on SDK 0.3.284, `probes/p28-hook-hold.mjs`), so nothing gets past.
+      hooks: { PreToolUse: [{ hooks: [this.#gate(live)], timeout: GATE_TIMEOUT_S }] },
       // 28o: the SDK gives a session the AskUserQuestion tool only with a `canUseTool`, so a session whose policy
       // allows the tool gets one; it answers only what the gate already allowed (`#canUseTool`).
       ...(live.admitted === undefined ? {} : { canUseTool: this.#canUseTool(live) }),
@@ -3918,6 +3925,8 @@ export class SessionManager {
   #gate(live: LiveSession): HookCallback {
     const decide = this.#decide(live);
     return async (...args): Promise<HookJSONOutput> => {
+      const stopped = await this.#heldAtLimit(live, args);
+      if (stopped !== undefined) return stopped;
       if (live.replaced) {
         const [input] = args;
         const call = input.hook_event_name === "PreToolUse" ? input : undefined;
@@ -3932,6 +3941,25 @@ export class SessionManager {
         live.deciding -= 1;
       }
     };
+  }
+
+  /** D327: waits while a stop at five times a token limit covers this session. Answers the refusal, or nothing to go on. */
+  async #heldAtLimit(live: LiveSession, [input, , options]: Parameters<HookCallback>): Promise<HookJSONOutput | undefined> {
+    if (this.#beforeTool === undefined || input.hook_event_name !== "PreToolUse" || live.replaced) return undefined;
+    let answer: HoldAnswer | "failed";
+    try {
+      answer = await this.#beforeTool(live.id, input.tool_name, () => options?.signal?.aborted === true || live.stopping || live.replaced || isTerminalStatus(live.status));
+    } catch {
+      answer = "failed";
+    }
+    // A session that is over or replaced is judged as always: the gate has its own words for it.
+    if (answer === "go" || (answer === "gone" && live.replaced)) return undefined;
+    const reason = answer === "failed" ? "kernel_gate_error" : "limit_stop";
+    if (typeof input.tool_use_id === "string") live.gatedToolUses.add(input.tool_use_id);
+    this.#recordSafely("tool_decision", live.id, toolDecisionPayload(input.tool_name, "deny", reason, undefined, undefined, input.tool_use_id));
+    if (answer === "stop") void this.stopSession(live.id, { mode: "stop" }).catch(() => undefined);
+    const text = answer === "again" ? "limit_stop: the owner hasn't answered yet. Make the same call again." : answer === "failed" ? reason : "limit_stop: this work was stopped. End your turn.";
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: text } };
   }
 
   /** The gate's decision on one call (`#gate`). */

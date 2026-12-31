@@ -3,6 +3,7 @@
 // no limit, no site and no permission. `./looking.ts` runs what this lets through. A session asks through `./task-tool.ts`,
 // the owner's own press beside a page of theirs through `./ask-wright.ts` (D296, D299, D302).
 import { readAgentSettings } from "../agents/settings.js";
+import { goesOn } from "../budget/token-limits.js";
 import type { PageSent } from "../brain/messages.js";
 import type { ModelRow } from "../detect/models.js";
 import { chooseModel, typedMessageOf } from "./model-choice.js";
@@ -50,7 +51,8 @@ export async function startBrowserTask(deps: LookingDeps, { agent, session, task
   // What the app's browser would refuse as well, but only after a session was paid for.
   if (page !== undefined && browser.access === "sites" && !(browser.sites ?? []).some((site) => plain(site) === plain(new URL(page.address).hostname))) return refuse("site_not_listed", "This site isn't on the list of sites this member may open. Nothing has started.");
   const { pages, tokens, pause_seconds, minutes } = browser.limits;
+  const at = goesOn(store, { scope: "browser", key: agent }) ? { goesOn: true } : {};
   // The owner hands over one page. It opens nothing, so the list of sites, which says where the member may go by itself, doesn't bind it (D299).
-  if (given !== undefined) return startLooking(deps, { agent, task, model: choice.model, modelBy: choice.by, sites: null, limits: { pages: 0, tokens, pauseMs: 0, minutes }, given, ...(askedIn === undefined ? {} : { askedIn }) });
-  return startLooking(deps, { agent, task, model: choice.model, modelBy: choice.by, sites: browser.access === "sites" ? (browser.sites ?? []) : null, limits: { pages, tokens, pauseMs: pause_seconds * 1_000, minutes }, ...(page === undefined ? {} : { page }), ...(askedIn === undefined ? {} : { askedIn }) });
+  if (given !== undefined) return startLooking(deps, { agent, task, model: choice.model, modelBy: choice.by, sites: null, limits: { pages: 0, tokens, pauseMs: 0, minutes, ...at }, given, ...(askedIn === undefined ? {} : { askedIn }) });
+  return startLooking(deps, { agent, task, model: choice.model, modelBy: choice.by, sites: browser.access === "sites" ? (browser.sites ?? []) : null, limits: { pages, tokens, pauseMs: pause_seconds * 1_000, minutes, ...at }, ...(page === undefined ? {} : { page }), ...(askedIn === undefined ? {} : { askedIn }) });
 }

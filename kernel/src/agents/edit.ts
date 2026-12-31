@@ -19,6 +19,7 @@
 //
 // A saved edit also becomes the member's stored charter, so a file re-created later (`ensureAgentFiles`) is the edited
 // one, never the wider or older one from its creation.
+import { numberOf, numberSaved, saveChoice, savedChoice } from "../budget/token-limits.js";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -58,11 +59,18 @@ const editBodySchema = () =>
   z
     .object({
       version: z.string().max(64),
-      changes: changesSchema.extend({ persona: z.string().optional(), duties: z.array(z.string()).optional(), boundaries: z.array(z.string()).optional(), browser: browserSettingsSchema.optional(), other_chats: otherChatsSchema.optional() }).strict(),
+      changes: z.object({ ...changesSchema.shape, persona: z.string().optional(), duties: z.array(z.string()).optional(), boundaries: z.array(z.string()).optional(), browser: browserSettingsSchema.optional(), other_chats: otherChatsSchema.optional() }).strict(),
+      /** D327: what happens when each token number is reached. Kept by the kernel, not in the settings file. */
+      at_limit: atLimitSchema.optional(),
       confirm: z.string().max(64).optional(),
     })
-    .strict();
+    .strict()
+    .refine((b) => [b.changes, b.at_limit ?? {}].some((part) => Object.values(part).some((v) => v !== undefined)), { message: "name at least one field to change", path: ["changes"] });
 type EditChanges = z.infer<ReturnType<typeof editBodySchema>>["changes"];
+
+const choiceSchema = z.enum(["tell", "wait"]);
+const atLimitSchema = z.object({ tokens_per_day: choiceSchema.optional(), browser_tokens: choiceSchema.optional() }).strict();
+type AtLimitChoices = z.infer<typeof atLimitSchema> | undefined;
 
 const limitValue = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional();
 const wrightChangesSchema = z
@@ -226,6 +234,7 @@ export async function editForm(req: ContributedRouteRequest): Promise<Contribute
     body: {
       id,
       version: o.version,
+      at_limit: { tokens_per_day: savedChoice(req.store, { scope: "agent", key: id }), browser_tokens: savedChoice(req.store, { scope: "browser", key: id }) },
       values:
         row === undefined
           ? settable
@@ -277,23 +286,48 @@ export async function saveEdit(req: ContributedRouteRequest, onTokenLimit: (stor
     const field = path[0] === "changes" ? path.slice(1).join(".") : path.join(".");
     return refusal(400, field === "" ? "invalid_body" : "invalid_input", `${field === "" ? "the body is {version, changes, confirm?}" : field}: ${issue?.message ?? "invalid"}`, field === "" ? {} : { field });
   }
-  const { version, changes, confirm } = body.data;
+  const { version, changes, confirm, at_limit } = body.data;
   const o = open(store, id);
   if (isResponse(o)) return o;
   const name = o.row?.display_name ?? "Wright";
   if (o.version !== version) return changedRefusal(name);
   const at = req.now().toISOString();
-  const done = (fields: readonly string[]): ContributedRouteResponse => {
+  const done = (changed: readonly string[]): ContributedRouteResponse => {
+    const fields = [...changed, ...saveChoices(store, id, at_limit, at)];
     if (fields.includes("limits.tokens_per_day")) onTokenLimit(store, id, at);
     return { status: 200, body: { id, fields, changed: fields.length > 0 } };
   };
   try {
-    if (lead) return saveWright(store, o, changes, confirm, at, done);
-    return saveMember(store, o as Opened & { row: AgentRow }, changes, confirm, at, done);
+    if (lead) return saveWright(store, o, changes, confirm, at, at_limit, done);
+    return saveMember(store, o as Opened & { row: AgentRow }, changes, confirm, at, at_limit, done);
   } catch (err) {
     if (err instanceof ConcurrentEditError) return changedRefusal(name);
     throw err;
   }
+}
+
+/** The choices that differ, once the numbers they belong to are saved. One without a number has nothing to choose. */
+function saveChoices(store: Store, id: string, at: z.infer<typeof atLimitSchema> | undefined, now: string): string[] {
+  const saved: string[] = [];
+  for (const [field, scope] of [["tokens_per_day", "agent"], ["browser_tokens", "browser"]] as const) {
+    const choice = at?.[field];
+    const of = { scope, key: id };
+    if (choice === undefined || (numberOf(store, of) ?? null) === null || choice === (savedChoice(store, of) ?? "wait")) continue;
+    saveChoice(store, of, choice, now);
+    saved.push(`at_limit.${field}`);
+  }
+  return saved;
+}
+
+/** In the transaction that saves the settings: what a new, changed or removed number does to its choice (D327). */
+function noteNumbers(store: Store, id: string, old: Body, next: Body, at: string, choices: AtLimitChoices): void {
+  const day = (s: Body): number | null => (isBody(s.limits) ? ((s.limits.tokens_per_day ?? null) as number | null) : null);
+  const task = (s: Body): number | null => (isBody(s.browser) && isBody(s.browser.limits) ? ((s.browser.limits.tokens ?? null) as number | null) : null);
+  numberSaved(store, { scope: "agent", key: id }, day(old), day(next), at);
+  numberSaved(store, { scope: "browser", key: id }, task(old), task(next), at);
+  // Together with the number: ended in between, a first number would go on where the owner chose to wait.
+  if (choices?.tokens_per_day !== undefined && day(next) !== null) saveChoice(store, { scope: "agent", key: id }, choices.tokens_per_day, at);
+  if (choices?.browser_tokens !== undefined && task(next) !== null) saveChoice(store, { scope: "browser", key: id }, choices.browser_tokens, at);
 }
 
 type Done = (fields: readonly string[]) => ContributedRouteResponse;
@@ -305,7 +339,7 @@ function unconfirmed(name: string, gains: readonly AccessGain[], token: string, 
 }
 const confirmedOf = (gains: readonly AccessGain[]): Body => (gains.length > 0 ? { confirmed: gains.map((g) => g.text) } : {});
 
-function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string | undefined, at: string, done: Done): ContributedRouteResponse {
+function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string | undefined, at: string, choices: AtLimitChoices, done: Done): ContributedRouteResponse {
   const parsed = wrightChangesSchema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -353,12 +387,13 @@ function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string |
     bytes = bytesOf(o.file);
   }
   replaceTogether(store, [{ file: o.file, was: bytes }], [{ file: o.file, was: bytes, text }], () => {
+    noteNumbers(store, WRIGHT_ID, settings, next, at, choices);
     appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: WRIGHT_ID, fields, by: "owner", ...confirmedOf(gains) }, at);
   });
   return done(fields);
 }
 
-function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChanges, confirm: string | undefined, at: string, done: Done): ContributedRouteResponse {
+function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChanges, confirm: string | undefined, at: string, choices: AtLimitChoices, done: Done): ContributedRouteResponse {
   const { row, charter } = o;
   const { persona, duties, boundaries, browser, other_chats, ...settingsChanges } = raw;
   const prose = {
@@ -404,6 +439,7 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
     store
       .prepare("UPDATE agents SET display_name = ?, avatar_shape = ?, avatar_hue = ?, charter_json = ?, updated_at = ? WHERE id = ?")
       .run(merged.displayName, merged.avatar.shape, merged.avatar.hue, JSON.stringify(stored), at, row.id);
+    noteNumbers(store, row.id, o.settings, next, at, choices);
     appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: row.id, fields, by: "owner", ...confirmedOf(gains) }, at);
   });
   return done(fields);

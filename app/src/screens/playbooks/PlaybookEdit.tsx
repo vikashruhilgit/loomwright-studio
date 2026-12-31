@@ -14,6 +14,7 @@
 // Mode is the one field whose Set can ask first: `live` sends outward calls through the approval gate,
 // so a Set of `live` opens the shared Dialog and only its primary action sends (one `/set`);
 // Cancel closes it and sends nothing. `draft` sends at once, as every other field does.
+import type { ReactNode } from "react";
 import { FailureLine } from "../../components/Failure/Failure";
 import type { FailureReport } from "../../components/Failure/failure-model";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
@@ -37,6 +38,8 @@ export interface PlaybookEditProps {
   /** One field's Set, through the screen's guard; `undefined` when the guard dropped it. */
   readonly onSet: (playbook: PlaybookListing, field: KernelPolicyField, value: string) => Promise<WriteOutcome<PlaybookChangeResponse> | undefined>;
   readonly onBack: () => void;
+  /** What happens at its tokens a day (D327), under that row. */
+  readonly atLimit?: ReactNode;
 }
 
 type ReadOnlyKey = "name" | "intent" | "effort";
@@ -95,7 +98,7 @@ function savedText(label: string, answer: PlaybookChangeResponse, wasOn: boolean
   return `${label}: saved as v${answer.playbook.version}.${draftAgain}${mirror}`;
 }
 
-export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditProps) {
+export function PlaybookEdit({ playbook, actions, onSet, onBack, atLimit }: PlaybookEditProps) {
   const [editing, setEditing] = useKept<KernelPolicyField | null>(`playbook-edit:${playbook.id}:field`, null);
   // The words outlive the step and the open editor: only Cancel or an accepted Set of their own field forgets them.
   const [typed, setTyped] = useDraft<Typed>(`playbook-edit:${playbook.id}:typed`, NOTHING_TYPED);
@@ -226,6 +229,7 @@ export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditP
                       </Button>
                     </span>
                   )}
+                  {row.field === "token_limit" ? atLimit : null}
                   {fieldNote === null ? null : (
                     <FailureLine report={fieldNote.report}>
                       <p

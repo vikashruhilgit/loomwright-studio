@@ -431,6 +431,14 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 - **Inferred, not proven: the relaunched L21 died the same way.** Its wrapper (pid 30118, registered 03:09:30Z) left no `.died` file, so it was SIGKILLed, not TERMed. Lane wrappers run under `nohup` without `setsid`, so they sit in the launching tool shell's process group (seen live: L22's wrapper 24352 has pgid 24051 and ppid 1). L21's own group membership could not be read afterwards: the copies holding it were overwritten.
 - **The prevention (D123):** a CLI that is still the child of the kernel that started it (`sessions.owner_pid`, recorded with the group) belongs to that live kernel, so another kernel's reap leaves it (`owner_alive`, `kernel/src/sessions/manager.ts`). A dead kernel's CLI has been given another parent (pid 1 on a Mac, a process that stays alive in WSL2) and is still reaped. On a row from before the owner was recorded, any live parent other than pid 1 counts as the owner. Tested in `kernel/test/sessions-process-group.test.ts`. Starting a kernel on a copy of the live db is still unsafe for other reasons (it reads the same checkouts and may launch). A replay calls the handlers directly (`kernel/test/replay/README.md`).
 
+### Token limits (D327)
+
+Built and tested with a stand-in for Claude only; no paid call was made.
+
+- [x] **A held tool call that times out does not run.** Real CLI, SDK 0.3.284, against a stand-in API ([p28](../probes/p28-hook-hold.mjs)).
+- [x] **A turn that is cut off is in no later result.** After a kill in the middle of a turn, the resumed session's running total holds the finished turns only ([p29](../probes/p29-usage-after-cut-turn.mjs)), so Studio keeps its own count of the cut one.
+- [ ] **A real stop at five times.** NEEDS VERIFICATION. Give a member a small number, let it reach five times that with a real model, and answer Go on after a while: it should carry on in the same chat as if nothing happened.
+
 ## Deferred decisions
 
 - ~~Whether Loomwright should publish a machine-readable `capabilities.json` per release (proposed in D13).~~ **Decided in D32 (2026-10-06):** yes. **Published:** vikashruhilgit/loomwright#412 (merged 2026-10-07) generates `loomwright/capabilities.json` at `contract_schema_version` 1 (fields: `plugin_name`, `plugin_version`, `generated_by`, `agents`, `commands`, `skills`, `result_schemas`, `hooks`, `host_switch`); #468 added the host switch.

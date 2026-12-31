@@ -61,6 +61,7 @@ import { HistoryGlyph, Skeleton, WarnGlyph } from "./parts";
 import { setSubtitleState } from "./subtitle-state";
 import { AgentTable, DayTable, Inspector, Latest, PlaybookTable, ReasonTable, lastRead } from "./Tables";
 import { useAudit } from "./useAudit";
+import { LimitMessages } from "./LimitMessages";
 import { UnusualUse } from "./UnusualUse";
 import { readUsage, send, useFeedRefetch, useUsageRead } from "./useUsage";
 import type { CapReadState } from "./Tables";
@@ -408,6 +409,8 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
         <div className="budget-content">
           <div className="budget-scroll">
             <div className="budget-pad">
+              {/* D327: a number that was reached, and a better one. */}
+              <LimitMessages api={api} refreshKey={usage} />
               {/* D161: the kernel's open usage alerts, first: they are what may need the owner now. */}
               <UnusualUse api={api} refreshKey={usage} />
               <DayTable days={days} />
