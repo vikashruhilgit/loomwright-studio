@@ -79,6 +79,36 @@ async function starter() {
   expect("a short command there answers, and keeps its time limit", await asKernel(["node", "--input-type=module", "-e", sync]), "studio-work in ETIMEDOUT");
 }
 
+/** Without a starter that works nothing runs at all, and never as the kernel's own user. */
+async function noStarter() {
+  const from = "/opt/studio/kernel/dist";
+  const tries = `import { mkdirSync, rmSync } from "node:fs";
+    const { platformFence } = await import("${from}/fence/index.js");
+    const { projectBoxes } = await import("${from}/fence/project-box.js");
+    const { execWorkSync, starterFault } = await import("${from}/sessions/work-user.js");
+    const { Store } = await import("${from}/store/index.js");
+    const data = "/home/studio/check-data";
+    const said = (run) => { try { return "started " + run(); } catch (err) { return err.message === starterFault() ? "refused" : err.message; } };
+    const store = new Store({ dataDir: data });
+    const fence = platformFence();
+    console.log([fence.alone === true && !fence.check(undefined).ok ? "refused" : "started",
+      said(() => projectBoxes(store).wrap({ command: "id", args: [] }, { cwd: "/home/studio-work", env: {}, always: true })),
+      said(() => execWorkSync("id", ["-un"], { cwd: "/", encoding: "utf8", timeout: 10000 }))].join());
+    store.close(); rmSync(data, { recursive: true });`;
+  const away = `${STARTER}-away`;
+  for (const [what, spoil, mend] of [
+    ["without its starter the kernel starts nothing", `mv ${STARTER} ${away}`, `mv ${away} ${STARTER}`],
+    ["nor with one that Linux doesn't start as root", `chmod u-s ${STARTER}`, `chmod 4750 ${STARTER}`],
+  ]) {
+    await root(["bash", "-c", spoil]);
+    try {
+      expect(what, await asKernel(["node", "--input-type=module", "-e", tries]), "refused,refused,refused");
+    } finally {
+      await root(["bash", "-c", mend]);
+    }
+  }
+}
+
 /** Which files each of the two has, and whose they are (`files/opt/studio/views`). */
 async function views() {
   const kernel = (script) => asKernel(["bash", "-c", `{ ${script}; } 2>&1; true`]);
@@ -301,6 +331,7 @@ async function check() {
   await step("each tool prints its version", 90, tools);
   await step("the two users", 90, users);
   await step("the starter", 90, starter);
+  await step("no starter that works", 60, noStarter);
   await step("the two views of the files", 90, views);
   await step("unsaved work", 60, unsavedWork); // After the views, which give some folders in the kernel's home to the sessions.
   await step("the box around a session", 180, box);

@@ -71,10 +71,13 @@ import type { EventHandlers, EventLoopDeps } from "./loop/types.js";
 import type { SessionTokenMint } from "./sessions/github-session-auth.js";
 import { platformFence } from "./fence/index.js";
 import { projectBoxes } from "./fence/project-box.js";
+import { FENCE_SOURCE } from "./fence/setting.js";
+import { recordNotification } from "./notifications/record.js";
+import { starterGone } from "./sessions/session-fence.js";
 import { RunNotes } from "./fence/run-notes.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
-import { useProjectBox, workHome, workStarter } from "./sessions/work-user.js";
+import { starterFault, useProjectBox, workHome, workStarter } from "./sessions/work-user.js";
 import { Store, resolveDataDir } from "./store/store.js";
 import { cardDeliveryNote, deliverCardAnswer, recoverCardDeliveries, relaySentNote, sendRelayedCardAnswer } from "./loomwright/lane-card.js";
 import { coordinatesOpenLaneRun, heldScopesOf, installOfSession } from "./loomwright/lane-view.js";
@@ -613,6 +616,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     // D321: from here on what the kernel runs in a project is in that project's box, as its runs are.
     const projectBox = deps.sessionDeps?.spawn === undefined && workStarter() !== undefined ? projectBoxes(store) : undefined;
     useProjectBox(projectBox);
+    const fault = starterFault();
+    if (fault !== undefined) recordNotification(store, { source: FENCE_SOURCE, title: "Studio can't start anything", body: starterGone(fault) }, now());
     const limitClock = clockOf({ now });
     const manager = new SessionManager(
       {

@@ -12,7 +12,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import { PROJECT_BOX_MARK, runningPrograms } from "../sessions/project-hold.js";
 import type { RunningFor } from "../sessions/project-hold.js";
-import { BOX_NUMBERS, asWork, execWorkSync, workHome } from "../sessions/work-user.js";
+import { BOX_NUMBERS, asWork, execWorkSync, starterFault, workHome } from "../sessions/work-user.js";
 import type { BoxedPlace, ProjectBox } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
@@ -373,6 +373,8 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
     mode: (place) => mode(topOf(place) ?? resolvedPath(place)),
     seen: (place, project) => (existsSync(place) ? place : (beside(place, topOf(project) ?? resolvedPath(project)) ?? place)),
     wrap(command, at: BoxedPlace): FencedCommand | undefined {
+      const fault = starterFault();
+      if (fault !== undefined) throw new Error(fault);
       // Only two things have no box: what the owner turned it off for, and a command outside every project.
       const top = topFor(at);
       if (top === undefined || mode(top) === "open") return undefined;
