@@ -2,7 +2,7 @@
 // encryption, with a key in the Mac's chip that only the owner's finger opens. Nothing outside the helper knows of the
 // chip, the finger or how a file looks, so another system can bring a helper that answers the same calls.
 //
-// - Only the main process may use it (`browser/signed-in.ts` does), never the window, the kernel or a session: there is no
+// - Only the main process may use it (`browser/signed-in.ts` and `logins.ts` do), never the window, the kernel or a session: there is no
 //   channel and no API route to it.
 // - One process for each call, and it ends with the answer. `lock` takes back an `open` that is running and drops those that wait.
 // - Calls run one after another, so two never ask the owner at once.
@@ -31,10 +31,10 @@ export interface WalletHelper {
   state(): Promise<{ readonly ready: true; readonly items: readonly string[] } | { readonly ready: false; readonly why: WalletRefusal; readonly items: readonly string[] }>;
   /** Locks a secret away, in place of an older one. Asks nobody. */
   seal(item: WalletItem, secret: Uint8Array): Promise<WalletAnswer>;
-  /** Asks the owner once and opens all of them, or none. At most one may have a site. */
-  open(items: readonly WalletItem[]): Promise<WalletAnswer<{ readonly secrets: readonly Buffer[] }>>;
-  /** Takes back every `open` that runs or waits; each answers `cancelled`. What is being written or removed is finished. */
-  lock(): void;
+  /** Asks the owner once and opens all of them, or none. At most one may have a site. With a `signal`, that takes it back and `lock` doesn't. */
+  open(items: readonly WalletItem[], signal?: AbortSignal): Promise<WalletAnswer<{ readonly secrets: readonly Buffer[] }>>;
+  /** Takes back every `open` without a signal of its own that runs or waits; each answers `cancelled`. What is being written or removed is finished. With `everyone`, also those with one. */
+  lock(everyone?: true): void;
   remove(item: string): Promise<WalletAnswer>;
   /** Removes everything. Asks nobody. */
   wipe(): Promise<WalletAnswer>;
@@ -61,6 +61,7 @@ export function createWalletHelper(given: { readonly program: string; readonly f
   let waiting: Promise<unknown> = Promise.resolve();
   const never = new AbortController().signal;
   let round = new AbortController();
+  let everyones = new AbortController();
 
   function run(call: object, signal: AbortSignal, limit: number): Promise<Record<string, unknown>> {
     const no = (why: WalletRefusal) => ({ ok: false, why });
@@ -73,6 +74,11 @@ export function createWalletHelper(given: { readonly program: string; readonly f
         child = start();
       } catch {
         // A damaged program fails here, not in `error`.
+        return resolve(no("failed"));
+      }
+      // With no file handles left, Node gives a child without pipes and says why in `error` later.
+      if ((child.stdin as unknown) == null || (child.stdout as unknown) == null) {
+        child.once("error", () => undefined);
         return resolve(no("failed"));
       }
       const chunks: Buffer[] = [];
@@ -115,7 +121,9 @@ export function createWalletHelper(given: { readonly program: string; readonly f
 
   function ask(call: object, limit = QUICK_MS, signal = never): Promise<Record<string, unknown>> {
     const answer = waiting.then(() => run(call, signal, limit));
-    waiting = answer;
+    // Without what it says: the next call may be long in coming, and until then an opened secret would stay in memory.
+    // One that fails must not take the later ones with it.
+    waiting = answer.then(() => undefined, () => undefined);
     return answer;
   }
   const why = (answer: Record<string, unknown>): WalletRefusal => REASONS.find((r) => r === answer.why) ?? "failed";
@@ -129,13 +137,17 @@ export function createWalletHelper(given: { readonly program: string; readonly f
       return answer.ready === true ? { ready: true, items } : { ready: false, why: why(answer), items };
     },
     seal: async (item, secret) => plain(await ask({ call: "seal", items: [item], secret: Buffer.from(secret.buffer, secret.byteOffset, secret.byteLength).toString("base64") })),
-    async open(items) {
-      const answer = await ask({ call: "open", items }, ASK_MS, round.signal);
+    async open(items, signal = round.signal) {
+      const answer = await ask({ call: "open", items }, ASK_MS, AbortSignal.any([signal, everyones.signal]));
       if (answer.ok !== true) return { ok: false, why: why(answer) };
       const secrets = texts(answer.secrets).map(unshared);
       return secrets.length === items.length ? { ok: true, secrets } : { ok: false, why: "failed" };
     },
-    lock() {
+    lock(everyone) {
+      if (everyone) {
+        everyones.abort();
+        everyones = new AbortController();
+      }
       round.abort();
       round = new AbortController();
     },
