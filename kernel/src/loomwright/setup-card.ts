@@ -425,6 +425,9 @@ const settledCards = (store: Store): { at: string; payload_json: string }[] =>
     .prepare<[string], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_array_length(payload_json, '$.goes') > 0 ORDER BY id DESC LIMIT 50")
     .all(SETUP_SETTLED);
 
+/** From this long after a start, a second look that fails is the last. */
+const LOOK_FOR_MS = 30 * 60_000;
+
 const startKeyOf = (id: number, g: SetupWait): string => JSON.stringify([id, waitOf(g)]);
 
 /**
@@ -452,7 +455,8 @@ export async function endSetupOrphans(deps: Pick<SetupCardDeps, "store" | "now" 
         const now = deps.now().getTime();
         const first = lookFailed.get(key) ?? now;
         lookFailed.set(key, first);
-        if (now - first > LAUNCH_MS) recordResume(store, id, t, "not_started", deps.now());
+        // `first` is lost when Studio ends, so by the start itself as well: a kernel that keeps ending would ask for good.
+        if (now - first > LAUNCH_MS || (now > first && now - Date.parse(t.said_at) > LOOK_FOR_MS)) recordResume(store, id, t, "not_started", deps.now());
       } finally {
         starting.delete(key);
       }

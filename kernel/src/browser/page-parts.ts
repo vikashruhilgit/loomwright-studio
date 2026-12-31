@@ -18,6 +18,8 @@ export const DRAWN_WORDS_MAX = 20;
 export const DRAWN_WORD_MAX = 200;
 /** The program that sends it makes a larger one anew, and then what leaves is no longer what the owner saw. */
 export const PICTURE_SIDE_MAX = 1_568;
+/** Of the page with a drawing on it, for the same reason (D306). A part's picture has no such promise. */
+export const DRAWING_TOKENS_MAX = 1_568;
 /** All pictures together, as written in the request. */
 export const PICTURES_MAX = 900_000;
 /** The words Studio has for what a part is. A page's own words are never among them. */
@@ -106,7 +108,7 @@ function drawingOf(raw: unknown): PageDrawing | null | undefined {
   if (!isRecord(raw) || !only(raw, ["picture", "words"]) || !Array.isArray(raw.words) || raw.words.length > DRAWN_WORDS_MAX) return undefined;
   const picture = pictureOf(raw.picture);
   const words = raw.words.map((one) => ownWords(one, DRAWN_WORD_MAX) || undefined);
-  return picture === null || picture === undefined || words.includes(undefined) ? undefined : { picture, words: words as string[] };
+  return picture === null || picture === undefined || pictureTokens(picture) > DRAWING_TOKENS_MAX || words.includes(undefined) ? undefined : { picture, words: words as string[] };
 }
 
 /** The parts, gaps and drawing of a request, or undefined when anything in them isn't as Studio's window sends it. */

@@ -675,6 +675,13 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
   - The look turned up a real gap, now closed. When a move led nowhere, what came in after it was counted apart from the page, or together with it but not held against the limit until something more came. A page could stay open at up to twice its limit.
   - Still so: until a move ends, what comes in counts as the move's alone, so for that moment a page and its move can each hold up to the limit.
 
+### D302, D305, D306, D307: the owner's tools on a page (NEEDS VERIFICATION on real sites)
+
+- **Built and tested:** in a real window with local pages, on Linux and Windows. On a Mac, the real mouse and keyboard with the page in the corner. No real site and no real question to Wright.
+- [ ] Select, Measure and Draw on a few real sites: whether a page that moves all the time comes to rest for the picture, and whether every field is covered.
+- [ ] A real question with parts, and one with a drawing: whether the answer fits them, and how many tokens it takes.
+- [ ] A page with a video in the corner for an hour: what it costs the Mac, and whether it gives way each time something of Studio's comes up.
+
 ### D244: the installed app refuses start options (NEEDS VERIFICATION on the owner's Mac)
 
 - **Checked 2026-12-28:** Apple's pages that could be read say nothing of options macOS adds when it opens an app; four newer ones came back empty. Chromium's own code says macOS "sometimes" adds `-psn_…`. On this Mac (26.6.2) none of the 19 apps still running from the first five minutes after a login had an option, except Apple's own AirPlay helper. Three of them were not Apple's.

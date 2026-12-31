@@ -69,15 +69,20 @@ export async function endStoppedOrphan(store: Store, workspace: number, wait: { 
   const path = store.prepare<[number, number], string>("SELECT path FROM saved_workspaces WHERE id = ? UNION ALL SELECT path FROM removed_workspaces WHERE id = ? LIMIT 1").pluck().get(workspace, workspace);
   const run = path === undefined ? undefined : linkedRun(store, path, wait.run_id);
   if (run === undefined || run.settled_at !== null) return "not_started";
-  const row = readLaneTable(run.checkout, wait.run_id)?.find((t) => t.lane === wait.lane);
-  const later = (ms: number): boolean => row !== undefined && startedAfter(row, new Date(Date.parse(began) + ms).toISOString());
-  if (later(LAUNCH_MS)) return "moved_on";
-  // `ps` gives whole seconds, so a start in the same second reads a little earlier.
-  const there = later(-3_000);
+  if (ranSince(run.checkout, wait.run_id, wait.lane, began, LAUNCH_MS)) return "moved_on";
+  const there = ranSince(run.checkout, wait.run_id, wait.lane, began, SAME_SECOND_MS);
   if (!there && now().getTime() - Date.parse(began) <= LAUNCH_MS) return undefined;
   const stopped = await stoppedMeanwhile(store, run, wait.lane, began, began, deps, now);
   return there && !stopped ? "started" : "not_started";
 }
+
+/** Whether the lane table names a process of `lane` from `ms` after `began` or later. */
+function ranSince(checkout: string, runId: string, lane: string, began: string, ms: number): boolean {
+  const row = readLaneTable(checkout, runId)?.find((t) => t.lane === lane);
+  return row !== undefined && startedAfter(row, new Date(Date.parse(began) + ms).toISOString());
+}
+/** `ps` gives whole seconds, so a start in the same second reads a little earlier. */
+const SAME_SECOND_MS = -3_000;
 
 const linkedRun = (store: Store, checkout: string, runId: string): LaneRunRow | undefined =>
   store
@@ -103,7 +108,7 @@ export async function restartSetupLane(store: Store, checkout: string, runId: st
     const started = end.ok || / — already running \(/.test(end.line ?? "");
     // One that gave no answer may have started it.
     if ((started || out.code === null) && store.isOpen && (await stoppedMeanwhile(store, run, lane, at ?? "", began, deps, now))) return "no";
-    if (started) return "started";
+    if (started || (out.code === null && ranSince(run.checkout, runId, lane, began, SAME_SECOND_MS))) return "started";
     // Also under a hold, the owner's or Studio's own for want of a free slot: asking again starts nothing while it stands.
     return end.error === "lane_launch_held" ? "held" : "no";
   } catch {

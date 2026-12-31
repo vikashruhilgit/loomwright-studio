@@ -575,6 +575,14 @@ describe("the owner sends the text of a page to Wright (D299)", () => {
   });
 });
 
+/** A small picture whose first bytes give another size: only those are read. */
+function saysItIs(width: number, height: number): string {
+  const png = madeUpPng(20, 20);
+  png.writeUInt32BE(width, 16);
+  png.writeUInt32BE(height, 20);
+  return png.toString("base64");
+}
+
 describe("the owner sends parts of a page to Wright (D302)", () => {
   const PICTURE = { type: "image/png", data: madeUpPng(169, 37).toString("base64") };
   const BUTTON = { kind: "button", text: "See the winter table SECRET-PART", width: 169, height: 37, ink: "#ffffff", ground: "#24536b", letters: 15, note: " Too pale\nnext to the header.", picture: PICTURE };
@@ -643,6 +651,12 @@ describe("the owner sends parts of a page to Wright (D302)", () => {
     expect(given({ type: "image/png", data: "", width: 1_200, height: 832 }) - given(null)).toBeGreaterThanOrEqual(1_290);
   });
 
+  it("takes the largest drawing that Studio's window makes, and a part's picture that is larger", async () => {
+    const large = { type: "image/png", data: saysItIs(1_568, 784) };
+    expect(await send({ parts: [], gaps: [], drawing: { picture: large, words: [] } })).toMatchObject({ status: 202 });
+    expect(await send({ parts: [{ ...BUTTON, picture: { type: "image/png", data: saysItIs(1_568, 1_200) } }] })).not.toMatchObject({ body: { error: "bad_parts" } });
+  });
+
   it("a picture of the page with the owner's drawing goes with their words apart from the page's, and leaves only that it was there", async () => {
     const drawing = { picture: { type: "image/png", data: madeUpPng(400, 300).toString("base64") }, words: ["Move this\nup here"] };
     const sent = await send({ parts: [], gaps: [], drawing });
@@ -669,6 +683,7 @@ describe("the owner sends parts of a page to Wright (D302)", () => {
     ["with long words", { picture: PICTURE, words: ["a".repeat(201)] }],
     ["with nothing for words", { picture: PICTURE, words: [" "] }],
     ["with something more", { picture: PICTURE, words: [], html: "" }],
+    ["of more tokens than Claude takes as it is", { picture: { type: "image/png", data: saysItIs(1_568, 785) }, words: [] }],
   ])("refuses a drawing %s", async (_, drawing) => {
     expect(await send({ drawing })).toMatchObject({ status: 400, body: { error: "bad_parts" } });
     expect(fakes.calls).toEqual([]);
