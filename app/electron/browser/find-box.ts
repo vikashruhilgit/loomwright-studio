@@ -8,8 +8,8 @@ import type { FindState } from "../../src/find/bridge";
 import type { StudioWindow } from "../studio-window";
 
 /** In the points of Studio's window at 100%. */
-const SIZE = { width: 320, height: 44 };
-const [ROOM_ABOVE, ROOM_BESIDE, ROOM_AROUND] = [8, 12, 8];
+const SIZE = { width: 260, height: 32 };
+const [ROOM_ABOVE, ROOM_BESIDE, ROOM_AROUND] = [4, 8, 8];
 
 export interface FindBox {
   /** `below`: Studio draws something over it. `again`: the page was just put on top. */

@@ -55,7 +55,6 @@ export function FindBox({ find }: { readonly find: FindBridge }) {
       <span className="find-count" role="status">
         {words === "" || found === undefined ? "" : found.of === 0 ? "Not found" : `${countText(found.at)} of ${countText(found.of)}`}
       </span>
-      <i className="find-line" aria-hidden="true" />
       {WAYS.map(([way, label, path]) => (
         <button key={way} type="button" className="find-button" aria-label={label} title={label} disabled={none} onClick={() => find.act({ do: way })}>
           <Glyph className="find-glyph">

@@ -393,7 +393,7 @@ test("Find's box keeps its clicks and its letters from the page, which stays in 
   // Its letters are its own from the first one, though the page asks for the keyboard all the time.
   await input.key("a");
   await expect.poll(words).toBe("a");
-  await input.click([Math.round((where?.x ?? 0) + 60), Math.round((where?.y ?? 0) + 22)]);
+  await input.click([Math.round((where?.x ?? 0) + 60), Math.round((where?.y ?? 0) + 16)]);
   await page.waitForTimeout(300);
   await input.key("b");
   await expect.poll(words).toContain("b");

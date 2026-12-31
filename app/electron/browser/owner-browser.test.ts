@@ -3020,11 +3020,11 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     const view = window.views[1];
     browser.act({ do: "find", tab: 1 });
     expect(window.views).toEqual(["studio", view, "find"]);
-    expect([box.at, box.focused, browser.state().keyboard]).toEqual([{ x: 668, y: 48, width: 320, height: 44 }, 1, false]);
+    expect([box.at, box.focused, browser.state().keyboard]).toEqual([{ x: 732, y: 44, width: 260, height: 32 }, 1, false]);
     window.webContents.zoom = 2;
     browser.put({ x: 120, y: 20, width: 380, height: 300 }, "none");
-    expect(box.at).toEqual({ x: 336, y: 56, width: 640, height: 88 });
-    expect(browser.state().find).toEqual({ x: 168, y: 28, width: 320, height: 44 });
+    expect(box.at).toEqual({ x: 464, y: 48, width: 520, height: 64 });
+    expect(browser.state().find).toEqual({ x: 232, y: 24, width: 260, height: 32 });
     window.webContents.zoom = 1;
     browser.put(PLACE, "over");
     expect(window.views).toEqual([view, "find", "studio"]);
@@ -3081,15 +3081,15 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
       contents.emit("found-in-page", {}, { requestId: request, activeMatchOrdinal: 1, matches: 2, finalUpdate: true, selectionArea: { x, y, width: 40, height: 20 } });
       return box.at;
     };
-    const usual = { x: 668, y: 48, width: 320, height: 44 };
+    const usual = { x: 732, y: 44, width: 260, height: 32 };
     expect(at(20, 300)).toEqual(usual);
     // Beside it, or under it where there is no room.
-    expect(at(600, 20)).toEqual({ ...usual, x: 512 });
-    expect(at(600, 20, 9)).toEqual({ ...usual, x: 512 });
+    expect(at(600, 20)).toEqual({ ...usual, x: 572 });
+    expect(at(600, 20, 9)).toEqual({ ...usual, x: 572 });
     window.views.length = 0;
     window.views.push("studio");
     browser.put({ ...PLACE, x: 600, width: 340 }, "none");
-    expect(at(80, 20)).toEqual({ ...usual, y: 88 });
+    expect(at(180, 20)).toEqual({ ...usual, y: 88 });
     expect(at(20, 300)).toEqual(usual);
   });
 

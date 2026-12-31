@@ -50,8 +50,8 @@ describe("Find's box", () => {
   });
 
   it("has room in the smallest window, and stays where it was if nothing else is free", () => {
-    const page = { x: 0, y: 40, width: 300, height: 90 };
-    expect(findPlace(page, 300, 1)).toEqual({ x: 12, y: 48, width: 276, height: 44 });
-    expect(findPlace(page, 300, 1, { x: 100, y: 60, width: 40, height: 20 })).toEqual({ x: 12, y: 48, width: 276, height: 44 });
+    const page = { x: 0, y: 40, width: 200, height: 80 };
+    expect(findPlace(page, 200, 1)).toEqual({ x: 8, y: 44, width: 184, height: 32 });
+    expect(findPlace(page, 200, 1, { x: 100, y: 60, width: 40, height: 20 })).toEqual({ x: 8, y: 44, width: 184, height: 32 });
   });
 });
