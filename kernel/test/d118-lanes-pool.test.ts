@@ -172,6 +172,12 @@ describe("a per-PR run's Lanes page (D118)", () => {
     ]);
   });
 
+  it("a lane waiting for a merge with no recorded PR never sends the owner to a PR (D322)", async () => {
+    status = { ...PER_PR, lanes: [{ ...PER_PR.lanes[0], pr: null, pr_state: null }] };
+    const view = await lanePage(env.store, env.checkout, RUN, deps);
+    expect(view?.lanes.find((l) => l.lane === "L1")?.next).toEqual({ who: "owner", words: "You: it waits for a merge, but no PR is recorded for it. Look at its last lines" });
+  });
+
   it("the live wave run stays a wave run: its wave per lane, and no fill when Loomwright reports none", async () => {
     const view = await lanePage(env.store, env.checkout, RUN, deps);
     expect(view?.mode).toBe("wave");

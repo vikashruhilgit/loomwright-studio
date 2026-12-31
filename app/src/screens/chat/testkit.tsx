@@ -202,6 +202,7 @@ export function thread(items: readonly ThreadItem[], overrides: Partial<ThreadRe
 
 const POSTS = [
   "/ask",
+  "/messages/:id/take-back",
   "/approvals/:id/approve",
   "/approvals/:id/deny",
   "/playbooks/:id/set",

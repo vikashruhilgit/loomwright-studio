@@ -582,6 +582,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     // The owner's skill delete (D52) records `deleted: true` and the backup the kernel kept, so a wrong delete can be undone.
     if (fields(p).deleted === true) return `${g("path") ?? "A memory file"} was deleted${withText(g("by"), " by ")}${withText(g("backup"), "; a copy is kept at memory/")}.`;
+    // D322: the owner put a deleted skill back; `backup` is the newer file they agreed to replace.
+    if (fields(p).restored === true) return `${g("path") ?? "A memory file"} was restored${withText(g("by"), " by ")}${withText(g("backup"), "; the file it replaced is kept at memory/")}.`;
     return `${g("path") ?? "A memory file"} was updated${withText(g("by"), " by ")}.`;
   },
   notification_created: (p) => {
@@ -831,6 +833,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   run_step_kill_incomplete: (p) => {
     const g = reader(p);
     return `A kernel run step${withText(g("run_id"), " of run ")} was still running after the kernel tried to stop it; the kernel keeps trying.`;
+  },
+  // D322: `{count, older_than_days, steps}`.
+  run_step_folders_removed: (p) => {
+    const g = reader(p);
+    const one = fields(p).count === 1;
+    return `Studio removed the ${one ? "folder of a run step that" : `folders of ${g("count") ?? "some"} run steps that`} ended more than ${g("older_than_days") ?? "14"} days ago.`;
   },
   run_step_settled: (p) => {
     const f = fields(p);
@@ -1776,7 +1784,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   trigger_removed: (p) => {
     const g = reader(p);
-    return `Trigger${withText(g("trigger_id"), " ")} was removed${withText(g("by"), " by ")}.`;
+    return `Trigger${withText(g("trigger_id"), " ")} was removed${withText(g("by"), " by ")}${withText(g("text"), ": ")}.`;
   },
   trigger_toggled: (p) => {
     const g = reader(p);
@@ -1792,6 +1800,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const f = fields(p);
     const days = typeof f.new === "number" && Number.isInteger(f.new) ? String(f.new) : undefined;
     return days === undefined ? "The usage window was changed." : `The usage window was set to ${days} ${days === "1" ? "day" : "days"}.`;
+  },
+  wakeup_cancelled: (p) => {
+    const g = reader(p);
+    return `You cancelled wake-up${withText(g("wakeup_id"), " #")}${withText(g("reason"), ": ")}.`;
   },
   wakeup_scheduled: (p, r) => {
     const g = reader(p);
@@ -1812,6 +1824,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `Wright asked your window to open ${open === undefined ? "a screen" : placeText(open.place)}.`;
   },
   // D280: `{message, restarts}`.
+  // D322: `{workspace, path, pr, published}`.
+  requirement_marked_done: (p) => {
+    const g = reader(p);
+    return `You marked ${g("path") ?? "a requirement"} done${withText(g("pr"), ", with PR ")} as the evidence${fields(p).published === false ? "; it is not published yet" : ""}.`;
+  },
+  message_taken_back: (p) => `You took back a message to ${reader(p)("agent") ?? "an agent"} before its answer began.`,
   message_joined: (p) => `You added words to a request while Wright was on it, so Wright started again${nthTime(p)}.`,
   // D281: `{turn, restarts}`.
   requirement_joined: (p) => `You added words while the product owner was on your last ones, so it started again${nthTime(p)}.`,

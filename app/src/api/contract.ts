@@ -64,6 +64,7 @@ export type RouteOrigin =
   | "d42"
   | "d51"
   | "d52"
+  | "d322"
   | "lc-1"
   | "lc-2"
   | "lw-catchup"
@@ -186,6 +187,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/sessions/:id/abandon", origin: "phase-1" },
   { method: "POST", path: "/ask", origin: "brain" },
   { method: "POST", path: "/messages/:id/add", origin: "brain" },
+  { method: "POST", path: "/messages/:id/take-back", origin: "d322" },
   { method: "GET", path: "/messages", origin: "brain" },
   { method: "GET", path: "/messages/:id", origin: "brain" },
   { method: "GET", path: "/notifications", origin: "notifications" },
@@ -203,6 +205,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/triggers", origin: "triggers" },
   { method: "POST", path: "/triggers/:id/on", origin: "triggers" },
   { method: "POST", path: "/triggers/:id/off", origin: "triggers" },
+  { method: "POST", path: "/triggers/:id/remove", origin: "d322" },
+  { method: "POST", path: "/wakeups/:id/cancel", origin: "d322" },
   { method: "GET", path: "/playbooks", origin: "playbooks" },
   { method: "GET", path: "/playbooks/:ref", origin: "playbooks" },
   { method: "POST", path: "/playbooks/:id/set", origin: "playbooks" },
@@ -251,6 +255,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
   { method: "PUT", path: "/memory/file", origin: "p7-item-06" },
   { method: "DELETE", path: "/memory/file", origin: "d52" },
+  { method: "POST", path: "/memory/file/restore", origin: "d322" },
   { method: "GET", path: "/budget/usage", origin: "p7-item-07" },
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/budget/alerts", origin: "d161" },
@@ -388,6 +393,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/reopen", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
+  { method: "POST", path: "/loomwright/workspaces/:id/requirements/mark-done", origin: "d322" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
@@ -406,6 +412,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
+  { method: "GET", path: "/usage-window", origin: "d322" },
+  { method: "PUT", path: "/usage-window", origin: "d322" },
   { method: "GET", path: "/health/stuck", origin: "d303" },
   { method: "PUT", path: "/health/stuck", origin: "d303" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -1225,6 +1233,11 @@ export interface UsageWindow {
   readonly file_error?: string;
 }
 
+/** `GET` and `PUT /usage-window` (hk-1, a setting since D322): whole days from 1 to 3650. */
+export interface UsageWindowResponse {
+  readonly window: UsageWindow;
+}
+
 export interface PlaybookListing extends Playbook {
   readonly trigger_id: number | null;
   readonly next_fire_at: IsoTime | null;
@@ -1774,12 +1787,16 @@ export interface ThreadMessageFields {
   readonly thread_id?: number;
   /** How its session continued the thread; null for a first message, or before a session starts. */
   readonly continuation?: "resumed" | "replayed" | null;
+  /** The message it answers or sends again; null for a thread's first (D322). */
+  readonly continues?: number | null;
   /** The title its session carries; null when it had no session. */
   readonly session_title?: string | null;
   /** D216: what the owner had open when they sent it; null for any other message. */
   readonly place?: AskPlace | null;
   /** D216: the owner said it out loud. The one field sent only when it is so. */
   readonly spoken?: true;
+  /** D322: a button of a thread wrote the words (a summary request, Start fresh), not the owner. Sent only when it is so. */
+  readonly written_by_studio?: true;
   /** D273: what passed between two agents; absent for a message no agent sent, and from an older kernel. */
   readonly between?: BetweenAgents;
 }
@@ -2385,6 +2402,43 @@ export interface MemoryDeleteResponse {
   readonly path: string;
   readonly deleted: true;
   readonly backup: string;
+}
+
+// ---- D322: take back a message, cancel a wake-up, delete a trigger, restore a skill ----------------------------------
+
+/** `200`: the message will not be answered. Its words, the message it answered and what it pointed at go back to the box. */
+export interface MessageTakeBackResponse {
+  readonly message_id: number;
+  readonly text: string;
+  readonly continues: number | null;
+  /** Each with the agent of its thread. */
+  readonly references: readonly (AskReference & { readonly agent: string })[];
+}
+
+/** `200`: Loomwright marked the item done. `problem`: marked in the checkout but not published, with why; the same press publishes it again. */
+export interface RequirementMarkDoneResponse {
+  readonly path: string;
+  readonly problem: string | null;
+}
+
+/** `path` is the kept copy (`MemoryDeleteResponse.backup`); `replace_hash` the hash of the newer file the owner agreed to replace. */
+export interface MemoryRestoreBody {
+  readonly path: string;
+  readonly replace_hash?: string;
+}
+
+/** `200`: the skill is back at `path`; the copy stays, and `backup` is the copy of a file it replaced. */
+export interface MemoryRestoreResponse {
+  readonly path: string;
+  readonly restored: true;
+  readonly backup?: string;
+}
+
+/** `409`: a file of that name exists now. Nothing was restored. */
+export interface MemoryNewerFileError extends ApiError {
+  readonly error: "newer_file";
+  readonly path: string;
+  readonly current_hash: string;
 }
 
 // ---- Phase 7 item 07: GET /budget/usage and GET /audit -----------------------------------
@@ -3002,6 +3056,10 @@ export interface ContractRouteMap {
   "GET /memory/file": Route<MemoryFileQuery, undefined, MemoryFileResponse>;
   "PUT /memory/file": Route<NoQuery, MemoryWriteBody, MemoryWriteResponse>;
   "DELETE /memory/file": Route<NoQuery, MemoryDeleteBody, MemoryDeleteResponse>;
+  "POST /memory/file/restore": Route<NoQuery, MemoryRestoreBody, MemoryRestoreResponse>;
+  "POST /messages/:id/take-back": Route<NoQuery, undefined, MessageTakeBackResponse>;
+  "POST /triggers/:id/remove": Route<NoQuery, undefined, { readonly id: number; readonly removed: true }>;
+  "POST /wakeups/:id/cancel": Route<NoQuery, undefined, { readonly id: number; readonly cancelled: true }>;
   "GET /budget/usage": Route<BudgetUsageQuery, undefined, BudgetUsageResponse>;
   "GET /budget/alerts": Route<NoQuery, undefined, UsageAlertsResponse>;
   "PUT /budget/usage-checks": Route<NoQuery, { readonly checks: UsageChecks | null }, { readonly setting: UsageAlertsResponse["setting"] }>;
@@ -3120,6 +3178,8 @@ export interface ContractRouteMap {
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
   "GET /health/groups": Route<NoQuery, undefined, HealthGroupsResponse>;
+  "GET /usage-window": Route<NoQuery, undefined, UsageWindowResponse>;
+  "PUT /usage-window": Route<NoQuery, { readonly days: number }, UsageWindowResponse>;
   "GET /health/stuck": Route<NoQuery, undefined, HealthStuckResponse>;
   "PUT /health/stuck": Route<NoQuery, HealthStuckBody, HealthStuckResponse>;
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
@@ -3180,6 +3240,7 @@ export interface ContractRouteMap {
   "POST /loomwright/requirement-threads/:id/add": Route<NoQuery, RequirementAddBody, RequirementAddResponse>;
   "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
   "POST /loomwright/requirement-threads/:id/reopen": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
+  "POST /loomwright/workspaces/:id/requirements/mark-done": Route<NoQuery, { readonly path: string; readonly pr: number }, RequirementMarkDoneResponse>;
   "POST /loomwright/requirement-threads/:id/close-drafts": Route<NoQuery, RequirementCloseDraftsBody, RequirementCloseDraftsResponse>;
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
   "PUT /loomwright/workspaces/:id/ai-routing": Route<NoQuery, AiRoutingSaveBody, AiRoutingWriteResponse>;

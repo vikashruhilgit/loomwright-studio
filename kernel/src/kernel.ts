@@ -682,6 +682,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     // D319: a question about the model of one starts nothing after a restart.
     closeModelQuestions(store, now());
     // D268: an agent that asked another one gets its answer, or that it was cut off, also when the kernel stopped meanwhile.
+    // D322: so does the owner, for their own message.
     settleStranded(store, now());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:
     // it runs Loomwright's lane commands, and never throws).

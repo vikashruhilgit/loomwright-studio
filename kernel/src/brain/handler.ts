@@ -119,8 +119,9 @@ import { buildContext, isOwnerSource, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
 import { JOINED_LINES, JOIN_RECHECK_MS, joinedOf, wasJoined } from "./join.js";
 import { ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
-import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, getBrainMessage, messageFieldsOf, messageSourceOf, pageNote, updateBrainMessage } from "./messages.js";
+import { FINAL_MESSAGE_STATUSES, TAKEN_BACK, ensureBrainMessage, getBrainMessage, isTakenBack, messageFieldsOf, messageSourceOf, pageNote, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow } from "./messages.js";
+import { START_STEP } from "./take-back.js";
 import { messagePlaceOf, placeSection } from "./place.js";
 import { voiceApprovalOn } from "../approvals/voice.js";
 import { SPOKEN_AGAIN, aroundLines, messageAroundOf, messageHumourOf, messageSpokenOf, spokenLines, talkPolicy, talkYesOf, yesLines } from "./spoken.js";
@@ -217,8 +218,8 @@ function endingOf(store: Store, id: number, status: SessionStatus, reply: string
 
 /**
  * Write the reply when the session ends. Never awaited and never throws: the
- * store may be closed by then (the kernel stopped), and the reply is then lost
- * (the row stays `running`; documented as an honest limit).
+ * store may be closed by then (the kernel stopped), and the row is then settled
+ * at the next start (`settleStranded`).
  */
 function attachReply(store: Store, row: BrainMessageRow, handle: SessionHandle, now: () => Date, resumed = false): void {
   void Promise.all([handle.done, handle.result])
@@ -574,7 +575,9 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     let short: TalkSent | undefined;
     let started: { session_id: number; continuation?: Continuation } | { refused: string };
     try {
-      started = await ctx.runStepAsync("start-session", async () => {
+      started = await ctx.runStepAsync(START_STEP, async () => {
+        // D322: taken back while this read what it needed. The row has its end already.
+        if (isTakenBack(getBrainMessage(store, row.id))) return { refused: TAKEN_BACK };
         if (continuing && plan?.replay !== undefined) {
           // A continuation: the resume, else (a precondition refused) the one replay. An admission refusal parks either.
           const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, effort, permissionMode, cwd, policy, ...beside, startReason, ...written };
@@ -626,6 +629,6 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // e. The reply, when the session ends (only the delivery that started it holds its handle).
     if (handle !== undefined) attachReply(store, row, handle, now, started.continuation === "resumed");
     // A redelivery after a stop between the start and this line: that session's listener is gone, so nothing else would end the row.
-    else if (row.from_agent !== null && !sessionStillLive(ctx.sessions, started.session_id)) settleStranded(store, now(), row.id);
+    else if (!sessionStillLive(ctx.sessions, started.session_id)) settleStranded(store, now(), row.id);
   };
 }

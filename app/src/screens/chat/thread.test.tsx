@@ -1725,3 +1725,81 @@ describe("an answer as it is written (D216)", () => {
     expect(screen.queryByText("Thr")).toBeNull();
   });
 });
+
+describe("the owner's own message that waits, or was cut off (D322)", () => {
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
+  const waiting = (over = {}) => message(2, { status: "parked", detail: "usage_limit: retry at 2026-10-14T12:00:00.000Z", text: "Move the first one", reply_text: null, ...over });
+
+  it("Take back puts its words in front of what was typed since, with what it answered, and the message leaves the chat", async () => {
+    const first = { ...message(1), thread_id: 1 };
+    const k = kit({
+      threads: { wright: thread([first, waiting({ thread_id: 1 })], { threads: [] }) },
+      posts: { "POST /messages/:id/take-back": () => ok({ message_id: 2, text: "Move the first one", continues: 1, references: [] }) },
+    });
+    await renderChat(k);
+    await screen.findByText("Move the first one");
+    fireEvent.change(box(), { target: { value: "and the other" } });
+    k.state.threads.wright = thread([first, waiting({ thread_id: 1, status: "failed", detail: "taken_back: you took this message back before its answer began" })], { threads: [] });
+    await click("Take back");
+    expect(k.posted("POST /messages/:id/take-back")).toMatchObject([{ params: { id: 2 } }]);
+    expect(box().value).toBe("Move the first one\n\nand the other");
+    expect(document.activeElement).toBe(box());
+    expect(screen.getByRole("group", { name: "Reply" }).textContent).toContain("answer 1");
+    await waitFor(() => expect(document.querySelector('[data-message="2"]')).toBeNull());
+    expect(k.posted("POST /ask")).toEqual([]);
+  });
+
+  it("an answer that began in between is said, and nothing moves to the box", async () => {
+    const k = kit({ threads: { wright: thread([waiting({ status: "queued", detail: null })]) }, posts: { "POST /messages/:id/take-back": () => ({ ok: false, status: 409, body: { error: "already_begun", message: "its answer has already begun" } }) } });
+    await renderChat(k);
+    await screen.findByText("Move the first one");
+    k.state.threads.wright = thread([waiting({ status: "running", detail: null, session_id: 7 })]);
+    await click("Take back");
+    expect((await screen.findByRole("alert")).textContent).toContain("Its answer has begun, so it can't be taken back.");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Take back" })).toBeNull());
+    expect(box().value).toBe("");
+  });
+
+  it("is offered on the owner's own waiting words only", async () => {
+    const k = kit({
+      threads: {
+        wright: thread([
+          waiting({ id: 1, status: "running", detail: null, session_id: 7 }),
+          waiting({ id: 2, source: "trigger:3" }),
+          waiting({ id: 3, written_by_studio: true }),
+          waiting({ id: 4, source: "ask", from_agent: "pim" }),
+        ]),
+      },
+    });
+    await renderChat(k);
+    await waitFor(() => expect(shown(document.body)).toHaveLength(4));
+    expect(screen.queryByRole("button", { name: "Take back" })).toBeNull();
+  });
+
+  it("a message Studio's stop cut off says so and is sent again only by the owner's press, once", async () => {
+    const cut = message(2, { status: "failed", session_id: 7, detail: "studio_stopped: Studio stopped before wright had answered; what it wrote is in session #7", text: "Plan my day", reply_text: null });
+    const k = kit({ threads: { wright: thread([cut]) } });
+    await renderChat(k);
+    expect((await screen.findByText(/^Cut off:/)).textContent).toBe("Cut off: Studio stopped before Wright had answered. What it wrote is in session #7.");
+    expect(k.posted("POST /ask")).toEqual([]);
+    await click("Send again");
+    expect(k.posted("POST /ask")).toMatchObject([{ body: { text: "Plan my day", agent: "wright", continues: 2 } }]);
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+  });
+
+  it("no Send again under one that was sent again already", async () => {
+    const cut = message(2, { status: "failed", session_id: 7, detail: "studio_stopped: x #7", text: "Plan my day", reply_text: null });
+    const k = kit({ threads: { wright: thread([cut, { ...message(3, { text: "Plan my day" }), continues: 2 }]) } });
+    await renderChat(k);
+    await screen.findByText(/^Cut off:/);
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+  });
+
+  it("the same words by chance, or other words in answer to it, are no resend: Send again stays", async () => {
+    const cut = message(2, { status: "failed", session_id: 7, detail: "studio_stopped: x #7", text: "status?", reply_text: null });
+    const k = kit({ threads: { wright: thread([cut, { ...message(3, { text: "status?" }), continues: null }, { ...message(4, { text: "never mind" }), continues: 2 }]) } });
+    await renderChat(k);
+    await screen.findByText(/^Cut off:/);
+    expect(screen.getByRole("button", { name: "Send again" })).toBeTruthy();
+  });
+});
