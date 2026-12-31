@@ -11,6 +11,7 @@
 //
 // Loomwright keeps one approval of a repository's tracked setup for all its copies. So of two saved copies that differ
 // there, a press covers the first and leaves the other out: approving that one would silently take the first one back.
+// Approving another copy later does take it back, and then the first one is named as not covered until it is looked at.
 //
 // A place that can't be approved whole is never sent: half an approval would turn the check on for a setup that stops
 // every run.
@@ -21,7 +22,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { SETUP_MATCHES, SETUP_RECORDED, recordSetupApproval } from "../approvals/setup-state.js";
+import { SETUP_MATCHES, SETUP_RECORDED, recordSetupApproval, repoMark } from "../approvals/setup-state.js";
 import type { SetupHow } from "../approvals/setup-state.js";
 import { crewCheckouts } from "../gui/paused-runs.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
@@ -118,13 +119,22 @@ export function pastApprovals(store: Store): PastApproval[] {
   });
 }
 
-/** When each project was last covered since the check was turned on: approved whole, or read with nothing left to approve. It says nothing about today. */
+/**
+ * When each project was last covered since the check was turned on: approved whole, or read with nothing left to approve.
+ * Loomwright keeps one approval of a repository for all its copies, so an approval of one copy, or of a lane, ends what
+ * was known of the others: a look tells whether they still match.
+ */
 function coveredSince(store: Store): ReadonlyMap<number, string> {
   const on = store.prepare<[string], number>("SELECT max(id) FROM events WHERE kind = ? AND json_extract(payload_json, '$.how') = 'first' AND json_extract(payload_json, '$.workspace_id') IS NULL").pluck().get(SETUP_RECORDED) ?? 0;
-  const rows = store
-    .prepare<[number, string, string], { at: string; workspace_id: number }>("SELECT at, json_extract(payload_json, '$.workspace_id') AS workspace_id FROM events WHERE id > ? AND kind IN (?, ?) AND json_extract(payload_json, '$.workspace_id') IS NOT NULL AND json_extract(payload_json, '$.lane') IS NULL AND json_extract(payload_json, '$.partly') IS NOT 1 ORDER BY id")
-    .all(on, SETUP_RECORDED, SETUP_MATCHES);
-  return new Map(rows.map((r) => [r.workspace_id, r.at]));
+  const rows = store.prepare<[number, string, string], { at: string; kind: string; payload_json: string }>("SELECT at, kind, payload_json FROM events WHERE id > ? AND kind IN (?, ?) ORDER BY id").all(on, SETUP_RECORDED, SETUP_MATCHES);
+  const covered = new Map<number, { readonly at: string; readonly repo: string | null }>();
+  for (const { at, kind, payload_json } of rows) {
+    const e = JSON.parse(payload_json) as { workspace_id: number | null; lane: string | null; partly?: boolean; repo?: string | null };
+    const repo = e.repo ?? null;
+    if (kind === SETUP_RECORDED && repo !== null) for (const [id, c] of covered) if (c.repo === repo) covered.delete(id);
+    if (e.workspace_id !== null && e.lane === null && e.partly !== true) covered.set(e.workspace_id, { at, repo });
+  }
+  return new Map([...covered].map(([id, c]) => [id, c.at]));
 }
 
 export interface ApprovedSetupView {
@@ -237,14 +247,14 @@ export async function openPlace(deps: SetupPressDeps, workspace: number | null):
   if (workspace === null) memory.shared = shown;
   else {
     memory.projects.set(workspace, shown);
-    if (review.state === "none" && reviews.anythingApproved()) noteMatches(store, workspace, deps.now());
+    if (review.state === "none" && reviews.anythingApproved()) noteMatches(store, workspace, read.repo_key, deps.now());
   }
   return { ok: true, workspace_id: workspace, project: workspace === null ? null : basename(target.path), review, lines: read.lines.filter((_, i) => own[i]), shared: keys.length - review.changes.length, published };
 }
 
 /** A project with nothing left to approve needs no press, so it counts as covered. */
-function noteMatches(store: Store, workspace: number, now: Date): void {
-  if (!coveredSince(store).has(workspace)) appendEvent(store, SETUP_MATCHES, NO_REF, { workspace_id: workspace, lane: null }, now.toISOString());
+function noteMatches(store: Store, workspace: number, repo: string | null | undefined, now: Date): void {
+  if (!coveredSince(store).has(workspace)) appendEvent(store, SETUP_MATCHES, NO_REF, { workspace_id: workspace, lane: null, repo: repoMark(repo) }, now.toISOString());
 }
 
 /** One place of a press: what the owner was shown there, by its fingerprint. */
@@ -279,12 +289,13 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
   const say = (i: number, outcome: PlaceResult["outcome"], why: PlaceResult["why"] = null): void => {
     memory.press = press = { ...press, places: press.places.map((p, k) => (k === i ? { ...p, outcome, why } : p)) };
   };
-  const recorded = (target: SetupTarget, changes: number): void => recordSetupApproval(store, { press: `${how}:${at}`, how, workspace_id: target.workspace_id, project: nameOf(target), lane: null, changes, version: null }, deps.now());
+  const recorded = (target: SetupTarget, changes: number, repo: string | null): void => recordSetupApproval(store, { press: `${how}:${at}`, how, workspace_id: target.workspace_id, project: nameOf(target), lane: null, changes, version: null, repo }, deps.now());
 
   const run = async (): Promise<void> => {
     let sharedIsOn = false;
     /** Repositories with a copy that this press covered. */
     const repos = new Set<string>();
+    const ofRepo = new Map<number, { readonly repo: string; readonly sent: boolean }>();
     for (const [i, { target, shown, review_id: id }] of order.entries()) {
       if (!store.isOpen) return;
       const project = target.workspace_id !== null;
@@ -299,15 +310,16 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
         const now = await reviews.readLines(target);
         if (!store.isOpen) return;
         const repo = project ? (now.repo_key ?? null) : null;
+        if (repo !== null) ofRepo.set(i, { repo, sent: false });
         if (now.review.state === "none") {
           if (repo !== null) repos.add(repo);
           if (!project) sharedIsOn = true;
           // Approved meanwhile, and it is exactly what the owner pressed for.
           else if (now.review.review_id === id && shown.changes > 0) {
-            recorded(target, shown.changes);
+            recorded(target, shown.changes, repo);
             say(i, "recorded");
             continue;
-          } else noteMatches(store, target.workspace_id as number, deps.now());
+          } else noteMatches(store, target.workspace_id as number, repo, deps.now());
           say(i, "matches");
           continue;
         }
@@ -325,6 +337,7 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
         }
         repoOf = repo;
       }
+      if (repoOf !== null) ofRepo.set(i, { repo: repoOf, sent: true });
       const answer = await reviews.approve(target, id);
       if (!store.isOpen) return;
       let ok = answer.outcome === "recorded" && answer.left === 0;
@@ -337,7 +350,7 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
       if (ok) {
         if (!project) sharedIsOn = true;
         if (repoOf !== null) repos.add(repoOf);
-        recorded(target, shown.changes);
+        recorded(target, shown.changes, repoOf);
         say(i, "recorded");
       } else if (answer.outcome === "refused") say(i, answer.why === "review_moved" || answer.why === "file_moved" ? "moved" : "refused", answer.why);
       else {
@@ -345,6 +358,17 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
         if (repoOf !== null) repos.add(repoOf);
         say(i, "unknown");
       }
+    }
+    // Loomwright replaces a repository's whole part, also the files a review doesn't list. So a copy covered earlier in
+    // this press is read once more, and it stays covered only when nothing differs in it.
+    for (const [i, { repo }] of ofRepo) {
+      const { outcome } = press.places[i] as PlaceResult;
+      if ((outcome !== "recorded" && outcome !== "matches") || ![...ofRepo].some(([k, o]) => k > i && o.sent && o.repo === repo)) continue;
+      const { target } = order[i] as (typeof order)[number];
+      const { review } = await reviews.readLines(target);
+      if (!store.isOpen) return;
+      if (review.state === "none") noteMatches(store, target.workspace_id as number, repo, deps.now());
+      else say(i, "refused", "same_repo");
     }
   };
   const done = run()

@@ -38,6 +38,8 @@ const sha = (v: unknown): string => createHash("sha256").update(JSON.stringify(v
 const scopeOf = (part: string): string => (part === "shared" ? "user:claude" : part.startsWith("git:") ? "repo:acme/harbor" : `repo:acme/x@checkout-${sha(part).slice(0, 16)}`);
 /** Folders that are copies of one repository: Loomwright keeps one approval of their tracked files. */
 let copies: Set<string>;
+/** Parts that equal the merged branch: approved with the rest and never listed. */
+let unlisted: Set<string>;
 
 /** Loomwright's `review` and `approve`, over `files` and `approved`. */
 const loomwright: ReviewRunner = async (_script, args) => {
@@ -60,7 +62,7 @@ const loomwright: ReviewRunner = async (_script, args) => {
     return say({ status: "approved" }, 0);
   }
   if (refuse[call] !== undefined) return { problem: "timeout" };
-  const changes = parts.flatMap((p) =>
+  const changes = parts.filter((p) => !unlisted.has(p)).flatMap((p) =>
     Object.entries(files[p] ?? {}).flatMap(([name, text]) => {
       const was = approved?.[kept(p)]?.[name];
       if (was === text) return [];
@@ -125,6 +127,7 @@ beforeEach(() => {
   refuse = {};
   cannot = new Set();
   copies = new Set();
+  unlisted = new Set();
   unregister = register();
 });
 afterEach(() => {
@@ -212,6 +215,38 @@ describe("the owner's one press", () => {
     expect(view().projects).toMatchObject([{ covered_at: expect.any(String) as string }, { covered_at: null }]);
     files[`git:${two}`] = { "CLAUDE.md": "one" };
     expect(await press(await look([2]))).toEqual({ null: "matches", 2: "recorded" });
+  });
+
+  it("another copy approved later takes the first one's yes back, until a look shows that it still matches", async () => {
+    copies = new Set([one, two]);
+    files[`git:${one}`] = { "CLAUDE.md": "one" };
+    files[`git:${two}`] = { "CLAUDE.md": "two" };
+    await press(await look([1]));
+    expect(await press(await look([2]))).toEqual({ null: "matches", 2: "recorded" });
+    expect(view().projects).toMatchObject([{ covered_at: null }, { covered_at: expect.any(String) as string }]);
+    files[`git:${one}`] = { "CLAUDE.md": "two" };
+    await look([1]);
+    expect(view().projects.every((p) => p.covered_at !== null)).toBe(true);
+    recordSetupApproval(store, { press: "card:9", how: "card", workspace_id: 1, project: "harbor-app", lane: "L1", changes: 1, version: null, repo: "acme/harbor" }, new Date(now + 1));
+    expect(view().projects.every((p) => p.covered_at === null)).toBe(true);
+    expect(JSON.stringify(store.prepare("SELECT payload_json FROM events").all())).not.toContain("acme/harbor");
+  });
+
+  it("a copy replaced by files that the other one's review doesn't list is found by one more read", async () => {
+    copies = new Set([one, two]);
+    files[`git:${one}`] = { "CLAUDE.md": "edited" };
+    files[`git:${two}`] = { "CLAUDE.md": "as merged" };
+    unlisted = new Set([`git:${two}`]);
+    expect(await press(await look())).toEqual({ null: "recorded", 1: "refused same_repo", 2: "recorded" });
+    expect(view().projects).toMatchObject([{ covered_at: null }, { covered_at: expect.any(String) as string }]);
+  });
+
+  it("two copies with the same tracked files are both covered by one press", async () => {
+    copies = new Set([one, two]);
+    files[`git:${one}`] = { "CLAUDE.md": "same" };
+    files[`git:${two}`] = { "CLAUDE.md": "same" };
+    expect(await press(await look())).toEqual({ null: "recorded", 1: "recorded", 2: "recorded" });
+    expect(view().projects.every((p) => p.covered_at !== null)).toBe(true);
   });
 
   it("nothing left to approve when its turn comes is no approval, unless it is exactly what was pressed for", async () => {

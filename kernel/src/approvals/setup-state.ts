@@ -1,5 +1,6 @@
 // D304: what happened to a setup card, from its events (written by `../loomwright/setup-card.ts` alone): when the owner
 // left it for later, how it ended, and what became of each run it was for. A leaf: run ids, lanes and words of Studio's.
+import { createHash } from "node:crypto";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 
@@ -32,10 +33,14 @@ export interface SetupRecord {
   readonly version: string | null;
   /** Loomwright recorded it and left something out that it can't approve. */
   readonly partly?: true;
+  /** The repository Loomwright recorded it for, with all its copies. Stored as a hash. */
+  readonly repo?: string | null | undefined;
 }
 
-export function recordSetupApproval(store: Store, record: SetupRecord, now: Date): void {
-  appendEvent(store, SETUP_RECORDED, { sessionId: null, taskId: null }, { ...record }, now.toISOString());
+export const repoMark = (repo: string | null | undefined): string | null => (repo === null || repo === undefined ? null : createHash("sha256").update(repo).digest("hex").slice(0, 16));
+
+export function recordSetupApproval(store: Store, { repo, ...record }: SetupRecord, now: Date): void {
+  appendEvent(store, SETUP_RECORDED, { sessionId: null, taskId: null }, { ...record, repo: repoMark(repo) }, now.toISOString());
 }
 
 /** One run, or one lane of it, that waits for the approval. `at` tells one stop from the next. */

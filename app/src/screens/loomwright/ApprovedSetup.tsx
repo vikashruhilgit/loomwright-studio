@@ -44,7 +44,7 @@ const leadOf = (v: ApprovedSetupResponse): string =>
   v.on
     ? openProjects(v).length === 0
       ? `${v.approvals[0] === undefined ? "" : `Your last yes in Studio: ${when(v.approvals[0].at)}. `}Look again to see whether anything changed since. A run you leave working stops if it did.`
-      : `The check is on, and Studio has no yes for ${openProjects(v).length === 1 ? "this project" : "these projects"}. A run you leave working there can stop until there is one.`
+      : `The check is on, and Studio has no current yes for ${openProjects(v).length === 1 ? "this project" : "these projects"}. A run you leave working there can stop until there is one.`
     : "From then on, a run you leave working stops if any of this changes without your yes. Until you approve, runs work as they do now.";
 
 /** The row in "This machine". */
@@ -423,10 +423,14 @@ function Places({ view: v }: { readonly view: ApprovedSetupResponse }) {
 
 const fine = (p: ApprovedSetupPlaceResult): boolean => p.outcome === "recorded" || p.outcome === "matches";
 
-/** The last press, while not all of it was approved and nothing was since: also after the page was left meanwhile. */
+/** The last press, while something it didn't approve still isn't: also after the page was left meanwhile. */
 function Unfinished({ view: v }: { readonly view: ApprovedSetupResponse }) {
   const { press } = v;
-  if (press === null || press.finished_at === null || press.places.every(fine) || (v.approvals[0]?.at ?? "") > press.finished_at) return null;
+  if (press === null || press.finished_at === null) return null;
+  const { finished_at } = press;
+  const since = (p: ApprovedSetupPlaceResult): boolean =>
+    p.workspace_id === null ? v.approvals.some((a) => a.at > finished_at && a.places.some((q) => q.workspace_id === null && !q.partly)) : (v.projects.find((q) => q.workspace_id === p.workspace_id)?.covered_at ?? "") > finished_at || !v.projects.some((q) => q.workspace_id === p.workspace_id);
+  if (press.places.every((p) => fine(p) || since(p))) return null;
   return (
     <div className="approved-band" data-testid="approved-setup-unfinished">
       <b>{`Your press at ${when(press.started_at)} didn't approve everything`}</b>

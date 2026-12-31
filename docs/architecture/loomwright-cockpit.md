@@ -211,7 +211,7 @@ A marked session is refused both `POST`s before their body is read (`403 session
 
 - **Who may ask.** The app's window alone, as for the setup card.
 - **On or off** is only whether Loomwright's approved file exists. Studio never writes that file.
-- **What is stored.** `approval_setup_recorded` and `approval_setup_matches` events with places, counts and times. `partly` marks one that left something out; it covers no project.
+- **What is stored.** `approval_setup_recorded` and `approval_setup_matches` events with places, counts and times. `partly` marks one that left something out; it covers no project. `repo` is a hash of the repository: a later approval of another copy, or of a lane, ends what was known of the others until each is read again.
 - **Update Loomwright.** `update-approval.ts` runs between the install and the end of an update the owner pressed in the app (a hold keeps that as `yes`). `published-release.ts` fetches the release commit from GitHub's `main` into a temporary bare repository, with none of the owner's git settings, and computes Loomwright's own content hash over it.
 - **In the app,** `ApprovedSetup.tsx` draws the row and the page; nothing else in the app speaks of it; `approved-setup.ts` has the groups, the folded folders and the words.
 

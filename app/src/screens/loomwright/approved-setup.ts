@@ -140,7 +140,7 @@ export function lookTwice(reads: readonly ApprovedSetupOpenResponse[]): Warning[
       const who = subject(c).map((w) => `${w}${where}`) as [string, string];
       for (const p of places) note(0, who, `starts a program from ${FOLDERS[p] ?? p}`, `start a program from ${FOLDERS[p] ?? p}`, changeName(c));
       if (invisible) note(1, who, "has characters you can't see, or codes for them", "have characters you can't see, or codes for them", changeName(c));
-      if (hosts.length > 0) note(2, who, "names a web address", "name a web address", `${short(changeName(c))} (${lineText(hosts.join(", "))})`);
+      if (hosts.length > 0) note(2, who, "names a web address", "name a web address", `${short(changeName(c))} (${short(hosts.slice(0, NAMES).map(lineText).join(", "))}${hosts.length > NAMES ? ` and ${countText(hosts.length - NAMES)} more` : ""})`);
     }
   }
   return [...found.values()]
@@ -267,7 +267,7 @@ export function placeWords(p: ApprovedSetupPlaceResult): string {
     case "not_tried":
       return "not approved, because the shared part wasn't";
     case "refused":
-      return `not approved. ${p.why === "same_repo" ? "It is another copy of a project approved just before, with other files, and Loomwright keeps one approval for both. Give both the same files, then look again" : p.why === "unreadable" ? "Studio couldn't read it again" : refusedWords(p.why ?? undefined).replace(/\.$/, "")}`;
+      return `not approved. ${p.why === "same_repo" ? "Another copy of the same project has other files, and Loomwright keeps one approval for both. Give both the same files, then look again" : p.why === "unreadable" ? "Studio couldn't read it again" : refusedWords(p.why ?? undefined).replace(/\.$/, "")}`;
     default:
       return "not known: no answer came back. Look again to see";
   }
@@ -284,5 +284,5 @@ export const coveredWords = (a: ApprovedSetupPast): string =>
 export function standing(v: ApprovedSetupResponse): string {
   if (!v.on) return "Off. A changed setup doesn't stop a run.";
   const open = v.projects.filter((p) => p.covered_at === null).map((p) => printable(p.project));
-  return open.length === 0 ? "On. A run you leave working stops if your setup changes without your yes." : `On. ${open.length > 2 ? counted(open.length, "project") : listed(open)} ${open.length === 1 ? "has" : "have"} no approval from Studio yet.`;
+  return open.length === 0 ? "On. A run you leave working stops if your setup changes without your yes." : `On. Studio has no current yes for ${open.length > 2 ? counted(open.length, "project") : listed(open)}.`;
 }

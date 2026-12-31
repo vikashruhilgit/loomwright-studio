@@ -149,7 +149,7 @@ export function readUpdateHold(dataDir: string): UpdateHold | null {
 }
 
 function writeHold(dataDir: string, hold: Omit<UpdateHold, "unreadable">): void {
-  writeFileAtomic(join(dataDir, UPDATE_HOLD_FILE), `${JSON.stringify({ held_at: hold.held_at, phase: hold.phase, update_started_at: hold.update_started_at, stopped: hold.stopped })}\n`);
+  writeFileAtomic(join(dataDir, UPDATE_HOLD_FILE), `${JSON.stringify({ held_at: hold.held_at, phase: hold.phase, update_started_at: hold.update_started_at, stopped: hold.stopped, ...(hold.yes === true ? { yes: true } : {}) })}\n`);
 }
 
 /** Whether the owner's update hold is on. */

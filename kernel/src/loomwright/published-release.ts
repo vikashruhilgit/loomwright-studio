@@ -102,7 +102,8 @@ export const publishedHash: PublishedHash = async ({ dataDir, commit, version, u
   const dir = mkdtempSync(join(root, "published-"));
   try {
     await git(dir, ["init", "--quiet", "--bare", "--template=", dir], READ_TIMEOUT_MS);
-    const allow = ["-c", "protocol.allow=never", "-c", `protocol.${allowProtocol ?? "https"}.allow=always`, "-c", "http.followRedirects=false"];
+    // The last two end a fetch from a server that hangs also when this kernel is gone and its own limit with it.
+    const allow = ["-c", "protocol.allow=never", "-c", `protocol.${allowProtocol ?? "https"}.allow=always`, "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"];
     await git(dir, [...allow, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", `--depth=${DEPTH}`, "--", url, "+refs/heads/main:refs/heads/published"], fetchTimeoutMs);
     // Fails for a commit that isn't on it.
     await git(dir, ["merge-base", "--is-ancestor", commit, "refs/heads/published"], READ_TIMEOUT_MS);

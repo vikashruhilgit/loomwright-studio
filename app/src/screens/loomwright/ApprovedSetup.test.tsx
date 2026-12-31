@@ -181,13 +181,13 @@ describe("the page", () => {
     expect(page.textContent).toContain("(1 change, not all of it)");
   });
 
-  it("still tells how the last press ended after the page was left, until something is approved", async () => {
+  it("still tells how the last press ended after the page was left, until what it left is approved", async () => {
     const press = { started_at: "2026-12-31T09:30:00.000Z", finished_at: "2026-12-31T09:31:00.000Z", places: [place(null, "matches"), place(2, "refused", "same_repo")] };
     const covered = VIEW.projects.map((p) => ({ ...p, covered_at: "2026-12-30T09:00:00.000Z" }));
     mount({ view: { ...VIEW, on: true, projects: covered, press } });
-    expect((await screen.findByTestId("approved-setup-unfinished")).textContent).toContain("another copy of a project approved just before");
+    expect((await screen.findByTestId("approved-setup-unfinished")).textContent).toContain("Another copy of the same project has other files");
     cleanup();
-    mount({ view: { ...VIEW, on: true, projects: covered, press, approvals: [{ at: "2026-12-31T10:00:00.000Z", how: "card", version: null, places: [] }] } });
+    mount({ view: { ...VIEW, on: true, projects: covered.map((p) => ({ ...p, covered_at: "2026-12-31T10:00:00.000Z" })), press } });
     await screen.findByTestId("approved-setup-again");
     expect(screen.queryByTestId("approved-setup-unfinished")).toBeNull();
   });
@@ -299,6 +299,6 @@ describe("the words and folds", () => {
 
   it("writes hidden characters in a name out", () => {
     expect(coveredWords({ at: "", how: "card", version: null, places: [{ workspace_id: 1, project: "a\u202eb", lane: null, changes: 1, partly: false }] })).toContain("\\u202e");
-    expect(standing({ ...VIEW, on: true })).toContain("harbor-app and loom-notes have no approval from Studio yet");
+    expect(standing({ ...VIEW, on: true })).toContain("Studio has no current yes for harbor-app and loom-notes.");
   });
 });

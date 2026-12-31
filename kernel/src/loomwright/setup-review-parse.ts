@@ -196,9 +196,9 @@ export type SetupRefusal = (typeof REFUSALS)[number];
 
 /**
  * How one approve ended. `recorded`: Loomwright wrote it, or had it already; `left` counts what it can't approve as it
- * stands. `refused`: nothing was written. `unknown`: no answer that keeps its contract, so only a new read can tell.
+ * stands, and `repo` is the repository it was recorded for, with all its copies. `refused`: nothing was written. `unknown`: no answer that keeps its contract, so only a new read can tell.
  */
-export type SetupApproval = { readonly outcome: "recorded"; readonly left: number } | { readonly outcome: "refused"; readonly why: SetupRefusal } | { readonly outcome: "unknown" };
+export type SetupApproval = { readonly outcome: "recorded"; readonly left: number; readonly repo?: string } | { readonly outcome: "refused"; readonly why: SetupRefusal } | { readonly outcome: "unknown" };
 
 /** One finished `approve … --expect <reviewId>`: its exit `code` and stdout. Never throws. */
 export function parseSetupApproval(code: number | null, stdout: string, reviewId: string): SetupApproval {
@@ -211,7 +211,7 @@ export function parseSetupApproval(code: number | null, stdout: string, reviewId
       return { outcome: "refused", why: REFUSALS.find((w) => w === doc.why) ?? "failed" };
     }
     must((doc.status === "approved" || doc.status === "unchanged") && code === 0 && doc.review_id === reviewId);
-    return { outcome: "recorded", left };
+    return { outcome: "recorded", left, ...(typeof doc.repo_key === "string" ? { repo: doc.repo_key } : {}) };
   } catch {
     return { outcome: "unknown" };
   }

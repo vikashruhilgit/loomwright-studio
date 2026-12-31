@@ -219,11 +219,11 @@ function stopsOf(store: Store, card: SetupCard): readonly SetupWait[] {
 }
 
 /** D317: the list of approvals names this card's press. */
-const recordCard = (store: Store, id: number, card: SetupCard, now: Date, partly = false): void =>
-  recordSetupApproval(store, { press: `card:${id}`, how: "card", workspace_id: card.workspace_id, project: card.project, lane: card.lane?.lane ?? null, changes: card.counts.changes - card.counts.cannot_approve, version: null, ...(partly ? { partly } : {}) }, now);
+const recordCard = (store: Store, id: number, card: SetupCard, now: Date, repo: string | undefined, partly = false): void =>
+  recordSetupApproval(store, { press: `card:${id}`, how: "card", workspace_id: card.workspace_id, project: card.project, lane: card.lane?.lane ?? null, changes: card.counts.changes - card.counts.cannot_approve, version: null, repo, ...(partly ? { partly } : {}) }, now);
 
 /** Settle a waiting card, naming the stops that go on after it. */
-function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date): void {
+function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date, repo?: string): void {
   const at = now.toISOString();
   store.transaction(() => {
     if (getApproval(store, row.id)?.status !== "pending") return;
@@ -232,7 +232,7 @@ function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date
     const goes = outcome === "recorded" || outcome === "covered" ? stopsOf(store, card).filter((s) => !(card.lane === null && others.some((o) => o.card.waiting.some((w) => sameWait(w, s))))) : [];
     if (outcome === "recorded") {
       decideApproval(store, { id: row.id, decision: "once", by: OWNER, client: "app", setupRecorded: true }, now);
-      recordCard(store, row.id, card, now);
+      recordCard(store, row.id, card, now, repo);
     } else {
       store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, row.id);
       appendEvent(store, "approval_decided", NO_REF, { id: row.id, decision: "deny", by: "kernel", action: row.action, withdrawn_question: `setup_${outcome}` }, at);
@@ -253,7 +253,7 @@ function pressUnanswered(store: Store, id: number, reviewId: string | null): boo
 }
 
 /** Bring a waiting card in line with a fresh read of what it is about. */
-function applyRead(store: Store, row: ApprovalRow, review: SetupReview, now: Date): void {
+function applyRead(store: Store, row: ApprovalRow, { review, repo_key }: Pick<SetupReviewRead<SetupReview>, "review" | "repo_key">, now: Date): void {
   const { maybeCovered } = memoryOf(store);
   const may = maybeCovered.get(row.id);
   const covered = may !== undefined && now.getTime() <= may.until;
@@ -264,7 +264,7 @@ function applyRead(store: Store, row: ApprovalRow, review: SetupReview, now: Dat
   if (facts !== null) return update(store, row, { ...cardOf(row), ...facts }, now);
   // No review at all says nothing about what was approved.
   if (review.state !== "none") return settle(store, row, "over", now);
-  if (pressUnanswered(store, row.id, review.review_id)) return settle(store, row, "recorded", now);
+  if (pressUnanswered(store, row.id, review.review_id)) return settle(store, row, "recorded", now, repo_key ?? undefined);
   settle(store, row, covered ? "covered" : "matches", now);
 }
 
@@ -292,7 +292,7 @@ export async function openSetupCard(deps: SetupPressDeps, id: number): Promise<{
   const read: SetupReviewRead<SetupReview> = await reviews.readLines(target);
   const now = waitingCard(store, id);
   if (!now.ok) return now;
-  applyRead(store, now.row, read.review, deps.now());
+  applyRead(store, now.row, read, deps.now());
   if (read.review.state === "changes" && read.review.can_approve && read.review.review_id !== null) memory.shown.set(id, read.review.review_id);
   return { ok: true, review: read.review, lines: read.lines };
 }
@@ -329,10 +329,11 @@ export async function approveSetupCard(deps: SetupPressDeps, id: number, reviewI
     if (!store.isOpen) return { ok: true, outcome: "unknown" };
     const outcome = answer.outcome === "recorded" ? (answer.left === 0 ? "recorded" : "partly") : answer.outcome === "unknown" ? "unknown" : answer.why === "review_moved" || answer.why === "file_moved" ? "moved" : "refused";
     appendEvent(store, SETUP_TRIED, NO_REF, { approval_id: id, review_id: reviewId, outcome, ...(answer.outcome === "refused" ? { why: answer.why } : {}) }, deps.now().toISOString());
+    const repo = answer.outcome === "recorded" ? answer.repo : undefined;
     if (outcome === "recorded") {
-      settle(store, found.row, "recorded", deps.now());
+      settle(store, found.row, "recorded", deps.now(), repo);
       rereadSetupCards(store, deps.now());
-    } else if (outcome === "partly") recordCard(store, id, found.card, deps.now(), true);
+    } else if (outcome === "partly") recordCard(store, id, found.card, deps.now(), repo, true);
     return outcome === "refused" ? { ok: true, outcome, why: answer.outcome === "refused" ? answer.why : "failed" } : { ok: true, outcome };
   } finally {
     memory.approving.delete(id);
@@ -403,8 +404,8 @@ async function readProject(deps: SetupCardDeps, workspace: number, stopped: read
     const unanswered = !memory.rechecked.has(row.id) && pressUnanswered(store, row.id, card.review_id);
     if (!unanswered && (memory.maybeCovered.get(row.id)?.next ?? Number.POSITIVE_INFINITY) > deps.now().getTime()) continue;
     memory.rechecked.add(row.id);
-    const { review } = await reviews.readLines(at);
-    if (getApproval(store, row.id)?.status === "pending" && !memory.approving.has(row.id)) applyRead(store, row, review, deps.now());
+    const read = await reviews.readLines(at);
+    if (getApproval(store, row.id)?.status === "pending" && !memory.approving.has(row.id)) applyRead(store, row, read, deps.now());
   }
   const bare = stopped.filter((s) => !cards.some((c) => covers(c.card, s)) && !goesOn(store, waitOf(s), deps.now()));
   // A stop that an approval starts again is looked at once more when it is still there afterwards.
