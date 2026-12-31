@@ -154,7 +154,6 @@ describe("in a project's box (D321)", () => {
     mode: () => "box",
     number: () => undefined,
     seen: (place) => place,
-    same: () => true,
     wrap: (c, at) => {
       if (at.cwd === "/nowhere") return undefined;
       if (at.cwd === "/refused") throw new Error("no box could be made");
@@ -189,7 +188,8 @@ describe("in a project's box (D321)", () => {
 
   it("starts nothing when the box can't be made", async () => {
     expect(() => execWorkSync("git", ["-C", "/refused", "status"], { timeout: 5_000 }, starter)).toThrow(/no box/);
-    expect(() => spawnWork("git", ["-C", "/refused", "status"], {}, starter)).toThrow(/no box/);
+    const child = spawnWork("git", ["-C", "/refused", "status"], {}, starter);
+    expect(String((await once(child, "error"))[0])).toMatch(/no box/);
     // The one that answers later says it there, as when a program is missing.
     const said = await new Promise((done) => void execWork("git", ["-C", "/refused", "status"], { encoding: "utf8" }, (err) => done(err?.message), starter));
     expect(said).toBe("no box could be made");

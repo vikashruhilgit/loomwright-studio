@@ -70,7 +70,7 @@ function setup(alone = true, projectBox: ProjectBox | null = box) {
 }
 let mode: "box" | "open";
 /** Stands in for the project's box (`fence-project-box.test.ts`). */
-const box: ProjectBox = { mode: () => mode, wrap: (c) => (mode === "open" ? undefined : { command: "PROJECT BOX", args: [c.command, ...c.args] }), number: (_, pid) => pid, seen: (place) => place, same: () => true };
+const box: ProjectBox = { mode: () => mode, wrap: (c) => (mode === "open" ? undefined : { command: "PROJECT BOX", args: [c.command, ...c.args] }), number: (_, pid) => pid, seen: (place) => place };
 const count = (): number => store.prepare<[], number>("SELECT COUNT(*) FROM sessions").pluck().get() as number;
 const busy = (who: RegExp) => ({ code: "admission_refused", reason: "project_busy", message: expect.stringMatching(who) as string, retryAt: expect.any(String) as string });
 

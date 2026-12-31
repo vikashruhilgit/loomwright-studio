@@ -271,6 +271,8 @@ export function physicalPath(base: string, word: string): string {
   for (const seg of word.split("/")) {
     if (seg === "" || seg === ".") continue;
     current = seg === ".." ? dirname(current) : resolvedPath(join(current, seg));
+    // Only in the project's box: the links there are followed by hand. No answer is no place inside anything.
+    if (seenAt(current) !== current) return writtenPath(base, word) ?? "/";
   }
   return current;
 }
@@ -295,7 +297,8 @@ function writtenPath(base: string, word: string): string | undefined {
     const next = join(current, seg);
     let link: string | undefined;
     try {
-      if (lstatSync(next).isSymbolicLink()) link = readlinkSync(next);
+      const seen = seenAt(next);
+      if (lstatSync(seen).isSymbolicLink()) link = readlinkSync(seen);
     } catch (err) {
       const code = (err as { code?: unknown }).code;
       if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;

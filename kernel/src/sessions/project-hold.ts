@@ -109,7 +109,7 @@ export function runningPrograms(dataDir: string, exec: typeof execWorkSync = exe
     return { me, said };
   };
   const folder = `${exactly(join(dataDir, SESSION))}[0-9]{1,15}`;
-  const { me, said } = ask(LIST, ` (/|${folder}|${exactly(join(dataDir, PROJECT_BOX_MARK))}) `);
+  const { me, said } = ask(LIST, ` (/|(/ )?(${folder}|${exactly(join(dataDir, PROJECT_BOX_MARK))})) `);
   const of = (what: string): Map<string, string> => new Map(said.filter((s) => s[1] === what).map(([pid, , says]) => [pid, says]));
   const [numbering, boxes] = [of("ns/pid"), of("exe")];
   const mounted = new Map<string, Set<number>>();

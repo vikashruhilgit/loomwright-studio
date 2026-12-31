@@ -20,6 +20,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
+import { readPlain } from "../fence/read-plain.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { killSwitchState } from "../api/kill-switch.js";
@@ -378,7 +379,7 @@ export function watchLanes(store: Store, sessions: LaneWatchSessions, at: Date, 
     // Settle: the parent run reads done, no stop of it is under way and this pass added nothing new.
     if (stopping) continue;
     try {
-      const text = readFileSync(join(run.checkout, ".supervisor", "automate", `${run.parent_run_id}.md`), "utf8");
+      const text = readPlain(join(run.checkout, ".supervisor", "automate", `${run.parent_run_id}.md`));
       if (parseRunFile(run.parent_run_id, text)?.status === "done" && scanLaneRun(store, run, at) === 0) {
         store.prepare("UPDATE lane_runs SET settled_at = ? WHERE id = ?").run(at.toISOString(), run.id);
       }

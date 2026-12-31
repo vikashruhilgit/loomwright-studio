@@ -94,7 +94,7 @@ describe("which project a place belongs to", () => {
     // A worktree's file that names a folder which doesn't name it back.
     mkdirSync(p("home/projects/c"));
     writeFileSync(p("home/projects/c/.git"), `gitdir: ${p(A)}/.git/worktrees/none\n`);
-    expect(top("home/projects/c")).not.toBe(p(A));
+    expect(top("home/projects/c")).toBe(p("home/projects/c"));
   });
 
   it("is none for the home itself", () => {
@@ -183,19 +183,15 @@ describe("a place that is only in the box", () => {
     mkdirSync(join(own(), "home/projects/a-sub"));
     mkdirSync(join(own(), "home/projects/c-sub"));
     const at = p("home/projects/a-sub");
-    expect(box.seen(at)).toBe(join(own(), "home/projects/a-sub"));
-    expect([box.seen(p(A)), box.seen(p("home/projects/c-sub"))]).toEqual([p(A), p("home/projects/c-sub")]);
-    expect([box.same(p(A), at), box.same(p("home/projects/b"), at)]).toEqual([true, false]);
-    const a = args(at);
+    expect(box.seen(at, p(A))).toBe(join(own(), "home/projects/a-sub"));
+    expect([box.seen(p(A), p(A)), box.seen(at, p("home/projects/b"))]).toEqual([p(A), at]);
+    const wrap = (cwd: string, project?: string) => box.wrap({ command: "git", args: [] }, { cwd, env: {}, always: true, ...(project === undefined ? {} : { project }) })?.args ?? [];
+    const a = wrap(at, p(A));
     expect([last(a, p(A)), a[a.indexOf("--chdir") + 1]]).toEqual(["write", at]);
-  });
-
-  it("when two projects have one of that name, is neither's", () => {
-    git("init", "-q", p("home/projects/a-b"));
-    const { args, box } = boxes();
-    for (const d of ["a", "a-b"]) args(p("home/projects", d));
-    for (const d of readdirSync(p("home/.studio-projects"))) mkdirSync(p("home/.studio-projects", d, "home/projects/a-b-1"));
-    expect(() => box.same(p(A), p("home/projects/a-b-1"))).toThrow(/more than one/);
+    // Only for the project that asks, and only its own.
+    expect(() => wrap(at)).toThrow(/no folder/);
+    expect(() => wrap(at, p("home/projects/b"))).toThrow(/no folder/);
+    expect(() => wrap(p("home/projects/b"), p(A))).toThrow(/isn't in/);
   });
 });
 
@@ -207,13 +203,18 @@ describe("no box is only for a command outside every project", () => {
     expect(() => wrap(p("home/projects/none"))).toThrow(/no folder/);
     for (const d of ["home", "data", "."]) expect(() => wrap(p(d), true)).toThrow(/no folder that a run/);
     boxes().args(p(A));
-    expect(() => wrap(p("home/.studio-projects"))).toThrow(/own/);
+    expect(() => wrap(p("home/.studio-projects"))).toThrow(/no project/);
+    // The folder that all projects lie in is none, whoever asks, and leaves no record that would make it one.
+    expect(() => wrap(p("home/projects"))).toThrow(/no project/);
+    expect(() => wrap(p("home/projects"), true)).toThrow(/other projects/);
+    const b = boxes().args(p("home/projects/b"));
+    expect([last(b, p("home/projects/b")), last(b, p("home/projects")), last(b, p(A))]).toEqual(["write", "write own", undefined]);
   });
 
   it("nor when git came to the project after something that still runs there", () => {
     mkdirSync(p("home/projects/new"));
     const t = boxes();
-    t.args(p("home/projects/new"));
+    t.box.wrap({ command: "claude", args: [] }, { cwd: p("home/projects/new"), env: {}, always: true });
     t.world.numbers.set(40, 940);
     git("init", "-q", p("home/projects/new"));
     expect(() => t.args(p("home/projects/new"))).toThrow(/only now/);

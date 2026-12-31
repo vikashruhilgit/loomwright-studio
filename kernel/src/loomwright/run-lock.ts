@@ -66,7 +66,7 @@ export type DeadLock =
 function readMeta(checkout: string): LockMeta | undefined {
   let text: string;
   try {
-    text = readFileSync(join(lockDir(checkout), "meta"), "utf8");
+    text = readPlain(join(lockDir(checkout), "meta"));
   } catch {
     return undefined;
   }

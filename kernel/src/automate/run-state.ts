@@ -43,6 +43,7 @@
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
+import { readPlain } from "../fence/read-plain.js";
 import { isLaneDirOf, isRunId, psShared, readLaneTable, readLanesOf, shownLaneState } from "../loomwright/lanes.js";
 import { countsWithTries, readLaneTries } from "../loomwright/lane-tries.js";
 import type { LanePutOff } from "../loomwright/lane-tries.js";
@@ -299,7 +300,7 @@ function holds(checkout: string, pid: number): boolean {
 function readLock(checkout: string): RunLock {
   let text: string;
   try {
-    text = readFileSync(join(checkout, ".supervisor", "run.lock", "meta"), "utf8");
+    text = readPlain(join(checkout, ".supervisor", "run.lock", "meta"));
   } catch (err) {
     const code = (err as { code?: unknown }).code;
     if (code === "ENOENT" || code === "ENOTDIR") return { held: false, pid: null };
@@ -408,7 +409,7 @@ function readRunFileAt(path: string, name: string, size: bigint): CachedRead {
   const runId = name.slice(0, -".md".length);
   if (!isRunId(runId)) return "run_file_name_unusable";
   if (size > BigInt(MAX_RUN_FILE_BYTES)) return "run_file_too_large";
-  const run = parseRunFile(runId, readFileSync(path, "utf8"));
+  const run = parseRunFile(runId, readPlain(path));
   // Shared by every later call while the file is unchanged, so no caller may change it.
   return run === undefined ? "skip" : deepFreeze(run);
 }
@@ -499,7 +500,7 @@ function laneFolderFiles(checkout: string, parentRunId: string, table: readonly 
     try {
       const st = lstatSync(path);
       if (!st.isFile() || st.size > MAX_RUN_FILE_BYTES) continue;
-      const file = parseRunFile(row.run_id, readFileSync(path, "utf8"));
+      const file = parseRunFile(row.run_id, readPlain(path));
       if (file !== undefined) out.set(row.lane, file);
     } catch {
       continue;
@@ -527,7 +528,7 @@ export function titleRunIdOf(run: Pick<RunFile, "run_id" | "title">): string {
 function ownLaneRunId(checkout: string): string | undefined {
   let text: string;
   try {
-    text = readFileSync(join(checkout, ".supervisor", "lane.json"), "utf8");
+    text = readPlain(join(checkout, ".supervisor", "lane.json"));
   } catch (err) {
     const code = (err as { code?: unknown }).code;
     if (code === "ENOENT" || code === "ENOTDIR") return undefined;
@@ -813,7 +814,7 @@ export function runFileTexts(checkout: string): string[] {
     const st = lstatSync(path);
     if (!st.isFile() || !head(path, RUN_FILE_TITLE.length + 1).startsWith(RUN_FILE_TITLE)) continue;
     if (st.size > MAX_RUN_FILE_BYTES) throw new Error(`run_file_too_large: ${name}`);
-    texts.push(readFileSync(path, "utf8"));
+    texts.push(readPlain(path));
   }
   return texts;
 }

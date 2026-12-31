@@ -94,8 +94,8 @@ In [Studio's Linux](studios-linux.md#how-sessions-are-kept-apart) the fence is a
 
 - **A small program keeps the box's list of processes** as long as Linux runs, so a lane outlives its session and the kernel. `<data>/project-boxes/` says which program that is. When it is gone, everything in the box has ended, and the next start makes a new one.
 - **Which project a place belongs to:** the outermost one around it. A worktree and a lane in `<project>-lanes` belong to the main checkout. A place that names a project which doesn't name it back is not part of it.
-- **A place that is only in the box:** `seenAt` gives the kernel the folder behind it.
-- **No box** is an answer only when the switch is off or a command is outside every project. A folder that isn't there is an error.
+- **A place that is only in the box:** inside `forProject` the kernel finds the folder behind it (`seenAt`), and a command elsewhere is refused. The gate uses it for the places that a session names.
+- **No box** is an answer only when the switch is off or a command is outside every project. A folder that isn't there is an error, and so is one without git that no session was started in.
 - **The program that keeps the box** has a root of its own with nothing but the system's programs.
 - **git copies a lane** instead of sharing files with the project (`windows/linux/files/usr/local/bin/git`).
 - **Each start says anew what is mounted.** The project's own home and temporary files are in `/home/studio-work/.studio-projects/`.

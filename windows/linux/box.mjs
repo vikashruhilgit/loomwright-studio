@@ -12,7 +12,7 @@ const { runningPrograms } = await import(`${from}/sessions/project-hold.js`);
 const { killGroupUntilGone, leaderBasename, readGroupLeader } = await import(`${from}/sessions/spawner.js`);
 
 const { projectBoxes } = await import(`${from}/fence/project-box.js`);
-const { useProjectBox, spawnWork, execWorkSync } = await import(`${from}/sessions/work-user.js`);
+const { forProject, useProjectBox, spawnWork, execWorkSync } = await import(`${from}/sessions/work-user.js`);
 
 const fence = linuxFence();
 const DATA = "/home/studio/.loomwright-studio";
@@ -175,7 +175,7 @@ say(projects.number(run, Number(lasting), true) === undefined, "and says so when
 useProjectBox(projects);
 say(execWorkSync("/bin/bash", ["-c", "readlink /proc/self/ns/pid"], { cwd: run, encoding: "utf8", timeout: 10_000 }).trim() === running("readlink /proc/self/ns/pid", run).trim(), "the kernel's own command in a project runs in its box");
 const beside = running(`git worktree add -q -b beside ${run}-beside && echo x > ${run}-beside/x`, run);
-const inBeside = execWorkSync("git", ["-C", `${run}-beside`, "status", "--porcelain"], { encoding: "utf8", timeout: 10_000 });
+const inBeside = forProject(run, () => execWorkSync("git", ["-C", `${run}-beside`, "status", "--porcelain"], { encoding: "utf8", timeout: 10_000 }));
 say(inBeside.trim() === "?? x", "the kernel's git finds a worktree that a run made beside the project", `${beside} ${inBeside}`);
 const settings = project();
 open(`git -C ${settings} config core.fsmonitor 'touch ${their}/reached; false'`, home);

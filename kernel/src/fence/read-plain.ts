@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 
-const MAX = 1024 * 1024;
+const MAX = 64 * 1024 * 1024;
 
 /**
  * A small text file in a place that a session writes in. A link isn't followed and a pipe isn't waited for: the kernel

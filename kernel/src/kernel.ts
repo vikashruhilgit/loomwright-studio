@@ -629,8 +629,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
             if (projectBox === undefined) return runNotes?.wrap(command, at);
             // The folder is what the session's own process says, and something else in the box could speak for it.
             const of = store.prepare<[number], { cwd: string | null }>("SELECT cwd FROM sessions WHERE id = ?").get(at.sessionId)?.cwd;
-            if (of == null || !projectBox.same(of, at.cwd)) throw new Error("this folder isn't the session's project");
-            const boxed = projectBox.wrap(command, { cwd: at.cwd, env: at.env, writes: [at.dir], always: true });
+            if (of == null) throw new Error("this session has no project");
+            const boxed = projectBox.wrap(command, { cwd: at.cwd, project: of, env: at.env, writes: [at.dir], always: true });
             return boxed === undefined ? undefined : { ...boxed, from: workHome() };
           });
           return { step: marker.step, denyText: runStepDenyText(marker) };

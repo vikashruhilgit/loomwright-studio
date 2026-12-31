@@ -143,7 +143,7 @@ import type {
   ToolPolicy,
   WouldDoEntry,
 } from "./types.js";
-import { workHome } from "./work-user.js";
+import { workHome, forProject } from "./work-user.js";
 
 /** Cap for a recorded stack or stderr tail. The error message itself is never truncated. */
 const MAX_RECORDED_TEXT = 64 * 1024;
@@ -3996,7 +3996,7 @@ export class SessionManager {
             d.decision === "allow" &&
             (live.policy.loomwrightScripts ?? []).length > 0 &&
             written !== undefined &&
-            (writeTargetInGitDir(written, input.cwd) || writeTargetInGitConfig(written, input.cwd, this.#homeDir))
+            forProject(this.getSession(live.id)?.cwd, () => writeTargetInGitDir(written, input.cwd) || writeTargetInGitConfig(written, input.cwd, this.#homeDir))
           ) {
             d = { decision: "deny", reason: "checkout_confinement" };
           }
@@ -4007,14 +4007,14 @@ export class SessionManager {
             // A parallel coordinator's lane-integration merge, in a live lane of its own run (`lane-integration-gate.ts`).
             const laneMerge =
               view !== undefined && live.policy.loomwrightLaneCoordinator === true
-                ? coordinatorLaneMerge(command, input.cwd, this.#store, live.id, () => this.getSession(live.id)?.cwd)
+                ? forProject(this.getSession(live.id)?.cwd, () => coordinatorLaneMerge(command as string, input.cwd, this.#store, live.id, () => this.getSession(live.id)?.cwd))
                 : undefined;
-            const confined = view === undefined ? undefined : (laneMerge ?? checkoutConfinement(view, input.cwd, () => this.getSession(live.id)?.cwd, this.#homeDir));
+            const confined = view === undefined ? undefined : (laneMerge ?? forProject(this.getSession(live.id)?.cwd, () => checkoutConfinement(view, input.cwd, () => this.getSession(live.id)?.cwd, this.#homeDir)));
             // A `git -C <dir>` checkout is read on its own words and asked of git in `<dir>`.
             const targets = view === undefined ? "deny" : view.checkout;
             if (confined?.kind === "deny") {
               d = { decision: "deny", reason: confined.reason };
-            } else if (targets === "deny" || (targets !== undefined && targets.some((t) => refTracksRunState(confined?.gitCwd, t)))) {
+            } else if (targets === "deny" || (targets !== undefined && forProject(this.getSession(live.id)?.cwd, () => targets.some((t) => refTracksRunState(confined?.gitCwd, t))))) {
               d = { decision: "deny", reason: "loomwright_run_state" };
             }
           }

@@ -40,6 +40,8 @@ export function sharedTmp(dataDir: string): string {
 export interface BoxedPlace {
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
+  /** The project it has to be in, by any place there: another one, or none, is refused. */
+  readonly project?: string;
   /** Folders of Studio's own that it writes in. */
   readonly writes?: readonly string[];
   /** A run's own session, not a command of the kernel's. */
@@ -58,11 +60,9 @@ export interface ProjectBox {
   wrap(command: { readonly command: string; readonly args: readonly string[] }, at: BoxedPlace): { readonly command: string; readonly args: string[] } | undefined;
   /**
    * Where the kernel finds what a program in a box calls `place`. Loomwright makes worktrees beside the project and in
-   * the temporary folder: in the box both are the project's own.
+   * the temporary folder: in the box both are the project's own. `project`: whose, by any place there.
    */
-  seen(place: string): string;
-  /** Whether both places are the same project's. */
-  same(a: string, b: string): boolean;
+  seen(place: string, project: string): string;
   /**
    * The number the kernel knows a program by, for the number `pid` that a file in the project at `place` names it by.
    * `undefined`: no such program runs. Throws when that can't be told. `fresh`: looked up now, for what acts on it.
@@ -79,14 +79,29 @@ export function useProjectBox(box: ProjectBox | undefined): void {
 /** `ProjectBox.number`, which is the number itself where there are no boxes. */
 export const programAt = (place: string, pid: number, fresh?: boolean): number | undefined => (projectBox === undefined ? pid : projectBox.number(place, pid, fresh));
 
-/** `ProjectBox.seen`, which is the place itself where there are no boxes. */
-export const seenAt = (place: string): string => projectBox?.seen(place) ?? place;
+let asking: string | undefined;
+/**
+ * What `look` starts and looks up is for the project at `project` alone: a command of its elsewhere is refused. For what a
+ * session asks, where the places are the session's own words. `look` answers before anything else runs.
+ */
+export function forProject<T>(project: string | null | undefined, look: () => T): T {
+  const before = asking;
+  asking = project ?? undefined;
+  try {
+    return look();
+  } finally {
+    asking = before;
+  }
+}
+
+/** `ProjectBox.seen` for the project of `forProject`, or the place itself. */
+export const seenAt = (place: string): string => (asking === undefined ? place : (projectBox?.seen(place, asking) ?? place));
 
 type Started = { readonly file: string; readonly args: readonly string[]; readonly boxed: boolean; readonly cwd?: string };
 /** What the kernel starts itself, with the project's box around it when it is started in one. */
 function placed(file: string, args: readonly string[], options: { readonly cwd?: string | URL | undefined; readonly env?: NodeJS.ProcessEnv | undefined }): Started {
   const at = basename(file) === "git" && args[0] === "-C" ? args[1] : options.cwd;
-  const box = projectBox === undefined || at === undefined ? undefined : projectBox.wrap({ command: file, args }, { cwd: String(at), env: stripCredentialEnv(options.env ?? process.env) });
+  const box = projectBox === undefined || at === undefined ? undefined : projectBox.wrap({ command: file, args }, { cwd: String(at), env: stripCredentialEnv(options.env ?? process.env), ...(asking === undefined ? {} : { project: asking }) });
   return box === undefined ? { file, args, boxed: false } : { file: box.command, args: box.args, boxed: true, cwd: workHome() };
 }
 
@@ -171,7 +186,16 @@ function reachable<C extends ChildProcess>(child: C, boxed: boolean): C {
 /** `spawn` as the sessions' user. `C` says which pipes `options.stdio` opens, as `spawn`'s own types would. */
 export function spawnWork<C extends ChildProcess>(file: string, args: readonly string[], options: SpawnOptions, starter = workStarter()): C {
   if (starter === undefined) return spawn(file, [...args], options) as C;
-  const at = placed(file, args, options);
+  let at: Started;
+  try {
+    at = placed(file, args, options);
+  } catch (err) {
+    // As every other failure to start: an `error` event, later.
+    const none = spawn(NOWHERE, [], { stdio: options.stdio ?? "pipe" });
+    const emit = none.emit.bind(none) as (event: string, ...more: unknown[]) => boolean;
+    none.emit = (event: string, ...more: unknown[]) => emit(event, ...(event === "error" ? [err] : more));
+    return none as C;
+  }
   return reachable(spawn(starter, [at.file, ...at.args], { ...crossing(options), ...from(at) }), at.boxed) as C;
 }
 

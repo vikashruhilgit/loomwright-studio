@@ -4,7 +4,7 @@
 cat > /dev/null
 echo '{"type":"system","subtype":"init","session_id":"stand-in"}'
 done_() { echo '{"type":"result","subtype":"success","stop_reason":"end_turn","session_id":"stand-in"}'; }
-[ "${PWD##*/}" = L1 ] || { sleep 7777 & wait; exit 143; }
+[ "${PWD##*/}" = L1 ] || { sleep 7777 & trap 'kill $!; exit 143' TERM; wait; exit 143; }
 case " $* " in
 *" --resume "*)
   set -e
