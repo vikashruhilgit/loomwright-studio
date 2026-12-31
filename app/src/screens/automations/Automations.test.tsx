@@ -144,8 +144,19 @@ describe("Yours", () => {
     agents: [agent("wright", { model: "m" }), agent("scout")],
   });
 
-  it("lists what is on or needs the owner, what needs them first, in words, each with its switch", async () => {
-    mount(mine());
+  it("leaves out a start whose playbook is off, archived or gone, and doesn't count it as on; the tab still has it", async () => {
+    const given = mine();
+    const old = [trigger(7, { kind: "poll", spec: { source: "clickup.tasks" }, playbook: "pb-3" }), trigger(8, { kind: "poll", spec: { source: "clickup.tasks" }, playbook: "archived-one", text: "Old test" })];
+    mount({ ...given, triggers: [...given.triggers!, ...old] });
+    await row("trigger-6");
+    expect(screen.getAllByTestId("automations-row").map((r) => r.dataset.row)).toEqual(["playbook-1", "playbook-4", "trigger-6"]);
+    expect(screen.getByTestId("automations-count").textContent).toBe("7 automations · 3 on");
+    window.location.hash = "#/automations/schedules";
+    expect(await screen.findByRole("switch", { name: "Old test trigger is on" })).toBeTruthy();
+  });
+
+  it("lists what works, in words, each with its switch, and first what waits for the owner's yes", async () => {
+    mount({ ...mine(), approvals: [approval(3, { action: "kernel_playbook_enable", playbook: { id: 2, slug: "pb-2", name: "Changelog" } as never })] });
     expect((await row("playbook-1")).textContent).toContain("When a pull request changes in acme/widgets · Review PRs where I am requested");
     expect((await row("playbook-4")).textContent).toContain("Scout: ");
     expect((await row("trigger-6")).textContent).toContain("Water the plants");
@@ -270,10 +281,10 @@ describe("Yours", () => {
 
   it("J and K move between the rows", async () => {
     mount(mine());
-    const first = within(await row("playbook-2")).getByRole("button");
+    const first = within(await row("playbook-1")).getByRole("button");
     first.focus();
     fireEvent.keyDown(first, { key: "j" });
-    expect((document.activeElement as HTMLElement).dataset.autoOpen).toBe("playbook-1");
+    expect((document.activeElement as HTMLElement).dataset.autoOpen).toBe("playbook-4");
     fireEvent.keyDown(document.activeElement!, { key: "k" });
     expect(document.activeElement).toBe(first);
   });

@@ -1,7 +1,8 @@
 // The Automations page itself (D326), built to the picture the owner approved on 2026-12-31: a box for Wright, "Yours",
 // what can start one, and the ideas.
 //
-// "Yours" is every playbook and every start of its own that is on or needs the owner, each with the switch it has in its
+// "Yours" is what works: every playbook that is on or waits for the owner's yes, and every start of its own whose playbook isn't
+// off, each with the switch it has in its
 // tab and the same kernel routes behind it: off is sent at once, and a playbook goes on only through the approval Wright asks for
 // (invariant 3). A row opens everything else there is to do with it (`route.ts`).
 //
@@ -35,7 +36,7 @@ import type { EventIdea, IdeaChoice, TimedIdea } from "./ideas";
 import { kindCards } from "./kinds";
 import type { KindId } from "./kinds";
 import { PLAYBOOKS_HASH, playbookHash, triggerHash } from "./route";
-import { type RowStatus, localZone, looseTriggers, needsOwner, playbookStatus, startWords, triggerName, triggerStatus, whoWords } from "./rows";
+import { type RowStatus, isRunning, localZone, looseTriggers, needsOwner, playbookStatus, startWords, triggerName, triggerStatus, whoWords } from "./rows";
 import { SOURCES, sourceStates } from "./sources";
 import type { SourceState } from "./sources";
 import { useAnswer } from "./useAnswer";
@@ -196,6 +197,8 @@ export function Home({ api }: { readonly api: StudioBridge }) {
         return;
       }
       const { playbook } = made.body;
+      // It isn't on yet, and stays here while the owner sees it come to be.
+      setTouched((were) => [...were, `p${playbook.id}`]);
       const line = then === "switch-on" ? dryRunEnableLine(playbook) : testLine(playbook);
       const asked = await write<AskResponse>(api, "/ask", undefined, askBodyOf({ text: line, agent: WRIGHT }), [`thread:${WRIGHT}`, "messages"]);
       setOpen(undefined);
@@ -220,16 +223,16 @@ export function Home({ api }: { readonly api: StudioBridge }) {
   const now = new Date();
   const error = playbooksRead?.error;
   const loose = looseTriggers(triggers, playbooks ?? []);
-  // Only what is on or needs the owner, what needs them first. The rest is in the tabs.
+  // Only what works, what needs the owner first. What is off or was never switched on is in the tabs, which filter for it.
   const mine = (playbooks ?? [])
     .map((p) => {
       const trigger = triggers?.find((t) => t.id === p.trigger_id);
       const status = playbookStatus(p, trigger, approvals, lastRuns.get(p.id)?.data, now);
       return { p, trigger, status, needs: needsOwner(p, status) };
     })
-    .filter(({ p, needs }) => needs || isOn(p) || turnOn === p.id || touched.includes(`p${p.id}`))
+    .filter(({ p, status }) => isOn(p) || status.tone === "waits" || turnOn === p.id || touched.includes(`p${p.id}`))
     .sort((a, b) => Number(b.needs) - Number(a.needs));
-  const looseOn = loose.filter((t) => t.enabled || touched.includes(`t${t.id}`));
+  const looseOn = loose.filter((t) => isRunning(t, playbooks) || touched.includes(`t${t.id}`));
   const goTo = (hash: string) => (): void => navigate(hash);
   let yours: ReactNode;
   if (playbooks === undefined) {
@@ -255,7 +258,7 @@ export function Home({ api }: { readonly api: StudioBridge }) {
   } else if (mine.length === 0 && looseOn.length === 0) {
     yours = (
       <p className="auto-none" data-testid="automations-quiet">
-        Nothing is on, and nothing needs you.
+        Nothing is on. What is off is under Playbooks.
       </p>
     );
   } else {
