@@ -357,8 +357,8 @@ test("the error state: a route-failure card that names the schedule request and 
 test("the History tab has every trigger's fires, newest first and each once, folds a repeat only within one trigger, filters and finds", async ({}, testInfo) => {
   const { fx, page } = await openPopulated();
   const rows = await openHistory(page);
-  // It went on by itself: the kernel looks at twenty fires a time, and there are 46.
-  expect(fx.historyReads.map((q) => q.before)).toEqual([undefined, "27", "7"]);
+  // Unfiltered, one request answers a whole page, and the 46 fit in it.
+  expect(fx.historyReads.map((q) => [q.limit, q.before])).toEqual([["50", undefined]]);
   const ids = (await rows.evaluateAll((els) => els.map((el) => Number(el.getAttribute("data-id")))));
   expect(ids).toEqual([...ids].sort((a, b) => b - a));
   expect(new Set(ids).size).toBe(ids.length);
@@ -370,12 +370,15 @@ test("the History tab has every trigger's fires, newest first and each once, fol
   await expect(byId(page, "schedules-filter-missed")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => rows.evaluateAll((els) => els.reduce((sum, el) => sum + Number(el.getAttribute("data-count")), 0))).toBe(23);
   expect(new Set(await rows.evaluateAll((els) => els.map((el) => el.getAttribute("data-kind"))))).toEqual(new Set(["trigger_missed"]));
+  // A filtered request looks at a limited number of fires (20 in the fixture), so the window went on by itself.
+  expect(fx.historyReads.filter((q) => q.state === "missed").map((q) => q.before)).toEqual([undefined, "27", "7"]);
   await screenshots(page, "not-fired", testInfo);
 
   await byId(page, "schedules-filter-all").click();
   await page.getByRole("searchbox", { name: "Find in the history" }).fill("rotate");
   await expect.poll(() => rows.evaluateAll((els) => els.reduce((sum, el) => sum + Number(el.getAttribute("data-count")), 0))).toBe(6);
-  expect(fx.historyReads.at(-1)?.q).toBe("rotate");
+  // So did the search.
+  await expect.poll(() => fx.historyReads.filter((q) => q.q === "rotate").map((q) => q.before)).toEqual([undefined, "27", "7"]);
 });
 
 test("each row opens all its details: a trigger, one of its fires, the session that started, and back up again", async () => {

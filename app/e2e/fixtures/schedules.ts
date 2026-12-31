@@ -6,7 +6,7 @@
 //   GET  /schedule             every enabled trigger with a next fire and every pending wake-up, soonest first
 //   GET  /triggers             the triggers, disabled ones too (the store reads `?all=1`)
 //   GET  /playbooks            the playbooks the trigger names come from
-//   GET  /automations/history  one page of every trigger's fires (`trigger`, `state`, `q`), `HISTORY_LOOKS` at a time.
+//   GET  /automations/history  one page of every trigger's fires (`before`, `limit`, `trigger`, `state`, `q`), by the kernel's rule.
 //   GET  /triggers/:id/fires   one page of the trigger's firing history, newest first; `next_before` is the
 //                              last id of a full page, else `null` (the page size is `PAGE_SIZE`, not 50,
 //                              so three pages show "Load older")
@@ -35,8 +35,11 @@ const MINUTE = 60_000;
 
 /** Fires per page: small, so the poll's 28 fires take three pages (and "Friday wrap-up"'s 12 take two). */
 export const PAGE_SIZE = 10;
-/** How many fires one `GET /automations/history` looks at: fewer than there are, so the window has to go on by itself. */
-const HISTORY_LOOKS = 20;
+/**
+ * How many fires one filtered or searched `GET /automations/history` looks at, the kernel's `MAX_LOOKED` (1,000) made
+ * small: fewer than there are, so the window has to go on by itself. Unfiltered, it looks at its `limit`, as the kernel does.
+ */
+const HISTORY_MAX_LOOKED = 20;
 
 /** The poll on the sandbox repo, the trigger with the longest history. */
 export const POLL_ID = 1;
@@ -310,12 +313,19 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
 
   const historyRoute = (req: FixtureRequest): FixtureAnswer => {
     historyReads.push({ ...req.query });
-    const { before, state, trigger: of, q } = req.query;
+    const { before, state, trigger: of } = req.query;
+    const q = (req.query.q ?? "").trim().toLowerCase();
+    const limit = Number(req.query.limit ?? "50");
     const all = everyFire().filter((r) => (before === undefined || r.id < Number(before)) && (of === undefined || r.trigger_id === Number(of)));
-    const looked = all.slice(0, HISTORY_LOOKS);
-    const last = looked.at(-1);
-    const rows = looked.filter((r) => (state === undefined || r.state === state) && (q === undefined || r.name.toLowerCase().includes(q.toLowerCase())));
-    return { status: 200, body: { rows, newest: looked[0]?.id ?? null, next_before: all.length > looked.length && last !== undefined ? String(last.id) : null } satisfies AutomationHistoryResponse };
+    const rows: AutomationHistoryRow[] = [];
+    let looked = 0;
+    for (const r of all.slice(0, state === undefined && q === "" ? limit : HISTORY_MAX_LOOKED)) {
+      if (rows.length === limit) break;
+      looked += 1;
+      if ((state === undefined || r.state === state) && (q === "" || r.name.toLowerCase().includes(q))) rows.push(r);
+    }
+    const last = all[looked - 1];
+    return { status: 200, body: { rows, newest: all[0]?.id ?? null, next_before: all.length > looked && last !== undefined ? String(last.id) : null } satisfies AutomationHistoryResponse };
   };
   const historyRowRoute = (req: FixtureRequest): FixtureAnswer => {
     const row = everyFire().find((r) => r.id === Number(req.params.id));
