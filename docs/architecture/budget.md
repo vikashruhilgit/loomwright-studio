@@ -34,7 +34,7 @@ Every step is one transaction or is found again from the rows, so a kernel that 
 | `POST /budget/limits/notices/:id/ok`, `…/start` | Puts a message away; lets it start again today |
 | `POST /budget/limits/suggestion` | Set or keep |
 
-A session is refused on every one of these but the GET, and on `POST /playbooks/:id/set`, which writes values as the owner's. `kernel_playbook_update` refuses another `token_limit` once the owner turned that playbook on or was asked about its stop, and to a session of the playbook itself. Settings that can't be read lift no stop: the number last told that day counts. `GET /budget/usage` has `limit_messages`, their count, for the Dock.
+A session is refused on every one of these but the GET, and on `POST /playbooks/:id/set`, which writes values as the owner's. `kernel_playbook_update` refuses another `token_limit` once the owner turned that playbook on or was asked about its stop, and to a session of the playbook itself. Settings that can't be read lift no stop: the number last told that day counts. `GET /budget/usage` has `limit_messages`, their count, for the Dock. On a limit it says `goes_on` when new work starts past the number, and `has_message` when there is a message, which the band at the top then leaves to it.
 
 | Event | When |
 |---|---|

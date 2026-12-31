@@ -18,15 +18,15 @@ export const GOES_ON_TEXT =
 /** Continues, or ends, the messages of `agent` that were cut off while its stop, opened at `openedAt`, was open. In the caller's transaction. */
 export function settleCutOff(store: Store, stop: { readonly id: number; readonly agent: string; readonly openedAt: string }, goOn: boolean, now: Date): void {
   const rows = store
-    .prepare<[string, string], { message: number; session: number; task: number | null }>(
-      `SELECT m.id AS message, s.id AS session, s.task_id AS task FROM brain_messages m JOIN sessions s ON s.id = m.session_id
-        WHERE m.agent = ? AND s.agent = m.agent AND m.status = 'running' AND s.status IN ('interrupted', 'orphaned') AND s.playbook IS NULL AND s.updated_at >= ? ORDER BY m.id`,
+    .prepare<[string, string], { message: number; session: number; task: number | null; dismissed: number }>(
+      `SELECT m.id AS message, s.id AS session, s.task_id AS task, s.status = 'abandoned' AS dismissed FROM brain_messages m JOIN sessions s ON s.id = m.session_id
+        WHERE m.agent = ? AND s.agent = m.agent AND m.status = 'running' AND s.status IN ('interrupted', 'orphaned', 'abandoned') AND s.playbook IS NULL AND s.updated_at >= ? ORDER BY m.id`,
     )
     .all(stop.agent, stop.openedAt);
-  for (const { message, session, task } of rows) {
+  for (const { message, session, task, dismissed } of rows) {
     const row = getBrainMessage(store, message) as BrainMessageRow;
-    if (!goOn) {
-      finish(store, row, ["running"], { status: "failed", detail: `session_cut_short: the owner ended this for the day at its token limit; what it wrote is in session #${session}`, sessionId: session }, now);
+    if (dismissed === 1 || !goOn) {
+      finish(store, row, ["running"], { status: "failed", detail: `session_cut_short: the owner ${dismissed === 1 ? "dismissed this session" : "ended this for the day"} at its token limit; what it wrote is in session #${session}`, sessionId: session }, now);
       continue;
     }
     if (!updateBrainMessage(store, message, ["running"], { status: "queued", detail: null }, now)) continue;

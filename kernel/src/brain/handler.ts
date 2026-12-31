@@ -638,7 +638,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     if (spoken && handle !== undefined) talk.sent(started.session_id, { lines, at: short?.at ?? now().getTime(), studio });
     updateBrainMessage(store, row.id, ["queued", "parked"], { status: "running", sessionId: started.session_id, detail: null }, now());
     if (started.continuation !== undefined) setContinuation(store, row.id, started.continuation, now());
-    else if (asked !== undefined) recordNewConversation(store, row, asked, started.session_id, now());
+    else if (asked !== undefined && goesOn === undefined) recordNewConversation(store, row, asked, started.session_id, now());
 
     // e. The reply, when the session ends (only the delivery that started it holds its handle).
     if (handle !== undefined) attachReply(store, row, handle, now, started.continuation === "resumed");

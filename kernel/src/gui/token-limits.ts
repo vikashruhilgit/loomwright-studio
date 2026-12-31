@@ -78,6 +78,9 @@ function noticeView(store: Store, n: NoticeRow & { readonly state: NoticeState }
   };
 }
 
+/** The limits, as `scope:key`, that have a message now. */
+export const limitsWithMessage = (store: Store, now: Date): ReadonlySet<string> => new Set(noticesOf(store, now).map((n) => `${n.scope}:${n.key}`));
+
 /** For the Dock's badge, on `GET /budget/usage`. */
 export function limitMessagesOf(store: Store, now: Date): number {
   return noticesOf(store, now).length + (openSuggestion(store, now) === undefined ? 0 : 1);

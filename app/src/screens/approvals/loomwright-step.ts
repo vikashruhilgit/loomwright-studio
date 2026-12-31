@@ -144,6 +144,9 @@ function limitStopWords(a: Pick<Approval, "action" | "payload"> & Partial<Pick<A
   };
 }
 
+/** The kernel asks this itself, for no session and in no folder, so the card names neither. */
+export const isLimitStop = (a: Parameters<typeof limitStopWords>[0]): boolean => limitStopWords(a) !== undefined;
+
 /** A held Loomwright step's card, or a stop at a token limit, in plain words; `undefined` for every other approval. Every string is made inert. */
 export function loomwrightStepWords(a: Pick<Approval, "action" | "payload"> & Partial<Pick<Approval, "requesting_session">>): StepWords | undefined {
   const stop = limitStopWords(a);

@@ -157,6 +157,7 @@ describe("limits and the waiting-on-you band", () => {
     const past = { scope: "agent", id: "ada", tokens_today: 120, tokens_per_day: 100, sessions_running: 0, sessions_at_once: null } as const;
     expect(waitingAgents({ limits: [past] })).toHaveLength(1);
     expect(waitingAgents({ limits: [{ ...past, goes_on: true }] })).toEqual([]);
+    expect(waitingAgents({ limits: [{ ...past, has_message: true }] })).toEqual([]);
     expect(limitFigure(120, 100, true)).toMatchObject({ percent: 100, atLimit: false });
   });
 

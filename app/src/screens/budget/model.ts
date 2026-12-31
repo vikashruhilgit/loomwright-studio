@@ -253,9 +253,9 @@ export function isEmptyUsage(usage: BudgetUsageResponse): boolean {
   return usage.rows.length === 0 && usage.limits.every((l) => count(l.tokens_today) === 0);
 }
 
-/** The agents at their daily limit: their new sessions wait until midnight. */
+/** The agents at their daily limit whose new sessions wait until midnight. One with a message (D327) says it there, with Start now. */
 export function waitingAgents(usage: Pick<BudgetUsageResponse, "limits">): BudgetLimitUsage[] {
-  return agentLimits(usage).filter((l) => l.tokens_per_day !== null && count(l.tokens_today) >= l.tokens_per_day && l.goes_on !== true);
+  return agentLimits(usage).filter((l) => l.tokens_per_day !== null && count(l.tokens_today) >= l.tokens_per_day && l.goes_on !== true && l.has_message !== true);
 }
 
 /** An agent's display name from the roster, else its id; both are kernel text, made inert. */

@@ -2428,6 +2428,8 @@ export interface BudgetLimitUsage {
   readonly sessions_at_once: number | null;
   /** D327: it is past its number and new work starts all the same. Absent otherwise. */
   readonly goes_on?: true;
+  /** D327: `GET /budget/limits` has a message about it, with what the owner can do. Absent otherwise. */
+  readonly has_message?: true;
 }
 
 /** The per-account cap state with its reset times, as `GET /status` shows it. */

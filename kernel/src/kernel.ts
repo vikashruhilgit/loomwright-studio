@@ -35,7 +35,7 @@ import type { DetectorView } from "./detect/detector.js";
 import type { AuthProvider, AuthProviderDeps, BaseEnv } from "./auth/types.js";
 import { registerRoleUpgradeAudit } from "./brain/past-templates.js";
 import { Budget, clockOf } from "./budget/index.js";
-import { countLive, holdAtStop } from "./budget/token-limits.js";
+import { countLive, holdAtStop, liveStarts } from "./budget/token-limits.js";
 import type { AgentLimitsLookup } from "./budget/index.js";
 import { registerLoomwrightCockpit, setupOrphansDue } from "./console/loomwright.js";
 import { registerGateway } from "./gateway/gateway.js";
@@ -643,6 +643,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // An MCP connector's proxy tools are built per launch from the agent's per-tool grant and the connector's stored tool list;
         // the filter keeps only the granted ones, and the pre-hold check below still sees only the contributed tools.
         mcpServers: ({ sessionId, agent, connectors, only }) => {
+          // Asked once for each process started, so this is where a session's count begins anew (D327).
+          liveStarts(store, sessionId);
           const grants = mcpGrantsOf(agent);
           return {
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(

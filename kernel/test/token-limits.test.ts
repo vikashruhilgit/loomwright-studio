@@ -9,7 +9,7 @@ import { Budget } from "../src/budget/index.js";
 import type { AgentLimitsLookup } from "../src/budget/index.js";
 import { clockOf } from "../src/budget/internal.js";
 import { openSuggestion, recordAnswer, roundUp, suggestionFor } from "../src/budget/limit-suggestions.js";
-import { allowedFrom, countLive, endedToday, holdAtStop, noteReached, numberSaved, openStop, saveChoice, savedChoice, settleStops, startNow, usedToday } from "../src/budget/token-limits.js";
+import { allowedFrom, countLive, endedToday, holdAtStop, liveStarts, noteReached, numberSaved, openStop, saveChoice, savedChoice, settleStops, startNow, usedToday } from "../src/budget/token-limits.js";
 import type { BrowserUse, LimitOf } from "../src/budget/token-limits.js";
 import { settleStranded } from "../src/brain/answers.js";
 import { brainMessageHandler, defaultWrightSettingsJson, ensureBrainMessage } from "../src/brain/index.js";
@@ -328,6 +328,18 @@ describe("a session can't lift a stop", () => {
     expect(await call(id)).toBe("held");
   });
 
+  it("Stop it holds for a number the owner changed while it waited", async () => {
+    saveChoice(store, WRIGHT, "tell", "t");
+    const id = insertSession(store);
+    spend(5_000);
+    expect(await call(id)).toBe("held");
+    setNumber(200);
+    expect(await call(id)).toBe("held");
+    answer(false);
+    expect(await call(id)).toBe("stop");
+    expect(cards()).toEqual([]);
+  });
+
   it("by a clock that went back: Stop it holds after an earlier Go on", async () => {
     saveChoice(store, WRIGHT, "tell", "t");
     const id = insertSession(store);
@@ -434,11 +446,31 @@ describe("a crash at each point", () => {
     expect(getBrainMessage(store, message)).toMatchObject({ status: "replied", reply_text: "All done", session_id: id });
   });
 
+  it("ends the message of a session the owner dismissed meanwhile", async () => {
+    spend(500);
+    await call(id);
+    crash();
+    store.prepare("UPDATE sessions SET status = 'abandoned' WHERE id = ?").run(id);
+    answer(true);
+    settleStops(store, clock());
+    expect(queued()).toHaveLength(1);
+    expect(getBrainMessage(store, message)).toMatchObject({ status: "failed", detail: expect.stringContaining("dismissed this session") });
+  });
+
+  it("counts work in the background once, whenever its turn begins", () => {
+    const said = (m: string, n: number): void => countLive(store, clock(), id, { type: "assistant", message: { id: m, usage: { input_tokens: n }, content: [] } });
+    said("a", 200);
+    countLive(store, clock(), id, { type: "system", subtype: "init" });
+    said("b", 20);
+    budget().observe(id, result({ haiku: { input: 220 } }));
+    expect(usedToday(store, WRIGHT, DAY)).toBe(220);
+  });
+
   it("while a turn is cut off: what it used stays counted beside what comes after it", () => {
     const said = (m: string): void => countLive(store, clock(), id, { type: "assistant", message: { id: m, usage: { input_tokens: 400 }, content: [] } });
     said("a");
     crash();
-    countLive(store, clock(), id, { type: "system", subtype: "init" });
+    liveStarts(store, id);
     said("b");
     const before = usedToday(store, WRIGHT, DAY);
     budget().observe(id, result({ haiku: { input: 400 } }));

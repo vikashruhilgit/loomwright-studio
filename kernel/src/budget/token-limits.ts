@@ -111,9 +111,7 @@ const live = new WeakMap<Store, Map<number, LiveCount>>();
  * later one holds it (probe p29), so its count stays.
  */
 export function countLive(store: Store, clock: Clock, session: number, message: unknown): void {
-  const m = message as { readonly type?: unknown; readonly subtype?: unknown; readonly message?: { readonly id?: unknown; readonly usage?: Readonly<Record<string, unknown>>; readonly content?: unknown } };
-  // A turn begins: what is still counted here is from one that was cut off.
-  if (m.type === "system" && m.subtype === "init") live.get(store)?.delete(session);
+  const m = message as { readonly type?: unknown; readonly message?: { readonly id?: unknown; readonly usage?: Readonly<Record<string, unknown>>; readonly content?: unknown } };
   if (m.type !== "assistant" || typeof m.message?.id !== "string" || m.message.usage === undefined) return;
   const { usage, id } = m.message;
   const of = (name: string): number => (typeof usage[name] === "number" && (usage[name] as number) > 0 ? Math.trunc(usage[name] as number) : 0);
@@ -130,6 +128,11 @@ export function countLive(store: Store, clock: Clock, session: number, message: 
   const day = clock.dayOf(clock.now());
   store.prepare("INSERT INTO session_live_usage (session_id, day, tokens) VALUES (?, ?, ?) ON CONFLICT (session_id, day) DO UPDATE SET tokens = tokens + excluded.tokens").run(session, day, more);
   mine.days.set(day, (mine.days.get(day) ?? 0) + more);
+}
+
+/** A new process starts for the session: what is still counted is from one that was killed, and no result will hold it. */
+export function liveStarts(store: Store, session: number): void {
+  live.get(store)?.delete(session);
 }
 
 /** The result that was just metered holds what this turn was counted for. In the meter's transaction. */
@@ -275,6 +278,8 @@ export function settleStop(store: Store, clock: Clock, id: number, usedNow?: num
       close(store, stop, "changed", today, now);
       return false;
     }
+    // Still past five times the changed number: from here on it is that number's stop.
+    if (changed && number !== null) store.prepare("UPDATE token_limit_stops SET limit_tokens = ? WHERE id = ?").run(number, stop.id);
     // Something other than the owner took the card away: they are asked again.
     if (card?.status !== "pending") store.prepare("UPDATE token_limit_stops SET approval_id = ? WHERE id = ?").run(askOwner(store, stop, stop.limit_tokens, used, now), stop.id);
     return true;

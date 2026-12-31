@@ -155,9 +155,13 @@ const REPLY_WRITE_MS = 10_000;
 /** The longest a message that isn't an answer waits for an answer being read in its chat; then it goes ahead as before D268. */
 export const MAX_WAIT_FOR_ANSWER_MS = 5 * 60_000;
 
+/** Whether the kernel's event that continues this message after a token limit's stop (`./limit-stop.ts`) is still to come. */
+const goesOnWaits = (store: Store, id: number): boolean => store.prepare<[string], number>("SELECT 1 FROM event_queue WHERE source_ref GLOB ? AND status = 'pending' LIMIT 1").pluck().get(`token-limit-stop:*:${id}`) !== undefined;
+
 /** Whether `row` still waits for its session. One whose event the loop gave up on waits for nothing. */
 export function isWaiting(store: Store, row: BrainMessageRow): boolean {
   if (row.status !== "queued" && row.status !== "parked") return false;
+  if (goesOnWaits(store, row.id)) return true;
   const queue = getMessageThread(store, row.id)?.replay_queue_id ?? row.queue_id;
   return store.prepare<[number], string>("SELECT status FROM event_queue WHERE id = ?").pluck().get(queue) === "pending";
 }
