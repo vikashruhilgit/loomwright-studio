@@ -70,6 +70,13 @@ it("a site on the closed list, and a page the site's own rules close, stay unope
   expect(pages()).toEqual([]);
 });
 
+it("a check for robots in place of the site's rules isn't read as no rules", async () => {
+  html(LONG);
+  robots = "<html><title>Just a moment...</title><p>Checking your browser</p></html>";
+  expect(await read("http://a.test/x")).toMatchObject({ ok: false, problem: "rules-unread" });
+  expect(pages()).toEqual([]);
+});
+
 it("follows a move, and asks every rule again for the new address", async () => {
   answer = (req, res) => void (req.url === "/start" ? res.writeHead(302, { Location: "http://b.test/end#x" }).end() : res.writeHead(200, { "Content-Type": "text/plain" }).end(LONG));
   expect(await read("http://a.test/start")).toMatchObject({ ok: true });

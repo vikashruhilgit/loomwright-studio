@@ -70,6 +70,19 @@ it("doesn't ask a private address in the first place", async () => {
   expect(seen).toEqual([]);
 });
 
+const CHECK = "<!doctype html><title>Just a moment...</title><p>Verify you are human</p>";
+it.each([
+  ["a check for robots", CHECK, {}, "unknown"],
+  ["one behind a byte order mark and blank lines", `\uFEFF\n  ${CHECK}`, {}, "unknown"],
+  ["one that only its header gives away", "<html></html>", { "cf-mitigated": "challenge" }, "unknown"],
+  // Many small sites answer every address with their front page: they have no rules file.
+  ["a front page", '<!doctype html><script src="/recaptcha.js"></script><div id="root"></div>', {}, "file"],
+  ["rules with such words in a comment", "# Are you a robot? Verify you are human\nUser-agent: *\nDisallow: /", {}, "file"],
+])("%s in place of the rules is read as such", async (_what, text, headers, kind) => {
+  answer = (_req, res) => void res.writeHead(200, headers as Record<string, string>).end(text);
+  expect(await read()).toMatchObject({ kind });
+});
+
 it("stops at the size limit and says so", async () => {
   answer = (_req, res) => res.end("x".repeat(5_000));
   expect(await read({ bytes: 1_000 })).toEqual({ kind: "file", text: "x".repeat(1_000), cut: true });

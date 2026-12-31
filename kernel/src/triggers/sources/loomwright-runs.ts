@@ -134,6 +134,8 @@ function circles(store: Store, starter: number, playbook: number): boolean {
 }
 
 const SAYS: Readonly<Record<RunEnd, string>> = { finished: "A Loomwright run finished", stopped: "A Loomwright run stopped", asks: "A Loomwright run asks something" };
+const CIRCLES = "A run ended that a playbook like this one started. That never counts, so nothing goes round in circles.";
+const NO_BEGINNING = "A run ended or asked whose file doesn't say when it began, so Studio can't tell who started it. It didn't count.";
 
 function runItem(project: Project, end: RunEnd, run: { readonly id: string; readonly revision: string; readonly text?: string | undefined }, now: Date): SourceItem {
   return {
@@ -203,7 +205,7 @@ function compare(store: Store, spec: LoomwrightRunsPollSpec, { project, runs, as
       add(runItem(project, "asks", { id: q.run ?? `question-${q.card}`, revision: `asks ${q.card}`, text: q.text }, now), q.run === null ? startersOf(store, project, "", undefined, q.session ?? undefined) : startersOf(store, project, q.run, createdAt(project, q.run), q.session ?? undefined));
     }
   }
-  const found = items.length > 0 ? `${items.map((i) => SAYS[i.status as RunEnd]).filter((s, i, all) => all.indexOf(s) === i).join(". ")}, so it started the playbook.` : left > 0 ? "A run ended that a playbook like this one started. That never counts, so nothing goes round in circles." : unknown > 0 ? "A run ended or asked whose file doesn't say when it began, so Studio can't tell who started it. It didn't count." : "No run ended since the look before.";
+  const found = items.length > 0 ? `${items.map((i) => SAYS[i.status as RunEnd]).filter((s, i, all) => all.indexOf(s) === i).join(". ")}, so it started the playbook.` : left + unknown > 0 ? [left > 0 ? CIRCLES : "", unknown > 0 ? NO_BEGINNING : ""].filter((s) => s !== "").join(" ") : "No run ended since the look before.";
   return { state: next, items, found };
 }
 

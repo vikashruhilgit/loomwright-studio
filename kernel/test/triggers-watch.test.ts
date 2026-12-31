@@ -679,6 +679,22 @@ describe("a Loomwright run ends", () => {
     expect(watch(trigger)?.found).toContain("can't tell who started it");
   });
 
+  it("a run of its own and one without a beginning in the same look are both said", async () => {
+    const { trigger, playbook } = runs();
+    await look(trigger);
+    clock = new Date(clock.getTime() + 1_000);
+    runSession(playbook);
+    file(RUN, "running");
+    file(OTHER, "running", "null", "no date");
+    await look(trigger);
+    const created = clock.toISOString();
+    clock = new Date(clock.getTime() + 1_000);
+    file(RUN, "done", "null", created);
+    file(OTHER, "done", "null", "no date");
+    expect(await look(trigger)).toMatchObject({ result: "nothing_new" });
+    expect(watch(trigger)?.found).toMatch(/circles\. .*can't tell who started it/);
+  });
+
   it("a stop and two questions within one look are three starts", async () => {
     const { trigger } = runs();
     await look(trigger);
