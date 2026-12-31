@@ -217,8 +217,8 @@ function endingOf(store: Store, id: number, status: SessionStatus, reply: string
 
 /**
  * Write the reply when the session ends. Never awaited and never throws: the
- * store may be closed by then (the kernel stopped), and the reply is then lost
- * (the row stays `running`; documented as an honest limit).
+ * store may be closed by then (the kernel stopped), and the row is then settled
+ * at the next start (`settleStranded`).
  */
 function attachReply(store: Store, row: BrainMessageRow, handle: SessionHandle, now: () => Date, resumed = false): void {
   void Promise.all([handle.done, handle.result])
@@ -626,6 +626,6 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // e. The reply, when the session ends (only the delivery that started it holds its handle).
     if (handle !== undefined) attachReply(store, row, handle, now, started.continuation === "resumed");
     // A redelivery after a stop between the start and this line: that session's listener is gone, so nothing else would end the row.
-    else if (row.from_agent !== null && !sessionStillLive(ctx.sessions, started.session_id)) settleStranded(store, now(), row.id);
+    else if (!sessionStillLive(ctx.sessions, started.session_id)) settleStranded(store, now(), row.id);
   };
 }
