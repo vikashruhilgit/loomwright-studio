@@ -90,7 +90,7 @@ function readArguments(words: readonly string[]): { readonly own: readonly strin
  * The `lane-answer` call `command` runs: `bash <…/automate-lanes.sh or automate-helpers.sh> lane-answer …`, alone or as
  * the second stage of the D84 stdin pipe. `undefined` for any other command, and for a `--deliver-pending` call: it
  * delivers an answer chosen before, and chooses nothing. `"unread"`: it is a `lane-answer` whose arguments this cannot
- * tell apart, so nothing can be said about its question; the session gate refuses it (D330). Pure.
+ * tell apart, so nothing can be said about its question; the session gate refuses it (D332). Pure.
  */
 export function laneAnswerCallOf(command: string): LaneAnswerCall | "unread" | undefined {
   const stages = pipelineStages(command);
@@ -174,7 +174,7 @@ function namesOwner(answeredBy: string | undefined): boolean {
 }
 
 /**
- * D330: what a run session's own `lane-answer` is told when Studio cannot tell which question it answers or in whose
+ * D332: what a run session's own `lane-answer` is told when Studio cannot tell which question it answers or in whose
  * name, so no rule about held, kept or decided answers could be asked of it: its arguments don't read, or it names the
  * owner for a lane that belongs to no open run Studio knows. `undefined`: neither. Reads only.
  */
@@ -238,7 +238,7 @@ export function heldAnswerRelayDenial(store: Store, relay: Pick<LaneAnswerRelay,
 }
 
 /**
- * D330: what a run session's own `lane-answer --answered-by owner` (in any letter case) is told when Studio has no record that the owner chose
+ * D330, D332: what a run session's own `lane-answer --answered-by owner` (in any letter case) is told when Studio has no record that the owner chose
  * that answer: Loomwright would tell the lane it is the owner's decision. `undefined`: it claims no such thing, or it
  * carries a card the owner decided. Reads only.
  */

@@ -4056,7 +4056,7 @@ export class SessionManager {
           // D90: a session's own `lane-answer` on a lane question held for the owner is the owner's, never the session's.
           // D206: a question only a help hold covers is refused `owner_help`: that hold ends.
           relay = d.decision === "allow" && command !== undefined ? laneAnswerRelayOf(this.#store, command, input.cwd) : undefined;
-          // D330: one Studio can't read is refused: none of the checks below could be asked of it.
+          // D332: one Studio can't read is refused: none of the checks below could be asked of it.
           const unread = d.decision === "allow" && command !== undefined && relay === undefined ? unreadLaneAnswerDenial(this.#store, command, input.cwd) : undefined;
           if (unread !== undefined) {
             decision = "deny";

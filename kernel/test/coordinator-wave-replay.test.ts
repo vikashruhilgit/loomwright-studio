@@ -372,7 +372,7 @@ describe("D140: a coordinator's lane-answer that carries a decided card's answer
     await end();
   });
 
-  describe("D330: no way of writing the call gets the owner's name past the gate", () => {
+  describe("D332: no way of writing the call gets the owner's name past the gate", () => {
     const parts = (l4: string) => ({ L: `bash ${lw}/scripts/automate-lanes.sh`, own: `--owner-command ${OWN} --answer 'Discard'`, q: `${l4} ${L4.tool_use_id}` });
     const reasonOf = async (gate: (c: string) => Promise<{ permissionDecision: string; permissionDecisionReason: string }>, command: string): Promise<string> => {
       const out = await gate(command);
