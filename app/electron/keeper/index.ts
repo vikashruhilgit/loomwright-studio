@@ -2,23 +2,25 @@
 // is its host, as launchd and the Mac are on the Mac (docs/architecture/keeper.md). It begins when the owner signs in to
 // Windows or opens Studio, and goes on when Studio is quit.
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { BrowserWindow, Notification, app, powerMonitor, powerSaveBlocker, safeStorage } from "electron";
 import type { KernelUpdate } from "../../src/api/contract";
 import { parseDeepLink } from "../../src/screens/menubar/state";
 import { API_TOKEN_KEYCHAIN_SERVICE, resolveDataDir } from "../kernel-place";
 import { APP_USER_MODEL_ID, postNotice } from "../notices";
-import { openDoor } from "./door";
+import { noKeeper, openDoor } from "./door";
 import type { KeeperAnswer } from "./door";
-import { setUpUpdate } from "../update";
+import { mayBeAtWork, setUpUpdate } from "../update";
 import { lockSaved, openSavedKeys } from "./keys";
 import type { SavedKeys } from "./keys";
 import { openLog } from "./log";
 import { createComputerReader, createPowerReader, saysNothing } from "./readings";
 import type { PageBattery } from "./readings";
 import { createKernelRun } from "./run";
-import { ALREADY_KEPT, sayHowItGoes } from "./start";
-import { KERNEL_ARGS, STUDIO_LINUX, WSL_ENV, hasLinux, kernelAnswers, wslExe } from "./windows";
+import { ALREADY_KEPT, orSay, sayHowItGoes } from "./start";
+import { LOOK_EVERY_MS, createKeeperWatch } from "./watch";
+import { KERNEL_ARGS, STUDIO_LINUX, WSL_ENV, hasLinux, installerRuns, kernelAnswers, studiosLinux, wslExe } from "./windows";
 
 /** What Studio is started with to be the keeper. A plain word and no option: the packaged app refuses those (D244). */
 export const KEEPER_WORD = "keeper";
@@ -31,15 +33,55 @@ const keeperArgs = (): string[] => (app.isPackaged ? [KEEPER_WORD] : [app.getApp
 
 const logPath = (): string => join(resolveDataDir(process.env), "logs", "kernel.err.log");
 
-/** Called by the app on Windows. A keeper that already runs takes it as "start the kernel if it ended", and the new one ends. */
-export function startKeeper(): void {
+/** A line of the app's. In the log that "Kernel log" opens, and by the keeper's own rules only the keeper begins a new one. */
+function appSays(line: string): void {
+  openLog(logPath(), Number.POSITIVE_INFINITY)(`${new Date().toISOString()} app: ${line}\n`);
+}
+
+/** A keeper that already runs takes it as "start the kernel if it ended", and the new one ends. */
+function startKeeper(): ChildProcess {
   // An unpackaged run may use a profile of its own, and its keeper then has to as well.
   const args = app.isPackaged ? keeperArgs() : [`--user-data-dir=${app.getPath("userData")}`, ...keeperArgs()];
   const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", windowsHide: true, cwd: dirname(process.execPath) });
-  // In the log that "Kernel log" opens, and by the keeper's own rules only the keeper begins a new one.
-  const write = openLog(logPath(), Number.POSITIVE_INFINITY);
-  sayHowItGoes(child, (line) => write(`${new Date().toISOString()} app: ${line}\n`));
+  sayHowItGoes(child, appSays);
   child.unref();
+  return child;
+}
+
+/** Why the app may not start a keeper by itself now. What isn't known is a reason too: it is looked at again in a moment. */
+async function whyNotNow(goneMs: number): Promise<string | undefined> {
+  if ((await studiosLinux()).state !== "whole") return "Windows doesn't list Studio's Linux as ready";
+  if (await mayBeAtWork(keeperDir(), goneMs)) return "an update of the kernel was cut off, and may still be at work";
+  return (await installerRuns()) === false ? undefined : "Studio may be being installed or uninstalled";
+}
+
+export interface OwnKeeper {
+  /** Called once Studio's Linux is there. From then on the app looks after the keeper. */
+  start(): void;
+  /** The owner opened Studio again. */
+  opened(): void;
+  /** Studio quits, and the keeper goes on. */
+  leave(): void;
+}
+
+/** The app's side of its keeper, on Windows. */
+export function createOwnKeeper(): OwnKeeper {
+  let mine: ChildProcess | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const start = (): void => void (mine = startKeeper());
+  const runs = (): boolean => mine?.pid !== undefined && mine.exitCode === null && mine.signalCode === null;
+  const watch = createKeeperWatch({ gone: async () => !runs() && (await noKeeper(keeperDir())), held: whyNotNow, start, log: appSays });
+  return {
+    start: () => {
+      start();
+      timer ??= setInterval(() => void watch.look(), LOOK_EVERY_MS);
+    },
+    opened: watch.opened,
+    leave: () => {
+      watch.stop();
+      clearInterval(timer);
+    },
+  };
 }
 
 /** The keeper starts with the owner's sign-in, for this user only. A choice the owner made in Windows' own list stays. */
@@ -94,6 +136,10 @@ export async function runKeeper(): Promise<void> {
     log(`the keeper failed (${err.name}) and ends. Opening Studio starts it again`);
     app.exit(1);
   });
+  await orSay(() => keep(dir, write, log), log, () => app.exit(1));
+}
+
+async function keep(dir: string, write: (text: string | Buffer) => void, log: (line: string) => void): Promise<void> {
   await app.whenReady();
 
   if (!(await hasLinux())) {

@@ -20,7 +20,7 @@ import type { KernelFolder } from "./update";
 /** Beside `LINUX_FILE`: its checksum, and which build of the kernel is in it. `scripts/package-windows.mjs` writes it. */
 export const LINUX_ABOUT = "studio-linux.json";
 const STALLED_MS = 180_000;
-const SCRIPT_WITHIN_MS = 300_000;
+export const SCRIPT_WITHIN_MS = 300_000;
 const SUM = /^[0-9a-f]{64}$/;
 
 export interface CameWith {

@@ -53,6 +53,19 @@ export async function hasLinux(): Promise<boolean> {
   return state === "whole" || state === "unknown";
 }
 
+/**
+ * Studio's installer and uninstaller, in what `tasklist.exe` prints. An uninstaller runs as a copy of itself, `Un_A.exe`
+ * for every program's, and an update runs the old one as `old-uninstaller.exe`. Waiting for another program's does no harm.
+ */
+export const installerIn = (list: string): boolean => /^"(Loomwright-Studio-Setup[^"]*|Uninstall Loomwright Studio|old-uninstaller|Un_[A-Z]|Au_)\.exe"/im.test(list);
+
+/** Whether Studio is being installed, updated or uninstalled now. Undefined: Windows didn't answer. */
+export function installerRuns(): Promise<boolean | undefined> {
+  return new Promise((done) => {
+    execFile(system("tasklist.exe"), ["/FO", "CSV", "/NH"], { encoding: "utf8", timeout: 20_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => done(err === null && stdout.includes('"') ? installerIn(stdout) : undefined));
+  });
+}
+
 const REACHED_WITHIN_MS = 30_000;
 
 /**

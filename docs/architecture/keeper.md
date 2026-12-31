@@ -10,7 +10,19 @@ It is the same program as the app, started with the word `keeper`. It has no win
 - **One at a time.** A second one ends. If the kernel had ended for good, the first then tries it once more.
 - **Quitting Studio** doesn't end it. When the keeper ends, however hard, the kernel's pipe closes and the kernel stops too.
 - **Without Studio's Linux** (`LoomwrightStudio` in WSL), or with one that isn't whole, it says so in the log and ends. [The first start](windows-setup.md) brings it in. It reads that from the registry, because `wsl.exe` offers to install WSL where it is missing.
-- **If the keeper itself fails,** nothing starts it until Studio is opened or the owner signs in again.
+- **If the keeper itself ends,** the open app starts it again ([below](#when-the-keeper-ends-by-itself)). With Studio closed nothing does, until it is opened or the owner signs in again.
+
+## When the keeper ends by itself
+
+While Studio is open it looks every 5 seconds whether a keeper is there (`watch.ts`). After 10 seconds without one it starts one, and the log says so.
+
+- **Never two.** The keeper's own lock ends the second.
+- **At most five times,** after longer and longer waits (half a minute, then 2, 5, 15 and 30). A keeper that worked for ten minutes makes it count anew, and so does opening Studio again.
+- **A kernel that the owner or the kernel itself stopped stays stopped:** its keeper is still there, and only a missing keeper is started.
+- **Not while Studio is installed, updated or uninstalled,** which it knows by the names of the programs that run. Not for five minutes after an update of the kernel was cut off, because its script may still be at work in Linux. Not when Windows doesn't list Studio's Linux as ready, or doesn't answer.
+- **Not once Studio quits.**
+- **A keeper ended in Task Manager counts as one that ended by itself.** Windows doesn't say who ended it. To end it for good, quit Studio first.
+- **A keeper that hangs isn't replaced:** it is still there.
 
 ## The kernel's life
 
@@ -56,7 +68,7 @@ As [the host's page](host.md) asks. Electron can't say everything, and what it c
 
 The kernel's own lines and the keeper's (`keeper:`) go to `.loomwright-studio\logs\kernel.err.log` in the owner's home folder, which "Kernel log" opens. Past 5 MB it is kept as `kernel.err.log.1` and a new one begins.
 
-Studio's window adds lines of its own (`app:`): each time it starts a keeper, and how that one ended while Studio was open. "Ended, because one already runs" is the usual one when Studio is opened again. A keeper that is started and never says `keeper:` ended before its first line, and its number is then all there is. With no `app:` line, Studio didn't start one.
+Studio's window adds lines of its own (`app:`): each time it starts a keeper, and how that one ended while Studio was open. "Ended, because one already runs" is the usual one when Studio is opened again. A keeper that fails on its way says `the keeper failed` with Windows' own word for it. One that never says `keeper:` ended before it could write, and its number is then all there is. With no `app:` line, Studio didn't start one.
 
 ## Tests
 

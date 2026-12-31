@@ -2,7 +2,7 @@
 // runs on GitHub's Windows machine with the real kernel (`scripts/windows-proof/keeper.mjs`).
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { windowsKernelPlace } from "../kernel-place";
-import { DOOR_FILENAME, askKeeper, askUpdate, openDoor } from "./door";
+import { DOOR_FILENAME, askKeeper, askUpdate, noKeeper, openDoor } from "./door";
 import type { KeeperAnswer } from "./door";
 import { KEYS_FILENAME, lockSaved, openSavedKeys } from "./keys";
 import type { Cipher } from "./keys";
@@ -19,8 +19,9 @@ import { openLog } from "./log";
 import { createComputerReader, createPowerReader } from "./readings";
 import { END_WITHIN_MS, READY_WITHIN_MS, REST_ANSWER_MS, START_EVERY_MS, createKernelRun } from "./run";
 import type { KernelProcess, RunDeps } from "./run";
-import { ALREADY_KEPT, sayHowItGoes } from "./start";
-import { kernelAnswers, linuxIn } from "./windows";
+import { ALREADY_KEPT, orSay, sayHowItGoes } from "./start";
+import { GONE_FOR_MS, LOOK_EVERY_MS, STEADY_MS, WAITS_MS, createKeeperWatch } from "./watch";
+import { installerIn, kernelAnswers, linuxIn } from "./windows";
 
 let dir: string;
 let logged: string[];
@@ -512,5 +513,164 @@ describe("what the app says about the keeper it starts", () => {
     sayHowItGoes(child, log);
     await new Promise((done) => child.once("error", done));
     expect(logged).toEqual(["the keeper could not be started (ENOENT)"]);
+  });
+});
+
+describe("a keeper that fails on its way", () => {
+  it("says why without the owner's folder, and ends as failed", async () => {
+    const end = vi.fn();
+    const refused = Object.assign(new Error("EPERM: operation not permitted, rename 'C:\\\\Users\\\\made-up\\\\door.json'"), { code: "EPERM", syscall: "rename" });
+    await orSay(() => Promise.reject(refused), log, end);
+    expect(logged).toEqual(["the keeper failed (EPERM, rename) and ends"]);
+    expect(end).toHaveBeenCalledOnce();
+  });
+
+  it("says nothing when all goes well", async () => {
+    const end = vi.fn();
+    await orSay(() => Promise.resolve(), log, end);
+    expect(logged).toEqual([]);
+    expect(end).not.toHaveBeenCalled();
+  });
+});
+
+describe("whether a keeper is there", () => {
+  it("is not, without a door, with a damaged one, and with one that nothing listens behind", async () => {
+    expect(await noKeeper(dir)).toBe(true);
+    writeFileSync(join(dir, DOOR_FILENAME), "{ha");
+    expect(await noKeeper(dir)).toBe(true);
+    writeFileSync(join(dir, DOOR_FILENAME), JSON.stringify({ name: join(dir, "nobody.sock"), code: "x" }));
+    expect(await noKeeper(dir)).toBe(true);
+    const door = await openDoor(dir, () => ({ state: "starting" }));
+    await new Promise((done) => door.close(done));
+    expect(await noKeeper(dir)).toBe(true);
+  });
+
+  it("is, also when its kernel is stopped, and when its file can't be read now", async () => {
+    const door = await openDoor(dir, () => ({ state: "stopped" }));
+    expect(await noKeeper(dir)).toBe(false);
+    door.close();
+    rmSync(join(dir, DOOR_FILENAME));
+    mkdirSync(join(dir, DOOR_FILENAME)); // reading a folder fails with another word than "not there"
+    expect(await noKeeper(dir)).toBe(false);
+  });
+});
+
+describe("the app looks after its keeper", () => {
+  let time: number;
+  let there: boolean;
+  let why: string | undefined;
+  let starts: number[];
+  let onStart: () => void;
+  const watching = (held: (goneMs: number) => Promise<string | undefined> = async () => why) =>
+    createKeeperWatch({ gone: async () => !there, held, start: () => (starts.push(time), onStart()), log, now: () => time });
+  const passes = async (watch: ReturnType<typeof watching>, ms: number): Promise<void> => {
+    for (const until = time + ms; time < until; time += LOOK_EVERY_MS) await watch.look();
+  };
+  beforeEach(() => {
+    time = 1_000_000;
+    there = true;
+    why = undefined;
+    starts = [];
+    onStart = () => undefined;
+  });
+
+  it("starts one that ended by itself, once, and says so", async () => {
+    const watch = watching();
+    onStart = () => (there = true);
+    await passes(watch, 60_000);
+    expect(starts).toEqual([]);
+    there = false;
+    const ended = time;
+    await passes(watch, 60_000);
+    expect(starts).toEqual([ended + GONE_FOR_MS]);
+    expect(logged).toEqual([`no keeper runs, so it is started again (1 of ${WAITS_MS.length})`]);
+  });
+
+  it("doesn't take a short moment without one for its end", async () => {
+    const watch = watching();
+    there = false;
+    await watch.look();
+    time += LOOK_EVERY_MS;
+    await watch.look();
+    there = true;
+    time += LOOK_EVERY_MS;
+    await watch.look();
+    there = false;
+    time += LOOK_EVERY_MS;
+    await watch.look();
+    expect(starts).toEqual([]);
+  });
+
+  it("waits longer each time and then stops, until the owner opens Studio again", async () => {
+    const watch = watching();
+    there = false;
+    await passes(watch, 3 * 60 * 60_000);
+    expect(starts).toHaveLength(WAITS_MS.length);
+    starts.slice(1).forEach((at, i) => expect(at - starts[i]!).toBeGreaterThanOrEqual(WAITS_MS[i]!));
+    expect(logged.at(-1)).toContain("not started again by itself");
+    expect(logged).toHaveLength(WAITS_MS.length + 1);
+    watch.opened();
+    await passes(watch, 20_000);
+    expect(starts).toHaveLength(WAITS_MS.length + 1);
+  });
+
+  it("counts anew only after one that worked for a while", async () => {
+    const watch = watching();
+    onStart = () => (there = true);
+    for (let i = 0; i < 20; i++) {
+      there = false;
+      await passes(watch, 35 * 60_000);
+      if (i < 3) there = false;
+    }
+    // Each was there for more than ten minutes, so the limit is never reached.
+    expect(starts).toHaveLength(20);
+    starts = [];
+    onStart = () => undefined;
+    for (let i = 0; i < 40; i++) {
+      there = false;
+      await passes(watch, 10 * 60_000);
+      there = true;
+      await passes(watch, STEADY_MS / 2);
+    }
+    expect(starts).toHaveLength(WAITS_MS.length);
+  });
+
+  it("starts none while something forbids it, says why once, and starts it afterwards", async () => {
+    const watch = watching();
+    there = false;
+    why = "Studio may be being installed or uninstalled";
+    await passes(watch, 5 * 60_000);
+    expect(starts).toEqual([]);
+    expect(logged).toEqual([`no keeper runs, and none is started now: ${why}`]);
+    why = undefined;
+    await watch.look();
+    expect(starts).toHaveLength(1);
+  });
+
+  it("starts none once Studio quits, also when it was just looking", async () => {
+    let answer: (why: undefined) => void = () => undefined;
+    const watch = watching(() => new Promise((done) => (answer = done)));
+    there = false;
+    await watch.look();
+    time += GONE_FOR_MS;
+    const looking = watch.look();
+    await vi.waitFor(() => expect(answer).not.toBeUndefined());
+    await new Promise((done) => setImmediate(done));
+    await watch.look(); // a second look at the same time does nothing
+    watch.stop();
+    answer(undefined);
+    await looking;
+    await passes(watch, 60_000);
+    expect(starts).toEqual([]);
+  });
+});
+
+describe("Studio's installer in Windows' list", () => {
+  const line = (name: string): string => `"System","4","Services","0","148 K"\r\n"${name}","9","Console","1","9,000 K"\r\n`;
+  it.each(["Loomwright-Studio-Setup.exe", "Loomwright-Studio-Setup-own-use (1).exe", "Un_A.exe", "Uninstall Loomwright Studio.exe", "old-uninstaller.exe"])("knows %s", (name) => {
+    expect(installerIn(line(name))).toBe(true);
+  });
+  it("and doesn't take Studio itself for it", () => {
+    expect(installerIn(line("Loomwright Studio.exe"))).toBe(false);
   });
 });

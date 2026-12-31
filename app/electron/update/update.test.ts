@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { KernelUpdate } from "../../src/api/contract";
-import { readSaved } from "./index";
+import { UPDATE_FILENAME, mayBeAtWork, readSaved } from "./index";
 import { BACK, CLEAN, KEEPS_CLAUDE, LINUX_ABOUT, SWAP, cameWith } from "./linux";
 import { ASK_EVERY_MS, STARTING_MS, createUpdate } from "./update";
 import type { KernelFolder, SavedUpdate, UpdateDeps } from "./update";
@@ -291,5 +291,18 @@ describe.skipIf(process.platform === "win32")("the scripts", () => {
     writeFileSync(join(tool, "claude"), "made up");
     run(SWAP);
     expect(read(at("claude"))).toBe("made up");
+  });
+});
+
+describe("an update that was cut off", () => {
+  it("may still be at work in Linux for five minutes, and only one that was changing the kernel", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "update-"));
+    expect(await mayBeAtWork(dir, 0)).toBe(false);
+    writeFileSync(join(dir, UPDATE_FILENAME), JSON.stringify({ build: "b", at: "changing" }));
+    expect(await mayBeAtWork(dir, 299_000)).toBe(true);
+    expect(await mayBeAtWork(dir, 300_000)).toBe(false);
+    writeFileSync(join(dir, UPDATE_FILENAME), JSON.stringify({ build: "b", at: "interrupted" }));
+    expect(await mayBeAtWork(dir, 0)).toBe(false);
+    rmSync(dir, { recursive: true });
   });
 });

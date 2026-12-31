@@ -222,6 +222,9 @@ async function check() {
   start(entry().usual);
   await press("OK", "1-windows-asks");
   await press("OK", "1-windows-asks-running");
+  // By these names an open Studio knows that it must not start a keeper now (`installerIn` in electron/keeper/windows.ts).
+  const uninstaller = execFileSync("tasklist.exe", ["/FO", "CSV", "/NH"], { encoding: "utf8" });
+  expect("the uninstaller has a name that Studio knows", /^"(Uninstall Loomwright Studio|Un_[A-Z]|Au_)\.exe"/im.test(uninstaller), true);
   const question = await press("Cancel", "2-keep");
   expect("the first question says what is removed", question.includes("Uninstalling removes the app, its shortcuts and its start with Windows."), true);
   await step("after Cancel the keeper is back", 150, () => until(async () => (await keeper())?.state === "running"));

@@ -89,8 +89,9 @@ async function check() {
   endHard(keptBy);
   await step("the log says how it ended", 20, () => until(() => said().includes(`app: the keeper with process ${keptBy} ended (1)`)));
   await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) === ""));
-  spawn(exe, ["keeper"], { stdio: "ignore", detached: true }).unref();
-  const first = await step("the keeper is back", 120, () => running(fresh.pid));
+  // Studio is still open, and nobody but Studio starts one here.
+  const first = await step("Studio starts a keeper again by itself", 120, () => running(fresh.pid));
+  expect("the log says so", said().includes("app: no keeper runs, so it is started again (1 of"), true);
   expect("the key saved just before is there", await hasKey(first), true);
   expect("with the same token", first.token === fresh.token, true);
 
@@ -142,6 +143,19 @@ async function check() {
   await finish("wsl.exe", ["--shutdown"]);
   const again = await step("the kernel is back after Linux was shut down", 120, () => running(`${signedIn.pid} before`));
   expect("still one keeper", studios().keeper.length, 1);
+
+  // As the app does all the time while it is open: Windows refuses to replace a file that is being read.
+  const door = join(PROFILE, "keeper", "door.json");
+  const readers = [1, 2, 3].map(() => spawn(process.execPath, ["-e", `const { readFileSync } = require("node:fs"); for (;;) try { readFileSync(${JSON.stringify(door)}); } catch {}`], { stdio: "ignore" }));
+  await sleep(1000);
+  for (let i = 0; i < 10; i++) {
+    const before = readFileSync(door, "utf8");
+    endHard(studios().keeper[0]);
+    spawn(exe, ["keeper"], { stdio: "ignore", detached: true }).unref();
+    await step(`a keeper starts while its file is being read (${i + 1} of 10)`, 60, () => until(() => { try { return readFileSync(door, "utf8") !== before && studios().keeper.length === 1; } catch { return false; } }));
+  }
+  readers.forEach((reader) => reader.kill());
+  await step("and the kernel is back", 120, () => running(again.pid));
 
   const { token } = again;
   expect("no file in Linux holds the token", await inLinux(["grep", "-rlF", "-f", "-", "/home", "/tmp", "/var", "/root", "/etc"], { input: `${token}\n`, fine: [0, 1] }), "");
