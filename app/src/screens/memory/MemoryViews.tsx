@@ -317,13 +317,16 @@ interface FileViewProps {
   readonly onRetry: () => void;
   /** A skill file's Delete (D52), which asks first; no other file has one. */
   readonly onDelete?: () => void;
+  /** A kept copy's Restore (D322); no other file has one. */
+  readonly onRestore?: (() => void) | undefined;
+  readonly restoring?: boolean;
   /** A delete is on its way to the kernel. */
   readonly deleting?: boolean;
   /** Why the last delete did not go through, in words; nothing was deleted. */
   readonly deleteError?: Told | undefined;
 }
 
-export function FileView({ path, dataDir, home, entry, file, readError, offline, now, editRef, onEdit, onRetry, onDelete, deleting = false, deleteError }: FileViewProps) {
+export function FileView({ path, dataDir, home, entry, file, readError, offline, now, editRef, onEdit, onRetry, onDelete, onRestore, restoring = false, deleting = false, deleteError }: FileViewProps) {
   const folder = folderOf(path);
   const size = entry === undefined ? (file === undefined ? undefined : bytesOf(file.content)) : entry.size;
   return (
@@ -337,6 +340,11 @@ export function FileView({ path, dataDir, home, entry, file, readError, offline,
         <Button variant="primary" size="row" data-testid={IDS.edit} ref={editRef} disabled={offline || file === undefined || deleting} onClick={onEdit}>
           Edit
         </Button>
+        {onRestore === undefined ? null : (
+          <Button variant="secondary" size="row" data-testid={IDS.restore} disabled={offline || file === undefined || deleting} loading={restoring} onClick={onRestore}>
+            Restore
+          </Button>
+        )}
         {onDelete === undefined || !isSkillPath(path) ? null : (
           <Button variant="secondary" size="row" data-testid={IDS.delete} disabled={offline || file === undefined} loading={deleting} onClick={onDelete}>
             Delete

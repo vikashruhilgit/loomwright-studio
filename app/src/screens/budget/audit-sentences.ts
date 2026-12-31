@@ -578,6 +578,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     // The owner's skill delete (D52) records `deleted: true` and the backup the kernel kept, so a wrong delete can be undone.
     if (fields(p).deleted === true) return `${g("path") ?? "A memory file"} was deleted${withText(g("by"), " by ")}${withText(g("backup"), "; a copy is kept at memory/")}.`;
+    // D322: the owner put a deleted skill back; `backup` is the newer file they agreed to replace.
+    if (fields(p).restored === true) return `${g("path") ?? "A memory file"} was restored${withText(g("by"), " by ")}${withText(g("backup"), "; the file it replaced is kept at memory/")}.`;
     return `${g("path") ?? "A memory file"} was updated${withText(g("by"), " by ")}.`;
   },
   notification_created: (p) => {

@@ -255,6 +255,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
   { method: "PUT", path: "/memory/file", origin: "p7-item-06" },
   { method: "DELETE", path: "/memory/file", origin: "d52" },
+  { method: "POST", path: "/memory/file/restore", origin: "d322" },
   { method: "GET", path: "/budget/usage", origin: "p7-item-07" },
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/budget/alerts", origin: "d161" },
