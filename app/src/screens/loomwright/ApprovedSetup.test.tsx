@@ -2,11 +2,12 @@
 // The approved setup (D317): what the page reads and when, what it folds, what it says can't be approved, that only its own
 // button approves and with exactly what was read, and what it says afterwards.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ApprovedSetupOpenResponse, ApprovedSetupResponse, ApprovedSetupTurnOffResponse, SetupReviewChange } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { change, line, read } from "../approvals/setup-fixture";
+import { IDLE_POLL_MS } from "./cockpit-api";
 import { LoomwrightScreen } from "./LoomwrightScreen";
 import { coveredWords, leftovers, lookTwice, planOf, projectGroup, rowsOf, sharedGroups, standing, turnOffAsks, whyNot } from "./approved-setup";
 import { refused } from "./test-fixtures";
@@ -291,6 +292,23 @@ describe("turning it off (D334)", () => {
     m.state.view = { ...OFF, turned_off_at: null };
     fireEvent.click(await screen.findByTestId("approved-setup-approve"));
     expect((await screen.findByTestId("approved-setup-ended")).textContent).toContain("Approved at");
+  });
+
+  it("turned off outside Studio, the open page says so and no longer that the setup is covered, and reads nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const m = mountOn({ ...VIEW });
+    fireEvent.click(await screen.findByTestId("approved-setup-approve"));
+    await screen.findByTestId("approved-setup-ended");
+    const read = m.opened.length;
+    m.state.view = { ...OFF, turned_off_at: null, approvals: ON.approvals, press: m.state.view.press };
+    // The page's own next read brings it: an open page reads again by itself.
+    await act(() => vi.advanceTimersByTimeAsync(IDLE_POLL_MS));
+    const off = await screen.findByTestId("approved-setup-off");
+    expect(off.textContent).toBe("The check is offIt was turned off. A changed setup doesn't stop a run.");
+    expect(screen.queryByTestId("approved-setup-ended")).toBeNull();
+    expect(button("approved-setup-again").textContent).toBe("See what it covers");
+    expect(m.opened).toHaveLength(read);
   });
 
   it("names the runs that stay stopped, one and more", async () => {

@@ -404,6 +404,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `Loomwright recorded your approval of the setup${where}${g("how") === "update" ? ", given with Update Loomwright" : ""}.`;
   },
   approval_setup_off: () => "You turned the approved setup off, for every project.",
+  approval_setup_stays: () => "What had stopped for a changed setup when it was turned off stays stopped until you resume it.",
   approval_setup_matches: () => "A project's setup was read and is already approved.",
   approval_setup_sent: () => "Studio asked Loomwright to record your approval of a project's setup.",
   approval_setup_resumed: (p) => {

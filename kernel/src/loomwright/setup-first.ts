@@ -27,7 +27,7 @@ import type { SetupHow } from "../approvals/setup-state.js";
 import { crewCheckouts } from "../gui/paused-runs.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
-import { closeSetupCards, rereadSetupCards, runsOnSetupCards } from "./setup-card.js";
+import { closeSetupCards, rereadSetupCards, runsStoppedForSetup } from "./setup-card.js";
 import type { SetupPressDeps } from "./setup-card.js";
 import type { SetupLines, SetupRefusal, SetupReview, SetupReviewRead, SetupRevokeRefusal } from "./setup-review-parse.js";
 import { setupReviewsOf } from "./setup-review.js";
@@ -165,7 +165,7 @@ export interface ApprovedSetupView {
   readonly turning_off: boolean;
   /** When the owner turned it off in Studio, while it is off and nothing was approved since. */
   readonly turned_off_at: string | null;
-  /** How many runs wait on a card for a changed setup. */
+  /** How many runs are stopped for a changed setup. */
   readonly stopped_runs: number;
 }
 
@@ -195,7 +195,7 @@ export function approvedSetupView(store: Store, reviews: SetupReviews): Approved
     can_turn_off: reviews.canTurnOff,
     turning_off: memoryOf(store).turningOff,
     turned_off_at: !on && approvals[0]?.how === "off" ? approvals[0].at : null,
-    stopped_runs: on ? runsOnSetupCards(store) : 0,
+    stopped_runs: on ? runsStoppedForSetup(store) : 0,
   };
 }
 

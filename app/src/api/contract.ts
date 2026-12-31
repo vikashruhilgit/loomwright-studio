@@ -7779,7 +7779,7 @@ export interface ApprovedSetupResponse {
   readonly turning_off: boolean;
   /** When the owner turned it off here, while it is off and nothing was approved since. */
   readonly turned_off_at: IsoTime | null;
-  /** Runs that wait on a card for a changed setup. */
+  /** Runs that are stopped for a changed setup. */
   readonly stopped_runs: number;
 }
 

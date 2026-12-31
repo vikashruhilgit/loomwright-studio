@@ -19,11 +19,11 @@ import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import { SETUP_REFUSED } from "../src/automate/setup-stop.js";
 import * as setupCards from "../src/loomwright/setup-card.js";
-import { turnOffSetup } from "../src/loomwright/setup-first.js";
-import { pendingSetupCards, setupCardsDue, setupPass, setupStopHeld } from "../src/loomwright/setup-card.js";
+import { approvedSetupView, turnOffSetup } from "../src/loomwright/setup-first.js";
+import { pendingSetupCards, rereadSetupCards, setupCardsDue, setupPass, setupStopHeld } from "../src/loomwright/setup-card.js";
 import type { SetupCard, SetupCardDeps } from "../src/loomwright/setup-card.js";
 import { parseSetupApproval } from "../src/loomwright/setup-review-parse.js";
-import { APPROVED_SETUP_FILE, registerSetupReviews } from "../src/loomwright/setup-review.js";
+import { APPROVED_SETUP_FILE, registerSetupReviews, setupReviewsOf } from "../src/loomwright/setup-review.js";
 import { enqueueEvent } from "../src/loop/index.js";
 import { removeSavedWorkspace, restoreSavedWorkspace } from "../src/console/workspaces.js";
 import { engageKillSwitch, releaseKillSwitch } from "../src/api/kill-switch.js";
@@ -315,6 +315,67 @@ describe("the card", () => {
     // Another stop of that run is another matter.
     expect(held("2026-12-30T12:00:00Z")).toBe(false);
     expect(await press("approve", id, { review_id: ID })).toMatchObject({ status: 409 });
+  });
+
+  it("turned on again with that run still stopped: no card, no notice, and an approval starts it no more (D334)", async () => {
+    await opened();
+    const at = "2026-12-30T11:00:00Z";
+    const notices = (): unknown => store.prepare("SELECT count(*) FROM notifications").pluck().get();
+    await turnOffSetup(deps());
+    // The first approval is recorded and the project still differs, as in the middle of the owner's press.
+    writeFileSync(join(tmp, "home", APPROVED_SETUP_FILE), "{}");
+    const before = notices();
+    await pass();
+    expect(cards()).toEqual([]);
+    setReview(doc(NOTHING));
+    rereadSetupCards(store, new Date(now));
+    await pass();
+    await pass();
+    expect(queued()).toEqual([]);
+    expect(notices()).toBe(before);
+    now += 24 * 60 * 60_000;
+    expect(setupStopHeld(store, RUN, null, { why: "drift", at }, new Date(now))).toBe(true);
+    // Once the owner resumed it and it stopped anew, it asks like any other.
+    writeRun(refusedRun("drift", "2026-12-31T11:00:00Z"));
+    setReview(doc());
+    await pass();
+    expect(cards()).toHaveLength(1);
+  });
+
+  it("a stop without a card yet is counted and stays the owner's too, also one that comes just after (D334)", async () => {
+    writeRun(refusedRun());
+    const count = (): number => approvedSetupView(store, setupReviewsOf(store)!).stopped_runs;
+    expect(count()).toBe(1);
+    await turnOffSetup(deps());
+    writeRun(refusedRun("drift", "2026-12-30T11:20:00Z", `${RUN}b`), `${RUN}b`);
+    await pass();
+    now += 24 * 60 * 60_000;
+    expect(setupStopHeld(store, RUN, null, { why: "drift", at: "2026-12-30T11:00:00Z" }, new Date(now))).toBe(true);
+    expect(setupStopHeld(store, `${RUN}b`, null, { why: "drift", at: "2026-12-30T11:20:00Z" }, new Date(now))).toBe(true);
+    expect(calls("review")).toEqual([]);
+    // Said once, however often it is looked at; and a session reads no run's name in it.
+    const said = store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'approval_setup_stays'").pluck();
+    const times = said.all().length;
+    await pass();
+    expect(said.all()).toHaveLength(times);
+    for (const p of said.all()) expect(JSON.stringify(eventForSession({ kind: "approval_setup_stays", payload: JSON.parse(p) as unknown }))).not.toContain(RUN);
+  });
+
+  it("a run the owner had approved before it was turned off still goes on (D334)", async () => {
+    const id = await opened();
+    expect(await press("approve", id, { review_id: ID })).toMatchObject({ body: { outcome: "recorded" } });
+    await turnOffSetup(deps());
+    await pass();
+    expect(queued()).toEqual([RUN]);
+  });
+
+  it("turned off while a pass reads: no card and no notice, also when that read fails (D334)", async () => {
+    writeRun(refusedRun());
+    const reading = pass();
+    rmSync(join(tmp, "home", APPROVED_SETUP_FILE));
+    await reading;
+    expect(cards()).toEqual([]);
+    expect(store.prepare("SELECT count(*) FROM notifications").pluck().get()).toBe(0);
   });
 
   it("turned off outside Studio: the next look closes the card in the same way (D334)", async () => {

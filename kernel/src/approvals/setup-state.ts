@@ -20,6 +20,8 @@ export const SETUP_SENT = "approval_setup_sent";
 
 /** D334: the owner turned the approved setup off, for every project. */
 export const SETUP_OFF = "approval_setup_off";
+/** D334: stops that were there when it went off. Each stays until the owner resumes it, also once the check is on again. */
+export const SETUP_STAYS = "approval_setup_stays";
 
 /** Which press an approval was: the first one, the same step for some projects, a card, or Update Loomwright. */
 export type SetupHow = "first" | "projects" | "card" | "update";
