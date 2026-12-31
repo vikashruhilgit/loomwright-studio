@@ -45,7 +45,8 @@ export async function openDoor(dir: string, answer: (word: DoorWord) => KeeperAn
     server.once("error", fail);
     server.listen(name, done);
   });
-  await writeAtomically(join(dir, DOOR_FILENAME), `${JSON.stringify({ name, code })}\n`);
+  // The app asks at this very moment and has the old one open. That one leads to a keeper that is gone.
+  await writeAtomically(join(dir, DOOR_FILENAME), `${JSON.stringify({ name, code })}\n`, { aside: true });
   return server;
 }
 

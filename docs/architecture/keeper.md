@@ -50,6 +50,7 @@ The keeper runs `/opt/studio/start` as root through `wsl.exe`. That closes Linux
 `windowsKernelPlace` asks the keeper over a named pipe, and gets the port and the token together. Neither is ever in a file. `door.json` in the keeper's folder has only the pipe's name and a code, both new with each start:
 
 - **Another user of the PC** can't read that file. Windows lets them listen on such a pipe but not write to it, and the keeper says nothing until it is asked. Tried with a second, ordinary user: the file, asking, and opening the pipe as their own were all refused, and listening gave nothing.
+- **A new keeper moves the old `door.json` aside** when the app is reading it at that moment, because Windows doesn't let it be replaced then. For that instant there is none, which is true: the old keeper is gone. A program that lets nobody move the file is waited for, for ten seconds.
 - **The answer carries the code,** so the app never takes another program's pipe for the keeper's.
 
 ## What it tells the kernel

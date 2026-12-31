@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -28,6 +28,45 @@ describe("replacing a file", () => {
     const move = vi.fn().mockRejectedValue(refused(code));
     await expect(replaceFile("a", "b", { windows, move, wait: async () => undefined })).rejects.toThrow(code);
     expect(move).toHaveBeenCalledOnce();
+  });
+
+  /** Windows' rule, played with real files: a file in `open` can be moved away, but not replaced. */
+  const played = (open: Set<string>, holds = false) => async (from: string, to: string): Promise<void> => {
+    if (open.has(to) || (holds && open.has(from))) throw refused("EPERM");
+    renameSync(from, to);
+    if (open.delete(from)) open.add(to);
+  };
+
+  it("moves the old one aside when it is never let go, and leaves nothing behind", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "write-"));
+    const [from, to] = [join(dir, "new"), join(dir, "door")];
+    const wait = vi.fn(async () => undefined);
+    for (const aside of [false, true]) {
+      writeFileSync(from, "new");
+      writeFileSync(to, "old");
+      const going = replaceFile(from, to, { windows: true, move: played(new Set([to])), wait }, aside);
+      if (!aside) await expect(going).rejects.toThrow("EPERM");
+      else {
+        wait.mockClear();
+        await going;
+      }
+    }
+    expect(wait).not.toHaveBeenCalled();
+    expect([readdirSync(dir), readFileSync(to, "utf8")]).toEqual([["door"], "new"]);
+    rmSync(dir, { recursive: true });
+  });
+
+  it("waits for a program that doesn't let it be moved either", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "write-"));
+    const [from, to] = [join(dir, "new"), join(dir, "door")];
+    writeFileSync(from, "new");
+    writeFileSync(to, "old");
+    const open = new Set([to]);
+    let waits = 0;
+    await replaceFile(from, to, { windows: true, move: played(open, true), wait: async () => void (++waits === 5 && open.clear()) }, true);
+    expect(waits).toBe(5);
+    expect([readdirSync(dir), readFileSync(to, "utf8")]).toEqual([["door"], "new"]);
+    rmSync(dir, { recursive: true });
   });
 
   it("leaves the new text and no other file", async () => {
