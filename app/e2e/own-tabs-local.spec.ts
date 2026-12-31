@@ -3,6 +3,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
+import { createServer as createNet } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,8 @@ import type { ElectronApplication, Page } from "@playwright/test";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
+import type { OwnerBrowser } from "../electron/browser/owner-browser";
+import { OWN_TABS_TEST_HANDLE } from "../electron/browser/test-seam";
 import { browserScene } from "./fixtures/browser-page";
 import { startOwnPages } from "./fixtures/own-pages";
 import type { OwnPages } from "./fixtures/own-pages";
@@ -33,6 +36,14 @@ const program = (): Server =>
   createServer((req, res) => {
     asked.push(String(req.url));
     if (req.url === "/on") return void res.writeHead(302, { Location: "http://one.test/next" }).end();
+    // Ways a page leads on, each to a site that is there and to one that isn't.
+    const [, way, to] = /^\/(answer|form|header|script|tag)\/(one|none)$/.exec(String(req.url)) ?? [];
+    const on = `http://${to}.test/next`;
+    if (way === "answer" || (way === "form" && req.method === "POST")) return void res.writeHead(way === "form" ? 307 : 302, { Location: on }).end();
+    if (way !== undefined) return void res.writeHead(200, { "Content-Type": "text/html", ...(way === "header" ? { Refresh: `0; url=${on}` } : {}) }).end(`<!doctype html><title>Way ${way}</title>${{ form: `<form method="post"></form><script>document.forms[0].submit()</script>`, script: `<script>location.replace(${JSON.stringify(on)})</script>`, tag: `<meta http-equiv="refresh" content="0; url=${on}">` }[way] ?? ""}`);
+    if (req.url === "/leaves") return void res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><title>Leaves</title><script>
+      addEventListener("pagehide", () => { for (const to of ["/after", "http://one.test/after"]) { fetch(to, { keepalive: true, mode: "no-cors" }); navigator.sendBeacon(to, "x"); } });
+      setInterval(() => fetch("/again").catch(() => undefined), 20);</script>`);
     res.writeHead(200, { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" }).end(`<!doctype html><title>Program ${req.url}</title><h1>Mine</h1>
       <a id="web" href="http://one.test/next" style="display:block;height:36px">web</a>`);
   }).on("upgrade", (req, socket) => {
@@ -162,4 +173,83 @@ test("Studio's own address is refused, and one where nothing answers says so and
   await listen(site, port);
   await page.getByTestId("own-trouble").getByRole("button", { name: "Try again" }).click();
   await expect(tab("Program /")).toBeVisible();
+});
+
+/** What the main process saw of every page: its own events in their order, and each address that stood in a tab of this computer. */
+async function watch(): Promise<() => Promise<{ readonly failed: string[]; readonly stood: string[]; readonly order: string[] }>> {
+  await app.evaluate(({ app: electron }, handle) => {
+    const own = (globalThis as unknown as Record<string, OwnerBrowser>)[handle] as OwnerBrowser;
+    const seen = { failed: [] as string[], stood: [] as string[], order: [] as string[] };
+    (globalThis as unknown as Record<string, unknown>).seen = seen;
+    const web = (url: string): boolean => /^https?:/.test(url) && new URL(url).hostname !== "localhost";
+    electron.on("web-contents-created", (_event, contents) => {
+      const look = (): void => {
+        for (const { local, address } of own.state().tabs) if (local === true) seen.stood.push(address);
+      };
+      const local = (): boolean => contents.session !== own.session("own");
+      for (const name of ["will-navigate", "will-redirect", "did-start-navigation"] as const) {
+        contents.on(name as "will-navigate", (event) => {
+          if (local() && web(event.url)) seen.order.push(`${name} ${event.url}`);
+          setImmediate(look);
+        });
+      }
+      for (const name of ["did-fail-provisional-load", "did-fail-load"] as const) {
+        contents.on(name as "did-fail-load", (_failed, _code, _text, url, main) => {
+          if (local() && main && web(url)) seen.failed.push(`${name} ${url}`);
+          setImmediate(look);
+        });
+      }
+      contents.on("did-navigate", () => void setImmediate(look));
+    });
+  }, OWN_TABS_TEST_HANDLE);
+  return () => app.evaluate(() => (globalThis as unknown as Record<string, unknown>).seen as never);
+}
+
+test("however a page of it leads on to the web, its own tab never stands at that address", async () => {
+  const seen = await watch();
+  for (const way of ["answer", "form", "header", "script", "tag"]) {
+    for (const to of ["one", "none"]) {
+      await type(`localhost:${port}/${way}/${to}`);
+      // A page gets a moment to be used first, and Studio may ask before it leads on by itself. Either way its tab stays its own.
+      await page.waitForTimeout(1_200);
+      const { tabs } = await app.evaluate((_electron, handle) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.state() as never, OWN_TABS_TEST_HANDLE) as ReturnType<OwnerBrowser["state"]>;
+      for (const { local, address } of tabs) if (address.includes("one.test") || address.includes("none.test")) expect([way, to, local]).toEqual([way, to, undefined]);
+    }
+  }
+  const { failed, stood, order } = await seen();
+  console.log(`order: ${JSON.stringify(order)}`);
+  // It was led on, and stopped there before anything was asked for or could fail.
+  expect(order.length).toBeGreaterThan(0);
+  expect(stood.length).toBeGreaterThan(0);
+  expect([failed, stood.filter((address) => address !== "" && !address.startsWith(`http://localhost:${port}/`))]).toEqual([[], []]);
+});
+
+test("once its tabs are ended, nothing of its page is asked for any more, neither here nor at the port they went through", async () => {
+  const leaves = async (): Promise<number> => {
+    await type(`localhost:${port}/leaves`);
+    await expect.poll(() => asked.includes("/again")).toBe(true);
+    const way = await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/leaves"))?.session.resolveProxy("http://one.test/") as Promise<string>);
+    return Number(/127\.0\.0\.1:(\d+)$/.exec(way)?.[1]);
+  };
+  // A tab that only closes may still say goodbye. Without that, the rest would show nothing.
+  await leaves();
+  await list().getByRole("button", { name: "Close Leaves" }).click();
+  await expect.poll(() => asked.filter((one) => one === "/after").length).toBeGreaterThan(0);
+
+  const through = await leaves();
+  expect(through).toBeGreaterThan(0);
+  const came: string[] = [];
+  const other = createNet((socket) => {
+    came.push("connected");
+    socket.on("data", (data) => void came.push(data.toString("latin1").split("\r\n")[0] ?? "")).on("error", () => undefined);
+  });
+  await app.evaluate((_electron, handle) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.end("own"), OWN_TABS_TEST_HANDLE);
+  // Another program takes the port as soon as it is free.
+  await expect(async () => {
+    await new Promise<void>((done, no) => other.once("error", no).listen(through, "127.0.0.1", done));
+  }).toPass({ intervals: [5] });
+  const before = asked.length;
+  await page.waitForTimeout(6_000);
+  await new Promise((done) => other.close(done));
+  expect({ here: asked.slice(before), there: came }).toEqual({ here: [], there: [] });
 });
