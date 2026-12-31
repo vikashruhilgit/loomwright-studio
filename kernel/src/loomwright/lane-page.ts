@@ -404,7 +404,7 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
  * Loomwright also reads `held_for_load`; the actor stays `loomwright` (the lane starts by itself, nobody must act, and
  * a new `who` would widen the app's contract) and only the words name the real reason.
  */
-export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null, slotHeld = false): LaneNext | null {
+export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null, slotHeld = false, hasPr = true): LaneNext | null {
   switch (state) {
     case LANE_OWNER_STOPPED_STATE:
       return { who: "owner", words: "You: it stays stopped until you continue it" };
@@ -420,7 +420,7 @@ export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null,
     case "awaiting_input":
       return { who: "owner", words: "You: answer its question" };
     case "awaiting_merge":
-      return { who: "owner", words: "You: review and merge its PR" };
+      return { who: "owner", words: hasPr ? "You: review and merge its PR" : "You: it waits for a merge, but no PR is recorded for it. Look at its last lines" };
     case "awaiting_go":
       return { who: "owner", words: "You: say go" };
     case "scope_hold":
@@ -689,7 +689,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       ended_at: lw?.ended_at ?? null,
       steps: lw?.steps ?? [],
       wave,
-      next: putOffNextOf(tries.get(name)) ?? ownerStopNextOf(ownerStop, continueView) ?? laneNextOf(lw?.owner_stopped === true ? LANE_OWNER_STOPPED_STATE : (lw?.state ?? null), detail?.mode ?? null, lw?.slot_held ?? false),
+      next: putOffNextOf(tries.get(name)) ?? ownerStopNextOf(ownerStop, continueView) ?? laneNextOf(lw?.owner_stopped === true ? LANE_OWNER_STOPPED_STATE : (lw?.state ?? null), detail?.mode ?? null, lw?.slot_held ?? false, (pr ?? wave?.pr ?? null) !== null),
       holds,
       counted_tokens: u?.counted_tokens ?? 0,
       partial: u?.partial ?? false,

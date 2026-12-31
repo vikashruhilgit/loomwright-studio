@@ -498,7 +498,11 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
         <div className="pb-main">
           <PlaybookCrumb parent="Playbooks" current={`playbook #${view.id}`} onBack={back} />
           {playbooks === undefined ? (
-            <Skeleton rows={2} what="this playbook" />
+            error === undefined ? (
+              <Skeleton rows={2} what="this playbook" />
+            ) : (
+              <ErrorCard error={error} onRetry={() => liveStoreFor(api).refetch(shownResource)} />
+            )
           ) : (
             <p className="pb-cap" role="status">
               This playbook is not in the kernel's playbook list.

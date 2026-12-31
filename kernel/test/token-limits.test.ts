@@ -423,7 +423,8 @@ describe("a crash at each point", () => {
     settleStranded(store, env.clock.at);
     answer(true);
     settleStops(store, clock());
-    expect(getBrainMessage(store, older)?.status).toBe("running");
+    // D322: cut off by the restart alone, so it says that. The two that wait at the stop are kept for the answer.
+    expect(getBrainMessage(store, older)).toMatchObject({ status: "failed", detail: expect.stringMatching(/^studio_stopped: /) });
     const resumed: [number, string | undefined][] = [];
     const sessions = {
       startSession: () => Promise.reject(new Error("a second start")),

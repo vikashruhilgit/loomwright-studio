@@ -103,9 +103,9 @@ export interface LookingParams {
   readonly given?: Given;
   /**
    * The message it was asked for in (`brain_messages.id`): what came of it goes back there. Absent: to nobody. A function
-   * writes that message, once the session has started and in the same transaction, so a refusal leaves nothing behind.
+   * writes that message, once the session has started and in the same transaction, so a refusal leaves nothing behind. Null: to nobody.
    */
-  readonly askedIn?: number | (() => number);
+  readonly askedIn?: number | (() => number | null);
 }
 
 export interface LookingDeps {
@@ -623,7 +623,7 @@ const LINKING =
 /** The empty braille cell is a space to its readers. Cleaning a text twice changes nothing more. */
 const withoutHidden = (text: string): string => text.replaceAll("\u2800", " ").replace(HIDING, "$<kept>").replace(MARKS, "$1").replace(LINKING, "$<kept>");
 export const cleanText = (value: unknown): string => (typeof value === "string" ? withoutHidden(value.replace(/\r\n?/g, "\n").replace(CONTROL_BUT_LINES, "")) : "");
-const cleanLine = (value: unknown, max = 2_000): string => cleanText(value).replace(/\s+/g, " ").trim().slice(0, max);
+export const cleanLine = (value: unknown, max = 2_000): string => cleanText(value).replace(/\s+/g, " ").trim().slice(0, max);
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 
 function refusalOf(result: Record<string, unknown>): { readonly refused: true; readonly reason: string; readonly message: string; readonly instead?: readonly string[] } {

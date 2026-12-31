@@ -17,7 +17,8 @@ import { isOwnerSource } from "../brain/context.js";
 import type { ModelRow } from "../detect/models.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool, ContributedToolContext } from "../features/contribution.js";
-import { TASK_MAX } from "./looking.js";
+import { TASK_MAX, cleanLine } from "./looking.js";
+import { askModel, askedFor } from "./model-question.js";
 import { startBrowserTask } from "./start.js";
 
 export const BROWSER_TASK_TOOL_NAME = "kernel_browser_task";
@@ -53,7 +54,7 @@ export const browserTaskTool = (models: () => Promise<readonly ModelRow[]>): Con
       "A page only the owner can see, because they are signed in, can't be read this way: say so instead of trying. " +
       "model: only if the owner's settings let you choose and the task needs it. " +
       "It returns at once with {started, id}. The report comes later as a new message to you: don't wait or poll for it, end your turn. " +
-      "One task for each message of the owner's, and one at a time. If it is refused, tell the owner why in plain words. A site that forbids this stays closed: never suggest a way round.",
+      "One task for each message of the owner's, and one at a time. The owner may have to pick the model first, on a card: then nothing has started yet. If it is refused, tell the owner why in plain words. A site that forbids this stays closed: never suggest a way round.",
     shape: { task: z.string().min(1).max(TASK_MAX), model: z.string().min(1).max(200).optional() },
     handler: async ({ task, model }, ctx) => {
       const { store, sessions, sessionId, now } = ctx;
@@ -63,10 +64,16 @@ export const browserTaskTool = (models: () => Promise<readonly ModelRow[]>): Con
       if (askedIn === undefined) return no("owner_did_not_ask", "A browser task starts only in answer to the owner's own message.");
       const before = store.prepare<[number], number>("SELECT id FROM browser_tasks WHERE asked_message = ? AND session_id IS NOT NULL LIMIT 1").pluck().get(askedIn);
       if (before !== undefined) return { started: false, error: "one_per_message", message: `Task ${before} was already started for this message. Its report comes as a new message.` };
-      const answer = await startBrowserTask({ store, sessions: { startSession: sessions.startSession.bind(sessions), stopSession: (id) => sessions.stopSession(id) }, now }, { agent, session: sessionId, task, wanted: model, models: await models(), askedIn });
+      if (askedFor(store, askedIn) !== undefined) return { started: false, error: "one_per_message", message: "The owner was already asked which model to use for this message. End your turn." };
+      const rows = await models();
+      const answer = await startBrowserTask({ store, sessions: { startSession: sessions.startSession.bind(sessions), stopSession: (id) => sessions.stopSession(id) }, now }, { agent, session: sessionId, task: cleanLine(task), wanted: model, models: rows, askedIn });
       if (answer.ok) return { started: true, id: answer.id, message: "It works in the background, and the owner can stop it. The report comes as a new message to you, so end your turn." };
-      // The card that asks is a step of its own.
-      if (answer.error === "ask_model") return no("ask_model", "The owner wants to pick the model for this task, and Studio can't ask that yet. They can name one in Chat, such as “use Sonnet for this”, or save one on the Edit form on the Team page.");
+      if (answer.error === "ask_model") {
+        const { suggested, saved, running } = answer as Extract<typeof answer, { error: "ask_model"; running: string }>;
+        // Two calls at once: the check above came before a wait.
+        if (askedFor(store, askedIn) === undefined) askModel(store, { agent, task: cleanLine(task), session: sessionId, message: askedIn, suggested, saved, running, rows }, now());
+        return no("waits_for_owner", "The owner picks the model for this task first. A card in Studio asks them, and it starts when they answer. You get a new message: the report, or that it did not start. Tell the owner that the card waits, then end your turn.");
+      }
       return no(answer.error, answer.message);
     },
   });

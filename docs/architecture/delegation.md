@@ -88,7 +88,7 @@ A `delegation_depth` refusal also records one notification through `recordNotifi
 
 **A session that ended badly** (failed, stopped, silent, cut short) sends its failure back the same way, once, and the lines tell the agent not to present the work as done.
 
-**After a stopped kernel.** A queued or waiting answer is delivered at the next start. A message between agents that was still being worked on is settled then (`settleStranded`, after the reap and before the loop): a finished session's recorded last words are the answer, and anything else is a failure that names the session. An answer that was being read is not read again. Its row says that Studio stopped.
+**After a stopped kernel.** A queued or waiting answer is delivered at the next start. A message between agents that was still being worked on is settled then (`settleStranded`, after the reap and before the loop): a finished session's recorded last words are the answer, and anything else is a failure that names the session. An answer that was being read is not read again. Its row says that Studio stopped. The owner's own message is settled the same way (D322), with "Send again" in Chat.
 
 ## Asking in an existing chat (D273)
 

@@ -99,6 +99,14 @@ export const PROCESS_TYPE = "Interactive";
 /** The plist's `ThrottleInterval`: launchd restarts a failing kernel at most once a minute. */
 export const THROTTLE_INTERVAL_SECONDS = 60;
 
+/**
+ * D322: the plist's `ExitTimeOut`: how long launchd leaves a kernel it asked to stop before it kills it. launchd's own
+ * is 20 s. A clean stop ends the tick at hand and every session (a 2 s grace, a 2 s kill and a 1 s wait each, all at
+ * once), and one Keychain read in it can hold 10 s; a loaded machine stretches all of that, and a kernel killed on the way
+ * leaves its sessions to the next start. An installed agent has it from its next install.
+ */
+export const EXIT_TIMEOUT_SECONDS = 60;
+
 /** How long `installService` waits for a booted-out agent to be gone before it gives up. */
 export const BOOTOUT_WAIT_MS = 5_000;
 /** How often it asks `launchctl print` meanwhile. */
@@ -327,6 +335,8 @@ export function renderPlist(params: PlistParams): string {
     "  </dict>",
     "  <key>ThrottleInterval</key>",
     `  <integer>${THROTTLE_INTERVAL_SECONDS}</integer>`,
+    "  <key>ExitTimeOut</key>",
+    `  <integer>${EXIT_TIMEOUT_SECONDS}</integer>`,
     "  <key>ProcessType</key>",
     `  ${xmlString("ProcessType", PROCESS_TYPE)}`,
     "  <key>StandardOutPath</key>",

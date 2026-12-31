@@ -10,6 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { openLink } from "../../shell/open-link";
 import { safe } from "../settings/model";
 import { runIdOf, stateWords } from "./model";
+import { MarkDone } from "./MarkDone";
 import { RequirementPreview } from "./RequirementPreview";
 import { type BuiltSign, type SharedItem, askedByRun, builtWords, doneWords, itemTitle, runItemWords, sendable } from "./requirement-groups";
 import { type ItemRow, localWords } from "./requirement-items";
@@ -50,6 +51,10 @@ export interface ItemContext {
   readonly onDiscuss?: (file: RequirementFile) => void;
   /** Open the conversation that checks whether an item is already built. */
   readonly onCheckBuilt?: (file: RequirementFile, sign: BuiltSign) => void;
+  /** D322: an item was marked done, or the try failed: read the list again. Absent: it is not offered. */
+  readonly onMarkedDone?: () => void;
+  /** The project keeps its requirements on a branch of their own, so a done mark is pushed. */
+  readonly pushesMarks?: boolean;
   /** D194, D195: the ticks on items ready to start and on drafts (the Requirements tab); absent: no tick is offered. */
   readonly ticks?: ItemTicks;
   /** D195: the open conversation a draft was already sent to, by the draft's path. */
@@ -98,6 +103,12 @@ function BuiltLine({ item, ctx }: { readonly item: SharedItem; readonly ctx: Ite
           <button type="button" className="loomwright-link" aria-label={`Check whether ${safe(itemTitle(item))} is already built`} onClick={() => check(file, built)} data-testid="lw-req-check-built">
             Check it
           </button>
+        </>
+      )}
+      {ctx.onMarkedDone === undefined || file === null ? null : (
+        <>
+          {" "}
+          <MarkDone api={ctx.api} workspace={ctx.workspace} file={file} title={safe(itemTitle(item))} prs={built.prs} pushes={ctx.pushesMarks === true} onMarked={ctx.onMarkedDone} />
         </>
       )}
     </span>

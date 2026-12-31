@@ -9,7 +9,7 @@
 // (probe p14, Loomwright 17.34.2 or later), built by the launch's own
 // `mergeParkedRunPrompt`; the tool queues it for the kernel to start as its own
 // session (`./runner.ts`, `./launch.ts`, phase 8 item 22g), so the answer's
-// invocation is for display. Loomwright's seven gate conditions still decide.
+// invocation is for display. Loomwright's own merge gate still decides.
 //
 // It answers `go` only when, in this order:
 //   1. the repo has a policy (else `park: no_policy`; GitHub is not read);

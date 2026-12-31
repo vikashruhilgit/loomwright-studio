@@ -61,6 +61,7 @@ import {
   writeSeen,
 } from "./model";
 import type { MessagePart } from "./model";
+import { OwnMessage, isTakenBack } from "./OwnMessage";
 import { RowStateText, isStopped } from "./RowState";
 import { useThreadContinuity } from "./ThreadControls";
 import "./chat.css";
@@ -146,6 +147,8 @@ interface MessageViewProps {
   readonly note?: ReactNode;
   /** Reply, Summarize & start fresh and its ⓘ, under the reply. */
   readonly actions?: ReactNode;
+  /** Take back or Send again, under the owner's own message (D322). */
+  readonly own?: ReactNode;
   /** The part a `#/chat?reply=<id>` / `?answer=<id>` route just scrolled to: lit briefly (chat.css). */
   readonly lit?: MessagePart | undefined;
   /** Where the owner's own mailbox addresses in a reply link to (D226). */
@@ -153,7 +156,7 @@ interface MessageViewProps {
 }
 
 /** One message row: the owner's turn (or a quoted delegation), then the agent's reply or the row's state. */
-function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit, links }: MessageViewProps) {
+function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, own, lit, links }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   const named = (id: string): string => nameOf(roster, id);
   const page = sentAlong(item);
@@ -253,6 +256,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
       )}
       {note}
       {outcome}
+      {own}
       {actions}
     </div>
   );
@@ -440,7 +444,7 @@ function AgentThread({ api, agent, roster, approvals, archived = false }: AgentT
   // Two agents of the same name: the header shows which one this thread is with.
   const idShown = sharedNames(roster ?? []).has(agent);
   const data: ThreadResponse | undefined = thread?.data;
-  const items = useMemo(() => mergeItems(older?.items ?? [], data?.items ?? []), [older, data]);
+  const items = useMemo(() => mergeItems(older?.items ?? [], data?.items ?? []).filter((item) => !isTakenBack(item)), [older, data]);
   // Only a reply with an address in it needs to know which are the owner's.
   const addressed = useMemo(() => items.some((item) => item.type === "message" && item.reply_text?.includes("@") === true), [items]);
   const cursor = older === null ? (data?.next_before ?? null) : older.next;
@@ -757,6 +761,21 @@ function AgentThread({ api, agent, roster, approvals, archived = false }: AgentT
             replyLabel={continuity.replyLabel(row)}
             note={continuity.note(row)}
             actions={continuity.actions(row)}
+            own={
+              archived ? null : (
+                <OwnMessage
+                  api={api}
+                  item={row}
+                  sentAgain={items.some((later) => later.type === "message" && later.source === "ask" && later.continues === row.id && later.text === row.text)}
+                  onTakenBack={(back) => {
+                    // In front of what was typed since: nothing of the owner's is lost.
+                    setText((typed) => (typed.trim() === "" ? back.text : `${back.text}\n\n${typed}`));
+                    continuity.takenBack(back);
+                    focusComposer();
+                  }}
+                />
+              )
+            }
             lit={lit?.id === row.id ? lit.part : undefined}
             links={links}
           />

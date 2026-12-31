@@ -6,6 +6,8 @@ import { join } from "node:path";
 import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentSettingsPath } from "../src/agents/settings.js";
+import { approvalView, decideApproval, getApproval } from "../src/approvals/store.js";
+import type { ApprovalRow } from "../src/approvals/store.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
 import { PAGE_CUT_NOTE, PAGE_PART_NOTE } from "../src/brain/messages.js";
 import type { BrainMessageRow } from "../src/brain/messages.js";
@@ -13,10 +15,12 @@ import { threadSummaryRelativePath } from "../src/brain/memory.js";
 import { exchangesText, getMessageThread, referenceHistory, threadMessages } from "../src/brain/threads.js";
 import { countWords } from "../src/browser/ask-wright.js";
 import { lookingRow, recoverLooking } from "../src/browser/looking.js";
+import { closeModelQuestions, modelQuestionRoutes, offeredModels } from "../src/browser/model-question.js";
 import { partsGiven, pictureSize, pictureTokens } from "../src/browser/page-parts.js";
 import { madeUpPng } from "./made-up-png.js";
 import { BROWSER_TASK_FULL_NAME, BROWSER_TASK_TOOL_NAME } from "../src/browser/task-tool.js";
 import type { DetectorView } from "../src/detect/detector.js";
+import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel } from "../src/kernel.js";
@@ -217,8 +221,6 @@ describe("refusals", () => {
     await http("POST", "/app/heartbeat", { pid: process.pid, closing: true });
     expect(await browse(chat)).toMatchObject({ started: false, error: "app_closed", message: expect.stringContaining("Nothing was opened.") });
     await http("POST", "/app/heartbeat", { pid: process.pid });
-    save({ ...ON, model: "ask" });
-    expect(await browse(chat)).toMatchObject({ started: false, error: "ask_model", message: expect.stringContaining("use Sonnet for this") });
     expect(messages()).toHaveLength(1);
     expect(kernel.store.prepare("SELECT count(*) FROM browser_tasks").pluck().get()).toBe(0);
   });
@@ -228,6 +230,131 @@ describe("refusals", () => {
     const chat = await ask("Look up the advice, and use Opus for this.");
     const { id } = await browse(chat);
     expect(lookingRow(kernel.store, id)).toMatchObject({ model: "opus", model_by: "owner" });
+  });
+});
+
+describe("the question which model reads the pages (D319)", () => {
+  const card = () => kernel.store.prepare<[], { id: number; status: string; payload_json: string }>("SELECT id, status, payload_json FROM approvals ORDER BY id DESC LIMIT 1").get() as { id: number; status: string; payload_json: string };
+  const count = (table: string) => kernel.store.prepare(`SELECT count(*) FROM ${table}`).pluck().get();
+  const answer = (id: number, body: object, headers: Record<string, string> = {}) => http("POST", `/browser/model-questions/${id}/answer`, body, { "x-studio-client": "app", ...headers });
+  const decide = (id: number, decision: string) => http("POST", `/approvals/${id}/${decision === "deny" ? "deny" : "approve"}`, decision === "deny" ? {} : { decision });
+  /** Wright asked for a task, and the card waits. */
+  async function asked(args: object = { task: TASK }): Promise<{ chat: FakeCall; id: number }> {
+    save({ ...ON, model: "ask" });
+    const chat = await ask("What does the advice say?");
+    expect(await browse(chat, args)).toMatchObject({ started: false, error: "waits_for_owner", message: expect.stringContaining("it starts when they answer") });
+    return { chat, id: card().id };
+  }
+
+  it("names the task and the models the owner has, starts nothing while it waits, and is asked once for a message", async () => {
+    const { chat, id } = await asked();
+    expect(JSON.parse(card().payload_json)).toEqual({
+      source: "browser-model", agent: "wright", task: TASK, asked_session: 1, asked_message: 1, why: "each_time",
+      models: [{ model: "claude-sonnet-5-6", name: "Sonnet 5.6", haiku: false, as: "member" }, { model: "opus", name: "Opus 5.6", haiku: false, as: "listed" }],
+    });
+    expect(await browse(chat)).toMatchObject({ started: false, error: "one_per_message" });
+    expect([count("approvals"), count("browser_tasks"), fakes.calls.length, id]).toEqual([1, 0, 1, card().id]);
+  });
+
+  it("starts with the picked model, by the owner, and the report comes back to the chat", async () => {
+    const { chat, id } = await asked();
+    await finish(chat, "A card asks you.");
+    const { status, body } = await answer(id, { model: "opus" });
+    expect(status).toBe(202);
+    expect(lookingRow(kernel.store, body.task)).toMatchObject({ model: "opus", model_by: "owner", task: TASK, asked_message: 1, page_limit: 5 });
+    expect(approvalView(kernel.store, getApproval(kernel.store, id) as ApprovalRow)).toMatchObject({ status: "approved", model_picked: "Opus 5.6" });
+    await (toolsOf(last()).kernel_look_report as Tool).handler({ report: "No warnings." }, {});
+    expect(promptOf(await told(2))).toContain("No warnings.");
+    expect(getMessageThread(kernel.store, 2)).toMatchObject({ thread_id: 1 });
+    expect(await answer(id, { model: "opus" })).toMatchObject({ status: 409, body: { error: "not_waiting" } });
+    expect(count("browser_tasks")).toBe(1);
+  });
+
+  it("after Don't start nothing starts, and the agent is told in the same chat and can't start it by itself", async () => {
+    const { chat, id } = await asked();
+    await finish(chat, "A card asks you.");
+    expect((await decide(id, "deny")).status).toBe(200);
+    const next = await told(2);
+    expect(promptOf(next)).toContain("The owner chose not to start the browser task");
+    expect(getMessageThread(kernel.store, 2)).toMatchObject({ thread_id: 1, continues: 1 });
+    expect(Object.keys(toolsOf(next))).not.toContain(BROWSER_TASK_TOOL_NAME);
+    expect(count("browser_tasks")).toBe(0);
+  });
+
+  it("after a restart nothing starts, the card is closed, and the agent is told once", async () => {
+    const { id } = await asked();
+    closeModelQuestions(kernel.store, new Date());
+    closeModelQuestions(kernel.store, new Date());
+    expect(card()).toMatchObject({ id, status: "denied" });
+    const queued = kernel.store.prepare<[string], string>("SELECT payload_json FROM event_queue WHERE source_ref = ?").pluck().all(`approval:${id}`);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toContain("Studio restarted before the owner picked a model");
+    expect(await answer(id, { model: "opus" })).toMatchObject({ status: 409, body: { error: "not_waiting" } });
+    expect(count("browser_tasks")).toBe(0);
+  });
+
+  it("takes only the owner's pick in the window, of a model on the card: no plain yes, no always", async () => {
+    const { id } = await asked();
+    for (const decision of ["once", "always"]) expect((await decide(id, decision)).status, decision).toBeGreaterThanOrEqual(400);
+    for (const headers of [{ "x-studio-client": "cli" }, { "x-studio-session": "1" }] as Record<string, string>[]) expect((await answer(id, { model: "opus" }, headers)).status).toBe(403);
+    for (const body of [{}, { model: "haiku" }, { model: null }, { model: "opus", pages: 50 }]) expect((await answer(id, body)).status, JSON.stringify(body)).toBe(400);
+    for (const other of [id + 1, 0]) expect((await answer(other, { model: "opus" })).status).toBe(404);
+    expect(card().status).toBe("pending");
+    expect(count("browser_tasks")).toBe(0);
+  });
+
+  it("stays open when the task can't start now, by the settings as they are now", async () => {
+    const { id } = await asked();
+    await http("POST", "/app/heartbeat", { pid: process.pid, closing: true });
+    expect(await answer(id, { model: "opus" })).toMatchObject({ status: 409, body: { error: "app_closed", message: expect.stringContaining("still open") } });
+    await http("POST", "/app/heartbeat", { pid: process.pid });
+    save(undefined);
+    expect(await answer(id, { model: "opus" })).toMatchObject({ status: 409, body: { error: "browser_off" } });
+    expect([card().status, count("browser_tasks")]).toEqual(["pending", 0]);
+    save({ ...ON, model: "ask", limits: { ...ON.limits, pages: 2 } });
+    const { body } = await answer(id, { model: "opus" });
+    expect(lookingRow(kernel.store, body.task)).toMatchObject({ page_limit: 2 });
+  });
+
+  it("two presses at once start one task", async () => {
+    const { id } = await asked();
+    const both = await Promise.all([answer(id, { model: "opus" }), answer(id, { model: "claude-sonnet-5-6" })]);
+    expect(both.map((r) => r.status).sort()).toEqual([202, 409]);
+    expect(count("browser_tasks")).toBe(1);
+  });
+
+  it("a no given while its session starts holds: the task is stopped, and only the no is told", async () => {
+    const { id } = await asked();
+    const stopped: number[] = [];
+    const sessions = {
+      startSession: async () => {
+        decideApproval(kernel.store, { id, decision: "deny", by: "owner" }, new Date());
+        return { id: 1, done: new Promise(() => undefined) };
+      },
+      stopSession: async (session: number) => void stopped.push(session),
+    };
+    const route = modelQuestionRoutes[0] as (typeof modelQuestionRoutes)[number];
+    const res = await route.handler({ store: kernel.store, sessions, now: () => new Date(), params: { id: String(id) }, query: {}, body: { model: "opus" }, caller: { client: "app" } } as unknown as ContributedRouteRequest);
+    expect(res).toMatchObject({ status: 409, body: { error: "not_waiting" } });
+    expect([card().status, stopped]).toEqual(["denied", [1]]);
+    expect(kernel.store.prepare("SELECT status, asked_message FROM browser_tasks").all()).toEqual([{ status: "stopped", asked_message: null }]);
+    expect(kernel.store.prepare("SELECT count(*) FROM event_queue WHERE source_ref LIKE 'browser-task:%'").pluck().get()).toBe(0);
+  });
+
+  it("asks also when the owner saved a model and the agent wants another: the two of them, the wish first", async () => {
+    save({ ...ON, model: { use: "sonnet" } });
+    const chat = await ask("What does the advice say?");
+    expect(await browse(chat, { task: TASK, model: "opus" })).toMatchObject({ error: "waits_for_owner" });
+    expect(JSON.parse(card().payload_json)).toMatchObject({ why: "other", models: [{ name: "Opus 5.6", as: "suggested" }, { name: "Sonnet 5.6", as: "saved", model: "sonnet" }] });
+    expect(kernel.store.prepare("SELECT action FROM approvals").pluck().get()).toBe("Use Opus 5.6 for this browser task?");
+  });
+});
+
+describe("the models on the card", () => {
+  it("are each one line, the wish first, without one that says nothing, and Haiku is marked", () => {
+    const rows = [row("default", "claude-sonnet-5-6"), row("opus", "claude-opus-5-6"), row("opus[1m]", "claude-opus-5-6[1m]"), row("haiku", "claude-haiku-5-5"), { ...row("default2", ""), resolved: null }];
+    expect(offeredModels(rows, { suggested: "haiku", saved: null, running: "claude-sonnet-5-6" }).map((m) => [m.name, m.as, m.haiku])).toEqual([["Haiku 5.5", "suggested", true], ["Sonnet 5.6", "member", false], ["Opus 5.6", "listed", false]]);
+    expect(offeredModels([], { suggested: null, saved: null, running: "claude-sonnet-5-6" })).toHaveLength(1);
   });
 });
 

@@ -153,6 +153,7 @@ describe("the kernel's own git, gh and bash", () => {
   const OWN = [
     "loomwright/gate-catalog.ts", // Loomwright's own script, in Loomwright's own folder
     "loomwright/meta-mirror.ts", // the kernel's own repository
+    "loomwright/published-release.ts", // a new repository each time, in the data folder's `config`: no session has it, and git reads no settings or hooks from elsewhere
     "loomwright/ready-check.ts", // `ls-remote` of a URL, outside any repository
     "loomwright/ready-pull.ts", // the kernel's side of a Pull
   ];

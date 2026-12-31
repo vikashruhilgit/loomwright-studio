@@ -50,6 +50,7 @@ export const VOICE_CARDS: Readonly<Record<CardKind, "voice" | "press">> = Object
   run_login: "press",
   limit_stop: "press",
   setup_approval: "press",
+  browser_model: "press",
   manager_escalation: "press",
   unknown: "press",
 });
@@ -301,6 +302,7 @@ const CALLED: Readonly<Record<CardKind, string>> = Object.freeze({
   run_login: "a run that needs you to sign in",
   limit_stop: "work that used five times its number of tokens",
   setup_approval: "a change to your setup",
+  browser_model: "which model reads some web pages",
   manager_escalation: "a question from the Manager",
   unknown: "a request",
 });

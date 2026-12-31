@@ -22,6 +22,8 @@ export interface BrowserTaskAsk {
   readonly page?: PageSent;
   readonly given?: Given;
   readonly wanted?: string | undefined;
+  /** The model the owner picked on the card (`./model-question.ts`). Never a session's word. */
+  readonly picked?: string;
   readonly models: readonly ModelRow[];
   /** The message it is asked for in: the report goes back there. */
   readonly askedIn?: LookingParams["askedIn"];
@@ -31,7 +33,7 @@ export type BrowserTaskAnswer = LookingAnswer | (Extract<ModelChoice, { error: "
 /** `www.nodejs.org` and `nodejs.org` are one site to the owner, as in the app's browser. */
 const plain = (host: string): string => host.replace(/^www\./, "");
 
-export async function startBrowserTask(deps: LookingDeps, { agent, session, task, page, given, wanted, models, askedIn }: BrowserTaskAsk): Promise<BrowserTaskAnswer> {
+export async function startBrowserTask(deps: LookingDeps, { agent, session, task, page, given, wanted, picked, models, askedIn }: BrowserTaskAsk): Promise<BrowserTaskAnswer> {
   const { store } = deps;
   const refuse = (error: string, message: string): BrowserTaskAnswer => ({ ok: false, error, message });
   const read = readAgentSettings(store.dataDir, agent);
@@ -40,7 +42,7 @@ export async function startBrowserTask(deps: LookingDeps, { agent, session, task
   if (browser === undefined || browser.access === "off" || browser.model === undefined || browser.limits === undefined) return refuse("browser_off", "The browser is off for this member. Only the owner can turn it on, on the member's Edit form on the Team page.");
   const caller = session === "owner" ? null : store.prepare<[number, string], string | null>("SELECT model FROM sessions WHERE id = ? AND agent = ?").pluck().get(session, agent);
   if (caller === undefined) return refuse("not_your_session", "Only a session of that member can start its browser task.");
-  const choice = chooseModel({ setting: browser.model, running: caller ?? own, wanted, typed: session === "owner" ? task : typedMessageOf(store, session, agent), models });
+  const choice: ModelChoice = picked !== undefined ? { ok: true, model: picked, by: "owner" } : chooseModel({ setting: browser.model, running: caller ?? own, wanted, typed: session === "owner" ? task : typedMessageOf(store, session, agent), models });
   if (!choice.ok) {
     if (choice.error === "ask_model") return { ...choice, message: "The owner picks the model for this task first. Nothing has started." };
     if (choice.error === "haiku_not_by_session") return refuse(choice.error, "Only the owner can pick Haiku for web pages, by naming it or saving it. Pick another model, or leave it out.");

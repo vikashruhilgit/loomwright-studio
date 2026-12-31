@@ -21,6 +21,7 @@ const electron = vi.hoisted(() => {
   class FakeStore extends Emitter {
     readonly web = new Map<string, Listener>();
     readonly set = new Map<string, unknown>();
+    readonly cookies = new Emitter();
     readonly webRequest = Object.fromEntries(["onBeforeRequest", "onBeforeSendHeaders", "onHeadersReceived", "onCompleted", "onErrorOccurred"].map((name) => [name, (listener: Listener) => void this.web.set(name, listener)]));
     setPermissionRequestHandler(handler: unknown): void { this.set.set("request", handler); }
     setPermissionCheckHandler(handler: unknown): void { this.set.set("check", handler); }
@@ -3291,5 +3292,93 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     press("https://fails.example/");
     expect(outside).toHaveLength(2);
     vi.restoreAllMocks();
+  });
+});
+
+describe("noticing a sign-in", () => {
+  const SHOP = "https://shop.example/sign-in";
+  let may: ReturnType<typeof vi.fn<(address: string) => Promise<boolean>>>;
+  const make = (asks: boolean): void => {
+    const own = window;
+    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}) });
+  };
+  beforeEach(() => {
+    may = vi.fn(async () => true);
+    make(true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  });
+  afterEach(() => void vi.useRealTimers());
+  const wait = (ms = 700): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
+  const cookie = (store: string, more: object = {}, removed = false): void => electron.hooks.stores.get(store)?.cookies.emit("changed", {}, { name: "n", value: "v", domain: ".shop.example", session: false, httpOnly: true, ...more }, "explicit", removed);
+  type Contents = (typeof electron.made)[number];
+  async function at(address: string): Promise<Contents> {
+    browser.act({ do: "new" });
+    browser.act({ do: "open", tab: browser.state().open, words: address });
+    await wait(10);
+    const page = electron.made.at(-1) as Contents;
+    arrives(page, address);
+    await wait(10);
+    return page;
+  }
+  const arrives = (page: Contents, address: string): void => {
+    page.url = address;
+    page.emit("did-navigate", {}, address);
+  };
+  /** The page says that the keyboard is in a password field, and afterwards that none is left. */
+  async function signsIn(page: Contents, store = "studio-own-tabs", more: object = {}, removed = false): Promise<void> {
+    page.answer = async () => true;
+    page.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+    await wait(10);
+    page.answer = async () => false;
+    cookie(store, more, removed);
+    arrives(page, "https://shop.example/account");
+    await wait();
+  }
+  const offers = () => browser.state().tabs.map((one) => one.offer);
+
+  it("is told as the host, until the owner says not now", async () => {
+    await signsIn(await at(SHOP));
+    expect([offers(), may.mock.calls]).toEqual([["shop.example"], [["https://shop.example/account"]]]);
+    browser.act({ do: "not-now", tab: browser.state().open });
+    expect(offers()).toEqual([undefined]);
+  });
+  it("a cookie that went, one that ends with Studio, and another site's say nothing", async () => {
+    for (const [more, removed] of [[{}, true], [{ session: true }, false], [{ domain: "counter.example" }, false]] as const) await signsIn(await at(SHOP), "studio-own-tabs", more, removed);
+    expect(offers()).toEqual([undefined, undefined, undefined]);
+  });
+  it("nothing is asked of a kept tab's page, nor of any where this is off", async () => {
+    const kept = await at("https://kept.example/");
+    await signsIn(kept, "studio-kept-tabs");
+    expect(kept.read).toEqual([]);
+    make(false);
+    const page = await at(SHOP);
+    await signsIn(page);
+    expect([page.read, offers().at(-1)]).toEqual([[], undefined]);
+  });
+  it("tells of the tab in front that its sign-in may have gone through another site", async () => {
+    const page = await at(SHOP);
+    expect(tab()?.through).toBeUndefined();
+    arrives(page, "https://login.example/");
+    expect(tab()?.through).toBeUndefined();
+    arrives(page, "https://shop.example/account");
+    expect(tab()?.through).toBe(true);
+    // Also after an address the owner typed, and from another tab: the sign-in is the same.
+    browser.act({ do: "open", tab: browser.state().open, words: "https://shop.example/basket" });
+    arrives(page, "https://shop.example/basket");
+    expect(tab()?.through).toBe(true);
+    await at("https://shop.example/");
+    expect([tab(0)?.through, tab(1)?.through]).toEqual([undefined, true]);
+    await at("https://bank.example/");
+    expect(tab(2)?.through).toBeUndefined();
+  });
+  it("and that a window it opened and can reach went to another site", async () => {
+    const page = await at(SHOP);
+    page.emit("input-event", {}, { type: "mouseUp" });
+    page.openHandler({ referrer: { url: SHOP, policy: "strict-origin-when-cross-origin" }, url: "https://login.example/", disposition: "background-tab" } as never);
+    const popup = electron.made.at(-1) as Contents;
+    expect(popup).not.toBe(page);
+    arrives(popup, "https://login.example/");
+    await wait(10);
+    expect(tab()?.through).toBe(true);
   });
 });

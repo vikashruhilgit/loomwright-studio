@@ -655,6 +655,7 @@ describe("System health's kill sentences (D70)", () => {
     expect(auditSentence("health_kill_requested", { approval_id: 42, pid: 10550, started_at: "2026-12-09T17:00:00.000Z", cmd_hash: "0123456789abcdef" }, refs())).toBe(
       "You asked to kill leftover process 10550 from System health; card #42 holds it for your approval.",
     );
+    expect(auditSentence("health_kill_asking", { approval_id: 42, pid: 10550 }, refs())).toBe("After looking again, Studio is about to ask a process that looks stuck to end (card #42).");
     expect(auditSentence("health_kill_signalled", { approval_id: 42, pid: 10550, signal: "SIGTERM" }, refs())).toBe("After its re-check, the kernel sent TERM to leftover process 10550 (card #42).");
     expect(auditSentence("health_kill_settled", { approval_id: 42, pid: 10550, outcome: "terminated", text: "PID 10550 ended after TERM." }, refs())).toBe("Kill of leftover process 10550 ended terminated: PID 10550 ended after TERM.");
     expect(auditSentence("health_kill_settled", { approval_id: 42, pid: 10550, outcome: "denied", text: null }, refs())).toBe("Kill of leftover process 10550 ended denied.");

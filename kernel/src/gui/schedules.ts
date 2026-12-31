@@ -1,16 +1,18 @@
 // The `gui` feature's `schedules` part (phase 7, item 05): the two read routes
-// the Schedules & triggers screen calls. Mechanism only (invariant 1): the
+// the Schedules & triggers screen calls, and the owner's Cancel of a wake-up (D322). Mechanism only (invariant 1): the
 // kernel reports what is scheduled and what happened, and sets no policy.
 // Every gui route is an owner route that needs the API token: none sets
-// `unauthenticated`. Both routes are read-only: nothing is written.
+// `unauthenticated`. The two reads write nothing.
 //
 //   GET /schedule?limit=                 {entries: [...]}: enabled triggers' next fires and pending wake-ups, soonest first
 //   GET /triggers/:id/fires?before=&limit=  {fires: [...], next_before}: a trigger's fired and missed events, newest first
+//   POST /wakeups/:id/cancel             {id, cancelled: true}: one pending wake-up never fires; 404 not_found; 409 not_pending / kernels_own
 //
 // The shapes mirror `app/src/api/contract.ts` (`ScheduleEntry`, `TriggerFire`,
 // `TriggerFiresResponse`). Event payloads are untrusted JSON: a row whose
 // payload does not parse is skipped, never a throw.
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
+import { cancelWakeup } from "../loop/wakeups.js";
 import { getTrigger } from "../triggers/store.js";
 import { limitOf, positiveIntegerOf } from "./query.js";
 import type { GuiPart } from "./types.js";
@@ -142,9 +144,26 @@ async function fires(req: ContributedRouteRequest): Promise<ContributedRouteResp
   return { status: 200, body: { fires: out, next_before: rows.length === limit && last !== undefined ? String(last.id) : null } };
 }
 
+async function cancel(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const id = positiveIntegerOf(req.params.id ?? "");
+  if (id === undefined) return { status: 400, body: { error: "invalid_id" } };
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "only the owner cancels a wake-up: a session can't" } };
+  switch (cancelWakeup(req.store, id, req.now())) {
+    case "cancelled":
+      return { status: 200, body: { id, cancelled: true } };
+    case "not_found":
+      return { status: 404, body: { error: "not_found" } };
+    case "not_pending":
+      return { status: 409, body: { error: "not_pending", message: `wake-up ${id} already fired or was cancelled` } };
+    case "kernels":
+      return { status: 409, body: { error: "kernels_own", message: `wake-up ${id} is the kernel's own: it lets work go on once a usage limit resets` } };
+  }
+}
+
 export const schedulesRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "GET", path: "/schedule", handler: schedule },
   { method: "GET", path: "/triggers/:id/fires", handler: fires },
+  { method: "POST", path: "/wakeups/:id/cancel", handler: cancel },
 ]);
 
 export const schedulesPart: GuiPart = Object.freeze({

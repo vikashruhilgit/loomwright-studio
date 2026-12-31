@@ -90,6 +90,8 @@ export interface UpdateHold {
   /** The `started_at` of the update the hold started (`installing`), else null. */
   readonly update_started_at: string | null;
   readonly stopped: readonly HoldStopped[];
+  /** D317: pressed in the app, so the update it starts may count as the owner's yes for its own files. */
+  readonly yes?: true;
   readonly unreadable: boolean;
 }
 
@@ -130,6 +132,7 @@ export function readUpdateHold(dataDir: string): UpdateHold | null {
         phase: v.phase,
         update_started_at: v.update_started_at,
         stopped: v.stopped as HoldStopped[],
+        ...(v.yes === true ? { yes: true as const } : {}),
         unreadable: false,
       };
     }
@@ -146,7 +149,7 @@ export function readUpdateHold(dataDir: string): UpdateHold | null {
 }
 
 function writeHold(dataDir: string, hold: Omit<UpdateHold, "unreadable">): void {
-  writeFileAtomic(join(dataDir, UPDATE_HOLD_FILE), `${JSON.stringify({ held_at: hold.held_at, phase: hold.phase, update_started_at: hold.update_started_at, stopped: hold.stopped })}\n`);
+  writeFileAtomic(join(dataDir, UPDATE_HOLD_FILE), `${JSON.stringify({ held_at: hold.held_at, phase: hold.phase, update_started_at: hold.update_started_at, stopped: hold.stopped, ...(hold.yes === true ? { yes: true } : {}) })}\n`);
 }
 
 /** Whether the owner's update hold is on. */
@@ -318,7 +321,7 @@ export interface HoldDeps extends PluginUpdateDeps {
 export type HoldAnswer = { readonly ok: true } | { readonly ok: false; readonly error: string; readonly message: string };
 
 /** The owner's Update when ready: writes the hold. Refused while one is on, an update runs, the kill switch is engaged, or without a `claude` binary. */
-export function startUpdateHold(deps: PluginUpdateDeps): HoldAnswer {
+export function startUpdateHold(deps: PluginUpdateDeps, yes = false): HoldAnswer {
   if (readUpdateHold(deps.store.dataDir) !== null)
     return {
       ok: false,
@@ -350,6 +353,7 @@ export function startUpdateHold(deps: PluginUpdateDeps): HoldAnswer {
     phase: "waiting",
     update_started_at: null,
     stopped: [],
+    ...(yes ? { yes } : {}),
   });
   const check = updateCheck(deps.store, deps.workspaces(), deps.readRunState);
   appendEvent(deps.store, HOLD_STARTED_EVENT, NO_REF, { by: "owner", blockers: check.blockers.map((b) => b.text) }, at);
@@ -508,7 +512,8 @@ export function updateHoldDue(deps: PluginUpdateDeps): HoldTick {
   const home = (deps.homeDir ?? homedir)();
   const installed = readInstalledVersion(deps.installedPluginsPath ?? defaultInstalledPluginsJsonPath(home)).version;
   const offered = readMarketplaceVersion(deps.marketplacePath ?? defaultMarketplaceJsonPath(home)).version;
-  const started = startPluginUpdate(deps, {
+  const { approveUpdate, ...rest } = deps;
+  const started = startPluginUpdate(hold.yes === true && approveUpdate !== undefined ? deps : rest, {
     by: "hold",
     pending: offered !== null && offered !== installed ? offered : null,
   });
