@@ -15,7 +15,8 @@
 // Only an act of the owner's on that lane releases it (`withOwnerStopReleased`): Continue, a note through "Tell this
 // lane", the guard-off relaunch or the network Retry. A resume of the whole run does not. When such a launch does not
 // start the lane, the hold goes back. D119's slot hold is recognised by its own reason and never mixed with this one.
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { openLaneRuns } from "./lane-watch.js";
 import type { Store } from "../store/store.js";
@@ -69,7 +70,7 @@ const automateDir = (checkout: string): string => join(checkout, ".supervisor", 
 
 function laneHoldOf(checkout: string, parentRunId: string, lane: string): ReturnType<typeof parseLaneHold> {
   try {
-    return parseLaneHold(readFileSync(join(automateDir(checkout), `${parentRunId}.${lane}.hold`), "utf8"));
+    return parseLaneHold(readRunText(join(automateDir(checkout), `${parentRunId}.${lane}.hold`)));
   } catch {
     return undefined;
   }

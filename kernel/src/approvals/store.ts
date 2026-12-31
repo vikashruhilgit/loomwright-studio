@@ -1137,6 +1137,13 @@ export const isSetupCard = (requestingSession: number | null, payload: unknown):
 /** Why every ordinary answer to that card is refused. */
 export const SETUP_PRESS_ONLY = "only the owner's press on Approve on this card in the Studio app approves a setup change";
 
+/**
+ * The payload `source` of the card for a token limit's stop at five times its number (D327, `../budget/token-limits.ts`):
+ * the work waits where it is. The kernel acts on the owner's yes or no itself.
+ */
+export const LIMIT_STOP_CARD_SOURCE = "limit-stop" as const;
+const isLimitStopCard = (row: Pick<ApprovalRow, "payload_json" | "requesting_session">): boolean => row.requesting_session === null && (parsed(row.payload_json) as { source?: unknown } | null)?.source === LIMIT_STOP_CARD_SOURCE;
+
 /** The payload `source` of the question which model reads the pages of a browser task (D319, `../browser/model-question.ts`). */
 export const BROWSER_MODEL_CARD_SOURCE = "browser-model" as const;
 /** Whether a card asks to stop a process that looks stuck (D318). Its older neighbour, the Kill… of a leftover, may be answered elsewhere too. */
@@ -1224,6 +1231,8 @@ export const KERNEL_HELD_CHOICES: Readonly<Record<string, readonly [HeldCardChoi
   [EMAIL_SEND_CARD_SOURCE]: [{ label: "Send", decision: "once" }, { label: "Don't send", decision: "deny" }],
   // D304: drawn by the card itself. These two words answer nothing: `decideApproval` refuses both.
   [SETUP_APPROVAL_CARD_SOURCE]: [{ label: "Approve", decision: "once" }, { label: "Not now", decision: "deny" }],
+  // D327: Go on gives the work as much again; Stop it ends what waits, and nothing of it starts again today.
+  [LIMIT_STOP_CARD_SOURCE]: [{ label: "Go on", decision: "once" }, { label: "Stop it", decision: "deny" }],
   // D319: drawn by the card itself, with the models as its choices. Only the no is an ordinary answer.
   [BROWSER_MODEL_CARD_SOURCE]: [{ label: "Start", decision: "once" }, { label: "Don't start", decision: "deny" }],
   // D96: the yes sends the Manager's recommendation as the owner's reply; the no leaves the question to the owner.
@@ -1251,14 +1260,14 @@ export function heldChoicesOf(row: Pick<ApprovalRow, "payload_json" | "requestin
 /**
  * Whether `row` is a card the kernel holds itself: no requesting session (only the kernel can request one) and the
  * payload marked `source: KERNEL_HELD_CARD_SOURCE`, `LANE_QUESTION_CARD_SOURCE`, `HEALTH_KILL_CARD_SOURCE`, `DISK_CLEAN_CARD_SOURCE`,
- * `LANE_WATCHDOG_CARD_SOURCE`, `RUN_STALL_CARD_SOURCE`, `MANAGER_ESCALATION_CARD_SOURCE`, `STEP_LOOP_CARD_SOURCE`, `RUN_LOGIN_CARD_SOURCE` or `EMAIL_SEND_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
+ * `LANE_WATCHDOG_CARD_SOURCE`, `RUN_STALL_CARD_SOURCE`, `MANAGER_ESCALATION_CARD_SOURCE`, `STEP_LOOP_CARD_SOURCE`, `RUN_LOGIN_CARD_SOURCE`, `EMAIL_SEND_CARD_SOURCE` or `LIMIT_STOP_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
  * agent turn follows (and none could read it as leave to act itself).
  */
 function isKernelHeldCard(row: ApprovalRow): boolean {
   if (row.requesting_session !== null) return false;
   const payload = parsed(row.payload_json);
   const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
-  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE || source === EMAIL_SEND_CARD_SOURCE || source === SETUP_APPROVAL_CARD_SOURCE;
+  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE || source === EMAIL_SEND_CARD_SOURCE || source === SETUP_APPROVAL_CARD_SOURCE || source === LIMIT_STOP_CARD_SOURCE;
 }
 
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */
@@ -1323,6 +1332,7 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     if (isSetupCard(row.requesting_session, parsed(row.payload_json)) ? input.setupRecorded !== true || decision !== "once" || by !== OWNER || input.client !== "app" || input.via !== undefined || input.answeredBy !== undefined : input.setupRecorded !== undefined) {
       throw new ApprovalError("invalid_approval", SETUP_PRESS_ONLY);
     }
+    if (isLimitStopCard(row) && (by !== OWNER || input.answeredBy !== undefined)) throw new ApprovalError("invalid_approval", "only the owner decides whether work goes on past five times its number");
     if (isModelQuestion(row) ? decision !== "deny" && (input.modelPicked === undefined || decision !== "once" || by !== OWNER || input.client !== "app") : input.modelPicked !== undefined) {
       throw new ApprovalError("invalid_approval", "the owner picks the model on this card in the Studio app; a plain yes doesn't say which");
     }

@@ -44,8 +44,9 @@
 // only `node:` builtins: never the Agent SDK, the session manager or `kernel.ts`.
 // (Its siblings `./run-state.js` and `./text-rules.js` too, and one type-only
 // import of `./carry-check.js`, which is erased: no store, trigger or client.)
+import { readRunText } from "../fence/read-plain.js";
 import { createHash, randomBytes } from "node:crypto";
-import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { CarryDropReason } from "./carry-check.js";
 import { runFileTexts } from "./run-state.js";
@@ -272,7 +273,7 @@ function replaceFile(path: string, text: string): void {
 
 /** Whether the item at `path` carries one of Loomwright's finished stamps on its first `## Status:` line. */
 function isFinished(path: string): boolean {
-  const line = readFileSync(path, "utf8")
+  const line = readRunText(path)
     .split(/\r?\n/)
     .find((l) => l.startsWith("## Status:"));
   return line !== undefined && FINISHED_STATUS.test(line);
@@ -297,7 +298,7 @@ function earlierItems(dir: string, checkout: string): string[] {
   if (!st.isFile() || st.size > MAX_BACKLOG_BYTES) return [];
   const runs = runFileTexts(checkout);
   const names: string[] = [];
-  for (const line of readFileSync(backlog, "utf8").split(/\r?\n/)) {
+  for (const line of readRunText(backlog).split(/\r?\n/)) {
     const name = KEPT_LINE.exec(line)?.[1];
     if (name === undefined || names.includes(name)) continue;
     if (runs.some((text) => text.includes(`${STUDIO_ITEMS_DIR}/${name}`))) continue;
@@ -378,7 +379,7 @@ export function readItemSource(path: string): ItemSource | null {
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_ITEM_BYTES) return null;
-    return parseItemSource(readFileSync(path, "utf8"));
+    return parseItemSource(readRunText(path));
   } catch {
     return null;
   }

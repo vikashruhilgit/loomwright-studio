@@ -25,7 +25,8 @@
 // for someone else and said `owner answered` reads as the owner's. Only `scope re-gate` lines are read from the run
 // file (they are the only answer lines Loomwright writes there). Every text here is untrusted data: shown fenced.
 
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { answeredByName, answeredByOf, type AnsweredBy, type ManagerMode, managerModeOf } from "../approvals/provenance.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
@@ -269,6 +270,8 @@ export function attributeLines(store: Store, scope: RunScope, raws: readonly str
 /** Who a scope answer line names on its own words (no Studio record of it). */
 function lineAnswerer(line: ScopeAnswerLine): AnsweredBy {
   if (line.by !== null) {
+    // No Loomwright writes the owner here (it writes `owner answered`), but exactly `owner` can only mean them (D330).
+    if (line.by === "owner") return { role: "owner", agent: null, mode: null };
     const m = /^manager(?:,\s*(auto mode|allowed kinds))?/i.exec(line.by);
     if (m !== null) return { role: "manager", agent: null, mode: m[1] === undefined ? null : m[1].toLowerCase() === "auto mode" ? "auto" : "allowed_kinds" };
     // `answeredByWords` writes a crew member as `agent <name>`: the name is what follows that word.
@@ -286,7 +289,7 @@ export function readRunFileText(checkout: string, runId: string): string | undef
     if (!existsSync(path)) return undefined;
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_RUN_FILE) return undefined;
-    return readFileSync(path, "utf8");
+    return readRunText(path);
   } catch {
     return undefined;
   }

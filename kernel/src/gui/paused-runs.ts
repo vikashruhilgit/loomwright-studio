@@ -76,7 +76,8 @@
 //
 // The `studio` CLI loads it through the feature registry, so it imports no SDK,
 // session manager or `kernel.ts`.
-import { lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { listAgents } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
@@ -661,7 +662,7 @@ function runFileItems(checkout: string, runId: string): string[] | undefined {
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_RUN_FILE_BYTES) return undefined;
-    text = readFileSync(path, "utf8");
+    text = readRunText(path);
   } catch {
     return undefined;
   }

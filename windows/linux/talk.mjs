@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 const from = "/opt/studio/kernel/dist";
 const { SessionManager } = await import(`${from}/sessions/index.js`);
 const { Store } = await import(`${from}/store/index.js`);
+const { projectBoxes } = await import(`${from}/fence/project-box.js`);
 const { execWorkSync } = await import(`${from}/sessions/work-user.js`);
 const DATA = "/home/studio/.loomwright-studio";
 const WORK = "/home/studio-work/talk";
@@ -18,9 +19,10 @@ const work = (script) => execWorkSync("bash", ["-c", script], { encoding: "utf8"
 const kernel = (url) => {
   const store = new Store({ dataDir: DATA });
   const { ANTHROPIC_API_KEY: _, ...base } = process.env;
-  const authProvider = { id: "stand-in", account: "made-up", buildEnv: () => ({ ...base, ANTHROPIC_API_KEY: KEY, ANTHROPIC_BASE_URL: url }), health: () => ({ status: "ok" }) };
+  const provider = (id) => ({ id, account: "made-up", buildEnv: () => ({ ...base, ANTHROPIC_API_KEY: KEY, ANTHROPIC_BASE_URL: url }), health: () => ({ status: "ok" }) });
   const baseEnv = { PATH: process.env.PATH, HOME: "/home/studio-work", USER: "studio-work", SHELL: "/bin/bash", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
-  return { store, manager: new SessionManager({ store, authProvider, loomwrightPath: "/opt/check-plugin", baseEnv }) };
+  const projectBox = projectBoxes(store);
+  return { store, manager: new SessionManager({ store, authProvider: provider("stand-in"), runAuthProvider: provider("stand-in-run"), projectBox, loomwrightPath: "/opt/check-plugin", baseEnv }) };
 };
 const ask = { agent: "tester", cwd: WORK, model: "claude-haiku-4-5", permissionMode: "default", policy: { allowedTools: [], allowedBashPrefixes: ["bash"] }, prompt: "go" };
 
@@ -98,13 +100,23 @@ if (mode === "first") {
   const two = await said({ continueFrom: one.id });
   say(two.done === "completed" && result.includes("AGAIN") && seen > before, "the conversation goes on in a new box, with what was said", `${two.done} ${before} ${seen} ${result}`);
 
+  command = `bash -c 'echo RUNS; readlink /proc/self/ns/pid; pgrep -fc sleep; cat ${DATA}/check-secret; (setsid sleep 4555 >/dev/null 2>&1 &)'`;
+  const run = await said({ agent: "lw-manager", authUse: "run" });
+  say(run.done === "completed" && result.includes("RUNS") && !result.includes("made-up-secret"), "a Loomwright run's session talks in its project's box", `${run.done} ${result}`);
+  say(running(4555), "what it left there runs on");
+  command = "bash -c 'pgrep -fa 4555'";
+  const next = await said({ agent: "lw-manager", authUse: "run", continueFrom: run.id });
+  say(next.done === "completed" && result.includes("sleep 4555"), "and the next one of the project sees it, in the same conversation", `${next.done} ${result}`);
+  work("pkill -9 -xf 'sleep 4555'; pkill -9 -f ' keeper$'; true");
+
   const unfenced = store.prepare("SELECT count(*) AS n FROM events WHERE kind = 'session_unfenced'").get().n;
   say(unfenced === 0, "each was in a box", unfenced);
   store.close();
   server.closeAllConnections();
   server.close();
-  work(`rm -rf ${WORK} ~/.claude/boxed`);
+  work(`rm -rf ${WORK} ~/.claude/boxed ~/.studio-projects`);
   execFileSync("rm", ["-f", `${DATA}/check-secret`]);
+  execFileSync("rm", ["-rf", `${DATA}/project-boxes`]);
   console.log(failed === 0 ? "all as it should be" : `${failed} not as they should be`);
   process.exit(failed === 0 ? 0 : 1);
 }

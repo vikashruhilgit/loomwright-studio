@@ -10,7 +10,8 @@
 // The `studio` CLI loads this module through the feature registry, so it imports
 // only types, the feature seam, the settings reader and node `fs`/`path`: never
 // the Agent SDK, the session manager or `kernel.ts`.
-import { lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readAgentSettings } from "../agents/settings.js";
 import type { ContributedToolContext } from "../features/contribution.js";
@@ -57,11 +58,11 @@ export function gitConfigDir(workspace: string): string | undefined {
   const st = lstatSync(dotGit);
   if (st.isDirectory()) return dotGit;
   if (!st.isFile()) return undefined;
-  const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
+  const pointer = /^gitdir:\s*(.+)$/m.exec(readRunText(dotGit));
   if (pointer === null) return undefined;
   const gitdir = resolve(workspace, (pointer[1] as string).trim());
   try {
-    return resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim());
+    return resolve(gitdir, readRunText(join(gitdir, "commondir")).trim());
   } catch {
     return gitdir;
   }
@@ -131,7 +132,7 @@ export function readWorkspaceRepos(workspace: string): WorkspaceRepos {
   if (dir === undefined) return { kind: "not_checkout", detail: "it is not a git checkout" };
   let text: string;
   try {
-    text = readFileSync(join(dir, "config"), "utf8");
+    text = readRunText(join(dir, "config"));
   } catch (err) {
     if (isMissing(err)) return { kind: "not_checkout", detail: "it has no git config" };
     return unreadable(err, "git config");

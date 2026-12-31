@@ -5,7 +5,7 @@
 // (merged PR, nothing unsaved, nothing live) right before it removes anything. Read-only `git` calls, each with a limit.
 import { basename } from "node:path";
 import type { ExecFn } from "../sample.js";
-import { workStarter } from "../../sessions/work-user.js";
+import { forProject, workStarter } from "../../sessions/work-user.js";
 import { parseLsofCwd } from "../parse.js";
 import type { DiskRow, DiskSection } from "./types.js";
 import { SECTION_TITLES, bySize, totalOf } from "./types.js";
@@ -58,10 +58,12 @@ const inside = (cwd: string, dir: string): boolean => cwd === dir || cwd.startsW
 
 export async function scanWorktrees(deps: WorktreeScanDeps): Promise<DiskSection> {
   const startMs = deps.now().getTime();
+  // A worktree's place is what the project's own files say: git looks at it only as a part of that project.
+  const inProject = (checkout: string, args: readonly string[]) => forProject(checkout, () => deps.exec(deps.git, args, { timeoutMs: GIT_TIMEOUT_MS }));
   const records: { checkout: string; wt: WorktreeRecord }[] = [];
   const notes: string[] = [];
   for (const checkout of deps.checkouts) {
-    const list = await deps.exec(deps.git, ["-C", checkout, "worktree", "list", "--porcelain"], { timeoutMs: GIT_TIMEOUT_MS });
+    const list = await inProject(checkout, ["-C", checkout, "worktree", "list", "--porcelain"]);
     if (!list.ok) {
       notes.push(`${basename(checkout)}: git could not list its worktrees.`);
       continue;
@@ -76,15 +78,15 @@ export async function scanWorktrees(deps: WorktreeScanDeps): Promise<DiskSection
   const theirCwds = theirs === undefined ? undefined : parseLsofCwd(theirs.stdout);
   const cwds = theirCwds?.size === 0 ? [] : [...parseLsofCwd(lsof.stdout).entries(), ...(theirCwds?.entries() ?? [])];
   if (records.length > 0 && cwds.length === 0) notes.push("The kernel could not read which processes run where, so every worktree is treated as possibly in use.");
-  const facts = await bounded(records, 2, startMs + SECTION_DEADLINE_MS, () => deps.now().getTime(), async ({ wt }) => {
+  const facts = await bounded(records, 2, startMs + SECTION_DEADLINE_MS, () => deps.now().getTime(), async ({ checkout, wt }) => {
     if (wt.prunable) return { size: null, dirty: null, ahead: null, upstream: null };
     const [size, status, upstream] = await Promise.all([
       duMb(deps.exec, wt.path),
-      deps.exec(deps.git, ["-C", wt.path, "status", "--porcelain"], { timeoutMs: GIT_TIMEOUT_MS }),
-      deps.exec(deps.git, ["-C", wt.path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { timeoutMs: GIT_TIMEOUT_MS }),
+      inProject(checkout, ["-C", wt.path, "status", "--porcelain"]),
+      inProject(checkout, ["-C", wt.path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]),
     ]);
     const hasUpstream = upstream.ok && upstream.stdout.trim() !== "";
-    const ahead = hasUpstream ? await deps.exec(deps.git, ["-C", wt.path, "rev-list", "--count", "@{u}..HEAD"], { timeoutMs: GIT_TIMEOUT_MS }) : undefined;
+    const ahead = hasUpstream ? await inProject(checkout, ["-C", wt.path, "rev-list", "--count", "@{u}..HEAD"]) : undefined;
     return {
       size,
       dirty: status.ok ? status.stdout.split("\n").filter((l) => l.trim() !== "").length : null,

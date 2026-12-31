@@ -25,7 +25,8 @@
 // repeated read parses only what changed.
 //
 // CLI-safe: `node:` builtins and `./run-state.ts` / `./text-rules.ts` only.
-import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
+import { openRunFile, readRunText } from "../fence/read-plain.js";
+import { closeSync, lstatSync, readSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_RUN_FILE_BYTES, RUN_FILE_TITLE, isRunId, parsePullUrl, parseRunFile } from "./run-state.js";
 import type { RunStatus } from "./run-state.js";
@@ -396,7 +397,7 @@ function requirementText(checkout: string, path: string): string | undefined {
     if (!insidePath(path) || !path.endsWith(".md")) return undefined;
     const file = join(checkout, path);
     const st = lstatSync(file);
-    return st.isFile() && st.size <= MAX_REQUIREMENT_BYTES ? readFileSync(file, "utf8") : undefined;
+    return st.isFile() && st.size <= MAX_REQUIREMENT_BYTES ? readRunText(file) : undefined;
   } catch {
     return undefined;
   }
@@ -512,7 +513,7 @@ export function timeKey(name: string): string {
 }
 
 function head(path: string, bytes: number): string {
-  const fd = openSync(path, "r");
+  const fd = openRunFile(path);
   try {
     const buf = Buffer.alloc(bytes);
     const n = readSync(fd, buf, 0, bytes, 0);
@@ -567,7 +568,7 @@ function checkoutRuns(checkout: string): RunHistoryRow[] | undefined {
         if (!head(path, RUN_FILE_TITLE.length + 1).startsWith(RUN_FILE_TITLE)) row = null;
         else if (!isRunId(id)) row = problem("checkout", id, "run_file_name_unusable", "this run file's name is not a run id");
         else if (st.size > MAX_RUN_FILE_BYTES) row = problem("checkout", id, "run_file_too_large", `this run file is larger than ${MAX_RUN_FILE_BYTES} bytes`);
-        else row = parseRunHistory(id, readFileSync(path, "utf8"), null) ?? null;
+        else row = parseRunHistory(id, readRunText(path), null) ?? null;
         remember(PARSED, key, row);
       }
       if (row !== null) rows.push(row);
@@ -1303,7 +1304,7 @@ export function readRunDetail(checkout: string, runId: string, meta?: MetaRunRea
     const st = lstatSync(path);
     if (st.isFile()) {
       if (st.size > MAX_RUN_FILE_BYTES) return { ok: false, error: "run_file_too_large", message: `this run file is larger than ${MAX_RUN_FILE_BYTES} bytes` };
-      text = readFileSync(path, "utf8");
+      text = readRunText(path);
     }
   } catch (err) {
     const code = (err as { code?: unknown }).code;

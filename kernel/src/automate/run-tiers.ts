@@ -17,7 +17,8 @@
 // Honest limit: in Loomwright's branch mode the run file lives on the meta branch, not in the checkout, so the route
 // reports `run_file_missing` there.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync } from "node:fs";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { runFileOf } from "../health/hold.js";
 import type { Store } from "../store/index.js";
@@ -120,7 +121,7 @@ export async function runTiersRoute(req: ContributedRouteRequest): Promise<Contr
   if (path === undefined) return { status: 404, body: { error: "no_such_workspace" } };
   const file = runFileOf(path, runId);
   if (!existsSync(file)) return { status: 404, body: { error: "run_file_missing", message: "the run file is not in the checkout (Loomwright's branch mode keeps it on the meta branch)" } };
-  return { status: 200, body: { workspace_id: id, run_id: runId, ...runTiers(readFileSync(file, "utf8")) } };
+  return { status: 200, body: { workspace_id: id, run_id: runId, ...runTiers(readRunText(file)) } };
 }
 
 function workspacePath(store: Store, id: number): string | undefined {

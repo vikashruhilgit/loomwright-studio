@@ -60,6 +60,7 @@ import { browserTaskAsked } from "./059_browser_task_asked.js";
 import { mcpFormerAddress } from "./060_mcp_former_address.js";
 import { doingAsks } from "./061_doing_asks.js";
 import { removedWorkspaces } from "./062_removed_workspaces.js";
+import { tokenLimits } from "./063_token_limits.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -128,4 +129,5 @@ export const migrations: readonly Migration[] = [
   mcpFormerAddress,
   doingAsks,
   removedWorkspaces,
+  tokenLimits,
 ];

@@ -475,6 +475,26 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const limit = amount(f.limit);
     return `${agentOf(r, g("agent"), "An agent")} reached its daily limit${limit === undefined ? "" : ` of ${limit} tokens`}${withText(timeOf(f.retry_at, r), ". New sessions wait until ")}.`;
   },
+  // D327 (`kernel/src/budget/token-limits.ts`): what a token limit did, and the owner's answers.
+  token_limit_told: (p) => {
+    const f = fields(p);
+    return `${reader(p)("name") ?? "Something"} reached its number of ${amount(f.limit) ?? "its"} tokens. You were told, and the work went on.`;
+  },
+  token_limit_stopped: (p) => {
+    const f = fields(p);
+    return `${reader(p)("name") ?? "Something"} used ${amount(f.counted_tokens) ?? "five times its number of"} tokens, five times its number, and waits for your answer.`;
+  },
+  token_limit_stop_closed: (p) => {
+    const g = reader(p);
+    const outcome = g("outcome");
+    const what = outcome === "went_on" ? "you let it go on" : outcome === "ended" ? "you stopped it" : outcome === "changed" ? "you changed the limit" : "the task was over";
+    return `${g("name") ?? "Something"} no longer waits at five times its number: ${what}.`;
+  },
+  token_limit_let_on: (p) => `You let ${reader(p)("name") ?? "it"} start again today, past its number.`,
+  token_limit_choice_set: (p) => {
+    const g = reader(p);
+    return `You chose what ${g("name") ?? "it"} does at its number of tokens: ${g("choice") === "tell" ? "tell you and go on" : "finish, then wait"}.`;
+  },
   budget_usage_ignored: (p) => `A usage report was ignored: ${words(reader(p)("reason")) ?? "no reason recorded"}.`,
   cap_allowed_while_parked: (p) => {
     const g = reader(p);
@@ -1009,7 +1029,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   session_unfenced: (p, r) => {
     const why = reader(p)("reason");
     if (why === "loomwright_run" && fields(p).noted === true) return `${sessionNo(r)}, a Loomwright run, was only watched: the fence around Studio's saved keys refused it nothing.`;
-    return `${sessionNo(r)} ran without the fence around Studio's saved keys${why === "loomwright_run" ? ": Loomwright runs are not fenced yet" : why === "owner_off" ? ": the fence was turned off" : ""}.`;
+    return `${sessionNo(r)} ran without the fence around Studio's saved keys${why === "loomwright_run" ? ": Loomwright runs are not fenced yet" : why === "owner_off" ? ": the fence was turned off" : why === "older_work" ? ": work from while the fence was turned off still ran in its project" : ""}.`;
   },
   session_fence_noted: (p, r) => {
     const noted = fields(p).noted;

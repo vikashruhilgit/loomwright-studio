@@ -1,0 +1,8 @@
+#!/bin/sh
+# git, with one difference in a project's box (D321). Loomwright makes a lane with `git clone --local`, which insists on
+# files that both copies share. A box holds the project and its lanes as two places, and Linux shares no file between two.
+# So there git copies them instead.
+if [ "${STUDIO_PROJECT_BOX-}" = 1 ] && [ "${1-}" = clone ]; then
+  for a; do shift; [ "$a" != --local ] || a=--no-hardlinks; set -- "$@" "$a"; done
+fi
+exec /usr/bin/git "$@"

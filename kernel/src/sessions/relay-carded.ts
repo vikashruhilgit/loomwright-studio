@@ -20,7 +20,8 @@
 // (the Manager's `kernel_run_question_answer`, D64, or the card's delivery in `lane-card.ts`, each a `lane-answer` that
 // relaunches the lane; live, the Manager's `lane_answered` 127902) and to D63's lane watch, which wakes the coordinator
 // on the lane's next event as `lane-wait` would have.
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { openRunFile } from "../fence/read-plain.js";
+import { closeSync, fstatSync, readSync } from "node:fs";
 import { LANE_QUESTION_NOTIFIED_EVENT, answersScopeQuestion, laneCardPayload } from "../loomwright/lane-view.js";
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, runScript } from "../loomwright/lanes.js";
 import type { ScriptRun } from "../loomwright/lanes.js";
@@ -50,7 +51,7 @@ export function relayQuestionsOf(path: string): RelayQuestion[] | undefined {
   let fd: number | undefined;
   let text: string;
   try {
-    fd = openSync(path, "r");
+    fd = openRunFile(path);
     const size = fstatSync(fd).size;
     if (size > MAX_RELAY_OUTPUT_BYTES) return undefined;
     const buf = Buffer.alloc(size);

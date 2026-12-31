@@ -6,6 +6,7 @@
 // On Windows it runs in WSL2, as on the owner's PC. On Linux it runs in the unpacked files: the ARM build is checked
 // only there, because GitHub's ARM Windows machines are not used for it.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +79,36 @@ async function starter() {
   expect("a short command there answers, and keeps its time limit", await asKernel(["node", "--input-type=module", "-e", sync]), "studio-work in ETIMEDOUT");
 }
 
+/** Without a starter that works nothing runs at all, and never as the kernel's own user. */
+async function noStarter() {
+  const from = "/opt/studio/kernel/dist";
+  const tries = `import { mkdirSync, rmSync } from "node:fs";
+    const { platformFence } = await import("${from}/fence/index.js");
+    const { projectBoxes } = await import("${from}/fence/project-box.js");
+    const { execWorkSync, starterFault } = await import("${from}/sessions/work-user.js");
+    const { Store } = await import("${from}/store/index.js");
+    const data = "/home/studio/check-data";
+    const said = (run) => { try { return "started " + run(); } catch (err) { return err.message === starterFault() ? "refused" : err.message; } };
+    const store = new Store({ dataDir: data });
+    const fence = platformFence();
+    console.log([fence.alone === true && !fence.check(undefined).ok ? "refused" : "started",
+      said(() => projectBoxes(store).wrap({ command: "id", args: [] }, { cwd: "/home/studio-work", env: {}, always: true })),
+      said(() => execWorkSync("id", ["-un"], { cwd: "/", encoding: "utf8", timeout: 10000 }))].join());
+    store.close(); rmSync(data, { recursive: true });`;
+  const away = `${STARTER}-away`;
+  for (const [what, spoil, mend] of [
+    ["without its starter the kernel starts nothing", `mv ${STARTER} ${away}`, `mv ${away} ${STARTER}`],
+    ["nor with one that Linux doesn't start as root", `chmod u-s ${STARTER}`, `chmod 4750 ${STARTER}`],
+  ]) {
+    await root(["bash", "-c", spoil]);
+    try {
+      expect(what, await asKernel(["node", "--input-type=module", "-e", tries]), "refused,refused,refused");
+    } finally {
+      await root(["bash", "-c", mend]);
+    }
+  }
+}
+
 /** Which files each of the two has, and whose they are (`files/opt/studio/views`). */
 async function views() {
   const kernel = (script) => asKernel(["bash", "-c", `{ ${script}; } 2>&1; true`]);
@@ -129,6 +160,23 @@ async function program(what, name, ...args) {
 
 /** The box around a session (`kernel/src/fence/linux.ts`), against what a session could try. */
 const box = () => program("the box holds, and a session can work in it", "box.mjs");
+
+/**
+ * A parallel Loomwright run from its start to a pull request in the project's box (D321), with Loomwright's real scripts
+ * and stand-ins for Claude, GitHub and the project's place there.
+ */
+async function lanes() {
+  const { from, sha256 } = JSON.parse(readFileSync(fileURLToPath(new URL("run-loomwright.json", import.meta.url)), "utf8"));
+  const got = Buffer.from(await (await fetch(from, { signal: AbortSignal.timeout(60_000) })).arrayBuffer());
+  expect("Loomwright's files are the ones named here", createHash("sha256").update(got).digest("hex"), sha256);
+  await root(["bash", "-c", "mkdir -p /opt/check-run && tar -xz -C /opt/check-run --strip-components=1 --no-same-owner && chmod -R go=rX /opt/check-run"], { input: got });
+  for (const name of ["claude", "gh"]) {
+    await bring(`run-${name}.sh`, `/usr/local/sbin/${name}`);
+    await root(["chmod", "755", `/usr/local/sbin/${name}`]);
+  }
+  await program("a run goes from its start to a pull request in its box", "run.mjs");
+  await root(["bash", "-c", "rm -rf /opt/check-run /usr/local/sbin/claude /usr/local/sbin/gh; find /home/studio/.loomwright-studio -maxdepth 1 -type f -delete"]);
+}
 
 /** A conversation in the box, and a kernel killed in the middle of one: only in a build that has the Claude tool. */
 async function talk() {
@@ -194,7 +242,7 @@ async function kernel() {
   expect("this side holds the access token", /^[0-9a-f]{64}$/.test(token), true);
   expect("the kernel gives its status", await firstAnswer(port, token), 200);
   expect("a wrong token is refused", await ask(port, "0".repeat(64)), 401);
-  await step("every call without the token, from a session's box", 110, () => program("only GitHub's setup answers, with a fixed page", "no-token.mjs", port));
+  await step("the port, and every call without the token", 110, () => program("only GitHub's setup answers, with a fixed page", "no-token.mjs", port));
   // The same while the owner sets GitHub up. A session's tries must not end that setup either.
   const api = (method, path) => fetch(path.startsWith("http") ? path : `http://127.0.0.1:${port}${path}`, { method, headers: method === "GET" ? {} : { authorization: `Bearer ${token}` } });
   const { setup_url: link } = await (await api("POST", "/connectors/github/app/setup")).json();
@@ -202,6 +250,18 @@ async function kernel() {
   expect("the owner's own link still works", (await api("GET", link)).status, 200);
   running.close();
   expect("the kernel stops cleanly", await step("the kernel stops", 30, () => running.ended), 0);
+  const waits = `import socket, sys
+for at in ("127.0.0.1", "0.0.0.0"):
+  s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+  try: s.bind((at, int(sys.argv[1]))); s.listen(); print("waits")
+  except OSError as err: print(err.strerror)`;
+  const session = ["/opt/studio/closed", "studio-work", "python3", "-c", waits];
+  expect("a session can wait at a port of its own", await root([...session, "0"]), "waits\nwaits");
+  // Outside Windows each command here has a list of programs of its own, and what holds the port ends with it. So there
+  // the port is opened and tried in one.
+  const its = "import socket; print(socket.socket(fileno=200).getsockname()[1])";
+  const held = WINDOWS ? [...session, String(port)] : ["bash", "-c", 'port=$(/opt/studio/closed --port studio python3 -c "$0"); exec "$@" "$port"', its, ...session];
+  expect("and not at the kernel's, now that it is gone", await root(held), "Address already in use\nAddress already in use");
 }
 
 /** On Linux: that `closed` takes the socket away and nothing else. Windows needs none for this. */
@@ -271,9 +331,11 @@ async function check() {
   await step("each tool prints its version", 90, tools);
   await step("the two users", 90, users);
   await step("the starter", 90, starter);
+  await step("no starter that works", 60, noStarter);
   await step("the two views of the files", 90, views);
   await step("unsaved work", 60, unsavedWork); // After the views, which give some folders in the kernel's home to the sessions.
   await step("the box around a session", 180, box);
+  await step("a Loomwright run", 180, lanes);
   await step("a conversation in the box", 180, talk);
   await kernel();
   if (!WINDOWS) return filter();

@@ -10,6 +10,9 @@ import { defaultWrightSettingsJson } from "../src/brain/index.js";
 import { browserIsOn } from "../src/browser/link.js";
 import { LOOKING_POLICY, LOOKING_TOOLS, RESULT_MAX_BYTES, lookingRow, lookingSteps, recoverLooking, startLooking, stopLooking } from "../src/browser/looking.js";
 import type { LookingDeps, LookingLimits, LookingParams } from "../src/browser/looking.js";
+import { SESSION_MARKER_HEADER } from "../src/console/away.js";
+import { clockOf } from "../src/budget/internal.js";
+import { settleStops } from "../src/budget/token-limits.js";
 import { countsAsOwnerSeen } from "../src/console/away.js";
 import { startBrowserTask } from "../src/browser/start.js";
 import type { ModelRow } from "../src/detect/models.js";
@@ -275,6 +278,70 @@ describe("the limits", () => {
     call().stream.push({ type: "result", subtype: "success", is_error: false, result: "", session_id: call().options.sessionId } as unknown as SDKMessage);
     call().stream.end();
     expect(await second.ended).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("at its number of tokens, when the owner is told and it goes on (D327)", () => {
+  const GO: LookingLimits = { ...LIMITS, tokens: 100, goesOn: true };
+  const stopCard = (): number | undefined => kernel.store.prepare<[], number>("SELECT id FROM approvals WHERE status = 'pending' AND json_extract(payload_json, '$.source') = 'limit-stop'").pluck().get();
+  const post = (path: string, extra: Record<string, string> = {}, body: unknown = {}, method = "POST"): Promise<Response> => fetch(`${base}${path}`, { method, headers: { ...auth, "Content-Type": "application/json", ...extra }, body: JSON.stringify(body) });
+  const use5 = async (): Promise<void> => {
+    says("m1", { input_tokens: 500 });
+    await flush();
+  };
+
+  it("goes on past its number, and is held at five times until the owner lets it, its minutes standing still", async () => {
+    const { ended } = await begin({ limits: GO });
+    says("m0", { input_tokens: 150 });
+    await flush();
+    expect(await gate("mcp__kernel__kernel_look_read", {})).toBe("allow");
+    expect((await use("read")).error).toBe(false);
+    expect(stopCard()).toBeUndefined();
+    says("m1", { input_tokens: 350 });
+    await flush();
+    const held = gate("mcp__kernel__kernel_look_read", {});
+    await expect.poll(stopCard).toBeGreaterThan(0);
+    expect(timers).toEqual([]);
+    expect(await gate("mcp__kernel__kernel_look_report", { report: "x" })).toBe("allow");
+    expect((await post(`/approvals/${stopCard()}/approve`, { [SESSION_MARKER_HEADER]: "1" })).status).toBe(403);
+    expect((await post(`/approvals/${stopCard()}/approve`, {}, { decision: "once" })).status).toBe(200);
+    expect(await held).toBe("allow");
+    expect(timers).toHaveLength(1);
+    await use("report", { report: "Done." });
+    expect(await ended).toMatchObject({ status: "done", tokens: 500 });
+  });
+
+  it("ends when the owner says stop", async () => {
+    const { ended } = await begin({ limits: GO });
+    await use5();
+    const held = gate("mcp__kernel__kernel_look_read", {});
+    await expect.poll(stopCard).toBeGreaterThan(0);
+    await post(`/approvals/${stopCard()}/deny`);
+    expect(await held).toBe("deny");
+    expect(await ended).toMatchObject({ status: "failed", outcome: "token_limit" });
+  });
+
+  it("closes its question when the owner stops the task instead", async () => {
+    await begin({ limits: GO });
+    await use5();
+    const held = gate("mcp__kernel__kernel_look_read", {});
+    await expect.poll(stopCard).toBeGreaterThan(0);
+    await stopLooking(kernel.store);
+    expect(await held).toBe("deny");
+    settleStops(kernel.store, clockOf({}));
+    expect(stopCard()).toBeUndefined();
+  });
+
+  it("lets only the owner choose, by the app's own route, and lists every limit", async () => {
+    const file = agentSettingsPath(kernel.store.dataDir, "wright");
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as object), limits: { tokens_per_day: 1_000 } }));
+    const body = { scope: "agent", key: "wright", choice: "tell" };
+    for (const [method, path] of [["PUT", "/budget/limits/choice"], ["POST", "/budget/limits/suggestion"], ["POST", "/budget/limits/notices/1/start"], ["POST", "/budget/limits/notices/1/ok"], ["POST", "/playbooks/1/set"]] as const) expect((await post(path, { [SESSION_MARKER_HEADER]: "1" }, body, method)).status, path).toBe(403);
+    const list = async (): Promise<{ limits: object[] }> => (await (await fetch(`${base}/budget/limits`, { headers: auth })).json()) as { limits: object[] };
+    expect((await list()).limits).toContainEqual({ scope: "agent", key: "wright", name: "Wright", number: 1_000, choice: "wait", stop_at: null, learned: 0, learns_from: 5 });
+    expect((await post("/budget/limits/choice", {}, body, "PUT")).status).toBe(200);
+    expect((await list()).limits).toContainEqual(expect.objectContaining({ choice: "tell", stop_at: 5_000 }));
+    expect((await post("/budget/limits/choice", {}, { ...body, key: "nobody" }, "PUT")).status).toBe(404);
   });
 });
 

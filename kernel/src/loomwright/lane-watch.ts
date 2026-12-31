@@ -18,8 +18,9 @@
 // The watch runs as the loomwright part's due work, at most every `LANE_WATCH_MS`; a stop runs off the tick (never
 // awaited by it, one at a time per run), since `lane-remove` can take minutes.
 
-import { existsSync, readdirSync, readFileSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { existsSync, readdirSync, statSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
+import { openRunFile, readRunText } from "../fence/read-plain.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { killSwitchState } from "../api/kill-switch.js";
@@ -182,7 +183,7 @@ function readForward(path: string, from: number): { readonly text: string; reado
   if (size <= from) return { text: "", next: size < from ? 0 : from };
   const len = Math.min(size - from, LANE_LOG_READ_MAX);
   const buf = Buffer.alloc(len);
-  const fd = openSync(path, "r");
+  const fd = openRunFile(path);
   try {
     readSync(fd, buf, 0, len, from);
   } finally {
@@ -378,7 +379,7 @@ export function watchLanes(store: Store, sessions: LaneWatchSessions, at: Date, 
     // Settle: the parent run reads done, no stop of it is under way and this pass added nothing new.
     if (stopping) continue;
     try {
-      const text = readFileSync(join(run.checkout, ".supervisor", "automate", `${run.parent_run_id}.md`), "utf8");
+      const text = readRunText(join(run.checkout, ".supervisor", "automate", `${run.parent_run_id}.md`));
       if (parseRunFile(run.parent_run_id, text)?.status === "done" && scanLaneRun(store, run, at) === 0) {
         store.prepare("UPDATE lane_runs SET settled_at = ? WHERE id = ?").run(at.toISOString(), run.id);
       }

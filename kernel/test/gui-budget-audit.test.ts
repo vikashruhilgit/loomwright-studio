@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startApiServer } from "../src/api/index.js";
 import type { ApiServer } from "../src/api/index.js";
 import { activeParks, localDay } from "../src/budget/internal.js";
+import { saveChoice } from "../src/budget/token-limits.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import type { AuthControl } from "../src/auth/choice.js";
 import { unifiedWindowsOf } from "../src/gui/budget-audit.js";
@@ -219,6 +220,14 @@ describe("GET /budget/usage: rows", () => {
 });
 
 describe("GET /budget/usage: limits", () => {
+  it("says which agent goes on past its number, and never of one that waits (D327)", async () => {
+    writeSettings("wright", { limits: { tokens_per_day: 200 } });
+    spend({ day: dayAgo(0), agent: "wright", input: 250 });
+    expect((await get("/budget/usage")).body.limits[0].goes_on).toBeUndefined();
+    saveChoice(env.store, { scope: "agent", key: "wright" }, "tell", "t");
+    expect((await get("/budget/usage")).body.limits[0].goes_on).toBe(true);
+  });
+
   it("reports an agent at its daily limit with tokens_today equal to tokens_per_day", async () => {
     writeSettings("wright", { limits: { tokens_per_day: 200, sessions_at_once: 2 } });
     spend({ day: dayAgo(0), agent: "wright", input: 150, output: 40, cacheWrite: 10, cacheRead: 9_999 });

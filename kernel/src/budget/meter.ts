@@ -19,6 +19,7 @@ import {
 import type { Clock, EventRef } from "./internal.js";
 import { DEFAULT_BUDGET_CONFIG, validateBudgetConfig } from "./types.js";
 import type { AgentLimitsLookup, BudgetAuth, BudgetConfig, BudgetDeps, BudgetOptions, UsageTotals } from "./types.js";
+import { allowedFrom, goesOn, liveMetered, noteReached } from "./token-limits.js";
 import { usageChecksOnMeter } from "./usage-checks.js";
 
 /** The token components compared to tell a running total from a fresh baseline. */
@@ -143,7 +144,9 @@ interface PlaybookLimitRow {
  * (a lookup refusal or throw) records nothing here, because a broken settings
  * file must never fail a metered result (admission refuses the agent's next
  * start on it). The running session is not touched: it finishes its current
- * turn, and admission refuses the agent's next start (AC2).
+ * turn, and admission refuses the agent's next start (AC2). When the owner
+ * chose to be told instead (D327, `./token-limits.ts`), neither is written: a
+ * quiet notice is, and nothing is refused.
  *
  * A playbook's session (`sessions.playbook` set) writes that playbook's id to
  * every `budget` row it records, so its usage counts toward its agent, its
@@ -248,6 +251,8 @@ export class BudgetMeter {
       this.#store
         .prepare("UPDATE sessions SET model_usage_json = ?, updated_at = ? WHERE id = ?")
         .run(JSON.stringify(merged), at, sessionId);
+      // D327: what was counted while the session worked is in these rows now.
+      liveMetered(this.#store, sessionId);
 
       if (row.agent !== null) this.#checkLimit(row.agent, day, now, ref, at);
       if (row.playbook !== null) this.#checkPlaybookLimit(row.playbook, day, now, ref, at);
@@ -301,7 +306,11 @@ export class BudgetMeter {
     }
     if (limit === undefined) return;
     const counted = agentCountedTokens(this.#store, agent, day);
-    if (counted < limit) return;
+    const of = { scope: "agent", key: agent } as const;
+    if (counted < allowedFrom(this.#store, of, day) + limit) return;
+    const choice = goesOn(this.#store, of) ? "tell" : "wait";
+    noteReached(this.#store, { of, day, limit, used: counted, choice, session: ref.sessionId }, at);
+    if (choice === "tell") return;
     noteAgentLimitReached(
       this.#store,
       this.#auth,
@@ -321,7 +330,11 @@ export class BudgetMeter {
     const limit = playbookTokenLimit(playbook.token_limit_per_day);
     if (limit !== null && limit !== undefined) {
       const counted = playbookCountedTokens(this.#store, id, day);
-      if (counted >= limit) {
+      const of = { scope: "playbook", key: String(id) } as const;
+      const reached = counted >= allowedFrom(this.#store, of, day) + limit;
+      const choice = goesOn(this.#store, of) ? "tell" : "wait";
+      if (reached) noteReached(this.#store, { of, day, limit, used: counted, choice, session: ref.sessionId }, at);
+      if (reached && choice === "wait") {
         notePlaybookLimitReached(
           this.#store,
           this.#auth,

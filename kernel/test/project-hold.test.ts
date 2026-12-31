@@ -14,6 +14,7 @@ import type { Fence } from "../src/fence/types.js";
 import { SessionManager } from "../src/sessions/index.js";
 import type { ToolPolicy } from "../src/sessions/index.js";
 import { runningPrograms } from "../src/sessions/project-hold.js";
+import type { ProjectBox } from "../src/sessions/work-user.js";
 import type { RunningFor } from "../src/sessions/project-hold.js";
 import { Store } from "../src/store/index.js";
 import { fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
@@ -28,6 +29,7 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "studio-ph-")));
   store = new Store({ dataDir: join(tmp, "data") });
   running = [];
+  mode = "box";
   const git = (cwd: string, ...args: string[]): void => void execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@example.com", ...args], { cwd, stdio: "ignore" });
   for (const d of ["one", "two"]) {
     mkdirSync(join(tmp, d));
@@ -41,13 +43,19 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-function setup(alone = true) {
+function setup(alone = true, projectBox: ProjectBox | null = box) {
+  const fakes = fakeSessions();
+  const commands: string[] = [];
   const provider = (id: string) => stubProvider({ id, buildEnv: (base) => ({ ...stripCredentialEnv(base), ANTHROPIC_API_KEY: "sk-ant-made-up" }) });
   const fence: Fence = { ...(alone ? { alone: true as const } : {}), check: () => ({ ok: true }), wrap: (c) => ({ command: "BOX", args: [c.command, ...c.args] }), listen: () => ({ stop: async () => [] }) };
   const manager = new SessionManager(
-    { store, authProvider: provider("api-key"), runAuthProvider: provider("run-key"), loomwrightPath: makePluginDir(tmp), stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" }, apiPort: () => 4321 },
+    { store, authProvider: provider("api-key"), runAuthProvider: provider("run-key"), loomwrightPath: makePluginDir(tmp), stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" }, apiPort: () => 4321, ...(projectBox === null ? {} : { projectBox }) },
     {
-      ...fakeSessions().deps,
+      ...fakes.deps,
+      spawn: (options, hooks) => {
+        commands.push(options.command);
+        return (fakes.deps.spawn as NonNullable<typeof fakes.deps.spawn>)(options, hooks);
+      },
       fence,
       homeDir: join(tmp, "home"),
       runningPrograms: () => {
@@ -58,8 +66,11 @@ function setup(alone = true) {
   );
   const crew = (dir: string, policy = SHELL) => manager.startSession(startParams(join(tmp, dir), { agent: "maya", policy }));
   const run = (dir: string) => manager.startSession(startParams(join(tmp, dir), { agent: "lw-manager", policy: SHELL, authUse: "run" }));
-  return { manager, crew, run };
+  return { manager, crew, run, commands };
 }
+let mode: "box" | "open";
+/** Stands in for the project's box (`fence-project-box.test.ts`). */
+const box: ProjectBox = { mode: () => mode, wrap: (c) => (mode === "open" ? undefined : { command: "PROJECT BOX", args: [c.command, ...c.args] }), number: (_, pid) => pid, seen: (place) => place };
 const count = (): number => store.prepare<[], number>("SELECT COUNT(*) FROM sessions").pluck().get() as number;
 const busy = (who: RegExp) => ({ code: "admission_refused", reason: "project_busy", message: expect.stringMatching(who) as string, retryAt: expect.any(String) as string });
 
@@ -137,12 +148,16 @@ describe("a box and a run in one project", () => {
     await t.manager.stopAll();
   });
 
-  it("keeps what a run left going a run's, also in a box of its own making", async () => {
+  it("keeps what a run without a box left going a run's, also in a box of its own making", async () => {
+    writeFenceSetting(store, "off", new Date());
     const t = setup();
+    mode = "open";
     const { id } = await t.run("one");
     await t.manager.stopSession(id);
     running = [{ root: id, kind: "box" }];
+    writeFenceSetting(store, "on", new Date());
     await expect(t.crew("one")).rejects.toMatchObject(busy(/a program that session 1 started/));
+    mode = "box";
     await t.run("one");
     await t.manager.stopAll();
   });
@@ -172,6 +187,21 @@ describe("a box and a run in one project", () => {
     expect(t.manager.runWaits(one, true)).toMatch(/can't see/);
   });
 
+  it("puts a run in its project's box, starts none without one, and none while older work runs there without", async () => {
+    const t = setup();
+    await t.run("one");
+    expect(t.commands.at(-1)).toBe("PROJECT BOX");
+    await t.manager.stopAll();
+    mode = "open";
+    await expect(t.run("two")).rejects.toMatchObject(busy(/started without a box/));
+    writeFenceSetting(store, "off", new Date());
+    await t.run("two");
+    expect(t.commands.at(-1)).not.toBe("PROJECT BOX");
+    await t.manager.stopAll();
+    writeFenceSetting(store, "on", new Date());
+    await expect(setup(true, null).run("two")).rejects.toMatchObject({ code: "fence_unavailable" });
+  });
+
   it("starts no lane again beside a box", async () => {
     const t = setup();
     const { id } = await t.run("one");
@@ -195,7 +225,7 @@ describe("a box and a run in one project", () => {
 
 describe("what Linux says is running", () => {
   /** Made-up programs: 1 looks, `out` is its numbering. `mounts`: null when they can't be read. */
-  interface Program { readonly ns: string; readonly bwrap?: true; readonly mounts?: readonly number[] | null; readonly says?: string }
+  interface Program { readonly ns: string; readonly bwrap?: true; readonly project?: true; readonly mounts?: readonly number[] | null; readonly says?: string }
   const D = "/home/studio/.loomwright-studio";
   const look = (programs: Record<number, Program>, asked: string[] = []) =>
     runningPrograms(D, ((_: string, [, script, , pattern, ...pids]: string[]) => {
@@ -204,12 +234,15 @@ describe("what Linux says is running", () => {
         return [
           ...all.map(([pid, p]) => `/proc/${pid}/ns/pid:pid:[${p.ns}]`),
           ...all.flatMap(([pid, p]) => (p.bwrap ? [`/proc/${pid}/exe:`] : [])),
-          ...all.flatMap(([pid, p]) => (p.mounts === null ? [] : ["/", ...(p.mounts ?? []).map((n) => `${D}/loomwright-state/session-${n}`)].map((m) => `/proc/${pid}/mountinfo: ${m} `))),
+          ...all.flatMap(([pid, p]) => (p.mounts === null ? [] : ["/", ...(p.project ? [`${D}/in-project-box`] : []), ...(p.mounts ?? []).map((n) => `${D}/loomwright-state/session-${n}`)].map((m) => `/proc/${pid}/mountinfo: ${m} `))),
           "looked 1",
         ].join("\n");
       }
       asked.push(...pids);
-      const said = all.flatMap(([pid, p]) => (pids.includes(pid) && p.says !== undefined && new RegExp(pattern ?? "").test(p.says) ? [`/proc/${pid}/environ:${p.says.slice(p.says.indexOf("="))}`] : []));
+      const said = all.flatMap(([pid, p]) => {
+        const vars = [p.says, p.project && p.bwrap ? "STUDIO_PROJECT_BOX=1" : undefined].filter((v) => v !== undefined);
+        return pids.includes(pid) ? vars.flatMap((v) => new RegExp(pattern ?? "").exec(v)?.[0] ?? []).map((v) => `/proc/${pid}/environ:${v}`) : [];
+      });
       return [...said, "looked 1"].join("\n");
     }) as never);
   const state = (of: string) => `HOST_STATE=${D}/loomwright-state/session-${of}`;
@@ -225,6 +258,16 @@ describe("what Linux says is running", () => {
     const found = look({ ...box, 22: { ns: "in", mounts: [7], says: state("8") }, 23: { ns: "in", mounts: null, says: state("9/lane-r1") } }, asked);
     expect(found).toEqual([{ kind: "box", root: 7 }]);
     expect(asked).toEqual(["1", "20"]);
+  });
+
+  it("a project's box is a run's, known by its own mount, and its newest run stands for it", () => {
+    const outer = { ns: "out", bwrap: true, project: true, says: state("5") } as const;
+    expect(look({ 20: outer, 21: { ns: "in", project: true, mounts: [4, 5], says: state("9") } })).toEqual([{ kind: "open", root: 5, inProjectBox: true }]);
+    expect(look({ 20: outer })).toEqual([{ kind: "open", root: 5, inProjectBox: true }]);
+    // One that a command of the kernel left there says nothing for any session.
+    expect(look({ 21: { ns: "in", project: true, says: state("9") } })).toEqual([]);
+    // What keeps the box is nobody's program.
+    expect(look({ 8: { ns: "out" }, 9: { ns: "in" } })).toEqual([]);
   });
 
   it("a box is seen when nothing in it says so, and when its own process is gone", () => {

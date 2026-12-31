@@ -2,6 +2,7 @@
 // of the module's public surface.
 import { runLaunchOf } from "../automate/run-sessions.js";
 import type { Store } from "../store/store.js";
+import { allowedFrom, goesOn, limitStopRefusal, noteReached } from "./token-limits.js";
 import { agentDailyTokenLimit, validateApiKeyFallbackPolicy } from "./types.js";
 import type {
   AgentLimitsLookup,
@@ -353,7 +354,12 @@ export function agentLimitRefusal(
   if (limit === undefined) return null;
   const day = clock.dayOf(now);
   const counted = agentCountedTokens(store, request.agent, day);
-  if (counted < limit) return null;
+  const of = { scope: "agent", key: request.agent } as const;
+  if (counted < allowedFrom(store, of, day) + limit) return null;
+  // D327: the owner chose to be told, and the work goes on.
+  const choice = goesOn(store, of) ? "tell" : "wait";
+  noteReached(store, { of, day, limit, used: counted, choice, session: null }, at);
+  if (choice === "tell") return null;
   const retryAt = clock.startOfNextDay(now).toISOString();
   noteAgentLimitReached(store, auth, { agent: request.agent, day, countedTokens: counted, limit, retryAt, ref }, at);
   return { retryAt, details: { day, counted_tokens: counted, limit } };
@@ -429,7 +435,7 @@ export function sessionsAtOnceRefusal(
 }
 
 /** Why the per-agent checks refused. */
-export type AgentRefusalReason = AgentSettingsRefusalReason | "agent_daily_limit" | "agent_sessions_at_once";
+export type AgentRefusalReason = AgentSettingsRefusalReason | "limit_stop" | "limit_stop_ended" | "agent_daily_limit" | "agent_sessions_at_once";
 
 /** A per-agent refusal: its reason, when to try again (`null`: the loop's default recheck) and the `admission_refused` details. */
 export interface AgentRefusalOf<R extends AgentRefusalReason> {
@@ -447,7 +453,8 @@ export type AgentRefusal = AgentRefusalOf<AgentRefusalReason>;
  *    refused) is refused `settings_invalid` / `settings_missing`, start and
  *    resume alike, with `retryAt` `null` (the event loop's default recheck)
  *    and one `notify` per agent per hour. Never read as "no limit".
- * 2. Token limit (`agentLimitRefusal`): `start` only.
+ * 2. A stop at five times the number (D327, `limitStopRefusal`): start and resume.
+ *    Then the token limit (`agentLimitRefusal`): `start` only.
  * 3. Sessions at once (`sessionsAtOnceRefusal`): start and resume.
  *
  * A `null` agent skips all three. Call inside a transaction.
@@ -470,6 +477,8 @@ export function agentRefusal(
     notifyAgentRefusalHourly(store, auth, { agent: request.agent, reason: limits.reason, payload: details, ref }, now, at);
     return { reason: limits.reason, retryAt: null, details };
   }
+  const stop = limitStopRefusal(store, clock, { scope: "agent", key: request.agent }, limits.tokensPerDay, now);
+  if (stop !== null) return stop;
   const tokens = agentLimitRefusal(store, auth, limits.tokensPerDay, clock, request, now, ref, at);
   if (tokens !== null) return { reason: "agent_daily_limit", retryAt: tokens.retryAt, details: tokens.details };
   return sessionsAtOnceRefusal(store, auth, limits.sessionsAtOnce, request, now, ref, at);

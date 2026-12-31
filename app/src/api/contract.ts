@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d327"
   | "brain"
   | "notifications"
   | "approvals"
@@ -260,6 +260,11 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/budget/alerts", origin: "d161" },
   { method: "PUT", path: "/budget/usage-checks", origin: "d161" },
+  { method: "GET", path: "/budget/limits", origin: "d327" },
+  { method: "PUT", path: "/budget/limits/choice", origin: "d327" },
+  { method: "POST", path: "/budget/limits/notices/:id/ok", origin: "d327" },
+  { method: "POST", path: "/budget/limits/notices/:id/start", origin: "d327" },
+  { method: "POST", path: "/budget/limits/suggestion", origin: "d327" },
   { method: "POST", path: "/budget/alerts/:id/dismiss", origin: "d161" },
   { method: "POST", path: "/budget/alerts/:id/mute", origin: "d161" },
   { method: "POST", path: "/budget/alerts/dismiss-all", origin: "d165" },
@@ -1526,6 +1531,8 @@ export interface AgentEditResponse {
   readonly role: { readonly state: "written" | "edited" | "missing"; readonly file: string } | null;
   /** The projects it is the Manager of. */
   readonly manages: readonly { readonly path: string; readonly repo: string | null }[];
+  /** D327: the choice at each token number; null when none was made. Absent from an older kernel. */
+  readonly at_limit?: { readonly tokens_per_day: TokenLimitChoice | null; readonly browser_tokens: TokenLimitChoice | null };
 }
 
 /** D198: `POST /agents/:id/edit`. Only what changed; a null effort or limit clears it. `confirm` is the value of the refusal being answered. */
@@ -2479,6 +2486,10 @@ export interface BudgetLimitUsage {
   readonly sessions_running: number;
   /** `null` for a playbook (it has no sessions-at-once limit) and for an unset one. */
   readonly sessions_at_once: number | null;
+  /** D327: it is past its number and new work starts all the same. Absent otherwise. */
+  readonly goes_on?: true;
+  /** D327: `GET /budget/limits` has a message about it, with what the owner can do. Absent otherwise. */
+  readonly has_message?: true;
 }
 
 /** The per-account cap state with its reset times, as `GET /status` shows it. */
@@ -2548,6 +2559,67 @@ export interface BudgetUsageResponse {
   readonly start_reasons?: { readonly today: BudgetStartReasonWindow; readonly week: BudgetStartReasonWindow };
   /** D161: the open unusual-use alerts, for the Dock's badge. Absent from a kernel older than D161. */
   readonly alerts?: BudgetAlertSummary;
+  /** D327: how many messages about token limits are open, for the Dock's badge. */
+  readonly limit_messages?: number;
+}
+
+/** D327: what happens when a token limit is reached: tell the owner and go on, or finish this one and wait. */
+export type TokenLimitChoice = "tell" | "wait";
+
+/** D327: one token limit. `browser` is one member's number for one web task; `key` is the agent's id or the playbook's. */
+export interface TokenLimitRef {
+  readonly scope: "agent" | "playbook" | "browser";
+  readonly key: string;
+}
+
+export interface TokenLimit extends TokenLimitRef {
+  readonly name: string;
+  readonly number: number | null;
+  /** Null with no number. */
+  readonly choice: TokenLimitChoice | null;
+  /** Where it stops and asks: five times the number, under `tell` only. */
+  readonly stop_at: number | null;
+  /** Uses Studio has learned from, of those it needs before it suggests a number. */
+  readonly learned: number;
+  readonly learns_from: number;
+}
+
+/** D327: a number was reached. */
+export interface TokenLimitNotice extends TokenLimitRef {
+  readonly id: number;
+  readonly name: string;
+  readonly at: IsoTime;
+  readonly today: boolean;
+  readonly limit: number;
+  readonly used: number;
+  readonly choice: TokenLimitChoice;
+  /**
+   * What is so now. `asks`: held at five times the number, with a card in Approvals. `stopped`: the owner ended that.
+   * `waits`: at its number, and the next one waits. `unreported`: a web task that ended with no report.
+   */
+  readonly state: "asks" | "stopped" | "waits" | "working" | "over" | "unreported";
+  /** Whether it starts by itself again; false for a playbook that is off. */
+  readonly on: boolean;
+}
+
+/** D327: a better number, counted by the kernel from the recorded uses. */
+export interface TokenLimitSuggestion extends TokenLimitRef {
+  readonly kind: "first" | "raise" | "lower";
+  readonly name: string;
+  readonly number: number | null;
+  readonly suggested: number;
+  readonly per: "each" | "day";
+  readonly count: number;
+  /** Null where Studio can't tell whether it went well. */
+  readonly well: number | null;
+  readonly usual: number;
+  readonly most: number;
+}
+
+export interface TokenLimitsResponse {
+  readonly limits: readonly TokenLimit[];
+  readonly notices: readonly TokenLimitNotice[];
+  readonly suggestion: TokenLimitSuggestion | null;
 }
 
 /** D161: the Dock's summary of the open alerts: how many, how many name a running session, and the newest. */
@@ -3065,6 +3137,11 @@ export interface ContractRouteMap {
   "POST /wakeups/:id/cancel": Route<NoQuery, undefined, { readonly id: number; readonly cancelled: true }>;
   "GET /budget/usage": Route<BudgetUsageQuery, undefined, BudgetUsageResponse>;
   "GET /budget/alerts": Route<NoQuery, undefined, UsageAlertsResponse>;
+  "GET /budget/limits": Route<NoQuery, undefined, TokenLimitsResponse>;
+  "PUT /budget/limits/choice": Route<NoQuery, TokenLimitRef & { readonly choice: TokenLimitChoice }, TokenLimitRef & { readonly choice: TokenLimitChoice }>;
+  "POST /budget/limits/notices/:id/ok": Route<NoQuery, undefined, { readonly id: number }>;
+  "POST /budget/limits/notices/:id/start": Route<NoQuery, undefined, { readonly id: number }>;
+  "POST /budget/limits/suggestion": Route<NoQuery, TokenLimitRef & { readonly number: number | null; readonly suggested: number; readonly answer: "set" | "keep" }, { readonly answer: "set" | "keep"; readonly number: number | null }>;
   "PUT /budget/usage-checks": Route<NoQuery, { readonly checks: UsageChecks | null }, { readonly setting: UsageAlertsResponse["setting"] }>;
   "POST /budget/alerts/:id/dismiss": Route<NoQuery, undefined, { readonly alert: UsageAlert }>;
   "POST /budget/alerts/:id/mute": Route<NoQuery, undefined, { readonly setting: UsageAlertsResponse["setting"] }>;
@@ -6180,6 +6257,8 @@ export interface OwnTab {
   readonly zoom?: number;
   /** The owner may just have signed in here: Studio asks whether they want to stay signed in to this host (D325). A guess, and one that a page can bring about for itself. */
   readonly offer?: string;
+  /** With `offer`: Studio has read the username and password typed there, and asks whether to save them (D328). The password never comes here. `username` is what the page's field held, or empty. */
+  readonly login?: { readonly site: string; readonly username: string };
   /** For the open tab: it has been on another site since it came to this one, so its sign-in may have gone through that. Told only where staying signed in is offered. */
   readonly through?: true;
 }
@@ -6299,20 +6378,38 @@ export interface KeptTabsState extends KeptTabsLock {
   readonly sites: readonly KeptSite[];
   /** The hosts in the owner's ordinary tabs where Studio doesn't ask, because they said "Never for this site". None while saved sign-ins are locked. "unreadable": that list can't be read, so Studio asks nowhere. */
   readonly never?: readonly string[] | "unreadable";
+  /** The saved logins, without their passwords (D328). Missing while locked. */
+  readonly logins?: readonly KeptLogin[];
+  /** `lost`: the list of logins can't be opened. `later`: not now, or not by this Studio. `older`: logins are there that the list doesn't name, so it may be an older one. */
+  readonly loginsTrouble?: "lost" | "later" | "older";
+}
+export interface KeptLogin {
+  /** Another one after each change. */
+  readonly id: string;
+  /** The exact address it is for, as `https://shop.example`. */
+  readonly site: string;
+  readonly username: string;
 }
 export type KeptTabsAction =
   /** `host`: the site's name as the owner saw it when they pressed. */
   | { readonly do: "keep" | "never" | "ask-again"; readonly tab: number; readonly host: string }
+  /** The owner's answer to the question after a sign-in. At least one of the two. */
+  | { readonly do: "remember"; readonly tab: number; readonly host: string; readonly stay: boolean; readonly login: boolean }
+  /** `password`: a new one. It is the only password that ever passes the window, on its way in. */
+  | { readonly do: "change-login"; readonly id: string; readonly username: string; readonly password?: string }
+  | { readonly do: "delete-login" | "open-login"; readonly id: string }
+  | { readonly do: "delete-all-logins" }
   | { readonly do: "save" | "open" | "sign-out"; readonly name: string }
   | { readonly do: "unlock" | "lock" | "sign-out-of-everything" };
 /**
  * `refused`: the saved sign-ins can't be opened any more. `no-room`: too many tabs are open. The rest is about keeping: see
  * `KeepRefusal` in `electron/browser/signed-in.ts`.
  */
-export type KeptTabsWhy = "cancelled" | "refused" | "failed" | "no-room" | "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "off";
+export type KeptTabsWhy = "cancelled" | "refused" | "failed" | "no-room" | "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "off" | "bad-login" | "full";
 /** After keeping, and `left` also after signing out of one site. `left`: an ordinary tab may still be signed in there. `also`: kept sites that had signed in through this one. */
 /** `unsaved`: kept, but the file couldn't be written. */
-export type KeptTabsAnswer = { readonly ok: true; readonly left?: true; readonly unsaved?: true; readonly also?: readonly string[] } | { readonly ok: false; readonly why: KeptTabsWhy };
+/** `login`, after "remember": what came of the password, where it was to be saved. The rest is then about staying signed in, or `ok` says the same of the password if that wasn't asked for. */
+export type KeptTabsAnswer = ({ readonly ok: true; readonly left?: true; readonly unsaved?: true; readonly also?: readonly string[] } | { readonly ok: false; readonly why: KeptTabsWhy }) & { readonly login?: "saved" | KeptTabsWhy };
 
 /** `window.api.keptTabs`. */
 export interface KeptTabsBridge {
@@ -7469,6 +7566,8 @@ export interface SetupReviewChange {
   /** D304: an instruction file that is a link: its text is where it leads. */
   readonly link?: boolean;
   readonly not_shown: string | null;
+  /** How many files it stands for, when a dependency folder's files are one change (Loomwright 19.5.3). */
+  readonly files?: number;
   readonly lines_added: number;
   readonly lines_removed: number;
   readonly lines_omitted: number;

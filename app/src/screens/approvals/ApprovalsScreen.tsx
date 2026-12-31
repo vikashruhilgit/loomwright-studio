@@ -90,7 +90,7 @@ import { CharterDisplay } from "./CharterDisplay";
 import { EnableAlreadyLive, EnableModeChoice, EnableModeUnknown, heldEnableMode } from "./EnableModeChoice";
 import type { EnableMode, HeldEnableMode, PlaybooksRead } from "./EnableModeChoice";
 import { nextOwnerGrant, trackerLine } from "./charterBlocks";
-import { actionTitle, loomwrightStepWords } from "./loomwright-step";
+import { actionTitle, isLimitStop, loomwrightStepWords } from "./loomwright-step";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
 import { OwnerHold } from "./OwnerHold";
@@ -243,7 +243,7 @@ function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): st
   if (typeof fromPayload === "string") return printable(fromPayload);
   const session = a.requesting_session === null ? undefined : sessions?.find((s) => s.id === a.requesting_session);
   if (typeof session?.cwd === "string") return printable(session.cwd);
-  return cockpitCardOf(a) === undefined ? "cwd unknown" : undefined;
+  return cockpitCardOf(a) === undefined && !isLimitStop(a) ? "cwd unknown" : undefined;
 }
 
 /** The list row's title: an email card's subject is the owner's to see here, never in the card's `action`. */
@@ -271,6 +271,7 @@ function rowWho(a: Approval): string {
   if (stopCardOf(a) !== undefined) return "from System health";
   if (a.started_by === "owner") return "you";
   if (a.started_by === "signal") return "a report signal";
+  if (isLimitStop(a)) return "Token limit";
   return `${printable(a.requesting_agent)} · ${a.playbook === null ? IN_CHAT : playbookText(a.playbook)}`;
 }
 
@@ -1235,7 +1236,7 @@ function ApprovalDetail({
         </h2>
         <div className="approvals-meta">
           {/* D171: a cockpit card the owner or a signal started names that starter alone, never an agent or "no session". */}
-          {starter !== undefined ? null : (
+          {starter !== undefined || isLimitStop(a) ? null : (
             <>
               <span className="approvals-agent" data-testid="approval-agent">
                 {printable(a.requesting_agent)}
@@ -1245,8 +1246,12 @@ function ApprovalDetail({
               <span aria-hidden="true">·</span>
             </>
           )}
-          <span data-testid="approval-source">{approvalSourceText(a)}</span>
-          <span aria-hidden="true">·</span>
+          {isLimitStop(a) ? null : (
+            <>
+              <span data-testid="approval-source">{approvalSourceText(a)}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
           <span>
             {cardName(a.id)} · requested <time dateTime={a.requested_at}>{clock(a.requested_at)}</time>
           </span>

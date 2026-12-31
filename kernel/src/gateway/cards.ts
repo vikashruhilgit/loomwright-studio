@@ -15,7 +15,7 @@
 // Everything read here is untrusted data (invariant 3): it is only ever shown, as literal text.
 import { resolve } from "node:path";
 import { projectOfLaneRun } from "../loomwright/removed-project.js";
-import { BROWSER_MODEL_CARD_SOURCE, OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, heldChoicesOf, DISK_CLEAN_CARD_SOURCE, EMAIL_SEND_CARD_SOURCE, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, RUN_STALL_CARD_SOURCE, SETUP_APPROVAL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE } from "../approvals/store.js";
+import { BROWSER_MODEL_CARD_SOURCE, OWNER_GRANT_ACTIONS, OWNER_MODE_ACTIONS, alwaysRefusal, approvalView, getApproval, heldChoicesOf, DISK_CLEAN_CARD_SOURCE, EMAIL_SEND_CARD_SOURCE, HEALTH_KILL_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LIMIT_STOP_CARD_SOURCE, LANE_QUESTION_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, RUN_STALL_CARD_SOURCE, SETUP_APPROVAL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { ESCALATED_EVENT, questionSettings, runContextOf } from "../automate/question-routing.js";
 import { AWAY_ASK_POSTED, readOwnerSeen } from "../console/away.js";
@@ -45,6 +45,7 @@ export const CARD_KINDS = [
   "run_stall",
   "run_step_loop",
   "run_login",
+  "limit_stop",
   "manager_escalation",
   "unknown",
 ] as const;
@@ -131,6 +132,7 @@ export function cardKindOf(view: Pick<ApprovalView, "payload" | "requesting_sess
     if (source === RUN_STALL_CARD_SOURCE) return "run_stall";
     if (source === STEP_LOOP_CARD_SOURCE) return "run_step_loop";
     if (source === RUN_LOGIN_CARD_SOURCE) return "run_login";
+    if (source === LIMIT_STOP_CARD_SOURCE) return "limit_stop";
     if (source === MANAGER_ESCALATION_CARD_SOURCE) return "manager_escalation";
     if (source === KERNEL_HELD_CARD_SOURCE) return "cockpit_action";
     return "unknown";

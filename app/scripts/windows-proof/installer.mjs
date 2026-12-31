@@ -199,7 +199,7 @@ async function check() {
   // The update starts straight after Studio says that a key is saved.
   expect("a key is saved", await saveKey(first), true);
   await silent(["--force-run"]);
-  const updated = await step("an update brings the kernel back", 150, () => running(first.pid));
+  const updated = await step("an update brings the kernel back", 150, () => running(first.kernel));
   expect("the key saved just before is there", await hasKey(updated), true);
   expect("with the same saved keys", updated.token === first.token, true);
   expect("the settings are there", existsSync(SETTINGS), true);

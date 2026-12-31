@@ -43,6 +43,7 @@ import { liveStoreFor, useLiveStore, useResource } from "../../store/react";
 import { handOffComposerText } from "../chat/handoff";
 import { WRIGHT, agentAvatarState, inFlightGuard, navigate, requestComposerFocus, threadHash, write } from "../chat/model";
 import type { InFlightGuard, WriteOutcome } from "../chat/model";
+import { PlaybookAtLimit } from "./PlaybookAtLimit";
 import { usePlaybooksCommands } from "./commands";
 import { LastRunCell, TokensTodayCell } from "./cells";
 import {
@@ -536,7 +537,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
         />
       );
     } else if (view.kind === "edit") {
-      body = <PlaybookEdit playbook={current} actions={actions} onSet={setField} onBack={back} />;
+      body = <PlaybookEdit playbook={current} actions={actions} onSet={setField} onBack={back} atLimit={<PlaybookAtLimit key={current.id} api={api} id={current.id} number={current.token_limit_per_day} />} />;
     } else {
       body = <PlaybookHistory playbook={current} versions={versions} onBack={back} />;
     }

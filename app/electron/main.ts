@@ -680,22 +680,16 @@ async function main(): Promise<void> {
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
   // The sites the owner stays signed in to lock with the screen (D247).
   const wallet = setUpWallet(process.env, app.isPackaged);
-  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs, wallet, vault);
-  // The saved logins lock with them (D316). Nothing opens them yet.
+  // The saved logins open and lock with them (D316, D328).
   const logins = setUpSavedLogins(app.isPackaged, wallet);
+  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs, wallet, vault, logins);
   if (mayKeepSignIns(app.isPackaged, process.platform)) signedIn?.onChange(() => {
     // Whether it is locked goes along: the names have to go from the window at once, not when the helper has answered.
     if (signedIn !== undefined) send(CHANNELS.keptTabsChanged, { locked: signedIn.locked(), waiting: signedIn.waiting() });
   });
-  for (const away of ["suspend", "lock-screen"] as const) powerMonitor.on(away as "suspend", () => {
-    logins.lock();
-    void signedIn?.lock();
-  });
+  for (const away of ["suspend", "lock-screen"] as const) powerMonitor.on(away as "suspend", () => void signedIn?.lock());
   // Another person sits here now: the tabs don't come back by themselves either.
-  powerMonitor.on("user-did-resign-active", () => {
-    logins.lock();
-    void signedIn?.lock(true);
-  });
+  powerMonitor.on("user-did-resign-active", () => void signedIn?.lock(true));
   createTray({ kernel, showWindow, showBrowser: () => {
       // The menu bar's sign is a task's, so it leads to Wright's tab.
       ownTabs?.act({ do: "wright" });
@@ -709,7 +703,6 @@ async function main(): Promise<void> {
     keeper?.leave();
     browserLink.stop();
     ownTabs?.stop();
-    logins.lock();
     void signedIn?.lock(true);
     voice.stop();
     quiet("stopped");

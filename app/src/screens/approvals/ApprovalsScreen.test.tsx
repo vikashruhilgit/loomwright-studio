@@ -384,6 +384,13 @@ describe("the detail", () => {
     expect(screen.getByTestId("approval-action").tagName).toBe("H2");
   });
 
+  it("a stop at a token limit names no session, folder or asker: the kernel asks it (D327)", async () => {
+    await mount({ approvals: [approval(1, { requesting_agent: "Evening wrap-up", action: "Go on?", payload: { source: "limit-stop", scope: "playbook", key: "3", name: "Evening wrap-up", limit: 50_000, used: 251_000 } })], sessions: [] });
+    expect(screen.getByTestId("approval-action").textContent).toBe("Evening wrap-up used five times its number of tokens");
+    for (const id of ["approval-cwd", "approval-session", "approval-source", "approval-agent"]) expect(screen.queryByTestId(id)).toBeNull();
+    expect(screen.queryByText(/in chat|cwd unknown|no session/)).toBeNull();
+  });
+
   it("the payload's own cwd wins; with neither, the cwd is unknown; no session says so", async () => {
     const { fake } = await mount({
       approvals: [approval(1, { payload: { tool: "Bash", command: "ls", cwd: "/repo\u202e" }, requesting_session: 7 }), approval(2)],
