@@ -24,8 +24,10 @@ import type { GuardProxy } from "./guard-proxy";
 import { atRest, coverUp, partsIn, readLaid } from "./own-page-still";
 import type { Laid } from "./own-page-still";
 import { PAGE_DRAWN_SCRIPT, PAGE_STILL_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
+import { createSignInHints } from "./sign-in-hint";
+import type { HintTab } from "./sign-in-hint";
 import { placeIn } from "./place-in";
-import { siteAt } from "./signed-in";
+import { siteAt, siteOf } from "./signed-in";
 import { addressFor, isSearch } from "./typed";
 import type { BrowserReason } from "./types";
 import { isPacked, unasked } from "./unasked";
@@ -184,6 +186,8 @@ export interface OwnerBrowserOptions {
   readonly mayFollow?: (from: string, to: string, byLink: boolean) => boolean;
   /** The owner's own mouse or keys in a kept page. What a page does by itself isn't told. */
   readonly used?: () => void;
+  /** Whether Studio may ask if the owner wants to stay signed in at this address. Missing: it looks for no sign-in at all. */
+  readonly mayAsk?: (address: string) => Promise<boolean>;
   /** For the tests. */
   readonly mostPlaces?: number;
 }
@@ -348,7 +352,7 @@ const sumOf = (address: string): string => createHash("sha256").update(bare(addr
 const isSame = (one: string, other: string | undefined): boolean => other !== undefined && (one === other || URL.parse(one)?.href === URL.parse(other)?.href);
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mayAsk, mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
@@ -385,15 +389,36 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     return url === null ? stores.own : stores[storeFor(url.href, opener)];
   }
 
+  const hints = mayAsk === undefined ? undefined : createSignInHints({ may: mayAsk, changed: () => tellSoon() });
+  const hintTabs = new WeakMap<Page, HintTab>();
+  function hintTab(tab: Tab, page: Page): HintTab {
+    const known = hintTabs.get(page) ?? {
+      address: () => (tab.page === page && tab.store === stores.own && page.there && !page.contents.isDestroyed() ? page.contents.getURL() : undefined),
+      loading: () => tab.loading,
+      ask: (script: string) => asked(page, script),
+    };
+    hintTabs.set(page, known);
+    return known;
+  }
+  /** Whether its sign-in may have gone through another site, as `signed-in.ts` counts it. */
+  function wentThrough({ visits, address }: Tab): boolean {
+    const site = siteAt(address);
+    const been = [...visits].filter(([, visit]) => visit.before !== true);
+    const since = Math.min(...been.filter(([host]) => siteOf(host) === site).map(([, { first }]) => first));
+    return been.some(([host, { last }]) => siteOf(host) !== site && last > since);
+  }
+
   const byId = (id: unknown): Tab | undefined => tabs.find((tab) => tab.id === id);
   const byContents = (contentsId: number | undefined): Tab | undefined => tabs.find((tab) => tab.page !== undefined && tab.page.id === contentsId);
   const state = (): OwnTabsState => ({
     open: open ?? null,
     keyboard: keyboard === "page",
     ...(corner === undefined ? {} : { corner: { ...corner } }),
-    tabs: tabs.map(({ id, store, page, address, title, loading, trouble, zoom = 1 }): OwnTab => {
+    tabs: tabs.map((tab): OwnTab => {
+      const { id, store, page, address, title, loading, trouble, zoom = 1 } = tab;
+      const offer = store.name === "own" && page?.there === true && trouble?.instead !== true ? hints?.offered(id) : undefined;
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }) };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }), ...(offer === undefined ? {} : { offer }), ...(hints !== undefined && id === open && store.name === "own" && wentThrough(tab) ? { through: true as const } : {}) };
     }),
   });
   const tellSoon = (): void => {
@@ -554,6 +579,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       event.preventDefault();
       noteOfPage(tabs.find((tab) => tab.page !== undefined && tab.page.contents === contents), "download");
     });
+    if (name === "own" && hints !== undefined) {
+      store.cookies.on("changed", (_event, { domain = "", session: ends, httpOnly }, _cause, removed) => {
+        if (!removed && ends !== true) hints.cookie(siteOf(domain.replace(/^\./, "")), httpOnly === true);
+      });
+    }
     store.webRequest.onBeforeRequest((details, answer) => {
       const tab = byContents(details.webContentsId);
       if (details.resourceType !== "mainFrame") {
@@ -841,6 +871,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       if (isSmall(page)) return event.preventDefault();
       inUse();
       onKey(event, input, tab);
+      if (input.type === "keyDown" && !MODIFIER.test(input.key) && tab.page === page && tab.store === stores.own) hints?.typed(tab.id, hintTab(tab, page));
     });
     contents.on("before-mouse-event", (_event, { type, button }) => type === "mouseDown" && button !== "right" && !isSmall(page) && usedPage(tab, page));
     contents.on("before-input-event", (_event, input) => !isSmall(page) && input.type === "keyDown" && !input.isAutoRepeat && !menuChord(input) && !MODIFIER.test(input.key) && usedPage(tab, page));
@@ -903,6 +934,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         if (!contents.isLoadingMainFrame()) page.way = undefined;
         // Stopped, a file, or answered with nothing: the page from before is still the one in use.
         if (page.there && tab.sent?.going === true && tab.sent.arrived === undefined && !contents.isLoadingMainFrame()) tab.sent = tab.sent.before;
+        hints?.moved(tab.id, hintTab(tab, page), tab.address, false);
         // Stopped, or answered with nothing, before there was a page.
         if (!page.there && tab.address !== "") tab.trouble ??= { reason: "could-not-load", instead: true };
       }),
@@ -950,6 +982,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         tab.title = page.there ? titleIn(contents.getTitle(), address) : "";
         tab.trouble = undefined;
         tab.loading = contents.isLoading();
+        hints?.moved(tab.id, hintTab(tab, page), tab.address, true);
       })();
     });
     contents.on("did-navigate-in-page", (_event, address, isMainFrame) => {
@@ -957,7 +990,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       if (!isMainFrame || !live() || !page.there) return;
       // Where the page changes its own address, the site leads on, but only once the owner uses it.
       led(tab, address, isStrange(tab, address) || (tab.brought && !page.used));
+      const on = !isSame(address, tab.address);
       tab.address = address;
+      hints?.moved(tab.id, hintTab(tab, page), address, on);
       tellSoon();
     });
     const failed = (_event: unknown, code: number, _text: string, address: string, isMainFrame: boolean): void => {
@@ -1134,6 +1169,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
 
   function end(tab: Tab): void {
     const { page } = tab;
+    hints?.gone(tab.id);
     tab.page = undefined;
     if (page === undefined) return;
     if (shown?.view === page.view) takeAway();
@@ -1256,6 +1292,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       }
       return tab.page?.contents.stop();
     }
+    if (what === "not-now") return hints?.answered(tab.id);
     if (what === "dismiss" && tab.trouble?.instead === false) {
       tab.trouble = undefined;
       if (tab.page !== undefined) tab.page.heldBack = undefined;

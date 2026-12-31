@@ -78,6 +78,13 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
     }),
     lock: vi.fn(),
   };
+  const sitesNever = new Set<string>();
+  const never = {
+    has: vi.fn(async (site: string) => sitesNever.has(site)),
+    add: vi.fn(async (site: string) => (sitesNever.add(site), true)),
+    remove: vi.fn(async (site: string) => (sitesNever.delete(site), true)),
+    clear: vi.fn(async () => (sitesNever.clear(), true)),
+  };
   const kept = jarOf("kept", did);
   const own = jarOf("own", did);
   let list: { id: number; address: string; store: TabStore; waiting?: true; brought?: true; byLink?: true }[] = [];
@@ -112,7 +119,7 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
     dropAnswers: vi.fn(),
   };
   const publicBrowser = { clearProfile: vi.fn(async () => undefined) };
-  const sites = createSignedInSites({ tabs, jars: { own: own.jar, kept: kept.jar }, publicBrowser, wallet, on, againMs: 0 });
+  const sites = createSignedInSites({ tabs, jars: { own: own.jar, kept: kept.jar }, publicBrowser, wallet, never, on, againMs: 0 });
   /** An ordinary tab that was on these hosts one after another. */
   const visit = (id: number, address: string, ...hosts: string[]): void => {
     list.push({ id, address, store: "own" });
@@ -121,7 +128,7 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
     been.set(id, turns);
   };
   return {
-    sites, wallet, tabs, publicBrowser, did, visit, origins,
+    sites, wallet, never, sitesNever, tabs, publicBrowser, did, visit, origins,
     jar: kept.jar, own: own.jar, slow: kept.slow, ownSlow: own.slow, crash: kept.crash,
     /** What another kept or ordinary tab was on. */
     beenOn: (id: number, ...hosts: string[]): void => void been.set(id, new Map(hosts.map((host, turn) => [host, { first: turn, last: turn }]))), site: kept.site, ownSite: own.site, store: kept.held, ownStore: own.held,
@@ -447,6 +454,49 @@ describe("Sign out of everything", () => {
     expect([publicBrowser.clearProfile.mock.calls.length, wallet.remove.mock.calls.length]).toEqual([1, 1]);
     wallet.remove.mockResolvedValueOnce({ ok: false, why: "unavailable" });
     expect(await sites.signOutOfEverything()).toEqual({ ok: false, why: "unavailable" });
+  });
+});
+
+describe("asking by itself", () => {
+  it("may where nothing speaks against it: not a kept site, nor one the owner said never to, nor without a finger", async () => {
+    const { sites, wallet, visit } = setUp([cookie()]);
+    visit(1, "https://www.bank.test/in", "www.bank.test");
+    // While they are locked it can't know that the shop is kept.
+    expect([await sites.mayAsk("https://www.bank.test/in"), await sites.mayAsk("https://shop.test/"), await sites.mayAsk("about:blank")]).toEqual([true, true, false]);
+    await sites.unlock();
+    expect([await sites.mayAsk("https://post.shop.test/"), await sites.ask(1, "bank.test", false), await sites.mayAsk("https://post.bank.test/"), await sites.neverHere()]).toEqual([false, true, false, ["bank.test"]]);
+    expect([await sites.ask(1, "bank.test", true), await sites.mayAsk("https://www.bank.test/in"), await sites.neverHere()]).toEqual([true, true, []]);
+    wallet.state.mockResolvedValue({ ready: false, why: "no-finger", items: ["signed-in"] } as never);
+    expect(await sites.mayAsk("https://www.bank.test/in")).toBe(false);
+  });
+  it("takes the owner's word only for the site they saw, in an ordinary tab, and where this is on", async () => {
+    const { sites, visit, sitesNever } = setUp();
+    visit(1, "https://bank.test/", "bank.test");
+    expect([await sites.ask(1, "shop.test", false), await sites.ask(9, "bank.test", false), sitesNever.size]).toEqual([false, false, 0]);
+    const off = setUp(undefined, undefined, false);
+    off.visit(1, "https://bank.test/", "bank.test");
+    expect([await off.sites.ask(1, "bank.test", false), await off.sites.mayAsk("https://bank.test/"), off.wallet.state.mock.calls.length]).toEqual([false, false, 0]);
+  });
+  it("keeping a site takes it off that list, and signing out of everything deletes the list or says that it couldn't", async () => {
+    const { sites, visit, ownSite, sitesNever, never } = setUp();
+    visit(1, "https://shop.test/", "shop.test");
+    ownSite([cookie()]);
+    for (const site of ["shop.test", "bank.test"]) sitesNever.add(site);
+    expect([await sites.keep(1), [...sitesNever]]).toEqual([kept, ["bank.test"]]);
+    never.clear.mockResolvedValueOnce(false);
+    expect([await sites.signOutOfEverything(), sitesNever.size]).toEqual([{ ok: false, why: "failed" }, 1]);
+    expect([await sites.signOutOfEverything(), sitesNever.size]).toEqual([{ ok: true }, 0]);
+  });
+});
+
+describe("whether something is saved", () => {
+  it("isn't answered with no because the helper failed", async () => {
+    const { sites, wallet } = setUp([cookie()]);
+    const failed = { ready: false, why: "failed", items: [] } as never;
+    wallet.state.mockResolvedValueOnce(failed);
+    expect(await sites.look()).toEqual({ ready: true, saved: true });
+    wallet.state.mockResolvedValueOnce(failed).mockResolvedValueOnce(failed);
+    expect(await sites.look()).toEqual({ ready: false, saved: true });
   });
 });
 

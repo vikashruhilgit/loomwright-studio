@@ -453,6 +453,62 @@
 .sign-ins .sign-ins-said {
   padding: 0 12px 10px;
 }
+/* The page in front, and the question that comes by itself. */
+.sign-ins-here {
+  border-bottom: 1px solid var(--hairline);
+}
+.sign-ins-here:has(+ footer) {
+  border-bottom: 0;
+}
+.sign-ins-one {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px 6px;
+}
+.sign-ins-one > :is(.btn, .own-row-button) {
+  flex: none;
+}
+.sign-ins-one > h2 {
+  flex: 1;
+  min-width: 0;
+}
+.sign-ins-here > h2 {
+  padding: 10px 12px 4px;
+}
+.sign-ins-brings {
+  display: grid;
+  gap: 4px;
+  padding: 0 12px 10px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+.sign-ins-one + .sign-ins-brings {
+  padding-left: 47px;
+}
+.stay-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 12px 12px;
+}
+.stay-acts .sign-ins-link {
+  margin-left: auto;
+}
+.sign-ins-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+}
+.sign-ins-brings .sign-ins-link {
+  color: var(--accent);
+}
+.sign-ins-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
 /* Many sites scroll, and what stands above and below them stays. */
 .sign-ins .sign-ins-list {
   flex: 0 1 auto;

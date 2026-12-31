@@ -1,4 +1,5 @@
-// The key beside the address, and what it opens: every site the owner stays signed in to, each to open or to sign out of (D317).
+// The key beside the address, and what it opens: whether the owner stays signed in to the page in front, and every site where they do, each
+// to open or to sign out of (D317).
 //
 // Locked, it says so and nothing more: no name, and not how many there are. A site's name is the host of its address, never its title.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -8,9 +9,10 @@ import { siteAt } from "../../api/whose-site";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { FINGER, HIDDEN } from "./glyphs";
-import { KEY, LIST, LOCK, lookAgain, popupAt, popupGone, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
+import { KEY, LIST, LOCK, anyKept, lookAgain, popupAt, popupGone, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
 import { siteOf, useOwnTabs } from "./own-tabs";
-import { usePressBeside, useUnread } from "./popup";
+import { onlyFirst, usePressBeside, useUnread } from "./popup";
+import { Letter, ThisSite, hostOf } from "./StaySignedIn";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -45,6 +47,7 @@ interface BoxProps {
   readonly button: { readonly current: HTMLButtonElement | null };
   /** `back`: what opened it gets the keyboard. */
   readonly onClose: (back: boolean) => void;
+  /** Signed out of this site, and of nothing else since. Empty: that is over. */
   readonly onSignedOut: (name: string) => void;
 }
 
@@ -66,7 +69,12 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
 
   // While Studio works on it, the list stays as it was when the owner pressed. But never a name once it is locked.
   const mine = work.busy?.from?.place === LIST ? work.busy : undefined;
-  const { locked, sites } = state.locked ? state : (mine?.from?.kept ?? state);
+  const kept = state.locked ? state : (mine?.from?.kept ?? state);
+  const { locked, sites } = kept;
+  const front = mine?.from?.tab ?? tab;
+  const host = hostOf(front);
+  const here = front.kept !== true && host !== "" && !sites.some(({ name }) => siteAt(`https://${name}/`) === siteAt(front.address));
+  const some = anyKept(kept);
   const leaving = work.leaving === true;
   const any = work.busy !== undefined || leaving;
   const said = work.said?.place === LIST ? work.said.words : undefined;
@@ -93,14 +101,14 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
   const press = (action: KeptTabsAction): void => {
     // The pressed button is about to be disabled, and would take the keyboard with it.
     box.current?.focus();
-    void pressKept(api, action, { place: LIST, kept: state, host: "" }).then((done) => void (done && action.do === "sign-out" && onSignedOut(action.name)));
+    onSignedOut("");
+    void pressKept(api, action, { place: LIST, tab, kept: state, host }).then((done) => void (done && action.do === "sign-out" && onSignedOut(action.name)));
   };
-  /** A kept tab can have gone on to another site and still close with the one it came from. */
-  const closes = tabs.some((one) => one.kept === true || sites.some(({ name }) => siteAt(`https://${name}/`) === siteAt(one.address)));
   const waits = any && mine === undefined;
   // Whatever moves the rows can bring another site under the mouse, and "Lock now" comes where "Unlock" was.
-  const moved = useUnread(JSON.stringify([sites.map(({ name }) => name), closes, waits, said?.title]));
+  const moved = useUnread(JSON.stringify([sites.map(({ name }) => name), here && host, waits, work.said?.at]));
   const turned = useUnread(String(locked));
+  const unread = useUnread(host);
 
   return (
     <div
@@ -111,6 +119,7 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
       aria-busy={any}
       tabIndex={-1}
       data-testid="sign-ins"
+      onClickCapture={onlyFirst}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
@@ -132,10 +141,11 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
         </div>
       ) : (
         <>
-          <div className="sign-ins-top">
+          {here ? <ThisSite api={api} tab={front} kept={kept} busy={mine?.action.do} off={any || unread || turned} press={press} /> : null}
+          {some ? <div className="sign-ins-top">
             <div>
               <h2>{locked ? "Sign-ins are locked" : "Sign-ins"}</h2>
-              {locked ? <p className="eye-quiet">Your finger shows the sites.</p> : closes ? <p className="eye-quiet">Signing out of a site closes its tabs, so save what you typed first.</p> : null}
+              {locked ? <p className="eye-quiet">Your finger shows the sites.</p> : <p className="eye-quiet">Signing out of a site closes its tabs, and those that were on it before. Save what you typed first.</p>}
             </div>
             {locked ? (
               <Button variant="primary" icon={<Glyph className="sign-ins-lock">{FINGER}</Glyph>} loading={mine?.action.do === "unlock"} disabled={mine?.action.do !== "unlock" && (any || turned)} onClick={() => press({ do: "unlock" })}>
@@ -146,14 +156,14 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
                 Lock now
               </Button>
             )}
-          </div>
+          </div> : null}
           {said === undefined ? null : (
             <p className={`sign-ins-said ${said.kind === "failed" ? "eye-failed" : "eye-quiet"}`} role={said.kind === "failed" ? "alert" : "status"}>
               <b>{said.title}.</b> {said.body}
             </p>
           )}
           {waits ? <p className="sign-ins-said eye-quiet">Studio is still working on what you pressed before.</p> : null}
-          {locked ? null : (
+          {locked || sites.length === 0 ? null : (
             <ul className="sign-ins-list" aria-label="Sites you stay signed in to">
               {sites.map((site) => (
                 <Site key={site.name} site={site} here={site.tabs.includes(tab.id)} off={any || moved} leaves={mine?.action.do === "sign-out" && mine.action.name === site.name} press={press} />
@@ -180,9 +190,7 @@ function Site({ site, here, off, leaves, press }: { readonly site: KeptSite; rea
   const { name, tabs } = site;
   return (
     <li>
-      <span className="sign-ins-letter" aria-hidden="true">
-        {[...name][0]?.toUpperCase()}
-      </span>
+      <Letter name={name} />
       <div className="sign-ins-site">
         <span className="eye-site-name" title={name}>
           <bdi>{name}</bdi>

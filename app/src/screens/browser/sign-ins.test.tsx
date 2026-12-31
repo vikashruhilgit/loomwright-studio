@@ -102,8 +102,12 @@ describe("the key", () => {
       cleanup();
     }
   });
-  it("isn't there with nothing saved, or where this is off", async () => {
-    await draw(NEWS, NOTHING);
+  it("is there on every page of a site, without a lock while nothing is saved, but not in a new tab, nor where this is off", async () => {
+    await look(NEWS, NOTHING);
+    expect([key().getAttribute("aria-label"), key().querySelector(".key-lock"), document.querySelector(".tab-locked")]).toEqual(["Sign-ins", null, null]);
+    expect([said().includes("Forgotten when you quit Studio"), said().includes("Unlock"), said().includes("Lock now")]).toEqual([true, false, false]);
+    cleanup();
+    await draw(NEW, NOTHING);
     expect(document.querySelectorAll(".key-button, .tab-locked")).toHaveLength(0);
     cleanup();
     delete api.keptTabs;
@@ -200,22 +204,63 @@ describe("the list", () => {
     await aSecond();
     expect([button("Sign out of breadclub.example").disabled, did.length]).toEqual([false, 1]);
   });
-  it("a line that comes above the rows moves them, so they wait too", async () => {
-    await look(NEWS, { ...OPEN, sites: [site("oldmill.example"), site("breadclub.example")] }, [NEWS]);
-    expect([said().includes("closes its tabs"), button("Sign out of oldmill.example").disabled]).toEqual([false, false]);
+  it("says at once that tabs close, whichever are open, so that no line comes and goes above the rows", async () => {
+    await look(NEWS, { ...OPEN, sites: [site("oldmill.example")] }, [NEWS]);
+    expect(said()).toContain("Signing out of a site closes its tabs, and those that were on it before. Save what you typed first.");
     acts(() => tell({ tabs: [NEWS, tab(3, "https://post.oldmill.example/")], open: 1 }));
-    expect([said().includes("Signing out of a site closes its tabs, so save what you typed first."), button("Sign out of oldmill.example").disabled]).toEqual([true, true]);
+    expect(button("Sign out of oldmill.example").disabled).toBe(false);
   });
-  it("says that tabs close also for a kept tab that has gone on to another site", async () => {
-    await look(NEWS, { ...OPEN, sites: [site("oldmill.example")] }, [NEWS, { ...FERN, address: "https://elsewhere.example/" }]);
-    expect(said()).toContain("closes its tabs");
+  it("rows that move and move back wait all the same", async () => {
+    await look(NEWS, OPEN, [NEWS]);
+    vi.useFakeTimers();
+    for (const address of ["https://elsewhere.example/", NEWS.address]) acts(() => tell({ tabs: [{ ...NEWS, address }], open: 1 }));
+    expect(button("Sign out of oldmill.example").disabled).toBe(true);
+    acts(() => void vi.advanceTimersByTime(1_000));
+    expect(button("Sign out of oldmill.example").disabled).toBe(false);
+  });
+  it("the second click of a double click presses nothing", async () => {
+    await look(NEWS);
+    fireEvent.click(button("Sign out of oldmill.example"), { detail: 2 });
+    await settle();
+    expect(did).toEqual([]);
+  });
+  it("asks one question at a time however often a tab changes sides, and one more after it", async () => {
+    await look(NEWS);
+    const answers: (() => void)[] = [];
+    (api.keptTabs as { get: unknown }).get = () => new Promise((done) => answers.push(() => done(OPEN)));
+    for (let n = 0; n < 9; n += 1) acts(() => tell({ tabs: [NEWS, tab(3, `https://s${n}.example/`)], open: 1 }));
+    expect(answers).toHaveLength(1);
+    await acts(async () => answers[0]?.());
+    await settle();
+    expect(answers).toHaveLength(2);
+  });
+  it("closes when the keyboard goes elsewhere", async () => {
+    await look(NEWS);
+    acts(() => page.getByRole("textbox", { name: "Address or search" }).focus());
+    expect(page.queryByTestId("sign-ins")).toBeNull();
   });
   it("closes with the last one, and the keyboard goes to the address", async () => {
-    await look(NEWS, { ...OPEN, sites: [site("oldmill.example")] });
+    await look(NEW, { ...OPEN, sites: [site("oldmill.example")] });
     answer = () => ((kept = { ...NOTHING, locked: false }), { ok: true });
     await press("Sign out of oldmill.example");
     expect([page.queryByTestId("sign-ins"), document.querySelector(".key-button"), document.activeElement]).toEqual([null, null, page.getByRole("textbox", { name: "Address or search" })]);
     expect(page.getByText("Signed out of oldmill.example")).toBeTruthy();
+  });
+  it("doesn't say that the owner is signed out when something may be left, nor again after a lock", async () => {
+    await look(NEWS);
+    answer = () => ({ ok: true, left: true });
+    await press("Sign out of oldmill.example");
+    expect([page.queryByText("Signed out of oldmill.example"), within(box()).getByRole("alert").textContent?.includes("may still be signed in")]).toEqual([null, true]);
+    await aSecond();
+    answer = () => ({ ok: true });
+    await press("Sign out of oldmill.example");
+    expect(page.getByText("Signed out of oldmill.example")).toBeTruthy();
+    kept = LOCKED;
+    acts(() => changed());
+    kept = OPEN;
+    acts(() => changed());
+    await settle();
+    expect(page.queryByText("Signed out of oldmill.example")).toBeNull();
   });
   it("names the site in what went wrong", async () => {
     await look(NEWS);

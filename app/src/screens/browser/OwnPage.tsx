@@ -14,6 +14,7 @@ import { HeldPage, HoldButtons } from "./HeldPage";
 import { EyeButton } from "./EyePopup";
 import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
 import { KeyButton, SignInsBox } from "./SignIns";
+import { StayOffer, hostOf } from "./StaySignedIn";
 import { anyKept, useKeptTabs } from "./kept-tabs";
 import { ROOM, setShown, useWidth, useZoom } from "./page-width";
 import { ENGINE_NAMES, act, shownAddress, tabName, troubleText } from "./own-tabs";
@@ -325,12 +326,22 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
   // Studio says something in the page's place, so there is nothing to make narrower or keep.
   const instead = tab.trouble?.instead === true;
   const kept = useKeptTabs(api);
-  const some = api.keptTabs !== undefined && anyKept(kept);
+  // On a page of a site also when nothing is kept: that is where the owner says they want to stay signed in.
+  const host = hostOf(tab);
+  const some = api.keptTabs !== undefined && (anyKept(kept) || (host !== "" && tab.kept !== true));
+  const locked = kept.locked && anyKept(kept);
   const key = useRef<HTMLButtonElement>(null);
   /** The tab in whose row the list of sign-ins is open. */
   const [listIn, setListIn] = useState<number | undefined>(undefined);
   const [signedOut, setSignedOut] = useState("");
   if (listIn !== undefined && (listIn !== id || !some)) setListIn(undefined);
+  // Not kept for later: they may be signed in there again by then.
+  if (signedOut !== "" && kept.locked) setSignedOut("");
+  const offers = api.keptTabs !== undefined && tab.offer !== undefined && tab.offer === host && listIn !== id;
+  // The list begins with the same.
+  useEffect(() => {
+    if (listIn === id && tab.offer !== undefined) act(api, { do: "not-now", tab: id });
+  }, [api, id, listIn, tab.offer]);
   const inMenu = useTooFull(field, id) && tab.page && !instead;
   // The list went by itself, and the keyboard with it.
   const wasSome = useRef(some);
@@ -356,10 +367,14 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
         <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={again} />
       )}
       <AddressField key={id} api={api} tab={tab} field={field} eye={<EyeButton api={api} tab={tab} />} />
-      {some && !inMenu ? <KeyButton ref={key} locked={kept.locked} open={listIn === id} onPress={() => setListIn(listIn === id ? undefined : id)} /> : null}
+      {some && !inMenu ? <KeyButton ref={key} locked={locked} open={listIn === id} onPress={() => setListIn(listIn === id ? undefined : id)} /> : null}
       {some && listIn === id ? <SignInsBox api={api} tab={tab} button={key} onClose={closeList} onSignedOut={setSignedOut} /> : null}
+      {offers ? <StayOffer key={`offer-${id}-${host}`} api={api} tab={tab} button={key} /> : null}
       <span className="vh" role="status">
-        {signedOut === "" || kept.locked ? "" : `Signed out of ${signedOut}`}
+        {offers ? `Stay signed in to ${host}? The question is beside the address.` : ""}
+      </span>
+      <span className="vh" role="status">
+        {signedOut === "" ? "" : `Signed out of ${signedOut}`}
       </span>
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
@@ -367,7 +382,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       {instead ? null : <WidthChip api={api} tab={tab} />}
       <HoldButtons key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
-      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} signIns={some && inMenu ? { locked: kept.locked, open: () => setListIn(id) } : undefined} />}
+      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} signIns={some && inMenu ? { locked, open: () => setListIn(id) } : undefined} />}
       {talk}
     </header>
   );

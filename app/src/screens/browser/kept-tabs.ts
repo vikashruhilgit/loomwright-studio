@@ -62,7 +62,8 @@ function copyOf(api: StudioBridge): Copy {
   if (known !== undefined) return known;
   const listeners = new Set<() => void>();
   let listening = false;
-  let asked = 0;
+  let looking: Promise<void> | undefined;
+  let next: Promise<void> | undefined;
   const copy: Copy = {
     now: NONE,
     work: {},
@@ -72,13 +73,20 @@ function copyOf(api: StudioBridge): Copy {
     tell: () => {
       for (const listener of [...listeners]) listener();
     },
-    look: async () => {
-      const mine = (asked += 1);
-      const state = await api.keptTabs?.get().catch(() => undefined);
-      // The answer to a later question is the newer one.
-      if (state === undefined || mine !== asked) return;
-      copy.now = state;
-      copy.tell();
+    // One question at a time, and one more after it: each starts a program, and a page can bring them about.
+    look: () => {
+      const ask = async (): Promise<void> => {
+        const state = await api.keptTabs?.get().catch(() => undefined);
+        // What was asked before a lock may still name sites. Another question follows it.
+        if (state === undefined || (next !== undefined && copy.now.locked && !state.locked)) return;
+        copy.now = state;
+        copy.tell();
+      };
+      if (looking === undefined) return (looking = ask().finally(() => (looking = undefined)));
+      return (next ??= looking.then(() => {
+        next = undefined;
+        return copy.look();
+      }));
     },
     subscribe: (listener) => {
       listeners.add(listener);
@@ -168,6 +176,10 @@ export function wordsFor(action: KeptTabsAction, at: string, answer: KeptTabsAns
       if (why === "already") return failed(named ? `You already stay signed in to ${at}` : "That sign-in is already kept", "Open it from your sign-ins, behind the key beside the address.");
       return failed(title, "That didn't work. You are still signed in there, but nothing was kept.");
     }
+    case "never":
+      return failed("Studio may ask here again", `It couldn't be saved that Studio never asks at ${at}.`);
+    case "ask-again":
+      return failed("Studio still doesn't ask here", "That didn't work. Try again.");
     case "save":
       return failed(`Your sign-in${to} isn't saved`, "It still couldn't be saved.");
     case "open":
@@ -212,13 +224,13 @@ export function popupAt(api: StudioBridge, place: Place, host: string): void {
   const copy = copyOf(api);
   copy.popup = { place, host };
   const { said } = copy.work;
-  if (said !== undefined && host !== "" && said.host !== host) unsay(copy, false);
+  if (said?.place === place && host !== "" && said.host !== host) unsay(copy, false);
 }
 /** `read`: the owner closed it themself. */
 export function popupGone(api: StudioBridge, place: Place, read: boolean): void {
   const copy = copyOf(api);
   if (copy.popup?.place === place) copy.popup = undefined;
-  unsay(copy, read);
+  if (copy.work.said?.place === place) unsay(copy, read);
 }
 
 /** Ends what Wright is reading. Asks the kernel itself: the window may not have heard of a task that has just begun. */
@@ -232,7 +244,7 @@ async function stopReading(api: StudioBridge): Promise<void> {
 
 /**
  * One press at a time, but locking and signing out of everything never wait for another: that one may be waiting for a finger.
- * The answer is said in the pop-up if that is still open there, else in a message. `from`: undefined for the sidebar. Answers whether it was done.
+ * The answer is said in the pop-up if that is still open there, else in a message. `from`: undefined for the sidebar. Answers whether it was done, with nothing left of it.
  */
 export async function pressKept(api: StudioBridge, action: KeptTabsAction, from?: PressedAt): Promise<boolean> {
   const copy = copyOf(api);
@@ -262,16 +274,16 @@ export async function pressKept(api: StudioBridge, action: KeptTabsAction, from?
   // A tab that a lock has closed may still be on the list here for a moment.
   const closes = copy.now.locked && (action.do === "sign-out" || (action.do === "keep" && answer.ok));
   const here = from !== undefined && copy.popup?.place === from.place && (copy.popup.host === from.host || copy.popup.host === "") && !closes;
-  const words = wordsFor(action, from?.host ?? "", answer, { here });
-  const locked = wordsFor(action, from?.host ?? "", answer, { here, named: false });
+  const words = wordsFor(action, from?.host ?? "", answer, { here: here && from.place !== LIST });
+  const locked = wordsFor(action, from?.host ?? "", answer, { here: here && from.place !== LIST, named: false });
   if (words === undefined || locked === undefined || outs !== copy.outs) {
     copy.tell();
-    return answer.ok;
+    return answer.ok && answer.left !== true;
   }
   if (here) copy.work = { ...rest, said: { place: from.place, host: from.host, at: Date.now(), words: copy.now.locked ? locked : words, locked } };
   copy.tell();
   if (!here) inToast(copy, { words, locked });
-  return answer.ok;
+  return answer.ok && answer.left !== true;
 }
 
 export const KEY = createElement("path", { d: "M12 15.9a4 4 0 1 1-8 0 4 4 0 0 1 8 0M10.8 13 19.5 4.5M15.9 8.1l2.9 2.9" });

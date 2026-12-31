@@ -1,6 +1,6 @@
 // The sites the owner stays signed in to (D252, D263) in the real app: kept tabs, Chromium's real stores, made-up sites this file serves,
 // a made-up sign-in, and a stand-in for the wallet's helper, so nobody is asked. No real site is visited. Most tests
-// hold it by the main process's own handles; the first goes the owner's way, through the eye.
+// hold it by the main process's own handles; the first ones go the owner's way.
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
@@ -35,6 +35,7 @@ const PAGES: Readonly<Record<string, string>> = {
   "/to-on": link(`${SHOP}on`),
   "/framed": `<iframe src="http://advert.test/up" style="position:fixed;inset:0;width:100%;height:100%"></iframe>`,
   "/up": `<a id="a" href="${SHOP}basket" target="_top" style="position:fixed;inset:0">x</a>`,
+  "/form": `<form action="/sign-in"><input name="who"><input id="p" type="password" autofocus></form><script>document.getElementById("p").focus()</script>`,
   "/on": `<script>location.replace("${MAIL}basket")</script>`,
 };
 /** Whether `/go` sends the tab on within its site. */
@@ -138,24 +139,21 @@ const key = (window: Page) => window.getByRole("button", { name: /^Sign-ins(, lo
 const list = (window: Page) => window.getByTestId("sign-ins");
 const unlockLine = (window: Page) => window.getByRole("button", { name: "Sign-ins, locked. Unlock" });
 
-test("the owner's way: kept behind the eye, locked, unlocked in the sidebar, and signed out of everything", async () => {
+test("the owner's way: kept under the key, locked, unlocked in the sidebar, and signed out of everything", async () => {
   await start();
   const window = await studio().firstWindow();
   await window.evaluate(() => void (location.hash = "#/browser"));
   await go(`${SHOP}sign-in`);
-  const eye = window.getByRole("button", { name: /^Your page/ });
-  const popup = window.getByTestId("eye-popup");
-  await expect(key(window)).toHaveCount(0);
-  await eye.click();
-  await expect(popup).toContainText("Studio can keep you signed in to shop.test");
-  await popup.getByRole("button", { name: "I'm signed in" }).click();
-  await expect(popup).toContainText("You stay signed in to shop.test");
+  const popup = list(window);
+  await key(window).click();
+  await expect(popup).toContainText("Forgotten when you quit Studio");
+  await popup.getByRole("button", { name: "Stay signed in to shop.test" }).click();
+  await expect(popup.getByRole("listitem")).toContainText("shop.test");
   expect(await shown()).toEqual([`${SHOP}sign-in kept`]);
   await expect.poll(() => lockedFile()).toBe(true);
 
   await popup.getByRole("button", { name: "Lock now" }).click();
-  await expect(popup).toHaveCount(0);
-  expect(await shown()).toEqual([]);
+  await expect.poll(shown).toEqual([]);
   await unlockLine(window).click();
   await expect.poll(shown).toEqual([`${SHOP}sign-in kept`]);
   await expect(unlockLine(window)).toHaveCount(0);
@@ -168,6 +166,51 @@ test("the owner's way: kept behind the eye, locked, unlocked in the sidebar, and
   await expect(list(window)).toHaveCount(0);
   await expect(key(window)).toHaveCount(0);
   await expect(unlockLine(window)).toHaveCount(0);
+});
+
+test("after a sign-in Studio asks by itself, without taking the keyboard, and Never for this site holds until it is undone", async () => {
+  await start();
+  const window = await studio().firstWindow();
+  await window.evaluate(() => void (location.hash = "#/browser"));
+  const offer = window.getByTestId("stay-offer");
+  /** The owner's own keys in the page's form, as Electron takes them. */
+  const signsIn = async (site: string): Promise<number> => {
+    const id = await go(`${site}form`);
+    await studio().evaluate(({ webContents }, at) => {
+      const page = webContents.getAllWebContents().find((c) => c.getURL() === at);
+      page?.focus();
+      for (const type of ["keyDown", "char", "keyUp"] as const) page?.sendInputEvent({ type, keyCode: "a" });
+    }, `${site}form`);
+    await expect.poll(() => inPage<number>(`${site}form`, "document.getElementById('p').value.length")).toBe(1);
+    await new Promise((done) => setTimeout(done, 500));
+    await inPage(`${site}form`, "document.forms[0].submit()");
+    await expect.poll(async () => (await state()).tabs.find((tab) => tab.id === id)?.address).toContain(`${site}sign-in`);
+    return id;
+  };
+  const id = await signsIn(SHOP);
+  await expect(offer).toContainText("Stay signed in to shop.test?");
+  expect(await window.evaluate(() => document.activeElement?.closest("[data-testid=stay-offer]") === null)).toBe(true);
+  // It takes no press right as it comes.
+  await window.waitForTimeout(1_000);
+  await offer.getByRole("button", { name: "Never for this site" }).click();
+  await expect(offer).toHaveCount(0);
+  await act({ do: "close", tab: id });
+
+  await signsIn(SHOP);
+  await window.waitForTimeout(2_500);
+  await expect(offer).toHaveCount(0);
+  await key(window).click();
+  await list(window).getByRole("button", { name: "Ask again" }).click();
+  await expect(list(window)).not.toContainText("doesn't ask here");
+  await window.keyboard.press("Escape");
+
+  await signsIn(MAIL);
+  await expect(offer).toContainText("Stay signed in to mail.test?");
+  await window.waitForTimeout(1_000);
+  await offer.getByRole("button", { name: "Stay signed in" }).click();
+  await expect.poll(async () => (await shown()).filter((one) => one.endsWith("kept"))).toHaveLength(1);
+  await expect(offer).toHaveCount(0);
+  expect(files().filter((entry) => entry.name !== "signed-in.locked" && /never-ask/.test(entry.parentPath + entry.name))).toEqual([]);
 });
 
 test("after a restart the sidebar says that sign-ins are locked, and the list signs out of a site that has no tab", async () => {

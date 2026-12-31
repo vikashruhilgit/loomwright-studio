@@ -1,18 +1,16 @@
-// The eye in the address field, and what it opens: whose page this is, "I'm signed in", and what the owner can do about this site's
-// sign-in (D283). All the others are under the key beside the field (`SignIns.tsx`). Where that is off, the eye is only a sign.
+// The eye in the address field, and what it opens: whose page this is, and for a kept one what the owner can do about its sign-in (D283).
+// Keeping one, and all the others, are under the key beside the field (`SignIns.tsx`). Where that is off, the eye is only a sign.
 //
 // Nothing here is a page's: a site's name is the host of its address, never its title.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { KeptSite, KeptTabsAction, OwnTab, StudioBridge } from "../../api/contract";
-import { siteAt } from "../../api/whose-site";
 import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
-import { WORDS } from "../../platform/words";
 import { HIDDEN } from "./glyphs";
 import { LOCK, lookAgain, popupAt, popupGone, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
-import { siteOf, useOwnTabs } from "./own-tabs";
-import { usePressBeside, useUnread } from "./popup";
+import { hostOf } from "./StaySignedIn";
+import { onlyFirst, usePressBeside, useUnread } from "./popup";
 
 const YOURS = "Your page. Wright can't see it.";
 
@@ -63,14 +61,10 @@ interface PopupProps {
   readonly onClose: (back: boolean) => void;
 }
 
-/** As the owner is shown it. Empty while the tab has no page of a site. */
-const hostOf = (tab: OwnTab): string => (tab.page && tab.trouble?.instead !== true && /^https?:/.test(tab.address) ? siteOf(tab.address) : "");
-
 function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
   const box = useRef<HTMLDivElement>(null);
   const state = useKeptTabs(api);
   const work = useKeptWork(api);
-  const { tabs } = useOwnTabs(api);
   /** The owner closed it themself, so what it said is read. */
   const closed = useRef(false);
   const onClose = useCallback((back: boolean): void => {
@@ -111,11 +105,6 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
     box.current?.focus();
     void pressKept(api, action, { place: now.id, tab, kept, host });
   };
-  const others = tabs.some((one) => one.id !== tab.id && one.kept !== true && host !== "" && hostOf(one) === host);
-  // Keeping empties the whole site out of the ordinary tabs, but takes only this address along.
-  const whole = host === "" ? undefined : siteAt(tab.address);
-  const apart = whole !== undefined && tabs.some((one) => one.kept !== true && siteOf(one.address) !== host && siteAt(one.address) === whole);
-
   return (
     <div
       ref={box}
@@ -125,6 +114,7 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
       aria-busy={any}
       tabIndex={-1}
       data-testid="eye-popup"
+      onClickCapture={onlyFirst}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
@@ -136,45 +126,9 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
           <Glyph className="own-row-glyph">{HIDDEN}</Glyph>
           <p>{YOURS}</p>
         </div>
-        {said?.kind === "not-lasting" ? (
-          <>
-            <h2>{said.title}</h2>
-            <p>{said.body}</p>
-            <div className="eye-acts">
-              <Button size="row" onClick={() => onClose(true)}>
-                OK
-              </Button>
-            </div>
-          </>
-        ) : tab.kept === true ? (
-          <KeptTab site={site} busy={busy} any={any} unread={unread} press={press} />
-        ) : host === "" ? null : kept.ready ? (
-          <>
-            <h2>Signed in on this page?</h2>
-            <p>
-              Studio can keep you signed in to <b>{host}</b>, locked with your finger. {others ? "Your tabs of this site load once more" : "The page loads once more"}, so send what you typed first.
-            </p>
-            {apart ? (
-              <p>
-                Your other tabs of <b>{whole}</b> will be signed out. Save what you typed there first.
-              </p>
-            ) : null}
-            <p className="eye-quiet">If this site signs you in through another one, such as Google, someone at your computer may get back in through it without your finger.</p>
-            <div className="eye-acts">
-              <Button size="row" variant="primary" loading={busy === "keep"} disabled={busy !== "keep" && (any || unread)} onClick={() => press({ do: "keep", tab: tab.id, host })}>
-                I&apos;m signed in
-              </Button>
-            </div>
-            {kept.locked && kept.saved ? <p className="eye-quiet">Asks for your finger first, because your other sign-ins are locked.</p> : null}
-          </>
-        ) : (
-          <>
-            <h2>Keeping a sign-in needs Touch ID</h2>
-            <p>Set it up in {WORDS.settingsApp}. Until then sites forget you when you quit Studio.</p>
-          </>
-        )}
+        {tab.kept === true ? <KeptTab site={site} busy={busy} any={any} unread={unread} press={press} /> : null}
         {any && mine === undefined ? <p className="eye-quiet">Studio is still working on what you pressed before.</p> : null}
-        {said === undefined || said.kind === "not-lasting" ? null : (
+        {said === undefined ? null : (
           <p className={said.kind === "failed" ? "eye-failed" : "eye-quiet"} role={said.kind === "failed" ? "alert" : "status"}>
             {said.body}
           </p>

@@ -524,7 +524,8 @@ async function main(): Promise<void> {
     close: () => window?.close(),
     quit: () => app.quit(),
   });
-  const phrases = createPhraseStore(voiceDir, usesFakeOs(process.env, app.isPackaged) ? fakeVaultThatAsks(() => existsSync(join(voiceDir(), "keychain-asks"))) : keychainVault);
+  const vault = usesFakeOs(process.env, app.isPackaged) ? fakeVaultThatAsks(() => existsSync(join(voiceDir(), "keychain-asks"))) : keychainVault;
+  const phrases = createPhraseStore(voiceDir, vault);
   const approval = createVoiceApproval({
     kernel: (method, path, body) => kernel.voiceApproval(method, path, body),
     phrase: () => phrases.read(),
@@ -671,7 +672,7 @@ async function main(): Promise<void> {
   // A screen that turns off without locking. Electron has no event of its own for it.
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
   // The sites the owner stays signed in to lock with the screen (D247).
-  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs);
+  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs, vault);
   if (mayKeepSignIns(app.isPackaged, process.platform)) signedIn?.onChange(() => {
     // Whether it is locked goes along: the names have to go from the window at once, not when the helper has answered.
     if (signedIn !== undefined) send(CHANNELS.keptTabsChanged, { locked: signedIn.locked(), waiting: signedIn.waiting() });
