@@ -9,7 +9,7 @@ import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { STUCK_LISTED_MAX, planGroups } from "../src/health/groups.js";
 import type { StuckReading } from "../src/health/groups.js";
 import type { HealthDeps, LiveStudioSession } from "../src/health/index.js";
-import { HealthSampler } from "../src/health/index.js";
+import { HealthSampler, commandHash } from "../src/health/index.js";
 import { parseCpuTime, parsePs } from "../src/health/parse.js";
 import type { PsRow } from "../src/health/parse.js";
 import { BusyWatch, GAP_MAX_MS, SLICE_MS, STUCK_FILE, readStuckSetting } from "../src/health/stuck.js";
@@ -93,7 +93,7 @@ describe("a process looks stuck", () => {
     m.run(3);
     const s = m.stuck();
     expect(s.count).toBe(1);
-    expect(s.processes[0]).toEqual({ pid: 4001, started_at: "2026-12-30T11:00:00.000Z", name: "node", test: "Vitest", under_another: false, busy_s: 720, cpu_s: 720, from_start: false, folder: "/Users/o/shop", group: "tests:ended" });
+    expect(s.processes[0]).toEqual({ pid: 4001, started_at: "2026-12-30T11:00:00.000Z", name: "node", test: "Vitest", under_another: false, busy_s: 720, cpu_s: 720, from_start: false, folder: "/Users/o/shop", group: "tests:ended", cmd_hash: commandHash(VITEST), kill: { offered: false, why: expect.any(String) } });
     expect(JSON.stringify(s)).not.toContain("SECRET");
   });
 

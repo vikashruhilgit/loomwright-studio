@@ -137,6 +137,7 @@ describe("the triggers contribution", () => {
       "GET /triggers triggers",
       "POST /triggers/:id/on triggers",
       "POST /triggers/:id/off triggers",
+      "POST /triggers/:id/remove triggers",
     ]);
     expect(merged.subcommands.map((s) => [s.name, s.help])).toEqual([["triggers", "studio triggers [--all] [--json] | studio triggers on|off <id> [--yes]"]]);
     expect(TRIGGERS_HELP).toBe("studio triggers [--all] [--json] | studio triggers on|off <id> [--yes]");
@@ -646,6 +647,20 @@ describe("owner control: studio triggers and the /triggers routes (AC9)", () => 
     env.store.prepare("DELETE FROM triggers").run();
     expect(await empty.run("triggers")).toBe(0);
     expect(empty.stdout()).toBe("no enabled triggers (studio triggers --all lists disabled ones too)\n");
+  });
+
+  it("the owner deletes a trigger for good, also one they turned off; the event keeps what it was (D322)", async () => {
+    const { id } = registerTrigger(env.store, { agent: "mason", kind: "cron", spec: "0 9 * * *", tz: "UTC", action: "wake_agent", text: "standup", playbook: "daily" }, env.now());
+    setTriggerEnabled(env.store, { id, enabled: false, by: "owner" }, env.now());
+    const session = await fetch(`http://127.0.0.1:${server.port}/triggers/${id}/remove`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "x-studio-session": "1" } });
+    expect(session.status).toBe(403);
+    expect(listTriggers(env.store, { all: true })).toHaveLength(1);
+    const res = await api("POST", `/triggers/${id}/remove`);
+    expect([res.status, await res.json()]).toEqual([200, { id, removed: true }]);
+    expect(listTriggers(env.store, { all: true })).toEqual([]);
+    expect(events(env.store, "trigger_removed")).toMatchObject([{ session_id: null, payload: { trigger_id: id, owning_agent: "mason", by: "owner", text: "standup", playbook: "daily" } }]);
+    expect((await api("POST", `/triggers/${id}/remove`)).status).toBe(404);
+    expect((await api("POST", "/triggers/x/remove")).status).toBe(400);
   });
 
   it("off and on toggle with by: owner in the audit event; a repeat is no change", async () => {

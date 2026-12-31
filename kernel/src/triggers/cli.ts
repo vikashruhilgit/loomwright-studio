@@ -104,9 +104,12 @@ interface TriggerLike {
   readonly last_result?: unknown;
   readonly created_by?: unknown;
   readonly created_at?: unknown;
+  readonly watch?: unknown;
 }
 
 function specText(t: TriggerLike): string {
+  const watch = t.watch as { readonly waits?: unknown } | undefined;
+  if (typeof watch?.waits === "string") return `starts when ${quoted(watch.waits)}`;
   const spec = (typeof t.spec === "object" && t.spec !== null ? t.spec : {}) as {
     at?: unknown;
     cron?: unknown;

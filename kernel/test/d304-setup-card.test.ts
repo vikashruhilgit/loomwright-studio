@@ -1398,8 +1398,8 @@ describe("what goes on", () => {
 describe("parseSetupApproval", () => {
   const read = (over: Record<string, unknown>, code: number | null = 0): unknown => parseSetupApproval(code, JSON.stringify(approval(over)), ID);
   it("counts as recorded only a whole answer for the very fingerprint that was pressed", () => {
-    expect(read({})).toEqual({ outcome: "recorded", left: 0 });
-    expect(read({ status: "unchanged" })).toEqual({ outcome: "recorded", left: 0 });
+    expect(read({})).toEqual({ outcome: "recorded", left: 0, repo: "a/b" });
+    expect(read({ status: "unchanged" })).toEqual({ outcome: "recorded", left: 0, repo: "a/b" });
     expect(read({ review_id: ID2 })).toEqual({ outcome: "unknown" });
     expect(read({}, 1)).toEqual({ outcome: "unknown" });
     expect(read({ schema_version: 2 })).toEqual({ outcome: "unknown" });

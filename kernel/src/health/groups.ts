@@ -13,13 +13,16 @@
 // Privacy: no environment is ever read. Command lines are matched in memory; only a program's or a script's file name
 // leaves this file (`programName`), never another argument, because arguments can hold secrets.
 import { join } from "node:path";
-import { type LiveStudioSession, type StudioSelf, ownerOfCwd, studioPartOf } from "./attribute.js";
+import { type LiveStudioSession, type StudioSelf, commandHash, ownerOfCwd, studioPartOf } from "./attribute.js";
 import { parseLstart, parseTopMem } from "./parse.js";
 import type { PsRow } from "./parse.js";
 import { readCwds, readProcessTable } from "./sample.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
 import { STUCK_AFTER_DEFAULT_MIN } from "./stuck.js";
 import type { BusyFor, BusyWatch } from "./stuck.js";
+import { stopOffers } from "./stuck-stop.js";
+import type { CloserLook } from "./stuck-stop.js";
+import type { KillOffer } from "./types.js";
 import { workHome, workStarter } from "../sessions/work-user.js";
 
 export type GroupStarter =
@@ -82,6 +85,10 @@ export interface StuckProcess {
   readonly folder: string | null;
   /** The key of its group. */
   readonly group: string;
+  /** With `pid` and `started_at`, which process a stop is for. */
+  readonly cmd_hash: string;
+  /** Whether the owner may be asked to stop it, or why not (`./stuck-stop.ts`). */
+  readonly kill: KillOffer;
 }
 
 export interface StuckReading {
@@ -201,7 +208,7 @@ export function programName(args: string): string {
   return file !== undefined && SCRIPT.test(file) ? `${program} ${clean(file, 60)}` : program;
 }
 
-interface Place {
+export interface Place {
   readonly starterKey: string;
   readonly starter: { readonly kind: GroupStarter["kind"]; readonly session?: LiveStudioSession; readonly row?: PsRow; readonly name?: string };
   /** The chain's top below the starter, which names a `program` group. */
@@ -223,7 +230,7 @@ interface Draft {
  * (one for each command Windows starts there) and a user's systemd. Seen in WSL2 on 2026-12-27: the adopter was an `/init`
  * with pid 308.
  */
-const isStarter = (r: PsRow): boolean => r.pid === 1 || /^(\/init|(\/usr)?\/lib\/systemd\/systemd)(?= |$)/.test(r.args);
+export const isStarter = (r: PsRow): boolean => r.pid === 1 || /^(\/init|(\/usr)?\/lib\/systemd\/systemd)(?= |$)/.test(r.args);
 
 /** Place every process under what started it. Pure. */
 function placeAll(table: readonly PsRow[], sessions: readonly LiveStudioSession[], selfPid: number): Map<PsRow, Place> {
@@ -314,10 +321,40 @@ export interface GroupInput {
   readonly stuck?: { readonly after_min: number; readonly can_tell: boolean; readonly busyFor: (row: PsRow) => BusyFor | null };
 }
 
+/** A process of the table that looks stuck. */
+export interface StuckRow {
+  readonly row: PsRow;
+  readonly place: Place;
+  readonly busy: BusyFor;
+}
+
+/** D227's three conditions for one placed process. */
+function looksStuck(input: Pick<GroupInput, "stuck" | "studio" | "nowMs">, row: PsRow, place: Place): BusyFor | null {
+  if (input.stuck === undefined || place.starter.kind !== "ended" || studioPartOf(row.pid, row.args, input.studio) !== null) return null;
+  const busy = input.stuck.busyFor(row);
+  const needS = input.stuck.after_min * 60;
+  return busy !== null && busy.busy_s >= needS && input.nowMs - row.startedAtMs >= needS * 1000 ? busy : null;
+}
+
+/** Process `pid` of the table if it looks stuck, by the same rule as the page. Pure. */
+export function stuckRowOf(input: Omit<GroupInput, "footprints">, pid: number): StuckRow | undefined {
+  for (const [row, place] of placeAll(input.table, input.sessions, input.selfPid)) {
+    if (row.pid !== pid) continue;
+    const busy = looksStuck(input, row, place);
+    return busy === null ? undefined : { row, place, busy };
+  }
+  return undefined;
+}
+
+/** What the page and the card say of it. */
+export const stuckFacts = ({ row, place, busy }: StuckRow): Pick<StuckProcess, "name" | "test" | "under_another" | keyof BusyFor> => ({ name: programName(row.args), test: place.test?.tool ?? null, under_another: place.root !== row, ...busy });
+
 export interface GroupPlan {
+  /** The listed processes that look stuck. */
+  readonly stuck: readonly PsRow[];
   /** The pids whose folders the listed groups need, at most `FOLDER_LOOKUPS_MAX`. */
   readonly lookups: readonly number[];
-  readonly finish: (cwds: ReadonlyMap<number, string>, titleOf: (pid: number, startedAtMs: number) => string | null, checkouts: readonly string[]) => Pick<GroupsReading, "groups" | "rest" | "stuck">;
+  readonly finish: (cwds: ReadonlyMap<number, string>, titleOf: (pid: number, startedAtMs: number) => string | null, checkouts: readonly string[], looks?: ReadonlyMap<number, CloserLook>) => Pick<GroupsReading, "groups" | "rest" | "stuck">;
 }
 
 const tenth = (n: number): number => Math.round(n * 10) / 10;
@@ -326,7 +363,7 @@ const tenth = (n: number): number => Math.round(n * 10) / 10;
 export function planGroups(input: GroupInput): GroupPlan {
   const { footprints } = input;
   const drafts = new Map<string, Draft>();
-  const stuck: { readonly row: PsRow; readonly place: Place; readonly busy: BusyFor; readonly group: string }[] = [];
+  const stuck: (StuckRow & { readonly group: string })[] = [];
   for (const [row, place] of placeAll(input.table, input.sessions, input.selfPid)) {
     const known = place.starter.kind !== "ended" && place.starter.kind !== "unknown";
     const kind = place.test !== null ? "tests" : KIND_OF[place.starter.kind];
@@ -335,10 +372,8 @@ export function planGroups(input: GroupInput): GroupPlan {
     if (draft === undefined) drafts.set(key, (draft = { key, kind, place, rows: [], tests: new Map() }));
     draft.rows.push(row);
     if (place.test !== null) draft.tests.set(place.test.row.pid, place.test.tool);
-    if (input.stuck === undefined || place.starter.kind !== "ended" || studioPartOf(row.pid, row.args, input.studio) !== null) continue;
-    const busy = input.stuck.busyFor(row);
-    const needS = input.stuck.after_min * 60;
-    if (busy !== null && busy.busy_s >= needS && input.nowMs - row.startedAtMs >= needS * 1000) stuck.push({ row, place, busy, group: key });
+    const busy = looksStuck(input, row, place);
+    if (busy !== null) stuck.push({ row, place, busy, group: key });
   }
   const system = (r: PsRow): number | undefined => (footprints !== null && r.startedAtMs + 1000 <= footprints.atMs ? footprints.mb.get(r.pid) : undefined);
   const memory = (r: PsRow): number => system(r) ?? r.rss_kb / 1024;
@@ -360,8 +395,9 @@ export function planGroups(input: GroupInput): GroupPlan {
   const lookups = [...new Set([...stuckListed.map((s) => s.row.pid), ...needs.map(lead), ...sessionsOf, ...needs.flatMap((g) => [...g.tests.keys()])])].slice(0, FOLDER_LOOKUPS_MAX);
 
   return {
+    stuck: stuckListed.map((s) => s.row),
     lookups,
-    finish: (cwds, titleOf, checkouts) => ({
+    finish: (cwds, titleOf, checkouts, looks) => ({
       groups: listed.map((g): ProcessGroup => {
         const { starter } = g.place;
         const measured = g.rows.filter((r) => system(r) !== undefined).length;
@@ -398,15 +434,14 @@ export function planGroups(input: GroupInput): GroupPlan {
         after_min: input.stuck?.after_min ?? STUCK_AFTER_DEFAULT_MIN,
         can_tell: input.stuck?.can_tell ?? false,
         count: stuck.length,
-        processes: stuckListed.map(({ row, place, busy, group }) => ({
-          pid: row.pid,
-          started_at: new Date(row.startedAtMs).toISOString(),
-          name: programName(row.args),
-          test: place.test?.tool ?? null,
-          under_another: place.root !== row,
-          ...busy,
-          folder: cwds.get(row.pid) ?? null,
+        processes: stuckListed.map(({ group, ...s }) => ({
+          pid: s.row.pid,
+          started_at: new Date(s.row.startedAtMs).toISOString(),
+          ...stuckFacts(s),
+          folder: cwds.get(s.row.pid) ?? null,
           group,
+          cmd_hash: commandHash(s.row.args),
+          kill: looks?.get(s.row.pid)?.kill ?? { offered: false, why: "Studio didn't look closer at it." },
         })),
       },
     }),
@@ -473,7 +508,8 @@ export class GroupReader {
     // This read's own `ps` is not something using the Mac.
     const rows = table.filter((r) => !(r.ppid === deps.selfPid && /^\/bin\/ps(\s|$)/.test(r.args)));
     const plan = planGroups({ table: rows, sessions: ctx.sessions, selfPid: deps.selfPid, footprints, nowMs: now.getTime(), studio: ctx.studio, stuck: this.#stuck(stuckAfterMin) });
-    const cwds = await readCwds(deps, plan.lookups);
-    return { schema_version: 1, at, ...plan.finish(cwds, (pid, startedAtMs) => sessionTitle(deps, pid, startedAtMs), ctx.checkouts), note: null };
+    // The closer look costs nothing while nothing looks stuck.
+    const [cwds, looks] = await Promise.all([readCwds(deps, plan.lookups), stopOffers(deps, ctx, rows, plan.stuck)]);
+    return { schema_version: 1, at, ...plan.finish(cwds, (pid, startedAtMs) => sessionTitle(deps, pid, startedAtMs), ctx.checkouts, looks), note: null };
   }
 }

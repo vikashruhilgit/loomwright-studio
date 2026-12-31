@@ -19,8 +19,8 @@ import type { BrowserSettings } from "./settings.js";
 export type ModelChooser = "owner" | "session" | "setting" | "member";
 export type ModelChoice =
   | { readonly ok: true; readonly model: string; readonly by: ModelChooser }
-  /** The owner answers a card first. `suggested`: what the session wants. `saved`: what applies without it. */
-  | { readonly ok: false; readonly error: "ask_model"; readonly suggested: string | null; readonly saved: string | null }
+  /** The owner answers a card first. `suggested`: what the session wants. `saved`: what applies without it. `running`: what the member itself runs on. */
+  | { readonly ok: false; readonly error: "ask_model"; readonly suggested: string | null; readonly saved: string | null; readonly running: string }
   | { readonly ok: false; readonly error: "model_unknown" | "haiku_not_by_session"; readonly model: string };
 
 type Rows = readonly Pick<ModelRow, "value" | "resolved">[];
@@ -39,6 +39,11 @@ function nameOf(id: string): Name | undefined {
 const rowOf = (rows: Rows, model: string): Rows[number] | undefined => rows.find((r) => r.value === model || r.resolved === model);
 /** What `model` is, by the id it leads to when the list says. */
 const known = (rows: Rows, model: string): Name | undefined => nameOf(rowOf(rows, model)?.resolved ?? model);
+/** What the owner calls it: "Sonnet 5.6". Undefined for one that no name can be made of, as `default`. */
+export function modelNameOf(rows: readonly Pick<ModelRow, "value" | "resolved">[], model: string): string | undefined {
+  const name = known(rows, model);
+  return name === undefined ? undefined : `${name.family.charAt(0).toUpperCase()}${name.family.slice(1)}${name.version === undefined ? "" : ` ${name.version}`}`;
+}
 /** Whether its name alone says what it is, for one the list doesn't resolve. */
 const plain = (model: string): boolean => /^(?:claude-|(?:opus|sonnet|haiku|fable)\b)/i.test(model);
 /** Whether two names lead to one model. An alias the list doesn't resolve is only ever itself. */
@@ -108,7 +113,7 @@ export function chooseModel({ setting, running, wanted, typed, models }: ModelQu
     if (name === undefined || (listed === undefined ? !same(models, wish, running) : listed.resolved === null && !plain(wish))) return { ok: false, error: "model_unknown", model: wish };
     if (setting === "same") return name.family === "haiku" ? { ok: false, error: "haiku_not_by_session", model: wish } : { ok: true, model: wish, by: "session" };
   }
-  if (saved === null || wish !== undefined) return { ok: false, error: "ask_model", suggested: wish ?? null, saved };
+  if (saved === null || wish !== undefined) return { ok: false, error: "ask_model", suggested: wish ?? null, saved, running };
   return { ok: true, model: saved, by: chosen === undefined ? "member" : "setting" };
 }
 

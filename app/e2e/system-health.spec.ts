@@ -314,20 +314,25 @@ test("What is using this Mac: a crowd of processes is one line that opens to wha
   }
 });
 
-// D303: a process that looks stuck stands above the list, with what is sure and what isn't, and no way to stop it here.
+// D303: a process that looks stuck stands above the list, with what is sure and what isn't. D318: Stop… asks for its card.
 const STUCK_FOLDER = `${homedir()}/Documents/shop/.claude/worktrees/old-search`;
 const STUCK: HealthGroupsResponse = {
   ...GROUPS,
   groups: {
     ...GROUPS.groups,
     groups: [group({ key: "tests:ended", kind: "tests", name: "Vitest", runs: 1, count: 1, cpu_pct: 99, memory_mb: 212, age_s: 2_400, started_by: { kind: "ended" }, folders: [STUCK_FOLDER] }), ...GROUPS.groups.groups.filter((g) => g.kind !== "tests")],
-    stuck: { after_min: 10, can_tell: true, count: 1, processes: [{ pid: 2210, started_at: new Date(AT_MS - 2_400_000).toISOString(), name: "node vitest", test: "Vitest", under_another: false, busy_s: 2_400, cpu_s: 2_390, from_start: true, folder: STUCK_FOLDER, group: "tests:ended" }] },
+    stuck: { after_min: 10, can_tell: true, count: 1, processes: [{ pid: 2210, started_at: new Date(AT_MS - 2_400_000).toISOString(), name: "node vitest", test: "Vitest", under_another: false, busy_s: 2_400, cpu_s: 2_390, from_start: true, folder: STUCK_FOLDER, group: "tests:ended", cmd_hash: "0123456789abcdef", kill: { offered: true, why: "" } }] },
   },
 };
 
 test("What is using this Mac: a process that looks stuck stands above the list, and the owner's minutes are in Settings", async ({}, testInfo) => {
   let after_min = 10;
+  const asked: unknown[] = [];
   const page = await open(false, READING, undefined, {
+    "POST /health/kill": ({ body }: { readonly body: unknown }) => {
+      asked.push(body);
+      return ok({ approval_id: 43, deduped: false });
+    },
     "GET /health/groups": ok(STUCK),
     "GET /health/stuck": () => ok({ stuck: { after_min, state: "set" } }),
     "PUT /health/stuck": ({ body }: { readonly body: unknown }) => {
@@ -341,7 +346,10 @@ test("What is using this Mac: a process that looks stuck stands above the list, 
   const card = page.getByTestId("health-stuck");
   await expect(card).toContainText("A test run has kept one core busy for 40 minutes, and what started it has ended.");
   await expect(card).toContainText("Whether it is still doing something useful.");
-  await expect(list.getByRole("button", { name: /kill|stop/i })).toHaveCount(0);
+  await expect(list.getByRole("button", { name: /kill|stop/i })).toHaveCount(1);
+  await card.getByRole("button", { name: /^Stop process/ }).click();
+  await expect(card).toContainText("Nothing is stopped until you say yes there.");
+  expect(asked).toEqual([{ pid: 2210, started_at: STUCK.groups.stuck?.processes[0]?.started_at, cmd_hash: "0123456789abcdef", stuck: true }]);
   for (const [size, width] of [["wide", 1280], ["narrow", 800]] as const) {
     await page.setViewportSize({ width, height: 1600 });
     expect(await list.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);

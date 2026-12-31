@@ -253,13 +253,13 @@ describe("migration 22: thread_continuity", () => {
   const cols = (store: Store, t: string) => store.prepare<[string], string>("SELECT name FROM pragma_table_info(?)").pluck().all(t);
 
   it("sits directly below 23 (playbook_jobs), 24 (saved_workspaces), 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration), creates the two thread tables with their columns, leaves brain_messages and sessions alone, and creates no SQL trigger", () => {
-    expect(migrations.at(-42)).toBe(threadContinuity);
-    expect(migrations.at(-41)).toBe(playbookJobs);
-    expect(migrations.at(-40)).toBe(savedWorkspaces);
-    expect(migrations.at(-39)).toBe(playbookTargetRepo);
-    expect(migrations.at(-38)).toBe(authProviderRejection);
-    expect(migrations.at(-37)).toBe(loomwrightCockpit);
-    expect(migrations.at(-36)).toBe(loomwrightModeReset);
+    expect(migrations.at(-44)).toBe(threadContinuity);
+    expect(migrations.at(-43)).toBe(playbookJobs);
+    expect(migrations.at(-42)).toBe(savedWorkspaces);
+    expect(migrations.at(-41)).toBe(playbookTargetRepo);
+    expect(migrations.at(-40)).toBe(authProviderRejection);
+    expect(migrations.at(-39)).toBe(loomwrightCockpit);
+    expect(migrations.at(-38)).toBe(loomwrightModeReset);
     expect([threadContinuity.version, threadContinuity.name]).toEqual([22, "thread_continuity"]);
     const store = openStore();
     expect(cols(store, "brain_threads")).toEqual(["id", "agent", "title", "summarized_into", "continued_from", "created_at", "updated_at"]);
@@ -278,7 +278,7 @@ describe("migration 22: thread_continuity", () => {
     db.prepare("ALTER TABLE brain_message_threads DROP COLUMN replay_queue_id").run();
     db.close();
     const rerun = openStore();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([63, "yahoo_drafts"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([65, "yahoo_drafts"]);
     expect(cols(rerun, "brain_message_threads")).toContain("replay_queue_id");
   });
 });

@@ -754,3 +754,13 @@
   font-size: var(--type-body-strong-size);
   line-height: var(--type-body-strong-line);
 }
+
+/* D322: which pull request built an item, when more than one might have. */
+.lw-req-mark-prs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}

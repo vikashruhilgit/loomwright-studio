@@ -40,7 +40,7 @@ import type { Store } from "../store/store.js";
 import { wrapUntrusted } from "./context.js";
 import type { ContextHistory } from "./context.js";
 import { readThreadSummary, threadSummaryRelativePath, writeThreadSummary } from "./memory.js";
-import { getBrainMessage, pageNote, pagePartsSent, pageRead, pageSent, updateBrainMessage } from "./messages.js";
+import { getBrainMessage, isTakenBack, pageNote, pagePartsSent, pageRead, pageSent, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow } from "./messages.js";
 
 /** One history's limit (a replay, or one reference), in characters. Past it the history is refused, never cut. */
@@ -183,9 +183,9 @@ export function recordMessageThread(
  * approvals table by SQL: this module never imports the approvals module.
  */
 export function approvalContinuation(store: Store, approvalId: number, agent: string): { readonly continues: number; readonly threadId: number } | undefined {
-  // An email card (D220) is the kernel's own, and names the session that asked in its payload.
+  // An email card (D220) and the question about a browser task's model (D319) are the kernel's own, and name the session that asked.
   const session = store
-    .prepare<[number], number | null>("SELECT COALESCE(requesting_session, CASE WHEN json_extract(payload_json, '$.source') = 'email-send' THEN json_extract(payload_json, '$.asked_session') END) FROM approvals WHERE id = ?")
+    .prepare<[number], number | null>("SELECT COALESCE(requesting_session, CASE WHEN json_extract(payload_json, '$.source') IN ('email-send', 'browser-model') THEN json_extract(payload_json, '$.asked_session') END) FROM approvals WHERE id = ?")
     .pluck()
     .get(approvalId);
   if (typeof session !== "number") return undefined;
@@ -211,14 +211,14 @@ export function setContinuation(store: Store, messageId: number, continuation: C
   store.prepare("UPDATE brain_message_threads SET continuation = ?, updated_at = ? WHERE message_id = ?").run(continuation, at.toISOString(), messageId);
 }
 
-/** Thread `threadId`'s rows in id order (its first row, then every row recorded in it), only those before `beforeId` when given. */
+/** Thread `threadId`'s rows in id order (its first row, then every row recorded in it, less what the owner took back), only those before `beforeId` when given. */
 export function threadMessages(store: Store, threadId: number, beforeId?: number): BrainMessageRow[] {
   const ids = store
     .prepare<[number, number], number>("SELECT ? AS id UNION SELECT message_id FROM brain_message_threads WHERE thread_id = ? ORDER BY id")
     .pluck()
     .all(threadId, threadId)
     .filter((id) => beforeId === undefined || id < beforeId);
-  return ids.map((id) => getBrainMessage(store, id)).filter((r): r is BrainMessageRow => r !== undefined);
+  return ids.map((id) => getBrainMessage(store, id)).filter((r): r is BrainMessageRow => r !== undefined && !isTakenBack(r));
 }
 
 /** A message's own text can't pass for one of the head lines below: a report or an answer may hold a web page's words. */
@@ -487,6 +487,14 @@ export function summaryRequestOf(store: Store, messageId: number): number | unde
   const step = getWorkStep(store, summaryStepKey(messageId));
   if (step?.status !== "done") return undefined;
   return positiveId((step.result as { thread?: unknown } | null | undefined)?.thread);
+}
+
+/**
+ * Whether a button of a thread wrote row `messageId`: a summary request, or Start fresh's first message (D322). That one counts with
+ * words of the owner's too: its old thread already points to it, and can't be started fresh twice.
+ */
+export function writtenByStudio(store: Store, messageId: number): boolean {
+  return summaryRequestOf(store, messageId) !== undefined || threadLinks(store, messageId)?.continued_from != null;
 }
 
 /**

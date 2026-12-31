@@ -526,7 +526,8 @@ async function main(): Promise<void> {
     close: () => window?.close(),
     quit: () => app.quit(),
   });
-  const phrases = createPhraseStore(voiceDir, usesFakeOs(process.env, app.isPackaged) ? fakeVaultThatAsks(() => existsSync(join(voiceDir(), "keychain-asks"))) : keychainVault);
+  const vault = usesFakeOs(process.env, app.isPackaged) ? fakeVaultThatAsks(() => existsSync(join(voiceDir(), "keychain-asks"))) : keychainVault;
+  const phrases = createPhraseStore(voiceDir, vault);
   const approval = createVoiceApproval({
     kernel: (method, path, body) => kernel.voiceApproval(method, path, body),
     phrase: () => phrases.read(),
@@ -674,7 +675,7 @@ async function main(): Promise<void> {
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
   // The sites the owner stays signed in to lock with the screen (D247).
   const wallet = setUpWallet(process.env, app.isPackaged);
-  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs, wallet);
+  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs, wallet, vault);
   // The saved logins lock with them (D316). Nothing opens them yet.
   const logins = setUpSavedLogins(app.isPackaged, wallet);
   if (mayKeepSignIns(app.isPackaged, process.platform)) signedIn?.onChange(() => {

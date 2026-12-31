@@ -191,6 +191,13 @@
   gap: var(--space-2);
   padding: var(--space-1) 0;
 }
+/* A wake-up the owner can cancel (D322): its button beside it. */
+.schedules-tl li:has(> .btn) {
+  grid-template-columns: 52px 20px minmax(0, 1fr) auto;
+}
+.schedules-tl li > .btn {
+  align-self: center;
+}
 .schedules-tl time {
   padding-top: var(--space-2);
   color: var(--ink-secondary);

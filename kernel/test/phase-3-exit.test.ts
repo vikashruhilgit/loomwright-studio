@@ -35,6 +35,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveChoice } from "../src/budget/token-limits.js";
 import { KeychainError } from "../src/auth/index.js";
 import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/index.js";
 import { PROPOSED_ALLOWED_TOOLS, brainContribution, brainMessageHandler, defaultWrightSettingsJson, wrightMemoryDir, wrightSettingsPath } from "../src/brain/index.js";
@@ -563,6 +564,8 @@ describe("phase 3 exit: a playbook from studio ask to a parked fire, every scope
       code: 0,
       stdout: `studio: playbook ${id} token_limit set to ${LIMIT} (version 4)\n`,
     });
+    // Finish this one, then wait: a new number tells and goes on (D327), and this walk is about waiting.
+    saveChoice(store, { scope: "playbook", key: String(id) }, "wait", clock.now().toISOString());
     // An edit returns the enabled playbook to draft.
     expect(getPlaybook(store, id)).toMatchObject({ status: "draft", version: 4, token_limit_per_day: LIMIT, token_limit_set_by: "owner" });
     const v4: { dry?: DryRun; enable?: Decision } = {};

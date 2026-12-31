@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginUpdateHoldSession, PluginUpdateResponse, PluginUpdateRun } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { HOLD_KEEPS_RUNNING_TEXT, UPDATE_CLICK_SLOW_TEXT, UpdateLoomwright, cockpitText, holdLastText, holdSessionText, notePathText, runResultText, updateSummary, waitingText } from "./UpdateLoomwright";
+import { HOLD_KEEPS_RUNNING_TEXT, UPDATE_CLICK_SLOW_TEXT, UpdateLoomwright, cockpitText, holdLastText, holdSessionText, notePathText, runResultText, updateApprovalText, updateSummary, waitingText } from "./UpdateLoomwright";
 
 afterEach(cleanup);
 
@@ -57,6 +57,17 @@ describe("the panel's text", () => {
     expect(runResultText(updated({ state: "up_to_date", after: "18.11.0", marketplace: "18.11.0" }))).toContain("The plugin update did not run.");
     expect(runResultText(updated({ state: "running", step: "plugin" }))).toBe("Updating loomwright@atelier…");
     expect(notePathText("/a/b/memory/shared/loomwright-updates/x.md")).toBe("memory/shared/loomwright-updates/x.md");
+  });
+});
+
+describe("D317: whether the press on Update was the yes to the new files", () => {
+  it("says what was approved, and why something still needs a yes", () => {
+    expect(updateApprovalText(null)).toBeNull();
+    expect(updateApprovalText(undefined)).toBeNull();
+    expect(updateApprovalText({ outcome: "recorded" })).toContain("also approved its new files");
+    expect(updateApprovalText({ outcome: "asks", why: "other" })).toContain("Something else in your setup changed too.");
+    expect(updateApprovalText({ outcome: "asks", why: "unproven" })).toContain("couldn't make sure");
+    expect(updateApprovalText({ outcome: "asks", why: "not_recorded" })).toContain("still need your yes");
   });
 });
 

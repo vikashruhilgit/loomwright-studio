@@ -12,7 +12,7 @@ import type { Migration } from "./types.js";
  * Creates no SQL trigger. Safe to re-run.
  */
 export const yahooDrafts: Migration = {
-  version: 63,
+  version: 65,
   name: "yahoo_drafts",
   up: (db: Database.Database) => {
     db.exec(`CREATE TABLE IF NOT EXISTS yahoo_drafts (

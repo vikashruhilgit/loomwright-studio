@@ -47,3 +47,13 @@ export function setTriggerEnabled(api: StudioBridge, triggerId: number, enabled:
   };
   return send<TriggerToggleResponse>(api, request);
 }
+
+/** `POST /triggers/:id/remove` (D322): the trigger is gone for good. Sent only after the owner said yes. */
+export function removeTrigger(api: StudioBridge, triggerId: number): Promise<Reply<unknown>> {
+  return send(api, { method: "POST", path: "/triggers/:id/remove", params: { id: triggerId } });
+}
+
+/** `POST /wakeups/:id/cancel` (D322): one pending wake-up never fires. */
+export function cancelWakeup(api: StudioBridge, wakeupId: number): Promise<Reply<unknown>> {
+  return send(api, { method: "POST", path: "/wakeups/:id/cancel", params: { id: wakeupId } });
+}

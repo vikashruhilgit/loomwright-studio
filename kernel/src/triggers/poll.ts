@@ -50,6 +50,10 @@
 // instant, to `now + interval_seconds` or parked, so a failure that repeats
 // never refetches the source on every tick (`movePollAfterFailure`).
 //
+// A `web.page` or `loomwright.runs` poll (D324) goes through the same two phases, but what Phase A saw is compared in
+// Phase B with what the trigger remembers, and only what is new is queued (`./watch.ts`). A look that found nothing new
+// writes no event: its `last_result` is `nothing_new`.
+//
 // Imports: its own `fire-shared.ts` (never `store.ts` at runtime, so the two
 // form no cycle), `../loop/*`, `../api/kill-switch.js`,
 // `../notifications/record.js`, the playbooks feature's deferral leaf
@@ -64,7 +68,7 @@ import { mcpConnectorGate } from "../integrations/mcp/connector.js";
 import type { McpKind, TrackerKind } from "../integrations/mcp/rows.js";
 import { MCP_TRACKERS, createMcpTicketReader } from "../integrations/mcp/trackers.js";
 import type { McpTicketReader } from "../integrations/mcp/trackers.js";
-import type { GitHubClient, GithubPollSpec, PollSpec, SourceItem } from "../integrations/types.js";
+import type { GitHubClient, GithubPollSpec, PollSpec, SourceItem, WatchPollSpec } from "../integrations/types.js";
 import { appendEvent, clip, errorMessage } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import type { EnqueueParams } from "../loop/queue.js";
@@ -82,20 +86,23 @@ import type { SourceFetch } from "./sources/github-pulls.js";
 import { checkJiraFilters, fetchJiraIssues } from "./sources/jira-issues.js";
 import { appendTriggerMiss } from "./miss.js";
 import type { TriggerResult } from "./store.js";
+import type { Settle, WatchDeps } from "./watch-source.js";
+import { WATCH_SOURCES, forgetWatch, isWatchSpec, settleWatch, watchSource } from "./watch.js";
 
 /**
- * The sources a poll can list, closed in code. All five are built: the three
- * GitHub ones, and `jira.issues` and `clickup.tasks` (phase 8 item 07, through
- * the owner's MCP connection: `docs/architecture/mcp-connectors.md`).
+ * The sources a poll can list, closed in code: the three GitHub ones,
+ * `jira.issues` and `clickup.tasks` (phase 8 item 07, through the owner's MCP
+ * connection: `docs/architecture/mcp-connectors.md`), and the two that wait for
+ * something new (D324, `./watch.ts`).
  */
-export const POLL_SOURCES = ["github.pulls", "github.issues", "github.pr_comments", "jira.issues", "clickup.tasks"] as const;
+export const POLL_SOURCES = ["github.pulls", "github.issues", "github.pr_comments", "jira.issues", "clickup.tasks", ...WATCH_SOURCES] as const;
 
-/** The sources that are built, in `POLL_SOURCES` order: the ones `PollSpec.source` names (and `parsePollSpec` parses). */
-const BUILT_SOURCES = ["github.pulls", "github.issues", "github.pr_comments", "jira.issues", "clickup.tasks"] as const;
+/** The sources `PollSpec.source` names (and `parsePollSpec` parses): all of them. */
+const BUILT_SOURCES = POLL_SOURCES;
 type BuiltSource = (typeof BUILT_SOURCES)[number];
 
 /** The filter keys a poll can take, across every source: the union of `SOURCE_FILTER_KEYS` (`playbooks/drafts.ts` joins it as text). */
-export const POLL_FILTER_KEYS = ["state", "draft", "author", "labels", "assignee", "site", "project", "status", "list", "space", "tags"] as const;
+export const POLL_FILTER_KEYS = ["state", "draft", "author", "labels", "assignee", "site", "project", "status", "list", "space", "tags", "page", "from", "to", "words", "ignore", "ends"] as const;
 
 /**
  * The filter keys each built source takes (checked per source): `github.pulls`
@@ -112,6 +119,8 @@ const SOURCE_FILTER_KEYS: Readonly<Record<BuiltSource, readonly (typeof POLL_FIL
   "github.pr_comments": [],
   "jira.issues": ["site", "project", "status", "labels", "assignee"],
   "clickup.tasks": ["list", "space", "status", "assignee", "tags"],
+  "web.page": ["page", "from", "to", "words", "ignore"],
+  "loomwright.runs": ["project", "ends"],
 });
 
 /** The fields of a GitHub poll spec, in the order it is stored. */
@@ -216,13 +225,13 @@ function checkGithubFilters(value: Record<string, unknown>): GithubPollSpec["fil
   };
 }
 
-/** `interval_seconds`: a whole number of seconds, at least the 60 s floor. */
-function checkInterval(interval: unknown): number {
+/** `interval_seconds`: a whole number of seconds, at least the 60 s floor (or its source's own, higher one). */
+function checkInterval(interval: unknown, least = 60): number {
   if (typeof interval !== "number" || !Number.isSafeInteger(interval)) {
     throw new TriggerError("invalid_spec", `a poll spec's interval_seconds must be a whole number of seconds (got ${shown(interval)})`);
   }
-  if (interval < 60) {
-    throw new TriggerError("poll_interval_below_floor", `poll_interval_below_floor: interval_seconds ${interval} is below the 60 second floor`);
+  if (interval < least) {
+    throw new TriggerError("poll_interval_below_floor", `poll_interval_below_floor: interval_seconds ${interval} is below the ${least} second floor`);
   }
   return interval;
 }
@@ -245,7 +254,7 @@ export function parsePollSpec(text: string): PollSpec {
     parsed = undefined;
   }
   if (!isPlainObject(parsed)) throw invalid("a poll spec must be JSON text of an object {source, repos, filters, interval_seconds}");
-  const fields: readonly string[] = typeof parsed.source === "string" && trackerOf(parsed.source) !== undefined ? TRACKER_SPEC_FIELDS : POLL_SPEC_FIELDS;
+  const fields: readonly string[] = typeof parsed.source === "string" && (trackerOf(parsed.source) !== undefined || (WATCH_SOURCES as readonly string[]).includes(parsed.source)) ? TRACKER_SPEC_FIELDS : POLL_SPEC_FIELDS;
   const extra = Object.keys(parsed).filter((key) => !fields.includes(key));
   if (extra.length > 0) throw invalid(`a poll spec has unknown field ${extra.map(shown).join(", ")}; its fields are ${fields.join(", ")}`);
   if (!(POLL_SOURCES as readonly unknown[]).includes(parsed.source)) throw invalid(`a poll spec's source must be one of ${POLL_SOURCES.join(", ")} (got ${shown(parsed.source)})`);
@@ -258,6 +267,10 @@ export function parsePollSpec(text: string): PollSpec {
   if (source === "clickup.tasks") {
     const filters = checkClickupFilters(filterObject(parsed.filters, source));
     return { source, filters, interval_seconds: checkInterval(parsed.interval_seconds) };
+  }
+  if (source === "web.page" || source === "loomwright.runs") {
+    const { filters, leastSeconds } = watchSource(source);
+    return { source, filters: filters(filterObject(parsed.filters, source)), interval_seconds: checkInterval(parsed.interval_seconds, leastSeconds) } as WatchPollSpec;
   }
   const repos = checkRepos(parsed.repos);
   const filters = checkGithubFilters(filterObject(parsed.filters, source));
@@ -329,6 +342,12 @@ export function checkPollShape(spec: string, tz: string | undefined): PollSpec {
   return parsePollSpec(spec);
 }
 
+/** `spec` as it is stored: a watching source may turn the owner's words into what they name (a saved project's folder). Throws `invalid_spec`. */
+export function asStored(store: Store, spec: PollSpec): PollSpec {
+  if (!isWatchSpec(spec)) return spec;
+  return { ...spec, filters: watchSource(spec.source).check?.(store, spec) ?? spec.filters } as WatchPollSpec;
+}
+
 /** A validated poll spec: what is stored, its identity and its first fire. */
 export interface CheckedPollSpec {
   readonly spec: PollSpec;
@@ -346,6 +365,10 @@ export interface CheckedPollSpec {
  */
 export function checkPollSpec(store: Store, spec: string, tz: string | undefined, now: Date): CheckedPollSpec {
   const parsed = checkPollShape(spec, tz);
+  if (isWatchSpec(parsed)) {
+    const checked = asStored(store, parsed);
+    return { spec: checked, identity: pollIdentity(checked), nextFireAt: nextPollFire(now, checked.interval_seconds) };
+  }
   if (parsed.source === "jira.issues" || parsed.source === "clickup.tasks") {
     const kind = TRACKER_SOURCES[parsed.source];
     const gate = mcpConnectorGate(store, kind);
@@ -399,7 +422,7 @@ export interface PollFireOutcome {
    * the instant became fetchable after Phase A decided not to fetch); nothing was written, the next tick redoes it.
    */
   readonly result: TriggerResult | "skipped" | "already_done" | "deferred";
-  /** How many messages were queued (`fired` only). */
+  /** How many messages were queued (`fired`; 0 for `nothing_new`). */
   readonly items?: number;
 }
 
@@ -424,8 +447,14 @@ function noStore(scope: string): SourceFetch {
   return { ok: false, error: "client_error", repo: scope, message: "connector_missing" };
 }
 
+/** What a watching source finds now, remembering nothing. Its failure is the source's own sentence, never outside text. */
+async function previewWatch(store: Store, spec: WatchPollSpec, watch: WatchDeps): Promise<SourceFetch> {
+  const seen = await watchSource(spec.source).preview(store, spec, watch, new Date());
+  return "problem" in seen ? { ok: false, error: "client_error", repo: spec.source, message: seen.problem.says } : { ok: true, items: [...seen.items] };
+}
+
 /** The fetch of `spec.source`, from `./sources/<source>.ts`: the one dispatch on the source. */
-function fetchSource(github: GitHubClient | undefined, spec: PollSpec, tickets: McpTicketReader, store: Store | undefined): Promise<SourceFetch> {
+function fetchSource(github: GitHubClient | undefined, spec: PollSpec, tickets: McpTicketReader, store: Store | undefined, watch: WatchDeps): Promise<SourceFetch> {
   switch (spec.source) {
     case "github.issues":
       return github === undefined ? Promise.resolve(noGithubClient(spec)) : fetchGithubIssues(github, spec);
@@ -437,6 +466,10 @@ function fetchSource(github: GitHubClient | undefined, spec: PollSpec, tickets: 
       return store === undefined ? Promise.resolve(noStore(`jira:${spec.filters.site}`)) : fetchJiraIssues(tickets, store, spec, MAX_POLL_ITEMS);
     case "clickup.tasks":
       return store === undefined ? Promise.resolve(noStore("clickup")) : fetchClickupTasks(tickets, store, spec);
+    case "web.page":
+    case "loomwright.runs":
+      // Only for a dry run: a due poll of these compares with what it remembers (`lookOf`).
+      return store === undefined ? Promise.resolve(noStore(spec.source)) : previewWatch(store, spec, watch);
   }
 }
 
@@ -450,8 +483,8 @@ function fetchSource(github: GitHubClient | undefined, spec: PollSpec, tickets: 
  * kernel's reader, default the real one, whose Keychain is read only when a
  * fetch gets that far) and the `store` its connection row is read from.
  */
-export async function fetchPollItems(github: GitHubClient | undefined, spec: PollSpec, tickets: McpTicketReader = createMcpTicketReader(), store?: Store): Promise<Fetched> {
-  const fetched = await fetchSource(github, spec, tickets, store);
+export async function fetchPollItems(github: GitHubClient | undefined, spec: PollSpec, tickets: McpTicketReader = createMcpTicketReader(), store?: Store, watch: WatchDeps = {}): Promise<Fetched> {
+  const fetched = await fetchSource(github, spec, tickets, store, watch);
   if (!fetched.ok) return fetched;
   const read = { ok: true as const, items: fetched.items.slice(0, MAX_POLL_ITEMS), found: fetched.items.length };
   return fetched.more === true ? { ...read, more: true } : read;
@@ -477,6 +510,7 @@ function gateOf(store: Store, row: PollRow, spec: PollSpec, scheduledAt: string,
   if (linked === undefined || linked.status !== "enabled") return { kind: "playbook_not_enabled", status: linked?.status ?? null };
   if (inKillSwitchWindow(killSwitchWindows(store), scheduledAt)) return { kind: "kill_switch" };
   if (inPauseWindow(pauseWindows(store), scheduledAt)) return { kind: "paused" };
+  if (isWatchSpec(spec)) return { kind: "open", playbook: linked, github: undefined };
   if (spec.source === "jira.issues" || spec.source === "clickup.tasks") {
     const kind = TRACKER_SOURCES[spec.source];
     const mcp = mcpConnectorGate(store, kind);
@@ -507,7 +541,7 @@ function missingTitle(id: number, label: string = "GitHub"): string {
  * while the kill switch is engaged, re-runs the gate, then writes the miss or
  * the fire with its bookkeeping. A miss that repeats the newest one is not written again.
  */
-function recordInstant(store: Store, id: number, scheduledAt: string, spec: PollSpec, fetched: Fetched | undefined, github: GitHubClient | undefined, now: Date): PollFireOutcome {
+function recordInstant(store: Store, id: number, scheduledAt: string, spec: PollSpec, seen: Fetched | Settle | undefined, github: GitHubClient | undefined, now: Date): PollFireOutcome {
   const skipped: PollFireOutcome = { trigger_id: id, scheduled_at: scheduledAt, result: "skipped" };
   const row = readPollRow(store, id);
   if (row === undefined || row.enabled !== 1 || row.kind !== "poll") return skipped;
@@ -525,6 +559,7 @@ function recordInstant(store: Store, id: number, scheduledAt: string, spec: Poll
     return result === null ? skipped : { trigger_id: id, scheduled_at: scheduledAt, result };
   };
 
+  if (gate.kind === "playbook_not_enabled" && isWatchSpec(spec)) forgetWatch(store, id);
   if (gate.kind === "playbook_not_enabled") return missed(null, { reason: "playbook_not_enabled", playbook: row.playbook, playbook_status: gate.status });
   if (gate.kind === "kill_switch") return missed("missed_kill_switch", { reason: "kill_switch" });
   if (gate.kind === "paused") return missed("missed_paused", { reason: "paused" });
@@ -541,7 +576,23 @@ function recordInstant(store: Store, id: number, scheduledAt: string, spec: Poll
     return missed("connector_missing", { reason: "connector_missing", connector_status: gate.status, ...who, ...notification });
   }
   // Open now, but Phase A decided not to fetch: fetch on the next tick rather than guess.
-  if (fetched === undefined) throw new PollDeferred("the poll became fetchable after the fetch was decided");
+  if (seen === undefined) throw new PollDeferred("the poll became fetchable after the fetch was decided");
+  let fetched: Fetched;
+  if (typeof seen === "function") {
+    const settled = settleWatch(store, id, spec as WatchPollSpec, seen, gate.playbook, now);
+    if (settled.againInSeconds !== undefined && settled.againInSeconds < spec.interval_seconds) next = nextPollFire(now, settled.againInSeconds);
+    if (settled.notBefore !== undefined && settled.notBefore > next) next = settled.notBefore;
+    // What is owed from before is given also when this look failed.
+    if (settled.problem !== undefined && settled.items.length === 0) {
+      return missed("source_error", { reason: "source_error", error: "client_error", message: settled.problem.code, ...(settled.notificationId === undefined ? {} : { notification_id: settled.notificationId }) });
+    }
+    if (settled.items.length === 0) {
+      // A look that found nothing new is no fire: it is on the Playbooks page (`poll_watches`), not a row in the log each time.
+      store.prepare("UPDATE triggers SET last_result = 'nothing_new', next_fire_at = ? WHERE id = ?").run(next, id);
+      return { trigger_id: id, scheduled_at: scheduledAt, result: "nothing_new", items: 0 };
+    }
+    fetched = { ok: true, items: settled.items.slice(0, MAX_POLL_ITEMS), found: settled.items.length };
+  } else fetched = seen;
   if (!fetched.ok) {
     if (fetched.error === "rate_limited") {
       const resetMs = Date.parse(fetched.resets_at);
@@ -566,7 +617,8 @@ function recordInstant(store: Store, id: number, scheduledAt: string, spec: Poll
         kind: "message",
         payload: { agent: playbook.owning_agent, playbook: playbook.id, version: playbook.version, trigger_id: id, scheduled_at: scheduledAt, item },
         priority: playbook.priority as EnqueueParams["priority"],
-        sourceRef: `playbook:${playbook.id}:${scheduledAt}:${item.ref}`,
+        // One run may stop and ask, or ask twice, within one look: each is a start of its own.
+        sourceRef: `playbook:${playbook.id}:${scheduledAt}:${item.ref}${isWatchSpec(spec) ? `:${item.revision}` : ""}`,
       },
       now,
     );
@@ -661,7 +713,7 @@ function movePollAfterFailure(store: Store, id: number, scheduledAt: string, spe
 }
 
 /** Phase A then Phase B for one due poll. */
-async function fireOnePoll(store: Store, github: GitHubClient | undefined, row: PollRow, now: Date, tickets: McpTicketReader): Promise<PollFireOutcome> {
+async function fireOnePoll(store: Store, github: GitHubClient | undefined, row: PollRow, now: Date, tickets: McpTicketReader, watch: WatchDeps): Promise<PollFireOutcome> {
   const scheduledAt = row.next_fire_at as string;
   const key = fireStepKey(row.id, scheduledAt);
   let spec: PollSpec;
@@ -672,10 +724,10 @@ async function fireOnePoll(store: Store, github: GitHubClient | undefined, row: 
     throw new Error(`${errorMessage(err)} (parked: no next fire)`);
   }
   // Phase A: no writes. An instant whose step is already done is never fetched again.
-  let fetched: Fetched | undefined;
+  let fetched: Fetched | Settle | undefined;
   if (getWorkStep(store, key) === undefined) {
     const gate = gateOf(store, row, spec, scheduledAt, github);
-    if (gate.kind === "open") fetched = await fetchPollItems(gate.github, spec, tickets, store);
+    if (gate.kind === "open") fetched = isWatchSpec(spec) ? await watchSource(spec.source).look(store, spec, watch) : await fetchPollItems(gate.github, spec, tickets, store);
   }
   // Phase B: one transaction.
   let outcome: PollFireOutcome;
@@ -689,6 +741,18 @@ async function fireOnePoll(store: Store, github: GitHubClient | undefined, row: 
   // Every recorded instant moves the trigger past it: still due there means the step replayed a done result.
   const after = readPollRow(store, row.id);
   return after?.enabled === 1 && after.next_fire_at === scheduledAt ? movePollPastDone(store, row.id, scheduledAt, spec, now) : outcome;
+}
+
+/** Web pages are looked at apart, a few at once: a slow site must not hold up GitHub, a tracker or a run. */
+export const POLL_LANES = ["services", "pages"] as const;
+export type PollLane = (typeof POLL_LANES)[number];
+const PAGES_AT_ONCE = 4;
+function laneOf(row: PollRow): PollLane {
+  try {
+    return parsePollSpec(row.spec_json).source === "web.page" ? "pages" : "services";
+  } catch {
+    return "services"; // `fireOnePoll` records a spec that can't be read.
+  }
 }
 
 /**
@@ -706,6 +770,8 @@ export async function firePollTriggers(
   github: GitHubClient | undefined,
   now: Date = new Date(),
   tickets: McpTicketReader = createMcpTicketReader(),
+  watch: WatchDeps = {},
+  lanes: readonly PollLane[] = POLL_LANES,
 ): Promise<PollFireOutcome[]> {
   if (isKillSwitchEngaged(store)) return [];
   const due = store
@@ -715,12 +781,18 @@ export async function firePollTriggers(
     .all(now.toISOString());
   const outcomes: PollFireOutcome[] = [];
   const failures: string[] = [];
-  for (const row of due) {
-    try {
-      outcomes.push(await fireOnePoll(store, github, row, now, tickets));
-    } catch (err) {
-      failures.push(`trigger ${row.id}: ${errorMessage(err)}`);
-    }
+  for (const lane of lanes) {
+    const rows = due.filter((row) => laneOf(row) === lane);
+    const next = async (): Promise<void> => {
+      for (let row = rows.shift(); row !== undefined; row = rows.shift()) {
+        try {
+          outcomes.push(await fireOnePoll(store, github, row, now, tickets, watch));
+        } catch (err) {
+          failures.push(`trigger ${row.id}: ${errorMessage(err)}`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: lane === "pages" ? PAGES_AT_ONCE : 1 }, next));
   }
   if (failures.length > 0) throw new Error(clip(failures.join("; ")));
   return outcomes;

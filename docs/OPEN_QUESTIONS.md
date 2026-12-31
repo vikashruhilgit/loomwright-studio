@@ -373,6 +373,12 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 - [ ] **D200: the advise wake no longer puts finding numbers on a question that has none (NEEDS VERIFICATION live).** Replayed in `kernel/test/card-advice.test.ts` from card 356 (run automate-2026-12-17-202218, lane L31, SUP-PUBLISH, advise session 1199). **Not verified:** a live advise wake on the `haiku` alias, shown the new wording, leaving out a note of numbers by itself (the kernel drops one either way). **To check:** on the next held cards that don't offer "Fix selected", confirm the wake's `kernel_card_advise` result carries no `dropped_notes` and the `card_advice_recorded` pick has no numbers-only note; on the next AUT-DISMISS card, confirm a "Fix selected" recommendation still names its finding numbers.
 - [x] **D193: `/backlog --json` rows carry `candidates: [{number, url, title}]` (verified 2026-12-24, Loomwright 19.1.0).** Checked two ways: `scripts/automate-helpers.d/backlog.sh` writes it (the `_bl_doc` jq, about line 561), and a copy of the owner's largest project's saved item list has it on 203 of 524 rows (194 done, 8 abandoned, 1 open). Loomwright matches these merged pull requests by branch name or title only, never as merge evidence, so Studio shows one as a possible match, never as a state. Studio reads the numbers only (`candidatesOf`, `kernel/src/loomwright/requirements.ts`). **If it differs:** a missing or different field reads as no candidates, so the warning would just not show.
 - [x] **D195: `backlog-stamp <draft> abandoned --reason "Became <requirement>" --confirm` closes a draft and publishes it (verified 2026-12-25, Loomwright 19.1.0 and 19.2.0).** Run by the kernel's own code (`closeCoveredDrafts`) in a throwaway project with a metadata branch and a local remote. Two drafts closed and published in 1.9 s; both copies matched, and `/backlog` lists such a draft as `abandoned` with the reason. With the push broken, the command still exits 0 and prints `backlog-stamp: meta-publish: FAILED …`, so Studio reads that line; `meta-publish --paths-from` then published them. A second stamp is refused ("already done"), nothing written. Not tried on a real project, and not yet seen: whether a real product-owner session always writes the "From drafts" section. Without it the drafts stay drafts and nothing offers to close them.
+- [x] **D322: `backlog-stamp <item> done --pr <url> --confirm` marks an item done and publishes it (verified 2026-12-31, Loomwright 19.5.2).** Run by the kernel's own code (`markRequirementDone`) with the installed scripts, in a throwaway project with a local bare remote.
+  - **Branch mode off:** marked in 0.1 s, in the checkout only. Nothing is pushed, so the question doesn't say so there.
+  - **Branch mode on:** marked and published in 1.3 s, and the remote's copy is the same. A second mark is refused ("already done").
+  - **With the push refused by the remote:** the command still exits 0 after five tries (6.7 s) and prints `backlog-stamp: meta-publish: FAILED …`. Studio says that it is marked but not published, and the same press then published it with `meta-publish --paths-from`. Loomwright leaves its small path list (`.supervisor/backlog-stamp-publish.…`) behind.
+  - **With the project's repository missing from its Loomwright allow list** (`setup-memory.sh --allow`): the PR link itself is a hit (`forge_slug`), so the mark is written and not published. Studio says that Loomwright's check for private text stopped it; pressing again can't help until the repository is in that list.
+  - Not tried: a real project, GitHub as the remote, and another checkout that pushes at the same moment.
 - [ ] **D77: quiet hours for the gateway (OWNER, not ruled on).** A window that holds gateway sends and releases them, one per decision, when it ends. Off by default if ever built. The owner hasn't ruled on it, so it isn't part of D77 and nothing is built (proposal §7.2).
 - [ ] **D77: one re-send of an unanswered decision (OWNER, not ruled on).** One re-send after an owner-set M minutes, or none, never a loop. Off by default if ever built. The owner hasn't ruled on it, so it isn't part of D77 and nothing is built (proposal §7.2).
 - [ ] **D77: Slack's acknowledgement window under Socket Mode (UNCONFIRMED).** Slack's docs give 3 seconds to acknowledge an interaction in general; whether the same window applies to a Socket Mode envelope is not stated (proposal §8). The Slack build (§14 item 5) acks at once and measures it live.
@@ -423,6 +429,14 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 - **Settled: a second kernel started on a copy of `studio.db` sent the SIGKILL.** A side session (the D122 scan-cache repro) backed up the live db at 03:08:23Z, when session 714 was running with its CLI's group (pgid 9552, the real leader start time) recorded and `lane_runs.coordinator_session` = 714. At 03:09:27.6Z it started a kernel on that copy (`STUDIO_DATA_DIR` = its scratchpad; "started in 2454 ms"). That kernel's start-up `reapOrphans` read 714 as an orphan of a dead kernel. `#checkGroup`'s identity check passed, because the leader really was 714's `claude` with the recorded start time. So it killed group 9552, and `#walkOrphan` / `#killRecordedGroups` took 714's tool groups too. The live kernel then read every group of 714 `group_gone` at 03:09:33.149Z, and 714 failed "Claude Code process terminated by signal SIGKILL" at 03:09:33.152Z (event 131081).
 - **Inferred, not proven: the relaunched L21 died the same way.** Its wrapper (pid 30118, registered 03:09:30Z) left no `.died` file, so it was SIGKILLed, not TERMed. Lane wrappers run under `nohup` without `setsid`, so they sit in the launching tool shell's process group (seen live: L22's wrapper 24352 has pgid 24051 and ppid 1). L21's own group membership could not be read afterwards: the copies holding it were overwritten.
 - **The prevention (D123):** a CLI that is still the child of the kernel that started it (`sessions.owner_pid`, recorded with the group) belongs to that live kernel, so another kernel's reap leaves it (`owner_alive`, `kernel/src/sessions/manager.ts`). A dead kernel's CLI has been given another parent (pid 1 on a Mac, a process that stays alive in WSL2) and is still reaped. On a row from before the owner was recorded, any live parent other than pid 1 counts as the owner. Tested in `kernel/test/sessions-process-group.test.ts`. Starting a kernel on a copy of the live db is still unsafe for other reasons (it reads the same checkouts and may launch). A replay calls the handlers directly (`kernel/test/replay/README.md`).
+
+### Token limits (D327)
+
+Built and tested with a stand-in for Claude only; no paid call was made.
+
+- [x] **A held tool call that times out does not run.** Real CLI, SDK 0.3.284, against a stand-in API ([p28](../probes/p28-hook-hold.mjs)).
+- [x] **A turn that is cut off is in no later result.** After a kill in the middle of a turn, the resumed session's running total holds the finished turns only ([p29](../probes/p29-usage-after-cut-turn.mjs)), so Studio keeps its own count of the cut one.
+- [ ] **A real stop at five times.** NEEDS VERIFICATION. Give a member a small number, let it reach five times that with a real model, and answer Go on after a while: it should carry on in the same chat as if nothing happened.
 
 ## Deferred decisions
 
@@ -664,6 +678,21 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Not verified:** an approval that Loomwright records, a run and a lane that go on after it, and how a stop looks in a live run's file once the run has picked its work.
 - **How to settle it:** step 7 of D225, on a practice project, after the first approval is built.
 
+### D317: the first approval, and what Loomwright has to offer (NEEDS VERIFICATION on the installed service)
+
+- **Built and tested:** every rule with stand-ins for Loomwright's answers, and the published hash of 19.5.2 against the real release commit from a local copy.
+- **Not verified:** an approval that Loomwright records, the page on this Mac's real setup, and a real update that counts as the yes.
+- **How to settle it:** step 7 of D225. The owner opens Loomwright, Approved setup, and presses there; then a practice run is left working, one instruction file is changed, and the run should stop and go on after the card's yes.
+- **What Loomwright should leave out before the first approval.** In a project: `node_modules` and tool caches under `.claude/worktrees/`, and `.claude/scheduled_tasks.lock`. In the owner's own files: `skills/.trash/`. `skills/synced/` holds 674 files that are kept in step from elsewhere and got new dates on many days, so an approved setup would probably ask often because of them. Loomwright has to say how it treats those.
+- **Asking before a run stops is not built.** The mockup's "When it asks" also names the moment a file changes. D225 doesn't mention it and D304 looks at run files only, so it is a gap and not a decision. It isn't small: one read takes 6 to 34 seconds for each project, a card without a waiting run closes itself today, and Studio would need the list of files that Loomwright checks to know when to read.
+- **Turning the check off again needs a command from Loomwright.** 19.5.2 has only `check`, `approve`, `diff` and `review`. Studio needs a `revoke` that takes the same `--owner-host studio` caller as `approve`, moves the approved file aside in one step so that `check` answers `absent`, keeps the approved copies so that turning it on again shows only what changed since, answers with one JSON object, and is marked `owner_tap_only`. Then the page gets one button that says what turning it off means.
+- **Putting the old version back (step 6) needs this from Loomwright:** a `restore` for one changed thing, or for all of them, that
+  - takes the same `--owner-host studio` caller and the same `--expect <review_id>` as `approve`, and refuses when anything moved;
+  - puts the approved copy back in one step, keeps the changed one beside it and names where;
+  - also covers a new file (taken out and kept), a removed file (put back) and a link;
+  - says in `review`, for each change, whether it can be put back. Plugins can't, and an automatic step or a setting of which only a hash was kept can't;
+  - answers with one JSON object and is marked `owner_tap_only` in its capabilities.
+
 ### D230: tasks in Studio's own browser (NEEDS VERIFICATION as it is built)
 
 - **Checked 2026-12-27:** the browser alone, in a throwaway Electron 44 window with local pages, no Claude and no sign-in. [D230](decisions/D230.md) has the results.
@@ -708,6 +737,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Checked 2026-12-28** on macOS 26.6.2: the chip locks a file without asking and refuses to open it without a finger.
 - [x] **The owner's finger, 2026-12-28,** with `app/scripts/wallet-check.mjs` and a made-up login: one touch opened two files, Cancel opened nothing, and the question left the screen by itself when the helper was ended, as Studio's lock does.
 - [ ] The real screen lock and real sleep: the tests only send Studio the same signals. Check in a build that has kept tabs on. With them: a real finger, and a video with sound that outlasts five minutes.
+- [ ] **Owner, with the list of sign-ins (D325), in a build that has kept tabs on:** quit, open Studio again, unlock from the sidebar and from the key with a finger, and sign out of one real site without opening it. Sign in on two or three real sites and see whether Studio asks, and whether it asks where it shouldn't. The tests use made-up sites and a stand-in for the finger.
 - **Not tried:** what happens after a finger is added or removed, with the lid closed, or after several wrong fingers. Apple's documentation says the first makes the files useless for good.
 
 ### D301: a session's prompt is only text
@@ -761,6 +791,12 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
   Not tried: a real PC. The fault as GitHub describes it needs a virtual machine inside another, which a PC of one's own isn't.
 - [ ] On a real PC, [the kernel's update](architecture/windows-updates.md): with real sessions running, and from one real build to a later one. GitHub's machine only tried one build under two names.
 - [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.
+
+### D318 and D319: the stop card and the model question (NEEDS VERIFICATION in the installed app)
+
+- [ ] **A real stuck process** on the owner's Mac: Stop…, the card, the yes, and what the card then says. Tried on 2026-12-31 only with two small processes made for it, with the busy time filled in by hand; one ended when asked, one was forced, and a third that listened on a port was refused.
+- [ ] **What a real Wright says to "What is this?"** It should read the card before it answers. No paid call was made.
+- [ ] **A real browser task** that starts from the model question.
 
 ### D266: a session cut short or silent (NEEDS VERIFICATION on a real session)
 

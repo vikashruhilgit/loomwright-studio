@@ -12,6 +12,7 @@
 import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
 import { type ChangeEvent, type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { AgentEditResponse, RosterEntry, StudioBridge } from "../../api/contract";
+import { AtLimit } from "../../components/AtLimit/AtLimit";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
@@ -24,7 +25,7 @@ import { BrowserFields } from "./BrowserFields";
 import { browserProblem } from "./browser";
 import { OtherChatsFields } from "./OtherChatsFields";
 import { otherChatsProblem } from "./other-chats";
-import { EDIT_LABELS, type EditChange, type EditForm, type EditKey, type Elsewhere, MANAGER_NEEDS, changesBetween, changesBody, fieldKey, formOf, limitProblem, rebase, startOf, undo, whenText, withFittingEffort } from "./edit";
+import { EDIT_LABELS, type EditChange, type EditForm, type EditKey, type Elsewhere, MANAGER_NEEDS, atLimitBody, changesBetween, changesBody, choiceOf, fieldKey, formOf, limitProblem, rebase, startOf, undo, whenText, withFittingEffort } from "./edit";
 import { AVATAR_HUES, isWright, linesOf, toolsOf } from "./model";
 import { TextArea, WorkspacePicker, effortOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
 import { FailureLine } from "../../components/Failure/Failure";
@@ -58,7 +59,7 @@ const GAIN_LABELS: Readonly<Record<string, string>> = { tools: EDIT_LABELS.allow
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function openedDraft(opened: AgentEditResponse): EditDraft {
-  const was = formOf(opened.id, opened.values);
+  const was = formOf(opened.id, opened.values, opened.at_limit);
   return { opened, was, now: startOf(was), elsewhere: {} };
 }
 
@@ -257,7 +258,7 @@ export function EditCrewMember({ api, agent, crew, atBrowser = false, onCancel: 
     setRefusal(undefined);
     setAsk(undefined);
     try {
-      const outcome = await saveAgentEdit(api, agent.id, { version: draft.opened.version, changes: changesBody(draft.was, fitted), ...(confirm === undefined ? {} : { confirm }) });
+      const outcome = await saveAgentEdit(api, agent.id, { version: draft.opened.version, changes: changesBody(draft.was, fitted), ...atLimitBody(draft.was, fitted), ...(confirm === undefined ? {} : { confirm }) });
       if (outcome.kind === "saved") {
         const shownName = lead ? name : draft.now.displayName.trim();
         const when = changes.every((c) => ["displayName", "shape", "hue"].includes(c.key)) ? "" : ` ${whenText(shownName, changes, running)}`;
@@ -322,6 +323,8 @@ export function EditCrewMember({ api, agent, crew, atBrowser = false, onCancel: 
   const hints = Object.fromEntries(
     changes.filter((c) => c.from !== undefined).map((c) => [c.key, <span className="crew-was">Was {c.from}</span>]),
   );
+  // D327. Only a kernel that sends the choice learns a number.
+  if (opened.at_limit !== undefined && now.tokensPerDay.trim() === "") hints.tokensPerDay ??= <>No number yet. Studio learns it from the first 5 days, and until then doesn't stop at five times</>;
   const manages = opened.manages;
   const projects = manages.map((m) => m.repo ?? m.path).join(", ");
   const heldBy = (path: string): string | undefined => {
@@ -430,11 +433,13 @@ export function EditCrewMember({ api, agent, crew, atBrowser = false, onCancel: 
               </fieldset>
             )}
 
-            <LimitFields form={now} set={patch} hints={hints} errors={errors} problem={limitProblem} />
+            <LimitFields form={now} set={patch} hints={hints} errors={errors} problem={limitProblem}>
+              {opened.at_limit === undefined || choiceOf(now, "atLimit") === "" ? null : <AtLimit of="tokens per day" value={choiceOf(now, "atLimit") || "tell"} onPick={(atLimit) => patch({ atLimit })} />}
+            </LimitFields>
 
             <OtherChatsFields form={now} set={patch} name={name} others={crew.filter((a) => a.id !== agent.id)} error={errors.otherChats} />
 
-            <BrowserFields id={`${formId}-browser`} form={now} was={was} set={patch} name={name} model={now.model} models={models ?? []} errors={errors} />
+            <BrowserFields id={`${formId}-browser`} form={now} was={was} set={patch} name={name} model={now.model} models={models ?? []} errors={errors} atLimit={opened.at_limit === undefined || choiceOf(now, "browserAtLimit") === "" ? null : <AtLimit oneTask of="tokens for one task" value={choiceOf(now, "browserAtLimit") || "tell"} onPick={(browserAtLimit) => patch({ browserAtLimit })} />} />
 
             {lead ? (
               <fieldset className="team-new-group" data-testid="team-edit-fixed">

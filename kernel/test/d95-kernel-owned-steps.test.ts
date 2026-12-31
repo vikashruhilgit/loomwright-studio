@@ -26,9 +26,11 @@ import {
   RUN_STEP_KILL_INCOMPLETE_EVENT,
   RUN_STEP_SETTLED_EVENT,
   checkRunSteps,
+  RUN_STEP_KEEP_DAYS,
   openRunStepsOf,
   sessionWorkFacts,
   startRunStep,
+  sweepRunStepFolders,
 } from "../src/sessions/run-steps.js";
 import type { RunStepProcs } from "../src/sessions/run-steps.js";
 import { enqueueEvent } from "../src/loop/index.js";
@@ -275,6 +277,28 @@ describe("a step's end is acted on once: the coordinator is woken, or the owner 
     expect(queuedRuns(store)).toHaveLength(0);
     endCoordinator();
     expect(await checkRunSteps(store, deps)).toEqual([{ step: marker.step, settled: "woke", queue_id: expect.any(Number) }]);
+  });
+
+  it("a step's folder goes 14 days after its end, never while its run or a process of it is live (D322)", async () => {
+    const run = coordinator("completed");
+    const { procs, die } = fakeProcs();
+    const m = await startRunStep(store, { sessionId: COORD, command: "sleep 600", cwd: checkout, env: {} }, at(0), procs);
+    const dir = dirname(m.output);
+    const stray = join(dirname(dir), "step-20261201T000000000Z-abcdef");
+    mkdirSync(stray);
+    const late = at((RUN_STEP_KEEP_DAYS + 1) * 1440);
+    expect(await sweepRunStepFolders(store, late, procs)).toEqual([]); // still running
+    await die(m.pgid);
+    await checkRunSteps(store, { now: () => at(1), getSession: wakeDeps(at(1)).getSession, killSwitchEngaged: () => false, procs });
+    if (store.prepare("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(RUN_STEP_SETTLED_EVENT) === 0) store.prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, ?, 'kernel', ?)").run(at(1).toISOString(), RUN_STEP_SETTLED_EVENT, JSON.stringify({ step: m.step, settled: "woke" }));
+    expect(await sweepRunStepFolders(store, late, procs)).toEqual([]); // its run is open
+    store.prepare("UPDATE lane_runs SET settled_at = ? WHERE id = ?").run(at(2).toISOString(), run.id);
+    expect(await sweepRunStepFolders(store, at(RUN_STEP_KEEP_DAYS * 1440), procs)).toEqual([]); // a minute early
+    expect(await sweepRunStepFolders(store, late, { isGroupAlive: () => true })).toEqual([]); // a process of its group lives
+    expect(existsSync(dir)).toBe(true);
+    expect(await sweepRunStepFolders(store, late, procs)).toEqual([m.step]);
+    expect([existsSync(dir), existsSync(stray)]).toEqual([false, true]);
+    expect(await sweepRunStepFolders(store, late, procs)).toEqual([]);
   });
 
   it("the owner's Stop of the session that started it kills its step (the owner's intent before it left the session)", async () => {

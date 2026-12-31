@@ -210,7 +210,7 @@ export function renderMessage(card: Card, role: string, view: string, draft: Dra
   if (card.shape === "line") return { message: { text: `[Studio] ${card.line}`, buttons: [] }, actions: [] };
   if (options.brief === true) return textOnly([...header(card, false), "", "This channel is set to brief: open the card in Studio to see it and answer."]);
   if (card.shape === "text") {
-    const why = card.reason === "form" ? "This card needs a form (the tools you grant), which only Studio shows." : card.reason === "email" ? "Read the whole email and answer in Studio." : card.reason === "setup" ? `Answer it in Studio on your ${words().computer}.` : "Studio can't show this kind of card here yet.";
+    const why = card.reason === "form" ? "This card needs a form (the tools you grant), which only Studio shows." : card.reason === "email" ? "Read the whole email and answer in Studio." : card.reason === "setup" || card.reason === "pick" ? `Answer it in Studio on your ${words().computer}.` : "Studio can't show this kind of card here yet.";
     const lines = [...header(card, true), "", ...card.body, "", why];
     const text = lines.join("\n");
     return text.length + OPEN_IN_STUDIO.length + 2 > MESSAGE_LIMIT ? textOnly([...header(card, false), "", why]) : textOnly(lines);

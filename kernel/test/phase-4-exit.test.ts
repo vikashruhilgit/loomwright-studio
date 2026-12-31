@@ -43,6 +43,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveChoice } from "../src/budget/token-limits.js";
 import { AFTER_MEMBER_APPROVAL } from "../src/agents/charter-tools.js";
 import { agentFilePaths, agentMemoryDir, getAgent } from "../src/agents/index.js";
 import { KeychainError } from "../src/auth/index.js";
@@ -623,6 +624,8 @@ describe("phase 4 exit: a comment-only reviewer created from chat can't push, ev
     // ---- 8. Past mason's tokens_per_day on this budget day, the next mason start is refused agent_daily_limit ----
     const day = localDay(clock.now());
     expect(count(store, "SELECT COALESCE(SUM(counted_tokens), 0) FROM budget WHERE agent = 'mason' AND day = ?", day)).toBe(1_200);
+    // Finish this one, then wait: a new number tells and goes on (D327), and this walk is about waiting.
+    saveChoice(store, { scope: "agent", key: "mason" }, "wait", clock.now().toISOString());
     const nextDay = startOfNextLocalDay(clock.now()).toISOString();
     s.mason.push(reply("PR 4 reviewed."));
     const third = await studio(["ask", "--agent", "mason", "Review PR 4."]);

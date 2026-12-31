@@ -63,6 +63,8 @@ test.beforeEach(async () => {
   await field().press("Enter");
   await expect(tab("Page /shop")).toBeVisible();
   await expect(box()).toHaveAttribute("data-there", "");
+  // Studio's own pages: its window and the box for Find. Until that box has loaded it has no address, and would count as one of the owner's.
+  await expect.poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getURL().startsWith("file:")).length)).toBe(2);
 });
 test.afterEach(async () => {
   await app.close().catch(() => undefined);

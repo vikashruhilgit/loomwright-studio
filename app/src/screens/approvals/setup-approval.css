@@ -96,12 +96,12 @@ button.setup-head:focus-visible {
 .setup-counts [data-side="removed"] {
   color: var(--danger);
 }
-.setup-approval .setup-hidden-note,
-.setup-approval .setup-cannot {
+.setup-change > .setup-hidden-note,
+.setup-change > .setup-cannot {
   padding: 0 var(--space-4) var(--space-2);
   color: var(--ink-secondary);
 }
-.setup-approval .setup-cannot {
+.setup-change > .setup-cannot {
   color: var(--attention);
 }
 .setup-lines {

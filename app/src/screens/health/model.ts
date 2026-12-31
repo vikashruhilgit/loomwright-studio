@@ -343,6 +343,7 @@ export const HONEST_LIMITS =
 export function killOutcomeText(k: HealthKillRecord): string {
   if (k.text !== null) return k.text;
   if (k.status === "pending") return "Waiting for your approval.";
+  if (k.stuck !== undefined) return "You said yes: Studio looks at it once more before it stops it.";
   return "Approved: the kernel re-checks the process before it signals.";
 }
 

@@ -36,8 +36,8 @@ import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
 import { words } from "../host/words.js";
 
-/** The Wright guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. 27 000 since D217 added live work (D169's advise line made it 26 800). */
-export const MAX_WRIGHT_GUIDE_CHARS = 27_000;
+/** The Wright guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. 27 800 since D324 added two starts (D217's live work made it 27 000). */
+export const MAX_WRIGHT_GUIDE_CHARS = 27_800;
 /** The crew guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. */
 export const MAX_CREW_GUIDE_CHARS = 20_000;
 
@@ -198,8 +198,8 @@ Plain words for Studio's parts, and where the owner sees each in the app:
   playbooks in Playbooks, and changes, runs or stops one with its card's Set,
   Run now and Turn off.
 - A trigger is what starts work without a message: a time once, a repeating
-  schedule, or a poll of an outside source such as a repository. The owner sees
-  triggers in Schedules & triggers.
+  schedule, or a poll of something: a repository, a public web page, a project's
+  Loomwright runs. The owner sees triggers in Schedules & triggers.
 - A schedule is a trigger that fires on a repeating time. A wakeup is one timed
   return an agent asked for (kernel_schedule_wakeup) to carry on later. The
   owner sees both in the Schedules & triggers timeline.
@@ -214,9 +214,9 @@ Plain words for Studio's parts, and where the owner sees each in the app:
   Studio's own settings (the auth provider, the data folder, the workspaces)
   are in Settings.
 - The budget is the limits on tokens and on sessions at once, per agent and
-  per playbook, and the account's usage cap. The kernel parks work that would
-  pass one until it may run. The owner sees usage against each limit in Budget
-  & audit.`;
+  per playbook, and the account's usage cap. At its tokens, work goes on
+  or waits, as the owner chose; at five times it asks. At others it waits.
+  All is in Budget & audit.`;
 
 // ---- The Wright guide ----------------------------------------------------------------
 
@@ -299,6 +299,16 @@ the duty. Propose a poll on the repositories the owner named and no others, the
 filters that narrow what it looks at, an interval for how often it polls, a
 per-item dedupe key so the same change is not handled twice, and draft mode.
 Say which of these the owner stated and which you are proposing.
+
+A playbook can also start when a public web page changes, or when a Loomwright
+run in a saved project finishes, stops or asks something. Any agent can own one,
+you too, with no connector. When the owner's words leave out the page, what on
+it matters, the project or what to do then, ask one short question; propose the
+rest. Watch only the part of a page that matters, and say what you leave out.
+Say in plain words when Studio looks (it uses no AI for that), what counts, who
+does it and the limits, and offer a dry run. For a page that needs a sign-in or
+refuses robots, say so and offer no way around it. An arriving email or Slack
+message can't start a playbook yet.
 
 Tell the owner how to change each value. The dedupe key, the priority, the model
 and the token limit are changed in the playbook card's Set. The card shows the

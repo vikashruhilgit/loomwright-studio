@@ -116,6 +116,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/sessions/:id/abandon", origin: "phase-1" },
   { method: "POST", path: "/ask", origin: "brain" },
   { method: "POST", path: "/messages/:id/add", origin: "brain" },
+  { method: "POST", path: "/messages/:id/take-back", origin: "d322" },
   { method: "GET", path: "/messages", origin: "brain" },
   { method: "GET", path: "/messages/:id", origin: "brain" },
   { method: "GET", path: "/notifications", origin: "notifications" },
@@ -133,6 +134,8 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/triggers", origin: "triggers" },
   { method: "POST", path: "/triggers/:id/on", origin: "triggers" },
   { method: "POST", path: "/triggers/:id/off", origin: "triggers" },
+  { method: "POST", path: "/triggers/:id/remove", origin: "d322" },
+  { method: "POST", path: "/wakeups/:id/cancel", origin: "d322" },
   { method: "GET", path: "/playbooks", origin: "playbooks" },
   { method: "GET", path: "/playbooks/:ref", origin: "playbooks" },
   { method: "POST", path: "/playbooks/:id/set", origin: "playbooks" },
@@ -181,10 +184,16 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
   { method: "PUT", path: "/memory/file", origin: "p7-item-06" },
   { method: "DELETE", path: "/memory/file", origin: "d52" },
+  { method: "POST", path: "/memory/file/restore", origin: "d322" },
   { method: "GET", path: "/budget/usage", origin: "p7-item-07" },
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/budget/alerts", origin: "d161" },
   { method: "PUT", path: "/budget/usage-checks", origin: "d161" },
+  { method: "GET", path: "/budget/limits", origin: "d327" },
+  { method: "PUT", path: "/budget/limits/choice", origin: "d327" },
+  { method: "POST", path: "/budget/limits/notices/:id/ok", origin: "d327" },
+  { method: "POST", path: "/budget/limits/notices/:id/start", origin: "d327" },
+  { method: "POST", path: "/budget/limits/suggestion", origin: "d327" },
   { method: "POST", path: "/budget/alerts/:id/dismiss", origin: "d161" },
   { method: "POST", path: "/budget/alerts/:id/mute", origin: "d161" },
   { method: "POST", path: "/budget/alerts/dismiss-all", origin: "d165" },
@@ -321,6 +330,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/reopen", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
+  { method: "POST", path: "/loomwright/workspaces/:id/requirements/mark-done", origin: "d322" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
@@ -336,9 +346,14 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/loomwright/setup-cards/:id/open", origin: "d304" },
   { method: "POST", path: "/loomwright/setup-cards/:id/approve", origin: "d304" },
   { method: "POST", path: "/loomwright/setup-cards/:id/later", origin: "d304" },
+  { method: "GET", path: "/loomwright/approved-setup", origin: "d317" },
+  { method: "POST", path: "/loomwright/approved-setup/open", origin: "d317" },
+  { method: "POST", path: "/loomwright/approved-setup/approve", origin: "d317" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
+  { method: "GET", path: "/usage-window", origin: "d322" },
+  { method: "PUT", path: "/usage-window", origin: "d322" },
   { method: "GET", path: "/health/stuck", origin: "d303" },
   { method: "PUT", path: "/health/stuck", origin: "d303" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -356,6 +371,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/browser/tasks/:id/stop", origin: "d230" },
   { method: "POST", path: "/browser/ask-wright", origin: "d230" },
   { method: "POST", path: "/browser/read-page", origin: "d230" },
+  { method: "POST", path: "/browser/model-questions/:id/answer", origin: "d319" },
   { method: "POST", path: "/browser/read-parts", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
@@ -399,8 +415,8 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     const served = new Set([...PHASE1_ROUTES.map(key), ...merged.routes.map(key)]);
     const existing = routes.filter(isExisting);
-    // 212 existing routes (D320 adds three, D304 adds three, D302 adds one, D313 adds one, D303 adds two, D299 adds one, D296 adds one, D294 adds one, D289 adds one, D287 adds three, D286 adds two, D281 adds one, D280 adds one, D267 adds three, D262 adds one, D230 adds five, D240 adds one, D235 adds two, D225 adds three, D206 adds four, D217 two, D222 three, D227 one): 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's machine-watch switch read and write, its System health reads, its guarded kill, its storage read and its Hold/Release, and D80's merge-overlap reads for the Lanes page and the merge card and the project's policy read and owner Save, D87's lane watchdog read and owner write, and D77's gateway read, Remote mode switch and Telegram's six setup routes (build 3), and D93's update hold start, cancel and stop, and D112's app heartbeat, and D115's charter workspace add, and D116's Tell this lane outcome read, and D120's standing-answer list, undo, card read and set, and the run's tier figure, and D121's run metrics read, and D123's Continue on a stalled lane, and D119's lane limit read and owner write and a project's merge setting read and owner write, and D133's disk page read, Measure and Clean, and D135's Requirements tab: its list and file reads, a conversation's start, read, reply and close, and D143's machine reading and its Check again, and D147's AI routing read, and D148's AI routing Save and its Allow or Remove, and D151's project cleanup setting read and owner write, and D156's guard-off relaunch of one stalled lane, and D161's alerts read, usage-checks write, Dismiss and Mute, and D162's repeat-wake limit read and owner write, and D163's network Retry of one lane, and D165's Dismiss all of the unusual-use alerts, and D166's Read now of the usage limits, and D172's project risk path list and append-only file list reads and owner writes, and D174's Re-check of one lane's moved PR, and D175's lanes-at-once default read and owner write, the Start page's Parallel prefill and the Change of a live run's lanes at once, and D176's GitHub App reconnect, and D193's item list refresh switch read and owner write, and D201's sign-in check read and Check again, and D198's Edit form read and save, and D195's close of the drafts a requirement covers.
-    expect(existing).toHaveLength(212);
+    // 228 existing routes (D320 adds three, D327 adds five, D317 adds three, D319 adds one, D322 adds five, and names the two of the usage window, D304 adds three, D302 adds one, D313 adds one, D303 adds two, D299 adds one, D296 adds one, D294 adds one, D289 adds one, D287 adds three, D286 adds two, D281 adds one, D280 adds one, D267 adds three, D262 adds one, D230 adds five, D240 adds one, D235 adds two, D225 adds three, D206 adds four, D217 two, D222 three, D227 one): 4 phase 1, then brain, notifications, approvals, triggers, playbooks, agents, the GitHub App's two owner routes (served by the setup flow), D42's two Settings auth writes, the reply to a run's last message, D51's four away routes, D52's skill file delete, lc-1's seven Loomwright cockpit routes, lc-2's four, the Catch up route, lc-6's run list, lc-9's run details, hk-1's four archive and restore routes and lq1's four run queue routes and lq2's Manager slot read and write, and lq3's question settings read and write and the Manager's answers list, and lq8's lanes read and lane answer and the run-provider write, the Lanes page's run read, one-lane stop and Tell this lane, and the Sessions page's lane sessions and lane log reads, and D61's Ready check read and Check again, and D62's Update Loomwright read and start, and D66's unattended-update switch, and D70's machine-watch switch read and write, its System health reads, its guarded kill, its storage read and its Hold/Release, and D80's merge-overlap reads for the Lanes page and the merge card and the project's policy read and owner Save, D87's lane watchdog read and owner write, and D77's gateway read, Remote mode switch and Telegram's six setup routes (build 3), and D93's update hold start, cancel and stop, and D112's app heartbeat, and D115's charter workspace add, and D116's Tell this lane outcome read, and D120's standing-answer list, undo, card read and set, and the run's tier figure, and D121's run metrics read, and D123's Continue on a stalled lane, and D119's lane limit read and owner write and a project's merge setting read and owner write, and D133's disk page read, Measure and Clean, and D135's Requirements tab: its list and file reads, a conversation's start, read, reply and close, and D143's machine reading and its Check again, and D147's AI routing read, and D148's AI routing Save and its Allow or Remove, and D151's project cleanup setting read and owner write, and D156's guard-off relaunch of one stalled lane, and D161's alerts read, usage-checks write, Dismiss and Mute, and D162's repeat-wake limit read and owner write, and D163's network Retry of one lane, and D165's Dismiss all of the unusual-use alerts, and D166's Read now of the usage limits, and D172's project risk path list and append-only file list reads and owner writes, and D174's Re-check of one lane's moved PR, and D175's lanes-at-once default read and owner write, the Start page's Parallel prefill and the Change of a live run's lanes at once, and D176's GitHub App reconnect, and D193's item list refresh switch read and owner write, and D201's sign-in check read and Check again, and D198's Edit form read and save, and D195's close of the drafts a requirement covers.
+    expect(existing).toHaveLength(228);
     expect(existing.filter((r) => r.origin === "d286").map(key)).toEqual(["GET /loomwright/doing"]);
     expect(existing.filter((r) => r.origin === "d292").map(key)).toEqual(["GET /loomwright/doing/step"]);
     expect(existing.filter((r) => r.origin === "d294").map(key)).toEqual(["GET /loomwright/workspaces/:id/pr-reviewers"]);
@@ -411,6 +427,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(existing.filter((r) => r.origin === "d222").map(key)).toEqual(["GET /power", "PUT /power/alerts", "PUT /power/keep-awake"]);
     expect(existing.filter((r) => r.origin === "d225").map(key)).toEqual(["GET /loomwright/setup-review", "POST /loomwright/setup-review/read", "POST /loomwright/setup-review/lines"]);
     expect(existing.filter((r) => r.origin === "d304").map(key)).toEqual(["POST /loomwright/setup-cards/:id/open", "POST /loomwright/setup-cards/:id/approve", "POST /loomwright/setup-cards/:id/later"]);
+    expect(existing.filter((r) => r.origin === "d317").map(key)).toEqual(["GET /loomwright/approved-setup", "POST /loomwright/approved-setup/open", "POST /loomwright/approved-setup/approve"]);
     expect(existing.filter((r) => r.origin === "d217").map(key)).toEqual(["GET /wright/access", "PUT /wright/access"]);
     expect(existing.filter((r) => r.origin === "d193").map(key)).toEqual(["GET /loomwright/workspaces/:id/item-refresh", "PUT /loomwright/workspaces/:id/item-refresh"]);
     expect(existing.filter((r) => r.origin === "d198").map(key)).toEqual(["GET /agents/:id/edit", "POST /agents/:id/edit"]);
@@ -432,6 +449,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(existing.filter((r) => r.origin === "d174").map(key)).toEqual(["POST /loomwright/workspaces/:id/lanes/recheck"]);
     expect(existing.filter((r) => r.origin === "d163").map(key)).toEqual(["POST /loomwright/workspaces/:id/lanes/network-retry"]);
     expect(existing.filter((r) => r.origin === "d162").map(key)).toEqual(["GET /automate/wake-stop", "PUT /automate/wake-stop"]);
+    expect(existing.filter((r) => r.origin === "d327").map(key)).toEqual(["GET /budget/limits", "PUT /budget/limits/choice", "POST /budget/limits/notices/:id/ok", "POST /budget/limits/notices/:id/start", "POST /budget/limits/suggestion"]);
     expect(existing.filter((r) => r.origin === "d161").map(key)).toEqual(["GET /budget/alerts", "PUT /budget/usage-checks", "POST /budget/alerts/:id/dismiss", "POST /budget/alerts/:id/mute"]);
     expect(existing.filter((r) => r.origin === "d156").map(key)).toEqual(["POST /loomwright/workspaces/:id/lanes/guard-off-relaunch"]);
     expect(existing.filter((r) => r.origin === "d151").map(key)).toEqual(["GET /loomwright/workspaces/:id/cleanup-mode", "PUT /loomwright/workspaces/:id/cleanup-mode"]);
@@ -440,6 +458,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(existing.filter((r) => r.origin === "d123").map(key)).toEqual(["POST /loomwright/workspaces/:id/lanes/continue"]);
     expect(existing.filter((r) => r.origin === "d240").map(key)).toEqual(["POST /app/failures"]);
     expect(existing.filter((r) => r.origin === "d230").map(key)).toEqual(["GET /browser/asks", "POST /browser/asks/:id", "GET /browser/tasks", "GET /browser/tasks/:id", "POST /browser/tasks/:id/stop", "POST /browser/ask-wright", "POST /browser/read-page", "POST /browser/read-parts"]);
+    expect(existing.filter((r) => r.origin === "d319").map(key)).toEqual(["POST /browser/model-questions/:id/answer"]);
     expect(existing.filter((r) => r.origin === "d112").map(key)).toEqual(["POST /app/heartbeat"]);
     expect(existing.filter((r) => r.origin === "d115").map(key)).toEqual(["POST /agents/:id/workspaces/add"]);
     expect(existing.filter((r) => r.origin === "d116").map(key)).toEqual(["GET /loomwright/workspaces/:id/lanes/tell/:note"]);
@@ -474,6 +493,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(existing.filter((r) => r.origin === "hk-1").map(key)).toEqual(["POST /playbooks/:id/archive", "POST /playbooks/:id/restore", "POST /agents/:id/archive", "POST /agents/:id/restore"]);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
     expect(existing.filter((r) => r.origin === "d52").map(key)).toEqual(["DELETE /memory/file"]);
+    expect(existing.filter((r) => r.origin === "d322").map(key)).toEqual(["POST /messages/:id/take-back", "POST /triggers/:id/remove", "POST /wakeups/:id/cancel", "POST /memory/file/restore", "POST /loomwright/workspaces/:id/requirements/mark-done", "GET /usage-window", "PUT /usage-window"]);
     const unserved = existing.filter((r) => !served.has(key(r))).map(key);
     expect(unserved).toEqual([]);
   });

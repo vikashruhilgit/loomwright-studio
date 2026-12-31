@@ -73,7 +73,7 @@ export const MAX_MANIFEST_CHARS = 4_000;
  * wrappers), the four memory files, the manifest summary, the note reserve
  * and the headings (`kernel/test/brain-guide.test.ts` pins the sum).
  */
-export const MAX_CONTEXT_CHARS = 94_000;
+export const MAX_CONTEXT_CHARS = 94_800;
 
 /** Kept free for the truncation notes when the whole-context limit cuts the memory sections. */
 export const NOTE_RESERVE = 1_000;

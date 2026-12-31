@@ -27,7 +27,7 @@ Guidance for Claude Code sessions in this repository.
 6. **Auth is pluggable and API-key-first in code.** The owner chooses the auth provider in Settings, and the owner's own build now runs on an API key; the build default applies only when nothing is chosen (D42, superseding D15). Studio must **never** offer a "sign in with claude.ai" flow (Agent SDK terms forbid third-party products offering claude.ai login). The API-key path is built and in live use, and its automated tests use stubs.
 7. **Branding:** "Wright, powered by Claude" is allowed. Nothing may say or look like "Claude Code".
 8. **Memory is inspectable files** (markdown under the Studio data dir), never an opaque store.
-9. **No role presets.** A crew member exists only through a charter the user sees (D22). Limits are tokens and sessions, never dollars (D24); on the API key the owner now runs on, they are real spend (D42).
+9. **No role presets.** A crew member exists only through a charter the user sees (D22). Limits are tokens and sessions, never dollars (D24); a token limit tells the owner and goes on or waits, as the owner chose, and five times it is a fixed stop only the owner lifts (D327); on the API key the owner now runs on, they are real spend (D42).
 
 ## Working conventions
 

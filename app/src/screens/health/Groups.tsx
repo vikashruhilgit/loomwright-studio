@@ -161,7 +161,8 @@ const OldList = ({ old }: { readonly old: string }) => (
   </p>
 );
 
-export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { readonly reading: HealthReading; readonly refreshed: number }) {
+/** The read of the list, and the reading's processes as the whole page shows them. */
+export function useGroups(api: StudioBridge, reading: HealthReading, refreshed: number) {
   const { read, reload, lastOkAt } = usePolledRead("health-groups", () => send<HealthGroupsResponse>(api, { method: "GET", path: "/health/groups" }), refreshing, GROUPS_REFRESHING_MS, GROUPS_POLL_MS);
   // Refresh reads the list too.
   const asked = useRef(refreshed);
@@ -170,14 +171,21 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
     asked.current = refreshed;
     reload();
   }, [refreshed, reload]);
+  // One page never says "no button" and shows or names one for the same process: what the closer look refuses is refused here too.
+  const refused = new Map((read.lastOk?.groups.stuck?.processes ?? []).flatMap((p) => (p.kill?.offered === false ? [[processKey(p), p.kill] as const] : [])));
+  const processes: readonly HealthProcess[] = reading.processes.map((p) => ({ ...p, kill: refused.get(processKey(p)) ?? p.kill }));
+  return { read, lastOkAt, processes };
+}
 
+export function Groups({ api, reading, home, onAsked, list }: RowProps & { readonly reading: HealthReading; readonly list: ReturnType<typeof useGroups> }) {
+  const { read, lastOkAt, processes } = list;
   const { latest, lastOk } = read;
   const heading = headingText();
   const failed = latest !== undefined && latest.kind !== "ok";
   const groups = lastOk?.groups;
   const none = groups === undefined || groups.groups.length === 0;
   const old = none ? null : oldAge(lastOk?.freshness, failed, failed && lastOkAt !== undefined ? (Date.now() - lastOkAt) / 1000 : 0);
-  const { lines, loose, rest } = linesOf(groups, reading.processes);
+  const { lines, loose, rest } = linesOf(groups, processes);
   // A kernel that is down is the window's own message, so the page's words have no icon then.
   const told = untold(latest);
   const unsupported = latest?.kind === "refused" && latest.status === 404;
@@ -210,7 +218,7 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
         <OldList old={old} />
       )}
       {reading.processes_note === null ? null : <p className="health-detail">{`Leftovers could not be looked for: ${reading.processes_note}`}</p>}
-      {none ? null : <Stuck reading={groups.stuck} home={home} />}
+      {none ? null : <Stuck api={api} reading={groups.stuck} home={home} onAsked={onAsked} />}
       {lines.length + loose.length === 0 ? null : (
         <table className="health-table health-groups">
           <thead>

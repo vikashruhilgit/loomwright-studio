@@ -6,6 +6,7 @@
 // plain `bash <…>/scripts/automate-helpers.sh backlog-stamp|meta-publish …`, every word literal, every option one that
 // Loomwright 19.3.0 takes (`scripts/automate-helpers.d/backlog.sh`, `meta.sh`). Anything else is named by its script and
 // subcommand, never guessed. The kernel's own reason (that it sends data off this Mac) is always shown.
+import { countText } from "../../components/format";
 import type { Approval } from "../../api/contract";
 import { payloadTool } from "./kernel-mirror";
 import { printable } from "./printable";
@@ -127,8 +128,29 @@ function publishWords(words: readonly string[]): KnownStep | undefined {
   };
 }
 
-/** A held Loomwright step's card in plain words; `undefined` for every other approval. Every string is made inert. */
-export function loomwrightStepWords(a: Pick<Approval, "action" | "payload">): StepWords | undefined {
+/** D327: work that waits at five times its number of tokens. Only the kernel files such a card, with no session. */
+function limitStopWords(a: Pick<Approval, "action" | "payload"> & Partial<Pick<Approval, "requesting_session">>): StepWords | undefined {
+  const p = a.payload as { readonly source?: unknown; readonly scope?: unknown; readonly name?: unknown; readonly limit?: unknown; readonly used?: unknown } | null;
+  if (a.requesting_session !== null || typeof p !== "object" || p === null || p.source !== "limit-stop" || typeof p.name !== "string" || typeof p.limit !== "number" || typeof p.used !== "number") return undefined;
+  const task = p.scope === "browser";
+  return {
+    title: `${printable(p.name)} used five times its number of tokens`,
+    lines: [
+      `It used ${countText(p.used)}${task ? " for this task" : ""}. Its number is ${countText(p.limit)}.`,
+      "The work waits where it is, and nothing is lost.",
+      `Go on: it asks again after ${countText(p.limit * 5)} more.`,
+      task ? "Stop it: this task ends." : "Stop it: what is running ends, and nothing of it starts again today unless you press Start now on Budget & audit.",
+    ],
+  };
+}
+
+/** The kernel asks this itself, for no session and in no folder, so the card names neither. */
+export const isLimitStop = (a: Parameters<typeof limitStopWords>[0]): boolean => limitStopWords(a) !== undefined;
+
+/** A held Loomwright step's card, or a stop at a token limit, in plain words; `undefined` for every other approval. Every string is made inert. */
+export function loomwrightStepWords(a: Pick<Approval, "action" | "payload"> & Partial<Pick<Approval, "requesting_session">>): StepWords | undefined {
+  const stop = limitStopWords(a);
+  if (stop !== undefined) return stop;
   const action = ACTION.exec(a.action);
   if (action === null || payloadTool(a.payload) !== "Bash") return undefined;
   const [, script, subcommand, why] = action as unknown as [string, string, string | undefined, string];
@@ -148,4 +170,4 @@ export function loomwrightStepWords(a: Pick<Approval, "action" | "payload">): St
 }
 
 /** What a card is called: a held Loomwright step in plain words, any other by its action. */
-export const actionTitle = (a: Pick<Approval, "action" | "payload">): string => loomwrightStepWords(a)?.title ?? printable(a.action);
+export const actionTitle = (a: Pick<Approval, "action" | "payload"> & Partial<Pick<Approval, "requesting_session">>): string => loomwrightStepWords(a)?.title ?? printable(a.action);

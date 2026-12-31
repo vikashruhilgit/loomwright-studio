@@ -282,6 +282,7 @@ export function refId(ref: unknown, field: string): number | undefined {
  * `cron <cron> (<tz>)`, and anything else reads as the trigger's kind alone.
  */
 export function triggerSchedule(trigger: Trigger): string {
+  if (trigger.watch !== undefined) return `starts when ${trigger.watch.waits}`;
   const spec = trigger.spec;
   if (typeof spec === "object" && spec !== null) {
     const { at, cron, tz } = spec as { readonly at?: unknown; readonly cron?: unknown; readonly tz?: unknown };
@@ -350,6 +351,7 @@ const WRITES: Readonly<Partial<Record<RoutePath, string>>> = Object.freeze({
   "/approvals/:id/deny": "Deny a card",
   "/ask": "Send a message",
   "/loomwright/requirement-threads/:id/turns": "Send a reply in a requirement chat",
+  "/messages/:id/take-back": "Take a message back",
   "/playbooks/:id/archive": "Archive a playbook",
   "/playbooks/:id/off": "Turn a playbook off",
   "/playbooks/:id/restore": "Restore a playbook",

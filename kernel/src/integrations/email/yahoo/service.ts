@@ -3,7 +3,7 @@
 // again with every change, and the copy in Sent.
 //
 // A draft. IMAP can't change a message, so each change saves a new one, and Yahoo gives it a new number. Agents, cards and
-// `email_drafts` hold Studio's own id for it (`yahoo_drafts`, migration 63), which stays. The new version is saved before the
+// `email_drafts` hold Studio's own id for it (`yahoo_drafts`, migration 65), which stays. The new version is saved before the
 // old one is removed, and only a number recorded there is ever removed, in the Drafts folder alone. When the owner changes
 // a draft at Yahoo it gets a number Studio doesn't know: Studio then leaves it alone and says the draft is gone.
 //
