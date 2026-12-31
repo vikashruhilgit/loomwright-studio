@@ -27,7 +27,7 @@ export const FORBIDDEN_SITES: readonly ForbiddenSite[] = Object.freeze([
     source: "https://www.linkedin.com/help/linkedin/answer/a1341387",
     readOn: "2026-12-28",
     ways: [
-      "Let Studio read the emails LinkedIn sends you, through your connected Gmail. You choose in LinkedIn what it emails.",
+      "Let Studio read the emails LinkedIn sends you, through your connected email. You choose in LinkedIn what it emails.",
       "Ask LinkedIn for a download of your own data (Settings & Privacy, Data Privacy, Download your data) and give Studio the file.",
       LOOK_YOURSELF,
     ],

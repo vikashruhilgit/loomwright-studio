@@ -394,7 +394,7 @@ function shownCard(card: NonNullable<TalkState["card"]>, level: ReactNode): Show
 const CARD_ENDS: Readonly<Record<Extract<TalkState["last"], { readonly kind: "card" }>["how"], { readonly state?: string; readonly text: string }>> = {
   sent: { text: "Sent. You approved it by voice." },
   approved: { text: "Approved by voice. The card says how it goes." },
-  unsent: { state: "It isn't confirmed", text: "You approved it, but Gmail didn't confirm it. The card says why." },
+  unsent: { state: "It isn't confirmed", text: "You approved it, but the mail service didn't confirm it. The card says why." },
   unclear: { state: "Studio can't tell", text: "The kernel stopped answering, so this may be approved or not. Look at the card before you do it again." },
   no: { text: "OK. The card stays in Approvals." },
   kept: { text: "OK. The card stays in Approvals." },

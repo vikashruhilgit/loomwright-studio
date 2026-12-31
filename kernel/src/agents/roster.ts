@@ -62,7 +62,7 @@ import { agentCountedTokens, localDay } from "../budget/internal.js";
 import { isToolJob, jobGroups } from "../features/catalogue.js";
 import type { ToolJob } from "../features/catalogue.js";
 import type { CliApiClient, CliSubcommandOutput, ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { mcpAccountRow, mcpRow } from "../integrations/mcp/rows.js";
+import { mailAccountRow, mcpRow } from "../integrations/mcp/rows.js";
 import type { ConnectorKind } from "../integrations/types.js";
 import { agentLastUsedAt, readUsageWindow, usageOf, usageText } from "../console/usage-state.js";
 import type { Usage, UsageWindow } from "../console/usage-state.js";
@@ -692,7 +692,7 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
   const change = "change" in parsed ? parsed.change : undefined;
   const first = change?.kind === "gmail" ? (mcpRow(req.store, "gmail")?.account_address ?? undefined) : undefined;
   if (change?.kind === "gmail" && change.tools !== null) {
-    if (change.mailbox !== undefined && (mcpAccountRow(req.store, "gmail", change.mailbox)?.status ?? "disconnected") === "disconnected") return refusal(409, "mailbox_not_connected", "that mailbox is not connected, so nobody can be given access to it", { field });
+    if (change.mailbox !== undefined && (mailAccountRow(req.store, change.mailbox)?.status ?? "disconnected") === "disconnected") return refusal(409, "mailbox_not_connected", "that mailbox is not connected, so nobody can be given access to it", { field });
     if (change.mailbox === undefined && first === undefined && check.ok && check.settings.mcpGrants?.mailboxes !== undefined) return refusal(409, "mailbox_needed", "say which mailbox: gmail/<address>:<tool>[,<tool>…]", { field });
   }
   const next = change === undefined ? (parsed as { readonly value: SetValue }).value : (mergeConnectorsGrant(json[CONNECTORS_FIELD], change, first) as SetValue);

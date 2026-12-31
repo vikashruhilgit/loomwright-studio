@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { openLink } from "../../shell/open-link";
 import { GITHUB_APPS_TEXT, appPageUrl } from "./app-setup";
+import { INTEGRATIONS_TEST_IDS } from "./model";
 import "./integrations.css";
 
 export function GitHubMark() {
@@ -73,9 +74,11 @@ export const ClockGlyph = () => (
 );
 
 /** The panes a service has a mark for. The marks beside GitHub's are Studio's own line drawings, not the services' logos. */
+/** The panes of the list. `gmail` is the one Email row, whatever services its accounts are at (D320). */
 export type ServiceId = "github" | "gmail" | "google_calendar" | "slack" | "clickup" | "jira" | "telegram";
 
-const MARKS: Readonly<Record<Exclude<ServiceId, "github">, ReactNode>> = {
+const MARKS: Readonly<Record<Exclude<ServiceId, "github"> | "email", ReactNode>> = {
+  email: <path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 8l9 6 9-6" />,
   gmail: <path d="M3 19V6l9 7 9-7v13M3 19h4V9.5M21 19h-4V9.5" />,
   google_calendar: <path d="M5.5 5h13a2 2 0 0 1 2 2v11.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3.5 10h17M8 3v4M16 3v4" />,
   slack: <path d="M9 3 7 21M17 3l-2 18M4 9h17M3 15h17" />,
@@ -85,10 +88,10 @@ const MARKS: Readonly<Record<Exclude<ServiceId, "github">, ReactNode>> = {
 };
 
 /** A service's mark on its tile: the list rows, the pane heads and the first-time page. */
-export function ServiceTile({ service, size }: { readonly service: ServiceId; readonly size?: "big" }) {
+export function ServiceTile({ service, size }: { readonly service: ServiceId | "email" | "yahoo"; readonly size?: "big" }) {
   return (
     <span className="integrations-tile" data-size={size} aria-hidden="true">
-      {service === "github" ? <GitHubMark /> : <Glyph>{MARKS[service]}</Glyph>}
+      {service === "github" ? <GitHubMark /> : <Glyph>{MARKS[service === "yahoo" ? "email" : service]}</Glyph>}
     </span>
   );
 }
@@ -100,6 +103,19 @@ export function ConnectFact({ glyph, children }: { readonly glyph: ReactNode; re
       {glyph}
       <span>{children}</span>
     </li>
+  );
+}
+
+/** Who keeps the limits of a Yahoo account (D320): told before it is connected, and beside its ticks. */
+export function YahooLimits() {
+  return (
+    <div className="integrations-limits" data-testid={INTEGRATIONS_TEST_IDS.yahooLimits}>
+      <h3>
+        <LockGlyph />
+        Studio keeps the limits here, not Yahoo
+      </h3>
+      <p>Yahoo lets any app with this password read, delete and send. Studio only does what you tick, has no way to delete your email, and asks you before every send.</p>
+    </div>
   );
 }
 

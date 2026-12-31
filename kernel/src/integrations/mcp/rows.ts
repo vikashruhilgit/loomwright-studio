@@ -127,6 +127,43 @@ export function mcpRows(store: Store): McpRow[] {
     .filter((row) => isMcpKind(row.kind));
 }
 
+/**
+ * The services an email account can be at (D320). Yahoo Mail is no MCP server, so it is no `McpKind`: its rows share the
+ * table for their numbers and columns alone, and `mcpRow` and `mcpRows` never answer one. A Yahoo row always has a slot of
+ * its own, so the empty slot, and with it the plain list of ticks, stays the first Gmail's.
+ */
+export type MailKind = "gmail" | "yahoo";
+export interface MailAccount {
+  readonly kind: MailKind;
+  readonly slot: string;
+}
+export type MailRow = Omit<McpRow, "kind"> & { readonly kind: MailKind };
+
+/** A mail service's name, for a sentence. A card from before there could be another is Gmail's. */
+export const mailServiceName = (account: { readonly kind: string } | undefined): string => (account?.kind === "yahoo" ? "Yahoo Mail" : "Gmail");
+
+/** Every email account's row, Gmail and Yahoo, by id. */
+export function mailRows(store: Store): MailRow[] {
+  return store.prepare<[], MailRow>(`SELECT ${COLUMNS} FROM mcp_connections WHERE kind = 'gmail' OR (kind = 'yahoo' AND slot <> '') ORDER BY id`).all();
+}
+
+/** The row of `account`, or `undefined`. */
+export function mailRow(store: Store, account: MailAccount): MailRow | undefined {
+  return mailRows(store).find((row) => row.kind === account.kind && row.slot === account.slot);
+}
+
+/** The email account for `address`, at either service, whatever its status and the letter case. */
+export function mailAccountRow(store: Store, address: string): MailRow | undefined {
+  return mailRows(store).find((row) => row.account_address?.toLowerCase() === address.toLowerCase());
+}
+
+/** What a Disconnect of `row` leaves connected, for the ticks it clears (`dropMailboxGrant`): every other email account's address, at either service. */
+export function otherMailboxes(store: Store, row: MailAccount): { readonly isFirst: boolean; readonly others: readonly string[]; readonly first?: string } {
+  const others = mailRows(store).filter((r) => !(r.kind === row.kind && r.slot === row.slot) && isSignedIn(r) && r.account_address !== null);
+  const first = others.find((r) => r.slot === "")?.account_address;
+  return { isFirst: row.slot === "", others: others.map((r) => r.account_address as string), ...(first === undefined || first === null ? {} : { first }) };
+}
+
 /** Whether a sign-in was made with `row` and not disconnected since; one that needs the owner is still theirs. */
 export function isSignedIn(row: Pick<McpRow, "status"> | undefined): boolean {
   return isUsableMcpStatus(row?.status) || row?.status === "expired";
@@ -184,11 +221,11 @@ export type NoAccount = "gone" | "moved" | "unclear";
 
 /**
  * The connection `card` is for, as it is now: its slot still holds its address. A card that names no connection was made
- * when only the first account could exist, so it has that one, only while no other Gmail is connected and the address is
+ * when only the first account could exist, so it has that one, only while no other mailbox is connected and the address is
  * the card's. Never another account in its place.
  */
-export function emailCardAccount(store: Store, card: { readonly account?: unknown; readonly mailbox: string }): McpAccount | NoAccount {
-  const connected = mcpRows(store).filter((row) => row.kind === "gmail" && row.status !== "disconnected");
+export function emailCardAccount(store: Store, card: { readonly account?: unknown; readonly mailbox: string }): MailAccount | NoAccount {
+  const connected = mailRows(store).filter((row) => row.status !== "disconnected");
   const holds = (row: { readonly account_address: string | null } | undefined): boolean => typeof row?.account_address === "string" && row.account_address.toLowerCase() === card.mailbox;
   const { account } = card;
   const lost: NoAccount = connected.some(holds) ? "moved" : "gone";
@@ -198,9 +235,9 @@ export function emailCardAccount(store: Store, card: { readonly account?: unknow
     return only?.slot === "" && holds(only) ? { kind: "gmail", slot: "" } : lost;
   }
   // A stored card is only read here, so an account that isn't one is no account.
-  const named = account as Partial<McpAccount> | null;
+  const named = account as Partial<MailAccount> | null;
   const own = connected.find((row) => row.kind === named?.kind && row.slot === named.slot);
-  return own !== undefined && holds(own) ? { kind: "gmail", slot: own.slot } : lost;
+  return own !== undefined && holds(own) ? { kind: own.kind, slot: own.slot } : lost;
 }
 
 function keptToolsOf(text: string | null): McpStoredTool[] {

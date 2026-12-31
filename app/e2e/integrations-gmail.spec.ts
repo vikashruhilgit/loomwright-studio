@@ -110,6 +110,8 @@ const crew = (open: RosterEntry["open_access"]): RosterEntry[] => [
 test("the first connect: four steps in order, a refused secret, a permission left out, then connected", async ({}, testInfo) => {
   const { fx, page } = await launch();
   await leaveFirstPage(page, "gmail");
+  // D320: which service first.
+  await id(page, "integrations-email-choose-gmail").click();
   await expect(id(page, "integrations-mcp")).toHaveAttribute("data-state", "none");
   await shoot(page, "start", testInfo);
   await id(page, "integrations-mcp-connect").click();
@@ -333,6 +335,7 @@ test("adding another account: its address first, one already connected is refuse
   const { fx, page } = await launch({ mcp: { gmail: "connected" }, roster: crewOfTwo([]) });
   await id(page, "integrations-row-gmail").click();
   await id(page, "integrations-gmail-add").click();
+  await id(page, "integrations-email-choose-gmail").click();
   await id(page, "integrations-gmail-address").fill(MAILBOX);
   await id(page, "integrations-gmail-address-next").click();
   await expect(id(page, "integrations-mcp")).toContainText(`${MAILBOX} is already connected.`);

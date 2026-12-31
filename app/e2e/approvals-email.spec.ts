@@ -151,3 +151,17 @@ test("Don't send", async ({}, testInfo) => {
   expect(kernel.posts.map((p) => p.path)).toEqual(["/approvals/412/deny"]);
   await shoot(page, "not-sent", testInfo);
 });
+
+test("a Yahoo mailbox's card names its service, and offers no page of Gmail's (D320)", async ({}, testInfo) => {
+  const account = { kind: "yahoo", slot: "0123abcd" };
+  const { kernel, page } = await launch(emailApproval(418, { account }));
+  await expect(page.getByTestId("email-from")).toHaveText("Goes from owner@example.test Yahoo");
+  await expect(button(page, "Open the draft in Gmail")).toHaveCount(0);
+  await shoot(page, "yahoo-send", testInfo);
+  const sent = decidedEmail("sent", "Yahoo Mail accepted it.", { decided_at: new Date().toISOString() });
+  kernel.approvals = [{ ...sent, id: 418, payload: { ...(sent.payload as Record<string, unknown>), account } }, requestApproval(3)];
+  kernel.onChange("email_send_settled");
+  await expect(page.getByTestId("approval-detail")).toContainText("Studio looks for the copy in the Sent folder of owner@example.test");
+  await expect(page.getByTestId("approval-detail")).not.toContainText("Gmail");
+  await shoot(page, "yahoo-sent", testInfo);
+});

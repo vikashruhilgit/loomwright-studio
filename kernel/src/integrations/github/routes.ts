@@ -25,6 +25,7 @@
 // (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
 import { clearConnectorGrants } from "../../agents/settings-write.js";
+import { listFormerYahoo, listYahooConnections } from "../email/yahoo/view.js";
 import { listFormerMcpAccounts, listMcpConnections } from "../mcp/connector.js";
 import type { IntegrationsPart } from "../types.js";
 import { connectorView, githubConnector, githubConnectorRow, listConnectors } from "./connector.js";
@@ -71,7 +72,7 @@ export function githubRoutes(connector: GitHubConnector = githubConnector): read
     {
       method: "GET",
       path: "/connectors",
-      handler: (req: ContributedRouteRequest) => total(async () => ({ status: 200, body: { connectors: listConnectors(req.store), mcp_connections: listMcpConnections(req.store), mcp_former: listFormerMcpAccounts(req.store) } })),
+      handler: (req: ContributedRouteRequest) => total(async () => ({ status: 200, body: { connectors: listConnectors(req.store), mcp_connections: [...listMcpConnections(req.store), ...listYahooConnections(req.store)], mcp_former: [...listFormerMcpAccounts(req.store), ...listFormerYahoo(req.store)] } })),
     },
     {
       method: "POST",

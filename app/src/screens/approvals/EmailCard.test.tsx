@@ -59,7 +59,7 @@ describe("on the Approvals screen", () => {
     const payload = { note: "not_reached", why: "Google hadn't allowed Studio to send from this mailbox yet.", reason: { case: needs, step: "sign_in" } };
     mount(emailApproval(420, {}, { email_needs: needs }));
     expect((await screen.findByTestId("email-band")).textContent).toContain(words);
-    expect(screen.getByTestId("email-from").textContent).toBe("Goes from owner@example.test");
+    expect(screen.getByTestId("email-from").textContent).toBe("Goes from owner@example.test Gmail");
     cleanup();
     mount(emailApproval(421, payload));
     const band = (await screen.findByTestId("email-band")).textContent;
@@ -71,7 +71,7 @@ describe("on the Approvals screen", () => {
     const { posts, opened } = mount(emailApproval());
     const card = await screen.findByTestId("email-card");
     expect(screen.getByTestId("approval-action").textContent).toBe("Send this email?");
-    expect(card.firstElementChild?.textContent).toBe("Goes from owner@example.test");
+    expect(card.firstElementChild?.textContent).toBe("Goes from owner@example.test Gmail");
     expect(card.textContent).toContain("Wrong address? Choose “Don't send” and tell Wright which mailbox to use. Only you can answer this.");
     expect(document.body.textContent).toContain("From owner@example.test · ");
     expect([...card.querySelectorAll("dt")].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`)).toEqual(["From: owner@example.test", "To: maya@example.org", "Cc: accounts@example.org", "Bcc: Nobody", "Subject: Re: Invoice 1182"]);

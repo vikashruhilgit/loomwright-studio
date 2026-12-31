@@ -1398,6 +1398,90 @@
   }
 }
 
+/* D320: the service each account is at, the choice of it, and who keeps a Yahoo account's limits. */
+.integrations-acc > h3 b {
+  display: inline;
+}
+.integrations-via {
+  display: inline-block;
+  margin-left: var(--space-1);
+  padding: 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+}
+.integrations-break {
+  overflow-wrap: anywhere;
+}
+.integrations-choices {
+  display: grid;
+  gap: var(--space-2);
+}
+.integrations-choices > button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.integrations-choices > button:hover:not(:disabled) {
+  background: var(--surface-sunken);
+}
+.integrations-choices > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.integrations-choices > button:disabled {
+  color: var(--ink-tertiary);
+  cursor: default;
+}
+.integrations-choices b {
+  display: block;
+  font-weight: var(--type-body-strong-weight);
+}
+.integrations-choices > button > .integrations-glyph {
+  margin-left: auto;
+  color: var(--ink-tertiary);
+}
+.integrations-limits {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+.integrations-limits h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+}
+.integrations-limits p {
+  max-width: 66ch;
+  margin: 0;
+  color: var(--ink-secondary);
+}
+.integrations-plain-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
 /* D265: the key Google Calendar connects with. */
 .integrations-key {
   display: flex;

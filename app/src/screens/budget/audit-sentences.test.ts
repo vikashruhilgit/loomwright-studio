@@ -134,7 +134,7 @@ describe("an email's send lines (D220)", () => {
       expect(line).toContain("card #12");
       expect(line).not.toMatch(/the email was sent\.$/);
     }
-    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "withdrawn", unclear: true }, refs())).toBe("Email, card #12: the card didn't say which connected Gmail it was for; nothing was sent.");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "withdrawn", unclear: true }, refs())).toBe("Email, card #12: the card didn't say which connected mailbox it was for; nothing was sent.");
   });
 });
 

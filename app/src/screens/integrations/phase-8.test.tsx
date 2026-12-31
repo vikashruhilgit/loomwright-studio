@@ -961,7 +961,7 @@ describe("the phase 8 palette commands (S5)", () => {
     const started = await start();
     const owned = (): string[] => started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER).map((c) => c.id);
     for (const id of IDS_OF) expect(owned()).toContain(id);
-    expect(started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER)).toHaveLength(10);
+    expect(started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER)).toHaveLength(11);
     cleanup();
     expect(owned()).toEqual([]);
   });

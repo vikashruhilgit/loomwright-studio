@@ -17,6 +17,7 @@ import type {
   ConnectorStatus,
   ConnectorsResponse,
   McpConnection,
+  ConnectionKind,
   McpConnectionKind,
   RepoPolicy,
   RepoPolicyKind,
@@ -25,7 +26,7 @@ import type {
   RosterEntry,
   UnreachedRepo,
 } from "../../api/contract";
-import { githubGranted, isRecord, MCP_KIND_LABELS, orderRoster, outcomeOf } from "../team/model";
+import { githubGranted, isRecord, MCP_KIND_LABELS, grantKindOf, orderRoster, outcomeOf } from "../team/model";
 import type { Failure } from "../../components/Failure/failure-model";
 import { replyFailed } from "../schedules/model";
 
@@ -110,6 +111,26 @@ export const INTEGRATIONS_TEST_IDS = {
   rowSlack: "integrations-row-slack",
   // D212: Gmail's row, its setup steps and what its pane adds.
   rowGmail: "integrations-row-gmail",
+  // D320: the service a new email account is at, and Yahoo's setup.
+  emailChoose: "integrations-email-choose",
+  emailChooseGmail: "integrations-email-choose-gmail",
+  emailChooseYahoo: "integrations-email-choose-yahoo",
+  emailSaid: "integrations-email-said",
+  yahooSetup: "integrations-yahoo-setup",
+  yahooAddress: "integrations-yahoo-address",
+  yahooAddressNext: "integrations-yahoo-address-next",
+  yahooChangeAddress: "integrations-yahoo-change-address",
+  yahooOpenPage: "integrations-yahoo-open-page",
+  yahooHaveIt: "integrations-yahoo-have-it",
+  yahooMissing: "integrations-yahoo-missing",
+  yahooLookAgain: "integrations-yahoo-look-again",
+  yahooPassword: "integrations-yahoo-password",
+  yahooConnect: "integrations-yahoo-connect",
+  yahooFailed: "integrations-yahoo-failed",
+  yahooLeave: "integrations-yahoo-leave",
+  yahooLimits: "integrations-yahoo-limits",
+  yahooLeft: "integrations-yahoo-left",
+  yahooDeleted: "integrations-yahoo-deleted",
   // D265: Google Calendar's row and what its pane adds. Its setup steps are Gmail's.
   rowCalendar: "integrations-row-google-calendar",
   calendarKey: "integrations-calendar-key",
@@ -602,19 +623,24 @@ export interface McpVendor {
 
 const GIVES_TICKETS = "Read your tickets, and update them when you say yes.";
 
-export const MCP_VENDORS: Readonly<Record<McpConnectionKind, McpVendor>> = Object.freeze({
+/** An email account's ticks, at either service. A draft is not held (D212), so "asks you first" would be false of it. */
+const MAIL_UNDER: Readonly<Record<string, string>> = { read: "Sees everything in this mailbox", draft: "Saved in this mailbox's Drafts folder. Nobody receives them", send: "Asks you every time, with the full email" };
+const GIVES_EMAIL = "Search and read your email, write drafts, and send when you say yes.";
+
+export const MCP_VENDORS: Readonly<Record<ConnectionKind, McpVendor>> = Object.freeze({
   jira: { name: MCP_KIND_LABELS.jira, vendor: "Atlassian", app: "Loomwright Studio", gives: GIVES_TICKETS, sees: "restricted projects included", revoke: "Remove “Loomwright Studio” from the apps connected to your Atlassian account" },
   clickup: { name: MCP_KIND_LABELS.clickup, vendor: "ClickUp", app: "Loomwright Studio", gives: GIVES_TICKETS, sees: "private lists included", revoke: "Remove “Loomwright Studio” from the apps connected to your ClickUp account" },
   gmail: {
     name: MCP_KIND_LABELS.gmail,
     vendor: "Google",
     app: "LW Studio",
-    gives: "Search and read your email, write drafts, and send when you say yes.",
+    gives: GIVES_EMAIL,
     sees: "password resets and private mail included",
     revoke: "Remove the name you gave Studio's key from the apps connected to your Google account",
-    // A draft is not held (D212), so "asks you first" would be false.
-    under: { read: "Sees everything in this mailbox", draft: "Saved in this mailbox's Drafts folder. Nobody receives them", send: "Asks you every time, with the full email" },
+    under: MAIL_UNDER,
   },
+  // D320: no page of Yahoo's to allow Studio on; the owner makes a password there.
+  yahoo: { name: MCP_KIND_LABELS.yahoo, vendor: "Yahoo", app: "Studio", gives: GIVES_EMAIL, sees: "password resets and private mail included", revoke: "Delete Studio's password on Yahoo's Account Security page", under: MAIL_UNDER },
   google_calendar: {
     name: MCP_KIND_LABELS.google_calendar,
     vendor: "Google",
@@ -663,30 +689,40 @@ export function mcpRowMeta(row: McpConnection | undefined, view: Pick<Integratio
 }
 
 /** The accounts of `kind` that are connected, whether or not their sign-in still works. */
-export function mcpAccountsOf(rows: readonly McpConnection[], kind: McpConnectionKind): readonly McpConnection[] {
+export function mcpAccountsOf(rows: readonly McpConnection[], kind: ConnectionKind): readonly McpConnection[] {
   return rows.filter((row) => row.kind === kind && mcpStateOf(row) !== "none");
 }
 
-/** Gmail's row while a setup waits to be finished (D226). */
+/** Every email account that is connected, at Gmail and at Yahoo (D320). */
+export const mailAccountsOf = (rows: readonly McpConnection[]): readonly McpConnection[] => [...mcpAccountsOf(rows, "gmail"), ...mcpAccountsOf(rows, "yahoo")];
+
+/** The Email row while a setup waits to be finished (D226). */
 export const UNFINISHED_SETUP: RowMeta = Object.freeze({ dot: "waiting", text: "Setup not finished" });
 
 /**
- * Gmail's one row, however many accounts it holds (D226): what needs the owner comes before who can use it. `undefined` when
- * there is nothing to add to `mcpRowMeta`'s words: at most one account, and no setup begun beside it.
+ * The one Email row, however many accounts it holds, at either service (D226, D320): what needs the owner comes before who can
+ * use it. `left` is how many passwords wait to be deleted at Yahoo. `undefined` when there is nothing to add to `mcpRowMeta`'s
+ * words: at most one Gmail, and nothing begun or left beside it.
  */
-export function gmailRowMeta(accounts: readonly McpConnection[], setup: "none" | "unfinished" | "waiting", signingIn: boolean, roster: readonly RosterEntry[] | undefined): RowMeta | undefined {
-  if (accounts.length === 0) return setup === "unfinished" ? UNFINISHED_SETUP : undefined;
-  if (accounts.length === 1 && setup === "none") return undefined;
+export function gmailRowMeta(accounts: readonly McpConnection[], setup: "none" | "unfinished" | "waiting", signingIn: boolean, roster: readonly RosterEntry[] | undefined, left = 0): RowMeta | undefined {
+  const passwords = `${plural(left, "password", "passwords")} to delete`;
+  if (accounts.length === 0) return setup === "unfinished" ? UNFINISHED_SETUP : setup === "none" && left > 0 ? { dot: "waiting", text: passwords } : undefined;
+  const [only] = accounts;
+  if (accounts.length === 1 && setup === "none" && left === 0) {
+    if (only?.kind !== "yahoo") return undefined;
+    return mcpStateOf(only) === "expired" ? { dot: "danger", text: "Needs a new password" } : whoMeta(mcpUse(roster, "yahoo", only));
+  }
   const count = plural(accounts.length, "account", "accounts");
   if (signingIn) return { dot: "working", text: `${count}, 1 waiting in your browser` };
   const ended = accounts.filter((row) => mcpStateOf(row) === "expired").length;
   if (ended > 0) return { dot: "danger", text: `${count}, ${ended} ${ended === 1 ? "needs" : "need"} you` };
   if (setup !== "none") return setup === "waiting" ? { dot: "working", text: `${count}, 1 waiting in your browser` } : { dot: "waiting", text: `${count}, 1 setup not finished` };
   const idle = accounts.filter((row) => {
-    const use = mcpUse(roster, "gmail", row);
+    const use = mcpUse(roster, row.kind, row);
     return use !== undefined && !use.unsure && use.users.length === 0;
   }).length;
-  return idle > 0 ? { dot: "waiting", text: `${count}, ${idle} with nobody ticked` } : { dot: "ok", text: count };
+  if (idle > 0) return { dot: "waiting", text: `${count}, ${idle} with nobody ticked` };
+  return left > 0 ? { dot: "waiting", text: `${count}, ${passwords}` } : { dot: "ok", text: count };
 }
 
 // ---- A connect's refusal ----
@@ -757,7 +793,7 @@ const PERMISSION_WORDS: Readonly<Record<string, string>> = { read: "Reading emai
 /** The services the owner brings a key made at Google to (D212, D265). */
 export type GoogleKind = "gmail" | "google_calendar";
 
-export function isGoogle(kind: McpConnectionKind): kind is GoogleKind {
+export function isGoogle(kind: ConnectionKind): kind is GoogleKind {
   return kind === "gmail" || kind === "google_calendar";
 }
 
@@ -815,19 +851,20 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal, mis
  * The tools of `kind` the roster says `agent` holds: `[]` for none, `undefined` (unknown, never none) when its settings
  * file does not read, or the kernel sent no `connector_grants`. With `account`, only what they hold in that one (D226).
  */
-export function mcpHeldBy(agent: RosterEntry, kind: McpConnectionKind, account?: McpConnection): readonly string[] | undefined {
+export function mcpHeldBy(agent: RosterEntry, kind: ConnectionKind, account?: McpConnection): readonly string[] | undefined {
   const grants = agent.connector_grants;
   if (grants === undefined || grants === null) return undefined;
-  if (kind === "gmail" && typeof account?.account_address === "string") {
+  const listed = grantKindOf(kind);
+  if (listed === "gmail" && typeof account?.account_address === "string") {
     if (grants.mailboxes !== undefined) return grants.mailboxes[account.account_address.toLowerCase()] ?? [];
     // Ticks with no address are the first account's.
     if (account.first === false) return [];
   }
-  return grants[kind] ?? [];
+  return grants[listed] ?? [];
 }
 
 /** The agents that hold (`heldBy`) at least one tool the connection lists, Wright first. A tool the server dropped gives nobody anything. */
-export function mcpUse(roster: readonly RosterEntry[] | undefined, kind: McpConnectionKind, row: McpConnection | undefined, heldBy: (agent: RosterEntry) => readonly string[] | undefined = (agent) => mcpHeldBy(agent, kind, row)): UseCount | undefined {
+export function mcpUse(roster: readonly RosterEntry[] | undefined, kind: ConnectionKind, row: McpConnection | undefined, heldBy: (agent: RosterEntry) => readonly string[] | undefined = (agent) => mcpHeldBy(agent, kind, row)): UseCount | undefined {
   if (roster === undefined) return undefined;
   const listed = row?.granted_tools ?? [];
   const crew = orderRoster(roster);

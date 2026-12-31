@@ -82,9 +82,9 @@ const pane = () => screen.getByTestId(IDS.mcp).textContent ?? "";
 describe("one row, every account inside", () => {
   it("lists each account with who can use it, one open at a time, each with its own ticks", async () => {
     const { kernel } = await start();
-    expect(meta()).toBe("Gmail2 accounts");
+    expect(meta()).toBe("Email2 accounts");
     expect(pane()).toContain("2 accounts connected");
-    expect(words()).toEqual([`${A}Wright and Mason can use it`, `${B}Wright can use it`]);
+    expect(words()).toEqual([`${A} GmailWright and Mason can use it`, `${B} GmailWright can use it`]);
     expect(opened()).toEqual([A]);
     expect(pane()).toContain(`These ticks are for ${A} only.`);
     toggle(1);
@@ -100,7 +100,7 @@ describe("one row, every account inside", () => {
 
   it("opens on the account that needs the owner, and reconnects that one only", async () => {
     const { kernel, state } = await start({ rows: [row(1, A), row(2, B, { status: "expired" })] });
-    expect(meta()).toBe("Gmail2 accounts, 1 needs you");
+    expect(meta()).toBe("Email2 accounts, 1 needs you");
     expect(opened()).toEqual([B]);
     expect(screen.getByTestId(IDS.mcpExpired).textContent).toContain(`Google ended Studio's sign-in for ${B}.`);
     click(IDS.mcpReconnect);
@@ -132,9 +132,10 @@ describe("one row, every account inside", () => {
 describe("adding one", () => {
   it("one account keeps its page, with one line more; the new one is asked for by address, and never twice", async () => {
     const { kernel, state } = await start({ rows: [row(1, A)] });
-    expect(meta()).toBe("Gmail2 of 2 can use it");
+    expect(meta()).toBe("Email2 of 2 can use it");
     expect(screen.queryByTestId(IDS.gmailAccounts)).toBeNull();
     click(IDS.gmailAdd);
+    click(IDS.emailChooseGmail);
     expect(screen.getByTestId(IDS.gmailSetup).textContent).toContain("Add another account");
     expect(document.activeElement).toBe(screen.getByTestId(IDS.gmailAddress));
     const say = (value: string) => {
@@ -151,7 +152,7 @@ describe("adding one", () => {
     click(IDS.gmailContinue);
     await waitFor(() => expect(screen.getByTestId(IDS.mcpWait)).toBeTruthy());
     expect(requests(kernel, CONNECT).at(-1)?.body).toEqual({ another: true, client_id: "1-x.apps.googleusercontent.com", client_secret: "GOCSPX-fixture", account_address: B });
-    expect(meta()).toBe("Gmail1 account, 1 waiting in your browser");
+    expect(meta()).toBe("Email1 account, 1 waiting in your browser");
     // The first account can be looked at meanwhile.
     click(IDS.gmailBack);
     expect(pane()).toContain("1 account connected, 1 being set up");
@@ -162,6 +163,7 @@ describe("adding one", () => {
     expect(words()).toHaveLength(2);
     // A next one starts from the first step.
     click(IDS.gmailAdd);
+    click(IDS.emailChooseGmail);
     expect(screen.getByTestId(IDS.gmailSetup).getAttribute("data-step")).toBe("1");
     expect((screen.getByTestId(IDS.gmailAddress) as HTMLInputElement).value).toBe("");
     click(IDS.gmailLeave);
@@ -170,9 +172,12 @@ describe("adding one", () => {
 
   it("a setup left at Google's page waits in the list, and removing it names what stays", async () => {
     const { kernel } = await start({ rows: [row(1, A)], kept: { connection: 9, account_address: B, signed_in_as: null } });
-    await waitFor(() => expect(meta()).toBe("Gmail1 account, 1 setup not finished"));
-    expect(words()).toEqual([`${A}Wright and Mason can use it`, `${B}Setup not finished`]);
-    expect(screen.queryByTestId(IDS.gmailAdd)).toBeNull();
+    await waitFor(() => expect(meta()).toBe("Email1 account, 1 setup not finished"));
+    expect(words()).toEqual([`${A} GmailWright and Mason can use it`, `${B} GmailSetup not finished`]);
+    // The begun one is opened, never a second beside it.
+    click(IDS.gmailAdd);
+    expect(screen.getByTestId(IDS.emailChooseGmail).textContent).toContain("You began this one.");
+    click(IDS.gmailBack);
     toggle(1);
     expect(pane()).toContain("One step left: allow Studio at Google");
     click(IDS.gmailRemove);

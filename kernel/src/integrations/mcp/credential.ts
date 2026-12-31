@@ -29,7 +29,7 @@
 //
 // The `studio` CLI loads it, so it imports only the Keychain module's types
 // and the kinds: never the Agent SDK, the session manager or `kernel.ts`.
-import type { KeychainReader } from "../../auth/keychain.js";
+import type { KeychainDeleter, KeychainReader, KeychainWriter } from "../../auth/keychain.js";
 import { mcpAccount } from "./rows.js";
 import type { McpTarget } from "./rows.js";
 import { words } from "../../host/words.js";
@@ -190,4 +190,37 @@ export function readOwnerClient(reader: KeychainReader, target: McpTarget): McpO
   const secret = optionalString(o?.["s"]);
   const address = optionalString(o?.["f"]);
   return id === undefined || secret === undefined ? undefined : { client_id: id, client_secret: secret, ...(address === undefined ? {} : { account_address: address }) };
+}
+
+/**
+ * Put `value` in the Keychain item `service`: delete the old (none is fine), add
+ * the new (never an overwrite) and trust only the read-back (`security -i`
+ * can exit 0 on failure, and cuts a long line short). When the new value does
+ * not stick, `previous` (if any) is put back. `"stored"`: the item holds
+ * `value`; `"restored"`: it holds `previous`; `"lost"`: it holds neither.
+ */
+export function swapKeychain(secrets: { readonly reader: () => KeychainReader; readonly writer: () => KeychainWriter; readonly deleter: () => KeychainDeleter }, service: string, value: string, previous?: string): "stored" | "restored" | "lost" {
+  const holds = (expected: string): boolean => {
+    try {
+      return secrets.reader().read(service) === expected;
+    } catch {
+      return false;
+    }
+  };
+  const put = (secret: string): boolean => {
+    try {
+      secrets.deleter().delete(service);
+    } catch {
+      return false;
+    }
+    try {
+      secrets.writer().add(service, MCP_KEYCHAIN_ACCOUNT, secret);
+    } catch {
+      // The read-back below decides.
+    }
+    return holds(secret);
+  };
+  if (put(value)) return "stored";
+  if (previous !== undefined && put(previous)) return "restored";
+  return "lost";
 }

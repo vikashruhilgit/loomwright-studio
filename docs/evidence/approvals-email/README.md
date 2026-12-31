@@ -13,5 +13,6 @@ The built app against the fixture kernel (D220), light and dark, at 1180 px (`wi
 | `error-open` | The icon pressed: the step, the time, the code, what Gmail said and a copy button (the quote is invented) |
 | `sending`, `sent` | After the yes; the title and the band name the address |
 | `not-sent` | After the no |
+| `yahoo-send`, `yahoo-sent` | The same card for a Yahoo mailbox (D320): its service is named, there is no button to Gmail, and the end says what Yahoo's yes means |
 
 Regenerate (macOS): `cd app && npm run build && APPROVALS_EMAIL_EVIDENCE=1 npx playwright test e2e/approvals-email.spec.ts --workers=1`

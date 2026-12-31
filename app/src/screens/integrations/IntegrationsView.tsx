@@ -25,7 +25,7 @@
 // setting up the App`. Nothing here disconnects: the token goes only when the kernel records the install, and a
 // cancel or a failure leaves the connection as it was.
 //
-// Gmail, Google Calendar, Slack, ClickUp, Jira and Telegram each have a list row that selects their pane. This screen only mounts the views and holds
+// Email (Gmail and Yahoo, D320), Google Calendar, Slack, ClickUp, Jira and Telegram each have a list row that selects their pane. This screen only mounts the views and holds
 // their read state: the `mcp_connections` of the one `GET /connectors` read, the one MCP connect (the kernel's window is
 // single, so it lives here and survives switching panes), and the `GET /repos/policy` read (made when GitHub's pane is first
 // shown with a connection). The list is one tab stop (the selected row; Up and Down move between the rows), so Tab from
@@ -42,6 +42,7 @@
 //
 // Every string from the kernel or GitHub (account, permission names, repo
 // names, refusals) is untrusted data: a React text child, never markup.
+import { useYahooSteps } from "./YahooSetup";
 import { ReadFailure } from "../../components/Failure/ReadFailure";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ConnectorsResponse, McpConnectionKind, StudioBridge } from "../../api/contract";
@@ -78,6 +79,7 @@ import {
   githubUse,
   UNFINISHED_SETUP,
   gmailRowMeta,
+  mailAccountsOf,
   hasToken,
   isAppConnection,
   holdsMoreThanNeeded,
@@ -178,7 +180,8 @@ function moveBetweenRows(event: ReactKeyboardEvent<HTMLDivElement>): void {
 
 const PANE_ROWS: Readonly<Record<Pane, { readonly name: string; readonly testId: string }>> = {
   github: { name: "GitHub", testId: IDS.listRow },
-  gmail: { name: "Gmail", testId: IDS.rowGmail },
+  // D320: one row for email, with the accounts of both services inside it.
+  gmail: { name: "Email", testId: IDS.rowGmail },
   google_calendar: { name: MCP_VENDORS.google_calendar.name, testId: IDS.rowCalendar },
   slack: { name: "Slack", testId: IDS.rowSlack },
   clickup: { name: "ClickUp", testId: IDS.rowClickup },
@@ -205,7 +208,7 @@ function Row({ pane, meta, selected, onSelect, rowRef }: RowProps) {
   const github = pane === "github";
   return (
     <button ref={rowRef} type="button" role="option" aria-selected={selected} tabIndex={selected ? 0 : -1} className="integrations-row" data-testid={PANE_ROWS[pane].testId} onClick={() => onSelect(pane)}>
-      <ServiceTile service={pane} />
+      <ServiceTile service={pane === "gmail" ? "email" : pane} />
       <span className="integrations-row-text">
         <span className="integrations-row-title">{PANE_ROWS[pane].name}</span>
         <span className="integrations-row-line" data-tone={meta.dot}>
@@ -271,7 +274,7 @@ function FirstPage({ onSelect }: { readonly onSelect: (pane: Pane) => void }) {
     const verb = kind === "telegram" ? "Set up" : "Connect";
     return (
       <li key={kind}>
-        <ServiceTile service={kind} />
+        <ServiceTile service={kind === "gmail" ? "email" : kind} />
         <div>
           <b>{name}</b>
           <span className="integrations-cap">{FIRST_GIVES[kind]}</span>
@@ -433,10 +436,11 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   // D77 build 3: Telegram's setup, read on mount, after each of its writes, and when the gateway says something changed.
   const telegram = useTelegram(api, newestEventId(eventLog, (kind) => kind.startsWith("gateway_")), connection.state === "live");
   const hasData = read.lastOk !== undefined;
+  const mailAccounts = mailAccountsOf(mcpRows);
   const mcpConnected = (kind: McpConnectionKind) => (hasData ? mcpAccountsOf(mcpRows, kind).length > 0 : undefined);
   const connections: Connections = {
     github: hasData ? view.state !== "none" : undefined,
-    gmail: mcpConnected("gmail"),
+    gmail: hasData ? mailAccounts.length > 0 : undefined,
     google_calendar: mcpConnected("google_calendar"),
     slack: mcpConnected("slack"),
     clickup: mcpConnected("clickup"),
@@ -450,7 +454,10 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const gmailKept = useGmailKept(api, hasData && !offline, gmailAt);
   const gmailSetup = begunSetup(gmailKept.setup, gmailAccounts);
   const gmailUnfinished = gmailSetup !== undefined && gmailSetup !== null;
-  const gmailPlace = useGmailPlace({ accounts: gmailAccounts, former: read.lastOk?.mcp_former ?? [], ready: hasData, onLink: () => setSelected("gmail") });
+  const former = read.lastOk?.mcp_former ?? [];
+  const yahooSteps = useYahooSteps();
+  const passwordsLeft = former.filter((account) => account.kind === "yahoo").length;
+  const gmailPlace = useGmailPlace({ accounts: mailAccounts, former, ready: hasData, onLink: () => setSelected("gmail") });
   // D265: the same for the calendar, which has one account.
   const calendarRow = mcpRowOf(mcpRows, "google_calendar");
   const calendarKept = useGmailKept(api, hasData && !offline, `${mcp.attempt?.kind === "google_calendar" ? mcp.attempt.phase.kind : ""}|${calendarRow?.status ?? ""}`, "google_calendar");
@@ -464,8 +471,8 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   };
   // Until the owner chooses, the first service that is connected. The first-time page needs every answer in: it never says
   // "connect the tools you use" over a service Studio could not check.
-  const selected: Pane = chosen ?? CREW_SERVICES.find((service) => connections[service] === true) ?? (connections.telegram === true ? "telegram" : gmailUnfinished ? "gmail" : calendarUnfinished ? "google_calendar" : "github");
-  const nothing = !gmailUnfinished && !calendarUnfinished && chosen === undefined && view.phase === "ready" && CREW_SERVICES.every((service) => connections[service] === false);
+  const selected: Pane = chosen ?? CREW_SERVICES.find((service) => connections[service] === true) ?? (connections.telegram === true ? "telegram" : gmailUnfinished || passwordsLeft > 0 ? "gmail" : calendarUnfinished ? "google_calendar" : "github");
+  const nothing = !gmailUnfinished && passwordsLeft === 0 && !calendarUnfinished && chosen === undefined && view.phase === "ready" && CREW_SERVICES.every((service) => connections[service] === false);
   /** Telegram's answer, or whether a Google setup waits, is still out, and it decides between the first-time page and the list: neither is claimed yet. */
   const settling = nothing && ((connections.telegram === undefined && telegram.read.error === undefined) || gmailKept.pending || calendarKept.pending);
   const first = nothing && !settling && connections.telegram === false;
@@ -701,6 +708,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const connectKind = (kind: McpConnectionKind) => {
     if (offline) return;
     setSelected(kind);
+    if (kind === "gmail") gmailPlace.go(gmailAccounts.length > 0 || mailAccounts.length === 0 ? undefined : "new");
     // A key with no account named: the pane asks which one first (D226).
     if (kind === "gmail" && gmailSetup?.account_address === null) return;
     if (kind === "gmail" && gmailAccounts.length > 0) {
@@ -740,6 +748,12 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
       connectClickup: () => connectKind("clickup"),
       connectSlack: () => connectKind("slack"),
       connectGmail: () => connectKind("gmail"),
+      connectYahoo: () => {
+        if (offline) return;
+        setSelected("gmail");
+        yahooSteps.begin();
+        gmailPlace.go("yahoo");
+      },
       connectCalendar: () => connectKind("google_calendar"),
       mergeRules: showRules,
     },
@@ -789,7 +803,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
 
   const connectingKind = inProgress(mcp.attempt) ? mcp.attempt?.kind : undefined;
   const gmailAdding = connectingKind === "gmail" && mcp.attempt !== undefined && sameTarget(mcp.attempt.target, newTarget(gmailAccounts, mcp));
-  const gmailMeta = offline || !hasData ? undefined : gmailRowMeta(gmailAccounts, gmailAdding ? "waiting" : gmailUnfinished ? "unfinished" : "none", connectingKind === "gmail" && !gmailAdding, roster);
+  const gmailMeta = offline || !hasData ? undefined : gmailRowMeta(mailAccounts, gmailAdding ? "waiting" : gmailUnfinished ? "unfinished" : "none", connectingKind === "gmail" && !gmailAdding, roster, passwordsLeft);
   const appSetup = app === undefined || appConnected ? undefined : appPhase;
   const use: UseCount | undefined = githubUse(roster);
   const githubMeta = appSetup === undefined ? rowMeta(view, connecting, now, use) : switching ? switchRowMeta(appSetup, rowMeta(view, false, now, use)) : appRowMeta(appSetup);
@@ -807,7 +821,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const mcpKind = MCP_KINDS.find((kind) => kind === selected);
   const detail: ReactNode =
     mcpKind === "gmail" ? (
-      <GmailPane api={api} rows={mcpRows} place={gmailPlace} hasData={hasData} phase={view.phase} offline={offline} controller={mcp} roster={roster} rosterError={rosterError} gmailKept={gmailKept} onChanged={refetch} />
+      <GmailPane api={api} rows={mcpRows} place={gmailPlace} former={former} yahoo={yahooSteps} hasData={hasData} phase={view.phase} offline={offline} controller={mcp} roster={roster} rosterError={rosterError} gmailKept={gmailKept} onChanged={refetch} />
     ) : mcpKind === "google_calendar" ? (
       <CalendarPane api={api} rows={mcpRows} hasData={hasData} phase={view.phase} offline={offline} controller={mcp} roster={roster} rosterError={rosterError} gmailKept={calendarKept} onChanged={refetch} />
     ) : mcpKind !== undefined ? (

@@ -603,7 +603,7 @@ describe("the automate feature (phase_8_foundation)", () => {
 
 describe("the integrations parts mcp and repo-policy (phase_8_foundation)", () => {
   it("sit before github-app-routes, which stays last; mcp (item 06) and repo-policy (item 08) are filled", () => {
-    expect(INTEGRATIONS_PARTS.map((p) => p.name).slice(-4)).toEqual(["mcp", "email", "repo-policy", "github-app-routes"]);
+    expect(INTEGRATIONS_PARTS.map((p) => p.name).slice(-5)).toEqual(["mcp", "email", "yahoo", "repo-policy", "github-app-routes"]);
     expect(INTEGRATIONS_PARTS.at(-1)).toBe(githubAppRoutesPart);
     for (const part of [mcpPart, repoPolicyPart]) {
       expect(INTEGRATIONS_PARTS).toContain(part);
@@ -659,21 +659,21 @@ describe("migration 20: phase_8_foundation", () => {
 
   it("is version 20, named phase_8_foundation, directly below 21 (playbook_merge_requirement), 22 (thread_continuity), 23 (playbook_jobs), 24 (saved_workspaces), 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit, last), and the list is contiguous from 1", () => {
     expect([phase8Foundation.version, phase8Foundation.name]).toEqual([20, "phase_8_foundation"]);
-    expect(migrations.at(-43)).toBe(phase8Foundation);
-    expect(migrations.at(-42)).toBe(playbookMergeRequirement);
-    expect(migrations.at(-41)).toBe(threadContinuity);
-    expect(migrations.at(-40)).toBe(playbookJobs);
-    expect(migrations.at(-39)).toBe(savedWorkspaces);
-    expect(migrations.at(-38)).toBe(playbookTargetRepo);
-    expect(migrations.at(-37)).toBe(authProviderRejection);
-    expect(migrations.at(-36)).toBe(loomwrightCockpit);
-    expect(migrations.at(-35)).toBe(loomwrightModeReset);
-    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 62 }, (_, i) => i + 1));
+    expect(migrations.at(-44)).toBe(phase8Foundation);
+    expect(migrations.at(-43)).toBe(playbookMergeRequirement);
+    expect(migrations.at(-42)).toBe(threadContinuity);
+    expect(migrations.at(-41)).toBe(playbookJobs);
+    expect(migrations.at(-40)).toBe(savedWorkspaces);
+    expect(migrations.at(-39)).toBe(playbookTargetRepo);
+    expect(migrations.at(-38)).toBe(authProviderRejection);
+    expect(migrations.at(-37)).toBe(loomwrightCockpit);
+    expect(migrations.at(-36)).toBe(loomwrightModeReset);
+    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 63 }, (_, i) => i + 1));
   });
 
   it("creates repo_policies, pr_tracks and mcp_connections with exactly the requirement's columns", () => {
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([62, "removed_workspaces"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([63, "yahoo_drafts"]);
     expect(columnsOf(store, "repo_policies")).toEqual(["id", "repo", "policy_kind", "required_reviews", "trust_unprotected", "detected_json", "set_by", "set_at"]);
     expect(columnsOf(store, "pr_tracks")).toEqual([
       "id",
@@ -717,7 +717,7 @@ describe("migration 20: phase_8_foundation", () => {
     db.close();
 
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([62, "removed_workspaces"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([63, "yahoo_drafts"]);
     expect(rerun.prepare("SELECT repo, policy_kind, required_reviews, trust_unprotected FROM repo_policies").all()).toEqual([{ repo: "acme/widgets", policy_kind: "reviews", required_reviews: 2, trust_unprotected: 0 }]);
     expect(rerun.prepare("SELECT repo, number, approvals, merged_by_gate FROM pr_tracks").all()).toEqual([{ repo: "acme/widgets", number: 7, approvals: 0, merged_by_gate: 0 }]);
     expect(rerun.prepare("SELECT kind, status FROM mcp_connections").all()).toEqual([{ kind: "jira", status: "connected" }]);
