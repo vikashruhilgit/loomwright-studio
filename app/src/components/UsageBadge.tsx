@@ -11,6 +11,7 @@ import type { Usage, UsageState, UsageWindow } from "../api/contract";
 import { Badge } from "./Badge/Badge";
 import type { BadgeTone } from "./Badge/Badge";
 import { dateText } from "./format";
+import { WORDS } from "../platform/words";
 import "./UsageBadge.css";
 
 /** Each state in words, as the kernel's `USAGE_STATE_WORDS` (`kernel/src/console/usage-state.ts`), capitalised for a badge. */
@@ -41,10 +42,10 @@ export function lastUsedText(lastUsedAt: string | null, now: Date = new Date()):
   return `last used ${dateText(at, options)}`;
 }
 
-/** The window in words, for a tooltip or a note: "Recent means the last 14 days (proposed default)". */
+/** The window in words, for a tooltip or a note: "Recent means the last 14 days", and where to change it. */
 export function windowText(window: UsageWindow | undefined): string | undefined {
   if (window === undefined || !Number.isInteger(window.days) || window.days < 1) return undefined;
-  return `Recent means the last ${window.days} ${window.days === 1 ? "day" : "days"}${window.set_by === "owner" ? "" : " (proposed default; studio usage-window set <days> changes it)"}`;
+  return `Recent means the last ${window.days} ${window.days === 1 ? "day" : "days"}. Change it in Settings, This ${WORDS.computer}.`;
 }
 
 export interface UsageBadgeProps {

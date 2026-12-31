@@ -99,7 +99,7 @@ describe("Team: usage state and archive (hk-1)", () => {
     const usage = within(card("Ada")).getByTestId("team-card-usage");
     expect(usage.dataset.state).toBe("in_use");
     expect(usage.textContent).toMatch(/^In use · last used (2 Dec|Dec 2)$/);
-    expect(usage.getAttribute("title")).toBe("Recent means the last 14 days (proposed default; studio usage-window set <days> changes it)");
+    expect(usage.getAttribute("title")).toBe("Recent means the last 14 days. Change it in Settings, This Mac.");
 
     fireEvent.click(screen.getByTestId("team-show-archived"));
     await waitFor(() => expect(names()).toEqual(["Wright", "Ada", "Old"]));

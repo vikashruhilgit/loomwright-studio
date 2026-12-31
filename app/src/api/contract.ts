@@ -412,6 +412,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
+  { method: "GET", path: "/usage-window", origin: "d322" },
+  { method: "PUT", path: "/usage-window", origin: "d322" },
   { method: "GET", path: "/health/stuck", origin: "d303" },
   { method: "PUT", path: "/health/stuck", origin: "d303" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -1226,6 +1228,11 @@ export interface UsageWindow {
   readonly days: number;
   readonly set_by: "owner" | "default";
   readonly file_error?: string;
+}
+
+/** `GET` and `PUT /usage-window` (hk-1, a setting since D322): whole days from 1 to 3650. */
+export interface UsageWindowResponse {
+  readonly window: UsageWindow;
 }
 
 export interface PlaybookListing extends Playbook {
@@ -3166,6 +3173,8 @@ export interface ContractRouteMap {
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
   "GET /health/groups": Route<NoQuery, undefined, HealthGroupsResponse>;
+  "GET /usage-window": Route<NoQuery, undefined, UsageWindowResponse>;
+  "PUT /usage-window": Route<NoQuery, { readonly days: number }, UsageWindowResponse>;
   "GET /health/stuck": Route<NoQuery, undefined, HealthStuckResponse>;
   "PUT /health/stuck": Route<NoQuery, HealthStuckBody, HealthStuckResponse>;
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
