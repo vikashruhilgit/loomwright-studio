@@ -256,7 +256,7 @@ for (const c of TIMELINE_CASES) {
     await expect(page.getByRole("list", { name: "Later" }).getByTestId(IDS.entryName)).toHaveText([...c.later]);
     // The shell draws the one heading; the screen's own are h2 and below.
     expect(await page.locator("h1").allTextContents()).toEqual(["Automations"]);
-    await expect(page.getByRole("button", { name: /^Automations/ })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByTestId("sidebar").getByRole("button", { name: "Automations", exact: true })).toHaveAttribute("aria-current", "page");
     if (c.screenshot) await screenshots(page, "populated", testInfo);
   });
 }

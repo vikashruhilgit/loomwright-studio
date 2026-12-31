@@ -1,7 +1,7 @@
 // Automations (D326): one page in place of Playbooks and Schedules & triggers, with four tabs. Overview (`./Home.tsx`) is
 // the page the owner approved; the two screens are whole in their own tabs, ⌘7 and ⌘8 still open them, and so do their
 // old addresses; History is everything that fired. One playbook, trigger or past fire has an address of its own.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { getBridge } from "../../api/bridge";
 import { type Command, commandRegistry } from "../../commands/registry";
@@ -62,6 +62,12 @@ function Automations() {
   const hash = useHash();
   const { tab, id, missed } = parseAutomationsHash(hash);
   const [came, setCame] = useState<CameFrom | undefined>(undefined);
+  // Every page here is in the shell's one scroller: a new one starts at its top. Going back puts the old place back after this.
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroller = root.current?.closest(".content");
+    if (scroller != null) scroller.scrollTop = 0;
+  }, [hash]);
   if (api === undefined) {
     return (
       <div className="automations" data-testid="screen-automations">
@@ -93,7 +99,7 @@ function Automations() {
     page = id === undefined ? <History key={missed === true ? "missed" : "all"} api={api} missed={missed === true} /> : <FireDetail key={id} api={api} id={id} onUp={() => navigate(HISTORY_HASH)} />;
   } else page = <Home api={api} />;
   return (
-    <div className="auto-page">
+    <div ref={root} className="auto-page">
       <Tabs api={api} at={tab} />
       {page}
     </div>

@@ -415,20 +415,22 @@ export function SchedulesScreen({ api, registry = commandRegistry, address }: Sc
     } else body = <Skeleton testId={IDS.loading} what="the schedule" />;
   } else if (nothingScheduled) {
     body = (
-      <div className="schedules-empty" data-testid={IDS.empty}>
-        <h2 className="schedules-title">Nothing is scheduled.</h2>
-        <p>No triggers and no wake-ups. A playbook gets a trigger when you and Wright set one up: a poll, a cron time or a single moment. Studio ships none.</p>
-        <Button
-          variant="primary"
-          onClick={() => {
-            window.location.hash = "#/chat";
-          }}
-          data-testid={IDS.emptyAsk}
-        >
-          Ask Wright to schedule something
-        </Button>
-        {refresh}
-      </div>
+      <>
+        <div className="schedules-empty" data-testid={IDS.empty}>
+          <h2 className="schedules-title">Nothing is scheduled.</h2>
+          <p>No triggers and no wake-ups. A playbook gets a trigger when you and Wright set one up: a poll, a cron time or a single moment. Studio ships none.</p>
+          <Button
+            variant="primary"
+            onClick={() => {
+              window.location.hash = "#/chat";
+            }}
+            data-testid={IDS.emptyAsk}
+          >
+            Ask Wright to schedule something
+          </Button>
+        </div>
+        <div className="schedules-tbar">{refresh}</div>
+      </>
     );
   } else {
     const up = () => {

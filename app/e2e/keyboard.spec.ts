@@ -285,12 +285,18 @@ test("AC4: ? opens the Keyboard map from Tasks, its three tables match the keys,
   await expect(nav.getByRole("button", { name: "Tasks", exact: true })).toHaveClass(/selected/);
   await expect(nav.locator(".nav-item.selected")).toHaveCount(1);
 
-  // "Go to a screen": the sidebar's own labels and keys, in order, and none / palette only for Loomwright and Budget & audit.
+  // "Go to a screen": the sidebar's own labels and keys, in order, and none / palette only for Loomwright, Automations and Budget & audit.
   const sidebarKeys = await nav.getByRole("button").evaluateAll((buttons) =>
     buttons.map((b) => [(b.querySelector(".nav-text")?.textContent ?? "").trim(), (b.querySelector(".nav-key")?.textContent ?? "").trim()]),
   );
   const screensTable = await tableRows(page, KEYMAP.screens);
-  expect(screensTable.map((r) => [r[0], r[1] === "none" ? "" : r[1]])).toEqual(sidebarKeys);
+  // The tabs of Automations (D326) are listed under it; the rest is the sidebar.
+  expect(screensTable.filter((r) => r[0]?.startsWith("Automations: ")).map((r) => [r[0], r[1]])).toEqual([
+    ["Automations: Playbooks", "⌘7"],
+    ["Automations: Schedules & triggers", "⌘8"],
+    ["Automations: History", "none"],
+  ]);
+  expect(screensTable.filter((r) => !r[0]?.startsWith("Automations: ")).map((r) => [r[0], r[1] === "none" ? "" : r[1]])).toEqual(sidebarKeys);
   expect(screensTable.find((r) => r[0] === "Budget & audit")).toEqual(["Budget & audit", "none", "palette only"]);
   expect(screensTable.find((r) => r[0] === "Loomwright")).toEqual(["Loomwright", "none", "palette only"]);
   expect(screensTable.find((r) => r[0] === "Memory")).toEqual(["Memory", "⌘9", "shortcut, or the palette"]);

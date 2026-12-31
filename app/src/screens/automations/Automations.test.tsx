@@ -200,6 +200,18 @@ describe("Yours", () => {
     await waitFor(() => expect((document.activeElement as HTMLElement).dataset.pbOpen).toBe("1"));
   });
 
+  it("a page opened from further down starts at its top", async () => {
+    mount(mine());
+    const opener = within(await row("playbook-1")).getByRole("button");
+    const scroller = opener.closest(".auto-page")!.parentElement!;
+    scroller.classList.add("content");
+    scroller.scrollTop = 400;
+    fireEvent.click(opener);
+    await settle();
+    await screen.findByTestId(PLAYBOOKS_TEST_IDS.detail);
+    expect(scroller.scrollTop).toBe(0);
+  });
+
   it("archiving one from its page goes up to the list and says what happened", async () => {
     mount(mine());
     fireEvent.click(within(await row("playbook-1")).getByRole("button"));
