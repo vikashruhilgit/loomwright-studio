@@ -421,6 +421,7 @@ describe("the groups", () => {
     fireEvent.click(await screen.findByTestId("lw-req-mark-done"));
     const asked = screen.getByRole("dialog");
     expect(asked.textContent).toContain("PR 1258");
+    expect(asked.textContent).toContain("pushes that note to GitHub");
     expect(asked.textContent).not.toMatch(/backlog|--/);
     expect(sent).toEqual([]);
     fireEvent.click(within(asked).getByRole("button", { name: "Mark done" }));
@@ -439,9 +440,10 @@ describe("the groups", () => {
       sent.push(req.body);
       return ok({ path: "a/41.md", problem: null });
     });
-    render(<MarkDone api={fake.bridge} workspace={3} file={file("a/41.md")} title="Fix it" prs={[1258, 1260]} onMarked={() => undefined} />);
+    render(<MarkDone api={fake.bridge} workspace={3} file={file("a/41.md")} title="Fix it" prs={[1258, 1260]} pushes={false} onMarked={() => undefined} />);
     fireEvent.click(screen.getByTestId("lw-req-mark-done"));
     const asked = screen.getByRole("dialog");
+    expect(asked.textContent).not.toContain("GitHub"); // nothing is pushed for a project with no requirements branch
     expect(within(asked).getAllByRole<HTMLInputElement>("radio").map((r) => r.checked)).toEqual([false, false]);
     fireEvent.click(within(asked).getByRole("button", { name: "Mark done" }));
     expect(within(asked).getByRole("alert").textContent).toBe("Pick the PR first.");

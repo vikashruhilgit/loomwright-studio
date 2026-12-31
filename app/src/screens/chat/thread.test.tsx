@@ -1789,9 +1789,17 @@ describe("the owner's own message that waits, or was cut off (D322)", () => {
 
   it("no Send again under one that was sent again already", async () => {
     const cut = message(2, { status: "failed", session_id: 7, detail: "studio_stopped: x #7", text: "Plan my day", reply_text: null });
-    const k = kit({ threads: { wright: thread([cut, message(3, { text: "Plan my day" })]) } });
+    const k = kit({ threads: { wright: thread([cut, { ...message(3, { text: "Plan my day" }), continues: 2 }]) } });
     await renderChat(k);
     await screen.findByText(/^Cut off:/);
     expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+  });
+
+  it("the same words by chance, or other words in answer to it, are no resend: Send again stays", async () => {
+    const cut = message(2, { status: "failed", session_id: 7, detail: "studio_stopped: x #7", text: "status?", reply_text: null });
+    const k = kit({ threads: { wright: thread([cut, { ...message(3, { text: "status?" }), continues: null }, { ...message(4, { text: "never mind" }), continues: 2 }]) } });
+    await renderChat(k);
+    await screen.findByText(/^Cut off:/);
+    expect(screen.getByRole("button", { name: "Send again" })).toBeTruthy();
   });
 });

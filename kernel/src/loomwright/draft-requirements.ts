@@ -196,6 +196,8 @@ export function publishProblem(out: string): string | null {
   if (line === undefined) return null;
   const verdict = line.slice("meta-publish: ".length);
   if (/^(pushed|no_changes|skipped — branch mode off)\b/.test(verdict)) return null;
+  // Its check for private text, before any push: a pull request of a repository that isn't in the project's own list too.
+  if (verdict.startsWith("blocked — scrub hit")) return "closed here, but not published: Loomwright's check for private text stopped it";
   // Loomwright's own retry command is for a terminal; the page's second press does the same. It joins every line it
   // said with "; ": its earlier attempts and what it left alone say nothing about why.
   const said = verdict.replace(/; retry: .*$/, "").replace(/^FAILED — /, "").split("; ");

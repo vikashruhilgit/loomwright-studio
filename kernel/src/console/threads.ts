@@ -202,6 +202,8 @@ interface ThreadKey {
 export interface ThreadMessageFields {
   readonly thread_id: number;
   readonly continuation: Continuation | null;
+  /** The message it answers or sends again; null for a thread's first (D322). */
+  readonly continues: number | null;
   /** The title its session carries (`sessionTitle`), null when the row had no session. */
   readonly session_title: string | null;
   /** What the owner had open when they sent it (`../brain/place.ts`, D216); null for any other message. */
@@ -510,6 +512,7 @@ function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
     ...row,
     thread_id: thread?.thread_id ?? row.id,
     continuation: thread?.continuation ?? null,
+    continues: thread?.continues ?? null,
     session_title: row.session_id === null ? null : sessionTitle(store, row.session_id),
     place: messagePlaceOf(store, row),
     ...(messageSpokenOf(store, row) ? { spoken: true as const } : {}),

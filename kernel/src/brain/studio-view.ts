@@ -251,13 +251,13 @@ function recentMistakes(store: Store, s: Scope, since: string): Read {
   // Its messages that failed (the `detail`); one the owner took back (D322) is none.
   source(
     "message failed",
-    () => store.prepare<[string, string], number>(`SELECT COUNT(*) FROM brain_messages WHERE agent = ? AND status = 'failed' AND detail IS NOT '${TAKEN_BACK}' AND updated_at >= ?`).pluck().get(s.agent, since) ?? 0,
+    () => store.prepare<[string, string, string], number>(`SELECT COUNT(*) FROM brain_messages WHERE agent = ? AND status = 'failed' AND detail IS NOT ? AND updated_at >= ?`).pluck().get(s.agent, TAKEN_BACK, since) ?? 0,
     () =>
       store
-        .prepare<[string, string, number], { at: string; detail: string | null }>(
-          `SELECT updated_at AS at, detail FROM brain_messages WHERE agent = ? AND status = 'failed' AND detail IS NOT '${TAKEN_BACK}' AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?`,
+        .prepare<[string, string, string, number], { at: string; detail: string | null }>(
+          `SELECT updated_at AS at, detail FROM brain_messages WHERE agent = ? AND status = 'failed' AND detail IS NOT ? AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?`,
         )
-        .all(s.agent, since, n)
+        .all(s.agent, TAKEN_BACK, since, n)
         .map((r) => ({ at: r.at, kind: "message failed", why: r.detail ?? "(no detail)" })),
   );
   // The kernel's denies of its sessions' tool calls, leaving out the ones that are not mistakes.

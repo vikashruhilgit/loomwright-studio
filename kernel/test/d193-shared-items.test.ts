@@ -16,6 +16,7 @@ import type { GitHubMergedPull, GitHubMergedPullReads } from "../src/integration
 import { builtBy, readBuilt, readBuiltAfterBoard, requirementNames } from "../src/loomwright/built-evidence.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
 import { ITEM_REFRESH_FILE, ITEM_REFRESH_MIN_MS, ITEM_REFRESH_WAIT_MS, isItemRefreshWrite, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../src/loomwright/item-refresh.js";
+import { publishProblem } from "../src/loomwright/draft-requirements.js";
 import { markRequirementDone } from "../src/loomwright/mark-done.js";
 import { UPDATE_HOLD_FILE } from "../src/loomwright/plugin-update.js";
 import { readReportResults } from "../src/loomwright/reports.js";
@@ -184,6 +185,8 @@ describe("a file's facts", () => {
     expect(await markRequirementDone(deps, 3, file, 9)).toEqual({ ok: true, problem: null });
     expect(calls).toEqual([["backlog-stamp", file, "done", "--pr", "https://github.com/o/r/pull/9", "--root", path, "--confirm"]]);
     expect(await markRequirementDone(deps, 3, file, 9)).toMatchObject({ ok: false, error: "already_done" });
+    // What 19.5.2 prints when the link's repository isn't in the project's allow list (probed 2026-12-31).
+    expect(publishProblem(`backlog-stamp: stamped ${file} — done\nbacklog-stamp: meta-publish: blocked — scrub hit (nothing pushed; files kept locally)\n`)).toBe("closed here, but not published: Loomwright's check for private text stopped it");
     expect(store.prepare("SELECT payload_json FROM events WHERE kind = 'requirement_marked_done'").pluck().all()).toEqual([JSON.stringify({ workspace: 3, path: file, pr: 9, published: true })]);
   });
 

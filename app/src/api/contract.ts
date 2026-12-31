@@ -1784,6 +1784,8 @@ export interface ThreadMessageFields {
   readonly thread_id?: number;
   /** How its session continued the thread; null for a first message, or before a session starts. */
   readonly continuation?: "resumed" | "replayed" | null;
+  /** The message it answers or sends again; null for a thread's first (D322). */
+  readonly continues?: number | null;
   /** The title its session carries; null when it had no session. */
   readonly session_title?: string | null;
   /** D216: what the owner had open when they sent it; null for any other message. */

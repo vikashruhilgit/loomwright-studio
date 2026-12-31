@@ -158,7 +158,7 @@ describe("the threads part against the app contract", () => {
     expect(Object.keys(body)).toEqual(["items", "next_before", "pending_approvals", "thread_summarize_hint_tokens", "threads"]);
     const [message, event] = body.items as [Item, Item];
     const fields = ["type", ...contractInterfaceFields("BrainMessage"), ...contractInterfaceFields("ThreadMessageFields")];
-    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title", "place", "spoken", "written_by_studio", "between"]);
+    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "continues", "session_title", "place", "spoken", "written_by_studio", "between"]);
     // `spoken` is only on a message the owner said out loud (D216), `between` on one from another agent (D273), `written_by_studio` on one a button wrote (D322).
     expect(contractInterfaceFields("BetweenAgents")).toEqual(["asked_in", "into", "finished"]);
     expect(contractInterfaceFields("ChatName")).toEqual(["agent", "thread", "title"]);

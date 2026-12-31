@@ -766,7 +766,7 @@ function AgentThread({ api, agent, roster, approvals, archived = false }: AgentT
                 <OwnMessage
                   api={api}
                   item={row}
-                  sentAgain={items.some((later) => later.type === "message" && later.id > row.id && later.source === "ask" && later.text === row.text)}
+                  sentAgain={items.some((later) => later.type === "message" && later.source === "ask" && later.continues === row.id && later.text === row.text)}
                   onTakenBack={(back) => {
                     // In front of what was typed since: nothing of the owner's is lost.
                     setText((typed) => (typed.trim() === "" ? back.text : `${back.text}\n\n${typed}`));

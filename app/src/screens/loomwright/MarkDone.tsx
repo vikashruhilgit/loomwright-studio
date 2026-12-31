@@ -9,7 +9,7 @@ import { replyFailed } from "../schedules/model";
 import { safe } from "../settings/model";
 import { markRequirementDone } from "./requirements-api";
 
-export function MarkDone({ api, workspace, file, title, prs, onMarked }: { readonly api: StudioBridge; readonly workspace: number; readonly file: RequirementFile; readonly title: string; readonly prs: readonly number[]; readonly onMarked: () => void }) {
+export function MarkDone({ api, workspace, file, title, prs, pushes, onMarked }: { readonly api: StudioBridge; readonly workspace: number; readonly file: RequirementFile; readonly title: string; readonly prs: readonly number[]; readonly pushes: boolean; readonly onMarked: () => void }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
@@ -49,7 +49,7 @@ export function MarkDone({ api, workspace, file, title, prs, onMarked }: { reado
         <Dialog
           kind="decision"
           title="Mark this item done?"
-          description={`Loomwright notes in "${title}" that ${pr === undefined ? "the PR you pick" : `PR ${pr}`} built it, and pushes that note to GitHub. Runs then leave the item out. Studio doesn't check the code, so look at the PR first.`}
+          description={`Loomwright notes in "${title}" that ${pr === undefined ? "the PR you pick" : `PR ${pr}`} built it${pushes ? ", and pushes that note to GitHub" : ""}. Runs then leave the item out. Studio doesn't check the code, so look at the PR first.`}
           action={{ label: "Mark done", onAction: () => void mark() }}
           onCancel={() => setAsking(false)}
         >

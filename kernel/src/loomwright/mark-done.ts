@@ -2,7 +2,7 @@
 //
 // The stamp is Loomwright's own command, as for a draft that became a requirement (D195): `automate-helpers.sh
 // backlog-stamp <item> done --pr <url> --confirm`. In branch mode it pulls the meta branch first and publishes the item
-// itself. Studio writes no requirement file. Checked against Loomwright 19.5.2.
+// itself. Studio writes no requirement file. Probed with Loomwright 19.5.2 (docs/OPEN_QUESTIONS.md, D322).
 //
 // - The pull request is the evidence, so it must be one that the item's own row names now: the merged one whose text says
 //   it builds the item, or one that Loomwright's item list gives as a candidate.
