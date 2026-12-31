@@ -51,6 +51,9 @@ export function frontOf(tab: OwnTab, tabs: readonly OwnTab[]): Front {
   };
 }
 
+/** What the page's part says of Studio not asking there. */
+export const neverLine = ({ never }: KeptTabsState, host: string): "" | "lost" | "never" => (never === "unreadable" ? "lost" : never?.includes(host) === true ? "never" : "");
+
 /** What it brings along, each only where it does. */
 function Brings({ front, kept }: { readonly front: Front; readonly kept: KeptTabsState }): ReactNode {
   return (
@@ -72,17 +75,16 @@ function Brings({ front, kept }: { readonly front: Front; readonly kept: KeptTab
  * The page in front, at the top of the box under the key. Everything below it stands where it stood, whatever a page does: `front` is as
  * the owner was shown it, and once the page has changed, this says so at the same height until they ask for it.
  */
-export function ThisSite({ tab, front, changed, onShow, kept, busy, off, press }: { readonly tab: number; readonly front: Front; readonly changed: boolean; readonly onShow: () => void; readonly kept: KeptTabsState; readonly busy: string | undefined; readonly off: boolean; readonly press: (action: KeptTabsAction) => void }) {
+export function ThisSite({ tab, front, changed, height, onShow, kept, busy, off, press }: { readonly tab: number; readonly front: Front; readonly changed: boolean; /** Outlives this part, which goes while the owner is asked about signing out of everything. */ readonly height: { current: number | undefined }; readonly onShow: () => void; readonly kept: KeptTabsState; readonly busy: string | undefined; readonly off: boolean; readonly press: (action: KeptTabsAction) => void }) {
   const { host } = front;
   const part = useRef<HTMLElement>(null);
-  const height = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (!changed) height.current = part.current?.getBoundingClientRect().height;
   });
   if (changed)
     return (
       <section ref={part} className="sign-ins-here sign-ins-changed" aria-label="This page" style={{ height: height.current }}>
-        <p>
+        <p role="status">
           This page has changed.{" "}
           <button type="button" className="sign-ins-link" onClick={onShow}>
             Show it
@@ -99,7 +101,8 @@ export function ThisSite({ tab, front, changed, onShow, kept, busy, off, press }
         </div>
       </section>
     );
-  const lost = kept.never === "unreadable";
+  const never = neverLine(kept, host);
+  const lost = never === "lost";
   return (
     <section ref={part} className="sign-ins-here" aria-label="This page">
       <div className="sign-ins-one">
@@ -116,7 +119,7 @@ export function ThisSite({ tab, front, changed, onShow, kept, busy, off, press }
       </div>
       <div className="sign-ins-brings">
         <Brings front={front} kept={kept} />
-        {lost || kept.never?.includes(host) === true ? (
+        {never !== "" ? (
           <p>
             {lost ? `Studio can't read your list of "Never" sites, so it asks nowhere.` : "Studio doesn't ask here after a sign-in."}{" "}
             <button type="button" className="sign-ins-link" disabled={off} onClick={() => press({ do: "ask-again", tab, host })}>
@@ -148,7 +151,8 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
   /** The keyboard was in the question, which is about to go. */
   const leave = (): void => {
     notNow();
-    (button.current ?? document.querySelector<HTMLElement>(".page-more"))?.focus();
+    // Not out of the page, where the owner may be typing by now.
+    if (document.hasFocus()) (button.current ?? document.querySelector<HTMLElement>(".page-more"))?.focus();
   };
   useEffect(() => {
     came.current = performance.now();

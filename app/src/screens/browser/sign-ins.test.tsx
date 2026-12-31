@@ -225,18 +225,62 @@ describe("the list", () => {
     for (const tabs of ways) {
       acts(() => tell({ tabs, open: 1 }));
       const part = box().querySelector<HTMLElement>(".sign-ins-here");
-      expect([part?.textContent, part?.style.height !== "", rows(), button("Sign out of oldmill.example").disabled]).toEqual(["This page has changed. Show it", true, before, false]);
+      expect([part?.textContent, part?.style.height !== "", rows()]).toEqual(["This page has changed. Show it", true, before]);
+      // Also when it changes back: what stood there may be drawn otherwise by now.
       acts(() => tell({ tabs: [NEWS], open: 1 }));
+      expect([box().querySelector(".sign-ins-here")?.textContent, rows(), button("Sign out of oldmill.example").disabled]).toEqual(["This page has changed. Show it", before, true]);
+      await press("Show it");
       expect(box().querySelector(".sign-ins-here")?.textContent).toBe(first);
+      await aSecond();
     }
     acts(() => tell({ tabs: ways[0] as readonly OwnTab[], open: 1 }));
     await press("Show it");
     expect([said().includes("such as Google"), document.activeElement, button("Sign out of oldmill.example").disabled, button("Stay signed in to morningnews.example").disabled]).toEqual([true, box(), true, true]);
+  }, 20_000);
+  it("a page can't keep the rows' buttons waiting by changing on and on, also where Studio never asks", async () => {
+    await look(NEWS, { ...OPEN, never: ["morningnews.example"] }, [NEWS]);
+    vi.useFakeTimers();
+    const off: boolean[] = [];
+    for (let n = 0; n < 12; n += 1) {
+      const other = n % 2 === 0;
+      kept = { ...OPEN, never: other ? [] : ["morningnews.example"] };
+      await acts(async () => void (tell({ tabs: [other ? { ...NEWS, address: "https://b.morningnews.example/" } : NEWS], open: 1 }), await vi.advanceTimersByTimeAsync(700)));
+      off.push(button("Sign out of oldmill.example").disabled);
+    }
+    expect(off.slice(2)).toEqual(Array.from({ length: 10 }, () => false));
   });
-  it("a page that comes to an ordinary site only now has no part in the box before it is opened again", async () => {
+  it("the page's part keeps its height through the question about everything, and the keyboard stays in the box", async () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 388, 91));
+    await look(NEWS, OPEN, [NEWS]);
+    button("Stay signed in to morningnews.example").focus();
+    await press("Sign out of everything…");
+    acts(() => tell({ tabs: [{ ...NEWS, address: "https://b.morningnews.example/" }], open: 1 }));
+    await press("Cancel");
+    expect(box().querySelector<HTMLElement>(".sign-ins-here")?.style.height).toBe("91px");
+    await press("Show it");
+    await aSecond();
+    button("Stay signed in to b.morningnews.example").focus();
+    acts(() => tell({ tabs: [NEWS], open: 1 }));
+    expect(document.activeElement).toBe(box());
+  });
+  it("a page that comes only now is offered below the list", async () => {
     await look(FERN);
     acts(() => tell({ tabs: [NEWS, { ...tab(2, "https://elsewhere.example/") }], open: 2 }));
-    expect(box().querySelector(".sign-ins-here")).toBeNull();
+    expect([box().querySelector(".sign-ins-here"), box().querySelector("ul")?.nextElementSibling?.textContent]).toEqual([null, "This page has changed. Show it"]);
+    await press("Show it");
+    expect(button("Stay signed in to elsewhere.example").disabled).toBe(true);
+  });
+  it("shows no other site as the one that is being kept", async () => {
+    const ASKS = { ...NEWS, offer: "morningnews.example" };
+    const BANK = tab(3, "https://bank.example/");
+    await draw(ASKS, OPEN, [ASKS, BANK]);
+    await aSecond();
+    later();
+    fireEvent.click(within(page.getByTestId("stay-offer")).getByRole("button", { name: "Stay signed in" }));
+    acts(() => tell({ tabs: [ASKS, BANK], open: 3 }));
+    fireEvent.click(key());
+    await settle();
+    expect([did.length, button("Stay signed in to bank.example").getAttribute("aria-busy"), button("Stay signed in to bank.example").disabled]).toEqual([1, null, true]);
   });
   it("the second click of a double click presses nothing", async () => {
     await look(NEWS);

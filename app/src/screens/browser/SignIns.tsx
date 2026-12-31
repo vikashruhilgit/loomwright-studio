@@ -12,7 +12,7 @@ import { FINGER, HIDDEN } from "./glyphs";
 import { KEY, LIST, LOCK, anyKept, lookAgain, popupAt, popupGone, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
 import { siteOf, useOwnTabs } from "./own-tabs";
 import { onlyFirst, usePressBeside, useUnread } from "./popup";
-import { Letter, ThisSite, frontOf } from "./StaySignedIn";
+import { Letter, ThisSite, frontOf, neverLine } from "./StaySignedIn";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -76,10 +76,19 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
   const here = tab.kept !== true && front.host !== "" && !sites.some(({ name }) => siteAt(`https://${name}/`) === siteAt(tab.address));
   const now = here ? JSON.stringify(front) : "";
   const turn = `${locked} ${mine === undefined}`;
-  const [taken, setTaken] = useState({ now, front, turn });
+  /** `changed`: the page has changed since, and stays so for the owner until they ask, also if it changes back. `asked`: how often they did. */
+  const [taken, setTaken] = useState({ now, front, turn, changed: false, asked: 0 });
   // Only the owner makes a tab a kept one.
-  if (taken.turn !== turn || (tab.kept === true && taken.now !== "" && mine === undefined)) setTaken(mine === undefined ? { now, front, turn } : { ...taken, turn });
+  if (taken.turn !== turn || (tab.kept === true && taken.now !== "" && mine === undefined)) setTaken(mine === undefined ? { ...taken, now, front, turn, changed: false } : { ...taken, turn });
+  else if (mine === undefined && taken.now !== "" && taken.now !== now && !taken.changed) setTaken({ ...taken, changed: true });
+  const showNow = (): void => {
+    box.current?.focus();
+    setTaken({ now, front, turn, changed: false, asked: taken.asked + 1 });
+  };
+  /** How high the page's part was drawn last. */
+  const height = useRef<number | undefined>(undefined);
   const { host } = taken.front;
+  const part = taken.now === "" || taken.changed ? "" : neverLine(kept, host);
   const some = anyKept(kept);
   const leaving = work.leaving === true;
   const any = work.busy !== undefined || leaving;
@@ -102,7 +111,7 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
   // The pressed button may be gone with the answer, and the keyboard with it.
   useEffect(() => {
     if (!any && document.activeElement === document.body) box.current?.focus();
-  }, [any, said, locked, sites]);
+  }, [any, said, locked, sites, taken]);
 
   const press = (action: KeptTabsAction): void => {
     // The pressed button is about to be disabled, and would take the keyboard with it.
@@ -112,7 +121,7 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
   };
   const waits = any && mine === undefined;
   // Whatever moves the rows can bring another site under the mouse, and "Lock now" comes where "Unlock" was.
-  const moved = useUnread(JSON.stringify([sites.map(({ name }) => name), taken.now, kept.ready, kept.never, waits, work.said?.at]));
+  const moved = useUnread(JSON.stringify([sites.map(({ name }) => name), taken.now, taken.changed, taken.asked, kept.ready, part, waits, work.said?.at]));
   const turned = useUnread(String(locked));
 
   return (
@@ -146,7 +155,7 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
         </div>
       ) : (
         <>
-          {taken.now === "" ? null : <ThisSite tab={tab.id} front={taken.front} changed={mine === undefined && taken.now !== now} onShow={() => (box.current?.focus(), setTaken({ now, front, turn }))} kept={kept} busy={mine?.action.do} off={any || moved || turned} press={press} />}
+          {taken.now === "" ? null : <ThisSite tab={tab.id} front={taken.front} changed={taken.changed} height={height} onShow={showNow} kept={kept} busy={mine?.from?.tab?.id === tab.id ? mine.action.do : undefined} off={any || moved || turned} press={press} />}
           {some ? <div className="sign-ins-top">
             <div>
               <h2>{locked ? "Sign-ins are locked" : "Sign-ins"}</h2>
@@ -175,6 +184,15 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
               ))}
             </ul>
           )}
+          {/* Below the list, where it moves no row. */}
+          {taken.now === "" && now !== "" && mine === undefined ? (
+            <p className="sign-ins-later" role="status">
+              This page has changed.{" "}
+              <button type="button" className="sign-ins-link" onClick={showNow}>
+                Show it
+              </button>
+            </p>
+          ) : null}
           <footer>
             <span>
               <Glyph className="sign-ins-eye">{HIDDEN}</Glyph>

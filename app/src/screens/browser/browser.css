@@ -517,7 +517,13 @@
   color: var(--ink-secondary);
   font-size: 12px;
 }
-.sign-ins-changed .sign-ins-link {
+.sign-ins-later {
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+:is(.sign-ins-changed, .sign-ins-later) .sign-ins-link {
   color: var(--accent);
 }
 /* Many sites scroll, and what stands above and below them stays. */
