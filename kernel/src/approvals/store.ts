@@ -1139,6 +1139,12 @@ export const SETUP_PRESS_ONLY = "only the owner's press on Approve on this card 
 
 /** The payload `source` of the question which model reads the pages of a browser task (D319, `../browser/model-question.ts`). */
 export const BROWSER_MODEL_CARD_SOURCE = "browser-model" as const;
+/** Whether a card asks to stop a process that looks stuck (D318). Its older neighbour, the Kill… of a leftover, may be answered elsewhere too. */
+const isStuckStop = (row: Pick<ApprovalRow, "payload_json">): boolean => {
+  const payload = parsed(row.payload_json) as { source?: unknown; stuck?: unknown } | null;
+  return payload?.source === HEALTH_KILL_CARD_SOURCE && payload.stuck === true;
+};
+
 const isModelQuestion = (row: Pick<ApprovalRow, "requesting_session" | "payload_json">): boolean => row.requesting_session === null && (parsed(row.payload_json) as { source?: unknown } | null)?.source === BROWSER_MODEL_CARD_SOURCE;
 
 /** Whether a payload is an email card's. */
@@ -1319,6 +1325,9 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     }
     if (isModelQuestion(row) ? decision !== "deny" && (input.modelPicked === undefined || decision !== "once" || by !== OWNER || input.client !== "app") : input.modelPicked !== undefined) {
       throw new ApprovalError("invalid_approval", "the owner picks the model on this card in the Studio app; a plain yes doesn't say which");
+    }
+    if (isStuckStop(row) && decision !== "deny" && (by !== OWNER || input.client !== "app" || input.via !== undefined || input.answeredBy !== undefined)) {
+      throw new ApprovalError("invalid_approval", "only the owner's press on this card in the Studio app stops the process");
     }
     // Read only: the held call, so the owner's mode and owner_grant are checked before a single write (a refusal decides nothing).
     const requested = requestedEvent(store, id);

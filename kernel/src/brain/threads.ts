@@ -489,7 +489,10 @@ export function summaryRequestOf(store: Store, messageId: number): number | unde
   return positiveId((step.result as { thread?: unknown } | null | undefined)?.thread);
 }
 
-/** Whether a button of a thread wrote row `messageId`'s words, not the owner: a summary request, or Start fresh's first message (D322). */
+/**
+ * Whether a button of a thread wrote row `messageId`: a summary request, or Start fresh's first message (D322). That one counts with
+ * words of the owner's too: its old thread already points to it, and can't be started fresh twice.
+ */
 export function writtenByStudio(store: Store, messageId: number): boolean {
   return summaryRequestOf(store, messageId) !== undefined || threadLinks(store, messageId)?.continued_from != null;
 }

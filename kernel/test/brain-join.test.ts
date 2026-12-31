@@ -351,6 +351,10 @@ describe("a message taken back before its answer begins (D322)", () => {
     await post("/pause", {});
     const summary = await post(`/threads/wright/${id}/summarize`, {});
     expect(await take(summary.body.message_id as number)).toMatchObject({ status: 409, body: { error: "not_yours" } });
+    // Start fresh with words of the owner's: the old thread already points to it, and can't be started fresh twice.
+    const fresh = await post(`/threads/wright/${id}/start-fresh`, { summary: "Two calls are due.", text: "Go on with the second." });
+    expect(fresh.status).toBe(202);
+    expect(await take(fresh.body.message_id as number)).toMatchObject({ status: 409, body: { error: "not_yours" } });
     expect((await take(9_999)).status).toBe(404);
     expect((await take(0)).status).toBe(400);
   });

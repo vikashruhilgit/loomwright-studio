@@ -123,7 +123,7 @@ const cards = () => store.prepare("SELECT count(*) FROM approvals").pluck().get(
 async function decided(decision: "once" | "deny"): Promise<number> {
   const a = await ask();
   if (!a.ok) throw new Error(a.message);
-  decideApproval(store, { id: a.approval_id, decision, by: "owner" }, new Date(w.now));
+  decideApproval(store, { id: a.approval_id, decision, by: "owner", client: "app" }, new Date(w.now));
   return a.approval_id;
 }
 /** Why there is no card, or "offered". */
@@ -163,8 +163,8 @@ describe("the card", () => {
     w.run(12);
     const a = await ask();
     const id = a.ok ? a.approval_id : 0;
-    expect(() => decideApproval(store, { id, decision: "always", by: "owner" }, new Date(w.now))).toThrow();
-    decideApproval(store, { id, decision: "once", by: "owner" }, new Date(w.now));
+    expect(() => decideApproval(store, { id, decision: "always", by: "owner", client: "app" }, new Date(w.now))).toThrow();
+    decideApproval(store, { id, decision: "once", by: "owner", client: "app" }, new Date(w.now));
     await settle();
     w.procs.splice(0);
     await settle();
@@ -173,6 +173,31 @@ describe("the card", () => {
     expect(await ask()).toMatchObject({ ok: true, deduped: false });
     await settle();
     expect(w.signals).toEqual(["SIGTERM 4001"]);
+  });
+});
+
+describe("who can say yes", () => {
+  it("only the owner's press in the Studio app; a no is taken from anywhere", async () => {
+    w.add();
+    w.run(12);
+    const a = await ask();
+    const id = a.ok ? a.approval_id : 0;
+    const yes = { id, decision: "once", by: "owner", client: "app" } as const;
+    const others = [
+      { ...yes, client: undefined },
+      { ...yes, client: "cli" },
+      { ...yes, client: "telegram" },
+      { ...yes, client: "session" },
+      { ...yes, by: "manager" },
+      { ...yes, via: "voice" as const },
+      { ...yes, via: "recommended" as const },
+    ];
+    for (const { client, ...other } of others) expect(() => decideApproval(store, { ...other, ...(client === undefined ? {} : { client }) }, new Date(w.now)), JSON.stringify({ client, ...other })).toThrow("in the Studio app");
+    expect(getApproval(store, id)?.status).toBe("pending");
+    await settle();
+    expect(w.signals).toEqual([]);
+    decideApproval(store, { id, decision: "deny", by: "owner" }, new Date(w.now));
+    expect(getApproval(store, id)?.status).toBe("denied");
   });
 });
 

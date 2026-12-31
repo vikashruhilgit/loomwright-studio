@@ -99,9 +99,9 @@ function cleanupLink(workspaceId: number | null): string {
 }
 
 /** Optimise: leftovers first (their kill is on their row), then storage, measured on the owner's press. */
-export function Optimise({ api, reading, home }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined }) {
+export function Optimise({ api, processes, home }: { readonly api: StudioBridge; readonly processes: readonly HealthProcess[]; readonly home: string | undefined }) {
   const [state, setState] = useState<StorageState>({ kind: "unmeasured" });
-  const leftovers = reading.processes.filter((p) => p.kill.offered);
+  const leftovers = processes.filter((p) => p.kill.offered);
   const measure = (): void => {
     const fresh = state.kind === "measured";
     setState({ kind: "measuring", ...(state.kind === "measured" ? { last: state.storage } : {}) });
