@@ -141,7 +141,7 @@ const ownTabs: Pick<StudioBridge, "ownTabs"> = {
   ownTabs: {
     get: () => ipcRenderer.invoke(CHANNELS.ownTabsGet) as Promise<OwnTabsState>,
     act: (action: OwnTabsAction) => ipcRenderer.invoke(CHANNELS.ownTabsAct, action) as Promise<void>,
-    place: (place: WindowPlace | null, cover: PageCover, corner?: true) => ipcRenderer.invoke(CHANNELS.ownTabsPlace, place, cover, corner) as Promise<boolean>,
+    place: (place: WindowPlace | null, cover: PageCover, corner?: true, findFree?: boolean) => ipcRenderer.invoke(CHANNELS.ownTabsPlace, place, cover, corner, findFree) as Promise<boolean>,
     read: (tab: number, address: string) => ipcRenderer.invoke(CHANNELS.ownTabsRead, tab, address) as Promise<OwnPageText>,
     still: (tab: number, address: string) => ipcRenderer.invoke(CHANNELS.ownTabsStill, tab, address) as Promise<OwnPageStill>,
     zoom: () => webFrame.getZoomFactor(),

@@ -6163,6 +6163,8 @@ export interface OwnTabsState {
   readonly keyboard: boolean;
   /** The tab whose page is kept in a corner of the other screens (D307), and whether its sound is off. Missing while there is none. */
   readonly corner?: { readonly tab: number; readonly muted: boolean };
+  /** Where Find's box lies, in the window's own points. Missing while it isn't open. */
+  readonly find?: WindowPlace;
 }
 export type OwnTabsAction =
   | { readonly do: "new" | "wright" }
@@ -6171,6 +6173,8 @@ export type OwnTabsAction =
   | { readonly do: "open"; readonly tab: number; readonly words: string }
   /** One step larger or smaller, or back to 100%. For this tab alone (D314). */
   | { readonly do: "zoom"; readonly tab: number; readonly way: "in" | "out" | "reset" }
+  /** Opens Find's box over the open tab's page, or gives it the keyboard (D315). What is typed there goes past the window. */
+  | { readonly do: "find"; readonly tab: number }
   /** Opens the page's address in the owner's own browser. `address` is the one the owner sees, so that another can't take its place under the press. */
   | { readonly do: "outside"; readonly tab: number; readonly address: string }
   /** The window that was held back. `site` is the one the owner saw, so that another can't take its place under the press. */
@@ -6215,7 +6219,7 @@ export interface OwnTabsBridge {
   get(): Promise<OwnTabsState>;
   act(action: OwnTabsAction): Promise<void>;
   /** Where the open tab's page goes, or null, and what lies over that place. Answers whether the page is there. `corner`: the place of the page in the corner. */
-  place(place: WindowPlace | null, cover: PageCover, corner?: true): Promise<boolean>;
+  place(place: WindowPlace | null, cover: PageCover, corner?: true, findFree?: boolean): Promise<boolean>;
   /** Reads the open tab's page once, for the owner to see, if it is still the one at `address`. Never a kept tab's. Optional: a window without it offers only the address. */
   read?(tab: number, address: string): Promise<OwnPageText>;
   /** A picture of the open tab's page as it is in sight, and its parts, under the same conditions. */
