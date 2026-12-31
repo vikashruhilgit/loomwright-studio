@@ -3098,6 +3098,7 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     const view = window.views[1];
     browser.put(PLACE, "none", undefined, false);
     expect(window.views).toEqual(["find", "studio", view]);
+    expect(window.webContents.focused).toBe(1);
     browser.put(PLACE, "none", undefined, true);
     expect(window.views).toEqual(["studio", view, "find"]);
     box.events.act({ do: "end" });
@@ -3111,9 +3112,10 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     const contents = await searched();
     box.type("table");
     const found = (x: number, y: number, more: object = {}): void => void contents.emit("found-in-page", {}, { requestId: contents.asks, activeMatchOrdinal: 1, matches: 2, finalUpdate: true, selectionArea: { x, y, width: 40, height: 20 }, ...more });
-    const press = (): boolean => {
+    const frame = window.getContentBounds();
+    const press = (at = [frame.x + 740, frame.y + 50]): boolean => {
       let taken = false;
-      contents.emit("before-mouse-event", { preventDefault: () => (taken = true) }, { type: "mouseDown", button: "left" });
+      contents.emit("before-mouse-event", { preventDefault: () => (taken = true) }, { type: "mouseDown", button: "left", globalX: at[0], globalY: at[1] });
       contents.emit("input-event", {}, { type: "mouseUp", button: "left" });
       return !taken;
     };
@@ -3127,7 +3129,10 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     expect([box.at, press()]).toEqual([usual, true]);
     now += 600;
     await vi.waitFor(() => expect(box.at).not.toEqual(usual), 1_500);
-    expect(press()).toBe(false);
+    // Only there, and the box keeps the keyboard.
+    const { focused } = box;
+    expect([press(), press([frame.x + 300, frame.y + 300]), press([])]).toEqual([false, true, false]);
+    expect(box.focused).toBe(focused + 2);
     now += 600;
     expect(press()).toBe(true);
     // None so far is no answer yet.
@@ -3136,7 +3141,7 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     expect(box.at).toEqual(aside);
     box.events.pressed();
     box.events.act({ do: "end" });
-    expect(press()).toBe(false);
+    expect([press([frame.x + 900, frame.y + 50]), press([frame.x + 600, frame.y + 50])]).toEqual([true, false]);
     now += 600;
     expect(press()).toBe(true);
     vi.restoreAllMocks();

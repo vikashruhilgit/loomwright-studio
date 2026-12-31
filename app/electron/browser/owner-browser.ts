@@ -392,8 +392,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   let dialog = false;
   /** When the owner last pressed a mouse button in it. */
   let boxPressedAt = -Infinity;
-  /** Until then the page takes no press: the box just went from where the owner may be clicking. */
-  let boxLeftUntil = -Infinity;
+  /** Where it just was: until then the page takes no press there, because the owner may still be clicking. */
+  let boxLeft: { readonly at: Rectangle; readonly until: number } | undefined;
   let boxMoves: ReturnType<typeof setTimeout> | undefined;
   /** The box had the keyboard when the window lost it. */
   let boxHeld = false;
@@ -856,11 +856,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   function endFinding(unasked: boolean): void {
     if (finding === undefined) return;
     const page = byId(finding.tab)?.page;
+    // The second press on its × is not for the page.
+    if (boxAt !== undefined && performance.now() < boxPressedAt + HOLD_MS) leftFrom(boxAt);
     finding = boxAt = undefined;
     boxHeld = false;
     clearTimeout(boxMoves);
-    // The second press on its × is not for the page.
-    if (performance.now() < boxPressedAt + HOLD_MS) boxLeftUntil = performance.now() + HOLD_MS;
     endFind(page);
     if (keyboard === "find") {
       if (!unasked && page !== undefined && shown?.view === page.view && !shown.covered && !shown.small && !page.contents.isDestroyed() && studio()?.isFocused() === true) page.contents.focus();
@@ -893,6 +893,17 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     page.find.request = page.contents.findInPage(finding.words, { forward: way !== "back", findNext: !on });
     tellBox();
   }
+  const leftFrom = (at: Rectangle): void => void (boxLeft = { at, until: performance.now() + HOLD_MS });
+  /** Whether a press in a page is one for the box, which was there a moment ago. */
+  function meantForBox({ globalX, globalY }: MouseInputEvent): boolean {
+    const window = studio();
+    if (boxLeft === undefined || performance.now() >= boxLeft.until || window === undefined || window.isDestroyed()) return false;
+    // On the screen, because a frame of another site counts from its own corner.
+    if (globalX === undefined || globalY === undefined) return true;
+    const [frame, { at }] = [window.getContentBounds(), boxLeft];
+    const [x, y] = [globalX - frame.x - at.x, globalY - frame.y - at.y];
+    return x >= 0 && y >= 0 && x < at.width && y < at.height;
+  }
   /** `again`: the page was just put on top. */
   function putBox(window: StudioWindow, page: Rectangle, again: boolean): void {
     if (finding === undefined) return;
@@ -905,7 +916,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       else {
         const right = window.getContentBounds().width;
         const [was, will] = [findPlace(page, right, zoom, finding.aside), findPlace(page, right, zoom, finding.match)];
-        if (was.x !== will.x || was.y !== will.y) boxLeftUntil = performance.now() + HOLD_MS;
+        if (was.x !== will.x || was.y !== will.y) leftFrom(was);
         finding.aside = finding.match;
       }
     }
@@ -981,11 +992,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     });
     // Asked before the page gets it, too: `input-event` tells neither of a frame of another site nor of a key that Studio takes.
     const inUse = (): void => void (live() && tab.store === stores.kept && used());
-    contents.on("before-mouse-event", (event, { type, button }) => {
+    contents.on("before-mouse-event", (event, mouse) => {
+      const { type, button } = mouse;
       if (isSmall(page)) return void (WATCHES.test(type) || event.preventDefault());
-      if (type === "mouseDown" && performance.now() < boxLeftUntil) {
+      if (type === "mouseDown" && meantForBox(mouse)) {
         page.down = "before";
-        return event.preventDefault();
+        event.preventDefault();
+        // A press can bring the page the keyboard, even if the page never hears of it.
+        if (finding !== undefined && !boxCovered) box?.is.focus();
+        return;
       }
       inUse();
       if (type === "mouseDown") {
@@ -1577,7 +1592,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       const there = settle() && shown?.small === false;
       // The owner went there, so what they press is meant for this screen.
       if (back) uncovered = undefined;
-      if (cover === "dialog" && keyboard !== "studio") giveKeyboardBack(true);
+      // Nobody types into what they don't see.
+      if ((dialog && keyboard !== "studio") || (findFree === false && keyboard === "find")) giveKeyboardBack(true);
       return there;
     },
     read: async (id, address) => (await ofPage(id, address, (page, limit) => limit(asked(page, PAGE_TEXT_SCRIPT)), (raw, after) => cleanPageText(raw, after))) as OwnPageText,
