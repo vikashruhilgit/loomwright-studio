@@ -9,15 +9,36 @@ import { basename } from "node:path";
 import { held } from "../loop/holds.js";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcess, ExecFileException, ExecFileOptionsWithStringEncoding, ExecFileSyncOptions, ExecFileSyncOptionsWithStringEncoding, SpawnOptions } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 
-/** The starter, or `undefined` on a computer without a second user. A parameter below only for the tests. */
+const STARTER = "/opt/studio/as-work";
+/** Studio's own Linux: this very kernel lies in its folder there. So it is known also when the starter is gone. */
+const inStudiosLinux = (): boolean => fileURLToPath(import.meta.url).startsWith("/opt/studio/");
+
+/**
+ * The starter, or `undefined` on a computer without a second user. In Studio's Linux it is named also when it is missing:
+ * whatever goes through it then fails, and nothing runs as the kernel's own user. A parameter below only for the tests.
+ */
 export function workStarter(): string | undefined {
-  const path = "/opt/studio/as-work";
-  return process.platform === "linux" && existsSync(path) ? path : undefined;
+  return process.platform === "linux" && (inStudiosLinux() || existsSync(STARTER)) ? STARTER : undefined;
+}
+
+/** Why nothing can be started through the starter, for the owner; `undefined` when it is as it should be, or there is no second user. */
+export function starterFault(starter = workStarter(), others = starter === STARTER): string | undefined {
+  if (starter === undefined) return undefined;
+  try {
+    accessSync(starter, constants.X_OK);
+    // Linux starts it as root, and only so can it become the sessions' user.
+    const its = statSync(starter);
+    if (!others || (its.uid === 0 && (its.mode & 0o4000) !== 0)) return undefined;
+  } catch {
+    // Missing, or not to be started.
+  }
+  return "the program that starts everything as the sessions' own user is missing or damaged";
 }
 
 /** The home of the sessions' user, or this one's where there is no other. `~` in a session's command is this. */
@@ -120,7 +141,9 @@ const crossingEnv = (env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv => (
 
 type Started = { readonly file: string; readonly args: readonly string[]; readonly boxed: boolean; readonly cwd?: string };
 /** What the kernel starts itself, with the project's box around it when it is started in one. */
-function placed(file: string, args: readonly string[], options: { readonly cwd?: string | URL | undefined; readonly env?: NodeJS.ProcessEnv | undefined }): Started {
+function placed(file: string, args: readonly string[], options: { readonly cwd?: string | URL | undefined; readonly env?: NodeJS.ProcessEnv | undefined }, starter: string): Started {
+  const fault = starterFault(starter);
+  if (fault !== undefined) throw new Error(fault);
   const at = basename(file) === "git" && args[0] === "-C" ? args[1] : options.cwd;
   const box = projectBox === undefined || at === undefined ? undefined : projectBox.wrap({ command: file, args }, { cwd: String(at), env: crossingEnv(options.env), signsIn: isRunsOwn(options.env), ...(asking === undefined ? {} : { project: asking }) });
   return box === undefined ? { file, args, boxed: false } : { file: box.command, args: box.args, boxed: true, cwd: workHome() };
@@ -208,7 +231,7 @@ export function spawnWork<C extends ChildProcess>(file: string, args: readonly s
   if (starter === undefined) return spawn(file, [...args], options) as C;
   let at: Started;
   try {
-    at = placed(file, args, options);
+    at = placed(file, args, options, starter);
   } catch (err) {
     // As every other failure to start: an `error` event, later.
     const none = spawn(NOWHERE, [], { stdio: options.stdio ?? "pipe" });
@@ -238,7 +261,7 @@ export function execWork(
   if (starter === undefined) return execFile(file, [...args], options, done);
   let at: Started;
   try {
-    at = placed(file, args, options);
+    at = placed(file, args, options, starter);
   } catch (err) {
     // As every other failure to start: said to `done`, later.
     return execFile(NOWHERE, [], { encoding: "utf8" }, (none) => done(Object.assign(none as ExecFileException, { message: err instanceof Error ? err.message : String(err) }), "", ""));
@@ -260,7 +283,7 @@ export function execWorkSync(file: string, args: readonly string[], options: Exe
 
 function runWorkSync(file: string, args: readonly string[], options: ExecFileSyncOptions & Limited, starter: string | undefined): string | Buffer {
   if (starter === undefined) return execFileSync(file, [...args], options);
-  const at = placed(file, args, options);
+  const at = placed(file, args, options, starter);
   try {
     return execFileSync("/bin/sh", ["-c", '"$@"; exit $?', "sh", starter, "timeout", "--kill-after=1", String(options.timeout / 1000), at.file, ...at.args], { ...crossing(options), ...from(at), timeout: options.timeout + 2_000 });
   } catch (err) {

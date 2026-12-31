@@ -9,7 +9,7 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { SessionError } from "./types.js";
-import { sharedTmp } from "./work-user.js";
+import { sharedTmp, starterFault } from "./work-user.js";
 import type { ProjectBox } from "./work-user.js";
 import type { ToolPolicy } from "./types.js";
 
@@ -58,6 +58,9 @@ function withoutBranchTracking(env: ChildEnv): ChildEnv {
   return { ...env, GIT_CONFIG_COUNT: String(at + 1), [`GIT_CONFIG_KEY_${at}`]: "branch.autoSetupMerge", [`GIT_CONFIG_VALUE_${at}`]: "false" };
 }
 
+/** For the owner. */
+export const starterGone = (fault: string): string => `Studio's Linux is damaged: ${fault}. So Studio starts no session, no Loomwright run and no command in a project. An update of Studio brings a new one`;
+
 function refuse(req: Pick<FenceRequest, "store" | "agent" | "sessionId" | "now">, why: string): never {
   recordNotification(
     req.store,
@@ -70,6 +73,14 @@ function refuse(req: Pick<FenceRequest, "store" | "agent" | "sessionId" | "now">
     req.now(),
   );
   throw new SessionError("fence_unavailable", `the fence around Studio's saved keys can't be used: ${why}`);
+}
+
+/** In Studio's Linux nothing starts without the starter, whatever the owner's switch says. */
+export function refuseWithoutStarter(store: Store, agent: string, now: Date): void {
+  const fault = starterFault();
+  if (fault === undefined) return;
+  recordNotification(store, { source: FENCE_SOURCE, title: `${agent} was not started`, body: starterGone(fault) }, now);
+  throw new SessionError("fence_unavailable", `nothing can be started: ${fault}`);
 }
 
 /** Tries the fence, and answers the API's port. Throws when the fence doesn't hold. */

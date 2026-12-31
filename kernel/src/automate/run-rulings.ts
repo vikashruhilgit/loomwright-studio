@@ -270,6 +270,8 @@ export function attributeLines(store: Store, scope: RunScope, raws: readonly str
 /** Who a scope answer line names on its own words (no Studio record of it). */
 function lineAnswerer(line: ScopeAnswerLine): AnsweredBy {
   if (line.by !== null) {
+    // No Loomwright writes the owner here (it writes `owner answered`), but exactly `owner` can only mean them (D330).
+    if (line.by === "owner") return { role: "owner", agent: null, mode: null };
     const m = /^manager(?:,\s*(auto mode|allowed kinds))?/i.exec(line.by);
     if (m !== null) return { role: "manager", agent: null, mode: m[1] === undefined ? null : m[1].toLowerCase() === "auto mode" ? "auto" : "allowed_kinds" };
     // `answeredByWords` writes a crew member as `agent <name>`: the name is what follows that word.
