@@ -14,7 +14,7 @@ import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/i
 import { AUTH_CHOICE_FILE, writeAuthChoice } from "../src/auth/choice.js";
 import { daemonKernelDeps } from "../src/daemon-deps.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
-import { holdPort } from "../src/host/own-ports.js";
+import { holdPort, onOwnPorts, ownPorts } from "../src/host/own-ports.js";
 import { STUB_MACHINE_HEALTH_SOURCE, machineHealthSource } from "../src/automate/machine-health-source.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel, KernelDeps, KernelOptions } from "../src/kernel.js";
@@ -94,6 +94,15 @@ function storeIsReopenable(): boolean {
 }
 
 describe("startKernel", () => {
+  it("a port that can't be written down isn't held", () => {
+    const end = onOwnPorts(() => {
+      throw new Error("disk full");
+    });
+    expect(() => holdPort(47253)).toThrow("disk full");
+    end();
+    expect(ownPorts()).toEqual([]);
+  });
+
   it("api.json names each other port the kernel listens on, as long as anyone holds it, and isn't written again once the kernel stopped", async () => {
     const { d } = deps();
     const kernel = await start(options(), d);
