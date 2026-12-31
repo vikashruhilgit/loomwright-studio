@@ -62,7 +62,7 @@ const go = (hash: string): void => {
 };
 
 export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
-  const [page, setPage] = useState<{ readonly tab: number; readonly address: string; readonly cut: boolean } | undefined>(undefined);
+  const [page, setPage] = useState<{ readonly tab: number; readonly address: string; readonly cut: boolean; readonly local: boolean } | undefined>(undefined);
   const button = useRef<HTMLButtonElement>(null);
   const now = addressToSend(tab);
   const picked = useHeld(api, tab.id, page?.address ?? now);
@@ -74,7 +74,7 @@ export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly t
   if (now === undefined && page === undefined) return null;
   return (
     <div className="ask-wright">
-      <button ref={button} type="button" className="ask-wright-button" aria-haspopup="dialog" aria-expanded={page !== undefined} aria-label={count === 0 ? "Ask Wright" : `Ask Wright, ${count} added`} title="Ask Wright about this page" onClick={() => setPage(page === undefined && now !== undefined ? { tab: tab.id, address: now, cut: leftOut(tab) } : undefined)}>
+      <button ref={button} type="button" className="ask-wright-button" aria-haspopup="dialog" aria-expanded={page !== undefined} aria-label={count === 0 ? "Ask Wright" : `Ask Wright, ${count} added`} title="Ask Wright about this page" onClick={() => setPage(page === undefined && now !== undefined ? { tab: tab.id, address: now, cut: leftOut(tab), local: tab.local === true } : undefined)}>
         <WrightMark />
         <span>Ask Wright</span>
         {count === 0 ? null : (
@@ -83,7 +83,7 @@ export function AskWright({ api, tab }: { readonly api: StudioBridge; readonly t
           </b>
         )}
       </button>
-      {page === undefined ? null : <AskPopup api={api} tab={page.tab} address={page.address} cut={page.cut} parts={picked.parts} gaps={picked.gaps} drawings={picked.drawings} button={button} onClose={close} />}
+      {page === undefined ? null : <AskPopup api={api} tab={page.tab} address={page.address} cut={page.cut} local={page.local} parts={picked.parts} gaps={picked.gaps} drawings={picked.drawings} button={button} onClose={close} />}
     </div>
   );
 }
@@ -93,6 +93,8 @@ interface PopupProps {
   readonly tab: number;
   readonly address: string;
   readonly cut: boolean;
+  /** From a program on this computer: Wright's own page can't open it, so only its text or parts of it can go. */
+  readonly local: boolean;
   /** What the owner picked of this page. */
   readonly parts: readonly PickedPart[];
   readonly gaps: readonly PickedGap[];
@@ -102,7 +104,7 @@ interface PopupProps {
   readonly onClose: (back: boolean) => void;
 }
 
-function AskPopup({ api, tab, address, cut, parts, gaps, drawings, button, onClose }: PopupProps) {
+function AskPopup({ api, tab, address, cut, local, parts, gaps, drawings, button, onClose }: PopupProps) {
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const shown = useRef<HTMLDivElement>(null);
@@ -112,11 +114,12 @@ function AskPopup({ api, tab, address, cut, parts, gaps, drawings, button, onClo
   /** The question's message in Chat, once it is there. */
   const [sent, setSent] = useState<number | undefined>(undefined);
   const [off, setOff] = useState(false);
-  const [way, setWay] = useState<"address" | "text">("address");
+  const [way, setWay] = useState<"address" | "text">(local ? "text" : "address");
   /** Undefined while it is read. */
   const [text, setText] = useState<OwnPageText | undefined>(undefined);
   const [open, setOpen] = useState(false);
-  const [named, setNamed] = useState(true);
+  // Where a program on this computer stands says nothing to Claude, so it doesn't go.
+  const [named, setNamed] = useState(!local);
   const id = useId();
   const { running } = useBrowserNow(api);
   const picked = parts.length + gaps.length + drawings.length > 0;
@@ -156,9 +159,9 @@ function AskPopup({ api, tab, address, cut, parts, gaps, drawings, button, onClo
 
   const words = question.trim();
   const given = !picked && way === "text" && text?.ok === true ? text : undefined;
-  const long = !(picked && !named) && given === undefined && address.length > ADDRESS_MAX;
+  const long = !(local && !picked) && !(picked && !named) && given === undefined && address.length > ADDRESS_MAX;
   const busy = running !== undefined;
-  const ready = words !== "" && !long && !busy;
+  const ready = words !== "" && !long && !busy && (picked || !local || given !== undefined);
 
   async function send(): Promise<void> {
     if (!ready || sending) return;
@@ -197,7 +200,7 @@ function AskPopup({ api, tab, address, cut, parts, gaps, drawings, button, onClo
       type="radio"
       id={`${id}-${which}-pick`}
       name={`${id}-way`}
-      checked={(given === undefined ? "address" : "text") === which}
+      checked={(given === undefined && !local ? "address" : "text") === which}
       // A press under way sends what was chosen when it began.
       disabled={sending || (which === "text" && text?.ok !== true)}
       onChange={() => {
@@ -273,19 +276,21 @@ function AskPopup({ api, tab, address, cut, parts, gaps, drawings, button, onClo
               ) : (
                 <>
                   <input ref={field} className="ask-question" type="text" aria-label="Your question about this page" placeholder="What do you want to know?" maxLength={QUESTION_MAX} value={question} readOnly={sending} onChange={(event) => setQuestion(event.currentTarget.value)} />
-                  <div ref={given === undefined ? shown : undefined} className="ask-way" data-chosen={given === undefined ? "" : undefined}>
-                    {second ? pick("address") : null}
-                    <label id={`${id}-address`} htmlFor={second ? `${id}-address-pick` : undefined}>
-                      Wright opens this address in its own page, signed out
-                    </label>
-                    <div id={`${id}-address-text`}>
-                      <p>
-                        {/* Character for character what goes, never as short as in the address field. */}
-                        Only the address goes, with your question: <bdi data-testid="ask-address">{address}</bdi>
-                      </p>
-                      {cut ? <p>The part after “?” or “#” was left out, because it can hold secrets. Wright may see a different page.</p> : null}
+                  {local ? null : (
+                    <div ref={given === undefined ? shown : undefined} className="ask-way" data-chosen={given === undefined ? "" : undefined}>
+                      {second ? pick("address") : null}
+                      <label id={`${id}-address`} htmlFor={second ? `${id}-address-pick` : undefined}>
+                        Wright opens this address in its own page, signed out
+                      </label>
+                      <div id={`${id}-address-text`}>
+                        <p>
+                          {/* Character for character what goes, never as short as in the address field. */}
+                          Only the address goes, with your question: <bdi data-testid="ask-address">{address}</bdi>
+                        </p>
+                        {cut ? <p>The part after “?” or “#” was left out, because it can hold secrets. Wright may see a different page.</p> : null}
+                      </div>
                     </div>
-                  </div>
+                  )}
                   {second ? (
                     <div ref={given === undefined ? undefined : shown} className="ask-way" data-chosen={given === undefined ? undefined : ""} data-testid="ask-text-way">
                       {pick("text")}
@@ -323,7 +328,7 @@ function AskPopup({ api, tab, address, cut, parts, gaps, drawings, button, onClo
               )}
               <div className="eye-acts">
                 <Button type="submit" size="row" variant="primary" loading={sending} disabled={!ready && !sending}>
-                  {picked ? "Send" : given === undefined ? "Send the address" : "Send the text"}
+                  {picked ? "Send" : given === undefined && !local ? "Send the address" : "Send the text"}
                 </Button>
                 {picked ? (
                   <Button size="row" disabled={sending} onClick={() => onClose(true)}>

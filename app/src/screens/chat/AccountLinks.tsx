@@ -1,4 +1,4 @@
-// Which addresses in a reply are links (D226): the owner's own Gmail accounts, each to its page in Integrations. Read from
+// Which addresses in a reply are links (D226): the owner's own email accounts, each to its page in Integrations. Read from
 // `GET /connectors` when a thread with an address in it opens and after each `connector_status` event. A component that draws nothing, so the live
 // feed it follows never redraws the thread.
 import { useEffect } from "react";

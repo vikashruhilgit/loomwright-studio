@@ -72,6 +72,7 @@ import { WrightAccessSection } from "./WrightAccessSection";
 import { MISSING_TOOLS_HEADING, WRIGHT_SETTINGS_FILE, type WrightToolsView, missingToolWords, toolPolicyStatusText, wrightToolsSummary } from "./tool-policy";
 import { prefFailureToast } from "./prefs-failure";
 import { useNotificationsSwitch, useSettingsRead, usePreferences } from "./useSettings";
+import { UsageWindowSection } from "./UsageWindowSection";
 import { WorkspacesSection } from "./WorkspacesSection";
 import "./settings.css";
 import { platform } from "../../platform/platform";
@@ -357,6 +358,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         <BrowserSection api={api} preferences={preferences} />
         <PowerSection api={api} offline={offline} active={show("mac")} />
         <StuckSection api={api} offline={offline} active={show("mac")} />
+        <UsageWindowSection api={api} offline={offline} active={show("mac")} />
         </div>
         <div hidden={!show("talk")}>
           {platform() === "windows" ? (

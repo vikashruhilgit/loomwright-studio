@@ -78,6 +78,15 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
     }),
     lock: vi.fn(),
   };
+  const sitesNever = new Set<string>();
+  const never = {
+    known: vi.fn((): ReadonlySet<string> | "unreadable" | undefined => sitesNever),
+    read: vi.fn(async (): Promise<unknown> => undefined),
+    has: vi.fn(async (site: string) => sitesNever.has(site)),
+    add: vi.fn(async (site: string) => (sitesNever.add(site), true)),
+    remove: vi.fn(async (site: string) => (sitesNever.delete(site), true)),
+    clear: vi.fn(async () => (sitesNever.clear(), true)),
+  };
   const kept = jarOf("kept", did);
   const own = jarOf("own", did);
   let list: { id: number; address: string; store: TabStore; waiting?: true; brought?: true; byLink?: true }[] = [];
@@ -110,9 +119,11 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
     }),
     heard: () => heard,
     dropAnswers: vi.fn(),
+    takeLogin: vi.fn((_tab: number, _host: string): { site: string; username: string; password: Buffer } | undefined => undefined),
+    forgetLogins: vi.fn(),
   };
   const publicBrowser = { clearProfile: vi.fn(async () => undefined) };
-  const sites = createSignedInSites({ tabs, jars: { own: own.jar, kept: kept.jar }, publicBrowser, wallet, on, againMs: 0 });
+  const sites = createSignedInSites({ tabs, jars: { own: own.jar, kept: kept.jar }, publicBrowser, wallet, never, on, againMs: 0 });
   /** An ordinary tab that was on these hosts one after another. */
   const visit = (id: number, address: string, ...hosts: string[]): void => {
     list.push({ id, address, store: "own" });
@@ -121,7 +132,7 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
     been.set(id, turns);
   };
   return {
-    sites, wallet, tabs, publicBrowser, did, visit, origins,
+    sites, wallet, never, sitesNever, tabs, publicBrowser, did, visit, origins,
     jar: kept.jar, own: own.jar, slow: kept.slow, ownSlow: own.slow, crash: kept.crash,
     /** What another kept or ordinary tab was on. */
     beenOn: (id: number, ...hosts: string[]): void => void been.set(id, new Map(hosts.map((host, turn) => [host, { first: turn, last: turn }]))), site: kept.site, ownSite: own.site, store: kept.held, ownStore: own.held,
@@ -454,6 +465,86 @@ describe("Sign out of everything", () => {
   });
 });
 
+describe("asking by itself", () => {
+  it("may where nothing speaks against it: not a kept site, nor one the owner said never to, nor without a finger", async () => {
+    const { sites, wallet, visit } = setUp([cookie()]);
+    visit(1, "https://www.bank.test/in", "www.bank.test");
+    // While they are locked it can't know that the shop is kept.
+    expect([await sites.mayAsk("https://www.bank.test/in"), await sites.mayAsk("https://shop.test/"), await sites.mayAsk("about:blank")]).toEqual([true, true, false]);
+    await sites.unlock();
+    expect([await sites.mayAsk("https://post.shop.test/"), await sites.ask(1, "bank.test", false), await sites.mayAsk("https://post.bank.test/"), sites.neverHere()]).toEqual([false, true, false, ["bank.test"]]);
+    expect([await sites.ask(1, "bank.test", true), await sites.mayAsk("https://www.bank.test/in"), sites.neverHere()]).toEqual([true, true, []]);
+    wallet.state.mockResolvedValue({ ready: false, why: "no-finger", items: ["signed-in"] } as never);
+    expect(await sites.mayAsk("https://www.bank.test/in")).toBe(false);
+  });
+  it("takes the owner's word only for the site they saw, in an ordinary tab, and where this is on", async () => {
+    const { sites, visit, sitesNever } = setUp();
+    visit(1, "https://bank.test/", "bank.test");
+    expect([await sites.ask(1, "shop.test", false), await sites.ask(9, "bank.test", false), sitesNever.size]).toEqual([false, false, 0]);
+    const off = setUp(undefined, undefined, false);
+    off.visit(1, "https://bank.test/", "bank.test");
+    expect([await off.sites.ask(1, "bank.test", false), await off.sites.mayAsk("https://bank.test/"), off.wallet.state.mock.calls.length]).toEqual([false, false, 0]);
+  });
+  it("keeping a site takes it off that list, and signing out of everything deletes the list or says that it couldn't", async () => {
+    const { sites, visit, ownSite, sitesNever, never } = setUp();
+    visit(1, "https://shop.test/", "shop.test");
+    ownSite([cookie()]);
+    for (const site of ["shop.test", "bank.test"]) sitesNever.add(site);
+    expect([await sites.keep(1), [...sitesNever]]).toEqual([kept, ["bank.test"]]);
+    never.clear.mockResolvedValueOnce(false);
+    expect([await sites.signOutOfEverything(), sitesNever.size]).toEqual([{ ok: false, why: "failed" }, 1]);
+    expect([await sites.signOutOfEverything(), sitesNever.size]).toEqual([{ ok: true }, 0]);
+  });
+});
+
+describe("a key store that waits for the owner", () => {
+  it("holds up neither the window's answer nor signing out of everything, and its answer is told once it comes", async () => {
+    const { sites, visit, never, sitesNever, file } = setUp([cookie()]);
+    visit(1, "https://bank.test/", "bank.test");
+    const told = vi.fn();
+    sites.onChange(told);
+    const { until, now } = later();
+    never.known.mockReturnValue(undefined);
+    never.read.mockReturnValue(until);
+    never.clear.mockReturnValueOnce(new Promise(() => undefined));
+    expect([sites.neverHere(), sites.neverHere(), never.read.mock.calls.length]).toEqual([[], [], 1]);
+    never.known.mockReturnValue(sitesNever.add("bank.test"));
+    now();
+    await settle();
+    expect([told.mock.calls.length > 0, sites.neverHere()]).toEqual([true, ["bank.test"]]);
+    never.add.mockReturnValueOnce(new Promise(() => undefined));
+    const adds = sites.ask(1, "bank.test", false);
+    const out = sites.signOutOfEverything();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([await adds, await out, file()]).toEqual([false, { ok: false, why: "failed" }, undefined]);
+    expect(await sites.signOutOfEverything()).toEqual({ ok: true });
+  });
+  it("a list that can't be read is said, and given up only at the owner's word", async () => {
+    const { sites, visit, never } = setUp();
+    expect(sites.neverHere()).toEqual([]);
+    visit(1, "https://bank.test/", "bank.test");
+    never.known.mockReturnValue("unreadable");
+    expect([sites.neverHere(), await sites.ask(1, "bank.test", false), never.clear.mock.calls.length]).toEqual(["unreadable", true, 0]);
+    expect([await sites.ask(1, "bank.test", true), never.clear.mock.calls.length]).toEqual([true, 1]);
+  });
+  it("the helper isn't started for a site on that list", async () => {
+    const { sites, sitesNever, wallet } = setUp();
+    sitesNever.add("bank.test");
+    expect([await sites.mayAsk("https://bank.test/"), wallet.state.mock.calls.length]).toEqual([false, 0]);
+  });
+});
+
+describe("whether something is saved", () => {
+  it("isn't answered with no because the helper failed", async () => {
+    const { sites, wallet } = setUp([cookie()]);
+    const failed = { ready: false, why: "failed", items: [] } as never;
+    wallet.state.mockResolvedValueOnce(failed);
+    expect(await sites.look()).toEqual({ ready: true, saved: true });
+    wallet.state.mockResolvedValueOnce(failed).mockResolvedValueOnce(failed);
+    expect(await sites.look()).toEqual({ ready: false, saved: true });
+  });
+});
+
 describe("I'm signed in", () => {
   /** The owner came to the shop, signed in at another site on the way, and is back. */
   function atShop(...saved: Parameters<typeof setUp>) {
@@ -721,6 +812,14 @@ describe("answers that come late, or in another order", () => {
     now();
     expect([await out, await again]).toEqual([{ ok: true }, refused("failed")]);
     expect([store(), ownStore(), file(), sites.sites()]).toEqual([[], [], undefined, []]);
+  });
+  it("signs out of a site that has no tab, as after a restart: the file first, then what it stored", async () => {
+    const { sites, did, listed, store } = setUp([cookie(), cookie({ domain: "mail.test" })], [SHOP, { ...MAIL, through: [] }]);
+    await sites.unlock();
+    did.length = 0;
+    expect(await sites.signOutOf("shop.test")).toEqual({ ok: true });
+    expect([did.indexOf("seal"), did.indexOf("kept clears") > 0, sites.locked()]).toEqual([0, true, false]);
+    expect([listed()?.map((one) => one.name), store().map((c) => c.domain), sites.sites().map((one) => one.name)]).toEqual([["mail.test"], ["mail.test"], ["mail.test"]]);
   });
   it("one that can't be signed out of comes back alone", async () => {
     const { sites, wallet, visit, ownSite, listed } = setUp([cookie(), cookie({ domain: "mail.test" })], [SHOP, { ...MAIL, through: [] }]);

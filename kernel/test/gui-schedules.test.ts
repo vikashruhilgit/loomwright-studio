@@ -7,7 +7,7 @@ import type { ApiServer } from "../src/api/index.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { GUI_PARTS, schedulesPart, schedulesRoutes } from "../src/gui/index.js";
 import { appendEvent } from "../src/loop/internal.js";
-import { scheduleWakeup } from "../src/loop/wakeups.js";
+import { fireDueWakeups, scheduleWakeup } from "../src/loop/wakeups.js";
 import { fireDueTriggers, registerTrigger, setTriggerEnabled } from "../src/triggers/index.js";
 import { loopEnv } from "./loop-helpers.js";
 import type { LoopEnv } from "./loop-helpers.js";
@@ -67,12 +67,12 @@ function missed(triggerId: number, reason: string, scheduledAt: string | null = 
 }
 
 describe("the schedules part (phase 7 item 05)", () => {
-  it("is the third gui part, holds exactly the two owner routes, and none is unauthenticated", () => {
+  it("is the third gui part, holds exactly the three owner routes, and none is unauthenticated", () => {
     expect(GUI_PARTS[2]).toBe(schedulesPart);
     expect(schedulesPart.name).toBe("schedules");
     expect(schedulesPart.routes).toBe(schedulesRoutes);
     expect(Object.isFrozen(schedulesRoutes)).toBe(true);
-    expect(schedulesRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /schedule", "GET /triggers/:id/fires"]);
+    expect(schedulesRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /schedule", "GET /triggers/:id/fires", "POST /wakeups/:id/cancel"]);
     expect(schedulesRoutes.filter((r) => r.unauthenticated === true)).toEqual([]);
   });
 
@@ -274,5 +274,32 @@ describe("GET /triggers/:id/fires", () => {
     const { body } = await get(`/triggers/${id}/fires`);
     expect(body).toEqual({ fires: [], next_before: null });
     expect(env.store.prepare<[], number>("SELECT count(*) FROM events").pluck().get()).toBe(before);
+  });
+});
+
+describe("POST /wakeups/:id/cancel (D322)", () => {
+  const cancel = async (id: number | string, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> => {
+    const res = await fetch(`http://127.0.0.1:${server.port}/wakeups/${id}/cancel`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, ...headers } });
+    return { status: res.status, body: await res.json() };
+  };
+  const waiting = async () => ((await get("/schedule")).body.entries as { id: number }[]).map((w) => w.id);
+
+  it("ends one pending wake-up: it leaves the schedule and never fires, and the others stay", async () => {
+    const [one, two] = ["look again", "and again"].map((reason) => scheduleWakeup(env.store, { at: "2026-10-14T12:00:00.000Z", reason }, env.now()).wakeupId) as [number, number];
+    expect(await cancel(one)).toEqual({ status: 200, body: { id: one, cancelled: true } });
+    expect(await waiting()).toEqual([two]);
+    expect(fireDueWakeups(env.store, new Date("2026-10-14T13:00:00.000Z")).map((w) => w.wakeupId)).toEqual([two]);
+    expect(env.store.prepare("SELECT payload_json FROM events WHERE kind = 'wakeup_cancelled'").pluck().all()).toEqual([JSON.stringify({ wakeup_id: one, reason: "look again" })]);
+    expect(await cancel(one)).toMatchObject({ status: 409, body: { error: "not_pending" } });
+    expect(await cancel(two)).toMatchObject({ status: 409, body: { error: "not_pending" } });
+  });
+
+  it("leaves the kernel's own wake-up, and answers a session, an unknown id and a bad id", async () => {
+    const own = Number(env.store.prepare("INSERT INTO wakeups (due_at, reason, status) VALUES ('2026-10-14T12:00:00.000Z', 'cap_reset:subscription:five_hour', 'pending')").run().lastInsertRowid);
+    expect(await cancel(own)).toMatchObject({ status: 409, body: { error: "kernels_own" } });
+    expect(await cancel(own, { "x-studio-session": "1" })).toMatchObject({ status: 403, body: { error: "session_refused" } });
+    expect(await waiting()).toEqual([own]);
+    expect((await cancel(999)).status).toBe(404);
+    expect((await cancel("x")).status).toBe(400);
   });
 });

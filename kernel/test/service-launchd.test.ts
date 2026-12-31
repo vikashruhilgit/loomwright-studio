@@ -275,6 +275,8 @@ describe("renderPlist", () => {
     // H01: a start failure that may clear is retried at most once a minute (the daemon's line says so too).
     expect(xml).toContain("<key>ThrottleInterval</key>\n  <integer>60</integer>");
     expect(THROTTLE_INTERVAL_SECONDS).toBe(60);
+    // D322: a clean stop of a busy kernel is not cut short by launchd's own 20 s.
+    expect(xml).toContain("<key>ExitTimeOut</key>\n  <integer>60</integer>");
     // D146: Interactive, so launchd never throttles the kernel's CPU and I/O (no ProcessType = "light resource limits").
     expect(xml).toContain("<key>ProcessType</key>\n  <string>Interactive</string>");
     expect(PROCESS_TYPE).toBe("Interactive");

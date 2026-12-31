@@ -32,9 +32,11 @@ An item that is being written has a second file, `<name>.locked.new`, until it i
 
 ## The signed-in sites
 
-Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md), [D291](../decisions/D291.md), [D297](../decisions/D297.md), [D300](../decisions/D300.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it, over the kept tabs of [the owner's browser](browser.md#the-owners-own-tabs). It is off in the installed app (`mayKeepSignIns`).
+Decisions: [D252](../decisions/D252.md), [D283](../decisions/D283.md), [D291](../decisions/D291.md), [D297](../decisions/D297.md), [D300](../decisions/D300.md), [D325](../decisions/D325.md). Code: `app/electron/browser/signed-in.ts`, made by `setUpSignedIn` in `index.ts` beside it, over the kept tabs of [the owner's browser](browser.md#the-owners-own-tabs). It is off in the installed app (`mayKeepSignIns`).
 
-**The screens** are behind the eye in the address field (`app/src/screens/browser/EyePopup.tsx`), with the locked tabs in the sidebar (`TabList.tsx`). They reach it through `window.api.keptTabs`, which exists only where it is on. `kept-tabs-link.ts` checks the window's words and cuts the answers down: names, whether something is locked, and how many tabs wait, never a cookie or a whole address. Before a press the pop-up says which other tabs it signs out or closes, by the same rule for a site as the main process (`app/src/api/whose-site.ts`). "I'm signed in" sends the name the owner saw, and is refused if the tab is on another host by then. A lock takes the names out of the window at once, before the helper is asked anything. What the owner pressed goes on when the pop-up is closed, and its result is then said in a message. After a lock such a message has no kept site's name either. Locking and signing out of everything never wait for another press. Before signing out of everything, the window stops Wright's browser task, for three seconds at most.
+**The screens** ([D325](../decisions/D325.md)): behind the eye in the address field is what concerns the page in front (`app/src/screens/browser/EyePopup.tsx`), under the key beside the field are the page in front, to stay signed in to (`StaySignedIn.tsx`), and all kept sites (`SignIns.tsx`), and the sidebar has a line to unlock them (`TabList.tsx`). Whenever the names or the rows' places change, the buttons wait a second (`useUnread` in `popup.ts`). They reach it through `window.api.keptTabs`, which exists only where it is on. `kept-tabs-link.ts` checks the window's words and cuts the answers down: names, whether something is locked, and how many tabs wait, never a cookie or a whole address. Before a press the pop-up says which other tabs it signs out or closes, by the same rule for a site as the main process (`app/src/api/whose-site.ts`). "Stay signed in" sends the name the owner saw, and is refused if the tab is on another host by then. A lock takes the names out of the window at once, before the helper is asked anything. What the owner pressed goes on when the pop-up is closed, and its result is then said in a message. After a lock such a message has no kept site's name either. Locking and signing out of everything never wait for another press. Before signing out of everything, the window stops Wright's browser task, for three seconds at most.
+
+**The question after a sign-in** ([D325](../decisions/D325.md), [D328](../decisions/D328.md)): `app/electron/browser/sign-in-hint.ts` notices it in the main process, only in ordinary tabs and only where this is on. It takes three things together: the owner's own key in a password field, a lasting cookie of that site after it, and a page without a field for a password or a code. Of a cookie only its site and the time count, never its name or value. The two questions to the page run in a JavaScript world of their own and are answered with yes or no. All that comes of it is `offer` in the tab's state, the host of the page's own address, which `StayOffer` shows. `signed-in.ts` says where Studio may ask (`mayAsk`): not at a site it knows to be kept, and not at one in the owner's "never" list. That list is `never-ask.ts`, encrypted through the same vault as the approval phrase. If it can't be read, nothing is asked anywhere. The key store may ask the owner something first, so neither the window's answer nor signing out of everything waits for it.
 
 | Call | Asks the owner | Does |
 |---|---|---|
@@ -56,7 +58,13 @@ One locked file, `signed-in`, holds the list of kept sites and their lasting coo
 
 ## The saved logins
 
-Decision: [D316](../decisions/D316.md). Code: `app/electron/wallet/logins.ts`, made by `setUpSavedLogins` in `app/electron/browser/index.ts`. **Nothing calls it yet but the lock,** and it is off where the kept sign-ins are. It shares their helper (`setUpWallet`), so two questions never come at once. Each takes back only its own.
+Decisions: [D316](../decisions/D316.md), [D328](../decisions/D328.md). Code: `app/electron/wallet/logins.ts`, made by `setUpSavedLogins` in `app/electron/browser/index.ts`. It is off where the kept sign-ins are. Only `signed-in.ts` calls it. It shares their helper (`setUpWallet`), so two questions never come at once.
+
+**One touch and one lock for both lists.** `openTogether` (`app/electron/wallet/one-touch.ts`) opens the files of both with one question and hands each its own answers. If a file doesn't open with the other (`refused`, `failed`), it asks for each alone, so a spoilt list of logins costs no sign-in. Only the list's own answer can call it lost, and only then does `removeLogins` delete all of them. `missing` means that the file wasn't there when `state` looked, because it opens an empty list that is later saved over the old one. If nobody could look, that is a refusal. Every lock of the kept sign-ins locks the logins.
+
+**What was typed** is read by `typed-login.ts`, called from `sign-in-hint.ts`. `readScript` runs in the page in a JavaScript world of its own and answers with the page's address, the username, and the password as a list of numbers. `readTyped` checks all of it, makes a `Buffer`, and overwrites the numbers. The window gets only `login` in the tab's state: the address and the username. `mayRead` is asked before anything is read, and `remember` takes the login out of the hint once.
+
+**The screens:** the two ticks are in `StaySignedIn.tsx`, a login's line and the form for a change in `SavedLogin.tsx`, the list in `SignIns.tsx`. `kept-tabs-link.ts` answers with id, site and username. A password goes only the other way, in `change-login`. No call gives one back.
 
 | Call | Asks the owner | Does |
 |---|---|---|
@@ -79,12 +87,10 @@ Decision: [D316](../decisions/D316.md). Code: `app/electron/wallet/logins.ts`, m
 
 - **The folder** is `wallet` in the packaged app's own folder. A development build has `wallet-development`, because it runs a helper that a session may have changed.
 - **Tell the owner when a later change could not be saved.** `keep` says it; after that the lock tries again and says nothing.
-- **One touch for the list of logins and the saved sign-ins together:** the helper can (`open` takes both), but each `unlock` asks for its own. A list that shows both must not ask twice.
 - **Whoever fills a login in** does it inside `use`, and stops when `locked` says that a lock came: the password is overwritten then.
-- **"Lock now" must lock the logins too.** Today it reaches only the kept sign-ins.
 - **A question holds up everything behind it,** for two minutes at most each: a kept sign-in isn't saved while a login's question is on the screen. Only signing out of everything takes it back.
 - **Two Studios on one folder overwrite each other's list.** The Mac normally keeps the installed app to one. Look at it again if that changes.
-- **A username can come from a page.** A screen that shows one must not let odd characters in it change how the rest reads.
+- **A username can come from a page.** Show one with `Username` (`SavedLogin.tsx`), which writes odd characters out.
 
 ## Another system
 
@@ -94,6 +100,6 @@ It needs a program that answers the same calls, in the same place (`walletProgra
 
 `npm run test:wallet` in `app/`, on a Mac; CI runs it in the `macos` job. It builds two programs that never go into the app: one with a stand-in for the finger, and one that goes to the real chip without a finger, which has to refuse. That last one is skipped where there is no chip or no finger, as on GitHub's Macs, so run it on a real one after a change to `app/wallet`. No test asks anybody. `check-package.mjs` fails if the helper is missing, is the stand-in, or has another program beside it.
 
-The saved logins have `logins.test.ts` in `electron/wallet/`: most of it on a stand-in in memory, the last part with `npm run test:wallet`.
+The saved logins have `logins.test.ts` in `electron/wallet/`: most of it on a stand-in in memory, the last part with `npm run test:wallet`. What is read, held and offered after a sign-in is in `sign-in-hint.test.ts`, `together.test.ts` and `kept-tabs-link.test.ts` in `electron/browser/`, the screens in `saved-logins.test.tsx`, and all of it in the real app, over `https`, in `e2e/saved-logins.spec.ts`.
 
 The signed-in sites have `signed-in.test.ts` and `cookie-jar.test.ts` in `electron/browser/` on stand-ins, and `e2e/signed-in.spec.ts` in the real app: made-up sites, Chromium's real stores, and `e2e/fixtures/wallet-stand-in.mjs` for the helper. A packaged app ignores that stand-in.

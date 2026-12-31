@@ -493,13 +493,47 @@ describe("a kernel that stopped in between", () => {
     expect(answersIn()).toEqual([expect.objectContaining({ status: "failed", text: "Green.", detail: expect.stringContaining("Studio stopped while wright was working on this") })]);
   });
 
-  it("leaves the owner's own messages and a session that is still live alone", async () => {
+  it("leaves a session that is still live alone", async () => {
     await owner("Hi");
     await tick();
     expect(settleStranded(store, now())).toBe(0);
-    store.prepare("UPDATE sessions SET status = 'interrupted'").run();
-    expect(settleStranded(store, now())).toBe(0);
     expect(rows()[0]?.status).toBe("running");
+  });
+
+  it("the owner's own message says that it was cut off, and is never started again by itself (D322)", async () => {
+    await owner("Hi");
+    await tick();
+    const cut = last();
+    await restart();
+    await restart();
+    await tick();
+    expect(startsOf("wright")).toEqual([cut]);
+    expect(rows()).toEqual([expect.objectContaining({ status: "failed", session_id: cut.id, detail: `studio_stopped: Studio stopped before wright had answered; what it wrote is in session #${cut.id}` })]);
+  });
+
+  it("the owner's message whose conversation was gone when the kernel stopped is not replayed by itself either", async () => {
+    await owner("Hi");
+    await tick();
+    const id = rows()[0]?.id as number;
+    store.prepare("INSERT INTO brain_threads (id, agent) VALUES (?, 'wright') ON CONFLICT(id) DO NOTHING").run(id);
+    store.prepare("INSERT INTO brain_message_threads (message_id, thread_id, continuation) VALUES (?, ?, 'resumed') ON CONFLICT(message_id) DO UPDATE SET continuation = 'resumed'").run(id, id);
+    appendEvent(store, "session_status", { sessionId: last().id, taskId: null }, { from: "running", to: "failed", reason: "conversation_gone" }, now().toISOString());
+    store.prepare("UPDATE sessions SET status = 'failed'").run();
+    await restart();
+    await tick();
+    expect(startsOf("wright")).toHaveLength(1);
+    expect(rows()[0]?.detail).toMatch(/^studio_stopped: /);
+  });
+
+  it("the owner's message whose answer was finished but not kept gets that answer", async () => {
+    await owner("Hi");
+    await tick();
+    const say = (seq: number, kind: string, payload: object): void => void store.prepare("INSERT INTO session_output (session_id, seq, kind, payload_json) VALUES (?, ?, ?, ?)").run(last().id, seq, kind, JSON.stringify(payload));
+    say(1, "assistant_text", { text: "Hello." });
+    say(2, "result", { subtype: "success" });
+    store.prepare("UPDATE sessions SET status = 'completed'").run();
+    await restart();
+    expect(rows()[0]).toMatchObject({ status: "replied", reply_text: "Hello." });
   });
 });
 

@@ -23,7 +23,8 @@
 // Honest limits (D119): Loomwright knows two holders, so a slot hold reads `by: owner` with the owner's setting as its
 // command; a lane started outside the coordinator's own call between two ticks is not held at its start; a lane held at
 // its first launch comes back through `lane-wait` (Loomwright's `hold_released` sends `--continue`, which needs a session).
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { pageRunRemoved } from "../loomwright/removed-project.js";
 import { appendEvent } from "../loop/internal.js";
@@ -73,7 +74,7 @@ export function isLaneLimit(value: unknown): value is number {
 export function readLaneLimit(dataDir: string): LaneLimit {
   let text: string;
   try {
-    text = readFileSync(join(dataDir, LANE_LIMIT_FILE), "utf8");
+    text = readRunText(join(dataDir, LANE_LIMIT_FILE));
   } catch (err) {
     if ((err as { code?: unknown }).code === "ENOENT") return { state: "unset", lanes_at_once: null };
     return { state: "invalid", lanes_at_once: null, reason: "unreadable" };

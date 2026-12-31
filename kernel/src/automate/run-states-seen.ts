@@ -41,7 +41,8 @@
 // settings are first saved, only one in the first 30 s. Reads only, apart from the `run_states_seen` row, which the
 // caller writes (`record`) once its wakes are queued.
 
-import { readFileSync, statSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/index.js";
@@ -94,7 +95,7 @@ function openOf(states: ReadonlyMap<string, string>): Record<string, string> {
 export function runCreatedAt(file: string): number | undefined {
   let text: string;
   try {
-    text = readFileSync(file, "utf8");
+    text = readRunText(file);
   } catch {
     return undefined;
   }

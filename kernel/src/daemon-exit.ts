@@ -136,6 +136,13 @@ export async function restartAfterStop(stop: () => Promise<void>, exit: (exit: D
   exit(restartExit(undefined, keeper));
 }
 
+/** D321: the number of the open port that Studio's Linux started the kernel with, once: nothing it starts is told. */
+export function takeOpenPort(env: NodeJS.ProcessEnv): number | undefined {
+  const said = env["STUDIO_OPEN_PORT"];
+  delete env["STUDIO_OPEN_PORT"];
+  return said !== undefined && /^[1-9]\d{0,4}$/.test(said) ? Number(said) : undefined;
+}
+
 /**
  * The kernel's start options from the daemon's arguments, with D42's restart wired: with a keeper,
  * `onRestartRequested` stops the kernel (`stoppable()`, the started kernel) once and exits

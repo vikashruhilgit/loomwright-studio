@@ -46,8 +46,8 @@ export const AWAY_HASH = "#/settings/away";
 /** The kernel's source for a power alert (`POWER_SOURCE` in `kernel/src/health/power-watch.ts`), and the run it names. */
 const POWER_ALERT = /^kernel:power(?::(lanes|runs):([1-9][0-9]{0,15}):([A-Za-z0-9][A-Za-z0-9._-]{0,119}))?$/;
 
-/** The kernel's source for a Gmail sign-in that ended (`mcpExpiredSource` in `kernel/src/integrations/mcp/connector.ts`), with its row's number. */
-const GMAIL_ENDED = /^kernel:mcp_connector_expired_gmail:([1-9][0-9]{0,15})$/;
+/** The kernel's source for an email account whose sign-in ended (`mcpExpiredSource` in `kernel/src/integrations/mcp/connector.ts`; for Yahoo, D320, `kernel/src/integrations/email/yahoo/connector.ts`), with its row's number. */
+const GMAIL_ENDED = /^kernel:mcp_connector_expired_(?:gmail|yahoo):([1-9][0-9]{0,15})$/;
 
 /** The same for Google Calendar's sign-in. */
 const CALENDAR_ENDED = /^kernel:mcp_connector_expired_google_calendar:[1-9][0-9]{0,15}$/;
@@ -64,6 +64,7 @@ export const PAGES: Readonly<Record<string, string>> = Object.freeze({
   "lane-question": APPROVALS_HASH,
   "lane-watchdog": APPROVALS_HASH,
   "lw-manager": APPROVALS_HASH,
+  "limit-stop": APPROVALS_HASH,
   "run-login": APPROVALS_HASH,
   "run-stall": APPROVALS_HASH,
   "run-step-loop": APPROVALS_HASH,
@@ -85,6 +86,7 @@ export const PAGES: Readonly<Record<string, string>> = Object.freeze({
   github_app_rejected: INTEGRATIONS_HASH,
   app_unresponsive: "#/health",
   machine_watch: "#/health",
+  "watch-problem": "#/playbooks",
   away: AWAY_HASH,
   fence: "#/settings/kernel",
   "voice-approval": "#/settings/talk",

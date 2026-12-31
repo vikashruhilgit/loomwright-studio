@@ -7,6 +7,7 @@
 // Nothing here decides policy: a mode, a start's outcome and single drain are the kernel's answers, shown as given.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  ApprovedSetupApproveBody, ApprovedSetupOpenResponse, ApprovedSetupResponse,
   ItemRefreshResponse,
   AiRoutingResponse,
   DetectResponse,
@@ -386,6 +387,15 @@ export const readLaneWatchdog = (api: StudioBridge): Promise<Reply<LaneWatchdogR
 /** D87: the owner's lane watchdog setting; `null` goes back to the visible default. */
 export const setLaneWatchdog = (api: StudioBridge, value: { readonly after_minutes: number; readonly action: LaneWatchdogAction } | null): Promise<Reply<LaneWatchdogWriteResponse>> =>
   send(api, { method: "PUT", path: "/automate/lane-watchdog", body: value === null ? { setting: null } : value });
+
+/** D317: what is approved, what waits for a first yes, the press under way and the past approvals. Reads no setup. */
+export const readApprovedSetup = (api: StudioBridge): Promise<Reply<ApprovedSetupResponse>> => send(api, { method: "GET", path: "/loomwright/approved-setup" });
+
+/** D317: read one place, the shared part (null) first. Takes as long as Loomwright's read. */
+export const openApprovedSetup = (api: StudioBridge, workspace: number | null): Promise<Reply<ApprovedSetupOpenResponse>> => send(api, { method: "POST", path: "/loomwright/approved-setup/open", body: { workspace_id: workspace } });
+
+/** D317: the owner's one press, for exactly what is on the screen. */
+export const approveApprovedSetup = (api: StudioBridge, places: ApprovedSetupApproveBody["places"]): Promise<Reply<ApprovedSetupResponse>> => send(api, { method: "POST", path: "/loomwright/approved-setup/approve", body: { places } });
 
 /** Whether new work is paused (`GET /status`), for the queue's Pause all. */
 export const readStatus = (api: StudioBridge): Promise<Reply<StatusBody>> => send(api, { method: "GET", path: "/status" });

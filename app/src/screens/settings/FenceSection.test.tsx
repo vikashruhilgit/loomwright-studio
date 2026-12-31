@@ -43,10 +43,10 @@ describe("FenceSection", () => {
     expect(sent).toEqual([{ sessions: "off" }, { sessions: "on" }]);
   });
 
-  it("on a PC it says what a box does, and what a session without one can still reach", async () => {
+  it("on a PC it says what a box does, and what sessions could reach without one", async () => {
     vi.stubGlobal("api", { platform: "windows" });
     mount(ok({ sessions: "on" }));
-    expect((await screen.findByTestId(IDS.help)).textContent).toMatch(/closed box.*Loomwright runs.*have none.*other sessions' projects.*GitHub token/);
+    expect((await screen.findByTestId(IDS.help)).textContent).toMatch(/closed box.*Loomwright runs.*closed box of their project.*wait for each other/);
     fireEvent.click(screen.getByTestId(IDS.toggle));
     expect(screen.getByRole("alertdialog").textContent).toMatch(/GitHub token.*Studio's own folder stays closed/);
     fireEvent.click(screen.getByRole("button", { name: "Turn off" }));

@@ -35,7 +35,7 @@
 // modules that never load the Agent SDK.
 import { setupStateOf } from "./setup-state.js";
 import type { SetupState } from "./setup-state.js";
-import { emailCardAccount, isMcpKind, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
+import { emailCardAccount, isMcpKind, mailRow, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
 import type { McpKind, SendPermissionNeed } from "../integrations/mcp/rows.js";
 import { appendEvent, clip, errorMessage } from "../loop/internal.js";
 import { AUTOMATE_RUN_KEY, continuePayloadOf, runContinuationPrompt, runLaunchOf } from "../automate/run-sessions.js";
@@ -355,6 +355,8 @@ export interface ApprovalView {
   readonly started_by?: CockpitStarter;
   /** D243: the owner approved it with their phrase, not a press. Present only then. */
   readonly by_voice?: true;
+  /** D319: on the question which model reads the pages, the name of the one the owner picked. */
+  readonly model_picked?: string;
   /** D220: on a decided email card, what became of it. Absent while Studio is sending. */
   readonly email_send?: EmailSendView;
   /** D251: on a pending card to send an email, what Google hasn't allowed yet, as the connection is now. Absent when a yes can send. */
@@ -652,7 +654,7 @@ function answeredOf(store: Store, decided: { readonly answered_by?: unknown; rea
 function approvalApply(
   store: Store,
   id: number,
-): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "other" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of" | "answered_by" | "by_voice"> {
+): Pick<ApprovalView, "applied" | "apply_refused" | "apply_detail" | "replaced_by" | "withdrawn_for_discard" | "answers" | "notes" | "other" | "withdrawn_question" | "answered_elsewhere" | "lane_twin_of" | "answered_by" | "by_voice" | "model_picked"> {
   const json = store
     .prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'approval_decided' AND json_extract(payload_json, '$.id') = ? ORDER BY id LIMIT 1")
     .pluck()
@@ -674,6 +676,7 @@ function approvalApply(
           answered_by?: unknown;
           by?: unknown;
           via?: unknown;
+          model_picked?: unknown;
         } | null)
       : null;
   const replaced = typeof decided?.replaced_by === "number" ? { replaced_by: decided.replaced_by } : {};
@@ -688,6 +691,7 @@ function approvalApply(
     ...(laneTwinOfOf(decided?.lane_twin_of) === undefined ? {} : { lane_twin_of: laneTwinOfOf(decided?.lane_twin_of) as LaneTwinOf }),
     ...(answeredOf(store, decided) === undefined ? {} : { answered_by: answeredOf(store, decided) as AnsweredBy }),
     ...(decided?.via === "voice" ? { by_voice: true as const } : {}),
+    ...(typeof decided?.model_picked === "string" ? { model_picked: decided.model_picked } : {}),
   };
   if (typeof decided?.applied === "string") return { applied: decided.applied, ...replaced, ...discarded, ...answered };
   if (typeof decided?.apply_refused === "string") {
@@ -762,7 +766,7 @@ function emailNeedsOf(store: Store, payload: unknown): SendPermissionNeed | unde
   const { stage, account, mailbox } = payload as { stage?: unknown; account?: unknown; mailbox?: unknown };
   if (stage === "unknown" || typeof mailbox !== "string") return undefined;
   const own = emailCardAccount(store, { account, mailbox });
-  return typeof own === "string" ? undefined : sendPermissionNeed(mcpRow(store, own)?.granted_tools ?? null);
+  return typeof own === "string" ? undefined : own.kind === "yahoo" ? undefined : sendPermissionNeed(mailRow(store, own)?.granted_tools ?? null);
 }
 
 /** The connection a waiting email card is for, so the card can link to it (D226). */
@@ -770,7 +774,7 @@ function emailAccountOf(store: Store, payload: unknown): number | undefined {
   const { account, mailbox } = payload as { account?: unknown; mailbox?: unknown };
   if (typeof mailbox !== "string") return undefined;
   const own = emailCardAccount(store, { account, mailbox });
-  return typeof own === "string" ? undefined : mcpRow(store, own)?.id;
+  return typeof own === "string" ? undefined : mailRow(store, own)?.id;
 }
 
 /** An email card without its email, for a session (D220): the text is the owner's to read, not a member's who holds no mailbox tick, and no session's log keeps it. */
@@ -846,6 +850,8 @@ export interface DecisionInput {
    * `../loomwright/setup-card.ts` passes it, after that record. A setup card takes no other answer, whoever gives it.
    */
   readonly setupRecorded?: true;
+  /** D319: the name of the model the owner picked. Only `../browser/model-question.ts` passes it, as the task starts. That card takes no other yes. */
+  readonly modelPicked?: string;
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
@@ -1131,6 +1137,23 @@ export const isSetupCard = (requestingSession: number | null, payload: unknown):
 /** Why every ordinary answer to that card is refused. */
 export const SETUP_PRESS_ONLY = "only the owner's press on Approve on this card in the Studio app approves a setup change";
 
+/**
+ * The payload `source` of the card for a token limit's stop at five times its number (D327, `../budget/token-limits.ts`):
+ * the work waits where it is. The kernel acts on the owner's yes or no itself.
+ */
+export const LIMIT_STOP_CARD_SOURCE = "limit-stop" as const;
+const isLimitStopCard = (row: Pick<ApprovalRow, "payload_json" | "requesting_session">): boolean => row.requesting_session === null && (parsed(row.payload_json) as { source?: unknown } | null)?.source === LIMIT_STOP_CARD_SOURCE;
+
+/** The payload `source` of the question which model reads the pages of a browser task (D319, `../browser/model-question.ts`). */
+export const BROWSER_MODEL_CARD_SOURCE = "browser-model" as const;
+/** Whether a card asks to stop a process that looks stuck (D318). Its older neighbour, the Kill… of a leftover, may be answered elsewhere too. */
+const isStuckStop = (row: Pick<ApprovalRow, "payload_json">): boolean => {
+  const payload = parsed(row.payload_json) as { source?: unknown; stuck?: unknown } | null;
+  return payload?.source === HEALTH_KILL_CARD_SOURCE && payload.stuck === true;
+};
+
+const isModelQuestion = (row: Pick<ApprovalRow, "requesting_session" | "payload_json">): boolean => row.requesting_session === null && (parsed(row.payload_json) as { source?: unknown } | null)?.source === BROWSER_MODEL_CARD_SOURCE;
+
 /** Whether a payload is an email card's. */
 export const isEmailSendPayload = (payload: unknown): boolean => typeof payload === "object" && payload !== null && (payload as { source?: unknown }).source === EMAIL_SEND_CARD_SOURCE;
 
@@ -1208,6 +1231,10 @@ export const KERNEL_HELD_CHOICES: Readonly<Record<string, readonly [HeldCardChoi
   [EMAIL_SEND_CARD_SOURCE]: [{ label: "Send", decision: "once" }, { label: "Don't send", decision: "deny" }],
   // D304: drawn by the card itself. These two words answer nothing: `decideApproval` refuses both.
   [SETUP_APPROVAL_CARD_SOURCE]: [{ label: "Approve", decision: "once" }, { label: "Not now", decision: "deny" }],
+  // D327: Go on gives the work as much again; Stop it ends what waits, and nothing of it starts again today.
+  [LIMIT_STOP_CARD_SOURCE]: [{ label: "Go on", decision: "once" }, { label: "Stop it", decision: "deny" }],
+  // D319: drawn by the card itself, with the models as its choices. Only the no is an ordinary answer.
+  [BROWSER_MODEL_CARD_SOURCE]: [{ label: "Start", decision: "once" }, { label: "Don't start", decision: "deny" }],
   // D96: the yes sends the Manager's recommendation as the owner's reply; the no leaves the question to the owner.
   [MANAGER_ESCALATION_CARD_SOURCE]: [{ label: "Send its recommendation", decision: "once" }, { label: "I'll answer it", decision: "deny" }],
 } satisfies Record<string, readonly [HeldCardChoice, HeldCardChoice]>);
@@ -1233,18 +1260,19 @@ export function heldChoicesOf(row: Pick<ApprovalRow, "payload_json" | "requestin
 /**
  * Whether `row` is a card the kernel holds itself: no requesting session (only the kernel can request one) and the
  * payload marked `source: KERNEL_HELD_CARD_SOURCE`, `LANE_QUESTION_CARD_SOURCE`, `HEALTH_KILL_CARD_SOURCE`, `DISK_CLEAN_CARD_SOURCE`,
- * `LANE_WATCHDOG_CARD_SOURCE`, `RUN_STALL_CARD_SOURCE`, `MANAGER_ESCALATION_CARD_SOURCE`, `STEP_LOOP_CARD_SOURCE`, `RUN_LOGIN_CARD_SOURCE` or `EMAIL_SEND_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
+ * `LANE_WATCHDOG_CARD_SOURCE`, `RUN_STALL_CARD_SOURCE`, `MANAGER_ESCALATION_CARD_SOURCE`, `STEP_LOOP_CARD_SOURCE`, `RUN_LOGIN_CARD_SOURCE`, `EMAIL_SEND_CARD_SOURCE` or `LIMIT_STOP_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
  * agent turn follows (and none could read it as leave to act itself).
  */
 function isKernelHeldCard(row: ApprovalRow): boolean {
   if (row.requesting_session !== null) return false;
   const payload = parsed(row.payload_json);
   const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
-  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE || source === EMAIL_SEND_CARD_SOURCE || source === SETUP_APPROVAL_CARD_SOURCE;
+  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE || source === EMAIL_SEND_CARD_SOURCE || source === SETUP_APPROVAL_CARD_SOURCE || source === LIMIT_STOP_CARD_SOURCE;
 }
 
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */
 function decisionText(row: ApprovalRow, decision: ApprovalDecision, source: unknown, record: ApplyRecord | undefined): string {
+  if (isModelQuestion(row)) return `The owner chose not to start the browser task, so nothing was opened. The task was: ${String((parsed(row.payload_json) as { task?: unknown }).task)}\nDon't start it again unless they ask for it.`;
   const head = `${decision === "deny" ? "denied" : "approved"} approval ${row.id}: ${row.action}`;
   if (decision === "deny") return `${head}. Nothing was done; do not repeat the call.`;
   if (record !== undefined) return "applied" in record ? `${head}. ${record.applied} Nothing to repeat.` : `${head}. ${record.apply_detail} Do not repeat the call.`;
@@ -1303,6 +1331,13 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     if (row.status !== "pending") throw new ApprovalError("approval_not_pending", `approval ${id} is not pending (it is ${row.status})`);
     if (isSetupCard(row.requesting_session, parsed(row.payload_json)) ? input.setupRecorded !== true || decision !== "once" || by !== OWNER || input.client !== "app" || input.via !== undefined || input.answeredBy !== undefined : input.setupRecorded !== undefined) {
       throw new ApprovalError("invalid_approval", SETUP_PRESS_ONLY);
+    }
+    if (isLimitStopCard(row) && (by !== OWNER || input.answeredBy !== undefined)) throw new ApprovalError("invalid_approval", "only the owner decides whether work goes on past five times its number");
+    if (isModelQuestion(row) ? decision !== "deny" && (input.modelPicked === undefined || decision !== "once" || by !== OWNER || input.client !== "app") : input.modelPicked !== undefined) {
+      throw new ApprovalError("invalid_approval", "the owner picks the model on this card in the Studio app; a plain yes doesn't say which");
+    }
+    if (isStuckStop(row) && decision !== "deny" && (by !== OWNER || input.client !== "app" || input.via !== undefined || input.answeredBy !== undefined)) {
+      throw new ApprovalError("invalid_approval", "only the owner's press on this card in the Studio app stops the process");
     }
     // Read only: the held call, so the owner's mode and owner_grant are checked before a single write (a refusal decides nothing).
     const requested = requestedEvent(store, id);
@@ -1377,12 +1412,13 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       answered === undefined
         ? {}
         : { answers: answered.answers, ...(answered.notes === undefined ? {} : { notes: answered.notes }), ...(answered.other === undefined ? {} : { other: answered.other }) };
-    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), ...(input.via === undefined ? {} : { via: input.via }), ...(input.gmailAlways === true ? { gmail_always: true } : {}), ...(input.answeredBy === undefined ? {} : { answered_by: input.answeredBy }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), ...(input.via === undefined ? {} : { via: input.via }), ...(input.gmailAlways === true ? { gmail_always: true } : {}), ...(input.modelPicked === undefined ? {} : { model_picked: input.modelPicked }), ...(input.answeredBy === undefined ? {} : { answered_by: input.answeredBy }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
     // session would try the run's call itself. lc-2: a kernel-held card (no session) queues nothing: the kernel reads
     // the decided card and starts the run itself. Any other requester gets the decision as a message, as before.
-    if (isKernelHeldCard(row)) return getApproval(store, id) as ApprovalRow;
+    // D319: the yes started the task, whose report is the message. The no is told as every other no is.
+    if (isKernelHeldCard(row) || (isModelQuestion(row) && decision === "once")) return getApproval(store, id) as ApprovalRow;
     // 28o: an owner question's session is waiting on this decision in `canUseTool`, which reads it from the store and
     // gives the answer (or the decline) to the call itself, so no message and no continuation is queued.
     if (questions !== undefined) return getApproval(store, id) as ApprovalRow;

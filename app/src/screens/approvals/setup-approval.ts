@@ -2,6 +2,7 @@
 // of its characters are hidden. Every name and line comes from files the owner may not have written, so it is text only,
 // and nothing here decides whether a change is fine: it points out three things a person easily misses. Pure.
 import type { Approval, SetupCardPayload, SetupReviewChange, SetupReviewLine, SetupReviewRead } from "../../api/contract";
+import { countText } from "../../components/format";
 import { printable } from "./printable";
 
 /** The kernel's `SETUP_APPROVAL_CARD_SOURCE` (`kernel/src/approvals/store.ts`). */
@@ -83,9 +84,15 @@ const NOT_SHOWN: Readonly<Record<string, string>> = {
   script_file: "This runs a script. The script's own text isn't shown here.",
 };
 
+/** Many files of one dependency folder, which Loomwright gives as one change. */
+function dependencyWords(c: SetupReviewChange): string {
+  const from = `These ${c.files === undefined ? "" : `${countText(c.files)} `}files come with a dependency, so they are one line here.`;
+  return c.not_shown === "first_approval" ? `${from} They were never approved before, so there is nothing to compare them with.` : from;
+}
+
 /** What the owner can't see of a change, or `undefined` when all of it is on the screen. */
 export function notShownWords(c: SetupReviewChange, lines: SetupReviewRead["lines"][number] | undefined): string | undefined {
-  const words = c.not_shown === null ? undefined : (NOT_SHOWN[c.not_shown] ?? "Not all of this change can be shown here.");
+  const words = c.files !== undefined || c.not_shown === "dependency_files" ? dependencyWords(c) : c.not_shown === null ? undefined : (NOT_SHOWN[c.not_shown] ?? "Not all of this change can be shown here.");
   const cut = [...(lines?.added ?? []), ...(lines?.removed ?? [])].some((l) => l.cut);
   const more = c.lines_omitted > 0 ? `${c.lines_omitted === 1 ? "1 line isn't" : `${c.lines_omitted} lines aren't`} shown.` : cut ? "Some long lines are cut short." : undefined;
   const end = words === undefined && more === undefined && c.kind === "instruction" && c.change === "changed" && c.lines_added + c.lines_removed === 0 ? "No line changed: only the end of the file or what kind of file it is." : undefined;
@@ -185,20 +192,37 @@ function hostsIn(text: string): string[] {
 
 const list = (words: readonly string[], most: number): string => `${words.slice(0, most).join(", ")}${words.length > most ? ` and ${words.length - most} more` : ""}`;
 
+/** What one change's new lines ask to be looked at twice. */
+export interface Finding {
+  readonly change: SetupReviewChange;
+  readonly places: readonly string[];
+  readonly hosts: readonly string[];
+  readonly invisible: boolean;
+}
+
+export function setupFindings(read: SetupReviewRead): Finding[] {
+  return read.review.changes.flatMap((c, i): Finding[] => {
+    const texts = (read.lines[i]?.added ?? []).map((l) => l.text);
+    const runs = (text: string): boolean => RUNS_PROGRAMS.includes(c.kind) || /"(?:command|args)"/.test(text);
+    const places = PLACES.filter(([pattern]) => texts.some((t) => runs(t) && pattern.test(t))).map(([, place]) => place);
+    const hosts = [...new Set(texts.flatMap(hostsIn))];
+    const invisible = texts.some(hasInvisible);
+    return places.length + hosts.length === 0 && !invisible ? [] : [{ change: c, places, hosts, invisible }];
+  });
+}
+
 /** What the new lines of every change ask to be looked at twice, also in changes that are folded away. */
 export function setupWarnings(read: SetupReviewRead): SetupWarning[] {
   const places = new Map<string, Set<string>>();
   const hosts = new Map<string, Set<string>>();
   const invisible = new Set<string>();
   const note = (map: Map<string, Set<string>>, key: string, name: string): void => void map.set(key, (map.get(key) ?? new Set()).add(name));
-  read.review.changes.forEach((c, i) => {
-    const name = changeName(c);
-    for (const { text } of read.lines[i]?.added ?? []) {
-      if (RUNS_PROGRAMS.includes(c.kind) || /"(?:command|args)"/.test(text)) for (const [pattern, place] of PLACES) if (pattern.test(text)) note(places, place, name);
-      for (const host of hostsIn(text)) note(hosts, host, name);
-      if (hasInvisible(text)) invisible.add(name);
-    }
-  });
+  for (const f of setupFindings(read)) {
+    const name = changeName(f.change);
+    for (const place of f.places) note(places, place, name);
+    for (const host of f.hosts) note(hosts, host, name);
+    if (f.invisible) invisible.add(name);
+  }
   return [
     ...[...places].map(([place, names]): SetupWarning => ({ kind: "place", title: `It runs a program from ${place}`, names: [...names] })),
     ...(hosts.size === 0 ? [] : [{ kind: "address" as const, title: `It names ${hosts.size === 1 ? "a web address" : "web addresses"}: ${lineText([...hosts.keys()].join(", "))}`, names: [...new Set([...hosts.values()].flatMap((n) => [...n]))] }]),

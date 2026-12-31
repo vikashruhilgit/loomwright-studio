@@ -26,6 +26,7 @@ vi.mock("node:fs", async (original) => {
 
 const { agentFilePaths, agentSettingsPath, createAgent } = await import("../src/agents/index.js");
 const { editForm, saveEdit } = await import("../src/agents/edit.js");
+const { savedChoice } = await import("../src/budget/token-limits.js");
 const { events, loopEnv } = await import("./loop-helpers.js");
 
 let env: ReturnType<typeof loopEnv>;
@@ -58,6 +59,27 @@ const save = async (limit = vi.fn()) => {
   return { limit, answer: await saveEdit(request({ version, changes: { persona: "New.", effort: "high", limits: { tokens_per_day: 5 } } }), limit) };
 };
 const state = () => [readFileSync(settings, "utf8"), readFileSync(role, "utf8"), env.store.prepare("SELECT * FROM agents").all(), events(env.store, "agent_updated").length, readdirSync(dirname(settings)), readdirSync(dirname(role))];
+
+describe("what happens at a token number (D327)", () => {
+  const choice = () => savedChoice(env.store, { scope: "agent", key: "mason" });
+  const send = async (changes: object, at_limit?: object) => saveEdit(request({ version: ((await editForm(request())).body as { version: string }).version, changes, at_limit }), vi.fn());
+  it("is saved with the form, also by itself, and only where there is a number", async () => {
+    expect((await send({})).status).toBe(400);
+    expect((await send({}, { tokens_per_day: "wait" })).body).toMatchObject({ changed: false });
+    expect(choice()).toBeNull();
+    expect((await send({ limits: { tokens_per_day: 5 } }, { tokens_per_day: "wait" })).status).toBe(200);
+    expect(choice()).toBe("wait");
+    expect((await send({}, { tokens_per_day: "tell" })).body).toMatchObject({ changed: true });
+    expect(choice()).toBe("tell");
+    expect((await send({ limits: { tokens_per_day: null } })).status).toBe(200);
+    expect(choice()).toBeNull();
+  });
+  it("changes nothing when the save itself fails", async () => {
+    hooks.refuseRenameTo = "mason.json";
+    await expect(send({ limits: { tokens_per_day: 5 } })).rejects.toThrow("rename refused");
+    expect(choice()).toBeNull();
+  });
+});
 
 describe("an Edit's save that is interrupted", () => {
   it("puts everything back when the second file can't be replaced", async () => {

@@ -31,7 +31,7 @@
 // - the kill switch: engaged, nothing is launched;
 // - one `lane_recheck` event per press that reached the launch, with the outcome, which the Lanes page shows on the lane.
 
-import { readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
 import { join } from "node:path";
 import { appendEvent } from "../loop/internal.js";
 import { stripCredentialEnv } from "../auth/credential-env.js";
@@ -201,7 +201,7 @@ export function parkedHeadOf(runId: string, text: string): ParkedHead | undefine
 export function readParkedHead(checkout: string, parentRunId: string, row: { readonly lane: string; readonly path: string; readonly run_id: string | null }): ParkedHead | undefined {
   if (row.run_id !== `${parentRunId}-${row.lane}` || !isLaneDirOf(row.path, checkout, parentRunId)) return undefined;
   try {
-    return parkedHeadOf(row.run_id, readFileSync(join(row.path, ".supervisor", "automate", `${row.run_id}.md`), "utf8"));
+    return parkedHeadOf(row.run_id, readRunText(join(row.path, ".supervisor", "automate", `${row.run_id}.md`)));
   } catch {
     return undefined;
   }

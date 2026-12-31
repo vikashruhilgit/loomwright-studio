@@ -3,6 +3,7 @@
 //
 //   #/loomwright                                         the overview
 //   #/loomwright/doing[?project=<workspace id>]          D286: how Loomwright is doing, over every project or one
+//   #/loomwright/approved-setup                          D317: the approved setup: the first approval and the past ones
 //   #/loomwright/<workspace id>[/<tab>][?action=<name>[&<field>=<value>…]]
 //                                                        one saved workspace's tab (default Requirements), and on the
 //                                                        Actions area the action it opens with and its inputs
@@ -56,6 +57,8 @@ const MERGED_TABS: ReadonlyMap<string, LoomwrightTab> = new Map([
 /** What a `#/loomwright…` hash names. */
 export type LoomwrightRoute =
   | { readonly kind: "overview" }
+  /** D317: the setup the owner approved. */
+  | { readonly kind: "approved-setup" }
   /** D286: how Loomwright is doing; `project` null is every saved project. */
   | { readonly kind: "doing"; readonly project: number | null }
   | {
@@ -69,6 +72,9 @@ export type LoomwrightRoute =
     };
 
 const OVERVIEW: LoomwrightRoute = Object.freeze({ kind: "overview" });
+/** D317: "Approved setup". */
+export const APPROVED_SETUP_LINK = "#/loomwright/approved-setup";
+const APPROVED_SETUP: LoomwrightRoute = Object.freeze({ kind: "approved-setup" });
 const DOING = /^#\/loomwright\/doing\/?(?:\?(.*))?$/;
 const ROUTE = /^#\/loomwright(?:\/([^/?#]*)(?:\/([^/?#]*))?)?\/?(?:\?([^#]*))?$/;
 const POSITIVE_INT = /^[1-9][0-9]{0,15}$/;
@@ -86,6 +92,7 @@ function decoded(text: string): string | null {
 
 /** The route `hash` names; the overview for anything this screen can't read. */
 export function parseLoomwrightHash(hash: string): LoomwrightRoute {
+  if (hash === APPROVED_SETUP_LINK) return APPROVED_SETUP;
   const doing = DOING.exec(hash);
   if (doing !== null) {
     const project = new URLSearchParams(doing[1] ?? "").get("project") ?? "";

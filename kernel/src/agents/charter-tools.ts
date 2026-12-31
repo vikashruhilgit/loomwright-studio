@@ -83,6 +83,7 @@
 // feature's own modules (`./charter-readiness.js` included, with its CLI-safe
 // imports `../automate/checkout.js`, `../features/job-needs.js` and `../protected-paths.js`): never the Agent SDK,
 // the session manager or `kernel.ts` (`kernel/test/feature-seams.test.ts`).
+import { numberSaved } from "../budget/token-limits.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -1088,6 +1089,8 @@ function updateOnApproval(a: UpdateArgs, ctx: { store: Store; now: () => Date; a
           .run(merged.displayName, merged.avatar.shape, merged.avatar.hue, at, row.id);
       }
       appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: row.id, fields, approval_id: approval.id, by: "kernel" }, at);
+      const number = merged.changes.find((c) => c.field === "limits.tokens_per_day");
+      if (number !== undefined) numberSaved(store, { scope: "agent", key: row.id }, number.old as number | null | undefined, number.new as number | null | undefined, at);
       if (plan !== undefined && grantChanged) recordOwnerGrant(store, row.id, plan, approval.id, at);
       if (temp !== null) renameSync(temp, file);
     });

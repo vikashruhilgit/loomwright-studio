@@ -10,3 +10,5 @@ export const MEASURE = <path d="M2.5 8h19v8h-19ZM7 8v3M12 8v4M17 8v3" />;
 export const MORE = <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth={2.5} strokeLinecap="round" />;
 /** The world: a page's address. */
 export const WORLD = <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18" />;
+/** A finger's print: what opens the saved sign-ins. */
+export const FINGER = <path d="M6 9.8a6 6 0 0 1 12 0v3.8M9 19.5c.8-2.1.9-4.5.9-6.9v-2.5a2.1 2.1 0 0 1 4.2 0v3.4c0 2.4-.3 4.5-1.1 6.5M6 14.2c0 1.5-.1 2.7-.6 3.8M18 17.2c0 .8-.1 1.5-.3 2.3" />;

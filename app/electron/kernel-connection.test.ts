@@ -530,7 +530,7 @@ describe("the per-call deadline", () => {
     expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(300_000 + 60_000);
     expect(await conn.request({ method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", params: { run_id: "r1" }, query: { agent: "a", checkout: "/c" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
     expect(await conn.request({ method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", params: { id: 3 }, body: { parent_run_id: "automate-2026-12-09-005520", lane: "L19", note: "n" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
-    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["POST /stop-all", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines", "POST /loomwright/setup-cards/:id/open", "POST /loomwright/setup-cards/:id/approve"]));
+    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["POST /stop-all", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines", "POST /loomwright/setup-cards/:id/open", "POST /loomwright/setup-cards/:id/approve", "POST /loomwright/approved-setup/open", "POST /connectors/yahoo/connect", "POST /connectors/yahoo/disconnect", "POST /connectors/yahoo/password-deleted"]));
     // D116: above the kernel's 180 s lane-launch timeout for a note (plus its lane-state reads).
     expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(180_000 + 60_000);
     // Above the kernel's own worst case for a Discard: a plan (janitor 120 s, ls-remote 30 s, git reads), act and a re-read (120 s each), the deletes.
@@ -556,5 +556,17 @@ describe("the per-call deadline", () => {
     expect(SLOW_READ_ROUTES).toEqual(new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary", "GET /detect/sign-ins", "POST /detect/sign-ins/refresh"]));
     // Above the worst lane-page read measured on the live kernel (48 s at load 78 on 12 CPUs).
     expect(SLOW_READ_TIMEOUT_MS).toBeGreaterThan(48_000);
+  });
+});
+
+describe("the kernel's other ports in api.json", () => {
+  const where = (info: object): Promise<KernelWhere> => {
+    writeApiInfo({ port: 4317, pid: 77, ...info });
+    return macKernelPlace({ dataDir, readToken: async () => TOKEN, isPidAlive: () => true }).where();
+  };
+  it("are given as they stand there, and none is not the same as not said", async () => {
+    expect(await where({ also: [47253] })).toEqual({ state: "found", port: 4317, also: [47253] });
+    expect(await where({ also: [] })).toEqual({ state: "found", port: 4317, also: [] });
+    for (const info of [{}, { also: null }, { also: "47253" }, { also: [47253, "5"] }, { also: { 0: 1 } }]) expect(await where(info)).toEqual({ state: "found", port: 4317 });
   });
 });

@@ -488,13 +488,13 @@ describe("AC11: no agent session can decide a kernel_memory_propose approval", (
     const h = await boot();
     const crew = await h.session("mason", { allowedTools: ["Bash"], allowedBashPrefixes: ["cat"] });
     expect((await crew.gate("Bash", { command: `cat ${join(dataDir, "api.json")}` })).permissionDecisionReason).toBe("protected_kernel_path");
-    // `startKernel` writes `{port, host, pid, started_at}` (`ApiInfo`); the bearer token lives only in the Keychain.
+    // `startKernel` writes `{port, host, pid, started_at, also}` (`ApiInfo`); the bearer token lives only in the Keychain.
     const kernelSource = readFileSync(new URL("../src/kernel.ts", import.meta.url), "utf8");
     const info = /export interface ApiInfo \{([\s\S]*?)\n\}/.exec(kernelSource)?.[1] ?? "";
-    expect([...info.matchAll(/readonly (\w+):/g)].map((m) => m[1])).toEqual(["port", "host", "pid", "started_at"]);
+    expect([...info.matchAll(/readonly (\w+):/g)].map((m) => m[1])).toEqual(["port", "host", "pid", "started_at", "also"]);
   });
 
-  it("source pin: decideApproval( is called only from the owner's bearer route (kernel/src/approvals/routes.ts), so no tool, delegation or other route decides; D57 (lq3, owner-approved 2026-12-06) adds exactly one: the project Manager's answer to a run's owner question (automate/question-routing.ts, which decides nothing else: its own scan test); D77 adds the messaging gateway's Send, the pinned owner's two-tap answer from a paired channel (gateway/gateway.ts, one call, always by owner with the channel as client); D120 adds the owner's standing answer to a question card (approvals/standing-answers.ts, one call, always by owner with client standing_answer, only on an owner_question card); D243 (owner-approved 2026-12-28) adds the owner's approval phrase (approvals/voice.ts, one call, always once, by owner, from the app, recorded as said by voice, behind routes a session is refused); D304 adds the owner's press on changed setup files (loomwright/setup-card.ts, one call, always once, by owner, from the app, on a setup card only)", () => {
+  it("source pin: decideApproval( is called only from the owner's bearer route (kernel/src/approvals/routes.ts), so no tool, delegation or other route decides; D57 (lq3, owner-approved 2026-12-06) adds exactly one: the project Manager's answer to a run's owner question (automate/question-routing.ts, which decides nothing else: its own scan test); D77 adds the messaging gateway's Send, the pinned owner's two-tap answer from a paired channel (gateway/gateway.ts, one call, always by owner with the channel as client); D120 adds the owner's standing answer to a question card (approvals/standing-answers.ts, one call, always by owner with client standing_answer, only on an owner_question card); D243 (owner-approved 2026-12-28) adds the owner's approval phrase (approvals/voice.ts, one call, always once, by owner, from the app, recorded as said by voice, behind routes a session is refused); D304 adds the owner's press on changed setup files (loomwright/setup-card.ts, one call, always once, by owner, from the app, on a setup card only); D319 adds the owner's pick of the model for one browser task (browser/model-question.ts, one call, always once, by owner, from the app, on that question only)", () => {
     const src = new URL("../src/", import.meta.url).pathname;
     const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
     const hits: Record<string, string[]> = {};
@@ -502,9 +502,10 @@ describe("AC11: no agent session can decide a kernel_memory_propose approval", (
       const lines = readFileSync(join(src, f), "utf8").split("\n").filter((l) => l.includes("decideApproval("));
       if (lines.length > 0) hits[relative(src, join(src, f))] = lines.map((l) => l.trim());
     }
-    expect(Object.keys(hits).sort()).toEqual(["approvals/routes.ts", "approvals/standing-answers.ts", "approvals/store.ts", "approvals/voice.ts", "automate/question-routing.ts", "gateway/gateway.ts", "loomwright/setup-card.ts"]);
+    expect(Object.keys(hits).sort()).toEqual(["approvals/routes.ts", "approvals/standing-answers.ts", "approvals/store.ts", "approvals/voice.ts", "automate/question-routing.ts", "browser/model-question.ts", "gateway/gateway.ts", "loomwright/setup-card.ts"]);
     expect(hits["approvals/voice.ts"]).toEqual([expect.stringMatching(/decision: "once", by: OWNER, client: "app", via: "voice"/)]);
     expect(hits["loomwright/setup-card.ts"]).toEqual([expect.stringMatching(/decision: "once", by: OWNER, client: "app", setupRecorded: true/)]);
+    expect(hits["browser/model-question.ts"]).toEqual([expect.stringMatching(/decision: "once", by: OWNER, client: "app", modelPicked: /)]);
     expect(hits["approvals/store.ts"]).toEqual([expect.stringMatching(/^export function decideApproval\(/)]);
     expect(hits["approvals/routes.ts"]).toHaveLength(1);
     expect(hits["automate/question-routing.ts"]).toHaveLength(1);

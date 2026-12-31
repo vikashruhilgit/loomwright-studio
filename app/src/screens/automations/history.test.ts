@@ -19,7 +19,7 @@ describe("what happened", () => {
     expect(whatHappened(fired(1, { count: 3 }), pulls, NOW)).toBe("3 pull requests changed");
     expect(whatHappened(fired(1, { count: 0 }), pulls, NOW)).toBe("Looked, nothing new");
     expect(whatHappened(missed(1, "paused"), pulls, NOW)).toBe("It was time to look");
-    expect(whatHappened(fired(1), trigger("page", {}, { watch: { waits: "the page changes" } }), NOW)).toBe("The page changes");
+    expect(whatHappened(fired(1), trigger("page", {}, { watch: { waits: "the page changes" } }), NOW)).toBe("The page changed");
     expect(whatHappened(fired(1), trigger("something_new", {}), NOW)).toBe("Something changed");
   });
 });

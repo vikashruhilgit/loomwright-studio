@@ -134,7 +134,7 @@ describe("an email's send lines (D220)", () => {
       expect(line).toContain("card #12");
       expect(line).not.toMatch(/the email was sent\.$/);
     }
-    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "withdrawn", unclear: true }, refs())).toBe("Email, card #12: the card didn't say which connected Gmail it was for; nothing was sent.");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "withdrawn", unclear: true }, refs())).toBe("Email, card #12: the card didn't say which connected mailbox it was for; nothing was sent.");
   });
 });
 
@@ -655,6 +655,7 @@ describe("System health's kill sentences (D70)", () => {
     expect(auditSentence("health_kill_requested", { approval_id: 42, pid: 10550, started_at: "2026-12-09T17:00:00.000Z", cmd_hash: "0123456789abcdef" }, refs())).toBe(
       "You asked to kill leftover process 10550 from System health; card #42 holds it for your approval.",
     );
+    expect(auditSentence("health_kill_asking", { approval_id: 42, pid: 10550 }, refs())).toBe("After looking again, Studio is about to ask a process that looks stuck to end (card #42).");
     expect(auditSentence("health_kill_signalled", { approval_id: 42, pid: 10550, signal: "SIGTERM" }, refs())).toBe("After its re-check, the kernel sent TERM to leftover process 10550 (card #42).");
     expect(auditSentence("health_kill_settled", { approval_id: 42, pid: 10550, outcome: "terminated", text: "PID 10550 ended after TERM." }, refs())).toBe("Kill of leftover process 10550 ended terminated: PID 10550 ended after TERM.");
     expect(auditSentence("health_kill_settled", { approval_id: 42, pid: 10550, outcome: "denied", text: null }, refs())).toBe("Kill of leftover process 10550 ended denied.");
@@ -797,6 +798,7 @@ it("D235: the fence's switch, a session without it, and what it stopped, read as
   const say = (kind: string, payload: unknown): string => auditSentence(kind, payload, refs({ sessionId: 7 }));
   expect(say("fence_set", { sessions: "off" })).toBe("The fence around Studio's saved keys was turned off.");
   expect(say("session_unfenced", { reason: "loomwright_run" })).toContain("Loomwright runs are not fenced yet");
+  expect(say("session_unfenced", { reason: "older_work" })).toContain("work from while the fence was turned off");
   expect(say("session_unfenced", { reason: "loomwright_run", noted: true })).toContain("was only watched");
   expect(say("session_fence_noted", { noted: [{ program: "git", what: "tried to change git's hooks or settings: /w/.git/config" }], more: 2 })).toMatch(/^The fence would have stopped .* in 3 things: git tried .*\. Nothing was refused\.$/);
   expect(say("session_fence_refused", { refused: [{ program: "cat", what: "tried to read a file" }, {}] })).toMatch(/^The fence stopped .*: cat tried to read a file, and 1 more\.$/);
@@ -850,4 +852,15 @@ it("D268: says that an answer started a new conversation, and why when the paylo
   expect(said({ from: "mason", message_id: 4, why: "playbook_asked" })).toBe("Mason's answer started a new conversation: it was asked by a run of a playbook, not in a chat.");
   expect(said({ from: "mason", message_id: 4, why: "not_a_chat" })).toBe("Mason's answer started a new conversation: it was not asked in a chat.");
   expect(said({})).toBe("An agent's answer started a new conversation.");
+});
+
+it("D327: says what happened at a token limit", () => {
+  expect(auditSentence("token_limit_told", { name: "Mason", limit: 50_000 }, refs())).toBe("Mason reached its number of 50,000 tokens. You were told, and the work went on.");
+  expect(auditSentence("token_limit_stopped", { name: "Mason", counted_tokens: 250_000 }, refs())).toBe("Mason used 250,000 tokens, five times its number, and waits for your answer.");
+  const closed = (outcome: string): string => auditSentence("token_limit_stop_closed", { name: "Mason", outcome }, refs());
+  expect(["went_on", "ended", "changed", "over"].map(closed)).toEqual(["you let it go on", "you stopped it", "you changed the limit", "the task was over"].map((w) => `Mason no longer waits at five times its number: ${w}.`));
+  expect(auditSentence("token_limit_let_on", { name: "Mason" }, refs())).toBe("You let Mason start again today, past its number.");
+  expect(auditSentence("token_limit_choice_set", { name: "Mason", choice: "tell" }, refs())).toBe("You chose what Mason does at its number of tokens: tell you and go on.");
+  expect(auditSentence("token_limit_choice_set", { name: "Mason", choice: "wait" }, refs())).toContain("finish, then wait.");
+  for (const kind of ["token_limit_told", "token_limit_stopped", "token_limit_stop_closed", "token_limit_let_on", "token_limit_choice_set"]) expect(auditSentence(kind, {}, refs())).not.toMatch(/undefined|null/);
 });

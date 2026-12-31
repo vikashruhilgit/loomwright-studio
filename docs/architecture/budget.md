@@ -4,6 +4,47 @@ The budget layer (D24, D26, D28) meters every session's tokens, tracks the subsc
 
 This page covers the per-agent limits (phase 4) and the per-playbook part (phase 3): metering a playbook's sessions, its daily token limit, and its API-key fallback decision. The meter, the cap tracker and `Budget.check` (the gate the playbook gate passes a request with no playbook to) are described in their code docs (`meter.ts`, `cap.ts`, `admission.ts`).
 
+## At a token limit
+
+[D327](../decisions/D327.md). Code: `kernel/src/budget/token-limits.ts`, `limit-suggestions.ts`; routes: `kernel/src/gui/token-limits.ts`. The three token limits are named by `scope` and `key`: `agent` (the agent's id), `playbook` (its row id) and `browser` (the agent's id; the tokens for one web task).
+
+| | At the number | At five times the number |
+|---|---|---|
+| `tell` | Goes on. One message on Budget & audit for each limit and day | Stops and asks |
+| `wait` | Refuses the next start until the next day, or until Start now | Never gets there by a new start |
+| No choice saved (a number from before D327) | As `wait` | As `wait` |
+
+**Where it is kept.** The number stays in the settings file or the playbook row. The choice is in `token_limit_choices`, so no settings file and no charter can carry it. `numberSaved` runs in the transaction that saves a number: a first number gets `tell`, a removed one loses its choice, a changed one closes an open stop.
+
+**The stop.**
+
+1. `countLive` adds up a running session's messages in `session_live_usage`. The `result` replaces that count with the metered one, so nothing counts twice. A turn that is cut off has no result and no later result holds it ([probe 29](../../probes/p29-usage-after-cut-turn.mjs)), so its count stays.
+2. The `PreToolUse` hook of every session asks `holdAtStop`. At five times the number, or the last Go on plus five times the number, it opens a row in `token_limit_stops` and files the card. The call waits there. It is not refused, so the model is told nothing and tries nothing else.
+3. Admission refuses starts **and resumes** of that limit with `limit_stop`. Their work is parked, not dropped.
+4. **Go on** writes an allowance and lets the held calls through. **Stop it** interrupts the held sessions, and new starts are refused with `limit_stop_ended` until the next day or Start now. A new number, or the other choice, closes the stop by itself. A new day alone closes none: the work still waits, and the owner is still asked.
+
+Every step is one transaction or is found again from the rows, so a kernel that ends at any point comes back with the same stop, the same card and no second one. A chat turn that was cut off while its agent's stop was open stays open too, held or in the middle of an answer. **Go on** resumes that same session (`settleCutOff`, `kernel/src/brain/limit-stop.ts`) and its answer lands on that same message; **Stop it** ends the message with its reason. If the session can't be resumed the message says so, and nothing starts over. A playbook's run and a Loomwright run keep their own rules after a restart.
+
+**Suggestions.** `suggestionFor` reads what the playbook's runs, the member's days or the web tasks really used. `openSuggestion` picks at most one. `POST /budget/limits/suggestion` carries the numbers that were on the screen, and answers 409 when they are out of date.
+
+| Route | What |
+|---|---|
+| `GET /budget/limits` | Every token limit with its choice, the open messages, and one suggestion or none |
+| `PUT /budget/limits/choice` | The owner's choice |
+| `POST /budget/limits/notices/:id/ok`, `…/start` | Puts a message away; lets it start again today |
+| `POST /budget/limits/suggestion` | Set or keep |
+
+A session is refused on every one of these but the GET, and on `POST /playbooks/:id/set`, which writes values as the owner's. `kernel_playbook_update` refuses another `token_limit` once the owner turned that playbook on or was asked about its stop, and to a session of the playbook itself. Settings that can't be read lift no stop: the number last told that day counts. `GET /budget/usage` has `limit_messages`, their count, for the Dock. On a limit it says `goes_on` when new work starts past the number, and `has_message` when there is a message, which the band at the top then leaves to it.
+
+| Event | When |
+|---|---|
+| `token_limit_choice_set` | The owner picked |
+| `token_limit_told` | A number was reached under `tell` |
+| `token_limit_stopped`, `token_limit_stop_closed` | Five times; and how it ended (`went_on`, `ended`, `changed`, `over`) |
+| `token_limit_let_on` | Start now |
+
+The next section describes `wait` where it speaks of `agent_daily_limit`, and so does the playbook part for `playbook_daily_limit`.
+
 ## Per-agent limits
 
 **Source.** Each agent's limits live in its own settings file, `<dataDir>/config/agents/<id>.json` (`wright.json` for Wright): `limits.tokens_per_day` and `limits.sessions_at_once`, each a positive integer, each unset when absent (the kernel picks none). The kernel gives the `Budget` an `agentLimits` lookup (`agentLimitsFor` in `kernel/src/kernel.ts`) that reads the file through the one settings reader, `readAgentSettings` (`kernel/src/agents/settings.ts`), at every admission check (inside its store transaction) and at every metered `result`. Nothing is cached, so an edit to the file takes effect at the agent's next start. A file with no `model` (`model_unset`) still has its limits applied: a missing model is the session's refusal, not the budget's. `limits.delegation_depth` is not the budget's and is not read here. With no lookup (a `Budget` built without one, as in unit tests), the budget config's static `agentDailyTokenLimits` applies instead and there is no sessions-at-once check.
@@ -26,8 +67,8 @@ This page covers the per-agent limits (phase 4) and the per-playbook part (phase
 
 **Honest limits.**
 
-- Limits apply at admission only. A running session is never stopped when its agent passes `tokens_per_day` or when the owner lowers a limit; the new value applies to the next start.
-- A resume is never refused by `tokens_per_day`, so a resumed session can spend past the limit the same day (as before).
+- Under `wait` the limits apply at admission only. A running session is never stopped when its agent passes `tokens_per_day` or when the owner lowers a limit; the new value applies to the next start.
+- A resume is never refused by `tokens_per_day` itself, only by a stop at five times it, so a resumed session can spend past the limit the same day (as before).
 - An `orphaned` row counts as live until it is resumed, re-examined back to `interrupted` by the kernel's orphan reaper, or abandoned. `studio session abandon` releases only an orphan whose orphaning reason was `leader_unverified`; the hint names the command for every orphan, and for the others the reaper or a resume is the way out.
 - Reading Wright's limits creates `wright.json` when it is absent (the one reader's rule, as the brain already does); a failure to create it fails the admission closed.
 - A settings refusal waits for the loop's hourly recheck: fixing the file does not wake a parked event sooner.

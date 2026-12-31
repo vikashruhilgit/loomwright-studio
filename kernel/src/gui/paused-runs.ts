@@ -76,7 +76,8 @@
 //
 // The `studio` CLI loads it through the feature registry, so it imports no SDK,
 // session manager or `kernel.ts`.
-import { lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { listAgents } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
@@ -385,7 +386,8 @@ function replyBlockOf(store: Store, read: Extract<ReturnType<typeof readActiveRu
 }
 
 /** Every crew member's workspaces, as their settings list them (an unreadable settings file lists none). */
-function workspaces(store: Store): { agent: string; status: string; checkout: string }[] {
+/** Every checkout a crew member works in. */
+export function crewCheckouts(store: Store): { agent: string; status: string; checkout: string }[] {
   const out: { agent: string; status: string; checkout: string }[] = [];
   for (const agent of listAgents(store)) {
     const read = readAgentSettings(store.dataDir, agent.id);
@@ -422,7 +424,7 @@ export function listPausedRuns(store: Store, opts: Parameters<typeof readActiveR
   // One checkout can be several crew members' workspace; its run files are listed once, under the crew member whose
   // kernel run last drained it (the newest `automate_run` event among them), else under the first that lists it.
   const byCheckout = new Map<string, { checkout: string; members: { agent: string; status: string }[] }>();
-  for (const { agent, status, checkout } of workspaces(store)) {
+  for (const { agent, status, checkout } of crewCheckouts(store)) {
     const key = resolve(checkout);
     const entry = byCheckout.get(key) ?? { checkout, members: [] };
     entry.members.push({ agent, status });
@@ -660,7 +662,7 @@ function runFileItems(checkout: string, runId: string): string[] | undefined {
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_RUN_FILE_BYTES) return undefined;
-    text = readFileSync(path, "utf8");
+    text = readRunText(path);
   } catch {
     return undefined;
   }

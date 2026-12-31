@@ -511,7 +511,7 @@ describe.skipIf(!notifierGuardInstalled())("phase 8 exit: tickets become PRs, co
       // A shipped part's due work that reaches the real Keychain is named here (the guard refuses the exec).
       return part.dueWork === undefined ? part : { ...part, dueWork: part.dueWork.map((w) => watched(part.name, w, offences, carried)) };
     });
-    expect(integrationParts.map((p) => p.name)).toEqual(["github-connector", "github-routes", "github-tools", "drafts", "mcp", "email", "repo-policy", "github-app-routes"]);
+    expect(integrationParts.map((p) => p.name)).toEqual(["github-connector", "github-routes", "github-tools", "drafts", "mcp", "email", "yahoo", "repo-policy", "github-app-routes"]);
     const integrations = integrationsContributionOf(integrationParts);
     const automate = automateContributionOf(
       AUTOMATE_PARTS.map((part) => {

@@ -3,7 +3,7 @@ import type { CancelTimer } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { appendEvent, clip, errorMessage, NO_REF, normalizeInstant } from "./internal.js";
 import type { EventRef } from "./internal.js";
-import { nextPendingRow, toQueuedEvent } from "./queue.js";
+import { nextPendingRow, stepPrefix, toQueuedEvent } from "./queue.js";
 import type { QueueRow } from "./queue.js";
 import { WorkStepFailedError, WorkStepInterruptedError, getWorkStep, runStep, runStepAsync } from "./steps.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
@@ -27,9 +27,6 @@ import type { LoopTimings, SlowStep } from "./loop-lag.js";
 export const DEFAULT_TICK_MS = 1_000;
 /** How long a parked event waits when admission gave no `retryAt` (an unknown reset). */
 export const DEFAULT_PARK_MS = 60 * 60 * 1_000;
-
-/** The key prefix of every `ctx.runStep` / `ctx.runStepAsync` step of queue row `id`. */
-const stepPrefix = (id: number): string => `event:${id}:`;
 
 const defaultSchedule = (fn: () => void, ms: number): CancelTimer => {
   const timer = setTimeout(fn, ms);

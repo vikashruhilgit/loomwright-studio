@@ -500,6 +500,7 @@ describe("the ⌘K commands", () => {
       "integrations.connect-clickup",
       "integrations.connect-slack",
       "integrations.connect-gmail",
+      "integrations.connect-yahoo",
       "integrations.connect-google-calendar",
       "integrations.merge-rules",
     ]);
@@ -512,6 +513,7 @@ describe("the ⌘K commands", () => {
       "Connect ClickUp",
       "Connect Slack",
       "Connect Gmail",
+      "Connect Yahoo Mail",
       "Connect Google Calendar",
       "Choose who approves a merge",
     ]);

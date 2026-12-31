@@ -55,6 +55,7 @@ export const PLAYBOOKS_TEST_IDS = {
   slug: "playbooks-slug",
   owner: "playbook-owner",
   schedulesLink: "playbook-schedules-link",
+  lastLook: "playbook-last-look",
   kernelBand: "playbooks-kernel-band",
   modeControl: "playbook-mode",
   modeLive: "playbook-mode-live",
@@ -233,6 +234,8 @@ function textOf(value: unknown): string | undefined {
  */
 export function triggerText(trigger: Trigger | undefined, playbook: Pick<PlaybookListing, "trigger_id">): string {
   if (trigger === undefined) return playbook.trigger_id === null ? "none" : `trigger ${playbook.trigger_id}`;
+  // D324: in the kernel's plain words. A failed look shows in the list too, as the playbook can't start.
+  if (trigger.watch !== undefined) return safe(`when ${trigger.watch.waits}${trigger.watch.failed ? " · the last look failed" : ""}`);
   if (trigger.kind === "poll" && typeof trigger.spec === "object" && trigger.spec !== null) {
     const spec = trigger.spec as { readonly repos?: unknown; readonly filters?: unknown; readonly interval_seconds?: unknown };
     const repos = Array.isArray(spec.repos) ? spec.repos.map(textOf).filter((r): r is string => r !== undefined) : [];

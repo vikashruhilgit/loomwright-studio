@@ -119,6 +119,7 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   // Budget & audit.
   "GET /budget/usage",
   "GET /budget/alerts",
+  "GET /budget/limits",
   "GET /audit",
   // Integrations.
   "GET /connectors",
@@ -270,6 +271,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     // Budget & audit.
     "GET /budget/usage": b("GET /budget/usage"),
     "GET /budget/alerts": b("GET /budget/alerts"),
+    "GET /budget/limits": b("GET /budget/limits"),
     "GET /audit": b("GET /audit"),
     // Integrations.
     "GET /connectors": i("GET /connectors"),

@@ -38,8 +38,12 @@ describe("what the owner typed", () => {
     ["ecosia", "https://www.ecosia.org/search?q="],
   ] as const)("words go to %s when the owner chose it, and an address never does", (engine, page) => {
     expect(addressFor("tide & wind?", engine)).toBe(`${page}tide%20%26%20wind%3F`);
-    expect(addressFor("localhost:4317", engine)).toBe("https://localhost:4317");
+    expect(addressFor("localhost:4317", engine)).toBe("http://localhost:4317");
   });
+  it.each([["localhost", "http://localhost"], ["localhost:5173/a", "http://localhost:5173/a"], ["127.0.0.1:8080", "http://127.0.0.1:8080"], ["127.1:8080", "http://127.1:8080"], ["::1", "http://[::1]"], ["[::1]:3000", "http://[::1]:3000"], ["https://localhost:5173", "https://localhost:5173"], ["app.localhost:3000", "https://app.localhost:3000"], ["192.168.1.1", "https://192.168.1.1"]])(
+    "%s on this computer goes without encryption, unless the owner says so",
+    (typed, address) => expect(addressFor(typed, "duckduckgo")).toBe(address),
+  );
   it("nothing opens nothing", () => expect(addressFor("  ", "google")).toBeUndefined());
 });
 

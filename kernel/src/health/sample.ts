@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { cpus, freemem, homedir, loadavg, platform, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { host } from "../host/current.js";
-import { signalWork, spawnWork, workHome, workStarter } from "../sessions/work-user.js";
+import { ownUid, signalWork, spawnWork, workHome, workStarter } from "../sessions/work-user.js";
 import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } from "./attribute.js";
 import { parseAdmission, readLoomwrightMachine } from "./loomwright-sample.js";
 import { PS_ARGS, parseDf, parseDfUsed, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "./parse.js";
@@ -149,6 +149,8 @@ export interface HealthDeps {
   readonly asleepSinceBoot?: () => number | undefined;
   /** The kernel's own pid: its `ps` and `lsof` children are left out of the table. */
   readonly selfPid: number;
+  /** The user whose programs may be stopped (`./stuck-stop.ts`). Absent or undefined: none may. */
+  readonly ownUid?: () => number | undefined;
 }
 
 /** This machine, read by the kernel itself. */
@@ -165,6 +167,7 @@ export const REAL_DEPS: HealthDeps = {
   fileExists: existsSync,
   now: () => new Date(),
   selfPid: process.pid,
+  ownUid,
 };
 
 /** The host's deps, read at each use: the shipped parts are built before the kernel picks its host. */
@@ -192,6 +195,9 @@ export const HOST_DEPS: HealthDeps = {
   },
   get selfPid() {
     return host().machine.selfPid;
+  },
+  get ownUid() {
+    return host().machine.ownUid;
   },
 };
 

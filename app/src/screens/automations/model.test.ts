@@ -5,7 +5,7 @@ import type { ConnectorsResponse, PlaybookRun, Trigger } from "../../api/contrac
 import { IDEAS, cronOf, intentOf, isTimed } from "./ideas";
 import type { IdeaDays, SourceId, TimedIdea } from "./ideas";
 import { kindCards } from "./kinds";
-import { countWords, cronWords, looseTriggers, playbookStatus, startWords, triggerStatus } from "./rows";
+import { countWords, cronWords, looseTriggers, playbookStart, playbookStatus, startWords, triggerStatus } from "./rows";
 import { sourceStates } from "./sources";
 
 const NOW = new Date(2026, 11, 31, 12, 0);
@@ -58,7 +58,17 @@ describe("what became of it", () => {
     expect(playbookStatus(on, start, [], run({ status: "failed" }), NOW)).toEqual({ text: "Failed today 08:00", tone: "wrong" });
     expect(playbookStatus(on, start, [], run({ status: "running" }), NOW).text).toBe("Running now");
     expect(playbookStatus(on, { ...start, enabled: false }, [], run(), NOW)).toEqual({ text: "On, but its start is off", tone: "waits" });
-    expect(playbookStatus(on, { ...start, watch: { looked_at: at(8), found: "no change", failed: false } } as never, [], run(), NOW).text).toBe("Looked today 08:00, no change");
+  });
+  it("one that waits for a page or a run says when it looked, unless its run failed or runs; a failed look says why, first of all", () => {
+    const watching = (watch: object) => ({ ...start, watch: { waits: "the page https://a.test changes", counts: "", looks: "", looked_at: at(8), found: "Nothing that counts has changed.", failed: false, started_at: null, ...watch } });
+    expect(playbookStatus(on, watching({}), [], run(), NOW).text).toBe("Looked today 08:00");
+    expect(playbookStatus(on, watching({}), [], null, NOW).text).toBe("Looked today 08:00");
+    expect(playbookStatus(on, watching({}), [], run({ status: "running" }), NOW).text).toBe("Running now");
+    expect(playbookStatus(on, watching({}), [], run({ status: "failed" }), NOW).tone).toBe("wrong");
+    expect(playbookStatus(on, watching({ looked_at: null, found: null }), [], null, NOW).text).toBe("Next today 18:00");
+    const broken = watching({ failed: true, found: "The page asks for a sign-in." });
+    expect(playbookStatus(on, broken, [], run(), NOW)).toEqual({ text: "Couldn't look today 08:00. The page asks for a sign-in.", tone: "wrong" });
+    expect(playbookStart(broken, on, NOW)).toBe("When the page https://a.test changes");
   });
   it("a draft says how far it is, and nothing off reads as on", () => {
     const draft = playbook(1, { status: "draft" });
@@ -85,8 +95,8 @@ describe("what became of it", () => {
 });
 
 describe("what Wright can read", () => {
-  const connected = (granted: boolean, status = "connected"): [ConnectorsResponse, ReturnType<typeof agent>[]] => [
-    { connectors: [], mcp_connections: [{ kind: "gmail", status } as never] },
+  const connected = (granted: boolean, status = "connected", kind = "gmail"): [ConnectorsResponse, ReturnType<typeof agent>[]] => [
+    { connectors: [], mcp_connections: [{ kind, status } as never] },
     [agent("wright", { connector_grants: granted ? { gmail: ["email_search"] } : {} })],
   ];
   it("is ready only when connected AND allowed; anything not known yet is not claimed", () => {
@@ -94,6 +104,9 @@ describe("what Wright can read", () => {
     expect(sourceStates(...connected(false)).email).toBe("not_allowed");
     expect(sourceStates(...connected(true, "expired")).email).toBe("not_connected");
     expect(sourceStates(...connected(true)).slack).toBe("not_connected");
+    // D320: a Yahoo mailbox is email too, and Wright's ticks for it are under the same key.
+    expect(sourceStates(...connected(true, "connected", "yahoo")).email).toBe("ready");
+    expect(sourceStates(...connected(false, "connected", "yahoo")).email).toBe("not_allowed");
     expect(sourceStates(undefined, []).email).toBe("checking");
     expect(sourceStates(undefined, undefined).studio).toBe("ready");
   });
@@ -142,7 +155,7 @@ describe("what can start one", () => {
   });
   it("once the kernel names a new start, its card offers it", () => {
     const later = ["github.pulls", "web.page", "loomwright.runs"];
-    expect(card("change", later)).toMatchObject({ integrations: false, what: expect.stringContaining("on a web page") });
+    expect(card("change", later)).toMatchObject({ integrations: false, what: expect.stringContaining("on a public web page") });
     expect(card("change", later).notYet).toBeUndefined();
     expect(card("studio", later).notYet).toBeUndefined();
     expect(card("message", later).none).toBe(true);

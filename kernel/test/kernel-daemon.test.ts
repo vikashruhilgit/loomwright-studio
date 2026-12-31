@@ -14,6 +14,7 @@ import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/i
 import { AUTH_CHOICE_FILE, writeAuthChoice } from "../src/auth/choice.js";
 import { daemonKernelDeps } from "../src/daemon-deps.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
+import { holdPort, onOwnPorts, ownPorts } from "../src/host/own-ports.js";
 import { STUB_MACHINE_HEALTH_SOURCE, machineHealthSource } from "../src/automate/machine-health-source.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel, KernelDeps, KernelOptions } from "../src/kernel.js";
@@ -93,6 +94,33 @@ function storeIsReopenable(): boolean {
 }
 
 describe("startKernel", () => {
+  it("a port that can't be written down isn't held", () => {
+    const end = onOwnPorts(() => {
+      throw new Error("disk full");
+    });
+    expect(() => holdPort(47253)).toThrow("disk full");
+    end();
+    expect(ownPorts()).toEqual([]);
+  });
+
+  it("api.json names each other port the kernel listens on, as long as anyone holds it, and isn't written again once the kernel stopped", async () => {
+    const { d } = deps();
+    const kernel = await start(options(), d);
+    const also = (): unknown => (JSON.parse(readFileSync(kernel.apiInfoPath, "utf8")) as { also: unknown }).also;
+    const [first, second] = [holdPort(47253), holdPort(47253)];
+    expect(also()).toEqual([47253]);
+    first();
+    first();
+    expect(also()).toEqual([47253]);
+    second();
+    expect(also()).toEqual([]);
+    const late = holdPort(5);
+    await kernel.stop();
+    late();
+    holdPort(6)();
+    expect(existsSync(kernel.apiInfoPath)).toBe(false);
+  });
+
   it("writes api.json (mode 0600) with the bound port and no token, and serves /status with the Keychain token", async () => {
     const { d, keychain } = deps();
     const kernel = await start(options(), d);
@@ -105,8 +133,8 @@ describe("startKernel", () => {
     const raw = readFileSync(path, "utf8");
     expect(raw).not.toContain(token as string);
     const info = JSON.parse(raw) as Record<string, unknown>;
-    expect(Object.keys(info).sort()).toEqual(["host", "pid", "port", "started_at"]);
-    expect(info).toMatchObject({ port: kernel.api.port, host: "127.0.0.1", pid: process.pid });
+    expect(Object.keys(info).sort()).toEqual(["also", "host", "pid", "port", "started_at"]);
+    expect(info).toMatchObject({ also: [], port: kernel.api.port, host: "127.0.0.1", pid: process.pid });
     expect(kernel.api.port).toBeGreaterThan(0);
 
     const res = await fetch(`http://127.0.0.1:${kernel.api.port}/status`, { headers: { Authorization: `Bearer ${token as string}` } });
@@ -216,7 +244,7 @@ describe("startKernel", () => {
     // The start options, D42's restart included, are daemon-exit.ts's `daemonStartOptions`, tested by what it does there.
     // The one thing daemon.ts adds to them is the host's rest (D276, `host-pipe.test.ts`), and only with a host's pipe.
     expect(daemonSource).toContain(
-      "startKernel({ ...daemonStartOptions(args, () => kernel, exitWith), ...(restingUntil === undefined ? {} : { restingUntil }) }, daemonKernelDeps())",
+      "startKernel({ ...daemonStartOptions(args, () => kernel, exitWith), ...(restingUntil === undefined ? {} : { restingUntil }), ...(openPort === undefined ? {} : { openPort }) }, daemonKernelDeps())",
     );
     const reads: string[] = [];
     const requests: string[] = [];

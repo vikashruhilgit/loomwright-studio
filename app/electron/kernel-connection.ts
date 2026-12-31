@@ -36,10 +36,12 @@ export const LONG_REQUEST_TIMEOUT_MS = 600_000;
  * stopped (D208). D225: the setup review's lines come from a fresh read, 26 s for this repository on 2026-12-27, under
  * the kernel's own 120 s limit. D240: Retire and "Try closing again" run Loomwright's close, which may take 300 s
  * (`kernel/src/gui/paused-runs.ts`); at 10 s the card said nothing was retired while the kernel went on to retire it.
+ * D320: a Yahoo connect signs in at Yahoo's servers, and a network that blocks them silently is known only after 20 s; a
+ * Disconnect waits for a connect that is under way.
  * The kill switch too: it stops each session, then each lane under Loomwright's own 180 s limit, and its answer says what
  * could not be stopped.
  */
-export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["POST /stop-all", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines", "POST /loomwright/setup-cards/:id/open", "POST /loomwright/setup-cards/:id/approve"]);
+export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["POST /stop-all", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines", "POST /loomwright/setup-cards/:id/open", "POST /loomwright/setup-cards/:id/approve", "POST /loomwright/approved-setup/open", "POST /connectors/yahoo/connect", "POST /connectors/yahoo/disconnect", "POST /connectors/yahoo/password-deleted"]);
 
 /**
  * The deadline of the lane reads, which run Loomwright's `lane-status` (and `--inbox`) and read every lane's process

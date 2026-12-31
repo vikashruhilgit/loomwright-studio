@@ -8,6 +8,9 @@ import { appendEvent } from "./internal.js";
 import { isEventKind } from "./types.js";
 import type { EventKind, QueueStatus, QueuedEvent } from "./types.js";
 
+/** The key prefix of every `ctx.runStep` / `ctx.runStepAsync` step of queue row `id`. */
+export const stepPrefix = (id: number): string => `event:${id}:`;
+
 export interface EnqueueParams {
   /** Checked against `EVENT_KINDS`; anything else is refused. */
   readonly kind: EventKind;

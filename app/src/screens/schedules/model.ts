@@ -50,6 +50,10 @@ export const SCHEDULES_TEST_IDS = {
   detail: "schedules-detail",
   detailName: "schedules-detail-name",
   detailNext: "schedules-detail-next",
+  remove: "schedules-trigger-remove",
+  cancelWakeup: "schedules-wakeup-cancel",
+  endError: "schedules-end-error",
+  lastLook: "schedules-last-look",
   history: "schedules-history",
   table: "schedules-table",
   fire: "schedules-fire",
@@ -157,6 +161,7 @@ const KNOWN_REASONS: Readonly<Record<string, ReasonView>> = Object.freeze({
   rate_limited: { label: "rate limited", tone: "attention" },
   connector_missing: { label: "no connector", tone: "danger" },
   source_error: { label: "source error", tone: "danger" },
+  nothing_new: { label: "looked, nothing new", tone: "neutral" },
 });
 
 /**
@@ -226,6 +231,11 @@ export function wakeupNote(entry: ScheduleEntry): string {
   return entry.text.trim() === "" ? "No reason recorded" : `Reason: ${safe(entry.text)}`;
 }
 
+/** Whether the owner can cancel this entry (D322): a wake-up, but not the kernel's own after a usage limit (`RESERVED_WAKEUP_REASON_PREFIXES` in `kernel/src/loop/wakeups.ts`). */
+export function isCancellable(entry: ScheduleEntry): boolean {
+  return entry.kind === "wakeup" && !/^cap_(?:reset|recheck):/.test(entry.text);
+}
+
 /** The trigger kinds the kernel has (`once`, `cron`, `poll`); anything else is shown as its own text. */
 export type TriggerIcon = "once" | "cron" | "poll" | "wakeup" | "trigger";
 
@@ -262,7 +272,8 @@ export function specSummary(kind: string, spec: unknown, now: Date): string {
 }
 
 /** "poll · every 10 min · studio-sandbox": the trigger's kind, then its spec when there is one. */
-export function specLine(trigger: Pick<Trigger, "kind" | "spec">, now: Date): string {
+export function specLine(trigger: Pick<Trigger, "kind" | "spec" | "watch">, now: Date): string {
+  if (trigger.watch !== undefined) return safe(`when ${trigger.watch.waits}`);
   const spec = specSummary(trigger.kind, trigger.spec, now);
   const kind = safe(trigger.kind);
   return spec === "" ? kind : `${kind} · ${spec}`;
@@ -370,6 +381,21 @@ const toggleStep = (wantOn: boolean): FailedStep => ({
 
 /** A toggle asked while the kernel cannot be asked: nothing was sent. */
 export const offlineToggle = (wantOn: boolean): Failure => failed({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } }, toggleStep(wantOn));
+
+/** What the owner asked to end for good (D322): a trigger or a wake-up. */
+export type EndKind = "trigger" | "wakeup";
+
+/** Why it could not be ended, or `undefined` when it is over: one that is gone already is what the owner wanted. */
+export function endFailure(reply: Reply<unknown>, kind: EndKind): Failure | undefined {
+  if (reply.kind === "ok" || (reply.kind === "refused" && reply.status === 404)) return undefined;
+  return replyFailed(reply, {
+    action: kind === "trigger" ? "Delete a trigger" : "Cancel a wake-up",
+    request: kind === "trigger" ? "POST /triggers/:id/remove" : "POST /wakeups/:id/cancel",
+    undone: "nothing was changed",
+    check: "Look whether it is still in the list before you try again.",
+    refused: (code) => (code === "not_pending" ? "This wake-up has fired already, or was cancelled." : undefined),
+  });
+}
 
 /** "3 upcoming · 2 triggers on", with " · last known" while the kernel cannot be asked. */
 export function summaryText(upcoming: number, triggersOn: number, lastKnown: boolean): string {

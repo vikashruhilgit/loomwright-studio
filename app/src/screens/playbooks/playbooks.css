@@ -231,6 +231,17 @@
 .pb-table .pb-c-trigger {
   width: 108px;
 }
+/* A page's address can be 300 characters long: that row stays as low as the others, and the whole address is in the detail. */
+.pb-start[data-watch] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.pb-table .pb-look-failed {
+  display: block;
+  color: var(--danger);
+}
 .pb-table .pb-c-dedupe {
   width: 112px;
 }

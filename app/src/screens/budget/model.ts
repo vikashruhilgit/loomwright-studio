@@ -144,7 +144,7 @@ export function percentOf(used: number, limit: number): number {
   return Math.min(100, Math.max(0, Math.round((count(used) / limit) * 100)));
 }
 
-/** One limit against today's use. At or past the limit is "at limit" (equality counts). */
+/** One limit against today's use. At or past the limit is "at limit" (equality counts), unless new work starts all the same (D327). */
 export interface LimitFigure {
   readonly tokens: number;
   /** `null`: the owner never set one. */
@@ -153,10 +153,10 @@ export interface LimitFigure {
   readonly atLimit: boolean;
 }
 
-export function limitFigure(tokens: number, limit: number | null): LimitFigure {
+export function limitFigure(tokens: number, limit: number | null, goesOn = false): LimitFigure {
   const used = count(tokens);
   if (limit === null || !Number.isFinite(limit)) return { tokens: used, limit: null, percent: 0, atLimit: false };
-  return { tokens: used, limit, percent: percentOf(used, limit), atLimit: used >= limit };
+  return { tokens: used, limit, percent: percentOf(used, limit), atLimit: used >= limit && !goesOn };
 }
 
 /** "61,900 of 100,000", or just the number when there is no limit. */
@@ -253,9 +253,9 @@ export function isEmptyUsage(usage: BudgetUsageResponse): boolean {
   return usage.rows.length === 0 && usage.limits.every((l) => count(l.tokens_today) === 0);
 }
 
-/** The agents at their daily limit: their new sessions wait until midnight. */
+/** The agents at their daily limit whose new sessions wait until midnight. One with a message (D327) says it there, with Start now. */
 export function waitingAgents(usage: Pick<BudgetUsageResponse, "limits">): BudgetLimitUsage[] {
-  return agentLimits(usage).filter((l) => l.tokens_per_day !== null && count(l.tokens_today) >= l.tokens_per_day);
+  return agentLimits(usage).filter((l) => l.tokens_per_day !== null && count(l.tokens_today) >= l.tokens_per_day && l.goes_on !== true && l.has_message !== true);
 }
 
 /** An agent's display name from the roster, else its id; both are kernel text, made inert. */
@@ -346,16 +346,16 @@ export function windowLabel(type: string): string {
 }
 
 /** D143: the Dock's budget icons open these sections: `#/budget/tokens`, `#/budget/limits`, `#/budget/spend`, and (D161) `#/budget/unusual`. */
-export type BudgetSection = "tokens" | "limits" | "spend" | "unusual";
+export type BudgetSection = "tokens" | "limits" | "spend" | "unusual" | "messages";
 
 /** The section a `#/budget/<section>` hash names, or undefined for the bare page and anything else. */
 export function budgetSectionFromHash(hash: string): BudgetSection | undefined {
-  const id = /^#\/budget\/(tokens|limits|spend|unusual)(?:$|[/?#])/.exec(hash)?.[1];
-  return id === "tokens" || id === "limits" || id === "spend" || id === "unusual" ? id : undefined;
+  const id = /^#\/budget\/(tokens|limits|spend|unusual|messages)(?:$|[/?#])/.exec(hash)?.[1];
+  return id === "tokens" || id === "limits" || id === "spend" || id === "unusual" || id === "messages" ? id : undefined;
 }
 
 /** Each section's heading, which takes focus when the section is opened. */
-export const BUDGET_SECTION_HEADINGS: Readonly<Record<BudgetSection, string>> = { tokens: "budget-day-h", limits: "budget-cap-h", spend: "budget-now-h", unusual: "budget-unusual-h" };
+export const BUDGET_SECTION_HEADINGS: Readonly<Record<BudgetSection, string>> = { tokens: "budget-day-h", limits: "budget-cap-h", spend: "budget-now-h", unusual: "budget-unusual-h", messages: "budget-messages-h" };
 
 export function capMeterLabel(type: string, percent: number, gone?: number | null): string {
   const used = `${windowLabel(type)}: ${percent} percent used`;

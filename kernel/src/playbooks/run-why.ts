@@ -55,6 +55,8 @@ const WORDS: Readonly<Record<string, string>> = Object.freeze({
 /** Why a session may not start yet (`AdmissionRefusalReason`), for a run that waits. */
 const WAITS: Readonly<Record<string, string>> = Object.freeze({
   cap_parked: "The Claude account reached its limit.",
+  limit_stop: "It used five times its number of tokens, and waits for your answer.",
+  limit_stop_ended: "You stopped it for today, at five times its number of tokens.",
   agent_daily_limit: "Its agent reached its limit for today.",
   agent_sessions_at_once: "Its agent has as many sessions as it may.",
   settings_invalid: "Its agent's settings can't be read.",

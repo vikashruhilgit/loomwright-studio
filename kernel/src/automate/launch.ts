@@ -110,7 +110,7 @@
 // `loomwrightMergeFlags`, `getRepoPolicy`), the Loomwright checkout readers and this feature's files
 // (`./owner-comment.ts` among them, which brings the GitHub connector row and the brain's
 // `wrapUntrusted` and `cutChars`): never the Agent SDK, the session manager or `kernel.ts`.
-import { readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
 import { join, resolve, sep } from "node:path";
 import { PARALLEL_AUTH_PROVIDER, isParallel, runFileParallel, runFlagWords, runFlagsOf } from "./run-flags.js";
 import type { RunFlags } from "./run-flags.js";
@@ -737,7 +737,7 @@ export function parallelResumePrompt(runId: string): string {
 /** Whether run `runId`'s file in `checkout` says `- parallel: N` in its `## Run Config` (unreadable: no). */
 function runIsParallel(checkout: string, runId: string): boolean {
   try {
-    return runFileParallel(readFileSync(join(checkout, ".supervisor", "automate", `${runId}.md`), "utf8")) !== null;
+    return runFileParallel(readRunText(join(checkout, ".supervisor", "automate", `${runId}.md`))) !== null;
   } catch {
     return false;
   }

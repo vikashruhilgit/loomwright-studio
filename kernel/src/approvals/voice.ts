@@ -20,7 +20,7 @@ import type { CardKind } from "../gateway/cards.js";
 import type { EmailDraft } from "../integrations/email/gmail.js";
 import type { EmailCard } from "../integrations/email/send.js";
 import { LANE_OWNER_STOPPED_STATE, ownerStoppedLanes } from "../loomwright/lane-owner-stop.js";
-import { mcpRows } from "../integrations/mcp/rows.js";
+import { mailRows, mailServiceName } from "../integrations/mcp/rows.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
@@ -48,7 +48,9 @@ export const VOICE_CARDS: Readonly<Record<CardKind, "voice" | "press">> = Object
   disk_clean: "press",
   cockpit_action: "press",
   run_login: "press",
+  limit_stop: "press",
   setup_approval: "press",
+  browser_model: "press",
   manager_escalation: "press",
   unknown: "press",
 });
@@ -185,8 +187,8 @@ function knownAddresses(store: Store, mailbox: string): ReadonlySet<string> {
   return new Set(cards.filter((c) => c.mailbox === mailbox).flatMap((c) => [...c.email.to, ...c.email.cc, ...c.email.bcc].flatMap((a) => addressOf(a) ?? [])));
 }
 
-/** Whether the address an email goes from is said: only when two or more Gmail accounts are connected, so that one can be mixed up (D226). */
-const saysFrom = (store: Store): boolean => mcpRows(store).filter((r) => r.kind === "gmail" && r.status !== "disconnected").length > 1;
+/** Whether the address an email goes from is said: only when two or more email accounts are connected, so that one can be mixed up (D226). */
+const saysFrom = (store: Store): boolean => mailRows(store).filter((r) => r.status !== "disconnected").length > 1;
 
 /** Whether the owner heard this very email a moment ago, on the card that Gmail's question `id` follows, and approved it by voice. */
 function justHeard(store: Store, id: number, now: Date): boolean {
@@ -200,12 +202,12 @@ function justHeard(store: Store, id: number, now: Date): boolean {
 /** Said first on a card that asks about an email again: it isn't the one the owner just answered. */
 const NOTES: Readonly<Record<NonNullable<EmailCard["note"]>, string>> = {
   changed: "Nothing was sent, because the email was changed after you last saw it. This is the email as it is now.",
-  not_reached: "Nothing was sent, because Studio couldn't use Gmail. Here is the email again.",
+  not_reached: "Nothing was sent, because Studio couldn't use {mail}. Here is the email again.",
   asked_again: "You said this one wasn't sent. Here is the email again.",
 };
 
 function emailWords(store: Store, id: number, card: EmailCard, now: Date): Readable {
-  if (card.stage !== "send" && card.stage !== "service") return press("You have to look in Gmail for this one, so it needs your press.");
+  if (card.stage !== "send" && card.stage !== "service") return press(`You have to look in ${mailServiceName(card.account)} for this one, so it needs your press.`);
   // As it is spoken: a letter and its accent are one sign.
   const email = { ...card.email, subject: card.email.subject.normalize("NFC"), body: card.email.body.normalize("NFC"), html: card.email.html.normalize("NFC") };
   const groups = (["to", "cc", "bcc"] as const).map((k) => ({ k, all: email[k].map(addressOf) }));
@@ -222,7 +224,7 @@ function emailWords(store: Store, id: number, card: EmailCard, now: Date): Reada
   const heads = { to: from === "" ? "An email to" : `An email from ${aloud(from)}, to`, cc: "With a copy to", bcc: "With a hidden copy to" };
   const read = groups.flatMap(({ k, all }) => (all.length === 0 ? [] : [`${heads[k]} ${all.map((a) => aloud(a as string)).join(", and ")}.`]));
   if (from !== "" && email.to.length === 0) read.unshift(`An email from ${aloud(from)}.`);
-  if (card.note !== undefined) read.unshift(NOTES[card.note]);
+  if (card.note !== undefined) read.unshift(NOTES[card.note].replace("{mail}", mailServiceName(card.account)));
   if (card.stage === "send" || !justHeard(store, id, now)) {
     read.push(squeezed(email.subject) === "" ? "It has no subject." : `The subject is: ${squeezed(email.subject)}.`);
     read.push(...(squeezed(email.body) === "" ? ["It has no text."] : ["It says:", email.body.trim()]));
@@ -298,7 +300,9 @@ const CALLED: Readonly<Record<CardKind, string>> = Object.freeze({
   disk_clean: "files to clean up",
   cockpit_action: "a Loomwright command",
   run_login: "a run that needs you to sign in",
+  limit_stop: "work that used five times its number of tokens",
   setup_approval: "a change to your setup",
+  browser_model: "which model reads some web pages",
   manager_escalation: "a question from the Manager",
   unknown: "a request",
 });

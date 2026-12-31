@@ -36,6 +36,9 @@
 // and treat every command as outward (`docs/evidence/pin-loomwright-18.11.0.md`). It reads the same contract that
 // session policy reads (`resolveCockpitContract`), so it reports what policy does and never changes it.
 //
+// D317: the owner's own press is also their yes to the files it brought, when those are the published ones and nothing else
+// changed (`./update-approval.ts`). An unattended update still asks.
+//
 // D66, the unattended update (S8): an owner switch, `<dataDir>/config/loomwright-unattended-update.json`, absent = off
 // (the default; `config/` is protected from every session). While it is on, each loop tick checks for a safe point
 // (`updateCheck` names no blocker, no kill switch, no pause, no update running) and starts the same update when the
@@ -46,8 +49,9 @@
 //
 // State: the current or last update is kept in memory per store. A kernel stopped mid-update loses only that record
 // (invariant 2); the versions are re-read from disk on every view.
+import { readRunText } from "../fence/read-plain.js";
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
@@ -65,6 +69,7 @@ import { readLoomwrightContract } from "./contract.js";
 import { PIN_HASHES, effectsOf, isExactCockpitPin, resolveInstallCockpit } from "./pin-adoption.js";
 import type { CatchUpEffects, PinHashes } from "./pin-adoption.js";
 import { RUNS, isNewerRelease } from "./update-state.js";
+import type { UpdateYes, UpdatedLoomwright } from "./update-approval.js";
 import { VERSION_NOTES_DIR, VERSION_NOTE_SOURCE, safeVersionComponent } from "./version-note.js";
 
 export { currentUpdateRun, isNewerRelease } from "./update-state.js";
@@ -459,6 +464,8 @@ export interface UpdateRun {
   readonly pinned: boolean | null;
   /** Where `after`'s cockpit is read from (`updated` only). */
   readonly cockpit: InstallCockpit | null;
+  /** D317: whether the owner's press was also the yes to the new files (`updated` only); null when that didn't come up. */
+  readonly approval: UpdateYes | null;
 }
 
 /** `GET /loomwright/plugin-update`: what the page shows before and after the owner's click. */
@@ -501,6 +508,8 @@ export interface PluginUpdateDeps {
   readonly configuredDir?: string;
   /** Ask the version watcher to check now; answers its note and notification when it wrote them. */
   readonly checkVersionNow?: () => { readonly note_path: string | null; readonly notification_id: number | null } | null;
+  /** D317: record the owner's press as their yes to what the update changed. Asked for their own updates only. */
+  readonly approveUpdate?: (update: UpdatedLoomwright) => Promise<UpdateYes | null>;
   /** The catch-up pin's script hashes (default `PIN_HASHES`): tests give their fixture scripts' hashes. */
   readonly pinHashes?: PinHashes;
 }
@@ -592,7 +601,7 @@ export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {
   if (blockers.length > 0) return { ok: false, error: "busy", message: `Loomwright is in use: ${blockers.map((b) => b.text).join("; ")}`, blockers };
 
   const before = readInstalledVersion(paths.installed).version;
-  let run: UpdateRun = { state: "running", by, started_at: deps.now().toISOString(), finished_at: null, step: "marketplace", before, marketplace: null, after: null, steps: [], message: null, note: null, pinned: null, cockpit: null };
+  let run: UpdateRun = { state: "running", by, started_at: deps.now().toISOString(), finished_at: null, step: "marketplace", before, marketplace: null, after: null, steps: [], message: null, note: null, pinned: null, cockpit: null, approval: null };
   RUNS.set(deps.store, run);
   appendEvent(deps.store, UPDATE_STARTED_EVENT, NO_REF, { by, before, pending: opts.pending ?? null }, run.started_at);
   const set = (patch: Partial<UpdateRun>): UpdateRun => {
@@ -650,7 +659,9 @@ export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {
       }
       note ??= findNote(deps.store, before, after);
       const cockpit = installCockpitOf(readInstalledPath(paths.installed), after, deps.store.dataDir, deps.pinHashes);
-      return end("updated", `Loomwright ${before ?? "(unknown)"} → ${after}`, { after, note, pinned: knowsEffects(cockpit), cockpit });
+      // Before the update ends: a run that waited for it starts after that, and would stop for these very files.
+      const approval = by === "unattended" ? null : ((await deps.approveUpdate?.({ started_at: run.started_at, before, after })) ?? null);
+      return end("updated", `Loomwright ${before ?? "(unknown)"} → ${after}`, { after, note, pinned: knowsEffects(cockpit), cockpit, approval });
     } catch (err) {
       return end("failed", `the update stopped: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -703,7 +714,7 @@ export interface UnattendedUpdateSetting {
 /** The switch as `<dataDir>/config/loomwright-unattended-update.json` reads: exactly `{enabled: true, set_at}`, else off. */
 export function readUnattendedUpdate(dataDir: string): UnattendedUpdateSetting {
   try {
-    const value: unknown = JSON.parse(readFileSync(join(dataDir, UNATTENDED_UPDATE_FILE), "utf8"));
+    const value: unknown = JSON.parse(readRunText(join(dataDir, UNATTENDED_UPDATE_FILE)));
     if (isObject(value) && value.enabled === true && typeof value.set_at === "string" && Object.keys(value).length === 2) return { enabled: true, set_at: value.set_at };
   } catch {
     // Absent or unreadable: off.

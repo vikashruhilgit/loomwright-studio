@@ -36,12 +36,15 @@ import { Dialog } from "../../components/Dialog/Dialog";
 import { KernelBand } from "../../shell/KernelStates";
 import { useKernelReach } from "../../shell/last-known";
 import { liveStoreFor, useLiveStore, useResource } from "../../store/react";
-import { setTriggerEnabled } from "./actions";
+import { cancelWakeup, removeTrigger, setTriggerEnabled } from "./actions";
 import { SCHEDULES_OWNER, schedulesCommands } from "./commands";
 import {
+  type EndKind,
   SCHEDULES_TEST_IDS as IDS,
+  endFailure,
   entryName,
   iconOf,
+  isCancellable,
   isPlaybookOff,
   lastResultWords,
   newestScheduleEventId,
@@ -79,11 +82,13 @@ interface TimelineProps {
   readonly triggers: readonly Trigger[] | undefined;
   readonly playbooks: readonly PlaybookListing[] | undefined;
   readonly now: Date;
+  readonly offline: boolean;
   readonly onOpen: (triggerId: number) => void;
+  readonly onCancel: (entry: ScheduleEntry, name: string) => void;
 }
 
 /** One list of upcoming entries (the Today list or the Later one), named by the heading `labelledBy`. */
-function Entries({ entries, triggers, playbooks, now, onOpen, labelledBy }: TimelineProps & { readonly labelledBy: string }) {
+function Entries({ entries, triggers, playbooks, now, offline, onOpen, onCancel, labelledBy }: TimelineProps & { readonly labelledBy: string }) {
   return (
     <ul className="schedules-tl" aria-labelledby={labelledBy}>
       {entries.map((entry) => {
@@ -117,6 +122,11 @@ function Entries({ entries, triggers, playbooks, now, onOpen, labelledBy }: Time
               </span>
               {entry.kind === "trigger" && isPlaybookOff(entry.playbook, playbooks) ? <PlaybookOffNote /> : null}
             </div>
+            {isCancellable(entry) ? (
+              <Button size="row" variant="ghost" aria-label={`Cancel ${name}`} disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={() => onCancel(entry, name)} data-testid={IDS.cancelWakeup}>
+                Cancel
+              </Button>
+            ) : null}
           </li>
         );
       })}
@@ -153,13 +163,15 @@ function Timeline(props: TimelineProps) {
 
 /** What a trigger's `last_result` says beside its last time, when that isn't a plain fire. */
 function lastNote(trigger: Trigger): string | undefined {
+  if (trigger.watch?.failed === true) return "the look failed";
+  // The column says "Last looked" already.
+  if (trigger.last_result === "nothing_new") return "nothing new";
   return trigger.last_result === null || trigger.last_result === "fired" ? undefined : lastResultWords(trigger.last_result);
 }
 
 /** When it last looked, for one that says so; else when it last fired. */
 function lastTime(trigger: Trigger, now: Date): string {
-  const looked = (trigger as { readonly watch?: { readonly looked_at?: unknown } }).watch?.looked_at;
-  const at = typeof looked === "string" ? looked : trigger.last_fired_at;
+  const at = trigger.watch?.looked_at ?? trigger.last_fired_at;
   return at === null ? "Not yet" : whenLabel(at, now);
 }
 
@@ -172,7 +184,8 @@ const FILTERS: readonly FilterChoice<Filter>[] = [
 ];
 const isTime = (trigger: Trigger): boolean => trigger.kind === "cron" || trigger.kind === "once";
 
-function Detail({ trigger, name, playbook, now }: { readonly trigger: Trigger; readonly name: string; readonly playbook: PlaybookListing | undefined; readonly now: Date }) {
+function Detail({ trigger, name, playbook, now, offline, onDelete }: { readonly trigger: Trigger; readonly name: string; readonly playbook: PlaybookListing | undefined; readonly now: Date; readonly offline: boolean; readonly onDelete: () => void }) {
+  const { watch } = trigger;
   const spec = specLine(trigger, now);
   const next = trigger.next_fire_at === null ? (trigger.enabled ? "not scheduled" : "not scheduled while off") : whenLabel(trigger.next_fire_at, now);
   return (
@@ -183,6 +196,10 @@ function Detail({ trigger, name, playbook, now }: { readonly trigger: Trigger; r
         </h2>
         <Badge>{safe(trigger.kind)}</Badge>
         <Badge tone={trigger.enabled ? "ok" : "neutral"}>{trigger.enabled ? "on" : "off"}</Badge>
+        <span className="schedules-spacer" />
+        <Button size="row" variant="ghost" disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={onDelete} data-testid={IDS.remove}>
+          Delete
+        </Button>
       </div>
       <dl className="schedules-kv">
         <dt>Waits for</dt>
@@ -198,14 +215,36 @@ function Detail({ trigger, name, playbook, now }: { readonly trigger: Trigger; r
           )}
           {trigger.enabled && playbook !== undefined && isPlaybookOff(trigger.playbook, [playbook]) ? <PlaybookOffNote /> : null}
         </dd>
-        <dt>Fires on</dt>
-        <dd>{spec}</dd>
-        <dt>Next fire</dt>
+        {watch === undefined ? (
+          <>
+            <dt>Fires on</dt>
+            <dd>{spec}</dd>
+          </>
+        ) : (
+          <>
+            <dt>What counts</dt>
+            <dd>{safe(watch.counts)}</dd>
+            <dt>When it looks</dt>
+            <dd>{safe(watch.looks)}</dd>
+          </>
+        )}
+        <dt>{watch === undefined ? "Next fire" : "Next look"}</dt>
         <dd data-testid={IDS.detailNext}>{next}</dd>
-        <dt>Last time</dt>
-        <dd>{lastTime(trigger, now)}</dd>
-        <dt>Last result</dt>
-        <dd>{lastResultWords(trigger.last_result)}</dd>
+        {watch === undefined ? (
+          <>
+            <dt>Last time</dt>
+            <dd>{lastTime(trigger, now)}</dd>
+            <dt>Last result</dt>
+            <dd>{lastResultWords(trigger.last_result)}</dd>
+          </>
+        ) : (
+          <>
+            <dt>Last look</dt>
+            <dd data-testid={IDS.lastLook}>{watch.looked_at === null ? "It hasn't looked yet." : `${whenLabel(watch.looked_at, now)}. ${watch.failed ? "It failed. " : ""}${safe(watch.found ?? "")}`}</dd>
+            <dt>Last start</dt>
+            <dd>{watch.started_at === null ? "none yet" : whenLabel(watch.started_at, now)}</dd>
+          </>
+        )}
         <dt>Owner</dt>
         <dd>{safe(trigger.owning_agent)}</dd>
         <dt>Set up by</dt>
@@ -232,6 +271,13 @@ interface Confirm {
   readonly name: string;
 }
 
+/** What the owner is asked about before it ends for good (D322). */
+interface Ending extends Confirm {
+  readonly kind: EndKind;
+  /** What ends with it. */
+  readonly consequence: string;
+}
+
 export function SchedulesScreen({ api, registry = commandRegistry, address }: SchedulesScreenProps) {
   const { connection, eventLog } = useLiveStore(api);
   const triggersRes = useResource("triggers", api);
@@ -254,7 +300,11 @@ export function SchedulesScreen({ api, registry = commandRegistry, address }: Sc
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
   const [rowErrors, setRowErrors] = useState<Readonly<Record<number, Failure>>>({});
   const [confirm, setConfirm] = useState<Confirm | undefined>(undefined);
+  const [ending, setEnding] = useState<Ending | undefined>(undefined);
+  const [endError, setEndError] = useState<Failure | undefined>(undefined);
   const inFlight = useRef(new Set<number>());
+  const openId = useRef(selectedId);
+  openId.current = selectedId;
   const switchRefs = useRef(new Map<number, HTMLButtonElement>());
   const selectRefs = useRef(new Map<number, HTMLButtonElement>());
   const refreshButton = useRef<HTMLButtonElement>(null);
@@ -351,6 +401,18 @@ export function SchedulesScreen({ api, registry = commandRegistry, address }: Sc
       refetchRef.current();
     } else if (outcome.kind === "confirm") setConfirm({ id, name });
     else setRowErrors((prev) => ({ ...prev, [id]: outcome.failure }));
+  };
+
+  const end = async ({ kind, id }: Ending) => {
+    setEnding(undefined);
+    setEndError(undefined);
+    const failure = endFailure(await (kind === "trigger" ? removeTrigger(api, id) : cancelWakeup(api, id)), kind);
+    if (failure !== undefined) setEndError(failure);
+    // The owner may have gone on to another one while the kernel answered.
+    else if (kind === "trigger" && openId.current === id) setSelectedId(undefined);
+    refetchRef.current();
+    // The control that was pressed goes with what it ended.
+    refreshButton.current?.focus();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -452,7 +514,21 @@ export function SchedulesScreen({ api, registry = commandRegistry, address }: Sc
           </div>
           {selected !== undefined ? (
             <>
-              <Detail trigger={selected} name={triggerName(selected, playbooks)} playbook={playbookOf(selected)} now={now} />
+              <Detail
+                trigger={selected}
+                name={triggerName(selected, playbooks)}
+                playbook={playbookOf(selected)}
+                now={now}
+                offline={offline}
+                onDelete={() =>
+                  setEnding({
+                    kind: "trigger",
+                    id: selected.id,
+                    name: triggerName(selected, playbooks),
+                    consequence: selected.playbook === null ? "It never fires again. Its past fires stay in History." : "This playbook no longer starts by itself. The playbook stays: you can still run it, and Wright can give it a new schedule.",
+                  })
+                }
+              />
               <h3 className="schedules-label">Each time it fired</h3>
               <HistoryList key={selected.id} api={api} trigger={selected.id} triggers={triggers} playbooks={playbooks} offline={offline} again={again} />
             </>
@@ -494,7 +570,7 @@ export function SchedulesScreen({ api, registry = commandRegistry, address }: Sc
                 <caption className="schedules-sr-only">Triggers</caption>
                 <thead>
                   <tr>
-                    <th scope="col">What it waits for</th>
+                    <th scope="col" className="schedules-col-waits">What it waits for</th>
                     <th scope="col">Starts</th>
                     <th scope="col" className="schedules-col-time">Last looked</th>
                     <th scope="col" className="schedules-col-time">Next</th>
@@ -586,7 +662,7 @@ export function SchedulesScreen({ api, registry = commandRegistry, address }: Sc
                 Nothing is due. A trigger that is on appears here with its next fire.
               </p>
             ) : (
-              <Timeline entries={entries} triggers={triggers} playbooks={playbooks} now={now} onOpen={setSelectedId} />
+              <Timeline entries={entries} triggers={triggers} playbooks={playbooks} now={now} offline={offline} onOpen={setSelectedId} onCancel={(entry, name) => setEnding({ kind: "wakeup", id: entry.id, name, consequence: `${wakeupNote(entry)}. Nothing starts at that time any more.` })} />
             )}
           </div>
         </div>
@@ -613,7 +689,28 @@ export function SchedulesScreen({ api, registry = commandRegistry, address }: Sc
           )}
         </ReadFailure>
       ) : null}
+      {endError === undefined ? null : (
+        <FailureLine report={endError.report}>
+          <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.endError}>
+            {endError.text}
+          </p>
+        </FailureLine>
+      )}
       {body}
+      {ending === undefined ? null : (
+        <Dialog
+          kind="confirm"
+          title={ending.kind === "trigger" ? "Delete this trigger?" : "Cancel this wake-up?"}
+          description={
+            <>
+              <b>{ending.name}</b>. {ending.consequence} This can't be undone.
+            </>
+          }
+          action={{ label: ending.kind === "trigger" ? "Delete" : "Cancel the wake-up", onAction: () => void end(ending) }}
+          cancelLabel={ending.kind === "trigger" ? undefined : "Keep it"}
+          onCancel={() => setEnding(undefined)}
+        />
+      )}
       {confirm === undefined ? null : (
         <Dialog
           kind="decision"

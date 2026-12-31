@@ -6,8 +6,8 @@ import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KERNEL_LOOKS, execWith } from "../src/health/sample.js";
 import type { ExecOptions } from "../src/health/sample.js";
-import { asWork, execWork, execWorkSync, killArgs, signalWork, spawnWork } from "../src/sessions/work-user.js";
-import type { SignalDeps } from "../src/sessions/work-user.js";
+import { asWork, execWork, execWorkSync, killArgs, programAt, signalWork, spawnWork, useProjectBox, runsOwn } from "../src/sessions/work-user.js";
+import type { ProjectBox, SignalDeps } from "../src/sessions/work-user.js";
 
 const failed = (code: string): Error => Object.assign(new Error(code), { code });
 
@@ -97,6 +97,14 @@ describe("with a starter", () => {
     expect(text.trim()).toBe("starter none none kept");
   });
 
+  it("a run's own key crosses with what is started for its lanes, and no other", () => {
+    const key = (env: NodeJS.ProcessEnv): string => execWorkSync("/bin/bash", ["-c", 'echo "${ANTHROPIC_API_KEY-none}"'], { encoding: "utf8", timeout: 5_000, env }, starter).trim();
+    const env = { PATH: process.env["PATH"], ANTHROPIC_API_KEY: "made-up" };
+    expect([key(env), key(runsOwn(env, starter)), key({ ...runsOwn(env, starter), MORE: "1" })]).toEqual(["none", "made-up", "made-up"]);
+    // Where there is no other user, nothing is marked.
+    expect(runsOwn(env, undefined)).toBe(env);
+  });
+
   it("launches a session through it, with file 3 only for a key", () => {
     expect(asWork("/opt/cli", ["-p"], true, "/s")).toEqual({ command: "/s", args: ["--key", "/opt/cli", "-p"] });
     expect(asWork("/bin/bash", ["-c", "x"], false, "/s")).toEqual({ command: "/s", args: ["/bin/bash", "-c", "x"] });
@@ -148,11 +156,68 @@ describe("System health's runner", () => {
   });
 });
 
+describe("in a project's box (D321)", () => {
+  const calls: { file: string; cwd: string }[] = [];
+  const box: ProjectBox = {
+    mode: () => "box",
+    number: () => undefined,
+    seen: (place) => place,
+    wrap: (c, at) => {
+      if (at.cwd === "/nowhere") return undefined;
+      if (at.cwd === "/refused") throw new Error("no box could be made");
+      calls.push({ file: c.command, cwd: at.cwd });
+      return { command: "/bin/echo", args: ["boxed", c.command, ...c.args] };
+    },
+  };
+  let dir: string;
+  let starter: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "work-box-"));
+    starter = join(dir, "as-work");
+    writeFileSync(starter, '#!/bin/bash\nexec "$@"\n');
+    chmodSync(starter, 0o755);
+    // The time limit of Linux, which a Mac doesn't have.
+    writeFileSync(join(dir, "timeout"), '#!/bin/bash\nshift 2\nexec "$@"\n');
+    chmodSync(join(dir, "timeout"), 0o755);
+    useProjectBox(box);
+  });
+  afterAll(() => {
+    useProjectBox(undefined);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("starts what the kernel runs there, by the folder git is told or the one it starts in", () => {
+    const env = { PATH: `${dir}:/usr/bin:/bin` };
+    expect(execWorkSync("git", ["-C", "/project", "status"], { env, timeout: 5_000, encoding: "utf8" }, starter).trim()).toBe("boxed git -C /project status");
+    expect(execWorkSync("/bin/echo", ["plain"], { env, cwd: dir, timeout: 5_000, encoding: "utf8" }, starter).trim()).toBe("boxed /bin/echo plain");
+    expect(calls).toEqual([{ file: "git", cwd: "/project" }, { file: "/bin/echo", cwd: dir }]);
+    expect(execWorkSync("/bin/echo", ["-C", "/nowhere"], { env, timeout: 5_000, encoding: "utf8" }, starter).trim()).toBe("-C /nowhere");
+  });
+
+  it("starts nothing when the box can't be made", async () => {
+    expect(() => execWorkSync("git", ["-C", "/refused", "status"], { timeout: 5_000 }, starter)).toThrow(/no box/);
+    const child = spawnWork("git", ["-C", "/refused", "status"], {}, starter);
+    expect(String((await once(child, "error"))[0])).toMatch(/no box/);
+    // The one that answers later says it there, as when a program is missing.
+    const said = await new Promise((done) => void execWork("git", ["-C", "/refused", "status"], { encoding: "utf8" }, (err) => done(err?.message), starter));
+    expect(said).toBe("no box could be made");
+  });
+
+  it("names a program by the box's number, and by its own where there are no boxes", () => {
+    expect(programAt("/project", 7)).toBeUndefined();
+    useProjectBox(undefined);
+    expect(programAt("/project", 7)).toBe(7);
+    useProjectBox(box);
+  });
+});
+
 describe("the kernel's own git, gh and bash", () => {
   // Each of these stays in a folder no session can write. A new one belongs in `work-user.ts`, or here with its reason.
   const OWN = [
+    "fence/linux.ts", // the fence's own try of Studio's port
     "loomwright/gate-catalog.ts", // Loomwright's own script, in Loomwright's own folder
     "loomwright/meta-mirror.ts", // the kernel's own repository
+    "loomwright/published-release.ts", // a new repository each time, in the data folder's `config`: no session has it, and git reads no settings or hooks from elsewhere
     "loomwright/ready-check.ts", // `ls-remote` of a URL, outside any repository
     "loomwright/ready-pull.ts", // the kernel's side of a Pull
   ];

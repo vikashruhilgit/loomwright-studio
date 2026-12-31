@@ -15,6 +15,7 @@ import { ITEMS_PAGE } from "./RequirementItems";
 import { EarlierReading, LastReadsProvider } from "./last-reads";
 import { writeDraft } from "../../shell/navigation";
 import { findingDraft } from "./DoingAsk";
+import { MarkDone } from "./MarkDone";
 import { RequirementsTab, planWords, threadState, waitingSessions } from "./RequirementsTab";
 import { turnEndWords } from "./RequirementThread";
 import { threadApprovals } from "./waiting-cards";
@@ -402,10 +403,54 @@ describe("the groups", () => {
     mount(kernel(only([file(`${R}/a/41.md`, { facts: facts({ built_by: { number: 1258, title: "Fix it" } }) })])), {}, project([]));
     const row = await screen.findByTestId("lw-req-file");
     expect(row.getAttribute("data-built")).toBe("named");
-    expect(within(row).getByTestId("lw-req-built").textContent).toBe("PR 1258 is merged and says it builds this, so a run may find nothing left to do. Check it");
+    expect(within(row).getByTestId("lw-req-built").textContent).toBe("PR 1258 is merged and says it builds this, so a run may find nothing left to do. Check it Mark done");
     expect(within(row).getByText("Looks already built")).toBeTruthy();
     expect(paths("lw-req-ready")).toHaveLength(1);
     expect(counts()[3]).toBe("Done and abandoned 0");
+  });
+
+  it("Mark done asks first, names the PR, and says when it was marked but not published (D322)", async () => {
+    const fake = kernel(only([file(`${R}/a/41.md`, { facts: facts({ built_by: { number: 1258, title: "Fix it" } }) })]));
+    const sent: unknown[] = [];
+    let answer: object = ok({ path: `${R}/a/41.md`, problem: "closed here, but not published: the push was rejected" });
+    fake.route("POST /loomwright/workspaces/:id/requirements/mark-done", (req) => {
+      sent.push(req.body);
+      return answer as never;
+    });
+    mount(fake, {}, project([]));
+    fireEvent.click(await screen.findByTestId("lw-req-mark-done"));
+    const asked = screen.getByRole("dialog");
+    expect(asked.textContent).toContain("PR 1258");
+    expect(asked.textContent).toContain("pushes that note to GitHub");
+    expect(asked.textContent).not.toMatch(/backlog|--/);
+    expect(sent).toEqual([]);
+    fireEvent.click(within(asked).getByRole("button", { name: "Mark done" }));
+    expect((await screen.findByTestId("lw-req-mark-done-problem")).textContent).toBe(" Marked done here, but not published: the push was rejected");
+    expect(sent).toEqual([{ path: `${R}/a/41.md`, pr: 1258 }]);
+    answer = { ok: false, status: 409, body: { error: "run_live", message: "a run is working in this project; mark the item done when it has ended" } };
+    fireEvent.click(screen.getByTestId("lw-req-mark-done"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark done" }));
+    expect((await screen.findByTestId("lw-req-mark-done-failure")).textContent).toContain("a run is working in this project");
+  });
+
+  it("Mark done with several PRs has none chosen, and sends nothing until the owner picks one (D322)", async () => {
+    const fake = fakeBridge();
+    const sent: unknown[] = [];
+    fake.route("POST /loomwright/workspaces/:id/requirements/mark-done", (req) => {
+      sent.push(req.body);
+      return ok({ path: "a/41.md", problem: null });
+    });
+    render(<MarkDone api={fake.bridge} workspace={3} file={file("a/41.md")} title="Fix it" prs={[1258, 1260]} pushes={false} onMarked={() => undefined} />);
+    fireEvent.click(screen.getByTestId("lw-req-mark-done"));
+    const asked = screen.getByRole("dialog");
+    expect(asked.textContent).not.toContain("GitHub"); // nothing is pushed for a project with no requirements branch
+    expect(within(asked).getAllByRole<HTMLInputElement>("radio").map((r) => r.checked)).toEqual([false, false]);
+    fireEvent.click(within(asked).getByRole("button", { name: "Mark done" }));
+    expect(within(asked).getByRole("alert").textContent).toBe("Pick the PR first.");
+    expect(sent).toEqual([]);
+    fireEvent.click(within(asked).getByRole("radio", { name: "PR 1260" }));
+    fireEvent.click(within(asked).getByRole("button", { name: "Mark done" }));
+    await waitFor(() => expect(sent).toEqual([{ path: "a/41.md", pr: 1260 }]));
   });
 
   it("lists a finished item as done though the board is older, and an abandoned one beside it", async () => {

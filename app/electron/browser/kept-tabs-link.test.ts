@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { keptTabsAct, keptTabsAction, keptTabsState } from "./kept-tabs-link";
 import type { SignedInSites } from "./signed-in";
 
-const sitesOf = (some: Partial<SignedInSites>): SignedInSites => some as SignedInSites;
+const sitesOf = (some: Partial<SignedInSites>): SignedInSites => ({ logins: () => ({ list: [], unlisted: 0 }), ...some }) as SignedInSites;
 
 describe("the window's words", () => {
   it("pass as they are meant, without anything added", () => {
@@ -44,7 +44,50 @@ describe("the answers", () => {
     expect(await keptTabsAct(sitesOf({ saveAgain: async () => "not-saved" }), { do: "save", name: "shop.test" })).toEqual({ ok: false, why: "failed" });
   });
   it("while locked there is a number and no name", async () => {
-    const state = await keptTabsState(sitesOf({ look: async () => ({ ready: true, saved: true }), locked: () => true, waiting: () => 2, sites: () => [] }));
+    const state = await keptTabsState(sitesOf({ look: async () => ({ ready: true, saved: true }), neverHere: () => ["shop.test"], locked: () => true, waiting: () => 2, sites: () => [] }));
     expect(state).toEqual({ ready: true, saved: true, locked: true, waiting: 2, sites: [] });
+    // Nothing saved: nothing to unlock, so the line stays, or "never" could not be undone.
+    const open = await keptTabsState(sitesOf({ look: async () => ({ ready: true, saved: false }), neverHere: () => ["shop.test"], locked: () => true, waiting: () => 0, sites: () => [] }));
+    expect(open.never).toEqual(["shop.test"]);
+  });
+});
+
+describe("the saved logins", () => {
+  const ID = "a".repeat(32);
+  const LOGIN = { id: ID, site: "https://shop.test", username: "ada", saved: "2026-12-01T10:00:00.000Z", changed: "2026-12-01T10:00:00.000Z" };
+  const stateOf = (some: ReturnType<SignedInSites["logins"]>, locked = false) => keptTabsState(sitesOf({ look: async () => ({ ready: true, saved: true }), neverHere: () => [], locked: () => locked, waiting: () => 0, sites: () => [], logins: () => some }));
+
+  it("go to the window with their site and username alone, and not while locked", async () => {
+    expect((await stateOf({ list: [LOGIN], unlisted: 0 })).logins).toEqual([{ id: ID, site: "https://shop.test", username: "ada" }]);
+    const locked = await stateOf({ list: [LOGIN], unlisted: 1 }, true);
+    expect([locked.logins, locked.loginsTrouble]).toEqual([undefined, undefined]);
+  });
+  it("say what is wrong with their list", async () => {
+    const said = async (some: Partial<ReturnType<SignedInSites["logins"]>>) => (await stateOf({ list: [], unlisted: 0, ...some })).loginsTrouble;
+    expect([await said({}), await said({ unlisted: 2 }), await said({ trouble: "refused" }), await said({ trouble: "damaged" }), await said({ trouble: "list-gone" }), await said({ trouble: "newer" }), await said({ trouble: "failed" })]).toEqual([undefined, "older", "lost", "lost", "lost", "later", "later"]);
+  });
+  it("take these words from the window, and no others", () => {
+    const remember = { do: "remember", tab: 1, host: "shop.test", stay: true, login: false };
+    for (const right of [remember, { do: "change-login", id: ID, username: "" }, { do: "change-login", id: ID, username: "ada", password: "made-up" }, { do: "delete-login", id: ID }, { do: "open-login", id: ID }, { do: "delete-all-logins" }]) expect(keptTabsAction({ ...right, more: 1 })).toEqual(right);
+    for (const wrong of [{ ...remember, stay: false }, { ...remember, login: 1 }, { ...remember, host: "" }, { do: "change-login", id: ID }, { do: "change-login", id: "../signed-in", username: "ada" }, { do: "change-login", id: ID, username: "ada", password: "" }, { do: "change-login", id: ID, username: "ada", password: 1 }, { do: "change-login", id: ID, username: "a".repeat(321) }, { do: "delete-login" }, { do: "delete-login", id: "signed-in" }, { do: "show-login", id: ID }]) expect(keptTabsAction(wrong)).toBeUndefined();
+  });
+  it("answer for each of the two that were asked for", async () => {
+    const act = (stay: boolean, login: boolean, answer: Awaited<ReturnType<SignedInSites["remember"]>>) => keptTabsAct(sitesOf({ remember: async () => answer }), { do: "remember", tab: 1, host: "shop.test", stay, login });
+    const kept = { kept: true, saved: true, left: false, also: [] } as const;
+    expect(await act(true, true, { stay: kept, login: { ok: true } })).toEqual({ ok: true, login: "saved" });
+    expect(await act(true, true, { stay: kept, login: { ok: false, why: "already" } })).toEqual({ ok: true, login: "already" });
+    expect(await act(true, true, { stay: { kept: false, why: "not-lasting" }, login: { ok: true } })).toEqual({ ok: false, why: "not-lasting", login: "saved" });
+    expect(await act(false, true, { login: { ok: true } })).toEqual({ ok: true, login: "saved" });
+    expect(await act(false, true, { login: { ok: false, why: "bad-site" } })).toEqual({ ok: false, why: "failed", login: "failed" });
+  });
+  it("get a new password as bytes, and only if there is one", async () => {
+    const given: (string | undefined)[] = [];
+    const changeLogin = vi.fn(async (_id: string, { password }: { password?: Buffer }) => {
+      given.push(password?.toString());
+      return { ok: true, left: true } as const;
+    });
+    const act = (more: object) => keptTabsAct(sitesOf({ changeLogin }), { do: "change-login", id: ID, username: "ada", ...more });
+    expect([await act({ password: "pässword" }), await act({})]).toEqual([{ ok: true, left: true }, { ok: true, left: true }]);
+    expect(given).toEqual(["pässword", undefined]);
   });
 });

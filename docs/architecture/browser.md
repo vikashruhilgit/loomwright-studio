@@ -107,7 +107,7 @@ A session and the CLI are refused on both routes. The kernel never tells the app
 | Limit | What happens at it |
 |---|---|
 | Pages | Each open, follow and search counts, also one that was refused. After the last, only reading and the report are left |
-| Tokens | Counted as they are used: input, output and cache writes. The look tools are refused; after two more answers without a report the session is stopped |
+| Tokens | Counted as they are used: input, output and cache writes. Where the owner chose "Tell me and go on", it goes on, and stops and asks at five times the number ([D327](../decisions/D327.md)); the minutes don't run while it waits. Otherwise the look tools are refused, and after two more answers without a report the session is stopped |
 | Minutes | The task ends |
 
 One task at a time. None starts while Studio is paused or killed, while the app is closed, or while the machine is over the hold rule the owner set (D70).
@@ -177,7 +177,9 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 | `GET /browser/tasks/:id` | One task with its steps and its report |
 | `POST /browser/tasks/:id/stop` | Ends that task, and no later one |
 
-**Not yet:** the task's own page in Studio, and the card for "Ask me each time". An agent with that setting is told that Studio can't ask yet, and nothing starts. The owner can name a model in the message instead.
+**The question which model** ([D319](../decisions/D319.md), `kernel/src/browser/model-question.ts`). With "Ask me each time", or when an agent wants another model than the saved one, a card asks and no session starts. The app answers with `POST /browser/model-questions/:id/answer`, and the card is settled in the same step that records the session. Don't start is the card's ordinary no. An ordinary yes is refused. A restart closes an open question and tells the agent.
+
+**Not yet:** the task's own page in Studio, and that question beside the owner's own page ("Ask Wright").
 
 ## What is kept, and what never is
 
@@ -222,7 +224,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 **The page in a corner** ([D307](../decisions/D307.md)): `Corner.tsx` stands outside the screens in `App.tsx`. It works out where the frame goes, looks ten times a second and at every change whether something in `KEEP_CLEAR` or a button in `ANSWERS` would lie under it, and sends `ownTabs.place(…, corner)`: a place, or null to take the page away. The main process holds which tab it is and lays the page there only while the Browser screen shows none. It draws it smaller with `enableDeviceEmulation`, which leaves the page as wide as it was; a new document may lose that, so it is set again, and taken off again even if it may be gone. Clicks and keys are held back in the main process, not in the window.
 
-**Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. A tab is kept only by the owner's word behind the eye ([the wallet](wallet.md#the-signed-in-sites)). In the installed app that is off (`mayKeepSignIns`), so there every tab is an ordinary one. The rules:
+**Two stores, and one for each page of this computer** ([below](#pages-of-this-computer)). Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. A tab is kept only by the owner's word behind the eye ([the wallet](wallet.md#the-signed-in-sites)). In the installed app that is off (`mayKeepSignIns`), so there every tab is an ordinary one. The rules:
 
 - A page in an ordinary tab can't open a kept tab, whatever address it names.
 - What a kept page opens in a new tab stays kept only if `storeFor` says so. It is asked with the page or frame that opens it, as Chromium names it, so that a frame of another site can't pass for the page around it. Where Chromium names none, and for the rest, it is an ordinary tab without the kept cookies.
@@ -237,7 +239,7 @@ The main process also remembers which sites a store's pages and frames asked for
 
 | What a page can't have | How |
 |---|---|
-| An address on this computer or its own network | Refused before anything is asked for, for the page and all its parts, WebSockets too; names are looked up and judged again by the proxy when it connects |
+| An address on this computer or its own network, but the one the owner typed ([below](#pages-of-this-computer)) | Refused before anything is asked for, for the page and all its parts, WebSockets too; names are looked up and judged again by the proxy when it connects |
 | Any permission or device but copying, a certificate, a site password's pop-up | Refused without a question |
 | Copying by a page's own button | Text, formatted text and pictures, once for each click or Return of the owner's in that page, never in the one before it, within two seconds, while it is the open tab and nothing lies over it. Never for a frame. Reading what the owner copied, and formats a page makes up, are refused |
 | A download, a PDF, another app, a dialog of its own, a background worker | Refused; the first three are said, once until the owner presses something in that page |
@@ -270,11 +272,21 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 **Keys.** While the page has the keyboard, the keys that Studio itself needs go to Studio (the screens, the command palette, Pause all, new tab, address, close, reload), and the menu key with `[` or `]` goes back or forward in the page. The keys for quitting, hiding and minimising are taken before the page sees them, so no page can keep them. On Windows that is the one for minimising, and on Linux, where only unpackaged runs have these tabs, not the one for hiding: Electron hides an app only on the Mac. A key held down is one press, also when the question on quitting takes the keyboard meanwhile. On a keyboard without Latin letters it isn't tried whether Studio knows these keys and its own. The page gets all others.
 
-**What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. A place on this computer counts as one too, so it is refused here and never sent to a search engine. Anything else goes to the search engine chosen in Settings, This Mac: DuckDuckGo unless the owner picks Google, Bing, Brave or Ecosia (`SEARCH_ENGINES`). The list is fixed, because whatever stands there gets every search.
+**What is typed** (`typed.ts`). Something written like a place is an address, with `https://` before it. `localhost`, `127.0.0.1` and `[::1]` get `http://`, because a program there rarely has a certificate. A place on this computer or its network is never sent to a search engine, also where it is refused. Anything else goes to the search engine chosen in Settings, This Mac: DuckDuckGo unless the owner picks Google, Bing, Brave or Ecosia (`SEARCH_ENGINES`). The list is fixed, because whatever stands there gets every search.
+
+### Pages of this computer
+
+[D329](../decisions/D329.md), `electron/browser/local-pages.ts`. In every unpackaged run; off in the installed app until its attack review (`mayOpenLocalPages`). Off means that `owner-browser.ts` gets no `studiosPorts`, and all is as if this weren't there.
+
+- **The yes** is `act({do: "open"})` with such an address, from Studio's window alone. `localStore` is called there and nowhere else. It makes the store for that origin, in memory, with a guard proxy whose `localVet` allows that host and port, connects to loopback without looking a name up, and judges everything else as for any page. Enter on an address that stands in the field counts only where it was allowed before, and an address on this computer that a page failed to reach is never put in the field.
+- **Studio's own ports** come from `studiosPorts`: the kernel's from `KernelPlace.where()`, with `also` for the short-lived listener of a connector's sign-in (`kernel/src/host/own-ports.ts` writes it to `api.json`), and every guard proxy's from `guardPorts`. `allStudiosPorts` puts them together. They are read anew for each page and each connection. A kernel that isn't found, or doesn't say what else it listens on, means that nothing opens. The keeper on Windows passes on only the first port, so there nothing opens yet.
+- **The page keeps to its origin** (`stays`). A link to the web opens an ordinary tab after the owner's press, else the owner is asked as for a window. Sent on before it has a page, the tab goes on as an ordinary one. Frames of other origins are refused in `onBeforeRequest`.
+- **What works on it:** Select, Draw, Measure, the page's width, Find, and "Let Wright read this page". "Ask Wright" doesn't offer the address, because Wright's own page can't open it, and picked parts go without it. With the text goes the name `localhost`. It can't go in the corner.
+- `end("own")`, so also "Sign out of everything", ends these tabs too, empties their stores and forgets each yes.
 
 **Not built yet:** the camera and microphone question, downloads, PDFs, full screen, sign-in windows in tabs that stay signed in, and receipts or print views that a page writes into an empty window.
 
-Tests: `owner-browser.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
+Tests: `owner-browser.test.ts`, `local-pages.test.ts`, `typed.test.ts`, `own-tabs.test.tsx`, and in the real app `e2e/own-tabs.spec.ts` and, with a real mouse and keyboard on GitHub's machines, `e2e/own-tabs-input.spec.ts`.
 
 ## Signed-in sites
 

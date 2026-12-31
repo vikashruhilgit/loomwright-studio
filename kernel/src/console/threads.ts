@@ -122,6 +122,7 @@ import {
   threadLinks,
   threadProblem,
   threadIdOf,
+  writtenByStudio,
 } from "../brain/threads.js";
 import type { Continuation } from "../brain/threads.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
@@ -175,6 +176,8 @@ export const THREAD_EVENT_KINDS: Readonly<Record<string, ThreadEventTie>> = Obje
   agent_status_changed: "agent",
   trigger_registered: "trigger",
   trigger_fired: "trigger",
+  // D322: an agent deleted its own trigger, whose row is gone: said in the chat of the agent whose session did it.
+  trigger_removed: "session",
   draft_output_recorded: "session",
   poll_item_skipped: "playbook",
   poll_item_queued: "playbook",
@@ -199,12 +202,16 @@ interface ThreadKey {
 export interface ThreadMessageFields {
   readonly thread_id: number;
   readonly continuation: Continuation | null;
+  /** The message it answers or sends again; null for a thread's first (D322). */
+  readonly continues: number | null;
   /** The title its session carries (`sessionTitle`), null when the row had no session. */
   readonly session_title: string | null;
   /** What the owner had open when they sent it (`../brain/place.ts`, D216); null for any other message. */
   readonly place: MessagePlace | null;
   /** The owner said it out loud (`../brain/spoken.ts`, D216); absent for any other message. */
   readonly spoken?: true;
+  /** A button of a thread wrote the words, not the owner (D322): they are never taken back or sent again; absent for any other message. */
+  readonly written_by_studio?: true;
   /** What passed between two agents (D273); absent for a message no agent sent. */
   readonly between?: BetweenAgents;
 }
@@ -429,6 +436,10 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
         const requests = isId(p.limit) ? `${p.limit} ${p.limit === 1 ? "request" : "requests"} between agents in a row` : "too many requests between agents in a row";
         return card(`Studio stopped ${isText(p.agent) ? shown(p.agent) : "an agent"}: ${requests}${p.own === true ? ", the most you allow," : ","} with no word from you`, { session_id: row.session_id, agent_id: isText(p.agent) ? p.agent : null });
       }
+      if (row.kind === "trigger_removed") {
+        const what = isText(p.text) ? `: ${shown(p.text)}` : "";
+        return card(`${isText(p.owning_agent) ? shown(p.owning_agent) : "The agent"} deleted its trigger${isId(p.trigger_id) ? ` ${p.trigger_id}` : ""}${what}`, { trigger_id: isId(p.trigger_id) ? p.trigger_id : null });
+      }
       const to = isText(p.to) ? p.to : "";
       if (to === "running") return card(`${session} started`, { session_id: row.session_id });
       const reason = isText(p.reason) ? ` (${shown(p.reason)})` : "";
@@ -501,9 +512,11 @@ function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
     ...row,
     thread_id: thread?.thread_id ?? row.id,
     continuation: thread?.continuation ?? null,
+    continues: thread?.continues ?? null,
     session_title: row.session_id === null ? null : sessionTitle(store, row.session_id),
     place: messagePlaceOf(store, row),
     ...(messageSpokenOf(store, row) ? { spoken: true as const } : {}),
+    ...(row.source === "ask" && writtenByStudio(store, row.id) ? { written_by_studio: true as const } : {}),
     ...(row.from_agent === null ? {} : { between: betweenOf(store, row) }),
   };
 }

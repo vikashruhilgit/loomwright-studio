@@ -16,7 +16,8 @@
 // The other five reports' parts (`./doing-parts.ts`) are each one project's own, never added, so ids don't matter there.
 //
 // Everything read here is untrusted report data: text is one line, cleaned and clipped, and never followed.
-import { lstatSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { MISSES_REPORT, REVIEWERS_REPORT, ROUNDS_REPORT, STEPS_REPORT, TRIAL_REPORT, count, isRecord, monthOf, readMisses, readReviewers, readRounds, readSteps, readTrial, text } from "./doing-parts.js";
 import type { DoingMisses, DoingReviewers, DoingRounds, DoingSteps, DoingTrial, Raw } from "./doing-parts.js";
@@ -39,7 +40,7 @@ export function isLoomwrightSource(path: string): boolean {
     const manifest = join(path, "loomwright", ".claude-plugin", "plugin.json");
     const at = lstatSync(manifest);
     if (!at.isFile() || at.size > 64 * 1024) return false;
-    return (JSON.parse(readFileSync(manifest, "utf8")) as { name?: unknown } | null)?.name === "loomwright";
+    return (JSON.parse(readRunText(manifest)) as { name?: unknown } | null)?.name === "loomwright";
   } catch {
     return false;
   }

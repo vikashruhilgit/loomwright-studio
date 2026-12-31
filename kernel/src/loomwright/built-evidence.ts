@@ -5,12 +5,13 @@
 // connection nothing is read and nothing is claimed) and keeps, per pull request, only the names that line gives.
 //
 // It is evidence for a warning and never a state: an item stays what Loomwright calls it (invariant 4), and only
-// Loomwright's `/backlog --verify` stamps it. A pull request body is untrusted data: a fixed pattern takes requirement
+// Loomwright's own command stamps it: through `/backlog --verify`, or when the owner marks it done (D322, `./mark-done.ts`). A pull request body is untrusted data: a fixed pattern takes requirement
 // names out of it, and nothing else of it is stored or shown.
 //
 // The read follows the board: the due work reads again only after the board was read again, so it costs one request per
 // board read. A failed read keeps the last good answer and is not repeated until the next board read.
-import { mkdirSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { GitHubMergedPull, GitHubMergedPullReads } from "../integrations/types.js";
 import { writeFileAtomic } from "../tools/handoff.js";
@@ -90,7 +91,7 @@ const fileOf = (dataDir: string, workspaceId: number): string => join(dataDir, L
 export function readBuilt(dataDir: string, workspaceId: number, repo: string | null): BuiltRead | undefined {
   if (repo === null) return undefined;
   try {
-    const raw = JSON.parse(readFileSync(fileOf(dataDir, workspaceId), "utf8")) as Partial<BuiltRead>;
+    const raw = JSON.parse(readRunText(fileOf(dataDir, workspaceId))) as Partial<BuiltRead>;
     if (typeof raw.repo !== "string" || typeof raw.board !== "string" || !Array.isArray(raw.pulls)) return undefined;
     if (raw.repo !== repo) return undefined;
     const pulls = (raw.pulls as Partial<BuiltPull>[]).filter((p): p is BuiltPull => typeof p?.number === "number" && Array.isArray(p.names) && p.names.every((n) => typeof n === "string"));

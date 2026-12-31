@@ -1,4 +1,6 @@
+import type { HoldAnswer } from "../budget/token-limits.js";
 import type { RunNotes } from "../fence/run-notes.js";
+import type { ProjectBox } from "./work-user.js";
 import type { SessionPicture } from "./prompt.js";
 import type { RunningFor } from "./project-hold.js";
 import type { Fence } from "../fence/types.js";
@@ -656,6 +658,9 @@ export type AdmissionRefusalReason =
   | "settings_invalid"
   | "settings_missing"
   | "playbook_daily_limit"
+  /** D327: a stop at five times a token limit waits for the owner, or they ended it for today (`budget/token-limits.ts`). */
+  | "limit_stop"
+  | "limit_stop_ended"
   | "paused"
   | "restarting"
   | "discard_running"
@@ -869,6 +874,8 @@ export interface SessionManagerDeps {
 }
 
 export interface SessionManagerOptions {
+  /** D327: asked before each tool call is judged; waits while a stop at a token limit covers the session (`../budget/token-limits.ts`). A throw refuses the call. */
+  readonly beforeTool?: (sessionId: number, tool: string, gone: () => boolean) => Promise<HoldAnswer>;
   readonly store: Store;
   readonly authProvider: AuthProvider;
   /**
@@ -892,6 +899,8 @@ export interface SessionManagerOptions {
   readonly apiPort?: () => number | undefined;
   /** D235: notes what the fence would refuse a Loomwright run. Absent: runs start as they are. */
   readonly runNotes?: Pick<RunNotes, "wrap">;
+  /** D321: the boxes of projects, in Studio's Linux only. */
+  readonly projectBox?: ProjectBox;
   /** How long `stopSession` waits after closing the input before killing the group. Default `DEFAULT_STOP_GRACE_MS` (2 000 ms). */
   readonly stopGraceMs?: number;
   /** After the first auth-failure signal, the group is killed within this long. Default 30 000 ms. */

@@ -114,6 +114,8 @@ async function shots(page: Page, name: string, fits: string, testInfo: TestInfo,
 }
 
 test("the strip: charger out, low, plugged in; hidden stays hidden on the next page", async ({}, testInfo) => {
+  // The page reads the power every 5 seconds, and two steps below wait up to 20 for that. The usual 30 for the whole test end before those can.
+  test.setTimeout(60_000);
   const { page, set } = await open("#/loomwright/1/runs", UNPLUGGED);
   const strip = page.getByTestId("power-strip");
   await expect(page.getByTestId("loomwright-run-card").first()).toBeVisible();

@@ -54,9 +54,8 @@ export const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().t
 export function startWords(trigger: Trigger | undefined, now: Date, zone = localZone()): string {
   if (trigger === undefined) return "Only when you press Run now";
   const spec = isRecord(trigger.spec) ? trigger.spec : {};
-  // A kernel with the page and run starts says what it waits for in its own words; an older one sends none.
-  const watch = (trigger as { readonly watch?: unknown }).watch;
-  if (isRecord(watch) && typeof watch.waits === "string") return inert(`When ${watch.waits}`);
+  // A page or a run's end (D324) is said in the kernel's own words.
+  if (trigger.watch !== undefined) return inert(`When ${trigger.watch.waits}`);
   if (trigger.kind === "once" && typeof spec.at === "string") return `Once, ${whenLabel(spec.at, now)}`;
   if (trigger.kind === "cron" && typeof spec.cron === "string") {
     const words = cronWords(spec.cron);
@@ -73,7 +72,8 @@ export function startWords(trigger: Trigger | undefined, now: Date, zone = local
 
 /** What starts a playbook. A trigger that couldn't be read is named by its number. */
 export function playbookStart(trigger: Trigger | undefined, playbook: Pick<PlaybookListing, "trigger_id">, now: Date): string {
-  return trigger === undefined && playbook.trigger_id !== null ? `trigger ${playbook.trigger_id}` : startWords(trigger, now);
+  if (trigger === undefined && playbook.trigger_id !== null) return `trigger ${playbook.trigger_id}`;
+  return startWords(trigger, now);
 }
 
 export type RowTone = "plain" | "waits" | "wrong";
@@ -84,10 +84,11 @@ export interface RowStatus {
 const plain = (text: string): RowStatus => ({ text, tone: "plain" });
 
 function lookWords(trigger: Trigger | undefined, now: Date): RowStatus | undefined {
-  const watch = (trigger as { readonly watch?: unknown } | undefined)?.watch;
-  if (!isRecord(watch) || typeof watch.looked_at !== "string") return undefined;
-  const found = typeof watch.found === "string" && watch.found !== "" ? `, ${inert(watch.found)}` : "";
-  return { text: `Looked ${whenLabel(watch.looked_at, now)}${found}`, tone: watch.failed === true ? "wrong" : "plain" };
+  const watch = trigger?.watch;
+  if (watch === undefined || watch.looked_at === null) return undefined;
+  // What it found is on its own page; a look that failed says why here, as it stops the work.
+  if (watch.failed) return { text: `Couldn't look ${whenLabel(watch.looked_at, now)}. ${inert(watch.found ?? "")}`.trim(), tone: "wrong" };
+  return plain(`Looked ${whenLabel(watch.looked_at, now)}`);
 }
 
 /** A playbook row's status: what it waits for, else what became of it last, else when it is next. */
@@ -102,13 +103,15 @@ export function playbookStatus(playbook: PlaybookListing, trigger: Trigger | und
   // Both have a switch, and either stops it: a playbook that is on with its start off never runs by itself.
   if (trigger !== undefined && !trigger.enabled && triggerState(trigger) !== "spent") return { text: "On, but its start is off", tone: "waits" };
   const look = lookWords(trigger, now);
-  if (look !== undefined) return look;
+  if (look?.tone === "wrong") return look;
   if (last !== null && last !== undefined && last.kind !== "dry_run") {
     if (last.status === "running") return plain("Running now");
     if (last.status === "failed") return { text: `Failed ${whenLabel(last.started, now)}`, tone: "wrong" };
+    if (look !== undefined) return look;
     if (last.status === "done") return plain(`Ran ${whenLabel(last.started, now)}`);
     return plain(`${runStatusWord(last.status)}, ${whenLabel(last.started, now)}`);
   }
+  if (look !== undefined) return look;
   const next = playbook.next_fire_at ?? trigger?.next_fire_at ?? null;
   return plain(next === null ? "On, hasn't run yet" : `Next ${whenLabel(next, now)}`);
 }

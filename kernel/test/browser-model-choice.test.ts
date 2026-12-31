@@ -16,12 +16,12 @@ describe("the owner's table", () => {
     ["same", undefined, "sonnet", { ok: true, model: "sonnet", by: "session" }],
     ["same", "Look it up", undefined, { ok: true, model: "claude-opus-5-5", by: "member" }],
     [own, "Use Opus for this", undefined, { ok: true, model: "claude-opus-5-5", by: "owner" }],
-    [own, "Look it up", "opus", { ok: false, error: "ask_model", suggested: "opus", saved: "sonnet" }],
+    [own, "Look it up", "opus", { ok: false, error: "ask_model", suggested: "opus", saved: "sonnet", running: "claude-opus-5-5" }],
     [own, "Look it up", "claude-sonnet-5-6", { ok: true, model: "sonnet", by: "setting" }],
     [own, undefined, undefined, { ok: true, model: "sonnet", by: "setting" }],
     ["ask", "Use Opus 5.6 for this", undefined, { ok: true, model: "default", by: "owner" }],
-    ["ask", undefined, "sonnet", { ok: false, error: "ask_model", suggested: "sonnet", saved: null }],
-    ["ask", undefined, undefined, { ok: false, error: "ask_model", suggested: null, saved: null }],
+    ["ask", undefined, "sonnet", { ok: false, error: "ask_model", suggested: "sonnet", saved: null, running: "claude-opus-5-5" }],
+    ["ask", undefined, undefined, { ok: false, error: "ask_model", suggested: null, saved: null, running: "claude-opus-5-5" }],
   ] as const)("%o, the owner says %o, the session wants %o", (setting, typed, wanted, answer) => {
     expect(ask({ setting, typed, wanted })).toEqual(answer);
   });

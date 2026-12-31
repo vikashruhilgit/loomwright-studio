@@ -97,7 +97,7 @@ export type HeldWhy = "asked" | "quiet" | "again" | HeldByMac;
 export type TalkProblem = Exclude<TalkStart, "started" | "ask"> | Exclude<TalkEnd, "stopped" | HeldByMac> | "held" | "muted" | "killed" | "unsent" | "waits" | "queued";
 
 /** The kernel's reasons for a message that waits which are limits (`kernel/src/budget`); any other is not called one. */
-const AT_A_LIMIT = /^admission_refused: (?:cap_parked|agent_daily_limit|agent_sessions_at_once);/;
+const AT_A_LIMIT = /^admission_refused: (?:cap_parked|limit_stop|limit_stop_ended|agent_daily_limit|agent_sessions_at_once);/;
 
 /** The newest answer as it is said aloud. */
 export interface TalkAnswer {

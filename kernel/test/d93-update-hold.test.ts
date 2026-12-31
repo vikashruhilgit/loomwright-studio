@@ -372,6 +372,19 @@ describe("what the hold waits for, and the owner's stop", () => {
 });
 
 describe("the hold's own steps", () => {
+  it("keeps through its file whether the press in the app is the yes for the update's own files (D317)", async () => {
+    for (const yes of [true, false]) {
+      const asked: unknown[] = [];
+      const own = deps({ approveUpdate: async (u) => (asked.push(u), { outcome: "recorded" }) });
+      writeFileSync(installedFile, JSON.stringify({ plugins: { "loomwright@atelier": [{ scope: "user", version: "18.0.0" }] } }));
+      expect(startUpdateHold(own, yes)).toEqual({ ok: true });
+      expect(readUpdateHold(store.dataDir)?.yes).toBe(yes ? true : undefined);
+      await expect.poll(() => updateHoldDue(own).kind).toBe("lifted");
+      expect(currentUpdateRun(store)).toMatchObject({ state: "updated" });
+      expect(asked).toHaveLength(yes ? 1 : 0);
+    }
+  });
+
   it("waits while a lane runs, then installs; a refusal between the steps waits again; a lost record installs again", async () => {
     expect(startUpdateHold(deps())).toEqual({ ok: true });
     expect(startUpdateHold(deps())).toMatchObject({ ok: false, error: "hold_on" });

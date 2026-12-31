@@ -7,7 +7,7 @@
 // "The hold rule"). Loomwright has not shipped `automate-hold.sh` yet, so the file's real shape is NEEDS VERIFICATION
 // (`docs/OPEN_QUESTIONS.md`): anything this reader can't read is no rule, which fails toward not waking, as Loomwright's
 // own reader fails toward not holding.
-import { readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { MachineSample } from "./machine-health-source.js";
@@ -110,7 +110,7 @@ export function parseHoldRule(text: string): HoldRule | undefined {
 /** The owner's rule as it is now, or `undefined` (absent, unreadable or malformed: no rule). */
 export function readHoldRule(path: string = holdRulePath()): HoldRule | undefined {
   try {
-    return parseHoldRule(readFileSync(path, "utf8"));
+    return parseHoldRule(readRunText(path));
   } catch {
     return undefined;
   }

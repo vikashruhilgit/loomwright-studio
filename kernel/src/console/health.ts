@@ -12,7 +12,8 @@
 //           GET /health/stuck     {stuck: StuckSetting}: the owner's minutes before a process looks stuck
 //           PUT /health/stuck     body {after_min: 5..240}, or {after_min: null} for the default: the owner's setting
 //                                  (403 session_refused from a kernel session)
-//           POST /health/kill     body {pid, started_at, cmd_hash}: the owner asks to kill a leftover; the kernel
+//           POST /health/kill     body {pid, started_at, cmd_hash}: the owner asks to kill a leftover
+//                                  (or, with `stuck: true`, to stop a process that looks stuck); the kernel
 //                                  re-checks it and holds one approval card (`../health/kill.ts`), and answers
 //                                  {approval_id, deduped}, or 409 {error: gone|changed|not_offered, message}; the
 //                                  owner's command only (403 session_refused from a kernel session)
@@ -36,7 +37,7 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { GroupReader, HEALTH_MAX_BACKOFF_MS, HealthSampler, HOST_DEPS, SingleFlight, healthContextOf, summaryOf } from "../health/index.js";
 import type { GroupsReading, HealthDeps } from "../health/index.js";
 import { REAL_SIGNALLER, isKillTarget, recentKills, requestKill, settleKills } from "../health/kill.js";
-import type { KillSignaller } from "../health/kill.js";
+import type { KillSignaller, StuckRule } from "../health/kill.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { loomwrightAdapterStatus } from "../loomwright/active-install.js";
 import type { DueWorkContext } from "../loop/types.js";
@@ -44,6 +45,7 @@ import { readHolds, runHold } from "../health/hold.js";
 import type { HoldRun } from "../health/hold.js";
 import { REAL_STORAGE_DEPS, claudeScratchRoots, janitorHasStorage, liveLoomwrightVersions, readStorage } from "../health/storage.js";
 import type { StorageReading } from "../health/storage.js";
+import type { Store } from "../store/store.js";
 import { STUCK_AFTER_MAX, STUCK_AFTER_MIN, STUCK_PATH, isStuckMinutes, readStuckSetting, writeStuckSetting } from "../health/stuck.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
@@ -93,6 +95,7 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
     return install !== null && deps.fileExists(`${install}/scripts/automate-hold.sh`) ? install : null;
   };
   const dueLoomwright = options.loomwright ?? ((settings: DueWorkContext["loomwright"]) => loomwrightAdapterStatus({ configured: settings?.configured, installedPluginsPath: settings?.installedPluginsPath }));
+  const stuckRule = (store: Store): StuckRule => ({ busy: sampler.busy, afterMin: () => readStuckSetting(store.dataDir).after_min });
   const routes: ContributedRoute[] = [
     {
       method: "GET",
@@ -148,8 +151,8 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
       async handler(req): Promise<ContributedRouteResponse> {
         if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "Kill is the owner's command from System health; a session can't ask for one." } };
         if (!isKillTarget(req.body)) return { status: 400, body: { error: "invalid_input", message: "body must be {pid, started_at, cmd_hash} as GET /health gave them" } };
-        const { pid, started_at, cmd_hash } = req.body;
-        const answer = await requestKill(req.store, { pid, started_at, cmd_hash }, healthContextOf(req.store, lwOf(req)), { ...deps, now: req.now });
+        const { pid, started_at, cmd_hash, stuck } = req.body;
+        const answer = await requestKill(req.store, { pid, started_at, cmd_hash, ...(stuck === true ? { stuck } : {}) }, healthContextOf(req.store, lwOf(req)), { ...deps, now: req.now }, stuckRule(req.store));
         if (!answer.ok) return { status: 409, body: { error: answer.error, message: answer.message } };
         return { status: 200, body: { approval_id: answer.approval_id, deduped: answer.deduped } };
       },
@@ -200,7 +203,7 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
     },
   ];
   const settle = async (ctx: DueWorkContext): Promise<void> => {
-    await settleKills(ctx.store, () => healthContextOf(ctx.store, dueLoomwright(ctx.loomwright)), { ...deps, now: ctx.now, signaller: options.signaller ?? REAL_SIGNALLER });
+    await settleKills(ctx.store, () => healthContextOf(ctx.store, dueLoomwright(ctx.loomwright)), { ...deps, now: ctx.now, signaller: options.signaller ?? REAL_SIGNALLER, stuck: stuckRule(ctx.store) });
   };
   return Object.freeze({ ...emptyConsolePart("health"), routes: Object.freeze(routes), dueWork: Object.freeze([settle]) });
 }

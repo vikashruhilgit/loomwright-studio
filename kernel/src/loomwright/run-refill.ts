@@ -26,7 +26,7 @@
 // item added) is a new transition. An install that predates `--starts` answers it with a usage refusal; the plain
 // `lane-fill` reading is used then (its `… can start now and holds no lane yet` slots).
 
-import { readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
 import { join } from "node:path";
 import type { Store } from "../store/store.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
@@ -129,7 +129,7 @@ export async function watchRunRefill(
   if (!isPerPrDoc(doc) || doc.run_status !== "running") return undefined;
   let text: string;
   try {
-    text = readFileSync(join(run.checkout, parentRunFileOf(run.parent_run_id)), "utf8");
+    text = readRunText(join(run.checkout, parentRunFileOf(run.parent_run_id)));
   } catch {
     return undefined;
   }

@@ -32,6 +32,7 @@
 // `../loop/internal.js`, the CLI-safe job vocabulary (`../features/catalogue.js`),
 // the triggers feature's public index and this feature's types, never the
 // Agent SDK, the session manager or `kernel.ts`.
+import { numberSaved } from "../budget/token-limits.js";
 import { TOOL_JOB_IDS, isToolJob } from "../features/catalogue.js";
 import type { ToolJob } from "../features/catalogue.js";
 import { appendEvent } from "../loop/internal.js";
@@ -631,6 +632,7 @@ export function createPlaybook(store: Store, params: CreatePlaybookParams, now: 
           at,
         ).lastInsertRowid,
     );
+    numberSaved(store, { scope: "playbook", key: String(id) }, null, (policy.get("token_limit") ?? null) as number | null, at);
     writeSnapshot(store, id, 1, at);
     appendEvent(store, "playbook_created", refOf(sessionId), { playbook_id: id, slug, owning_agent: agent, version: 1, by, trigger_id: triggerId }, at);
     const row = readRow(store, id) as PlaybookRow;
@@ -661,6 +663,7 @@ function writeVersion(
   store
     .prepare(`UPDATE playbooks SET ${[...columns.map((c) => `${c} = ?`), "status = ?", "version = ?", "updated_at = ?"].join(", ")} WHERE id = ?`)
     .run(...columns.map((c) => sets.get(c) ?? null), status, version, at, row.id);
+  if (sets.has("token_limit_per_day")) numberSaved(store, { scope: "playbook", key: String(row.id) }, row.token_limit_per_day, (sets.get("token_limit_per_day") ?? null) as number | null, at);
   writeSnapshot(store, row.id, version, at);
   appendEvent(store, "playbook_updated", refOf(sessionId), { playbook_id: row.id, version, by, fields: [...fields] }, at);
   const after = readRow(store, row.id) as PlaybookRow;
@@ -729,6 +732,8 @@ export function updatePlaybook(store: Store, params: UpdatePlaybookParams, now: 
       // Invariant 1: Wright only proposes; the owner's value is changed only by the owner.
       if (row[POLICY_COLUMNS[field].setBy] === OWNER) throw invalid(`${field}: the owner set this value; only the owner can change it`);
     }
+    // D327: a number the owner turned the playbook on with, or was asked about, is theirs. No session lifts its own stop by a higher one.
+    if (policy.has("token_limit") && policy.get("token_limit") !== row.token_limit_per_day && numberInForce(store, row.id, sessionId)) throw invalid("token_limit: this playbook's number is in use; only the owner can change it");
     const sets = new Map<string, ColumnValue>();
     const fields: PlaybookChangeField[] = [];
     if (name !== undefined && name !== row.name) {
@@ -776,6 +781,15 @@ export function updatePlaybook(store: Store, params: UpdatePlaybookParams, now: 
     }
     return writeVersion(store, row, sets, fields, WRIGHT, sessionId, at);
   });
+}
+
+function numberInForce(store: Store, id: number, sessionId: number | null): boolean {
+  const has = (sql: string, ...of: (number | string | null)[]): boolean => store.prepare<(number | string | null)[], number>(sql).pluck().get(...of) !== undefined;
+  return (
+    has("SELECT 1 FROM events WHERE kind = 'playbook_enabled' AND json_valid(payload_json) AND json_extract(payload_json, '$.playbook_id') = ? LIMIT 1", id) ||
+    has("SELECT 1 FROM token_limit_stops WHERE scope = 'playbook' AND key = ? LIMIT 1", String(id)) ||
+    has("SELECT 1 FROM sessions WHERE id = ? AND playbook = ?", sessionId, id)
+  );
 }
 
 /**
@@ -853,6 +867,24 @@ export function setPlaybookPolicy(store: Store, params: SetPlaybookPolicyParams,
     // The owner's new daily limit takes effect now for work the old one held (`wakeLimitHeld`).
     if (field === "token_limit" && !unchanged) wakeLimitHeld(store, row.id, at);
     return change;
+  });
+}
+
+/**
+ * D327: the owner's press on a suggested number of tokens a day. It changes nothing the playbook does, so unlike `setPlaybookPolicy` it makes
+ * no version and leaves an enabled playbook on; the version's snapshot stays as it was. Answers why not, or nothing.
+ */
+export function setPlaybookTokenNumber(store: Store, id: number, tokens: number, now: Date): string | undefined {
+  const value = checkPolicyValue("token_limit", tokens, true) as number;
+  const at = now.toISOString();
+  return store.transaction(() => {
+    const row = readRow(store, id);
+    if (row === undefined) return `There is no playbook ${id}.`;
+    store.prepare("UPDATE playbooks SET token_limit_per_day = ?, token_limit_set_by = ?, updated_at = ? WHERE id = ?").run(value, OWNER, at, id);
+    numberSaved(store, { scope: "playbook", key: String(id) }, row.token_limit_per_day, value, at);
+    appendEvent(store, "playbook_updated", refOf(null), { playbook_id: id, version: row.version, by: OWNER, fields: ["token_limit"], token_limit: value }, at);
+    wakeLimitHeld(store, id, at);
+    return undefined;
   });
 }
 

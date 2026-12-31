@@ -19,8 +19,8 @@ export function whatHappened(row: AutomationHistoryRow, trigger: Trigger | undef
   if (trigger === undefined || trigger.kind === "once" || trigger.kind === "cron") return due;
   if (row.kind === "trigger_missed") return "It was time to look";
   // A page or a run's end (its own words), else a source it looks at.
-  const waits = field(field(trigger, "watch"), "waits");
-  if (typeof waits === "string" && waits !== "") return safe(`${waits.charAt(0).toUpperCase()}${waits.slice(1)}`);
+  const waits = trigger.watch?.waits.replace(/ changes$/, " changed");
+  if (waits !== undefined) return safe(`${waits.charAt(0).toUpperCase()}${waits.slice(1)}`);
   if (row.count === 0) return "Looked, nothing new";
   const source = field(trigger.spec, "source");
   const [one, many] = (typeof source === "string" ? FOUND[source] : undefined) ?? ["Something changed", "things changed"];

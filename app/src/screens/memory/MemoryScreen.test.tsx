@@ -1275,6 +1275,38 @@ describe("skills (D52)", () => {
     expect(await toastText()).toBe(`Deleted memory/${SKILL}. A copy is kept at memory/wright/skills/review-a-pr.bak-20261201T100000000Z-0a1b2c3d.md.`);
   });
 
+  it("Restore puts a kept copy back; over a newer file only after a yes (D322)", async () => {
+    const COPY = "wright/skills/review-a-pr.bak-20261201T100000000Z-0a1b2c3d.md";
+    const { [SKILL]: _deleted, ...rest } = WITH_SKILL;
+    const kernel = await start({ ...rest, [COPY]: SKILL_TEXT });
+    kernel.fake.route("POST /memory/file/restore", (req) => {
+      const body = req.body as { path: string; replace_hash?: string };
+      const now = kernel.files.get(SKILL);
+      if (now !== undefined && body.replace_hash !== sha(now)) return refused(409, { error: "newer_file", path: SKILL, current_hash: sha(now) });
+      kernel.files.set(SKILL, SKILL_TEXT);
+      return ok({ path: SKILL, restored: true, ...(now === undefined ? {} : { backup: "wright/skills/review-a-pr.bak-20261202T100000000Z-0a1b2c3d.md" }) });
+    });
+    await openFile("wright/lessons.md");
+    expect(screen.queryByTestId(IDS.restore)).toBeNull();
+    fireEvent.click(fileButton(COPY));
+    await waitFor(() => expect(enabled(IDS.restore)).toBe(true));
+    fireEvent.click(screen.getByTestId(IDS.restore));
+    expect(await toastText()).toBe(`Restored memory/${SKILL}.`);
+    await waitFor(() => expect(screen.getByTestId(IDS.fileView).getAttribute("data-path")).toBe(SKILL));
+
+    const newer = "# Newer\n";
+    kernel.files.set(SKILL, newer);
+    fireEvent.click(fileButton(COPY));
+    await waitFor(() => expect(enabled(IDS.restore)).toBe(true));
+    fireEvent.click(screen.getByTestId(IDS.restore));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Replace the newer file?");
+    expect(kernel.files.get(SKILL)).toBe(newer);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(kernel.files.get(SKILL)).toBe(SKILL_TEXT));
+    expect(reads(kernel, "POST /memory/file/restore").map((r) => r.body)).toEqual([{ path: COPY }, { path: COPY }, { path: COPY, replace_hash: sha(newer) }]);
+  });
+
   it("a 409 deletes nothing: the row stays and the text on disk now is shown", async () => {
     const kernel = await start(WITH_SKILL);
     await openFile(SKILL);

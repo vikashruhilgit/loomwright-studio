@@ -34,6 +34,7 @@
 //
 // The watcher never acts: an automatic hold or release happens only by the owner's rule through Loomwright's
 // `automate-hold.sh tick` (invariant 2), never from this module or from the watcher.
+import { readRunText } from "../fence/read-plain.js";
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -90,7 +91,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 /** The switch, or `undefined` when it is off (absent or unreadable). */
 export function readMachineWatch(dataDir: string): WatchSetting | undefined {
   try {
-    const v: unknown = JSON.parse(readFileSync(join(dataDir, MACHINE_WATCH_FILE), "utf8"));
+    const v: unknown = JSON.parse(readRunText(join(dataDir, MACHINE_WATCH_FILE)));
     if (isObject(v) && typeof v.watcher === "string" && v.watcher !== "" && typeof v.set_at === "string") return { watcher: v.watcher, set_at: v.set_at };
   } catch {
     // Absent or unreadable: off.

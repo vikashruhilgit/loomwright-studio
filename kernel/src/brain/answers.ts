@@ -11,14 +11,15 @@
 // - A conversation that can't be resumed is replayed from its saved messages. One too long to replay, and one that was
 //   never a chat (a playbook's run), gets a new conversation, and both the agent (`answerLead`) and the owner
 //   (`ANSWER_NEW_CONVERSATION_EVENT`, a line in Chat) are told so.
-// - A delegation whose session a stopped kernel left behind is settled at the next start (`settleStranded`), so its
-//   sender always gets an answer or a failure.
+// - A message whose session a stopped kernel left behind is settled at the next start (`settleStranded`): a delegation's
+//   sender always gets an answer or a failure, and the owner reads that their own message was cut off (D322).
 //
 // What another agent says is data (invariant 3): it is wrapped as before, and the kernel's own lines around it say that
 // it approves nothing. Its row's source stays `agent:<id>`, so nothing that needs the owner's own message (`isOwnerSource`:
 // a browser task, a spoken yes) ever takes it for one.
 //
 // Imports only its siblings, the loop and SDK-free leaves: the `studio` CLI loads this module.
+import { waitsAtStop } from "../budget/token-limits.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { runStep } from "../loop/steps.js";
@@ -154,9 +155,13 @@ const REPLY_WRITE_MS = 10_000;
 /** The longest a message that isn't an answer waits for an answer being read in its chat; then it goes ahead as before D268. */
 export const MAX_WAIT_FOR_ANSWER_MS = 5 * 60_000;
 
+/** Whether the kernel's event that continues this message after a token limit's stop (`./limit-stop.ts`) is still to come. */
+const goesOnWaits = (store: Store, id: number): boolean => store.prepare<[string], number>("SELECT 1 FROM event_queue WHERE source_ref GLOB ? AND status = 'pending' LIMIT 1").pluck().get(`token-limit-stop:*:${id}`) !== undefined;
+
 /** Whether `row` still waits for its session. One whose event the loop gave up on waits for nothing. */
 export function isWaiting(store: Store, row: BrainMessageRow): boolean {
   if (row.status !== "queued" && row.status !== "parked") return false;
+  if (goesOnWaits(store, row.id)) return true;
   const queue = getMessageThread(store, row.id)?.replay_queue_id ?? row.queue_id;
   return store.prepare<[number], string>("SELECT status FROM event_queue WHERE id = ?").pluck().get(queue) === "pending";
 }
@@ -274,27 +279,34 @@ function recordedReply(store: Store, id: number): string | undefined {
   return isSilent(text) ? undefined : text;
 }
 
+/** Before the `detail` of a message that no agent sent and that Studio's stop cut off (D322). The app offers to send the owner's own again. */
+export const STUDIO_STOPPED = "studio_stopped: ";
+
 /**
- * Settle every message between agents that a stopped kernel left `running` with a session that is over (or only row
- * `only`): its listener died with that kernel, so nothing else would ever end it, and a delegation's sender would wait for
- * good. A finished session's recorded words are the answer; any other is a failure that says so. Run once at a start,
+ * Settle every message that a stopped kernel left `running` with a session that is over (or only row `only`): its
+ * listener died with that kernel, so nothing else would ever end it. A finished session's recorded words are the answer;
+ * any other is a failure that says so. Nothing that no agent sent is ever started again here (D322). Run once at a start,
  * after the reap and before the loop, when no listener is alive. Returns how many it settled.
  */
 export function settleStranded(store: Store, now: Date, only?: number): number {
   const rows = store
     .prepare<[number | null, number | null], { id: number; session: number; status: string }>(
       `SELECT m.id AS id, s.id AS session, s.status AS status FROM brain_messages m JOIN sessions s ON s.id = m.session_id
-        WHERE m.status = 'running' AND m.from_agent IS NOT NULL AND s.status NOT IN ('starting', 'running') AND (? IS NULL OR m.id = ?) ORDER BY m.id`,
+        WHERE m.status = 'running' AND s.status NOT IN ('starting', 'running') AND (? IS NULL OR m.id = ?) ORDER BY m.id`,
     )
     .all(only ?? null, only ?? null);
   for (const { id, session, status } of rows) {
+    // D327: the owner's answer at its token limit continues it, or ends it.
+    if (waitsAtStop(store, session)) continue;
     const row = getBrainMessage(store, id) as BrainMessageRow;
-    if (status === "failed" && getMessageThread(store, id)?.continuation === "resumed" && endedConversationGone(store, session) && queueReplay(store, row, session, now)) continue;
+    if (row.from_agent !== null && status === "failed" && getMessageThread(store, id)?.continuation === "resumed" && endedConversationGone(store, session) && queueReplay(store, row, session, now)) continue;
     const reply = status === "completed" ? recordedReply(store, session) : undefined;
     const outcome: FinalWrite =
       reply !== undefined
         ? { status: "replied", replyText: reply, sessionId: session }
-        : { status: "failed", detail: `session_cut_short: Studio stopped while ${row.agent} was working on this; what it wrote is in session #${session}`, sessionId: session };
+        : row.from_agent === null
+          ? { status: "failed", detail: `${STUDIO_STOPPED}Studio stopped before ${row.agent} had answered; what it wrote is in session #${session}`, sessionId: session }
+          : { status: "failed", detail: `session_cut_short: Studio stopped while ${row.agent} was working on this; what it wrote is in session #${session}`, sessionId: session };
     finish(store, row, ["running"], outcome, now);
   }
   return rows.length;

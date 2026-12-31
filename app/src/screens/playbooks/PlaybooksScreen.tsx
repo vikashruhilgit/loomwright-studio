@@ -46,6 +46,7 @@ import { needsOwner, playbookStart, playbookStatus, startWords } from "../automa
 import { handOffComposerText } from "../chat/handoff";
 import { WRIGHT, agentAvatarState, inFlightGuard, navigate, requestComposerFocus, threadHash, write } from "../chat/model";
 import type { InFlightGuard, WriteOutcome } from "../chat/model";
+import { PlaybookAtLimit } from "./PlaybookAtLimit";
 import { usePlaybooksCommands } from "./commands";
 import { LastRunCell, TokensTodayCell } from "./cells";
 import {
@@ -180,6 +181,8 @@ function PlaybookTable({ playbooks, lastRuns, tokensToday, offline, actions, tri
         <tbody data-nav-group="">
           {playbooks.map((playbook) => {
             const state = stateOf(playbook);
+            const trigger = triggerOf(playbook);
+            const watch = trigger?.watch;
             return (
               <tr key={playbook.id} data-nav-row="" data-testid={IDS.row} data-playbook={playbook.id} data-state={state}>
                 <td>
@@ -191,9 +194,10 @@ function PlaybookTable({ playbooks, lastRuns, tokensToday, offline, actions, tri
                   <UsageBadge usage={playbook.usage} window={usageWindow} testId="pb-row-usage" />
                 </td>
                 <td>
-                  <span className="pb-cap" title={triggerText(triggerOf(playbook), playbook)}>
-                    <Breakable text={playbookStart(triggerOf(playbook), playbook, new Date())} />
+                  <span className="pb-cap pb-start" data-watch={watch === undefined ? undefined : "true"} title={triggerText(trigger, playbook)}>
+                    <Breakable text={playbookStart(trigger, playbook, new Date())} />
                   </span>
+                  {watch?.failed === true ? <span className="pb-cap pb-look-failed">the last look failed</span> : null}
                 </td>
                 <td>
                   <div className="pb-cell">
@@ -555,7 +559,11 @@ function PlaybooksView({ api, registry, opened, came }: { readonly api: StudioBr
         <div className="pb-main">
           <PlaybookCrumb parent="Playbooks" current={`playbook #${view.id}`} onBack={back} />
           {playbooks === undefined ? (
-            <Skeleton rows={2} what="this playbook" />
+            error === undefined ? (
+              <Skeleton rows={2} what="this playbook" />
+            ) : (
+              <ErrorCard error={error} onRetry={() => liveStoreFor(api).refetch(shownResource)} />
+            )
           ) : (
             <p className="pb-cap" role="status">
               This playbook is not in the kernel's playbook list.
@@ -590,7 +598,7 @@ function PlaybooksView({ api, registry, opened, came }: { readonly api: StudioBr
         />
       );
     } else if (view.kind === "edit") {
-      body = <PlaybookEdit playbook={current} actions={actions} onSet={setField} onBack={back} />;
+      body = <PlaybookEdit playbook={current} actions={actions} onSet={setField} onBack={back} atLimit={<PlaybookAtLimit key={current.id} api={api} id={current.id} number={current.token_limit_per_day} />} />;
     } else {
       body = <PlaybookHistory playbook={current} versions={versions} onBack={back} />;
     }

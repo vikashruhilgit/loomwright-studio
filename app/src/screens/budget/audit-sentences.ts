@@ -71,6 +71,10 @@ function reader(payload: unknown): (key: string) => string | undefined {
   return (key) => plain(f[key]);
 }
 
+/** D318: a process that looks stuck, not a leftover. */
+const isStuck = (payload: unknown): boolean => fields(payload).stuck === true;
+const stuckName = (payload: unknown): string => `a process that looks stuck${withText(reader(payload)("pid"), ", ID ")}`;
+
 const sessionNo = (r: SentenceRefs): string => (r.sessionId === null ? "A session" : `Session ${r.sessionId}`);
 const taskNo = (r: SentenceRefs): string => (r.taskId === null ? "A task" : `Task ${r.taskId}`);
 const withText = (text: string | undefined, lead: string): string => (text === undefined ? "" : `${lead}${text}`);
@@ -392,6 +396,14 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const outcome = reader(p)("outcome");
     return outcome !== undefined && Object.hasOwn(became, outcome) ? (became[outcome] as string) : `${card} closed.`;
   },
+  // D317: the approved setup (`kernel/src/loomwright/setup-first.ts`). A session and the live feed get the kind alone.
+  approval_setup_recorded: (p) => {
+    const g = reader(p);
+    const where = g("project") === undefined ? "" : ` for ${g("project")}${g("lane") === undefined ? "" : `, lane ${g("lane")}`}`;
+    return `Loomwright recorded your approval of the setup${where}${g("how") === "update" ? ", given with Update Loomwright" : ""}.`;
+  },
+  approval_setup_matches: () => "A project's setup was read and is already approved.",
+  approval_setup_sent: () => "Studio asked Loomwright to record your approval of a project's setup.",
   approval_setup_resumed: (p) => {
     const g = reader(p);
     const run = g("run_id") === undefined ? "a run" : `run ${g("run_id")}`;
@@ -463,6 +475,26 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const limit = amount(f.limit);
     return `${agentOf(r, g("agent"), "An agent")} reached its daily limit${limit === undefined ? "" : ` of ${limit} tokens`}${withText(timeOf(f.retry_at, r), ". New sessions wait until ")}.`;
   },
+  // D327 (`kernel/src/budget/token-limits.ts`): what a token limit did, and the owner's answers.
+  token_limit_told: (p) => {
+    const f = fields(p);
+    return `${reader(p)("name") ?? "Something"} reached its number of ${amount(f.limit) ?? "its"} tokens. You were told, and the work went on.`;
+  },
+  token_limit_stopped: (p) => {
+    const f = fields(p);
+    return `${reader(p)("name") ?? "Something"} used ${amount(f.counted_tokens) ?? "five times its number of"} tokens, five times its number, and waits for your answer.`;
+  },
+  token_limit_stop_closed: (p) => {
+    const g = reader(p);
+    const outcome = g("outcome");
+    const what = outcome === "went_on" ? "you let it go on" : outcome === "ended" ? "you stopped it" : outcome === "changed" ? "you changed the limit" : "the task was over";
+    return `${g("name") ?? "Something"} no longer waits at five times its number: ${what}.`;
+  },
+  token_limit_let_on: (p) => `You let ${reader(p)("name") ?? "it"} start again today, past its number.`,
+  token_limit_choice_set: (p) => {
+    const g = reader(p);
+    return `You chose what ${g("name") ?? "it"} does at its number of tokens: ${g("choice") === "tell" ? "tell you and go on" : "finish, then wait"}.`;
+  },
   budget_usage_ignored: (p) => `A usage report was ignored: ${words(reader(p)("reason")) ?? "no reason recorded"}.`,
   cap_allowed_while_parked: (p) => {
     const g = reader(p);
@@ -508,6 +540,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     const card = `card #${g("approval_id") ?? "?"}`;
     // D220: the card's own account of the email is on Approvals; this row names no recipient, subject or text.
+    const mail = g("service") === "yahoo" ? "Yahoo Mail" : "Gmail";
     const became: Readonly<Record<string, string>> = {
       sent: "the email was sent",
       service_asks: "Gmail asked you a question of its own first; nothing was sent yet",
@@ -515,9 +548,9 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       changed: "the draft had changed, so nothing was sent and Studio asked you again",
       not_reached: "nothing was sent: Studio couldn't get as far as sending, and asked you again",
       asked_again: "you said it wasn't sent, so Studio asked you again",
-      refused: "Gmail did not send the email",
+      refused: `${mail} did not send the email`,
       denied: "you said no; nothing was sent",
-      withdrawn: fields(p).unclear !== true ? "the mailbox was disconnected; nothing was sent" : "the card didn't say which connected Gmail it was for; nothing was sent",
+      withdrawn: fields(p).unclear !== true ? "the mailbox was disconnected; nothing was sent" : "the card didn't say which connected mailbox it was for; nothing was sent",
       replaced: "a newer card took its place; nothing was sent",
       owner_says_sent: "you said the email was sent",
     };
@@ -535,7 +568,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `Email, ${card}: ${Object.hasOwn(became, outcome) ? became[outcome] : "it ended in a way this page doesn't know"}.${Object.hasOwn(lasting, always) ? lasting[always] : ""}${error}`;
   },
   email_send_started: (p) =>
-    `On your yes to card #${reader(p)("approval_id") ?? "?"}, the kernel asked Gmail to send the email.${fields(p).gmail_always === true ? " It carried your lasting yes for its recipients." : ""}`,
+    `On your yes to card #${reader(p)("approval_id") ?? "?"}, the kernel asked ${reader(p)("service") === "yahoo" ? "Yahoo Mail" : "Gmail"} to send the email.${fields(p).gmail_always === true ? " It carried your lasting yes for its recipients." : ""}`,
   draft_output_recorded: (p) => {
     const g = reader(p);
     const tool = g("tool");
@@ -578,6 +611,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     // The owner's skill delete (D52) records `deleted: true` and the backup the kernel kept, so a wrong delete can be undone.
     if (fields(p).deleted === true) return `${g("path") ?? "A memory file"} was deleted${withText(g("by"), " by ")}${withText(g("backup"), "; a copy is kept at memory/")}.`;
+    // D322: the owner put a deleted skill back; `backup` is the newer file they agreed to replace.
+    if (fields(p).restored === true) return `${g("path") ?? "A memory file"} was restored${withText(g("by"), " by ")}${withText(g("backup"), "; the file it replaced is kept at memory/")}.`;
     return `${g("path") ?? "A memory file"} was updated${withText(g("by"), " by ")}.`;
   },
   notification_created: (p) => {
@@ -702,14 +737,22 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   // D70: System health's guarded kill of a leftover process. The card is the approval; these say what the kernel did.
   health_kill_requested: (p) => {
     const g = reader(p);
+    if (isStuck(p)) return `You asked to stop ${stuckName(p)} from System health${withText(g("approval_id"), "; card #")} waits for your answer.`;
     return `You asked to kill leftover process${withText(g("pid"), " ")} from System health${withText(g("approval_id"), "; card #")} holds it for your approval.`;
+  },
+  // D318: written right before the ask, so a kernel that ends there can't say later that nothing was done.
+  health_kill_asking: (p) => {
+    const g = reader(p);
+    return `After looking again, Studio is about to ask a process that looks stuck to end${paren(withText(g("approval_id"), "card #") || undefined)}.`;
   },
   health_kill_signalled: (p) => {
     const g = reader(p);
+    if (isStuck(p)) return `After looking again, Studio asked ${stuckName(p)} to end${paren(withText(g("approval_id"), "card #") || undefined)}.`;
     return `After its re-check, the kernel sent TERM to leftover process${withText(g("pid"), " ")}${paren(withText(g("approval_id"), "card #") || undefined)}.`;
   },
   health_kill_settled: (p) => {
     const g = reader(p);
+    if (isStuck(p)) return `The stop of ${stuckName(p)} is settled${withText(g("text"), ": ")}`.replace(/([^.])$/, "$1.");
     return `Kill of leftover process${withText(g("pid"), " ")} ended ${words(g("outcome")) ?? "unrecorded"}${withText(g("text"), ": ")}`.replace(/([^.])$/, "$1.");
   },
   // D133: a cleanup from the disk page. The card is the approval; these say what the kernel did.
@@ -819,6 +862,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   run_step_kill_incomplete: (p) => {
     const g = reader(p);
     return `A kernel run step${withText(g("run_id"), " of run ")} was still running after the kernel tried to stop it; the kernel keeps trying.`;
+  },
+  // D322: `{count, older_than_days, steps}`.
+  run_step_folders_removed: (p) => {
+    const g = reader(p);
+    const one = fields(p).count === 1;
+    return `Studio removed the ${one ? "folder of a run step that" : `folders of ${g("count") ?? "some"} run steps that`} ended more than ${g("older_than_days") ?? "14"} days ago.`;
   },
   run_step_settled: (p) => {
     const f = fields(p);
@@ -981,7 +1030,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   session_unfenced: (p, r) => {
     const why = reader(p)("reason");
     if (why === "loomwright_run" && fields(p).noted === true) return `${sessionNo(r)}, a Loomwright run, was only watched: the fence around Studio's saved keys refused it nothing.`;
-    return `${sessionNo(r)} ran without the fence around Studio's saved keys${why === "loomwright_run" ? ": Loomwright runs are not fenced yet" : why === "owner_off" ? ": the fence was turned off" : ""}.`;
+    return `${sessionNo(r)} ran without the fence around Studio's saved keys${why === "loomwright_run" ? ": Loomwright runs are not fenced yet" : why === "owner_off" ? ": the fence was turned off" : why === "older_work" ? ": work from while the fence was turned off still ran in its project" : ""}.`;
   },
   session_fence_noted: (p, r) => {
     const noted = fields(p).noted;
@@ -1764,7 +1813,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   trigger_removed: (p) => {
     const g = reader(p);
-    return `Trigger${withText(g("trigger_id"), " ")} was removed${withText(g("by"), " by ")}.`;
+    return `Trigger${withText(g("trigger_id"), " ")} was removed${withText(g("by"), " by ")}${withText(g("text"), ": ")}.`;
   },
   trigger_toggled: (p) => {
     const g = reader(p);
@@ -1780,6 +1829,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const f = fields(p);
     const days = typeof f.new === "number" && Number.isInteger(f.new) ? String(f.new) : undefined;
     return days === undefined ? "The usage window was changed." : `The usage window was set to ${days} ${days === "1" ? "day" : "days"}.`;
+  },
+  wakeup_cancelled: (p) => {
+    const g = reader(p);
+    return `You cancelled wake-up${withText(g("wakeup_id"), " #")}${withText(g("reason"), ": ")}.`;
   },
   wakeup_scheduled: (p, r) => {
     const g = reader(p);
@@ -1800,6 +1853,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `Wright asked your window to open ${open === undefined ? "a screen" : placeText(open.place)}.`;
   },
   // D280: `{message, restarts}`.
+  // D322: `{workspace, path, pr, published}`.
+  requirement_marked_done: (p) => {
+    const g = reader(p);
+    return `You marked ${g("path") ?? "a requirement"} done${withText(g("pr"), ", with PR ")} as the evidence${fields(p).published === false ? "; it is not published yet" : ""}.`;
+  },
+  message_taken_back: (p) => `You took back a message to ${reader(p)("agent") ?? "an agent"} before its answer began.`,
   message_joined: (p) => `You added words to a request while Wright was on it, so Wright started again${nthTime(p)}.`,
   // D281: `{turn, restarts}`.
   requirement_joined: (p) => `You added words while the product owner was on your last ones, so it started again${nthTime(p)}.`,
