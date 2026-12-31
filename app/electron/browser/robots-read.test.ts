@@ -75,6 +75,8 @@ it.each([
   ["a check for robots", CHECK, {}, "unknown"],
   ["one behind a byte order mark and blank lines", `\uFEFF\n  ${CHECK}`, {}, "unknown"],
   ["one that only its header gives away", "<html></html>", { "cf-mitigated": "challenge" }, "unknown"],
+  ["one of another maker", '<html><p id="cmsg">Please enable JS and disable any ad blocker</p><script src="https://ct.captcha-delivery.com/c.js"></script></html>', {}, "unknown"],
+  ["one that asks for a captcha", "<html><script>var a = 1;</script><h1>Solve the CAPTCHA to go on</h1></html>", {}, "unknown"],
   // Many small sites answer every address with their front page: they have no rules file.
   ["a front page", '<!doctype html><script src="/recaptcha.js"></script><div id="root"></div>', {}, "file"],
   ["rules with such words in a comment", "# Are you a robot? Verify you are human\nUser-agent: *\nDisallow: /", {}, "file"],

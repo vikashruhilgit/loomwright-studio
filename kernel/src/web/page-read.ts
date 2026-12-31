@@ -11,7 +11,7 @@ import type { IncomingMessage } from "node:http";
 import { bareHost, createVet, only, refuseAddress, systemLookup } from "./addresses.js";
 import type { Vet } from "./addresses.js";
 import { linesOf } from "./page-text.js";
-import { createRobotsReader } from "./robots-read.js";
+import { CHECK_WORDS, createRobotsReader } from "./robots-read.js";
 import { ROBOTS_NAME } from "./robots.js";
 import { createSiteRules } from "./site-rules.js";
 import type { SiteRules } from "./site-rules.js";
@@ -77,7 +77,7 @@ const no = (problem: PageProblem, more: { readonly says?: string; readonly waitM
 const SIGN_IN_PATH = /(?:^|[/._-])(?:(?:service-?)?log-?_?(?:in|on)|sign-?_?(?:in|on)|sso|saml2?|adfs|oauth2?|openid-connect|authenticate|authorize|sessions?\/new)(?:[/._-]|$)/i;
 const PASSWORD_FIELD = /<input\b[^>]{0,500}\btype\s*=\s*["']?password\b/i;
 /** Words of the known checks for robots. They only count on a refusal, or on a page with almost no text. */
-const BOT_CHECK = ["captcha", "verify you are human", "verify that you are human", "are you a robot", "not a robot", "checking your browser", "unusual traffic", "cf-chl", "challenge-platform", "just a moment...", "datadome", "enable javascript and cookies to continue"];
+const BOT_CHECK = [...CHECK_WORDS, "captcha", "challenge-platform", "datadome"];
 /** A page with less text than this shows little else than its check or its sign-in. */
 const FEW_CHARS = 700;
 
