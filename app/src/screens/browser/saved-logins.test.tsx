@@ -95,6 +95,19 @@ describe("the question after a sign-in", () => {
     expect(did).toEqual([{ do: "remember", tab: 2, host: "harbourbooks.example", stay: true, login: true }]);
     expect(asked).toContainEqual({ do: "not-now", tab: 2 });
   });
+  it("names the port where it isn't the usual one, and only where a password is saved for it", async () => {
+    const at = { ...HARBOUR, address: "https://harbourbooks.example:8443/account", login: { site: "https://harbourbooks.example:8443", username: "ada.lind" } };
+    await ask(at);
+    expect(offer().getAttribute("aria-label")).toBe("Remember harbourbooks.example:8443?");
+    expect(offer().querySelector("h2")?.textContent).toBe("Remember harbourbooks.example:8443?");
+    expect(page.getAllByRole("status").map(({ textContent }) => textContent)).toContain("Remember harbourbooks.example:8443? The question is beside the address.");
+    await press("Remember", offer());
+    expect(did).toEqual([{ do: "remember", tab: 2, host: "harbourbooks.example", stay: true, login: true }]);
+    cleanup();
+    const { login: _login, ...plain } = at;
+    await ask(plain);
+    expect(offer().querySelector("h2")?.textContent).toBe("Stay signed in to harbourbooks.example?");
+  });
   it("does only what is ticked, and nothing without a tick", async () => {
     await ask();
     const [stay, password] = ticks();

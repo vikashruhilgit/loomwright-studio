@@ -44,6 +44,9 @@ const kept = (answer: KeepAnswer): KeptTabsAnswer =>
 /** `left`: the old file is still there, and goes at the next unlock. */
 const loginAnswer = (answer: LoginAnswer<{ readonly left?: true }>): KeptTabsAnswer => (answer.ok ? { ok: true, ...(answer.left === true ? { left: true as const } : {}) } : { ok: false, why: whyOf(answer.why) });
 
+/** Why a site didn't come forward. `came`: true when it did. */
+const shown = (came: boolean | "no-room", sites: SignedInSites): KeptTabsAnswer => (came === true ? { ok: true } : { ok: false, why: sites.locked() ? "locked" : came === "no-room" ? "no-room" : "failed" });
+
 export async function keptTabsAct(sites: SignedInSites, action: KeptTabsAction): Promise<KeptTabsAnswer> {
   const ok = { ok: true } as const;
   switch (action.do) {
@@ -66,8 +69,7 @@ export async function keptTabsAct(sites: SignedInSites, action: KeptTabsAction):
     case "delete-all-logins":
       return loginAnswer(await sites.removeLogins());
     case "open-login":
-      if (sites.openLogin(action.id)) return ok;
-      return { ok: false, why: sites.locked() ? "locked" : sites.logins().list.some(({ id }) => id === action.id) ? "no-room" : "failed" };
+      return shown(sites.openLogin(action.id), sites);
     case "never":
     case "ask-again":
       return (await sites.ask(action.tab, action.host, action.do === "ask-again")) ? ok : { ok: false, why: "failed" };
@@ -76,8 +78,7 @@ export async function keptTabsAct(sites: SignedInSites, action: KeptTabsAction):
       return said === "saved" ? ok : { ok: false, why: said === "locked" ? "locked" : "failed" };
     }
     case "open":
-      if (sites.open(action.name)) return ok;
-      return { ok: false, why: sites.locked() ? "locked" : sites.sites().some(({ name }) => name === action.name) ? "no-room" : "failed" };
+      return shown(sites.open(action.name), sites);
     case "lock":
       await sites.lock();
       return ok;

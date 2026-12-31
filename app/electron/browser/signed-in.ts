@@ -17,6 +17,7 @@ import type { WalletAnswer, WalletHelper, WalletRefusal } from "../wallet/helper
 import type { StudioBrowser } from "./browser";
 import { hostOf, sameCookie } from "./cookie-jar";
 import type { CookieJar, JarCookie } from "./cookie-jar";
+import { localPlace } from "./local-pages";
 import type { NeverAsk } from "./never-ask";
 import type { Led, OwnerBrowser, TabStore } from "./owner-browser";
 import { nameAt } from "./sign-in-hint";
@@ -113,15 +114,15 @@ export interface SignedInSites {
   /** All of them, for when their list can't be opened. */
   removeLogins(): Promise<LoginAnswer>;
   /** Shows the login's site: an ordinary tab that is there, else a new one. */
-  openLogin(id: string): boolean;
+  openLogin(id: string): boolean | "no-room";
   /** The owner says whether Studio asks about the site of this ordinary tab. False if that didn't work, or holds only until Studio quits. */
   ask(tab: number, host: string, again: boolean): Promise<boolean>;
   /** The hosts in ordinary tabs where Studio never asks, as far as it is known by now. "unreadable": it asks nowhere. */
   neverHere(): readonly string[] | "unreadable";
   /** Saves again after an answer without `saved`. */
   saveAgain(name: string): Promise<"saved" | "not-saved" | "locked">;
-  /** Shows a listed site: its tab if it has one, else a new one. False when there is no room for one. */
-  open(name: string): boolean;
+  /** Shows a listed site: its tab if it has one, else a new one. */
+  open(name: string): boolean | "no-room";
   /**
    * Signs out of one site, and of those its sign-in went through. The others stay as they are, but a tab that had been on this site closes too.
    * The site's ordinary tabs close as well, and what they stored goes.
@@ -147,6 +148,8 @@ export interface SignedInSites {
   onChange(listener: () => void): void;
   /** Chromium lost the store (its network process ended). Locks without saving, so the file keeps what it had. */
   lost(): void;
+  /** The store no longer answers, and its tabs are closed. Locks, if something was open, and begins with a new one. */
+  renew(): void;
   /** The owner is at a kept tab. */
   used(): void;
 }
@@ -474,7 +477,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
         // Only now, because `storeFor` needs the list. None loads before the owner picks it. What finds no room waits for the next unlock.
         const back = parked;
         parked = [];
-        parked = back.filter(({ address, ...led }) => tabs.wait(address, led) === undefined);
+        parked = back.filter(({ address, ...led }) => typeof tabs.wait(address, led) !== "number");
         tell();
         return DONE;
       } catch {
@@ -513,8 +516,16 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
     return { ready: state.ready, saved: hadSaved };
   }
 
+  /** Brings a tab forward. `tab`: which one, or why there is none. */
+  function shown(tab: ReturnType<typeof tabs.wait>): boolean | "no-room" {
+    if (typeof tab !== "number") return tab ?? false;
+    tabs.act({ do: "pick", tab });
+    return true;
+  }
   async function mayAsk(address: string): Promise<boolean> {
     const site = siteAt(address);
+    // Such a page is never in the store that the sign-ins come from.
+    if (localPlace(address) !== undefined) return false;
     if (!on || never === undefined || site === undefined || listed.some((one) => one.site === site)) return false;
     return !(await never.has(site)) && (await look()).ready;
   }
@@ -901,8 +912,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
       if (site === undefined) return false;
       used();
       const there = tabs.tabs("own").find(({ address }) => siteFor(address) === site)?.id ?? tabs.wait(`${site}/`);
-      if (there !== undefined) tabs.act({ do: "pick", tab: there });
-      return there !== undefined;
+      return shown(there);
     },
     neverHere,
     saveAgain,
@@ -911,8 +921,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
       if (!open || one === undefined) return false;
       used();
       const id = tabs.tabs("kept").find(({ address }) => siteAt(address) === one.site)?.id ?? tabs.wait(one.address);
-      if (id !== undefined) tabs.act({ do: "pick", tab: id });
-      return id !== undefined;
+      return shown(id);
     },
     signOutOf,
     signOutOfEverything,
@@ -928,6 +937,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
     locked: () => !open,
     onChange: (listener) => void listeners.add(listener),
     lost,
+    renew,
     used,
   };
 }

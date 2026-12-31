@@ -394,6 +394,8 @@ test("Find's box keeps its clicks and its letters from the page, which stays in 
   const where = await box();
   // Asked for anew each time: the test can hear of its page after the box is there.
   const words = async (): Promise<string | undefined> => app.windows().find((one) => one.url().endsWith("find.html"))?.getByRole("textbox").inputValue();
+  // The box is there a moment before the page in it has its field.
+  await expect.poll(() => app.windows().find((one) => one.url().endsWith("find.html"))?.evaluate(() => document.activeElement?.tagName).catch(() => undefined)).toBe("INPUT");
   // Its letters are its own from the first one, though the page asks for the keyboard all the time.
   await input.key("a");
   // All three, so that a lost letter says where it went.

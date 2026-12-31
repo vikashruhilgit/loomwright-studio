@@ -45,8 +45,12 @@ export type TabStore = "own" | "kept";
 const PARTITIONS: Readonly<Record<TabStore, string>> = { own: "studio-own-tabs", kept: "studio-kept-tabs" };
 /** A window without an address: its opener fills it, or gives it one later. */
 const EMPTY = /^(?:about:blank)?$/i;
+/** Where an ended store is led: to no program, because none can listen at port 0. `<-loopback>` takes away Chromium's habit of reaching this computer without the proxy. */
+const NOWHERE = { mode: "fixed_servers", proxyRules: "http://127.0.0.1:0", proxyBypassRules: "<-loopback>" } as const;
 /** An empty window says "Opening…" for this long. Then its opener most likely writes into it, and Studio says that it doesn't show that. */
 const EMPTY_MS = 4_000;
+/** How long a store may take to let go of its proxy, or to take one. */
+const LET_GO_MS = 2_000;
 /** The next page is placed well within this after an empty window in front closed. */
 const STEPS_IN_MS = 1_000;
 /** Electron lays what a page asks for over the real window it hands on, so a page that names this gets no window of Chromium's own. */
@@ -149,8 +153,8 @@ export interface OwnerBrowser {
   readonly dropAnswers: (store: TabStore, theirs: (host: string) => boolean) => void;
   /** Loads the tab's address again in the other store, as a new page. */
   readonly move: (tab: number, into: TabStore) => void;
-  /** Adds a tab behind the others that loads its address once the owner picks it. Its id, or undefined when there is no room. */
-  readonly wait: (address: string, led?: Led) => number | undefined;
+  /** Adds a tab behind the others that loads its address once the owner picks it. Its id, "no-room" when there are too many tabs, or undefined when the address is never opened here. */
+  readonly wait: (address: string, led?: Led) => number | "no-room" | undefined;
   /** Closes these tabs together. */
   readonly close: (tabs: readonly number[]) => void;
   /** Ends the store's tabs and begins with a new, empty store in its place, for when the old one no longer answers. No page is left that could reach the old one. */
@@ -214,8 +218,11 @@ export interface OwnerBrowserOptions {
   readonly mayRead?: (address: string) => Promise<boolean>;
   /** Whether this login is still to be saved. */
   readonly wantsLogin?: (login: { readonly site: string; readonly username: string }) => boolean;
+  /** The kept store no longer answers, so whoever fills it is to have it renewed. */
+  readonly gaveUp?: () => void;
   /** For the tests. */
   readonly mostPlaces?: number;
+  readonly letGoMs?: number;
 }
 
 interface Store {
@@ -230,6 +237,8 @@ interface Store {
   session: Session | undefined;
   started: Promise<{ readonly store: Session; readonly proxy: GuardProxy }> | undefined;
   running: GuardProxy | undefined;
+  /** Settles when the last run's proxy is gone for good, or the store was given up for a new one. Its next run waits for that. */
+  letGo: Promise<void> | undefined;
   /** Bumped when it is ended, so that a start in progress doesn't outlive that. */
   ends: number;
   readonly origins: Set<string>;
@@ -393,13 +402,13 @@ const sumOf = (address: string): string => createHash("sha256").update(bare(addr
 const isSame = (one: string, other: string | undefined): boolean => other !== undefined && (one === other || URL.parse(one)?.href === URL.parse(other)?.href);
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, studiosPorts, mayAsk, mayRead, wantsLogin, mostPlaces = MOST_PLACES, findBox: makeBox }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, studiosPorts, mayAsk, mayRead, wantsLogin, mostPlaces = MOST_PLACES, gaveUp, letGoMs = LET_GO_MS, findBox: makeBox }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
   let open: number | undefined;
   let nextId = 1;
-  const newStore = (name: Store["name"], partition: string, place?: LocalPlace, reach = vet): Store => ({ name, partition, place, vet: reach, renewed: 0, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set(), asked: new Map(), dropped: new Set(), barred: new Map() });
+  const newStore = (name: Store["name"], partition: string, place?: LocalPlace, reach = vet): Store => ({ name, partition, place, vet: reach, renewed: 0, session: undefined, started: undefined, running: undefined, letGo: undefined, ends: 0, origins: new Set(), asked: new Map(), dropped: new Set(), barred: new Map() });
   const stores: Readonly<Record<TabStore, Store>> = { own: newStore("own", PARTITIONS.own), kept: newStore("kept", PARTITIONS.kept) };
   /** The addresses on this computer the owner typed since Studio started, each with its store. */
   const locals = new Map<string, Store>();
@@ -751,9 +760,46 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
   }
 
+  /** Fails when that takes longer than a store may. */
+  function inTime(work: Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([work, new Promise<void>((_done, fail) => (timer = setTimeout(fail, letGoMs, new Error("no answer"))))]).finally(() => clearTimeout(timer));
+  }
+  /** A new, empty store in place of this one. No page is left that could reach the old one. */
+  function replace(of: Store): void {
+    // What it still holds is only in memory. If it does answer one day, that goes too.
+    of.session?.clearData().catch(() => undefined);
+    of.session = undefined;
+    // The new one has nothing to wait for.
+    of.letGo = undefined;
+    of.renewed += 1;
+    of.origins.clear();
+    of.asked.clear();
+    of.dropped.clear();
+    of.barred.clear();
+  }
+  /**
+   * Nothing more gets through at once. The port stays taken until the store is led nowhere and has no connection left: another program there
+   * would get what the store still sends. If that fails or takes too long, the port stays taken for good, and the store is given up.
+   */
+  function letGo(of: Store, proxy: GuardProxy, store: Session): void {
+    proxy.refuse();
+    of.letGo = (async () => {
+      try {
+        await inTime(store.setProxy(NOWHERE));
+        await inTime(store.closeAllConnections());
+        proxy.close();
+      } catch {
+        if (of.session !== store) return;
+        if (of === stores.kept && gaveUp !== undefined) gaveUp();
+        if (of.session === store) replace(of);
+      }
+    })();
+  }
   function start(of: Store): Promise<{ readonly store: Session; readonly proxy: GuardProxy }> {
     const mine = of.ends;
     const started = (of.started ??= (async () => {
+      await of.letGo;
       // Once for each: a second time would hear everything twice.
       const store = (of.session ??= lockStore(of));
       const proxy = await startGuardProxy({
@@ -768,14 +814,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         throw new Error("stopped");
       }
       of.running = proxy;
-      // `<-loopback>` takes away Chromium's habit of reaching this computer without the proxy.
-      await store.setProxy({ mode: "fixed_servers", proxyRules: `http://127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
+      await inTime(store.setProxy({ ...NOWHERE, proxyRules: `http://127.0.0.1:${proxy.port}` }));
       if (mine !== of.ends) throw new Error("stopped");
       return { store, proxy };
     })());
     started.catch(() => {
       if (mine !== of.ends) return;
-      of.running?.close();
+      if (of.running !== undefined && of.session !== undefined) letGo(of, of.running, of.session);
       of.running = undefined;
       of.started = undefined;
     });
@@ -1566,7 +1611,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       // The owner's typing is what allows a page of this computer. Enter on what stands there already is that only where it was allowed.
       const place = studiosPorts === undefined || (unchanged && isOtherPlace(tab.store, address)) ? undefined : localPlace(address);
       if (place !== undefined && studiosPorts !== undefined) return void load(tab, address, localStore(place, studiosPorts), { from: address, byLink: false }, true);
-      const ordinary = unchanged ? tab.store === stores.own : isSearch(address, engine);
+      const ordinary = unchanged ? tab.store !== stores.kept : isSearch(address, engine);
       return void load(tab, address, ordinary ? stores.own : choose(address), { from: address, byLink: false }, true);
     }
     if (what === "open-window") {
@@ -1624,7 +1669,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (store === stores.own) through.clear();
     store.ends += 1;
     closeAll((tab) => tab.store === store, () => {
-      store.running?.close();
+      if (store.running !== undefined && store.session !== undefined) letGo(store, store.running, store.session);
       store.running = undefined;
       store.started = undefined;
     });
@@ -1857,7 +1902,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       if (tab !== undefined && tab.store.name !== into && tab.address !== "") void load(tab, tab.address, stores[into], { from: tab.address, byLink: byLink(tab) });
     },
     wait: (address, { brought = false, byLink = false } = {}) => {
-      if (tabs.length >= MOST_TABS || refuse(address) !== undefined) return undefined;
+      if (refuse(address) !== undefined) return undefined;
+      if (tabs.length >= MOST_TABS) return "no-room";
       const id = nextId;
       tabs = [...tabs, { id, store: choose(address), sent: { from: address, byLink, before: undefined, going: false, arrived: undefined }, visits: new Map(), turn: 0, page: undefined, address, title: "", loading: false, trouble: undefined, waiting: true, owns: brought ? undefined : address, brought, strange: new Set(brought ? [sumOf(address)] : []) }];
       nextId += 1;
@@ -1868,14 +1914,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     renew: (name) => {
       const store = stores[name];
       endStore(store);
-      // What it still holds is only in memory. If it does answer one day, that goes too.
-      store.session?.clearData().catch(() => undefined);
-      store.session = undefined;
-      store.renewed += 1;
-      store.origins.clear();
-      store.asked.clear();
-      store.dropped.clear();
-      store.barred.clear();
+      replace(store);
     },
     takeLogin: (id, host) => hints?.take(id, host),
     forgetLogins: (site) => hints?.forget(site),

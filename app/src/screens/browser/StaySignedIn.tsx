@@ -133,6 +133,12 @@ export function ThisSite({ tab, front, changed, height, onShow, kept, busy, off,
   );
 }
 
+/** The site as the question names it: with its port where that isn't the usual one, as a password is for that port alone. A sign-in is for all of them. */
+export function askedOf(host: string, { address, login }: Pick<OwnTab, "address" | "login">): string {
+  const url = URL.parse(address);
+  return login !== undefined && url !== null && url.origin === login.site && url.port !== "" ? `${host}:${url.port}` : host;
+}
+
 /** The question. It takes no keyboard, and goes as soon as the owner goes on with the page. `button`: the key. */
 export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly button: { readonly current: HTMLButtonElement | null } }) {
   const box = useRef<HTMLDivElement>(null);
@@ -144,6 +150,7 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
   const { host } = front;
   /** What it says of the press has only just changed. */
   const { login } = tab;
+  const asked = askedOf(host, tab);
   const unread = useUnread(JSON.stringify([front, kept.locked && kept.saved, login]));
   const [ticked, setTicked] = useState({ stay: true, login: true });
   const what = { stay: ticked.stay, login: login !== undefined && ticked.login };
@@ -186,7 +193,7 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
       ref={box}
       className="eye-popup sign-ins stay-offer"
       role="group"
-      aria-label={login === undefined ? `Stay signed in to ${host}?` : `Remember ${host}?`}
+      aria-label={login === undefined ? `Stay signed in to ${host}?` : `Remember ${asked}?`}
       aria-busy={asks !== undefined}
       data-testid="stay-offer"
       onClickCapture={onlyFirst}
@@ -198,9 +205,9 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
     >
       <div className="sign-ins-one">
         <Letter name={host} />
-        <h2 title={host}>
+        <h2 title={asked}>
           {login === undefined ? "Stay signed in to " : "Remember "}
-          <bdi>{host}</bdi>?
+          <bdi>{asked}</bdi>?
         </h2>
         <button type="button" className="own-row-button" aria-label="Close" title="Close" disabled={asks !== undefined} onClick={leave}>
           <Glyph className="own-row-glyph">

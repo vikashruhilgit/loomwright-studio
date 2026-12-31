@@ -46,8 +46,8 @@ export function setUpBrowser(env: Readonly<Record<string, string | undefined>>, 
  */
 export const mayHaveOwnTabs = (isPackaged: boolean, platform: NodeJS.Platform): boolean => !isPackaged || platform === "darwin";
 
-/** Pages of this computer in the owner's tabs (D329). Off in the installed app until their attack review has nothing serious open. */
-export const mayOpenLocalPages = (isPackaged: boolean): boolean => !isPackaged;
+/** Pages of this computer in the owner's tabs (D329, D331). In the installed app not on Windows, where the kernel's ports aren't all known. */
+export const mayOpenLocalPages = (isPackaged: boolean, platform: NodeJS.Platform): boolean => !isPackaged || platform !== "win32";
 
 /** Off in the installed app until the attack review of kept tabs has nothing serious open. The wallet's helper is the Mac's alone. */
 export const mayKeepSignIns = (isPackaged: boolean, platform: NodeJS.Platform): boolean => !isPackaged && platform !== "win32";
@@ -55,7 +55,7 @@ export const mayKeepSignIns = (isPackaged: boolean, platform: NodeJS.Platform): 
 /** The owner's tabs. Nothing starts until the owner opens an address. No one else gets hold of it. `signedIn` says which of them are kept. */
 export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, given: Pick<OwnerBrowserOptions, "window" | "tell" | "menu" | "search" | "outside" | "findBox" | "leave">, signedIn: () => SignedInSites | undefined, kernel: () => Promise<KernelWhere>): OwnerBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  const options: OwnerBrowserOptions = { ...given, ...(mayOpenLocalPages(isPackaged) ? { studiosPorts: allStudiosPorts(kernel) } : {}), storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", mayFollow: (from, to, byLink) => signedIn()?.mayFollow(from, to, byLink) ?? false, used: () => signedIn()?.used(), ...(mayKeepSignIns(isPackaged, process.platform) ? { mayAsk: async (address: string) => (await signedIn()?.mayAsk(address)) === true, mayRead: async (address: string) => (await signedIn()?.mayRead(address)) === true, wantsLogin: (login: { readonly site: string; readonly username: string }) => signedIn()?.wantsLogin(login) === true } : {}) };
+  const options: OwnerBrowserOptions = { ...given, ...(mayOpenLocalPages(isPackaged, process.platform) ? { studiosPorts: allStudiosPorts(kernel) } : {}), storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", mayFollow: (from, to, byLink) => signedIn()?.mayFollow(from, to, byLink) ?? false, used: () => signedIn()?.used(), gaveUp: () => signedIn()?.renew(), ...(mayKeepSignIns(isPackaged, process.platform) ? { mayAsk: async (address: string) => (await signedIn()?.mayAsk(address)) === true, mayRead: async (address: string) => (await signedIn()?.mayRead(address)) === true, wantsLogin: (login: { readonly site: string; readonly username: string }) => signedIn()?.wantsLogin(login) === true } : {}) };
   const tabs = createOwnerBrowser(seam === undefined ? options : { ...options, lookup: seam.lookup, testPort: seam.testPort });
   if (seam !== undefined) (globalThis as Record<string, unknown>)[OWN_TABS_TEST_HANDLE] = tabs;
   return tabs;

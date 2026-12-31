@@ -16,7 +16,7 @@ import { EyeButton } from "./EyePopup";
 import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
 import { keyboardIsFree } from "./popup";
 import { KeyButton, SignInsBox } from "./SignIns";
-import { StayOffer, hostOf } from "./StaySignedIn";
+import { StayOffer, askedOf, hostOf } from "./StaySignedIn";
 import { anyKept, useKeptTabs } from "./kept-tabs";
 import { ROOM, setShown, useWidth, useZoom } from "./page-width";
 import { ENGINE_NAMES, act, shownAddress, tabName, troubleText, useOwnTabs } from "./own-tabs";
@@ -390,7 +390,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       {some && listIn === id ? <SignInsBox api={api} tab={tab} button={key} onClose={closeList} onSignedOut={setSignedOut} onLost={onLost} /> : null}
       {offers ? <StayOffer key={`offer-${id}-${host}`} api={api} tab={tab} button={key} /> : null}
       <span className="vh" role="status">
-        {offers ? `${tab.login === undefined ? "Stay signed in to" : "Remember"} ${host}? The question is beside the address.` : ""}
+        {offers ? `${tab.login === undefined ? "Stay signed in to" : "Remember"} ${askedOf(host, tab)}? The question is beside the address.` : ""}
       </span>
       <span className="vh" role="status">
         {signedOut === "" ? "" : `Signed out of ${signedOut}`}

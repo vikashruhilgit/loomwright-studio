@@ -6,6 +6,7 @@ Drawn from the real components with made-up sites and logins. They follow the pi
 |---|---|
 | `offer` | After a sign-in: one question, two ticks |
 | `offerother` | The password was typed at another address than the page in front has, the sign-in may have gone through another site, and the saved ones are locked |
+| `offerport` | The site is at a port that isn't the usual one: the question names it, as the password is for that port alone |
 | `noname` | Studio found no username |
 | `list` | Under the key: every site, with its password or without |
 | `locked` | Locked: no name and no number |

@@ -73,7 +73,7 @@ Decisions: [D316](../decisions/D316.md), [D328](../decisions/D328.md). Code: `ap
 | `list` | no | id, site, username, saved, changed. Empty while locked |
 | `add`, `remove` | no | need the open list |
 | `change` | only for a new username without a new password | the site can't change. The login gets another id |
-| `use` | once | gives one login to a piece of work and then overwrites the password. If a lock comes meanwhile, the answer is `cancelled`. Refuses an address that isn't on the login's exact site (`siteFor`) before it asks |
+| `use` | once | gives one login to a piece of work and then overwrites the password. If a lock comes meanwhile, the answer is `cancelled`. Refuses an address that isn't on the login's exact site (`siteFor`) before it asks. A page of this computer has no such site, so no login is saved for one |
 | `removeAll` | no | works while locked |
 | `lock` | no | at once: the list and any opened password go. What is being written is finished |
 

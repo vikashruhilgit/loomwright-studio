@@ -5,6 +5,8 @@ import type { OwnPageStill } from "../../src/api/contract";
 import type { StudioWindow } from "../studio-window";
 
 type Listener = (...args: never[]) => unknown;
+/** What became of the stores and their proxies, in order. */
+const steps = vi.hoisted(() => [] as string[]);
 const electron = vi.hoisted(() => {
   class Emitter {
     readonly listeners = new Map<string, Listener[]>();
@@ -29,7 +31,8 @@ const electron = vi.hoisted(() => {
     setSpellCheckerEnabled(): void {}
     cleared = 0;
     async clearData(): Promise<void> { this.cleared += 1; }
-    async setProxy(proxy: unknown): Promise<void> { this.set.set("proxy", proxy); }
+    async setProxy(proxy: unknown): Promise<void> { this.set.set("proxy", proxy); steps.push(`to ${(proxy as { proxyRules: string }).proxyRules}`); }
+    async closeAllConnections(): Promise<void> { steps.push("cut"); }
   }
   class FakeContents extends Emitter {
     readonly id = made.length + 100;
@@ -149,9 +152,19 @@ vi.mock("./guard-proxy", () => ({
   startGuardProxy: async (given: typeof proxy.given) => {
     proxy.given = given;
     proxy.all.push(given);
-    return { port: 4566 + proxy.all.length, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
+    return { port: 4566 + proxy.all.length, username: "u", password: "p", cut: () => undefined, refuse: () => void steps.push("refuse"), close: () => (steps.push("close"), void (proxy.closed += 1)) };
   },
 }));
+/** The real ones, so that a test can also see what they are told. */
+const hinted = vi.hoisted(() => [] as import("./sign-in-hint").SignInHints[]);
+vi.mock("./sign-in-hint", async (load) => {
+  const real = await load<typeof import("./sign-in-hint")>();
+  return { ...real, createSignInHints: (options: import("./sign-in-hint").SignInHintsOptions) => {
+    const hints = real.createSignInHints(options);
+    hinted.push(hints);
+    return hints;
+  } };
+});
 type FindBoxEvents = import("./find-box").FindBoxEvents;
 type MakeFindBox = import("./find-box").MakeFindBox;
 type FindState = import("../../src/find/bridge").FindState;
@@ -215,19 +228,27 @@ const findBox: MakeFindBox = (_window, events) => {
 };
 const outside: string[] = [];
 const toOutside = async (address: string): Promise<void> => { outside.push(address); if (address.includes("fails")) throw new Error("no browser"); };
+/** Short, for the tests in which a store never answers. */
+const LET_GO_MS = 40;
+let gaveUp: (() => void) | undefined;
+const never = (): Promise<never> => new Promise(() => undefined);
+const later = (): Promise<void> => new Promise((done) => setTimeout(done, 3 * LET_GO_MS));
 beforeEach(() => {
+  vi.restoreAllMocks();
+  gaveUp = undefined;
   electron.made.length = 0;
   electron.hooks.linked = true;
   electron.hooks.partitions.length = 0;
   electron.hooks.stores.clear();
   proxy.closed = 0;
+  steps.length = 0;
   proxy.all.length = 0;
   // Its own, so that a timer of the test before can't reach it.
   const own = (window = studio());
   told = [];
   names = {};
   left = [];
-  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
+  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, letGoMs: LET_GO_MS, gaveUp: () => gaveUp?.(), leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
   browser.attend(window as unknown as StudioWindow);
 });
 
@@ -566,8 +587,10 @@ describe("tabs", () => {
     const contents = await opened();
     browser.stop();
     expect(contents.destroyed).toBe(true);
-    expect(proxy.closed).toBe(1);
+    expect(steps).toContain("refuse");
     expect(browser.state()).toEqual({ tabs: [], open: null, keyboard: false });
+    await settled();
+    expect(proxy.closed).toBe(1);
   });
 
   it("quitting while the first page starts leaves nothing behind", async () => {
@@ -1548,6 +1571,8 @@ describe("the two stores", () => {
     used.mockClear();
     const own = window;
     browser = createOwnerBrowser({
+      letGoMs: LET_GO_MS,
+      gaveUp: () => gaveUp?.(),
       window: () => own as unknown as StudioWindow,
       tell: (state) => void told.push(state),
       menu: () => undefined,
@@ -1884,12 +1909,116 @@ describe("the two stores", () => {
     expect(browser.state()).toMatchObject({ open: 1, tabs: [{ id: 1 }], keyboard: false });
     // The other kept page didn't come forward meanwhile.
     expect(made.slice(shown).map((view) => view.webContents)).toEqual([plain]);
+    expect(steps.filter((step) => step === "refuse")).toHaveLength(1);
+    await settled();
     expect(proxy.closed).toBe(1);
     // It starts again with a proxy of its own, and hears everything once.
     await opened("https://shop.example/");
     expect(proxy.all).toHaveLength(3);
     expect(electron.hooks.stores.get("studio-kept-tabs")?.listeners.get("will-download")).toHaveLength(1);
     expect(electron.hooks.partitions).toHaveLength(2);
+  });
+
+  describe.each([["ordinary", "https://weather.example/", "own"], ["kept", "https://shop.example/", "kept"]] as const)("the port of the %s tabs", (_which, address, name) => {
+    it("is refused at once, and let go of only when the store is led nowhere and has no connection left", async () => {
+      await opened(address);
+      steps.length = 0;
+      browser.end(name);
+      expect(steps.slice(0, 2)).toEqual(["refuse", "to http://127.0.0.1:0"]);
+      await settled();
+      expect(steps).toEqual(["refuse", "to http://127.0.0.1:0", "cut", "close"]);
+    });
+
+    it.each(["setProxy", "closeAllConnections"] as const)("stays taken when %s fails, and the tabs work again", async (what) => {
+      await opened(address);
+      const fails = vi.spyOn(electron.FakeStore.prototype, what).mockRejectedValueOnce(new Error("no"));
+      browser.end(name);
+      await settled();
+      fails.mockRestore();
+      expect([steps.includes("refuse"), proxy.closed]).toEqual([true, 0]);
+      expect((await opened(address)).loads).toEqual([address]);
+    });
+
+    it.each(["setProxy", "closeAllConnections"] as const)("stays taken for good when %s never answers, and a tab that waits opens in a new store", async (what) => {
+      await opened(address);
+      const old = electron.hooks.store;
+      const stuck = vi.spyOn(old, what).mockImplementation(never);
+      browser.end(name);
+      browser.act({ do: "new" });
+      browser.act({ do: "open", tab: browser.state().open, words: address });
+      await settled();
+      expect([steps.at(-1) === "close", proxy.all.length]).toEqual([false, 1]);
+      await later();
+      expect(electron.made.at(-1)?.loads).toEqual([address]);
+      expect([electron.hooks.store === old, old.cleared, (browser.session(name) as unknown) === electron.hooks.store]).toEqual([false, 1, true]);
+      // Nothing gets through the old port, and it is never anyone else's.
+      expect([steps.filter((step) => step === "refuse").length, proxy.closed, stuck.mock.calls.length]).toEqual([1, 0, 1]);
+    });
+
+    it("an answer that comes too late changes nothing more", async () => {
+      await opened(address);
+      let go = (): void => undefined;
+      const old = electron.hooks.store;
+      vi.spyOn(old, "setProxy").mockImplementationOnce(() => new Promise((done) => (go = done)));
+      browser.end(name);
+      await later();
+      const next = await opened(address);
+      steps.length = 0;
+      go();
+      await later();
+      expect([steps, proxy.closed, next.destroyed]).toEqual([[], 0, false]);
+    });
+
+    it("a store that never takes its proxy says so, and the next try works in a new one", async () => {
+      const stuck = vi.spyOn(electron.FakeStore.prototype, "setProxy").mockImplementation(never);
+      browser.act({ do: "new" });
+      browser.act({ do: "open", tab: 1, words: address });
+      await later();
+      expect(tab()?.trouble?.reason).toBe("could-not-load");
+      await later();
+      stuck.mockRestore();
+      browser.act({ do: "open", tab: 1, words: address });
+      await settled();
+      expect([electron.made.at(-1)?.loads, proxy.closed]).toEqual([[address], 0]);
+    });
+
+    it("holds up no store that takes the place of this one", async () => {
+      await opened(address);
+      const never = vi.spyOn(electron.FakeStore.prototype, "closeAllConnections").mockImplementationOnce(() => new Promise(() => undefined));
+      browser.renew(name);
+      const next = await opened(address);
+      never.mockRestore();
+      expect([next.loads, proxy.closed]).toEqual([[address], 0]);
+    });
+
+    it("is gone before the next run begins, which would lose its connections otherwise", async () => {
+      await opened(address);
+      let go = (): void => undefined;
+      const cut = vi.spyOn(electron.FakeStore.prototype, "closeAllConnections").mockImplementationOnce(() => new Promise((done) => (go = done)));
+      browser.end(name);
+      browser.act({ do: "new" });
+      browser.act({ do: "open", tab: browser.state().open, words: address });
+      await settled();
+      expect(proxy.all).toHaveLength(1);
+      go();
+      await settled();
+      cut.mockRestore();
+      expect(proxy.all).toHaveLength(2);
+      expect(electron.made.at(-1)?.loads).toEqual([address]);
+    });
+  });
+
+  it("whoever fills the kept store renews it when it never answers, and the ordinary one is renewed without them", async () => {
+    for (const [name, address] of [["own", "https://weather.example/"], ["kept", "https://shop.example/"]] as const) {
+      gaveUp = vi.fn(() => browser.renew("kept"));
+      await opened(address);
+      vi.spyOn(electron.hooks.store, "setProxy").mockImplementation(never);
+      browser.end(name);
+      await later();
+      expect([name, vi.mocked(gaveUp).mock.calls.length]).toEqual([name, name === "kept" ? 1 : 0]);
+      expect((await opened(address)).loads).toEqual([address]);
+      expect(electron.hooks.partitions.at(-1)).toEqual([`studio-${name}-tabs-1`, { cache: false }]);
+    }
   });
 
   it("ending it while its first page starts leaves nothing behind", async () => {
@@ -2340,8 +2469,10 @@ describe("the two stores", () => {
   });
 
   it("tabs that wait count among the most there can be", () => {
-    for (let i = 0; i < MOST_TABS; i += 1) expect(browser.wait("https://shop.example/")).toBeDefined();
-    expect(browser.wait("https://shop.example/")).toBeUndefined();
+    for (let i = 0; i < MOST_TABS; i += 1) expect(browser.wait("https://shop.example/")).toEqual(expect.any(Number));
+    expect(browser.wait("https://shop.example/")).toBe("no-room");
+    // Not the room is missing here.
+    expect(browser.wait("https://localhost:8443/")).toBeUndefined();
   });
 
   it("closes several at once, and none of them comes forward", async () => {
@@ -3318,7 +3449,7 @@ describe("pages of this computer (D329)", () => {
   let own: ReadonlySet<number> | undefined;
   beforeEach(() => {
     own = new Set([4317]);
-    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async (host) => [{ address: names[host] ?? "93.184.216.34", family: 4 }], studiosPorts: async () => own });
+    browser = createOwnerBrowser({ letGoMs: LET_GO_MS, window: () => window as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async (host) => [{ address: names[host] ?? "93.184.216.34", family: 4 }], studiosPorts: async () => own });
     browser.attend(window as unknown as StudioWindow);
   });
   const type = async (words: string, id = browser.state().open): Promise<void> => {
@@ -3383,6 +3514,23 @@ describe("pages of this computer (D329)", () => {
     browser.act({ do: "reload", tab: 1 });
     await settled();
     expect(electron.hooks.partitions).toHaveLength(1);
+  });
+
+  it("the web address of a kept site in its field doesn't get into the kept store by Enter alone", async () => {
+    const make = (): void => void (browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async () => [{ address: "93.184.216.34", family: 4 }], studiosPorts: async () => own, storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own") }));
+    for (const [from, words] of [[DEV, "https://kept.example/in"], ["https://tidewater.example/", "https://kept.example/in"]] as const) {
+      make();
+      browser.act({ do: "new" });
+      await type(from);
+      last().emit("did-navigate", {}, from);
+      last().emit("did-fail-provisional-load", {}, -20, "", words, true);
+      expect(tab()?.address).toBe(words);
+      await type(words);
+      expect([last().loads, tab()?.kept, tab()?.local]).toEqual([[...(from === DEV ? [] : [from]), words], undefined, undefined]);
+      // Typed, it does.
+      await type(`${words}/2`);
+      expect(tab()?.kept).toBe(true);
+    }
   });
 
   it("Studio's own are refused, however they are typed, and so are all while Studio can't tell which those are", async () => {
@@ -3512,7 +3660,7 @@ describe("pages of this computer (D329)", () => {
   });
 
   it("its text can be read for the owner's question, a kept tab's never, and a kept tab doesn't lead there", async () => {
-    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async () => [{ address: "93.184.216.34", family: 4 }], studiosPorts: async () => own, storeFor: (address) => (address.startsWith("https://bank.example") ? "kept" : "own") });
+    browser = createOwnerBrowser({ letGoMs: LET_GO_MS, window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async () => [{ address: "93.184.216.34", family: 4 }], studiosPorts: async () => own, storeFor: (address) => (address.startsWith("https://bank.example") ? "kept" : "own") });
     browser.attend(window as unknown as StudioWindow);
     const answers = (contents: (typeof electron.made)[number], address: string): void => {
       contents.url = address;
@@ -3557,13 +3705,37 @@ describe("pages of this computer (D329)", () => {
     expect([browser.tabs("own"), browser.tabs("kept")]).toEqual([[], []]);
   });
 
+  it("its port is let go of only when its store is led nowhere and has no connection left", async () => {
+    browser.act({ do: "new" });
+    await type(DEV);
+    steps.length = 0;
+    const failed = vi.spyOn(electron.FakeStore.prototype, "closeAllConnections").mockRejectedValueOnce(new Error("no"));
+    browser.end("own");
+    await settled();
+    failed.mockRestore();
+    expect(steps).toEqual(["refuse", "to http://127.0.0.1:0"]);
+    browser.act({ do: "new" });
+    await type(DEV);
+    const stuck = vi.spyOn(electron.hooks.store, "setProxy").mockImplementation(never);
+    browser.end("own");
+    browser.act({ do: "new" });
+    await type(DEV);
+    expect([last().loads, stuck.mock.calls.length, proxy.closed]).toEqual([[DEV], 1, 0]);
+    steps.length = 0;
+    browser.end("own");
+    await settled();
+    expect(steps).toEqual(["refuse", "to http://127.0.0.1:0", "cut", "close"]);
+  });
+
   it.each(["stop", "end"] as const)("%s ends its pages, empties what they stored and forgets that it was allowed", async (how) => {
     browser.act({ do: "new" });
     await type(DEV);
     const [page, store] = [last(), electron.hooks.stores.get("studio-local-1")];
     if (how === "stop") browser.stop();
     else browser.end("own");
-    expect([page.destroyed, store?.cleared, proxy.closed, browser.state().tabs]).toEqual([true, 1, 1, []]);
+    expect([page.destroyed, store?.cleared, steps.includes("refuse"), browser.state().tabs]).toEqual([true, 1, true, []]);
+    await settled();
+    expect(proxy.closed).toBe(1);
     browser.act({ do: "new" });
     await type(DEV);
     expect(electron.hooks.partitions.at(-1)).toEqual(["studio-local-2", { cache: false }]);
@@ -3573,9 +3745,9 @@ describe("pages of this computer (D329)", () => {
 describe("noticing a sign-in", () => {
   const SHOP = "https://shop.example/sign-in";
   let may: ReturnType<typeof vi.fn<(address: string) => Promise<boolean>>>;
-  const make = (asks: boolean, reads = false): void => {
+  const make = (asks: boolean, reads = false, local = false): void => {
     const own = window;
-    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}), ...(reads ? { mayRead: async () => true } : {}) });
+    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}), ...(reads ? { mayRead: async () => true } : {}), ...(local ? { studiosPorts: async () => new Set<number>() } : {}) });
   };
   beforeEach(() => {
     may = vi.fn(async () => true);
@@ -3628,6 +3800,39 @@ describe("noticing a sign-in", () => {
       await wait();
       expect(browser.takeLogin(browser.state().open as number, "shop.example")?.password.toString()).toBe(crashes ? undefined : "one");
     }
+  });
+
+  // Each place that asks whose tab it is, one by one: behind it nothing else would notice.
+  it.each([["https://localhost:8443/in", "studio-local-1", true], ["https://kept.example/in", "studio-kept-tabs", true], [SHOP, "studio-own-tabs", false]])("of %s nothing is noticed, read or said unless it is an ordinary tab", async (address, store, none) => {
+    make(true, true, true);
+    const hints = hinted.at(-1) as (typeof hinted)[number];
+    const told = { typed: vi.spyOn(hints, "typed"), pressed: vi.spyOn(hints, "pressed"), cookie: vi.spyOn(hints, "cookie"), moved: vi.spyOn(hints, "moved") };
+    const page = await at(address);
+    const host = new URL(address).hostname;
+    page.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+    page.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+    cookie(store, { domain: host });
+    vi.spyOn(hints, "offered").mockReturnValue(host);
+    vi.spyOn(hints, "login").mockReturnValue({ site: new URL(address).origin, username: "ada" });
+    expect({ typed: told.typed.mock.calls.length, pressed: told.pressed.mock.calls.length, cookie: told.cookie.mock.calls.length, address: told.moved.mock.lastCall?.[1].address(), offer: offers().at(-1), login: tab()?.login }).toEqual(
+      none ? { typed: 0, pressed: 0, cookie: 0, address: undefined, offer: undefined, login: undefined } : { typed: 1, pressed: 1, cookie: 1, address, offer: host, login: { site: new URL(address).origin, username: "ada" } },
+    );
+  });
+  it("what was read goes at once when its tab goes to a page of this computer, also one that never comes", async () => {
+    make(true, true, true);
+    const page = await at("https://shop.example/in");
+    const alloc = vi.spyOn(Buffer, "alloc");
+    page.answer = async () => true;
+    page.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+    await wait(10);
+    page.answer = async () => ["https://shop.example", "ada", [111, 110, 101]];
+    page.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+    await wait(10);
+    const passwords = (): string[] => alloc.mock.results.map(({ value }) => (value as Buffer).toString()).filter((text) => text.length === 3);
+    expect(passwords()).toEqual(["one"]);
+    browser.act({ do: "open", tab: browser.state().open, words: "localhost:5173" });
+    expect(passwords()).toEqual(["\0\0\0"]);
+    alloc.mockRestore();
   });
 
   it("is told as the host, until the owner says not now", async () => {
