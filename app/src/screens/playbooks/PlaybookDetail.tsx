@@ -57,6 +57,7 @@ import {
   triggerText,
   valueOrNotSet,
 } from "./model";
+import { playbookStart } from "../automations/rows";
 import type { Read } from "./useHistory";
 import { type Notice, type PlaybookActions, PlaybookCrumb, PlaybookSwitch, RunStatus, SetBy, Skeleton, TurnOnNote, isArchived } from "./parts";
 import { LoadingLine } from "../../components/Loader/Loader";
@@ -432,7 +433,10 @@ export function PlaybookDetail({
           </div>
           <dl className="pb-kv">
             <dt>Fires on</dt>
-            <dd>{triggerText(trigger, playbook)}</dd>
+            <dd>
+              {playbookStart(trigger, playbook, new Date())}
+              {trigger === undefined ? null : <span className="pb-cap pb-raw">{triggerText(trigger, playbook)}</span>}
+            </dd>
             <dt>Next fire</dt>
             <dd className="pb-tn">{nextFire === null ? "not scheduled" : when(nextFire)}</dd>
             <dt>Last result</dt>

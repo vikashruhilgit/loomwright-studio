@@ -89,7 +89,7 @@ function Entries({ entries, triggers, playbooks, now, onOpen, labelledBy }: Time
       {entries.map((entry) => {
         // A trigger entry's kind and spec come from the trigger's own row; until it is loaded, a generic icon and no spec.
         const row = entry.kind === "trigger" ? triggers?.find((t) => t.id === entry.id) : undefined;
-        const spec = entry.kind === "wakeup" ? wakeupNote(entry) : row === undefined ? "" : specLine(row, now);
+        const spec = entry.kind === "wakeup" ? wakeupNote(entry) : row === undefined ? "" : startWords(row, now);
         const name = entryName(entry, playbooks);
         return (
           <li key={`${entry.kind}-${entry.id}`} data-testid={IDS.entry} data-kind={entry.kind} data-id={entry.id}>
@@ -112,7 +112,7 @@ function Entries({ entries, triggers, playbooks, now, onOpen, labelledBy }: Time
                   {name}
                 </button>
               )}
-              <span className="schedules-cap schedules-clip" data-testid={IDS.entrySpec}>
+              <span className="schedules-cap schedules-clip schedules-clamp" title={spec === "" ? undefined : spec} data-testid={IDS.entrySpec}>
                 {spec}
               </span>
               {entry.kind === "trigger" && isPlaybookOff(entry.playbook, playbooks) ? <PlaybookOffNote /> : null}

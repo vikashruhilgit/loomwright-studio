@@ -99,7 +99,14 @@
   background: var(--ok-soft);
   color: var(--ok);
 }
-/* A status line with no message holds its height, so the line appearing moves nothing. */
+/* With no message the line takes no room at all; it stays in the page, so a screen reader hears what it says next. */
+.pb-status-line:empty {
+  position: absolute;
+  min-height: 0;
+}
+.pb-raw {
+  display: block;
+}
 .pb-status-line {
   min-height: var(--type-body-line);
   margin: 0;

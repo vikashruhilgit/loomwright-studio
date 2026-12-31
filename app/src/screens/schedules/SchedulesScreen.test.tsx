@@ -345,17 +345,17 @@ describe("the upcoming timeline", () => {
     expect(screen.getAllByTestId(IDS.entry).map((e) => e.getAttribute("data-kind"))).toEqual(["trigger", "trigger", "wakeup", "trigger"]);
   });
 
-  it("is a labelled list; a trigger's kind and spec come from its own row, a wake-up shows its reason", async () => {
+  it("is a labelled list; what a trigger waits for comes from its own row, a wake-up shows its reason", async () => {
     await start(populated());
     // "Upcoming · Today" and, when some entry is due on a later day, "Later": one region holds every entry.
     await screen.findByRole("heading", { level: 2, name: "Upcoming · Today" });
     expect(within(screen.getByTestId(IDS.timeline)).getAllByRole("listitem")).toHaveLength(4);
-    await waitFor(() => expect(names(IDS.entrySpec)[1]).toBe("poll · every 10 min · studio-sandbox"));
+    await waitFor(() => expect(names(IDS.entrySpec)[1]).toBe("When something changes in studio-sandbox"));
     const specs = names(IDS.entrySpec);
     // The pinned clock puts 300 minutes ahead at 14:30 today.
-    expect(specs[0]).toBe("once · today 14:30");
+    expect(specs[0]).toBe("Once, today 14:30");
     expect(specs[2]).toBe("Reason: PR #3 review may be ready");
-    expect(specs[3]).toBe("cron · 0 9 * * 5 · UTC");
+    expect(specs[3]).toMatch(/^Every Friday at 09:00( \(UTC\))?$/);
   });
 
   it("has a generic icon and no spec for a trigger whose row has not loaded", async () => {

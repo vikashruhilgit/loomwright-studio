@@ -42,7 +42,7 @@ import { KernelBand } from "../../shell/KernelStates";
 import { useKernelReach } from "../../shell/last-known";
 import { liveStoreFor, useLiveStore, useResource } from "../../store/react";
 import { PLAYBOOKS_HASH } from "../automations/route";
-import { needsOwner, playbookStatus, startWords } from "../automations/rows";
+import { needsOwner, playbookStart, playbookStatus, startWords } from "../automations/rows";
 import { handOffComposerText } from "../chat/handoff";
 import { WRIGHT, agentAvatarState, inFlightGuard, navigate, requestComposerFocus, threadHash, write } from "../chat/model";
 import type { InFlightGuard, WriteOutcome } from "../chat/model";
@@ -191,8 +191,8 @@ function PlaybookTable({ playbooks, lastRuns, tokensToday, offline, actions, tri
                   <UsageBadge usage={playbook.usage} window={usageWindow} testId="pb-row-usage" />
                 </td>
                 <td>
-                  <span className="pb-cap">
-                    <Breakable text={triggerText(triggerOf(playbook), playbook)} />
+                  <span className="pb-cap" title={triggerText(triggerOf(playbook), playbook)}>
+                    <Breakable text={playbookStart(triggerOf(playbook), playbook, new Date())} />
                   </span>
                 </td>
                 <td>

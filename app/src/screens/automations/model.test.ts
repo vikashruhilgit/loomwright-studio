@@ -23,7 +23,13 @@ describe("what starts it", () => {
     ["0 8-18/2 * * 1-5", "every workday, every 2 hours from 08:00 to 18:00"],
     ["0 8-18/4 * * *", "every day, every 4 hours from 08:00 to 16:00"],
     ["0 9 1 * *", undefined],
-    ["*/5 * * * *", undefined],
+    ["0 */2 * * *", "every day, every 2 hours"],
+    ["0 */6 * * 1-5", "every workday, every 6 hours"],
+    ["0 */5 * * *", undefined],
+    ["15 */2 * * *", undefined],
+    ["*/5 * * * *", "every day, every 5 minutes"],
+    ["*/7 * * * *", undefined],
+    ["*/15 9 * * *", undefined],
     ["nonsense", undefined],
   ])("%s", (cron, words) => expect(cronWords(cron)).toBe(words));
 

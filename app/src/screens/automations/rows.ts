@@ -21,11 +21,17 @@ function dayWords(field: string): string | undefined {
 /** A repeating time in everyday words ("every workday at 18:00"), or undefined for one only its own notation can say. */
 export function cronWords(cron: string): string | undefined {
   const [minute = "", hour = "", date, month, weekday = "", ...rest] = cron.trim().split(/\s+/);
-  if (rest.length > 0 || date !== "*" || month !== "*" || !/^\d{1,2}$/.test(minute)) return undefined;
+  if (rest.length > 0 || date !== "*" || month !== "*") return undefined;
   const days = dayWords(weekday);
   if (days === undefined) return undefined;
+  // A step that doesn't fit whole into an hour or a day has an uneven gap at its end, so it isn't "every N".
+  const minutes = Number(/^\*\/(\d{1,2})$/.exec(minute)?.[1]);
+  if (hour === "*" && minutes > 1 && 60 % minutes === 0) return `${days}, every ${minutes} minutes`;
+  if (!/^\d{1,2}$/.test(minute)) return undefined;
   const mm = minute.padStart(2, "0");
   if (/^\d{1,2}$/.test(hour)) return `${days} at ${hour.padStart(2, "0")}:${mm}`;
+  const hours = Number(/^\*\/(\d{1,2})$/.exec(hour)?.[1]);
+  if (mm === "00" && hours > 1 && hours < 24 && 24 % hours === 0) return `${days}, every ${hours} hours`;
   if (hour === "*") return `${days}, each hour at :${mm}`;
   const [, from, to, step] = /^(\d{1,2})-(\d{1,2})(?:\/(\d{1,2}))?$/.exec(hour) ?? [];
   if (from === undefined || to === undefined) return undefined;
@@ -63,6 +69,11 @@ export function startWords(trigger: Trigger | undefined, now: Date, zone = local
     return inert(repos.length === 0 ? words : `${words} in ${repos.join(", ")}`);
   }
   return inert(trigger.kind);
+}
+
+/** What starts a playbook. A trigger that couldn't be read is named by its number. */
+export function playbookStart(trigger: Trigger | undefined, playbook: Pick<PlaybookListing, "trigger_id">, now: Date): string {
+  return trigger === undefined && playbook.trigger_id !== null ? `trigger ${playbook.trigger_id}` : startWords(trigger, now);
 }
 
 export type RowTone = "plain" | "waits" | "wrong";

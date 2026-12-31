@@ -211,7 +211,8 @@ test("AC4: the list shows every field of the mockup, the poll spec and dedupe ke
   await expect(page.getByRole("columnheader", { name: "Tokens today" })).toBeVisible();
   const review = rowOf(page, REVIEW.name);
   await expect(review).toContainText("When a PR opens or gets a new commit on studio-sandbox, read it and save a draft review for me.");
-  await expect(review).toContainText("poll every 600s · vikashruhilgit/studio-sandbox · state=open");
+  await expect(review).toContainText("When a pull request changes in vikashruhilgit/studio-sandbox");
+  await expect(review.getByTitle("poll every 600s · vikashruhilgit/studio-sandbox · state=open")).toHaveCount(1);
   await expect(review).toContainText("item.id, item.revision");
   await expect(review).toContainText("sonnet");
   // Tokens counted today against the playbook's own daily limit, compact; one without a limit says so.

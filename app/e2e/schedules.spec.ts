@@ -212,7 +212,7 @@ const TIMELINE_CASES = [
     now: MORNING,
     today: ["Review PRs on studio-sandbox", "Wake-up #5 · task #7", "Rotate the sandbox token", "Friday wrap-up"],
     later: ["Weekly changelog draft"],
-    once: "once · today 13:00",
+    once: "Once, today 13:00",
     screenshot: true,
   },
   {
@@ -221,7 +221,7 @@ const TIMELINE_CASES = [
     now: LATE_EVENING,
     today: ["Review PRs on studio-sandbox"],
     later: ["Wake-up #5 · task #7", "Rotate the sandbox token", "Friday wrap-up", "Weekly changelog draft"],
-    once: "once · 28 Nov 02:30",
+    once: "Once, 28 Nov 02:30",
     screenshot: false,
   },
 ] as const;
@@ -237,12 +237,13 @@ for (const c of TIMELINE_CASES) {
       "Weekly changelog draft",
     ]);
     expect(await byId(page, IDS.entry).evaluateAll((els) => els.map((el) => el.getAttribute("data-kind")))).toEqual(["trigger", "wakeup", "trigger", "trigger", "trigger"]);
-    await expect.poll(() => texts(page, IDS.entrySpec)).toEqual([
-      "poll · every 10 min · studio-sandbox",
+    // A time in another zone than the window's names it.
+    await expect.poll(async () => (await texts(page, IDS.entrySpec)).map((t) => t.replace(" (UTC)", ""))).toEqual([
+      "When something changes in studio-sandbox",
       "Reason: PR #3 review may be ready",
       c.once,
-      "cron · 0 18 * * 5 · UTC",
-      "cron · 0 9 * * 5 · UTC",
+      "Every Friday at 18:00",
+      "Every Friday at 09:00",
     ]);
     for (const off of ["Morning digest", "Archive the old sandbox"]) expect(await texts(page, IDS.entryName), `${off} is off`).not.toContain(off);
 

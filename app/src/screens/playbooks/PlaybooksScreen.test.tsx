@@ -305,8 +305,9 @@ describe("AC4: every field, who set it, and 'not set'", () => {
     const row = rowOf("Review PRs");
     const text = row.textContent ?? "";
     expect(text).toContain("When a PR opens or gets a new commit, read it and save a draft review for me.");
-    // The poll spec is shown whole: interval, both repos and the filter.
-    expect(text).toContain("poll every 600s · acme/widgets, acme/gadgets · state=open");
+    // What starts it is in words; the poll spec, whole (interval, both repos and the filter), is its tooltip.
+    expect(text).toContain("When a pull request changes in acme/widgets, acme/gadgets");
+    expect(within(row).getByTitle("poll every 600s · acme/widgets, acme/gadgets · state=open")).toBeTruthy();
     expect(text).toContain("item.id, item.revision");
     expect(text).toContain("high");
     expect(text).toContain("sonnet");
