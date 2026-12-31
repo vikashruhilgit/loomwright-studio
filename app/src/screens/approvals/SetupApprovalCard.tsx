@@ -47,12 +47,16 @@ const OPEN_UP_TO = 6;
 /** Changes of one group drawn at a time. */
 const PAGE = 100;
 
+/** Every line of a read whose hidden part may hold more than a key. */
+export const hiddenKeys = (read: SetupReviewRead): string[] =>
+  read.review.changes.flatMap((c, i) => (["added", "removed"] as const).flatMap((side) => (read.lines[i]?.[side] ?? []).filter(mayHideMore).map((l) => lineKey(c, side, l))));
+
 /** Lines whose hidden part has to be shown before Approve, and how a line says that it was. */
-interface MustShow {
+export interface MustShow {
   readonly left: ReadonlySet<string>;
   readonly shown: (key: string) => void;
 }
-const MustShowContext = createContext<MustShow>({ left: new Set(), shown: () => undefined });
+export const MustShowContext = createContext<MustShow>({ left: new Set(), shown: () => undefined });
 
 interface Band {
   readonly title: string;
@@ -60,7 +64,7 @@ interface Band {
   readonly report?: FailureReport;
 }
 
-const when = (iso: string | null | undefined): string => {
+export const when = (iso: string | null | undefined): string => {
   const at = new Date(iso ?? "");
   if (Number.isNaN(at.getTime())) return "an unknown time";
   const day = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
@@ -151,8 +155,7 @@ export function SetupApprovalCard({ api, approval: a, card, titleId }: { readonl
   };
 
   const left = useMemo(() => {
-    const keys = (read?.review.changes ?? []).flatMap((c, i) => (["added", "removed"] as const).flatMap((side) => (read?.lines[i]?.[side] ?? []).filter(mayHideMore).map((l) => lineKey(c, side, l))));
-    return new Set(keys.filter((k) => !showed.has(k)));
+    return new Set((read === null ? [] : hiddenKeys(read)).filter((k) => !showed.has(k)));
   }, [read, showed]);
   const mustShow = useMemo((): MustShow => ({ left, shown: (key) => setShowed((s) => new Set(s).add(key)) }), [left]);
   const runs = new Set(card.waiting.map((w) => w.run_id)).size;
@@ -249,7 +252,7 @@ function Settled({ approval: a, title, titleId }: { readonly approval: Approval;
 
 // ---- what changed ----------------------------------------------------------------------------------------------------
 
-interface Item {
+export interface Item {
   readonly change: SetupReviewChange;
   readonly lines: SetupReviewRead["lines"][number] | undefined;
 }
@@ -304,23 +307,25 @@ function Group({ heading, items, folded, fresh }: { readonly heading: string; re
   );
 }
 
-function Change({ item: { change: c, lines }, folded, fresh }: { readonly item: Item; readonly folded: boolean; readonly fresh: ReadonlySet<string> | null }) {
+export function Change({ item: { change: c, lines }, folded, fresh, first = false, note }: { /** What the name alone doesn't say. */ readonly note?: string; /** Of a first approval (D317): what is new doesn't say so, and the page says once that a file has no text. What changed or is gone still does. */ readonly first?: boolean; readonly item: Item; readonly folded: boolean; readonly fresh: ReadonlySet<string> | null }) {
   const isNew = (side: "added" | "removed", l: SetupReviewLine): boolean => fresh?.has(lineKey(c, side, l)) === true;
   const marked = (["added", "removed"] as const).some((side) => (lines?.[side] ?? []).some((l) => isNew(side, l)));
   const { left, shown: tell } = useContext(MustShowContext);
   const unseen = [...new Set((["added", "removed"] as const).flatMap((side) => (lines?.[side] ?? []).map((l) => lineKey(c, side, l))))].filter((k) => left.has(k));
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState(!folded || marked || c.cannot_approve !== null || unseen.length > 0);
+  const plain = first && c.change === "new";
   const changed = useMemo(() => (lines === undefined ? new Set<string>() : changedValues(lines)), [lines]);
   const hidden = notShownWords(c, lines);
   const head: ReactNode = (
     <>
       <code className="setup-name">{changeName(c)}</code>
-      {folded && hidden !== undefined ? <span className="setup-word">{c.link === true ? "a link" : "not all shown"}</span> : null}
-      {c.change === "changed" ? null : <span className="setup-word">{c.change === "new" ? "new" : "gone"}</span>}
-      <span className="setup-counts" aria-label={`${c.lines_added} lines added, ${c.lines_removed} removed`}>
+      {note === undefined ? null : <span className="setup-word">{note}</span>}
+      {folded && hidden !== undefined && !(first && c.not_shown === "first_approval" && c.link !== true) ? <span className="setup-word">{c.link === true ? "a link" : "not all shown"}</span> : null}
+      {c.change === "changed" || plain ? null : <span className="setup-word">{c.change === "new" ? "new" : "gone"}</span>}
+      {plain ? null : <span className="setup-counts" aria-label={`${c.lines_added} lines added, ${c.lines_removed} removed`}>
         {c.lines_added === 0 ? null : <span data-side="added">{`+${c.lines_added}`}</span>} {c.lines_removed === 0 ? null : <span data-side="removed">{`−${c.lines_removed}`}</span>}
-      </span>
+      </span>}
     </>
   );
   return (

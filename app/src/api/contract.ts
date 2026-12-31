@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d319"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319"
   | "brain"
   | "notifications"
   | "approvals"
@@ -409,6 +409,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/setup-cards/:id/open", origin: "d304" },
   { method: "POST", path: "/loomwright/setup-cards/:id/approve", origin: "d304" },
   { method: "POST", path: "/loomwright/setup-cards/:id/later", origin: "d304" },
+  { method: "GET", path: "/loomwright/approved-setup", origin: "d317" },
+  { method: "POST", path: "/loomwright/approved-setup/open", origin: "d317" },
+  { method: "POST", path: "/loomwright/approved-setup/approve", origin: "d317" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
@@ -3251,6 +3254,9 @@ export interface ContractRouteMap {
   "POST /loomwright/setup-cards/:id/open": Route<NoQuery, undefined, SetupCardOpenResponse>;
   "POST /loomwright/setup-cards/:id/approve": Route<NoQuery, SetupCardApproveBody, SetupCardApproveResponse>;
   "POST /loomwright/setup-cards/:id/later": Route<NoQuery, undefined, SetupCardLaterResponse>;
+  "GET /loomwright/approved-setup": Route<NoQuery, undefined, ApprovedSetupResponse>;
+  "POST /loomwright/approved-setup/open": Route<NoQuery, ApprovedSetupOpenBody, ApprovedSetupOpenResponse>;
+  "POST /loomwright/approved-setup/approve": Route<NoQuery, ApprovedSetupApproveBody, ApprovedSetupResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -6876,6 +6882,8 @@ export interface PluginUpdateRun {
   readonly pinned: boolean | null;
   /** D104: where `after`'s cockpit is read from (`updated` only). */
   readonly cockpit?: InstallCockpit | null;
+  /** D317: whether the owner's press was also the yes to the new files; null when that didn't come up. */
+  readonly approval?: { readonly outcome: "recorded" } | { readonly outcome: "asks"; readonly why: "other" | "unproven" | "not_recorded" } | null;
 }
 
 /** D104: where Studio reads an install's cockpit from: its command effects, and its reports, actions, setup and signals. */
@@ -7386,7 +7394,7 @@ export interface SetupReviewSummary {
   readonly can_approve: boolean;
   /** `absent`: nothing was ever approved, so the check is off and runs work as before. */
   readonly approved_file: string | null;
-  readonly counts: { readonly changes: number; readonly cannot_approve: number; readonly first_approval: number };
+  readonly counts: { readonly changes: number; readonly cannot_approve: number; readonly first_approval: number; readonly via_git?: number };
   readonly unreadable: readonly { readonly kind: string; readonly name: string; readonly why: string }[];
   readonly read_at: string;
   readonly took_ms: number;
@@ -7493,6 +7501,60 @@ export interface SetupCardApproveResponse {
 
 export interface SetupCardLaterResponse {
   readonly card: Approval | null;
+}
+
+/**
+ * D317: one place of the owner's press, and how it ended. `matches`: nothing was left to approve. `not_tried`: the shared
+ * part wasn't approved, so nothing was. `refused` with `same_repo`: another copy of its repository was just approved.
+ */
+export interface ApprovedSetupPlaceResult {
+  /** Null: what every project shares. */
+  readonly workspace_id: number | null;
+  readonly project: string | null;
+  readonly outcome: "waiting" | "recorded" | "matches" | "moved" | "refused" | "unknown" | "not_tried";
+  readonly why: string | null;
+}
+
+/** D317: one press that approved something. `changes` counts files and entries; no name of one is ever kept. */
+export interface ApprovedSetupPast {
+  readonly at: IsoTime;
+  readonly how: "first" | "projects" | "card" | "update";
+  /** The Loomwright an update brought. */
+  readonly version: string | null;
+  readonly places: readonly { readonly workspace_id: number | null; readonly project: string | null; readonly lane: string | null; readonly changes: number; /** Something was left out that Loomwright can't approve. */ readonly partly: boolean }[];
+}
+
+/** `GET /loomwright/approved-setup`, to the app alone. It reads no setup. */
+export interface ApprovedSetupResponse {
+  /** False where Loomwright takes no approval from Studio: then the page offers none of this. */
+  readonly available: boolean;
+  /** Whether anything is approved, so that a changed setup stops a run. */
+  readonly on: boolean;
+  /** `covered_at`: when Studio last had a yes for it, or found nothing to approve. Not whether that is still so. */
+  readonly projects: readonly { readonly workspace_id: number; readonly project: string; readonly covered_at: IsoTime | null }[];
+  /** Folders Studio knows that aren't saved projects, by name: no press here covers them. */
+  readonly unsaved: readonly string[];
+  /** The press under way, or the last one since the kernel started. */
+  readonly press: { readonly started_at: IsoTime; readonly finished_at: IsoTime | null; readonly places: readonly ApprovedSetupPlaceResult[] } | null;
+  readonly approvals: readonly ApprovedSetupPast[];
+}
+
+export interface ApprovedSetupOpenBody {
+  readonly workspace_id: number | null;
+}
+
+/** `POST /loomwright/approved-setup/open`: one place read afresh. `shared`: changes left out because the shared part has them. */
+export interface ApprovedSetupOpenResponse extends SetupReviewRead {
+  readonly workspace_id: number | null;
+  readonly project: string | null;
+  readonly shared: number;
+  /** Whether the installed Loomwright is exactly its published version; null when that can't be told. */
+  readonly published: boolean | null;
+}
+
+/** Each place at the fingerprint on the screen. */
+export interface ApprovedSetupApproveBody {
+  readonly places: readonly { readonly workspace_id: number | null; readonly review_id: string }[];
 }
 
 /** D222: one reading of the Mac's power (`kernel/src/health/power.ts`). Null: the Mac did not say. */

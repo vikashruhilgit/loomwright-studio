@@ -20,7 +20,8 @@ import { useLoomwrightCommands } from "./commands";
 import { Overview, WorkspaceSummary, workspaceName } from "./Overview";
 import { ProjectTabs } from "./ProjectTabs";
 import { Doing } from "./Doing";
-import { doingLink, parseLoomwrightHash, workspaceLink } from "./route";
+import { ApprovedSetupPage, ApprovedSetupRow, useApprovedSetup } from "./ApprovedSetup";
+import { APPROVED_SETUP_LINK, doingLink, parseLoomwrightHash, workspaceLink } from "./route";
 import { MachineWatch } from "./MachineWatch";
 import { LaneWatchdog } from "./LaneWatchdog";
 import { LaneLimit } from "./LaneLimit";
@@ -71,6 +72,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
   const workspace = route.kind === "workspace" ? route.workspace : null;
   const overview = usePolledRead<LoomwrightOverviewResponse>(route.kind === "overview" ? "overview" : "", () => readOverview(api), anyOverviewRunning, pollMs);
   const page = usePolledRead<LoomwrightWorkspaceResponse>(workspace === null ? "" : `workspace:${workspace}`, () => readWorkspace(api, workspace ?? 0), anyRunning, pollMs);
+  const setup = useApprovedSetup(api, route.kind === "overview" || route.kind === "approved-setup", pollMs);
   const [refreshing, setRefreshing] = useState<ReadonlySet<number>>(new Set());
   const [catching, setCatching] = useState<ReadonlySet<number>>(new Set());
   // What a Refresh or a Catch up said belongs to the page it was pressed on, also when it is answered after the owner left.
@@ -168,6 +170,8 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
   let content;
   if (route.kind === "doing") {
     content = <Doing api={api} project={route.project} pollMs={pollMs} onProject={(id) => go(doingLink(id))} refreshRef={doingRefresh} onOffline={setDoingOffline} />;
+  } else if (route.kind === "approved-setup") {
+    content = <ApprovedSetupPage api={api} polled={setup} />;
   } else if (route.kind === "overview") {
     content = (
       <>
@@ -186,6 +190,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
           <LaneLimit api={api} pollMs={pollMs} />
           <MachineWatch api={api} pollMs={pollMs} />
           <LaneWatchdog api={api} pollMs={pollMs} />
+          <ApprovedSetupRow polled={setup} onOpen={() => go(APPROVED_SETUP_LINK)} />
         </SettingList>
       </>
     );
