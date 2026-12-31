@@ -980,6 +980,23 @@ describe("what goes on", () => {
       expect([procs.has(4242), view(id).setup!.runs[0]!.state, stops().length]).toEqual([runs, word, 0]);
     });
 
+    it("whether the lane runs can't be read: it is asked again, and never called started without a look", async () => {
+      meanwhile = () => store.close();
+      const id = await approveLane();
+      l1Runs(lstart(now - 60_000));
+      procs.delete(4242);
+      nextKernel();
+      now += 181_000;
+      const { ps } = stop;
+      stop = { ...stop, ps: () => { throw new Error("ps"); } };
+      await setupPass(starting());
+      expect(view(id).setup!.runs[0]!.state).toBe("starting");
+      stop = { ...stop, ps };
+      now += 20_000;
+      await setupPass(starting());
+      expect(view(id).setup!.runs[0]!.state).toBe("not_started");
+    });
+
     it("Loomwright's start outlived the kernel: the next one looks until the lane is there, and starts nothing", async () => {
       withL2();
       meanwhile = async () => {

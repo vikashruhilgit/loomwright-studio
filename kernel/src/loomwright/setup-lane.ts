@@ -10,7 +10,7 @@ import { withoutGateOptout } from "./gate-optout-env.js";
 import { isRunId } from "../automate/run-state.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { isLaneDirOf, laneMayRun, laneScriptOf, psRead, realStopDeps, readLaneTable, readLanesOf, runScript } from "./lanes.js";
+import { isLaneDirOf, laneProcAlive, laneScriptOf, psRead, realStopDeps, readLaneTable, readLanesOf, runScript } from "./lanes.js";
 import type { PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { networkRetryOutcome } from "./lane-network-retry.js";
 import { stopIfOwnerStopped } from "./lane-one-stop.js";
@@ -77,7 +77,7 @@ export async function endStoppedOrphan(store: Store, workspace: number, wait: { 
   if (stopped) return "not_started";
   // Loomwright may have started it by itself, just before.
   const row = there ? undefined : readLaneTable(run.checkout, wait.run_id)?.find((t) => t.lane === wait.lane);
-  return there || (row !== undefined && laneMayRun(row, (deps.stop ?? realStopDeps).ps)) ? "started" : "not_started";
+  return there || (row !== undefined && laneProcAlive(row, (deps.stop ?? realStopDeps).ps)) ? "started" : "not_started";
 }
 
 /** Whether the lane table names a process of `lane` from `ms` after `began` or later. */
