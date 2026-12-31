@@ -22,6 +22,7 @@ export const STOP_LEFT = "It may go on using power and slow things down.";
 export function stopDetails(p: StuckCardPayload, home: string | undefined, started: string): readonly (readonly [string, string])[] {
   return [
     ["Program", `${printable(p.name)}, ID ${p.pid}${p.test === null ? "" : `, part of a ${printable(p.test)} test run`}`],
+    ...(p.file == null || p.name.toLowerCase().includes(p.file.toLowerCase()) ? [] : [["Runs from", `A file called ${printable(p.file)}`] as const]),
     ["Folder", p.folder === null ? "Not known" : printable(formatHomePath(p.folder, home))],
     ["Started", `${started}, ${minutesText(p.age_s)} before this card`],
     ["After your yes", `Studio looks again, and stops it only if it is the same one and still looks stuck. It asks it to end first, and forces it after 5 seconds. Programs it started keep running.${p.under_another ? " The program above it may start it again." : ""}`],
@@ -30,8 +31,9 @@ export function stopDetails(p: StuckCardPayload, home: string | undefined, start
 }
 
 /** What a settled card says. `record` is what the kernel did; absent while it isn't known. */
-export function stopOutcome(a: Pick<Approval, "status">, record: HealthKillRecord | undefined): string {
+export function stopOutcome(a: Pick<Approval, "status">, record: HealthKillRecord | undefined, read: boolean): string {
   if (a.status === "denied") return "You left it running. Nothing was stopped.";
   if (record?.text != null) return `You said yes. ${printable(record.text)}`;
+  if (read && record === undefined) return "You said yes. Studio no longer shows what became of it.";
   return "You said yes. Studio looks at it once more before it stops it.";
 }

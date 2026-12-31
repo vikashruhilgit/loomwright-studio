@@ -48,15 +48,27 @@ export async function psCloser(deps: HealthDeps, pids: readonly number[]): Promi
   return parsePsCloser((await deps.exec("/bin/ps", ["-o", "pid=,uid=,ruid=,tty=,lstart=,args=", "-p", pids.join(",")])).stdout);
 }
 
-/** `lsof -Fn` with the folder and the program's own file of each process: its first `txt` is the file it runs from. */
-export function parseLsofPlaces(text: string): Map<number, { readonly cwd?: string; readonly program?: string }> {
-  const out = new Map<number, { cwd?: string; program?: string }>();
-  let at: { cwd?: string; program?: string } | undefined;
+/** What `lsof` says of one process. */
+export interface Place {
+  readonly cwd?: string;
+  /** The file it runs from: its first `txt`. */
+  readonly program?: string;
+  /** Other programs can connect to it: a port it listens on, or a socket with a name. */
+  readonly serves?: true;
+}
+
+/** `lsof -Fftn` or `-FftnT`: the folder, the program's own file, and whether it takes connections. */
+export function parseLsofPlaces(text: string): Map<number, Place> {
+  const out = new Map<number, Place>();
+  let at: { cwd?: string; program?: string; serves?: true } | undefined;
   let fd = "";
+  let type = "";
   for (const line of text.split("\n")) {
     const value = line.slice(1);
     if (line.startsWith("p")) out.set(Number(value), (at = {}));
-    else if (line.startsWith("f")) fd = value;
+    else if (line.startsWith("f")) [fd, type] = [value, ""];
+    else if (line.startsWith("t")) type = value;
+    else if (at !== undefined && (line === "TST=LISTEN" || (type === "unix" && line.startsWith("n") && /^[/@]/.test(value)))) at.serves = true;
     // Linux writes `/proc/6/cwd (readlink: Permission denied)` for one it may not read.
     else if (line.startsWith("n") && at !== undefined && value.startsWith("/") && !/^\/proc\/\d+\/\S+ \(/.test(value)) {
       if (fd === "cwd") at.cwd ??= value;
@@ -74,24 +86,32 @@ export function parseAppPids(text: string): ReadonlySet<number> | undefined {
 
 const UNSURE = "Studio can't see enough of it to be sure what it is.";
 const no = (why: string): KillOffer => ({ offered: false, why });
-export const STOPPABLE: KillOffer = Object.freeze({ offered: true, why: "It looks stuck, and Studio found nothing else that needs it." });
+export const STOPPABLE: KillOffer = Object.freeze({ offered: true, why: "It looks stuck, and Studio found nothing that speaks against stopping it." });
 
 const SYSTEM = /^\/(System|sbin|usr\/(libexec|sbin|lib\/systemd)|lib\/systemd|init$|Library(?!\/Frameworks\/))(\/|$)/;
 const TERMINAL = /(^|\/)(tmux|screen|zellij|mosh-server|sshd|login|dtach|abduco|ttyd|ssh-agent|gpg-agent)(?=[\s:]|$)/i;
+/** Programs that others rely on, also while nobody is connected; and debuggers, which hold another program. */
+const SERVICE = /^(postgres|mysqld|mariadbd|mongod|redis-server|valkey-server|memcached|dockerd|containerd|com\.docker\S*|colima|limactl|qemu-\S+|ollama|bazel\S*|gdb|gdbserver|lldb|lldb-server|debugserver)$/i;
+const AGENT = /^(codex|gemini|aider|opencode|cursor-agent|copilot|goose|amp)$/i;
+const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/:$/, "");
 /** Part of an app. Python on macOS runs from a `Python.app` of its own, which is none; whether it shows a window, the app list says. */
 const inApp = (path: string): boolean => /\.(app|appex|xpc)\//.test(path.replace(/\/Python\.framework\/Versions\/[^/]+\/Resources\/Python\.app\/Contents\//, "/"));
 const ofPlugin = (args: string): boolean => /\/\.claude\/plugins\//.test(args) || /\/loomwright\/(\S*\/)?scripts\//.test(args);
 
-/** Whether two folders are one place of work. A worktree inside a project is a place of its own, and a home folder holds everybody's. */
-export function sharesFolder(a: string, b: string, homes: readonly string[]): boolean {
-  if (a === b) return true;
-  const [outer, inner] = a.length < b.length ? [a, b] : [b, a];
-  const root = outer.endsWith(sep) ? outer : outer + sep;
-  if (!inner.startsWith(root) || homes.some((home) => home === outer || home.startsWith(root))) return false;
-  return !`${sep}${inner.slice(root.length)}${sep}`.includes(`${sep}.claude${sep}worktrees${sep}`);
+const inside = (inner: string, outer: string): boolean => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
+
+/**
+ * Whether what runs in `folder` may be the work of a Claude session open in `session`: anywhere below it, its worktrees and
+ * Loomwright's lanes beside it included, for that is where a session's agents work. And a session open further down in the
+ * same project, but not one in a worktree of it, which is a place of its own. A home folder holds everybody's.
+ */
+export function mayBeSessions(folder: string, session: string, homes: readonly string[]): boolean {
+  if (inside(folder, session) || folder.startsWith(`${session}-lanes${sep}`)) return true;
+  if (!inside(session, folder) || homes.some((home) => inside(home, folder))) return false;
+  return !session.slice(folder.length).includes(`${sep}.claude${sep}worktrees${sep}`);
 }
 
-/** Everything above `row` up to the system's own starter, and everything below it, without `row`. */
+/** Everything above `row` up to the system's own starter, everything below it, and what was started together with it, without `row`. */
 export function familyOf(table: readonly PsRow[], row: PsRow): PsRow[] {
   const byPid = new Map(table.map((r) => [r.pid, r]));
   const family = new Set<PsRow>([row]);
@@ -106,6 +126,7 @@ export function familyOf(table: readonly PsRow[], row: PsRow): PsRow[] {
       queue.push(child);
     }
   }
+  for (const r of table) if (r.pgid === row.pgid && !isStarter(r)) family.add(r);
   family.delete(row);
   return [...family];
 }
@@ -114,6 +135,8 @@ export function familyOf(table: readonly PsRow[], row: PsRow): PsRow[] {
 export interface CloserLook {
   readonly kill: KillOffer;
   readonly folder: string | null;
+  /** The name of the file it runs from. A process can call itself something else. */
+  readonly file: string | null;
 }
 
 /** For each of `rows`, which look stuck in `table`: whether it may be stopped, or the first reason why not. Never throws. */
@@ -129,7 +152,7 @@ export async function stopOffers(deps: HealthDeps, ctx: HealthContext, table: re
   const lsof = lsofPath(deps.fileExists);
   const [closer, places, work, apps] = await Promise.all([
     psCloser(deps, near),
-    deps.exec(lsof, ["-a", "-d", "cwd,txt", "-Ffn", "-p", near.join(",")], { asSessions: true }).then((r) => parseLsofPlaces(r.stdout)),
+    deps.exec(lsof, ["-nP", "-FftnT", "-p", near.join(",")], { asSessions: true }).then((r) => parseLsofPlaces(r.stdout)),
     sessions.length === 0 ? new Map() : deps.exec(lsof, ["-a", "-d", "cwd", "-Ffn", "-p", sessions.join(",")], { asSessions: true }).then((r) => parseLsofPlaces(r.stdout)),
     mac ? deps.exec("/usr/bin/lsappinfo", ["list"]).then((r) => (r.ok ? parseAppPids(r.stdout) : undefined)) : new Set<number>(),
   ]);
@@ -151,6 +174,9 @@ export async function stopOffers(deps: HealthDeps, ctx: HealthContext, table: re
     if (all.some((r) => ofPlugin(r.args))) return "It belongs to Loomwright or to another plugin of Claude's.";
     if (all.some((r, i) => closer.get(r.pid)?.tty === true || TERMINAL.test(r.args.split(/\s/, 1)[0] ?? "") || TERMINAL.test(files[i] ?? ""))) return "A terminal holds it, so you may be working in it.";
     if (all.some((r, i) => apps.has(r.pid) || inApp(r.args) || inApp(files[i] ?? ""))) return "It is part of an app, so you may be working in it.";
+    const names = all.flatMap((r, i) => [nameOf(r.args.split(/\s/, 1)[0] ?? ""), nameOf(files[i] ?? "")]);
+    if (names.some((n) => AGENT.test(n))) return "It belongs to another AI tool.";
+    if (names.some((n) => SERVICE.test(n)) || all.some((r) => places.get(r.pid)?.serves === true)) return "Other programs can use it, so stopping it may stop more than this one.";
     const own = places.get(row.pid);
     if (own?.cwd === undefined || own.program === undefined || files.includes(undefined)) return UNSURE;
     if (SYSTEM.test(own.program)) return "It belongs to the system or to another user.";
@@ -158,13 +184,13 @@ export async function stopOffers(deps: HealthDeps, ctx: HealthContext, table: re
     for (const pid of sessions) {
       const at = work.get(pid)?.cwd;
       if (at === undefined) return "Studio can't see where an open Claude session works, so it may be that session's.";
-      if (sharesFolder(folder, at, homes)) return "An open Claude session works in the same folder, so it may be that session's.";
+      if (mayBeSessions(folder, at, homes)) return "An open Claude session works in the same folder or above it, so it may be that session's.";
     }
     return undefined;
   };
   for (const [row, family] of families) {
     const reason = why(row, family);
-    out.set(row.pid, { kill: reason === undefined ? STOPPABLE : no(reason), folder: places.get(row.pid)?.cwd ?? null });
+    out.set(row.pid, { kill: reason === undefined ? STOPPABLE : no(reason), folder: places.get(row.pid)?.cwd ?? null, file: nameOf(places.get(row.pid)?.program ?? "") || null });
   }
   return out;
 }

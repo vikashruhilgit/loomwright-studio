@@ -7626,6 +7626,8 @@ export interface StuckCardPayload {
   readonly cpu_s: number;
   readonly from_start: boolean;
   readonly folder: string | null;
+  /** The name of the file it runs from: a process can call itself something else. */
+  readonly file?: string | null;
   readonly age_s: number;
   readonly loses: string;
 }

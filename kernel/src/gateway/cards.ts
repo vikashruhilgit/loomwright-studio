@@ -254,6 +254,8 @@ export function approvalCard(store: Store, id: number): Card | undefined {
   if (kind === "email_send") return { ref, kind, context, heldAt: view.requested_at, shape: "text", body: emailLines(view), reason: "email" };
   // D304: away from the Mac it only says that something waits, and where to answer it.
   if (kind === "setup_approval") return { ref, kind, context, heldAt: view.requested_at, shape: "text", body: ["Studio shows what changed. Only a press there approves it."], reason: "setup" };
+  // Stopping a process that looks stuck is for a press on its card, where the owner can ask what it is (D318).
+  if (kind === "health_kill" && isRecord(view.payload) && view.payload.stuck === true) return { ref, kind, context, heldAt: view.requested_at, shape: "text", body: view.display === undefined ? [] : [view.display], reason: "pick" };
   if (kind === "browser_model") return { ref, kind, context, heldAt: view.requested_at, shape: "text", body: view.display === undefined ? [] : [view.display], reason: "pick" };
   if (TEXT_ONLY_KINDS.includes(kind)) {
     return { ref, kind, context, heldAt: view.requested_at, shape: "text", body: [...payloadLines(view), ...(view.display === undefined ? [] : [view.display])], reason: kind === "crew_grant" ? "form" : "unknown_kind" };

@@ -25,7 +25,7 @@ const card = (payload: unknown, over: Partial<Approval> = {}): Approval => ({ ..
 
 interface Script {
   readonly answer?: () => ApiResult<unknown>;
-  readonly kills?: readonly HealthKillRecord[];
+  readonly kills?: readonly HealthKillRecord[] | ((look: number) => readonly HealthKillRecord[]);
   readonly items?: readonly unknown[];
   readonly after?: Approval;
 }
@@ -45,7 +45,8 @@ function mount(a: Approval, { answer, kills = [], items = [], after }: Script = 
   fake.route("GET /sessions", () => ok({ sessions: [] }));
   fake.route("GET /messages", () => ok({ messages: [] }));
   fake.route("GET /playbooks", () => ok({ playbooks: [] }));
-  fake.route("GET /health", () => ok({ kills }));
+  let looks = 0;
+  fake.route("GET /health", () => ok({ kills: typeof kills === "function" ? kills(looks++) : kills }));
   fake.route("GET /threads/:agent", () => ok({ items, threads: [] }));
   fake.route("POST /approvals/:id/approve", record(() => ok({ approval: after ?? { ...a, status: "approved", decision: "once" } })));
   fake.route("POST /approvals/:id/deny", record(() => ok({ approval: { ...a, status: "denied", decision: "deny" } })));
@@ -83,6 +84,18 @@ describe("the card that asks before a stuck process is stopped", () => {
     await press("Stop it");
     expect(sent).toEqual([{ path: "/approvals/:id/approve", body: { decision: "once" } }]);
     await waitFor(() => expect(screen.getByTestId("stop-outcome").textContent).toBe("You said yes. It doesn't look stuck any more. Nothing was stopped."));
+  });
+
+  it("goes on looking until it is over, and says so when Studio no longer has the end", async () => {
+    const record: HealthKillRecord = { approval_id: card(STUCK).id, pid: 48213, status: "approved", outcome: null, text: "Studio asked it to end and waits for that.", stuck: "node" };
+    mount(card(STUCK), { kills: (look) => [look === 0 ? record : { ...record, outcome: "terminated", text: "It ended when Studio asked it to." }] });
+    await press("Stop it");
+    await waitFor(() => expect(screen.getByTestId("stop-outcome").textContent).toContain("waits for that"));
+    await waitFor(() => expect(screen.getByTestId("stop-outcome").textContent).toBe("You said yes. It ended when Studio asked it to."), { timeout: 4_000 });
+    cleanup();
+    mount(card(STUCK), { kills: [] });
+    await press("Stop it");
+    await waitFor(() => expect(screen.getByTestId("stop-outcome").textContent).toBe("You said yes. Studio no longer shows what became of it."));
   });
 
   it("asks Wright about this very card without answering it, and goes on in the same chat", async () => {

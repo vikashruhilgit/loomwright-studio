@@ -177,7 +177,9 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
   const groups = lastOk?.groups;
   const none = groups === undefined || groups.groups.length === 0;
   const old = none ? null : oldAge(lastOk?.freshness, failed, failed && lastOkAt !== undefined ? (Date.now() - lastOkAt) / 1000 : 0);
-  const { lines, loose, rest } = linesOf(groups, reading.processes);
+  // One page never says "no button" and shows one for the same process: what the closer look refuses is refused here too.
+  const refused = new Map((groups?.stuck?.processes ?? []).flatMap((p) => (p.kill?.offered === false ? [[processKey(p), p.kill] as const] : [])));
+  const { lines, loose, rest } = linesOf(groups, reading.processes.map((p) => ({ ...p, kill: refused.get(processKey(p)) ?? p.kill })));
   // A kernel that is down is the window's own message, so the page's words have no icon then.
   const told = untold(latest);
   const unsupported = latest?.kind === "refused" && latest.status === 404;

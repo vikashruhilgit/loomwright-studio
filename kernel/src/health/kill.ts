@@ -100,7 +100,7 @@ export async function recheck(target: KillTarget, ctx: HealthContext, deps: Heal
 }
 
 /** A process that looks stuck, as its card tells it. */
-export type StuckTarget = Pick<StuckProcess, "pid" | "started_at" | "name" | "test" | "under_another" | "busy_s" | "cpu_s" | "from_start" | "folder" | "cmd_hash"> & { readonly age_s: number };
+export type StuckTarget = Pick<StuckProcess, "pid" | "started_at" | "name" | "test" | "under_another" | "busy_s" | "cpu_s" | "from_start" | "folder" | "cmd_hash"> & { readonly age_s: number; readonly file: string | null };
 
 type StuckCheck = { readonly ok: true; readonly process: StuckTarget } | { readonly ok: false; readonly outcome: "gone" | "changed" | "not_offered"; readonly text: string };
 
@@ -112,13 +112,14 @@ export async function recheckStuck(target: KillTarget, ctx: HealthContext, deps:
   if (table.length === 0) return unsure("Studio couldn't read what is running.");
   const row = table.find((r) => r.pid === target.pid);
   if (row === undefined) return { ok: false, outcome: "gone", text: "It had already ended. Nothing was stopped." };
-  if (!sameStart(row.startedAtMs, Date.parse(target.started_at)) || commandHash(row.args) !== target.cmd_hash) return { ok: false, outcome: "changed", text: "Another process has its ID now. Nothing was stopped." };
+  if (!sameStart(row.startedAtMs, Date.parse(target.started_at))) return { ok: false, outcome: "changed", text: "Another process has its ID now. Nothing was stopped." };
+  if (commandHash(row.args) !== target.cmd_hash) return { ok: false, outcome: "changed", text: "It calls itself something else now, so Studio can't be sure about it. Nothing was stopped." };
   const nowMs = deps.now().getTime();
   const stuck = stuckRowOf({ table, sessions: ctx.sessions, selfPid: deps.selfPid, nowMs, studio: ctx.studio, stuck: { after_min: rule.afterMin(), can_tell: rule.busy.canTell, busyFor: (r) => rule.busy.busyFor(r, nowMs) } }, target.pid);
   if (stuck === undefined) return unsure("It doesn't look stuck any more, or Studio hasn't watched it for long enough.");
   const look = (await stopOffers(deps, ctx, table, [row])).get(row.pid);
   if (look === undefined || !look.kill.offered) return unsure(look?.kill.why ?? "Studio can't be sure about it.");
-  return { ok: true, process: { pid: row.pid, started_at: target.started_at, cmd_hash: target.cmd_hash, ...stuckFacts(stuck), folder: look.folder, age_s: Math.max(0, Math.round((nowMs - row.startedAtMs) / 1000)) } };
+  return { ok: true, process: { pid: row.pid, started_at: target.started_at, cmd_hash: target.cmd_hash, ...stuckFacts(stuck), folder: look.folder, file: look.file, age_s: Math.max(0, Math.round((nowMs - row.startedAtMs) / 1000)) } };
 }
 
 /** The last look before a signal: the pid still belongs to the same process, under the same user. */
@@ -190,33 +191,41 @@ export type KillRequestAnswer =
  * between the owner's yes and the next tick, and a second card would only send a redundant TERM.
  */
 export async function requestKill(store: Store, target: KillTarget, ctx: HealthContext, deps: HealthDeps, rule?: StuckRule): Promise<KillRequestAnswer> {
-  const open = store
-    .prepare<[string], CardRow>(`${cardSql} AND (status = 'pending' OR (status = 'approved' AND decision = 'once')) ORDER BY id DESC`)
-    .all(HEALTH_KILL_CARD_SOURCE)
-    .find((r) => {
-      const p = JSON.parse(r.payload_json) as Partial<KillTarget>;
-      return p.pid === target.pid && p.started_at === target.started_at && (r.status === "pending" || eventFor(store, HEALTH_KILL_SETTLED, r.id) === undefined);
-    });
-  if (open !== undefined) return { ok: true, approval_id: open.id, deduped: true };
+  const open = openCard(store, target);
+  if (open !== undefined) return { ok: true, approval_id: open, deduped: true };
   if (target.stuck === true) {
     const checked = await recheckStuck(target, ctx, deps, rule);
     if (!checked.ok) return { ok: false, error: checked.outcome, message: checked.text };
     const p = checked.process;
-    return { ok: true, approval_id: raise(store, deps.now(), `Stop ${p.name}, process ${p.pid}, which looks stuck`, { stuck: true, ...p, loses: STUCK_LOSES }, stuckCardDisplay(p)), deduped: false };
+    return raise(store, deps.now(), `Stop ${p.name}, process ${p.pid}, which looks stuck`, { stuck: true, ...p, loses: STUCK_LOSES }, stuckCardDisplay(p));
   }
   const checked = await recheck(target, ctx, deps);
   if (!checked.ok) return { ok: false, error: checked.outcome, message: checked.text };
   const p = checked.process;
   const program = p.command.split(/\s+/)[0]?.split("/").pop() ?? "process";
   const payload = { pid: p.pid, started_at: p.started_at, cmd_hash: p.cmd_hash, command: p.command, cwd: p.cwd, owner: p.owner, age_s: p.age_s, cpu_pct: p.cpu_pct, rss_mb: p.rss_mb, loses: KILL_LOSES };
-  return { ok: true, approval_id: raise(store, deps.now(), `Kill leftover process ${p.pid} (${program})`, payload, killCardDisplay(p)), deduped: false };
+  return raise(store, deps.now(), `Kill leftover process ${p.pid} (${program})`, payload, killCardDisplay(p));
 }
 
-function raise(store: Store, at: Date, action: string, payload: KillTarget & Readonly<Record<string, unknown>>, display: string): number {
-  return store.transaction(() => {
+/** The card for this process that still waits, or was approved and isn't settled. */
+function openCard(store: Store, target: KillTarget): number | undefined {
+  return store
+    .prepare<[string], CardRow>(`${cardSql} AND (status = 'pending' OR (status = 'approved' AND decision = 'once')) ORDER BY id DESC`)
+    .all(HEALTH_KILL_CARD_SOURCE)
+    .find((r) => {
+      const p = JSON.parse(r.payload_json) as Partial<KillTarget>;
+      return p.pid === target.pid && p.started_at === target.started_at && (r.status === "pending" || eventFor(store, HEALTH_KILL_SETTLED, r.id) === undefined);
+    })?.id;
+}
+
+function raise(store: Store, at: Date, action: string, payload: KillTarget & Readonly<Record<string, unknown>>, display: string): KillRequestAnswer {
+  return store.transaction((): KillRequestAnswer => {
+    // Asked again here: a second press may have raised one while this one was being checked.
+    const open = openCard(store, payload);
+    if (open !== undefined) return { ok: true, approval_id: open, deduped: true };
     const r = requestApproval(store, { agent: "wright", sessionId: null, action: action.slice(0, 200), payload: { source: HEALTH_KILL_CARD_SOURCE, ...payload }, source: "tool", display }, at);
     appendEvent(store, HEALTH_KILL_REQUESTED, NO_REF, { approval_id: r.id, pid: payload.pid, started_at: payload.started_at, cmd_hash: payload.cmd_hash, ...(payload.stuck === true ? { stuck: true } : {}) }, at.toISOString());
-    return r.id;
+    return { ok: true, approval_id: r.id, deduped: false };
   });
 }
 
@@ -295,8 +304,9 @@ async function stepStuck(store: Store, card: CardRow, target: KillTarget, ctx: (
     const checked = await recheckStuck(target, ctx(), deps, deps.stuck);
     if (!checked.ok) return settle(checked.outcome, checked.text);
     if (!(await stillThatOne(target, deps))) return settle("changed", "It changed while Studio checked it. Nothing was stopped.");
-    if (!deps.signaller.signal(target.pid, "SIGTERM")) return settle("signal_failed", "Studio could not ask it to end. It may have just ended by itself.");
+    // Written down first: if the kernel ends right here, the card never says that nothing was done.
     appendEvent(store, HEALTH_KILL_SIGNALLED, NO_REF, { approval_id: card.id, pid: target.pid, signal: "SIGTERM", stuck: true }, deps.now().toISOString());
+    if (!deps.signaller.signal(target.pid, "SIGTERM")) settle("signal_failed", "Studio could not ask it to end. It may have just ended by itself.");
     return;
   }
   // Only a table that shows no such process says it ended. One that can't be read says nothing.
@@ -305,7 +315,11 @@ async function stepStuck(store: Store, card: CardRow, target: KillTarget, ctx: (
   const lost = sinceMs > FORCE_WITHIN_MS || sinceMs < 0;
   if (table.length === 0) return lost ? settle("signal_failed", "Studio asked it to end, but can't see whether it did.") : undefined;
   const row = table.find((r) => r.pid === target.pid);
-  if (row === undefined || !sameStart(row.startedAtMs, Date.parse(target.started_at)) || commandHash(row.args) !== target.cmd_hash) return settle("terminated", "It ended when Studio asked it to.");
+  if (row === undefined || !sameStart(row.startedAtMs, Date.parse(target.started_at))) return settle("terminated", "It ended when Studio asked it to.");
+  if (commandHash(row.args) !== target.cmd_hash) {
+    // Many programs call themselves something else while they close.
+    return sinceMs < KILL_GRACE_MS ? undefined : settle("signal_failed", "Studio asked it to end. It calls itself something else now, so Studio did not force it. It is still running.");
+  }
   if (lost) return settle("signal_failed", "Studio asked it to end and then lost sight of it for a while, so it did not force it. It is still running.");
   if (sinceMs < KILL_GRACE_MS || !(await stillThatOne(target, deps))) return;
   if (!deps.signaller.signal(target.pid, "SIGKILL")) return settle("signal_failed", "It did not end when Studio asked it to, and Studio could not force it.");

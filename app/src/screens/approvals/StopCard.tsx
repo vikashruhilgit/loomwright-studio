@@ -177,7 +177,8 @@ function Writing({ api, item }: { readonly api: StudioBridge; readonly item: Ask
 export function StopOutcome({ api, approval: a }: { readonly api: StudioBridge; readonly approval: Approval }) {
   const [read, setRead] = useState<HealthResponse["kills"]>(undefined);
   const record = read?.find((k) => k.approval_id === a.id);
-  const known = a.status === "denied" || record?.text != null;
+  // Words come before the end, too: "Studio asked it to end and waits for that."
+  const known = a.status === "denied" || record?.outcome != null || (read !== undefined && record === undefined);
   useEffect(() => {
     if (known) return;
     let live = true;
@@ -197,7 +198,7 @@ export function StopOutcome({ api, approval: a }: { readonly api: StudioBridge; 
   }, [api, a.id, known]);
   return (
     <p role="status" data-testid="stop-outcome">
-      {stopOutcome(a, record)}
+      {stopOutcome(a, record, read !== undefined)}
     </p>
   );
 }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decideApproval, getApproval } from "../src/approvals/store.js";
+import { approvalCard } from "../src/gateway/cards.js";
 import { makeHealthPart } from "../src/console/health.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { HealthSampler, commandHash } from "../src/health/index.js";
@@ -13,7 +14,7 @@ import { FORCE_WITHIN_MS, KILL_GRACE_MS, recentKills, requestKill, settleKills }
 import type { KillTarget } from "../src/health/kill.js";
 import type { PsRow } from "../src/health/parse.js";
 import { BusyWatch } from "../src/health/stuck.js";
-import { parseAppPids, parseLsofPlaces, parsePsCloser, sharesFolder } from "../src/health/stuck-stop.js";
+import { parseAppPids, parseLsofPlaces, mayBeSessions, parsePsCloser } from "../src/health/stuck-stop.js";
 import { Store } from "../src/store/store.js";
 
 const T0 = Date.UTC(2026, 11, 31, 12, 0, 0);
@@ -30,6 +31,8 @@ interface Proc {
   tty: string;
   cwd: string | undefined;
   program: string | undefined;
+  /** Lines of `lsof` for its connections. */
+  net?: string;
 }
 
 const lstart = (ms: number): string => {
@@ -65,7 +68,7 @@ class World {
       const some = this.procs.filter((p) => pids === undefined || pids.has(p.row.pid));
       if (file === "/bin/ps" && pids === undefined) return out(["1 0 1 0.1 100 9:00.00 Mon Dec 28 08:00:00 2026 /sbin/launchd"].concat(some.map((p) => `${p.row.pid} ${p.row.ppid} ${p.row.pgid} ${p.row.cpu_pct} ${p.row.rss_kb} ${cpuTime(p.cpu)} ${lstart(p.row.startedAtMs)} ${p.row.args}`)).join("\n"));
       if (file === "/bin/ps") return out(some.map((p) => `${p.row.pid} ${p.uid} ${p.uid} ${p.tty} ${lstart(p.row.startedAtMs)} ${p.row.args}`).join("\n"));
-      if (file.endsWith("lsof")) return out(some.map((p) => `p${p.row.pid}\n${p.cwd === undefined ? "" : `fcwd\nn${p.cwd}\n`}${p.program === undefined ? "" : `ftxt\nn${p.program}\nftxt\nn/usr/lib/dyld\n`}`).join(""));
+      if (file.endsWith("lsof")) return out(some.map((p) => `p${p.row.pid}\n${p.cwd === undefined ? "" : `fcwd\nn${p.cwd}\n`}${p.program === undefined ? "" : `ftxt\nn${p.program}\nftxt\nn/usr/lib/dyld\n`}${p.net ?? ""}`).join(""));
       if (file.endsWith("lsappinfo") && this.apps !== undefined) return out(this.apps);
       return { ok: false, stdout: "", message: "none" };
     },
@@ -142,6 +145,17 @@ describe("the card", () => {
     expect(text).not.toMatch(/\bTERM\b|\bPID\b/);
     expect(await ask()).toMatchObject({ deduped: true });
     expect(w.signals).toEqual([]);
+  });
+
+  it("is one card for two presses at once, and only text in a messaging app", async () => {
+    w.add();
+    w.run(12);
+    const [a, b] = await Promise.all([ask(), ask()]);
+    expect(cards()).toBe(1);
+    expect([a, b].map((x) => x.ok && x.deduped).sort()).toEqual([false, true]);
+    const card = approvalCard(store, a.ok ? a.approval_id : 0);
+    expect(card).toMatchObject({ kind: "health_kill", shape: "text", reason: "pick" });
+    expect(JSON.stringify(card)).not.toContain("cmd_hash");
   });
 
   it("can't be answered with always, and an answered card is no yes for the next one", async () => {
@@ -245,6 +259,30 @@ describe("after the yes", () => {
     }
   });
 
+  it("neither forces it nor says it ended when it only calls itself something else", async () => {
+    w.add({}, { net: "f3\ntIPv4\nn127.0.0.1:50000->127.0.0.1:5432\nTST=ESTABLISHED\nf4\ntunix\nn->0xabc\n" });
+    w.run(12);
+    await decided("once");
+    await settle();
+    (w.procs[0] as Proc).row = { ...(w.procs[0] as Proc).row, args: "node (shutting down)" };
+    expect(await settle()).toEqual([]);
+    w.now += KILL_GRACE_MS;
+    expect(await settle()).toMatchObject([{ outcome: "signal_failed" }]);
+    expect(recentKills(store)[0]?.text).toContain("It is still running.");
+    expect(w.signals).toEqual(["SIGTERM 4001"]);
+  });
+
+  it("writes the signal down before it sends it, so a kernel that ends right there never says that nothing was done", async () => {
+    w.add();
+    w.run(12);
+    await decided("once");
+    const dies = { ...w.deps, stuck: w.rule, signaller: { signal: () => { throw new Error("the kernel ended"); } } };
+    await expect(settleKills(store, () => ctx, dies)).rejects.toThrow();
+    w.now += FORCE_WITHIN_MS + 1;
+    expect(await settleKills(store, () => ctx, { ...w.deps, stuck: { busy: new BusyWatch(), afterMin: () => 10 } })).toMatchObject([{ outcome: "signal_failed" }]);
+    expect(recentKills(store)[0]?.text).not.toContain("Nothing was stopped");
+  });
+
   it("does not force it once it lost sight of it, and does not say it ended when it can't see", async () => {
     w.add();
     w.run(12);
@@ -298,6 +336,13 @@ describe("never offered", () => {
     ["a script of Loomwright's", () => void w.add({ args: "bash /Users/o/.claude/plugins/cache/atelier/loomwright/19.5.2/scripts/x.sh" }), "Loomwright"],
     ["in the folder of an open session", () => { w.add(); w.add({ pid: 50, pgid: 50, args: "/Users/o/.local/bin/claude" }, { cores: 0 }); }, "same folder"],
     ["beside a session whose folder can't be read", () => { w.add(); w.add({ pid: 50, pgid: 50, args: "/Users/o/.local/bin/claude" }, { cores: 0, cwd: undefined }); }, "can't see where"],
+    ["in a worktree of an open session's project", () => { w.add({}, { cwd: "/Users/o/shop/.claude/worktrees/a" }); w.add({ pid: 50, pgid: 50, args: "/Users/o/.local/bin/claude" }, { cores: 0 }); }, "same folder or above"],
+    ["below the home folder with a session open there", () => { w.add(); w.add({ pid: 50, pgid: 50, args: "/Users/o/.local/bin/claude" }, { cores: 0, cwd: "/Users/o" }); }, "same folder or above"],
+    ["one that listens on a port", () => void w.add({}, { net: "f12\ntIPv4\nn*:3000\nTST=LISTEN\n" }), "Other programs can use it"],
+    ["with a child that has a named socket", () => { w.add(); w.add({ pid: 4002, ppid: 4001 }, { cores: 0, net: "f9\ntunix\nn/tmp/x.sock\n" }); }, "Other programs can use it"],
+    ["a database that nobody is connected to", () => void w.add({ args: "postgres: checkpointer" }, { program: "/opt/homebrew/bin/postgres" }), "Other programs can use it"],
+    ["another AI tool", () => void w.add({ args: "codex exec" }), "another AI tool"],
+    ["started together with a Claude session elsewhere", () => { w.add(); w.add({ pid: 50, args: "/Users/o/.local/bin/claude" }, { cores: 0, cwd: "/Users/o/other" }); }, "Claude session"],
     ["with too many programs below it", () => { w.add(); for (let i = 0; i < 50; i += 1) w.add({ pid: 5000 + i, ppid: 4001 }, { cores: 0 }); }, "Too many"],
     ["when Studio doesn't know itself", () => { w.add(); return { ...ctx, studio: undefined } as unknown as HealthContext; }, "can't see enough"],
   ];
@@ -316,9 +361,9 @@ describe("never offered", () => {
     expect(await why()).toBe("offered");
   });
 
-  it("while an open session elsewhere, or one in the home folder, doesn't stand in the way", async () => {
+  it("while an open session elsewhere, or one in a worktree of the project, doesn't stand in the way", async () => {
     w.add();
-    w.add({ pid: 50, pgid: 50, args: "/Users/o/.local/bin/claude" }, { cores: 0, cwd: "/Users/o" });
+    w.add({ pid: 50, pgid: 50, args: "/Users/o/.local/bin/claude" }, { cores: 0, cwd: "/Users/o/shop/.claude/worktrees/a" });
     w.add({ pid: 51, pgid: 51, args: "/Users/o/.local/bin/claude" }, { cores: 0, cwd: "/Users/o/other" });
     w.run(12);
     expect(await why()).toBe("offered");
@@ -335,7 +380,7 @@ describe("the page and the route", () => {
     const call = async (method: string, path: string, body?: unknown, client = "app") =>
       part.routes.find((r) => r.method === method && r.path === path)?.handler({ store, params: {}, query: {}, body, now: () => new Date(w.now), caller: { client } } as unknown as ContributedRouteRequest);
     w.add();
-    w.add({ pid: 4005, args: "node watch.js" }, { tty: "ttys002" });
+    w.add({ pid: 4005, pgid: 4004, args: "node watch.js" }, { tty: "ttys002" });
     await call("GET", "/health/groups");
     expect(looks).toBe(0);
     part = make();
@@ -366,15 +411,12 @@ describe("the readers", () => {
     expect(parseAppPids("")).toBeUndefined();
   });
 
-  it("take a worktree for a place of its own, and a home folder for nobody's", () => {
-    const homes = ["/Users/o"];
-    expect(sharesFolder("/Users/o/shop", "/Users/o/shop", homes)).toBe(true);
-    expect(sharesFolder("/Users/o/shop/app", "/Users/o/shop", homes)).toBe(true);
-    expect(sharesFolder("/Users/o/shop", "/Users/o/shop/app", homes)).toBe(true);
-    expect(sharesFolder("/Users/o/shop2", "/Users/o/shop", homes)).toBe(false);
-    expect(sharesFolder("/Users/o/shop/.claude/worktrees/a/app", "/Users/o/shop", homes)).toBe(false);
-    expect(sharesFolder("/Users/o", "/Users/o/shop", homes)).toBe(false);
-    expect(sharesFolder("/", "/Users/o/shop", homes)).toBe(false);
-    expect(sharesFolder("/Users/o", "/Users/o", homes)).toBe(true);
+  it("take all that is below a session for its work, its worktrees and lanes too, and a worktree's session for its own place", () => {
+    const [homes, shop, tree] = [["/Users/o"], "/Users/o/shop", "/Users/o/shop/.claude/worktrees/a"];
+    const yes: [string, string][] = [[shop, shop], [`${shop}/app`, shop], [tree, shop], [`${shop}-lanes/run/L1`, shop], [shop, `${shop}/app`], [shop, "/Users/o"], [shop, "/"]];
+    const not: [string, string][] = [[`${shop}2`, shop], [shop, tree], [`${tree}b`, tree], ["/Users/o", shop], ["/", shop]];
+    expect(yes.filter(([folder, session]) => !mayBeSessions(folder, session, homes))).toEqual([]);
+    expect(not.filter(([folder, session]) => mayBeSessions(folder, session, homes))).toEqual([]);
   });
+
 });
