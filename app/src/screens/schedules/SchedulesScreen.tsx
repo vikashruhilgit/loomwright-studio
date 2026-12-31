@@ -183,6 +183,8 @@ export interface SchedulesScreenProps {
   readonly api: StudioBridge;
   /** Defaults to the app's one registry. */
   readonly registry?: CommandRegistry;
+  /** Opened from a row of Automations (D326): start on this trigger. */
+  readonly opened?: number;
 }
 
 interface Confirm {
@@ -190,7 +192,7 @@ interface Confirm {
   readonly name: string;
 }
 
-export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesScreenProps) {
+export function SchedulesScreen({ api, registry = commandRegistry, opened }: SchedulesScreenProps) {
   const { connection, eventLog } = useLiveStore(api);
   const triggersRes = useResource("triggers", api);
   const playbooksRes = useResource("playbooks", api);
@@ -199,7 +201,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
   const triggers = triggersRes?.data?.triggers;
   const playbooks = playbooksRes?.data?.playbooks;
   // No trigger is chosen by default: the right pane is the firing history of every trigger.
-  const [selectedId, setSelectedId] = useKept<number | undefined>("schedules:selected", undefined);
+  const [selectedId, setSelectedId] = useKept<number | undefined>("schedules:selected", opened);
   const selected = triggers?.find((t) => t.id === selectedId);
   usePlaceName(undefined, undefined, selected === undefined ? undefined : { kind: "trigger", id: selected.id });
   const history = useHistory(api, selected?.id);

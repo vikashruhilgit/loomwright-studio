@@ -77,7 +77,12 @@ export function KeymapScreen({ registry = commandRegistry }: KeymapScreenProps) 
   const screens = useScreens();
   const commands = useSyncExternalStore(registry.subscribe, registry.list);
   const groups = useMemo(() => groupCommands(commands, ""), [commands]);
-  const rows = screens.filter((s) => s.nav !== undefined);
+  const rows = screens
+    .filter((s) => s.nav !== undefined)
+    .flatMap((s) => [
+      { id: s.id, label: s.nav?.label, shortcut: s.nav?.shortcut },
+      ...(s.parts ?? []).map((part) => ({ id: `${s.id}.${part.id}`, label: `${s.nav?.label}: ${part.title}`, shortcut: part.shortcut })),
+    ]);
   // `.content` is one scrolling element shared by every screen, so the map would open at the previous screen's
   // offset. Reset the nearest scrolling ancestor before paint, so the map's first frame is its top.
   // The map has no way back of its own (D191): the title bar's Back returns to wherever it was opened. Focus starts at
@@ -124,9 +129,9 @@ export function KeymapScreen({ registry = commandRegistry }: KeymapScreenProps) 
             <tbody>
               {rows.map((s) => (
                 <tr key={s.id} data-screen={s.id}>
-                  <td>{s.nav?.label}</td>
-                  <td>{s.nav?.shortcut === undefined ? <span className="keymap-dim">none</span> : <Kbd>{s.nav.shortcut}</Kbd>}</td>
-                  <td className="keymap-dim">{s.nav?.shortcut === undefined ? "palette only" : "shortcut, or the palette"}</td>
+                  <td>{s.label}</td>
+                  <td>{s.shortcut === undefined ? <span className="keymap-dim">none</span> : <Kbd>{s.shortcut}</Kbd>}</td>
+                  <td className="keymap-dim">{s.shortcut === undefined ? "palette only" : "shortcut, or the palette"}</td>
                 </tr>
               ))}
             </tbody>

@@ -195,14 +195,14 @@ Plain words for Studio's parts, and where the owner sees each in the app:
   crew members in Team's inspector.
 - A playbook is a duty the owner approved for one agent: its intent, what
   triggers it, and its model, priority and token limit. The owner sees
-  playbooks in Playbooks, and changes, runs or stops one with its card's Set,
-  Run now and Turn off.
+  playbooks in Automations, and changes, runs or stops one from its row:
+  Set, Run now and its switch.
 - A trigger is what starts work without a message: a time once, a repeating
   schedule, or a poll of an outside source such as a repository. The owner sees
-  triggers in Schedules & triggers.
+  triggers in Automations.
 - A schedule is a trigger that fires on a repeating time. A wakeup is one timed
   return an agent asked for (kernel_schedule_wakeup) to carry on later. The
-  owner sees both in the Schedules & triggers timeline.
+  owner sees both in Automations, under Coming up and past.
 - An event is one entry the kernel queues or records: a message, a trigger
   firing, a wakeup coming due, an approval decided, a session ending. The owner
   reads them in the audit log under Budget & audit.

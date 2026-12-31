@@ -19,6 +19,7 @@ import { WebSocketServer } from "ws";
 import type { WebSocket } from "ws";
 import type {
   AuditResponse,
+  AutomationStartsResponse,
   BudgetUsageResponse,
   ConnectorReposResponse,
   BrowserTasksResponse,
@@ -169,6 +170,7 @@ const DEFAULT_ROUTES: Partial<Record<RouteKey, FixtureRoute>> = {
   "GET /gateway/telegram": () => ({ status: 200, body: cannedTelegram() }),
   "GET /status": () => ({ status: 200, body: cannedStatus() }),
   "GET /browser/tasks": () => ({ status: 200, body: { running: null, tasks: [] } satisfies BrowserTasksResponse }),
+  "GET /automations/starts": () => ({ status: 200, body: { sources: ["github.pulls", "jira.issues", "clickup.tasks"] } satisfies AutomationStartsResponse }),
   "GET /connectors": () => ({ status: 200, body: { connectors: [] } satisfies ConnectorsResponse }),
   "GET /connectors/github/repos": () => ({ status: 200, body: { repos: [], verified_at: null } satisfies ConnectorReposResponse }),
   "GET /workspaces/copies": () => ({ status: 200, body: { connected: false, projects: [] } satisfies ProjectCopiesResponse }),

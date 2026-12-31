@@ -41,7 +41,7 @@ export const DEFAULT_SCREEN = "chat";
 /** The screen a `#/<id>` hash names, or the default. */
 export function screenForHash(hash: string): ScreenDefinition {
   const id = /^#\/([a-z][a-z0-9-]*)/.exec(hash)?.[1];
-  return SCREENS.find((s) => s.id === id) ?? (SCREENS.find((s) => s.id === DEFAULT_SCREEN) as ScreenDefinition);
+  return SCREENS.find((s) => s.id === id || (id !== undefined && s.formerly?.includes(id) === true)) ?? (SCREENS.find((s) => s.id === DEFAULT_SCREEN) as ScreenDefinition);
 }
 
 function useHashScreen(): { readonly current: ScreenDefinition; readonly hash: string } {
@@ -64,13 +64,24 @@ function useScreenCommands(registry: CommandRegistry): void {
     () =>
       registry.register(
         "shell",
-        SCREENS.filter((s) => s.nav !== undefined).map((s) => ({
-          id: `screens.${s.id}`,
-          title: s.title,
-          group: "Screens",
-          ...(s.nav?.shortcut === undefined ? {} : { shortcut: s.nav.shortcut }),
-          run: () => go(s.id),
-        })),
+        SCREENS.filter((s) => s.nav !== undefined).flatMap((s) => [
+          {
+            id: `screens.${s.id}`,
+            title: s.title,
+            group: "Screens",
+            ...(s.nav?.shortcut === undefined ? {} : { shortcut: s.nav.shortcut }),
+            run: () => go(s.id),
+          },
+          ...(s.parts ?? []).map((part) => ({
+            id: `screens.${s.id}.${part.id}`,
+            title: part.title,
+            group: "Screens",
+            ...(part.shortcut === undefined ? {} : { shortcut: part.shortcut }),
+            run: () => {
+              window.location.hash = part.hash;
+            },
+          })),
+        ]),
       ),
     [registry],
   );

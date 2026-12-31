@@ -157,7 +157,7 @@ async function finish(): Promise<void> {
 async function openByHash(page: Page, id: string): Promise<void> {
   await page.evaluate((hash) => {
     window.location.hash = hash;
-  }, `#/${id}`);
+  }, TOUR.find((stop) => stop.id === id)?.part?.hash ?? `#/${id}`);
   await expect(page.getByTestId(`screen-${id}`)).toBeVisible();
 }
 
@@ -244,6 +244,8 @@ interface TourStop {
   readonly id: string;
   /** The sidebar button's text (`nav.label`). */
   readonly nav: string;
+  /** D326: a part of the Automations page, opened from it. */
+  readonly part?: { readonly button: string; readonly hash: string };
   /** The title bar's `h1` (`title`). */
   readonly title: string;
   /** The designed marker of the screen populated, the one its own spec asserts. */
@@ -309,8 +311,9 @@ const TOUR: readonly TourStop[] = [
   },
   {
     id: "playbooks",
-    nav: "Playbooks",
-    title: "Playbooks",
+    nav: "Automations",
+    title: "Automations",
+    part: { button: "All details", hash: "#/automations/table" },
     populated: async (page) => {
       await expect(byId(page, "screen-playbooks")).toHaveAttribute("data-state", "populated");
       await expect(byId(page, "playbooks-count")).toHaveText("3 playbooks · 2 on");
@@ -338,8 +341,9 @@ const TOUR: readonly TourStop[] = [
   },
   {
     id: "schedules",
-    nav: "Schedules & triggers",
-    title: "Schedules & triggers",
+    nav: "Automations",
+    title: "Automations",
+    part: { button: "Coming up and past", hash: "#/automations/schedule" },
     populated: async (page) => {
       // Names are not read: the composed `GET /playbooks` is the Playbooks fixture's, so a trigger shows its text, not its playbook's name.
       await expect(byId(page, SCHEDULES.timeline)).toBeVisible();
@@ -461,7 +465,7 @@ test("AC1: one launch, the seven screens by keyboard only, each populated in lig
 
   // The app opens on Chat, not on a phase 7 screen, and no click or hash change below reaches a screen.
   await expect(page.locator("header h1.titlebar-title")).toHaveText("Chat");
-  expect(TOUR.map((stop) => stop.nav)).toEqual(["Integrations", "Tasks", "Playbooks", "Schedules & triggers", "Memory", "Budget & audit", "Settings"]);
+  expect(TOUR.map((stop) => stop.nav)).toEqual(["Integrations", "Tasks", "Automations", "Automations", "Memory", "Budget & audit", "Settings"]);
   const hashes: string[] = [];
   await page.evaluate(() => {
     window.addEventListener("hashchange", () => ((window as unknown as { __hashes?: string[] }).__hashes ??= []).push(window.location.hash));
@@ -473,6 +477,11 @@ test("AC1: one launch, the seven screens by keyboard only, each populated in lig
     await expect(button, `${stop.nav}: the button is the current page`).toHaveAttribute("aria-current", "page");
     await expect(page.locator(`${NAV} [aria-current="page"]`), `${stop.nav}: it is the only current page`).toHaveCount(1);
     await expect(page.locator("header h1.titlebar-title")).toHaveText(stop.title);
+    if (stop.part !== undefined) {
+      await expect(byId(page, "screen-automations")).toBeVisible();
+      await byId(page, "screen-automations").getByRole("button", { name: stop.part.button }).focus();
+      await page.keyboard.press("Enter");
+    }
     await expect(byId(page, `screen-${stop.id}`)).toBeVisible();
     await stop.populated(page);
     hashes.push(await page.evaluate(() => window.location.hash));
@@ -482,8 +491,8 @@ test("AC1: one launch, the seven screens by keyboard only, each populated in lig
     await inBothThemes(page, () => stop.populated(page));
   }
   // Each Enter changed the hash to its own screen, in order: the sidebar did it, not the spec.
-  expect(hashes).toEqual(TOUR.map((stop) => `#/${stop.id}`));
-  expect(await page.evaluate(() => (window as unknown as { __hashes?: string[] }).__hashes)).toEqual(TOUR.map((stop) => `#/${stop.id}`));
+  expect(hashes).toEqual(TOUR.map((stop) => stop.part?.hash ?? `#/${stop.id}`));
+  expect(await page.evaluate(() => (window as unknown as { __hashes?: string[] }).__hashes)).toEqual(TOUR.flatMap((stop) => (stop.part === undefined ? [`#/${stop.id}`] : ["#/automations", stop.part.hash])));
 
   // The kernel was asked for nothing the composed table does not serve (the feed's upgrade aside).
   expect(unserved(fixture, Object.keys(exit.routes)), "requests the table (the one handed to the fixture kernel) does not serve").toEqual([]);

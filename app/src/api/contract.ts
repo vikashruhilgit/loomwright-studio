@@ -33,6 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
+  | "d326"
   | "d286" | "d287" | "d292" | "d294" | "d304" | "d313"
   | "brain"
   | "notifications"
@@ -246,6 +247,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/playbooks/:id/runs", origin: "p7-item-04" },
   { method: "GET", path: "/playbooks/:id/versions", origin: "p7-item-04" },
   { method: "GET", path: "/schedule", origin: "p7-item-05" },
+  { method: "GET", path: "/automations/starts", origin: "d326" },
+  { method: "POST", path: "/automations/drafts", origin: "d326" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -1143,6 +1146,30 @@ export interface Trigger {
   readonly last_result: string | null;
   readonly created_by: string;
   readonly created_at: IsoTime;
+}
+
+// ---- Automations (D326): GET /automations/starts, POST /automations/drafts ------
+
+/** What this kernel can start a playbook on, by its own names (`github.pulls`, …) beside a time. */
+export interface AutomationStartsResponse {
+  readonly sources: readonly string[];
+}
+
+/** An idea the owner read on its card and switched on: the ordinary draft playbook to make of it. */
+export interface AutomationDraftBody {
+  readonly name: string;
+  readonly intent: string;
+  readonly cron: string;
+  /** An IANA zone. */
+  readonly tz: string;
+  readonly model: string;
+  readonly token_limit: number;
+}
+
+export interface AutomationDraftResponse {
+  readonly playbook: Playbook;
+  /** False: the same draft was already there, so none was made. */
+  readonly created: boolean;
 }
 
 export interface TriggersQuery {
@@ -2991,6 +3018,8 @@ export interface ContractRouteMap {
   "POST /connectors/github/app/reconnect": Route<NoQuery, GitHubAppReconnectBody, ConnectorChangeResponse>;
   "GET /tasks": Route<TasksQuery, undefined, TasksResponse>;
   "GET /tasks/:kind/:id": Route<NoQuery, undefined, TaskHistoryResponse>;
+  "GET /automations/starts": Route<NoQuery, undefined, AutomationStartsResponse>;
+  "POST /automations/drafts": Route<NoQuery, AutomationDraftBody, AutomationDraftResponse>;
   "GET /playbooks/:id/runs": Route<PlaybookRunsQuery, undefined, PlaybookRunsResponse>;
   "GET /playbooks/:id/versions": Route<NoQuery, undefined, PlaybookVersionsResponse>;
   "GET /schedule": Route<ScheduleQuery, undefined, ScheduleResponse>;

@@ -35,13 +35,13 @@ afterEach(() => {
 });
 
 describe("the Loomwright screen definition", () => {
-  it("is the loomwright screen: a Loomwright sidebar entry at order 6.5 (after Tasks, before Playbooks), no shortcut, with a glyph", () => {
+  it("is the loomwright screen: a Loomwright sidebar entry at order 6.5 (after Tasks, before Automations), no shortcut, with a glyph", () => {
     expect(loomwrightScreen.id).toBe("loomwright");
     expect(loomwrightScreen.title).toBe("Loomwright");
     expect(loomwrightScreen.nav).toEqual({ label: "Loomwright", order: 6.5 });
     expect(NAV_GLYPHS.loomwright).toBeDefined();
     const entries = SCREENS.filter((s) => s.nav !== undefined).map((s) => s.id);
-    expect(entries.slice(entries.indexOf("tasks"), entries.indexOf("tasks") + 3)).toEqual(["tasks", "loomwright", "playbooks"]);
+    expect(entries.slice(entries.indexOf("tasks"), entries.indexOf("tasks") + 3)).toEqual(["tasks", "loomwright", "automations"]);
   });
 
   it("the shell routes every #/loomwright hash, deep links included, to it", () => {

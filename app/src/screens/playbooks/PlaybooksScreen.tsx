@@ -78,14 +78,29 @@ export interface PlaybooksScreenProps {
   readonly api?: StudioBridge;
   /** Defaults to the app's one registry. */
   readonly registry?: CommandRegistry;
+  /** Opened from a row of Automations (D326): start on this playbook, and go up to that page, not to the table. */
+  readonly opened?: OpenedFrom;
 }
+
+export interface OpenedFrom {
+  readonly id: number;
+  /** Up to where the row is; `notice` is what an action just did, said there. */
+  readonly onUp: (notice?: Notice) => void;
+}
+
+/** The name of the page a playbook opened from a row goes up to. */
+const HOME_NAME = "Automations";
+/** The table's own name, and its address, where a playbook opened from it goes up to. */
+const TABLE_NAME = "All details";
+const TABLE_HASH = "#/automations/table";
+const HOME_HASH = "#/automations";
 
 /**
  * The screen. The shell hands screens no bridge, so this reads `window.api` itself and calls
  * no store hook before that check: with no bridge (the shell's own unit tests) it renders a
  * plain state, never a throw.
  */
-export function PlaybooksScreen({ api, registry = commandRegistry }: PlaybooksScreenProps) {
+export function PlaybooksScreen({ api, registry = commandRegistry, opened }: PlaybooksScreenProps) {
   const bridge = api ?? (getBridge() as StudioBridge | undefined);
   if (bridge === undefined) {
     return (
@@ -95,7 +110,7 @@ export function PlaybooksScreen({ api, registry = commandRegistry }: PlaybooksSc
       </div>
     );
   }
-  return <PlaybooksView api={bridge} registry={registry} />;
+  return <PlaybooksView api={bridge} registry={registry} opened={opened} />;
 }
 
 interface ListProps {
@@ -266,7 +281,7 @@ function ErrorCard({ error, onRetry }: { readonly error: ResourceError; readonly
 }
 
 /** The key that moves focus between a group's rows: J down, K up, as the mockup's. Typing in a field is never taken. */
-function useRowKeys(rootRef: { readonly current: HTMLElement | null }): void {
+export function useRowKeys(rootRef: { readonly current: HTMLElement | null }): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -299,7 +314,7 @@ interface Tagged {
   readonly notice: Notice;
 }
 
-function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly registry: CommandRegistry }) {
+function PlaybooksView({ api, registry, opened }: { readonly api: StudioBridge; readonly registry: CommandRegistry; readonly opened: OpenedFrom | undefined }) {
   const snapshot = useLiveStore(api);
   // hk-1: the kernel leaves archived playbooks out unless asked; "Show archived" reads the resource that has them.
   const [showArchived, setShowArchived] = useKept("playbooks:archived", false);
@@ -323,7 +338,8 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const triggerOf = (playbook: PlaybookListing): Trigger | undefined => (playbook.trigger_id === null ? undefined : triggers?.find((t) => t.id === playbook.trigger_id));
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useKept<View>("playbooks:view", LIST_VIEW);
+  const [view, setView] = useKept<View>("playbooks:view", opened === undefined ? LIST_VIEW : { kind: "detail", id: opened.id });
+  const parentName = opened === undefined ? TABLE_NAME : HOME_NAME;
   const openId = view.kind === "list" ? undefined : view.id;
   const current = openId === undefined ? undefined : playbooks?.find((p) => p.id === openId);
   const runs = useRuns(api, openId, eventId, live);
@@ -338,8 +354,8 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   usePlaceName(place === undefined || view.kind === "list" || view.kind === "detail" ? place : `${view.kind === "edit" ? "Edit" : "History"} of ${place}`, undefined, openId === undefined ? undefined : { kind: "playbook", id: openId });
   // D191: Back or Forward to a playbook the kernel no longer lists lands on the list, and says so.
   useGoneAfterReturn(view.kind === "list" || current !== undefined ? "here" : playbooks === undefined ? "reading" : "gone", () => {
-    setView(LIST_VIEW);
-    navigation.fallBack("#/playbooks", "That playbook is no longer in the kernel's list, so this is the list of playbooks.");
+    if (opened === undefined) setView(LIST_VIEW);
+    navigation.fallBack(opened === undefined ? TABLE_HASH : HOME_HASH, "That playbook is no longer in the kernel's list, so this is the list of playbooks.");
   });
 
   const [turnOn, setTurnOn] = useState<number | undefined>(undefined);
@@ -366,6 +382,10 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     focusAfter.current = focus;
     // A confirm belongs to the card it was opened on: leaving the view drops it (the Live command sets it again after).
     setLiveAsk(undefined);
+    if (next.kind === "list" && opened !== undefined) {
+      opened.onUp();
+      return;
+    }
     // D191: a playbook, its edit form and its history are steps of their own: up goes back along them, a new one is added.
     const step = next.kind === "list" ? "" : `${next.kind}:${next.id}`;
     if (navigation.up(step)) return;
@@ -464,6 +484,10 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
         : to === "archive"
           ? `${name} was archived: turned off, its versions and runs kept.`
           : `${name} was restored. It is still off.`;
+      if (to === "archive" && opened !== undefined) {
+        opened.onUp({ tone: "ok", text });
+        return;
+      }
       setArchiveNotice({ id: playbook.id, notice: { tone: "ok", text } });
       if (to === "archive" && !showArchived) show({ kind: "list" }, `[data-testid="${IDS.list}"]`);
     });
@@ -495,7 +519,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     if (current === undefined) {
       body = (
         <div className="pb-main">
-          <PlaybookCrumb parent="Playbooks" current={`playbook #${view.id}`} onBack={back} />
+          <PlaybookCrumb parent={parentName} current={`playbook #${view.id}`} onBack={back} />
           {playbooks === undefined ? (
             <Skeleton rows={2} what="this playbook" />
           ) : (
@@ -519,6 +543,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
           turnOnOpen={turnOn === current.id}
           offNotice={offNotice?.id === current.id ? offNotice.notice : undefined}
           runNotice={runNotice?.id === current.id ? runNotice.notice : undefined}
+          parentName={parentName}
           onBack={back}
           onEdit={() => show({ kind: "edit", id: current.id }, "[data-pb-back]")}
           onHistory={() => show({ kind: "history", id: current.id }, "[data-pb-back]")}

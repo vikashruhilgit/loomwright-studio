@@ -81,6 +81,8 @@ export interface PlaybookDetailProps {
   readonly offNotice: Notice | undefined;
   /** Run now's answer (queued, or the kernel's refusal). */
   readonly runNotice: Notice | undefined;
+  /** The page the crumb goes up to. */
+  readonly parentName?: string;
   readonly onBack: () => void;
   readonly onEdit: () => void;
   readonly onHistory: () => void;
@@ -314,6 +316,7 @@ export function PlaybookDetail({
   turnOnOpen,
   offNotice,
   runNotice,
+  parentName = "Playbooks",
   onBack,
   onEdit,
   onHistory,
@@ -333,7 +336,7 @@ export function PlaybookDetail({
   return (
     <div className="pb-split" data-testid={IDS.detail} data-playbook={playbook.id}>
       <div className="pb-main">
-        <PlaybookCrumb parent="Playbooks" current={safe(playbook.name)} onBack={onBack} />
+        <PlaybookCrumb parent={parentName} current={safe(playbook.name)} onBack={onBack} />
         <div className="pb-head">
           <h2>{safe(playbook.name)}</h2>
           <Badge tone={STATE_TONE[state] ?? "neutral"}>{state === "on" ? "on" : state === "draft" ? "draft" : "off"}</Badge>
@@ -413,7 +416,7 @@ export function PlaybookDetail({
             <h3 id="pb-h-trigger">Trigger</h3>
             <span className="pb-spacer" />
             <Button variant="ghost" size="row" data-testid={IDS.schedulesLink} icon={<Icon name="clock" className="pb-glyph" />} onClick={() => navigate(SCHEDULES_HASH)}>
-              Schedules &amp; triggers
+              Coming up and past
             </Button>
           </div>
           <dl className="pb-kv">

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Phase 7 item 24 on the Playbooks detail: the short model name (full id in its title), the
-// Schedules & triggers link, the provenance chip in the row's right column, the icons on the
+// Coming up and past link, the provenance chip in the row's right column, the icons on the
 // four buttons, and the shell's shared crumb (accessible name, focus round trip, `data-pb-back`).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -106,17 +106,17 @@ describe("AC1: the Model row", () => {
   });
 });
 
-describe("AC2: Schedules & triggers", () => {
-  it("is a ghost button with the clock icon in the Trigger heading's row, and it shows the Schedules & triggers screen", async () => {
+describe("AC2: Coming up and past", () => {
+  it("is a ghost button with the clock icon in the Trigger heading's row, and it shows the Coming up and past screen", async () => {
     await mountLoaded();
     await openDetail("Review PRs");
     const link = screen.getByTestId(IDS.schedulesLink);
-    expect(link.textContent).toBe("Schedules & triggers");
+    expect(link.textContent).toBe("Coming up and past");
     expect(link.closest(".pb-sech")?.querySelector("#pb-h-trigger")).not.toBeNull();
     expect(link.querySelectorAll(".btn-icon svg")).toHaveLength(1);
-    expect(SCHEDULES_HASH).toBe("#/schedules");
+    expect(SCHEDULES_HASH).toBe("#/automations/schedule");
     fireEvent.click(link);
-    expect(window.location.hash).toBe("#/schedules");
+    expect(window.location.hash).toBe("#/automations/schedule");
   });
 });
 
@@ -158,14 +158,14 @@ describe("AC4: the icons", () => {
 });
 
 describe("AC5: the shared crumb", () => {
-  it("reads 'Playbooks / <name>' with one button named 'Playbooks', marked data-pb-back", async () => {
+  it("reads 'All details / <name>' with one button named 'All details', marked data-pb-back", async () => {
     await mountLoaded();
     await openDetail("Review PRs");
     const detail = screen.getByTestId(IDS.detail);
     const crumb = detail.querySelector(".pb-crumb");
-    expect(crumb?.textContent).toBe("Playbooks/Review PRs");
+    expect(crumb?.textContent).toBe("All details/Review PRs");
     expect(within(crumb as HTMLElement).getAllByRole("button")).toHaveLength(1);
-    const back = screen.getByRole("button", { name: "Playbooks" });
+    const back = screen.getByRole("button", { name: "All details" });
     expect(back.hasAttribute("data-pb-back")).toBe(true);
     expect(detail.querySelectorAll("[data-pb-back]")).toHaveLength(1);
   });
@@ -173,7 +173,7 @@ describe("AC5: the shared crumb", () => {
   it("opening a playbook focuses the back button, and Back returns focus to that playbook's row", async () => {
     await mountLoaded();
     await openDetail("Weekly changelog");
-    const back = screen.getByRole("button", { name: "Playbooks" });
+    const back = screen.getByRole("button", { name: "All details" });
     expect(document.activeElement).toBe(back);
     fireEvent.click(back);
     await screen.findByTestId(IDS.list);
@@ -196,14 +196,14 @@ describe("AC5: the shared crumb", () => {
     expect(history.querySelectorAll("[data-pb-back]")).toHaveLength(1);
   });
 
-  it("the fallback for a playbook the kernel no longer lists reads 'Playbooks / playbook #<id>'", async () => {
+  it("the fallback for a playbook the kernel no longer lists reads 'All details / playbook #<id>'", async () => {
     const { fake, kernel } = await mountLoaded();
     await openDetail("Review PRs");
     kernel.playbooks = kernel.playbooks.filter((p) => p.id !== 1);
     await act(async () => fake.emit(feedEvent("playbook_updated")));
     await waitFor(() => expect(screen.queryByTestId(IDS.detail)).toBeNull());
     const crumb = document.querySelector(".pb-crumb");
-    expect(crumb?.textContent).toBe("Playbooks/playbook #1");
-    expect(screen.getByRole("button", { name: "Playbooks" }).hasAttribute("data-pb-back")).toBe(true);
+    expect(crumb?.textContent).toBe("All details/playbook #1");
+    expect(screen.getByRole("button", { name: "All details" }).hasAttribute("data-pb-back")).toBe(true);
   });
 });

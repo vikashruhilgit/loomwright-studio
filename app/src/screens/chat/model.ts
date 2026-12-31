@@ -346,6 +346,7 @@ export function refusalOf(result: ApiResult<unknown> | undefined): { readonly st
 
 /** What each write does, in words, for the actual error (D240). */
 const WRITES: Readonly<Partial<Record<RoutePath, string>>> = Object.freeze({
+  "/automations/drafts": "Switch on an idea",
   "/approvals/:id/approve": "Allow a card",
   "/approvals/:id/deny": "Deny a card",
   "/ask": "Send a message",

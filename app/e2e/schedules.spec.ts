@@ -86,7 +86,7 @@ async function open(fx: SchedulesFixture): Promise<Page> {
   // The window's "now" is the fixture's, so the Today/Later split is the one the fixture's times imply.
   if (fx.now !== undefined) await page.clock.setFixedTime(fx.now);
   await page.evaluate(() => {
-    window.location.hash = "#/schedules";
+    window.location.hash = "#/automations/schedule";
   });
   await expect(byId(page, IDS.screen)).toBeVisible();
   return page;
@@ -352,8 +352,8 @@ for (const c of TIMELINE_CASES) {
     await expect(byId(page, IDS.laterHeading)).toHaveText("Later");
     await expect(page.getByRole("list", { name: "Later" }).getByTestId(IDS.entryName)).toHaveText([...c.later]);
     // The shell draws the one heading; the screen's own are h2 and below.
-    expect(await page.locator("h1").allTextContents()).toEqual(["Schedules & triggers"]);
-    await expect(page.getByRole("button", { name: /^Schedules/ })).toHaveAttribute("aria-current", "page");
+    expect(await page.locator("h1").allTextContents()).toEqual(["Automations"]);
+    await expect(page.getByRole("button", { name: /^Automations/ })).toHaveAttribute("aria-current", "page");
     if (c.screenshot) await screenshots(page, "populated", testInfo);
   });
 }
@@ -743,7 +743,7 @@ test("AC1 (item 16): when the kernel stops the shared band shows and the screen 
   });
   await expect(byId(page, IDS.screen)).toHaveCount(0);
   await page.evaluate(() => {
-    window.location.hash = "#/schedules";
+    window.location.hash = "#/automations/schedule";
   });
   await expect(byId(page, IDS.screen)).toBeVisible();
   expect(await texts(page, IDS.entryName), "the timeline survives a remount").toEqual(timeline);

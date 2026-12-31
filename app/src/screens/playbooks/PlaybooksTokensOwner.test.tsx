@@ -380,7 +380,7 @@ describe("AC3: the title-bar subtitle", () => {
     expect(screen.queryByTestId(IDS.count)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Playbook" }));
     await screen.findByTestId(IDS.detail);
-    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
+    fireEvent.click(screen.getByRole("button", { name: "All details" }));
     expect((await screen.findByTestId(IDS.count)).textContent).toBe("3 playbooks · 1 on");
   });
 

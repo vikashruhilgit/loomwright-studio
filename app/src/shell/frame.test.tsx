@@ -94,7 +94,7 @@ describe("the title bar", () => {
   });
 
   it("only the screens whose item moved their count line declare one", () => {
-    expect(SCREENS.filter((s) => s.Subtitle !== undefined).map((s) => s.id)).toEqual(["tasks", "playbooks", "schedules", "memory", "budget", "settings", "keymap"]);
+    expect(SCREENS.filter((s) => s.Subtitle !== undefined).map((s) => s.id)).toEqual(["tasks", "automations", "memory", "budget", "settings", "keymap"]);
   });
 });
 
@@ -108,7 +108,7 @@ describe("the sidebar's entries", () => {
   it("every entry has a decorative glyph, and its accessible name is its label alone (no shortcut, no glyph)", async () => {
     const nav = await renderSidebar();
     const entries = SCREENS.filter((s) => s.nav !== undefined);
-    expect(entries).toHaveLength(12);
+    expect(entries).toHaveLength(11);
     const buttons = within(nav).getAllByRole("button");
     expect(buttons).toHaveLength(entries.length);
     entries.forEach((s, index) => {
@@ -120,7 +120,7 @@ describe("the sidebar's entries", () => {
     });
   });
 
-  it("the entries are labelled as the mockup labels them, Schedules & triggers included", async () => {
+  it("the entries are labelled as the mockup labels them, but for Automations in place of Playbooks and Schedules & triggers (D326)", async () => {
     const nav = await renderSidebar();
     expect(within(nav).getAllByRole("button").map((b) => b.querySelector(".nav-text")?.textContent)).toEqual([
       "Chat",
@@ -130,8 +130,7 @@ describe("the sidebar's entries", () => {
       "Integrations",
       "Tasks",
       "Loomwright",
-      "Playbooks",
-      "Schedules & triggers",
+      "Automations",
       "Memory",
       "Budget & audit",
       "Settings",

@@ -17,7 +17,6 @@ import { takeComposerHandoff } from "../chat/handoff";
 import { approval, playbook, trigger } from "../chat/testkit";
 import { PLAYBOOKS_COMMANDS, PLAYBOOKS_OWNER } from "./commands";
 import { PlaybooksScreen } from "./PlaybooksScreen";
-import { screen as playbooksScreen } from "./index";
 import { PLAYBOOKS_TEST_IDS as IDS, dryRunEnableLine, liveChoosable, modeSavedText } from "./model";
 import { PlaybooksSubtitle } from "./subtitle";
 
@@ -241,12 +240,6 @@ describe("the bridge guard and the screen definition", () => {
     expect(() => render(<PlaybooksScreen registry={createCommandRegistry()} />)).not.toThrow();
     expect(screen.getByTestId(IDS.screen).dataset.state).toBe("no-bridge");
   });
-
-  it("keeps the shell's id, title and ⌘7 entry", () => {
-    expect(playbooksScreen.id).toBe("playbooks");
-    expect(playbooksScreen.title).toBe("Playbooks");
-    expect(playbooksScreen.nav).toEqual({ label: "Playbooks", order: 7, shortcut: "⌘7" });
-  });
 });
 
 describe("the designed states", () => {
@@ -406,7 +399,7 @@ describe("AC4: every field, who set it, and 'not set'", () => {
     expect(runs[0]?.textContent).toContain("github:acme/widgets#42 @ 9f3c2a1");
     expect(within(detail).getByRole("switch", { name: "Review PRs is on" })).toBeTruthy();
     // A policy value nobody set reads "not set" in the detail too.
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Playbooks" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "All details" })));
     await openDetail("Weekly changelog");
     expect(within(screen.getByTestId(IDS.detail)).getAllByText("not set").length).toBeGreaterThanOrEqual(3);
   });
@@ -464,7 +457,7 @@ describe("AC5: a field edit is one /set, and nothing changes until the kernel an
     expect(screen.queryByText(/Save as/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Playbook" }));
     await screen.findByTestId(IDS.detail);
-    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
+    fireEvent.click(screen.getByRole("button", { name: "All details" }));
     await openEdit("Weekly changelog");
     expect(screen.queryByText(/Any change makes this playbook a draft again/)).toBeNull();
   });
@@ -550,7 +543,7 @@ describe("D191: words typed in a field editor are kept by playbook and field, no
   };
   let stop: () => void = () => undefined;
   beforeEach(async () => {
-    await goTo("#/playbooks");
+    await goTo("#/automations/table");
     stop = navigation.install();
   });
   afterEach(() => {
@@ -562,7 +555,7 @@ describe("D191: words typed in a field editor are kept by playbook and field, no
   const freshVisit = async (unmount: () => void): Promise<Mounted> => {
     unmount();
     await goTo("#/chat");
-    await goTo("#/playbooks");
+    await goTo("#/automations/table");
     const mounted = await mountLoaded();
     await openEdit("Review PRs");
     return mounted;
@@ -1275,9 +1268,9 @@ describe("AC10: the keyboard and the palette", () => {
     open.focus();
     fireEvent.click(open);
     await screen.findByTestId(IDS.detail);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Playbooks" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "All details" }));
     for (const id of [IDS.editEnglish, IDS.editFields, IDS.history, IDS.runNow]) expect(screen.getByTestId(id).tagName).toBe("BUTTON");
-    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
+    fireEvent.click(screen.getByRole("button", { name: "All details" }));
     await waitFor(() => expect(document.activeElement).toBe(within(rowOf("Review PRs")).getByTestId(IDS.open)));
   });
 });
