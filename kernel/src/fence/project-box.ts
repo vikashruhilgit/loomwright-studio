@@ -340,7 +340,8 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
   /** Where a place that is only in the box of the project `top` is for the kernel. */
   const beside = (place: string, top: string): string | undefined => {
     const at = resolve(place);
-    const [base, dir] = isInsideResolved(at, "/tmp") ? ["/tmp", "tmp"] : [home, "home"];
+    // The home first, as in the box: one that lies in /tmp is mounted over it.
+    const [base, dir] = isInsideResolved(at, home) ? [home, "home"] : ["/tmp", "tmp"];
     if (!isInsideResolved(at, base) || isInsideResolved(at, data)) return undefined;
     const real = join(own(top), dir, relative(base, at));
     return kindOf(real) === undefined ? undefined : real;
