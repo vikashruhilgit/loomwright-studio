@@ -303,6 +303,31 @@ describe("the list", () => {
     acts(() => page.getByRole("textbox", { name: "Address or search" }).focus());
     expect(page.queryByTestId("sign-ins")).toBeNull();
   });
+  it("a page can't move the keyboard by opening an empty window, nor by taking the key away", async () => {
+    await draw(NEWS, NOTHING, [NEWS]);
+    const address = page.getByRole<HTMLInputElement>("textbox", { name: "Address or search" });
+    address.blur();
+    const EMPTY = { ...tab(3, ""), page: false, empty: true as const };
+    acts(() => tell({ tabs: [NEWS, EMPTY], open: 3 }));
+    expect([document.querySelector(".key-button"), document.activeElement]).toEqual([null, document.body]);
+    acts(() => tell({ tabs: [NEWS], open: 1 }));
+    // The owner is at the key, or in its box, of the one tab: the other is another tab.
+    for (const open of [false, true]) {
+      key().focus();
+      if (open) fireEvent.click(key());
+      await settle();
+      acts(() => tell({ tabs: [NEWS, EMPTY], open: 3 }));
+      expect(document.activeElement).toBe(document.body);
+      acts(() => tell({ tabs: [NEWS], open: 1 }));
+    }
+  });
+  it("what a page changes doesn't bring the keyboard to the box while the owner is in the page", async () => {
+    await look(NEWS, OPEN, [NEWS]);
+    box().blur();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    acts(() => tell({ tabs: [{ ...NEWS, through: true }], open: 1 }));
+    expect([said().includes("This page has changed"), document.activeElement]).toEqual([true, document.body]);
+  });
   it("closes with the last one, and the keyboard goes to the address", async () => {
     await look(NEW, { ...OPEN, sites: [site("oldmill.example")] });
     answer = () => ((kept = { ...NOTHING, locked: false }), { ok: true });

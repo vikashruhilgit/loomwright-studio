@@ -14,6 +14,7 @@ import { HeldPage, HoldButtons } from "./HeldPage";
 import { useHeld } from "./held";
 import { EyeButton } from "./EyePopup";
 import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
+import { keyboardIsFree } from "./popup";
 import { KeyButton, SignInsBox } from "./SignIns";
 import { StayOffer, hostOf } from "./StaySignedIn";
 import { anyKept, useKeptTabs } from "./kept-tabs";
@@ -355,12 +356,14 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
     if (listIn === id && tab.offer !== undefined) act(api, { do: "not-now", tab: id });
   }, [api, id, listIn, tab.offer]);
   const inMenu = useTooFull(field, id) && tab.page && !instead;
-  // The list went by itself, and the keyboard with it.
-  const wasSome = useRef(some);
+  // The key or its list went with the keyboard in it, as after signing out of the last site. Only then does the address get it, and only in the
+  // same tab: a page could move the keyboard otherwise, by opening a window.
+  const lost = useRef<number | undefined>(undefined);
+  const onLost = useCallback((): void => void (lost.current = id), [id]);
   useEffect(() => {
-    if (wasSome.current && !some && document.activeElement === document.body) field.current?.focus();
-    wasSome.current = some;
-  }, [some]);
+    if (lost.current === id && !some && keyboardIsFree()) field.current?.focus();
+    lost.current = undefined;
+  });
   const closeList = useCallback((back: boolean): void => {
     setListIn(undefined);
     if (back) (key.current ?? document.querySelector<HTMLElement>(".page-more"))?.focus();
@@ -383,8 +386,8 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
         <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={again} />
       )}
       <AddressField key={id} api={api} tab={tab} field={field} eye={<EyeButton api={api} tab={tab} />} />
-      {some && !inMenu ? <KeyButton ref={key} locked={locked} open={listIn === id} onPress={() => setListIn(listIn === id ? undefined : id)} /> : null}
-      {some && listIn === id ? <SignInsBox api={api} tab={tab} button={key} onClose={closeList} onSignedOut={setSignedOut} /> : null}
+      {some && !inMenu ? <KeyButton ref={key} onLost={onLost} locked={locked} open={listIn === id} onPress={() => setListIn(listIn === id ? undefined : id)} /> : null}
+      {some && listIn === id ? <SignInsBox api={api} tab={tab} button={key} onClose={closeList} onSignedOut={setSignedOut} onLost={onLost} /> : null}
       {offers ? <StayOffer key={`offer-${id}-${host}`} api={api} tab={tab} button={key} /> : null}
       <span className="vh" role="status">
         {offers ? `Stay signed in to ${host}? The question is beside the address.` : ""}

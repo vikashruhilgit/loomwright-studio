@@ -10,7 +10,7 @@ import { Glyph } from "../../components/Glyph";
 import { HIDDEN } from "./glyphs";
 import { LOCK, lookAgain, popupAt, popupGone, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
 import { hostOf } from "./StaySignedIn";
-import { onlyFirst, usePressBeside, useUnread } from "./popup";
+import { keyboardIsFree, onlyFirst, usePressBeside, useUnread } from "./popup";
 
 const YOURS = "Your page. Wright can't see it.";
 
@@ -97,7 +97,7 @@ function EyePopup({ api, tab: now, eye, onClose: close }: PopupProps) {
   useEffect(() => box.current?.focus(), []);
   // The pressed button may be gone with the answer, and the keyboard with it.
   useEffect(() => {
-    if (!any && document.activeElement === document.body) box.current?.focus();
+    if (!any && keyboardIsFree()) box.current?.focus();
   }, [any, said, unread]);
 
   const press = (action: KeptTabsAction): void => {

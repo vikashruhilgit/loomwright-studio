@@ -1,5 +1,5 @@
 // What the pop-ups about the owner's sign-ins share: the one behind the eye and the two under the key.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** After what a press is about has changed, its button waits this long, so that the owner sees the new name first. */
 export const NEW_NAME_MS = 1_000;
@@ -22,6 +22,17 @@ export function onlyFirst(event: { readonly detail: number; stopPropagation(): v
   event.stopPropagation();
   event.preventDefault();
 }
+
+/** Calls `lost` when what draws `part`, a selector, goes away with the keyboard in it. The browser says nothing then: nothing has the keyboard any more. */
+export function useGoesWithKeyboard(part: string, lost: () => void): void {
+  const last = useRef(lost);
+  useEffect(() => void (last.current = lost));
+  // Before it is taken out of the page.
+  useLayoutEffect(() => () => void (document.activeElement?.closest(part) && last.current()), [part]);
+}
+
+/** Nothing in Studio's window has the keyboard, and neither has a page: the owner may be typing there. */
+export const keyboardIsFree = (): boolean => document.activeElement === document.body && document.hasFocus();
 
 interface Has<T> {
   readonly current: T | null;

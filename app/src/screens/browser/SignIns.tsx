@@ -11,7 +11,7 @@ import { Glyph } from "../../components/Glyph";
 import { FINGER, HIDDEN } from "./glyphs";
 import { KEY, LIST, LOCK, anyKept, lookAgain, popupAt, popupGone, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
 import { siteOf, useOwnTabs } from "./own-tabs";
-import { onlyFirst, usePressBeside, useUnread } from "./popup";
+import { keyboardIsFree, onlyFirst, useGoesWithKeyboard, usePressBeside, useUnread } from "./popup";
 import { Letter, ThisSite, frontOf, neverLine } from "./StaySignedIn";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -26,8 +26,10 @@ export function sinceWhen(iso: string, now: Date): string {
 }
 const howItIs = ({ tabs, saved, since }: KeptSite): string => (tabs.length > 0 ? (saved ? "Open now" : "Open now, not saved") : saved ? sinceWhen(since, new Date()) : "Not saved");
 
-export function KeyButton({ ref, locked, open, onPress }: { readonly ref: Ref<HTMLButtonElement>; readonly locked: boolean; readonly open: boolean; readonly onPress: () => void }) {
+/** `onLost`: it went with the keyboard on it. */
+export function KeyButton({ ref, locked, open, onPress, onLost }: { readonly onLost: () => void; readonly ref: Ref<HTMLButtonElement>; readonly locked: boolean; readonly open: boolean; readonly onPress: () => void }) {
   const label = locked ? "Sign-ins, locked" : "Sign-ins";
+  useGoesWithKeyboard(".key-button", onLost);
   return (
     <button ref={ref} type="button" className="own-row-button key-button" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label} onClick={onPress}>
       <Glyph className="own-row-glyph">{KEY}</Glyph>
@@ -49,9 +51,12 @@ interface BoxProps {
   readonly onClose: (back: boolean) => void;
   /** Signed out of this site, and of nothing else since. Empty: that is over. */
   readonly onSignedOut: (name: string) => void;
+  /** It went with the keyboard in it. */
+  readonly onLost: () => void;
 }
 
-export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: BoxProps) {
+export function SignInsBox({ api, tab, button, onClose: close, onSignedOut, onLost }: BoxProps) {
+  useGoesWithKeyboard(".sign-ins", onLost);
   const box = useRef<HTMLDivElement>(null);
   const state = useKeptTabs(api);
   const work = useKeptWork(api);
@@ -110,7 +115,7 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
   }, [leaving, onClose]);
   // The pressed button may be gone with the answer, and the keyboard with it.
   useEffect(() => {
-    if (!any && document.activeElement === document.body) box.current?.focus();
+    if (!any && keyboardIsFree()) box.current?.focus();
   }, [any, said, locked, sites, taken]);
 
   const press = (action: KeptTabsAction): void => {
