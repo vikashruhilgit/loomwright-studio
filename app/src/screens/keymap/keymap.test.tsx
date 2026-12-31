@@ -57,16 +57,15 @@ describe("Go to a screen", () => {
   it("lists each sidebar screen with its shortcut, or none / palette only, read from the shell's screens", () => {
     renderMap();
     const rows = cells(screen.getByTestId(KEYMAP_TEST_IDS.screens));
-    const expected = SCREENS.filter((s) => s.nav !== undefined).map((s) => [
-      s.nav?.label,
-      s.nav?.shortcut ?? "none",
-      s.nav?.shortcut === undefined ? "palette only" : "shortcut, or the palette",
-    ]);
+    const row = (label: string | undefined, shortcut: string | undefined) => [label, shortcut ?? "none", shortcut === undefined ? "palette only" : "shortcut, or the palette"];
+    const expected = SCREENS.filter((s) => s.nav !== undefined).flatMap((s) => [row(s.nav?.label, s.nav?.shortcut), ...(s.parts ?? []).map((p) => row(`${s.nav?.label}: ${p.title}`, p.shortcut))]);
     expect(rows).toEqual(expected);
     // The mockup's own rows: Chat ⌘1 … Memory ⌘9, Budget & audit with no key, Settings ⌘,.
     expect(rows[0]).toEqual(["Chat", "⌘1", "shortcut, or the palette"]);
     expect(rows.find((r) => r[0] === "Budget & audit")).toEqual(["Budget & audit", "none", "palette only"]);
     expect(rows.at(-1)?.slice(0, 2)).toEqual(["Settings", "⌘,"]);
+    // D326: ⌘8 kept its key when its screen became a part of Automations.
+    expect(rows.find((r) => r[1] === "⌘8")?.[0]).toBe("Automations: Schedules & triggers");
     expect(rows.some((r) => r[0] === "Keyboard map")).toBe(false);
   });
 

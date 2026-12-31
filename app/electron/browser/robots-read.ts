@@ -25,19 +25,41 @@ export type ReadRobots = (origin: string) => Promise<RobotsFile>;
 
 const UNKNOWN: RobotsFile = { kind: "unknown" };
 
+/**
+ * Words and marks that stand on a page that checks for robots, and not on another page of a site that uses such a check.
+ * A site can send one in place of its rules with a 200, and read as a file it has no rule in it. Any other page there means
+ * the site has no such file: many answer every address with their front page.
+ */
+export const CHECK_WORDS: readonly string[] = ["verify you are human", "verify that you are human", "are you a robot", "not a robot", "checking your browser", "unusual traffic", "just a moment...", "enable javascript and cookies to continue", "enable js and disable any ad blocker", "cf-chl", "cf_chl", "captcha-delivery", "px-captcha", "_incapsula_resource"];
+/** What a person would read, without the scripts: a front page may load a captcha for its own form. */
+function shown(html: string): string {
+  const [first = "", ...rest] = html.split(/<script\b/);
+  return [first, ...rest.map((piece) => piece.split("</script").slice(1).join(" "))].join(" ").replace(/<[^<>]*>/g, " ");
+}
+function checksForRobots(answer: IncomingMessage, text: string): boolean {
+  if (answer.headers["cf-mitigated"] !== undefined) return true;
+  // Rules never begin with a tag, so such words in a comment of theirs don't count.
+  if (!/^[\s\uFEFF]*</.test(text)) return false;
+  const low = text.toLowerCase();
+  return CHECK_WORDS.some((words) => low.includes(words)) || /\bcaptcha\b/.test(shown(low));
+}
+
 function body(answer: IncomingMessage, limit: number): Promise<RobotsFile> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    const text = (): string => Buffer.concat(chunks).subarray(0, limit).toString("utf8");
+    const done = (cut: boolean): void => {
+      const text = Buffer.concat(chunks).subarray(0, limit).toString("utf8");
+      resolve(checksForRobots(answer, text) ? UNKNOWN : { kind: "file", text, cut });
+    };
     answer.on("data", (chunk: Buffer) => {
       chunks.push(chunk);
       size += chunk.length;
       if (size <= limit) return;
-      resolve({ kind: "file", text: text(), cut: true });
+      done(true);
       answer.destroy();
     });
-    answer.on("end", () => resolve({ kind: "file", text: text(), cut: false }));
+    answer.on("end", () => done(false));
     // Broken off half way: the missing half may hold the refusal.
     answer.on("error", () => resolve(UNKNOWN));
     answer.on("close", () => resolve(UNKNOWN));

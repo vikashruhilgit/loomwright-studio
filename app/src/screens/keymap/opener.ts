@@ -47,5 +47,5 @@ export function openerScreenId(): string {
  */
 export function openerScreen(screens: readonly ScreenDefinition[]): ScreenDefinition | undefined {
   const id = openerScreenId();
-  return screens.find((s) => s.id === id) ?? screens.find((s) => s.id === "chat");
+  return screens.find((s) => s.id === id || s.formerly?.includes(id) === true) ?? screens.find((s) => s.id === "chat");
 }

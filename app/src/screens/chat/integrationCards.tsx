@@ -269,6 +269,10 @@ function queuedText(item: EventItem, read: PayloadRead | undefined): string {
   if (read?.status !== "ready") return printable(item.summary);
   const ref = textField(read.fields, "item_ref");
   if (ref === undefined) return printable(item.summary);
+  // D324: a page's or a run's ref is a number to the owner, so it is said in words.
+  const page = /^page:([a-z0-9.-]+)\//.exec(ref)?.[1];
+  if (page !== undefined) return printable(`Looking at what changed on ${page}`);
+  if (ref.startsWith("run:")) return "Looking at a Loomwright run";
   const revision = textField(read.fields, "revision");
   return printable(revision === undefined ? `Reviewing ${ref}` : `Reviewing ${ref} @ ${revision.slice(0, 7)}`);
 }
@@ -293,11 +297,11 @@ export function PollQueuedLine({ api, item }: { readonly api: StudioBridge; read
   return <Line item={item} text={queuedText(item, read)} target="#/chat" />;
 }
 
-/** A `connector_status` line: the kernel's summary, its subject linking to the Integrations screen: to the account it is about, for Gmail (D226), or to the calendar (D265). */
+/** A `connector_status` line: the kernel's summary, its subject linking to the Integrations screen: to the account it is about, for email (D226, D320), or to the calendar (D265). */
 export function ConnectorLine({ api, item }: { readonly api: StudioBridge; readonly item: EventItem }) {
   const read = useEventPayloads(api, [item.id]).get(item.id);
   const { kind, connector_id: id } = (read?.status === "ready" ? read.fields : {}) as { readonly kind?: unknown; readonly connector_id?: unknown };
-  const target = kind === "gmail" && typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? gmailAccountHash(id) : kind === "google_calendar" ? CALENDAR_HASH : "#/integrations";
+  const target = (kind === "gmail" || kind === "yahoo") && typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? gmailAccountHash(id) : kind === "google_calendar" ? CALENDAR_HASH : "#/integrations";
   return <EventCard variant="event" event={{ kind: "hook", subject: printable(item.summary), time: clock(item.at), dateTime: item.at, target }} onOpen={(to) => navigate(to)} />;
 }
 

@@ -570,11 +570,13 @@ export interface CreatePlaybookParams {
   readonly target_repo?: string | undefined;
   /** The session that asked, for the audit rows. */
   readonly sessionId?: number | null;
+  /** Who chose the given values: `owner` when they read them on a card and pressed its button (D326). Absent: Wright proposed them. */
+  readonly by?: PolicySetter;
 }
 
 /**
  * Create a `draft` playbook at version 1 owned by `agent`, every given policy
- * value proposed (`*_set_by = 'wright'`), its `jobs` (`checkJobs`) when given,
+ * value proposed (`*_set_by = 'wright'`, or `params.by`), its `jobs` (`checkJobs`) when given,
  * with its linked trigger, its version
  * 1 snapshot and `playbook_created`, in one transaction. The slug is derived
  * from the name once. Throws `PlaybookError("invalid_input")` naming the field
@@ -591,7 +593,8 @@ export function createPlaybook(store: Store, params: CreatePlaybookParams, now: 
   const policy = checkGivenPolicy(params);
   const at = now.toISOString();
   const sessionId = params.sessionId ?? null;
-  const proposed = (field: PlaybookPolicyField): PolicySetter | null => (policy.has(field) ? WRIGHT : null);
+  const by = params.by ?? WRIGHT;
+  const proposed = (field: PlaybookPolicyField): PolicySetter | null => (policy.has(field) ? by : null);
   return store.transaction((): PlaybookChange => {
     const slug = freeSlug(store, name);
     // The trigger first: its own validation refuses before the playbook is written.
@@ -631,7 +634,7 @@ export function createPlaybook(store: Store, params: CreatePlaybookParams, now: 
     );
     numberSaved(store, { scope: "playbook", key: String(id) }, null, (policy.get("token_limit") ?? null) as number | null, at);
     writeSnapshot(store, id, 1, at);
-    appendEvent(store, "playbook_created", refOf(sessionId), { playbook_id: id, slug, owning_agent: agent, version: 1, by: WRIGHT, trigger_id: triggerId }, at);
+    appendEvent(store, "playbook_created", refOf(sessionId), { playbook_id: id, slug, owning_agent: agent, version: 1, by, trigger_id: triggerId }, at);
     const row = readRow(store, id) as PlaybookRow;
     return { playbook: row, trigger: linkedTriggerOf(store, row), changed: true };
   });

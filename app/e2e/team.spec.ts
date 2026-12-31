@@ -676,11 +676,12 @@ test("phase 5 polish: the document never scrolls, on any screen", async () => {
   };
 
   // Every screen, not a sample: Settings was left out and its workspaces live region grew the document (live 2026-11-19).
-  for (const id of ["chat", "team", "approvals", "sessions", "menubar", "tasks", "playbooks", "schedules", "memory", "budget", "integrations", "settings", "keymap"]) {
+  for (const id of ["chat", "team", "approvals", "sessions", "menubar", "tasks", "automations", "automations/playbooks", "automations/schedules", "automations/history", "memory", "budget", "integrations", "settings", "keymap"]) {
     await page.evaluate((screen) => {
       window.location.hash = `#/${screen}`;
     }, id);
-    await expect(page.getByTestId(`screen-${id}`)).toBeVisible();
+    const part: Record<string, string> = { "automations/playbooks": "playbooks", "automations/schedules": "schedules" };
+    await expect(page.getByTestId(id === "automations/history" ? "automations-history" : `screen-${part[id] ?? id}`)).toBeVisible();
     if (id === "team") await expect(grid(page).getByTestId("team-card")).toHaveCount(3);
     await check(id);
   }

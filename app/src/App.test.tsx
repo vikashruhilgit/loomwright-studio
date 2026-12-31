@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The shell: the sidebar's twelve entries (Chat, Team, Approvals, Sessions,
-// Integrations, then phase 7's Tasks, lc-1's Loomwright, Playbooks, Schedules & triggers,
+// Integrations, then phase 7's Tasks, lc-1's Loomwright, Automations (D326),
 // Memory, Budget & audit and Settings, plus the Crew group), routing to each screen, the
 // "kernel unreachable" band and the "kernel not installed" state with the
 // setup commands, each sidebar entry registered as a palette command, and the shell's own "Keyboard map" command.
@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe("the shell", () => {
-  it("shows the sidebar's twelve entries: twelve buttons in nav order, Loomwright and Budget & audit with no key, and the Crew group", async () => {
+  it("shows the sidebar's twelve entries: twelve buttons in nav order, Loomwright, Automations and Budget & audit with no key, and the Crew group", async () => {
     await renderApp({ state: "connected", port: 1 });
     const sidebar = within(screen.getByTestId("sidebar"));
     const nav = within(sidebar.getByRole("navigation", { name: "Screens" }));
@@ -46,8 +46,7 @@ describe("the shell", () => {
       "Integrations⌘5",
       "Tasks⌘6",
       "Loomwright",
-      "Playbooks⌘7",
-      "Schedules & triggers⌘8",
+      "Automations",
       "Memory⌘9",
       "Budget & audit",
       "Settings⌘,",
@@ -59,7 +58,7 @@ describe("the shell", () => {
     await renderApp({ state: "connected", port: 1 });
     expect(screen.getByTestId("screen-chat")).toBeTruthy();
     const nav = within(screen.getByRole("navigation", { name: "Screens" }));
-    for (const id of ["team", "approvals", "sessions", "integrations", "tasks", "loomwright", "playbooks", "schedules", "memory", "budget", "settings", "chat"]) {
+    for (const id of ["team", "approvals", "sessions", "integrations", "tasks", "loomwright", "automations", "memory", "budget", "settings", "chat"]) {
       const entry = SCREENS.find((s) => s.id === id);
       await act(async () => {
         fireEvent.click(nav.getByRole("button", { name: new RegExp(`^${entry?.nav?.label}`) }));
@@ -142,8 +141,10 @@ describe("the shell", () => {
       ["screens.integrations", "Screens", "⌘5"],
       ["screens.tasks", "Screens", "⌘6"],
       ["screens.loomwright", "Screens", undefined],
-      ["screens.playbooks", "Screens", "⌘7"],
-      ["screens.schedules", "Screens", "⌘8"],
+      ["screens.automations", "Screens", undefined],
+      ["screens.automations.playbooks", "Screens", "⌘7"],
+      ["screens.automations.schedules", "Screens", "⌘8"],
+      ["screens.automations.history", "Screens", undefined],
       ["screens.memory", "Screens", "⌘9"],
       ["screens.budget", "Screens", undefined],
       ["screens.settings", "Screens", "⌘,"],

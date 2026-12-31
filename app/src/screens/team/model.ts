@@ -19,6 +19,7 @@ import type {
   BrainMessage,
   ConnectorsResponse,
   McpConnection,
+  ConnectionKind,
   McpConnectionKind,
   RosterEntry,
   SessionSummary,
@@ -276,7 +277,10 @@ export function acceptedSettings(detail: AgentDetailResponse): unknown {
 }
 
 /** The MCP kinds' names in the Team row and the Integrations list and headings: the one copy both screens read. */
-export const MCP_KIND_LABELS: Readonly<Record<McpConnectionKind, string>> = { jira: "Jira", clickup: "ClickUp", slack: "Slack", gmail: "Gmail", google_calendar: "Google Calendar" };
+/** The kind an agent's ticks are kept under: email's are one list with an entry for each address, whichever service has it (D320). */
+export const grantKindOf = (kind: ConnectionKind): McpConnectionKind => (kind === "yahoo" ? "gmail" : kind);
+
+export const MCP_KIND_LABELS: Readonly<Record<ConnectionKind, string>> = { jira: "Jira", clickup: "ClickUp", slack: "Slack", gmail: "Gmail", yahoo: "Yahoo Mail", google_calendar: "Google Calendar" };
 
 /**
  * The tools an agent holds for one MCP kind, from its settings file's `connectors`
@@ -287,13 +291,13 @@ export const MCP_KIND_LABELS: Readonly<Record<McpConnectionKind, string>> = { ji
  * the kernel does not write. Pure; `content` is untrusted file text. The one reader
  * both the Team inspector and the Integrations tools table use.
  */
-export function mcpToolsHeld(content: unknown, kind: McpConnectionKind, account?: Pick<McpConnection, "account_address" | "first">): readonly string[] | undefined {
+export function mcpToolsHeld(content: unknown, kind: ConnectionKind, account?: Pick<McpConnection, "account_address" | "first">): readonly string[] | undefined {
   if (!isRecord(content)) return undefined;
   const grant = content.connectors;
   if (grant === undefined || grant === null || Array.isArray(grant)) return [];
   if (!isRecord(grant)) return undefined;
-  let tools = grant[kind];
-  if (kind === "gmail" && typeof account?.account_address === "string") {
+  let tools = grant[grantKindOf(kind)];
+  if (grantKindOf(kind) === "gmail" && typeof account?.account_address === "string") {
     // D226: ticks for each mailbox, by its address; a plain list is the first account's.
     if (isRecord(tools)) {
       const address = account.account_address.toLowerCase();

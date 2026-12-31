@@ -66,6 +66,9 @@ const GOOGLE_PAGES: ReadonlySet<string> = new Set([
   "https://studio.workspace.google.com/settings",
 ]);
 
+/** D320: where the owner makes and deletes the password Studio reads Yahoo Mail with (`YAHOO_SECURITY_URL` in `src/screens/integrations/YahooSetup.tsx`). */
+const YAHOO_SECURITY_PAGE = "https://login.yahoo.com/account/security";
+
 /** D220: a page of the owner's Gmail (a draft, a sent email, the Sent folder). The one address with a fragment: Gmail names its pages there. */
 const GMAIL_PAGE = /^https:\/\/mail\.google\.com\/mail\/(?:u\/[0-9]{1,2}\/)?(?:\?[A-Za-z0-9=&._~%-]{0,200})?#[A-Za-z0-9/?=&:._~%+-]{1,300}$/;
 
@@ -181,7 +184,7 @@ export function isAllowedExternal(url: unknown, kernelPort: number, kernel: Kern
   if (parsed.href !== url) return false;
 
   if (parsed.protocol === "http:") return isKernelStart(parsed, kernelPort);
-  if (parsed.protocol === "https:") return url === BOTFATHER_URL || url === KEY_PAGE || GOOGLE_PAGES.has(url) || isGitHubPage(parsed) || isKernelAnswered(url, kernel, now);
+  if (parsed.protocol === "https:") return url === BOTFATHER_URL || url === KEY_PAGE || url === YAHOO_SECURITY_PAGE || GOOGLE_PAGES.has(url) || isGitHubPage(parsed) || isKernelAnswered(url, kernel, now);
   return false;
 }
 

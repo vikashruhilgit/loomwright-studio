@@ -942,7 +942,7 @@
   color: var(--ink-secondary);
 }
 .approvals-email-from b {
-  display: block;
+  display: inline-block;
   color: var(--accent);
   font-size: 1.15em;
   font-weight: 600;

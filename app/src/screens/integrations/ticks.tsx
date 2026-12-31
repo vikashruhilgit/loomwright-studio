@@ -8,10 +8,11 @@
 //
 // Agent names, labels and tool names are the kernel's or the server's text: React text children, never markup.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { McpAskable, McpCapability, McpConnection, McpConnectionKind, RosterEntry, StudioBridge } from "../../api/contract";
+import type { ConnectionKind, McpAskable, McpCapability, McpConnection, RosterEntry, StudioBridge } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { type CapabilityState, capabilityState, changeMcpGrant, nextCapabilityTools } from "../team/Connectors";
 import { INTEGRATIONS_TEST_IDS as IDS, MCP_VENDORS, mcpHeldBy } from "./model";
+import { grantKindOf } from "../team/model";
 import { ChevronGlyph } from "./parts";
 import { type Saves, useSaves } from "./saves";
 
@@ -27,9 +28,9 @@ export interface Ticks extends Pick<Saves<readonly string[], TickChange>, "failu
   readonly toggle: (agent: RosterEntry, capability: McpCapability, on: boolean) => void;
 }
 
-/** The ticks of one connection: of `account`'s mailbox for Gmail (D226), else of the whole kind. */
-export function useTicks(api: StudioBridge, kind: McpConnectionKind, account?: McpConnection): Ticks {
-  const mailbox = kind === "gmail" ? (account?.account_address ?? undefined) : undefined;
+/** The ticks of one connection: of `account`'s mailbox for email (D226, D320), else of the whole kind. */
+export function useTicks(api: StudioBridge, kind: ConnectionKind, account?: McpConnection): Ticks {
+  const mailbox = grantKindOf(kind) === "gmail" ? (account?.account_address ?? undefined) : undefined;
   const { valueOf, latest, change, failure, saved } = useSaves<readonly string[], TickChange>(
     (agent) => mcpHeldBy(agent, kind, account),
     (agent, tools, { capability, on }) => changeMcpGrant(api, agent, kind, tools, { label: capability.label, on }, mailbox),
@@ -81,7 +82,7 @@ function boxNote(state: CapabilityState | undefined): string | undefined {
 }
 
 export interface TickBoxesProps {
-  readonly kind: McpConnectionKind;
+  readonly kind: ConnectionKind;
   readonly crew: readonly RosterEntry[];
   readonly capabilities: readonly McpCapability[];
   readonly ticks: Ticks;

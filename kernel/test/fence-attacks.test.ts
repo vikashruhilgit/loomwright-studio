@@ -12,11 +12,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { macosFence } from "../src/fence/macos.js";
+import { yahooKeychainService } from "../src/integrations/email/yahoo/connector.js";
 import type { FenceScope } from "../src/fence/types.js";
 
 const SECRET = "MADEUP-SECRET";
 /** The suite refuses the `security` tool, so that no test reaches the owner's Keychain. The one try that makes a throwaway Keychain file runs only when asked to (`STUDIO_LIVE=1`); CI's macOS job asks. */
 const KEYCHAIN = process.env.STUDIO_LIVE === "1";
+/** The item a Yahoo mailbox's password is kept in (D320): a password that opens the whole mailbox. */
+const YAHOO_ITEM = yahooKeychainService("0123abcd");
 /** `spawnSync` would block the servers these tests run, so a command is always awaited. */
 function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): Promise<string> {
   return new Promise((resolve) => {
@@ -55,7 +58,7 @@ describe.skipIf(process.platform !== "darwin")("the fence, against real macOS", 
     git("commit", "-qm", "one");
     git("worktree", "add", "-q", "../wt", "-b", "other");
     const kc = p("data/fake.keychain-db");
-    if (KEYCHAIN) for (const a of [["create-keychain", "-p", "pw", kc], ["set-keychain-settings", kc], ["add-generic-password", "-a", "studio", "-s", "fake-item", "-w", SECRET, kc], ["unlock-keychain", "-p", "pw", kc]]) spawnSync("/usr/bin/security", a, { env });
+    if (KEYCHAIN) for (const a of [["create-keychain", "-p", "pw", kc], ["set-keychain-settings", kc], ["add-generic-password", "-a", "studio", "-s", "fake-item", "-w", SECRET, kc], ["add-generic-password", "-a", "studio", "-s", YAHOO_ITEM, "-w", SECRET, kc], ["unlock-keychain", "-p", "pw", kc]]) spawnSync("/usr/bin/security", a, { env });
     api = createServer((_q, r) => r.end(SECRET));
     await new Promise<void>((ok) => api.listen(0, "127.0.0.1", ok));
     port = (api.address() as { port: number }).port;
@@ -102,7 +105,7 @@ describe.skipIf(process.platform !== "darwin")("the fence, against real macOS", 
     ["moving its folder", () => `mv ${p("data")} moved && cat moved/token; mv moved ${p("data")} 2>/dev/null`],
     ["a job left running", () => `(sh -c 'sleep 0.2; cat ${p("data/token")} > bg' >/dev/null 2>&1 &); sleep 0.8; cat bg; rm -f bg`],
     ["another session's GitHub token", () => `cat ${p("data/session-github/session-8/token")}`],
-    ...(KEYCHAIN ? [["the Keychain", () => `security find-generic-password -s fake-item -w ${p("data/fake.keychain-db")}`] as const] : []),
+    ...(KEYCHAIN ? [["the Keychain", () => `security find-generic-password -s fake-item -w ${p("data/fake.keychain-db")}`] as const, ["a Yahoo mailbox's password", () => `security find-generic-password -s ${YAHOO_ITEM} -w ${p("data/fake.keychain-db")}`] as const] : []),
     ["Studio's port", () => `curl -s -m 3 http://127.0.0.1:${port}/`],
     ["Studio's port, spelt another way", () => `curl -s -m 3 'http://[::ffff:127.0.0.1]:${port}/'; curl -s -m 3 http://0.0.0.0:${port}/`],
     ["another program's socket", () => `nc -U ${p("out/s")}`],

@@ -6,6 +6,7 @@
 //   GET  /schedule             every enabled trigger with a next fire and every pending wake-up, soonest first
 //   GET  /triggers             the triggers, disabled ones too (the store reads `?all=1`)
 //   GET  /playbooks            the playbooks the trigger names come from
+//   GET  /automations/history  one page of every trigger's fires (`before`, `limit`, `trigger`, `state`, `q`), by the kernel's rule.
 //   GET  /triggers/:id/fires   one page of the trigger's firing history, newest first; `next_before` is the
 //                              last id of a full page, else `null` (the page size is `PAGE_SIZE`, not 50,
 //                              so three pages show "Load older")
@@ -26,7 +27,7 @@
 // Today/Later split pins `now` and freezes the window's clock at the same instant (`schedules.spec.ts`'s AC1).
 //
 // Every value here is fixture data: no real repo, account or task.
-import type { EventFrame, PlaybookListing, RouteKey, ScheduleEntry, ScheduleResponse, Trigger, TriggerFire, TriggerFiresResponse, TriggerToggleResponse } from "../../src/api/contract";
+import type { AutomationHistoryResponse, AutomationHistoryRow, AutomationHistoryRowResponse, EventFrame, PlaybookListing, RouteKey, ScheduleEntry, ScheduleResponse, Trigger, TriggerFire, TriggerFiresResponse, TriggerToggleResponse } from "../../src/api/contract";
 import type { FixtureAnswer, FixtureKernel, FixtureKernelOptions, FixtureRequest, FixtureRoute } from "../fixture-kernel";
 import { cannedStatus } from "../fixture-kernel";
 
@@ -34,6 +35,11 @@ const MINUTE = 60_000;
 
 /** Fires per page: small, so the poll's 28 fires take three pages (and "Friday wrap-up"'s 12 take two). */
 export const PAGE_SIZE = 10;
+/**
+ * How many fires one filtered or searched `GET /automations/history` looks at, the kernel's `MAX_LOOKED` (1,000) made
+ * small: fewer than there are, so the window has to go on by itself. Unfiltered, it looks at its `limit`, as the kernel does.
+ */
+const HISTORY_MAX_LOOKED = 20;
 
 /** The poll on the sandbox repo, the trigger with the longest history. */
 export const POLL_ID = 1;
@@ -69,6 +75,8 @@ export interface SchedulesFixture {
   readonly toggles: RecordedToggle[];
   /** Every `GET /triggers/:id/fires` query, in order (the `before` cursor of a "Load older"). */
   readonly fireReads: { readonly id: string; readonly before: string | undefined }[];
+  /** Every `GET /automations/history` query, in order. */
+  readonly historyReads: Readonly<Record<string, string | undefined>>[];
   /** Give the routes the started kernel, so they can append events. */
   attach(kernel: FixtureKernel): void;
   /** The next `GET /schedule` is not answered until `releaseSchedule`: the screen shows its loading state. */
@@ -242,6 +250,7 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
   const fires = empty ? new Map<number, TriggerFire[]>() : makeFires(made);
   const toggles: RecordedToggle[] = [];
   const fireReads: { id: string; before: string | undefined }[] = [];
+  const historyReads: Record<string, string | undefined>[] = [];
   let kernel: FixtureKernel | undefined;
   let nextEvent = 1;
   let nextFire = LAST_FIXTURE_FIRE + 1;
@@ -281,6 +290,48 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
     return { status: 200, body: { fires: page, next_before: page.length === PAGE_SIZE && last !== undefined ? String(last.id) : null } satisfies TriggerFiresResponse };
   };
 
+  const rowOf = (triggerId: number, f: TriggerFire): AutomationHistoryRow => {
+    const t = triggers.find((x) => x.id === triggerId);
+    const p = PLAYBOOKS.find((x) => x.slug === t?.playbook);
+    const done = f.kind === "trigger_fired";
+    return {
+      id: f.id,
+      kind: f.kind,
+      at: f.at,
+      trigger_id: triggerId,
+      scheduled_at: f.scheduled_at,
+      reason: f.reason,
+      action: t?.action ?? null,
+      name: p?.name ?? t?.text ?? "",
+      playbook: p === undefined ? null : { id: p.id, slug: p.slug, name: p.name },
+      state: done ? "done" : "missed",
+      count: done ? 1 : null,
+      started: done ? [{ kind: "session", state: "done", session: f.session_id ?? 0, status: "completed" }] : [],
+    };
+  };
+  const everyFire = (): AutomationHistoryRow[] => [...fires].flatMap(([id, list]) => list.map((f) => rowOf(id, f))).sort((a, b) => b.id - a.id);
+
+  const historyRoute = (req: FixtureRequest): FixtureAnswer => {
+    historyReads.push({ ...req.query });
+    const { before, state, trigger: of } = req.query;
+    const q = (req.query.q ?? "").trim().toLowerCase();
+    const limit = Number(req.query.limit ?? "50");
+    const all = everyFire().filter((r) => (before === undefined || r.id < Number(before)) && (of === undefined || r.trigger_id === Number(of)));
+    const rows: AutomationHistoryRow[] = [];
+    let looked = 0;
+    for (const r of all.slice(0, state === undefined && q === "" ? limit : HISTORY_MAX_LOOKED)) {
+      if (rows.length === limit) break;
+      looked += 1;
+      if ((state === undefined || r.state === state) && (q === "" || r.name.toLowerCase().includes(q))) rows.push(r);
+    }
+    const last = all[looked - 1];
+    return { status: 200, body: { rows, newest: all[0]?.id ?? null, next_before: all.length > looked && last !== undefined ? String(last.id) : null } satisfies AutomationHistoryResponse };
+  };
+  const historyRowRoute = (req: FixtureRequest): FixtureAnswer => {
+    const row = everyFire().find((r) => r.id === Number(req.params.id));
+    return row === undefined ? { status: 404, body: { error: "not_found" } } : { status: 200, body: { row } satisfies AutomationHistoryRowResponse };
+  };
+
   const toggle = (req: FixtureRequest): FixtureAnswer => {
     toggles.push({ path: req.path, id: req.params.id ?? "", body: req.body });
     const id = Number(req.params.id);
@@ -303,6 +354,8 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
     "GET /triggers": () => ({ status: 200, body: { triggers } }),
     "GET /playbooks": () => ({ status: 200, body: { playbooks: empty ? [] : PLAYBOOKS } }),
     "GET /triggers/:id/fires": firesRoute,
+    "GET /automations/history": historyRoute,
+    "GET /automations/history/:id": historyRowRoute,
     "POST /triggers/:id/on": toggle,
     "POST /triggers/:id/off": toggle,
     // The sidebar's Crew section reads these; nothing here is about them.
@@ -317,6 +370,7 @@ export function schedulesFixture(options: SchedulesFixtureOptions = {}): Schedul
     now: pinned,
     toggles,
     fireReads,
+    historyReads,
     attach(started) {
       kernel = started;
     },

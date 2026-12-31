@@ -140,7 +140,7 @@ async function open(init: PlaybooksFixtureInit = {}): Promise<Opened> {
 
 async function goToPlaybooks(page: Page): Promise<void> {
   await page.evaluate(() => {
-    window.location.hash = "#/playbooks";
+    window.location.hash = "#/automations/playbooks";
   });
   await expect(page.getByTestId("screen-playbooks")).toBeVisible();
 }
@@ -149,7 +149,7 @@ function screenOf(page: Page): Locator {
   return page.getByTestId("screen-playbooks");
 }
 
-/** The crumb's back button of a playbook's own view (the sidebar's Playbooks entry is not it). */
+/** The crumb's back button of a playbook's own view (the sidebar's Automations entry is not it). */
 function backButton(page: Page): Locator {
   return screenOf(page).locator("[data-pb-back]");
 }
@@ -211,7 +211,8 @@ test("AC4: the list shows every field of the mockup, the poll spec and dedupe ke
   await expect(page.getByRole("columnheader", { name: "Tokens today" })).toBeVisible();
   const review = rowOf(page, REVIEW.name);
   await expect(review).toContainText("When a PR opens or gets a new commit on studio-sandbox, read it and save a draft review for me.");
-  await expect(review).toContainText("poll every 600s · vikashruhilgit/studio-sandbox · state=open");
+  await expect(review).toContainText("When a pull request changes in vikashruhilgit/studio-sandbox");
+  await expect(review.getByTitle("poll every 600s · vikashruhilgit/studio-sandbox · state=open")).toHaveCount(1);
   await expect(review).toContainText("item.id, item.revision");
   await expect(review).toContainText("sonnet");
   // Tokens counted today against the playbook's own daily limit, compact; one without a limit says so.
@@ -603,7 +604,7 @@ test("AC5: at the window's minimum width the Model shows the short name on one l
 
 // ---- the detail's polish (item 24): link, chips, icons, crumb -------------------------------------------------------------
 
-test("item 24: the Trigger section's Schedules & triggers button (clock icon) opens the Schedules & triggers screen", async () => {
+test("item 24: the Trigger section's Schedules & triggers button (clock icon) opens its trigger's page", async () => {
   const { page } = await openLoaded();
   await openDetail(page, REVIEW.name);
   const link = page.getByTestId("playbook-schedules-link");
@@ -619,7 +620,8 @@ test("item 24: the Trigger section's Schedules & triggers button (clock icon) op
   expect(Math.abs(button.x + button.width - (section.x + section.width))).toBeLessThanOrEqual(1);
   await link.click();
   await expect(page.getByTestId("screen-schedules")).toBeVisible();
-  expect(await page.evaluate(() => window.location.hash)).toBe("#/schedules");
+  expect(await page.evaluate(() => window.location.hash)).toBe("#/automations/schedule/5");
+  await expect(page.getByTestId("schedules-detail")).toBeVisible();
 });
 
 test("item 24: every provenance chip sits at its Policy row's right edge, in light and dark; captions stay beside the value", async () => {

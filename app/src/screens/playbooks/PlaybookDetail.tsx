@@ -20,6 +20,7 @@ import { Icon } from "../../components/icons";
 import type { KernelPolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import { prClaimOf, prClaimText } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import { UsageBadge } from "../../components/UsageBadge";
+import { triggerHash } from "../automations/route";
 import { navigate, when } from "../chat/model";
 import type { WriteOutcome } from "../chat/model";
 import {
@@ -56,6 +57,7 @@ import {
   triggerText,
   valueOrNotSet,
 } from "./model";
+import { playbookStart } from "../automations/rows";
 import type { Read } from "./useHistory";
 import { type Notice, type PlaybookActions, PlaybookCrumb, PlaybookSwitch, RunStatus, SetBy, Skeleton, TurnOnNote, isArchived } from "./parts";
 import { LoadingLine } from "../../components/Loader/Loader";
@@ -125,6 +127,7 @@ function PolicyRow({ label, value, setBy, mono = false, note, title }: { readonl
 const READ_RUNS: ReadStep = { action: "Read the playbook's runs", request: "GET /playbooks/:id/runs" };
 
 function RunsSection({ playbookId, runs }: { readonly playbookId: number; readonly runs: Read<readonly PlaybookRun[]> }) {
+  const [all, setAll] = useState(false);
   if (runs.data === undefined) {
     return (
       <section className="pb-block" aria-labelledby="pb-h-runs" data-testid={IDS.runs}>
@@ -133,7 +136,7 @@ function RunsSection({ playbookId, runs }: { readonly playbookId: number; readon
       </section>
     );
   }
-  const shown = runs.data.slice(0, RECENT_RUNS);
+  const shown = all ? runs.data : runs.data.slice(0, RECENT_RUNS);
   return (
     <section className="pb-block" aria-labelledby="pb-h-runs" data-testid={IDS.runs}>
       <h3 id="pb-h-runs">Recent runs</h3>
@@ -164,10 +167,22 @@ function RunsSection({ playbookId, runs }: { readonly playbookId: number; readon
                   {runWhyText(run, when)}
                 </span>
               )}
+              {run.session === null ? null : (
+                <a className="pb-link" href={`#/sessions/${run.session}`} aria-label={`Open session #${run.session}`}>
+                  {`Session #${run.session}`}
+                </a>
+              )}
             </li>
           ))}
         </ul>
       )}
+      {runs.data.length > shown.length ? (
+        <div>
+          <Button variant="ghost" size="row" onClick={() => setAll(true)}>
+            {`Show ${runs.data.length - shown.length} older`}
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -328,6 +343,7 @@ export function PlaybookDetail({
   const archived = isArchived(playbook);
   const state = stateOf(playbook);
   const on = isOn(playbook);
+  const watch = trigger?.watch;
   const nextFire = playbook.next_fire_at ?? trigger?.next_fire_at ?? null;
   const runBusy = actions.pending === `run:${playbook.id}`;
   return (
@@ -412,17 +428,46 @@ export function PlaybookDetail({
           <div className="pb-sech">
             <h3 id="pb-h-trigger">Trigger</h3>
             <span className="pb-spacer" />
-            <Button variant="ghost" size="row" data-testid={IDS.schedulesLink} icon={<Icon name="clock" className="pb-glyph" />} onClick={() => navigate(SCHEDULES_HASH)}>
+            <Button variant="ghost" size="row" data-testid={IDS.schedulesLink} icon={<Icon name="clock" className="pb-glyph" />} onClick={() => navigate(trigger === undefined ? SCHEDULES_HASH : triggerHash(trigger.id))}>
               Schedules &amp; triggers
             </Button>
           </div>
           <dl className="pb-kv">
-            <dt>Fires on</dt>
-            <dd>{triggerText(trigger, playbook)}</dd>
-            <dt>Next fire</dt>
+            {watch === undefined ? (
+              <>
+                <dt>Fires on</dt>
+                <dd>
+                  {playbookStart(trigger, playbook, new Date())}
+                  {trigger === undefined ? null : <span className="pb-cap pb-raw">{triggerText(trigger, playbook)}</span>}
+                </dd>
+              </>
+            ) : (
+              <>
+                <dt>Starts when</dt>
+                <dd>{safe(watch.waits)}</dd>
+                <dt>What counts</dt>
+                <dd>{safe(watch.counts)}</dd>
+                <dt>When it looks</dt>
+                <dd>{safe(watch.looks)}</dd>
+              </>
+            )}
+            <dt>{watch === undefined ? "Next fire" : "Next look"}</dt>
             <dd className="pb-tn">{nextFire === null ? "not scheduled" : when(nextFire)}</dd>
-            <dt>Last result</dt>
-            <dd>{trigger === undefined ? "none" : lastResultWords(trigger.last_result)}</dd>
+            {watch === undefined ? (
+              <>
+                <dt>Last result</dt>
+                <dd>{trigger === undefined ? "none" : lastResultWords(trigger.last_result)}</dd>
+              </>
+            ) : (
+              <>
+                <dt>Last look</dt>
+                <dd data-testid={IDS.lastLook} data-failed={watch.failed ? "true" : undefined}>
+                  {watch.looked_at === null ? "It hasn't looked yet." : `${when(watch.looked_at)}. ${watch.failed ? "It failed. " : ""}${safe(watch.found ?? "")}`}
+                </dd>
+                <dt>Last start</dt>
+                <dd className="pb-tn">{watch.started_at === null ? "none yet" : when(watch.started_at)}</dd>
+              </>
+            )}
             <dt>Owner</dt>
             <dd data-testid={IDS.owner}>
               {owner === undefined ? (

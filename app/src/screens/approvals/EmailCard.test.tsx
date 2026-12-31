@@ -59,7 +59,7 @@ describe("on the Approvals screen", () => {
     const payload = { note: "not_reached", why: "Google hadn't allowed Studio to send from this mailbox yet.", reason: { case: needs, step: "sign_in" } };
     mount(emailApproval(420, {}, { email_needs: needs }));
     expect((await screen.findByTestId("email-band")).textContent).toContain(words);
-    expect(screen.getByTestId("email-from").textContent).toBe("Goes from owner@example.test");
+    expect(screen.getByTestId("email-from").textContent).toBe("Goes from owner@example.test Gmail");
     cleanup();
     mount(emailApproval(421, payload));
     const band = (await screen.findByTestId("email-band")).textContent;
@@ -71,7 +71,7 @@ describe("on the Approvals screen", () => {
     const { posts, opened } = mount(emailApproval());
     const card = await screen.findByTestId("email-card");
     expect(screen.getByTestId("approval-action").textContent).toBe("Send this email?");
-    expect(card.firstElementChild?.textContent).toBe("Goes from owner@example.test");
+    expect(card.firstElementChild?.textContent).toBe("Goes from owner@example.test Gmail");
     expect(card.textContent).toContain("Wrong address? Choose “Don't send” and tell Wright which mailbox to use. Only you can answer this.");
     expect(document.body.textContent).toContain("From owner@example.test · ");
     expect([...card.querySelectorAll("dt")].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`)).toEqual(["From: owner@example.test", "To: maya@example.org", "Cc: accounts@example.org", "Bcc: Nobody", "Subject: Re: Invoice 1182"]);
@@ -244,6 +244,20 @@ describe("on the Approvals screen", () => {
       fireEvent.click(screen.getByText("Open Sent in Gmail"));
       expect(opened).toEqual([SENT_URL]);
     }
+  });
+
+  it("found in Sent after \"It wasn't\": says that nothing went out now (D320)", async () => {
+    const words = "It was sent: Studio found it in your Sent folder. Nothing was sent again.";
+    const doubt = emailApproval(412, { stage: "unknown", unknown_why: "dropped", account: { kind: "yahoo", slot: "00000001" } });
+    mount(doubt, decidedEmail("sent", words, { payload: doubt.payload, status: "denied", decision: "deny" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^It wasn't/ }));
+    await waitFor(() => expect(screen.getByTestId("email-card").textContent).toContain(words));
+    expect(screen.getByTestId("email-card").textContent).not.toContain("Yahoo Mail accepted it");
+  });
+
+  it("says that an empty Sent folder at Yahoo proves nothing (D320)", async () => {
+    mount(emailApproval(1, { stage: "unknown", unknown_why: "dropped", account: { kind: "yahoo", slot: "00000001" } }));
+    expect((await screen.findByTestId("email-card")).textContent).toContain("If it isn't there, it may have been sent all the same. Ask the person before you send it again.");
   });
 });
 

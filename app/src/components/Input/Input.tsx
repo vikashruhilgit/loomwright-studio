@@ -100,7 +100,7 @@ function ChevronGlyph() {
 export interface TextFieldProps extends FieldTextProps, Omit<ComponentPropsWithRef<"input">, "id" | "type" | "children"> {
   readonly variant?: "text" | "search";
   /** The text variant's input type; the search variant is always `type="search"`. */
-  readonly type?: "text" | "email" | "url" | "password" | "number";
+  readonly type?: "text" | "email" | "url" | "password" | "number" | "time";
   /** Search only: replaces the built-in leading search glyph. */
   readonly icon?: ReactNode;
   /** Search only: the trailing shortcut hint, for example "/". */

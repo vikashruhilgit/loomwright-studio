@@ -19,6 +19,7 @@ import { WebSocketServer } from "ws";
 import type { WebSocket } from "ws";
 import type {
   AuditResponse,
+  AutomationStartsResponse,
   BudgetUsageResponse,
   ConnectorReposResponse,
   BrowserTasksResponse,
@@ -44,6 +45,7 @@ import type {
   ThreadRenameResponse,
   ThreadStartFreshResponse,
   ThreadSummarizeResponse,
+  AutomationHistoryResponse,
   TokenLimitsResponse,
   TriggerFiresResponse,
   ProjectCopiesResponse,
@@ -170,6 +172,7 @@ const DEFAULT_ROUTES: Partial<Record<RouteKey, FixtureRoute>> = {
   "GET /gateway/telegram": () => ({ status: 200, body: cannedTelegram() }),
   "GET /status": () => ({ status: 200, body: cannedStatus() }),
   "GET /browser/tasks": () => ({ status: 200, body: { running: null, tasks: [] } satisfies BrowserTasksResponse }),
+  "GET /automations/starts": () => ({ status: 200, body: { sources: ["github.pulls", "jira.issues", "clickup.tasks"] } satisfies AutomationStartsResponse }),
   "GET /connectors": () => ({ status: 200, body: { connectors: [] } satisfies ConnectorsResponse }),
   "GET /connectors/github/repos": () => ({ status: 200, body: { repos: [], verified_at: null } satisfies ConnectorReposResponse }),
   "GET /workspaces/copies": () => ({ status: 200, body: { connected: false, projects: [] } satisfies ProjectCopiesResponse }),
@@ -207,6 +210,7 @@ const DEFAULT_ROUTES: Partial<Record<RouteKey, FixtureRoute>> = {
   "GET /playbooks/:id/runs": () => ({ status: 200, body: { runs: [], next_before: null } satisfies PlaybookRunsResponse }),
   "GET /playbooks/:id/versions": () => ({ status: 200, body: { versions: [] } satisfies PlaybookVersionsResponse }),
   "GET /schedule": () => ({ status: 200, body: { entries: [] } satisfies ScheduleResponse }),
+  "GET /automations/history": () => ({ status: 200, body: { rows: [], newest: null, next_before: null } satisfies AutomationHistoryResponse }),
   "GET /triggers/:id/fires": () => ({ status: 200, body: { fires: [], next_before: null } satisfies TriggerFiresResponse }),
   "GET /memory": () => ({ status: 200, body: { agents: [], shared: [] } satisfies MemoryTreeResponse }),
   // An empty file at the path asked for (the hash is SHA-256 of the empty text).

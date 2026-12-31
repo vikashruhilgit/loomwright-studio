@@ -1301,7 +1301,8 @@ function ApprovalDetail({
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
       {access === undefined ? null : <AccessRequestCard request={access} />}
       {email === undefined ? null : <EmailCard api={api} approval={a} email={email} />}
-      {email !== undefined && a.email_send?.outcome === "sent" ? (
+      {/* Yahoo documents no address for a folder or a draft, so its cards say where to look instead (D320). */}
+      {email !== undefined && email.service === "gmail" && a.email_send?.outcome === "sent" ? (
         <div className="approvals-actions">
           <OpenInGmail api={api} url={gmailPageIn(email.mailbox)}>
             Open Sent in Gmail
@@ -1402,7 +1403,7 @@ function ApprovalDetail({
             <Button variant="danger" kbd="D" aria-keyshortcuts="D" loading={busyOn("deny")} disabled={off("deny")} onClick={() => onDecide("deny")}>
               {questions !== undefined ? "Decline" : held !== undefined ? held.deny : "Deny"}
             </Button>
-            {email === undefined ? null : email.stage === "unknown" ? (
+            {email === undefined || email.service === "yahoo" ? null : email.stage === "unknown" ? (
               <OpenInGmail api={api} url={gmailPageIn(email.mailbox)}>
                 Open Sent in Gmail
               </OpenInGmail>

@@ -1,6 +1,6 @@
-// Gmail's pane (D226, `docs/design/mockups/gmail-accounts.html`): one row in Integrations' list, and every account inside it.
-// With none, the first connect; with one, its page as it always was, with a line to add another; with more (or one and a
-// setup that was begun), a list of the accounts, one open at a time, each with its own ticks, sign-in and Disconnect. Every
+// The Email pane (D226, D320, `docs/design/mockups/gmail-accounts.html`; Yahoo's drawing is linked in `docs/DESIGN.md`): one row in Integrations' list, and
+// every account inside it, at Gmail and at Yahoo. With none, the choice of the service; with one Gmail, its page as it always
+// was, with a line to add another; with more (or one and a setup that was begun, or a Yahoo account), a list of the accounts, one open at a time, each with its own ticks, sign-in and Disconnect. Every
 // request names its account by the row's number, never by its address, and a sign-in that is running shows on its own
 // account's page only (`scopedTo`).
 //
@@ -13,16 +13,18 @@ import type { McpConnection, McpFormerAccount, McpSetup, McpTarget } from "../..
 import { Button } from "../../components/Button/Button";
 import { navigation, useKept } from "../../shell/navigation";
 import { type GmailSetup, OneStepLeft, useGmailRemoval, useGmailSetup } from "./GmailSetup";
-import { gmailAccountFromHash } from "./gmail-link";
+import { gmailAccountFromHash, isMail } from "./gmail-link";
 import { AddAccount, Connected, DisconnectNotes, type McpConnectProps, type McpController, ONLY, ServicePane, inProgress, sameTarget, scopedTo, useDisconnect } from "./McpConnect";
-import { INTEGRATIONS_TEST_IDS as IDS, mcpAccountsOf, mcpRowOf, mcpStateOf, mcpUse, peopleText } from "./model";
+import { INTEGRATIONS_TEST_IDS as IDS, mailAccountsOf, mcpAccountsOf, mcpRowOf, mcpStateOf, mcpUse, peopleText } from "./model";
 import { CheckGlyph, ChevronGlyph, ServiceTile, WarnGlyph } from "./parts";
+import { BackToAccounts, ChooseService, PasswordsLeft, YahooSetup, YahooStopped, type YahooSteps, useYahooDisconnect } from "./YahooSetup";
+import { FailureLine } from "../../components/Failure/Failure";
 import "./integrations.css";
 
 // ---- Which account is open ---------------------------------------------------------------------------------
 
-/** An account's number, or the one being added; `null` is none, `undefined` whichever needs the owner, else the first. */
-type Open = number | "new" | null | undefined;
+/** An account's number, or the Gmail being added (`new`); `choose` asks which service one more is at, `gmail` is a first Gmail's start page and `yahoo` Yahoo's steps; `null` is none, `undefined` whichever needs the owner, else the first. */
+type Open = number | "new" | "choose" | "gmail" | "yahoo" | null | undefined;
 
 interface Place {
   readonly open: Open;
@@ -37,12 +39,12 @@ export interface GmailPlace extends Place {
 /** Where a link to account `id` lands: on it, on the same address connected again under another number, or on the word that it is gone. */
 export function gmailLinkPlace(id: number, accounts: readonly McpConnection[], former: readonly McpFormerAccount[]): Place {
   if (accounts.some((row) => row.id === id)) return { open: id };
-  const address = former.find((account) => account.kind === "gmail" && account.id === id)?.account_address;
+  const address = former.find((account) => isMail(account.kind) && account.id === id)?.account_address;
   const again = address === undefined ? undefined : accounts.find((row) => row.account_address?.toLowerCase() === address.toLowerCase());
   return again?.id === undefined ? { open: undefined, gone: address ?? "" } : { open: again.id };
 }
 
-/** The open account, kept with the screen's step in the history; a link sets it once the connections are read. `onLink` shows Gmail's pane. */
+/** The open account, kept with the screen's step in the history; a link sets it once the connections are read. `onLink` shows the Email pane. */
 export function useGmailPlace({ accounts, former, ready, onLink }: { readonly accounts: readonly McpConnection[]; readonly former: readonly McpFormerAccount[]; readonly ready: boolean; readonly onLink: () => void }): GmailPlace {
   const [place, setPlace] = useKept<Place>("integrations:gmail-account", { open: undefined });
   const [asked, setAsked] = useState<number | undefined>(undefined);
@@ -92,11 +94,15 @@ const keyOf = (row: McpConnection): number => row.id ?? 0;
 
 export interface GmailPaneProps extends Omit<McpConnectProps, "kind" | "row"> {
   readonly place: GmailPlace;
+  readonly former: readonly McpFormerAccount[];
+  readonly yahoo: YahooSteps;
 }
 
 export function GmailPane(props: GmailPaneProps) {
   const { api, rows, place, controller, roster, offline, onChanged } = props;
   const accounts = mcpAccountsOf(rows, "gmail");
+  const all = mailAccountsOf(rows);
+  const { yahoo } = props;
   const { open, gone, go } = place;
   const forNew = scopedTo(controller, newTarget(accounts, controller));
   const gmailKept = { ...props.gmailKept, setup: begunSetup(props.gmailKept.setup, accounts) };
@@ -119,14 +125,14 @@ export function GmailPane(props: GmailPaneProps) {
   useEffect(() => {
     if (now === undefined && !retyping) resetAgain();
   }, [now, retyping, resetAgain]);
-  const alone = accounts.length === 1 ? accounts[0] : undefined;
+  const alone = all.length === 1 ? accounts[0] : undefined;
   const own = signingIn ?? (retyping ? accounts.find((row) => keyOf(row) === last) : undefined);
 
   const first = mcpRowOf(rows, "gmail");
-  const disconnect = useDisconnect({ api, kind: "gmail", rows, accounts: accounts.length > 0 || first === undefined ? accounts : [first], controller, setup, roster, onChanged });
+  const disconnect = useDisconnect({ api, kind: "gmail", rows, accounts: accounts.length > 0 || first === undefined ? all : [...all, first], controller, setup, roster, onChanged });
 
   // One more account than before: it is the one just signed in to, so its page opens and the steps are over.
-  const ids = accounts.map(keyOf).join(",");
+  const ids = all.map(keyOf).join(",");
   const known = useRef<string | undefined>(undefined);
   const { reset: resetSetup } = setup;
   useEffect(() => {
@@ -135,8 +141,12 @@ export function GmailPane(props: GmailPaneProps) {
     known.current = ids;
     const added = before === undefined ? undefined : ids.split(",").find((id) => id !== "" && !before.includes(id));
     if (added === undefined) return;
-    resetSetup();
+    if (accounts.some((row) => String(keyOf(row)) === added)) resetSetup();
+    // The owner is setting up another address by now: that page, and what is typed there, stays.
+    const typing = open === "yahoo" ? yahoo.steps.address.trim().toLowerCase() : "";
+    if (typing !== "" && all.find((row) => String(keyOf(row)) === added)?.account_address?.toLowerCase() !== typing) return;
     go(Number(added));
+    // `accounts` is as old as `ids`.
   }, [ids, props.hasData, go, resetSetup]);
 
   // The button that began a setup is gone: the keyboard goes to the first field.
@@ -156,54 +166,157 @@ export function GmailPane(props: GmailPaneProps) {
   const begun = steps.open && steps.keyKept && (gmailKept.setup !== null || forNew.attempt !== undefined);
   // Left at Google's page, with nothing to say but the two ways on: that fits in the list of accounts.
   const parked = begun && steps.said && forNew.attempt === undefined && (gmailKept.setup?.signed_in_as ?? null) === null;
-  const needs = accounts.find((row) => mcpStateOf(row) === "expired") ?? accounts[0];
-  const usual: Open = gone !== undefined ? null : inProgress(forNew.attempt) ? "new" : needs === undefined ? null : keyOf(needs);
-  const still = open === "new" ? steps.open : typeof open === "number" ? accounts.some((row) => keyOf(row) === open) : open === null;
+  const needs = all.find((row) => mcpStateOf(row) === "expired") ?? all[0];
+  // Nothing is connected: Gmail's setup when one is going on, else the choice of the service.
+  const gmailGoes = steps.open || forNew.attempt !== undefined || gmailKept.pending;
+  const usual: Open = gone !== undefined && all.length > 0 ? null : inProgress(forNew.attempt) ? "new" : needs === undefined ? (gmailGoes ? "gmail" : "choose") : keyOf(needs);
+  const still = open === "new" ? steps.open : typeof open === "number" ? all.some((row) => keyOf(row) === open) : all.length === 0 ? open === "yahoo" || open === "choose" || open === "gmail" : open !== undefined && open !== "gmail";
   const shown = still ? open : usual;
 
-  const lost = gone === undefined ? undefined : <Gone address={gone} any={accounts.length > 0} />;
+  const former = props.former.filter((account) => account.kind === "yahoo");
+  const [said, setSaid] = useState<{ readonly id: number; readonly text: string } | undefined>(undefined);
+  const refused = useYahooDisconnect({
+    api,
+    accounts: all,
+    roster,
+    onGone: () => {
+      setSaid(undefined);
+      go(undefined);
+      onChanged();
+    },
+  });
+  /** Above the accounts, whichever page of them is shown. */
+  const top = (
+    <>
+      {gone === undefined ? null : <Gone address={gone} any={all.length > 0} />}
+      {refused.notice === undefined ? null : (
+        <FailureLine report={refused.notice.report}>
+          <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.mcpNotice}>
+            {refused.notice.text}
+          </p>
+        </FailureLine>
+      )}
+      <PasswordsLeft api={api} former={former} offline={offline} onChanged={onChanged} />
+    </>
+  );
+  const notes = <DisconnectNotes api={api} kind="gmail" disconnect={disconnect} quiet={attempt !== undefined || accounts.some((row) => row.account_address === disconnect.untold)} />;
   const shared = { ...props, kind: "gmail" as const, disconnect, gmailKept };
-  if (accounts.length === 0) return <ServicePane {...shared} row={first} controller={forNew} setup={setup} others={accounts} top={lost} />;
-  if (shown === "new" && !parked) return <ServicePane {...shared} row={undefined} controller={forNew} setup={setup} others={accounts} onAccounts={() => go(needs === undefined ? null : keyOf(needs))} />;
+  const back = () => go(needs === undefined ? "choose" : keyOf(needs));
+  const around = (state: string, children: ReactNode) => (
+    <div className="integrations-detail" aria-label="Email" data-testid={IDS.mcp} data-kind="email" data-state={state}>
+      {children}
+    </div>
+  );
+  if (!props.hasData) return <ServicePane {...shared} row={first} controller={forNew} setup={setup} others={all} />;
+  if (shown === "yahoo") {
+    return around(
+      "yahoo",
+      <>
+        <BackToAccounts onBack={back} />
+        <YahooSetup
+          api={api}
+          setup={yahoo}
+          taken={all.flatMap((row) => (row.kind === "yahoo" && mcpStateOf(row) === "connected" && typeof row.account_address === "string" ? [row.account_address] : []))}
+          offline={offline}
+          onLeave={back}
+          onConnected={(row, renewed, here) => {
+            setSaid({ id: keyOf(row), text: renewed ? "Connected again, with the same ticks." : "Connected. Nobody can use it until you tick them." });
+            if (here && all.some((account) => keyOf(account) === row.id)) go(row.id);
+            onChanged();
+          }}
+        />
+      </>,
+    );
+  }
+  if (shown === "choose") {
+    const gmail = () => {
+      // A setup that was begun is opened where it was left, never started over.
+      if (all.length === 0) go("gmail");
+      else if (begun) go("new");
+      else add();
+    };
+    return around(
+      "choose",
+      <>
+        {notes}
+        {all.length > 0 ? null : top}
+        {all.length > 0 ? <BackToAccounts onBack={back} /> : null}
+        <ChooseService
+          gmailBegun={begun}
+          disabled={offline}
+          onGmail={gmail}
+          onYahoo={() => {
+            yahoo.begin();
+            go("yahoo");
+          }}
+        />
+        {disconnect.question}
+      </>,
+    );
+  }
+  if (all.length === 0) return <ServicePane {...shared} row={first} controller={forNew} setup={setup} others={all} top={top} onAccounts={gmailGoes ? undefined : () => go("choose")} />;
+  if (shown === "new" && !parked) return <ServicePane {...shared} row={undefined} controller={forNew} setup={setup} others={accounts} onAccounts={back} />;
   const page = alone !== undefined && !begun && gone === undefined ? alone : own;
   if (page !== undefined) {
-    return <ServicePane {...shared} row={page} controller={scopedTo(controller, targetOf(page))} setup={again} others={accounts.filter((row) => row !== page)} onAdd={page === alone && !begun ? add : undefined} />;
+    return <ServicePane {...shared} row={page} controller={scopedTo(controller, targetOf(page))} setup={again} others={all.filter((row) => row !== page)} top={top} onAdd={page === alone && !begun ? () => go("choose") : undefined} />;
   }
 
-  const count = `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"} connected${begun ? ", 1 being set up" : ""}`;
+  const count = `${all.length} ${all.length === 1 ? "account" : "accounts"} connected${begun ? ", 1 being set up" : ""}`;
   const toggle = (key: number | "new") => () => go(shown === key ? null : key);
   return (
-    <div className="integrations-detail" aria-label="Gmail" data-testid={IDS.mcp} data-kind="gmail" data-state="accounts">
-      <DisconnectNotes api={api} kind="gmail" disconnect={disconnect} quiet={attempt !== undefined || accounts.some((row) => row.account_address === disconnect.untold)} />
+    <div className="integrations-detail" aria-label="Email" data-testid={IDS.mcp} data-kind="email" data-state="accounts">
+      {notes}
       <div className="integrations-dhead">
-        <ServiceTile service="gmail" size="big" />
+        <ServiceTile service="email" size="big" />
         <h2>
-          Gmail
+          Email
           <span className="integrations-account">{count}</span>
         </h2>
       </div>
-      {lost}
+      {top}
       <div className="integrations-accounts" data-testid={IDS.gmailAccounts}>
-        {accounts.map((row) => {
+        {all.map((row) => {
           const key = keyOf(row);
-          const use = mcpUse(roster, "gmail", row);
+          const use = mcpUse(roster, row.kind, row);
           const ended = mcpStateOf(row) === "expired";
           const idle = use !== undefined && !use.unsure && use.users.length === 0;
-          const text = ended ? "Needs reconnecting" : use === undefined || (use.users.length === 0 && use.unsure) ? "Connected" : idle ? "Nobody can use it yet" : `${peopleText(use.users, use.total)} can use it`;
+          const text = ended ? (row.kind === "yahoo" ? "Needs a new password" : "Needs reconnecting") : use === undefined || (use.users.length === 0 && use.unsure) ? "Connected" : idle ? "Nobody can use it yet" : `${peopleText(use.users, use.total)} can use it`;
           return (
-            <Account key={key} title={row.account_address ?? "Unknown account"} text={text} tone={ended ? "danger" : idle ? "waiting" : "ok"} open={shown === key} onToggle={toggle(key)}>
-              <AccountBody {...props} row={row} expired={ended} onDisconnect={() => disconnect.ask(row)} />
+            <Account key={key} title={row.account_address ?? "Unknown account"} via={MAIL_TAG[row.kind === "yahoo" ? "yahoo" : "gmail"]} text={text} tone={ended ? "danger" : idle ? "waiting" : "ok"} open={shown === key} onToggle={toggle(key)}>
+              {said?.id === key && !ended ? (
+                <p className="integrations-notice" role="status" data-testid={IDS.emailSaid}>
+                  {said.text}
+                </p>
+              ) : null}
+              {row.kind === "yahoo" ? (
+                <>
+                  {ended ? (
+                    <YahooStopped
+                      row={row}
+                      offline={offline}
+                      onRenew={() => {
+                        yahoo.begin(row);
+                        go("yahoo");
+                      }}
+                    />
+                  ) : null}
+                  <Connected api={api} kind="yahoo" row={row} expired={ended} offline={offline} busy={false} controller={controller} roster={roster} rosterError={props.rosterError} several={{ onDisconnect: () => refused.ask(row) }} />
+                </>
+              ) : (
+                <AccountBody {...props} row={row} expired={ended} onDisconnect={() => disconnect.ask(row)} />
+              )}
             </Account>
           );
         })}
         {begun ? (
-          <Account title={steps.address === "" ? "Unknown account" : steps.address} text={inProgress(forNew.attempt) ? "Waiting for you in the browser" : "Setup not finished"} tone="waiting" open={shown === "new"} onToggle={toggle("new")}>
-            <Parked {...props} gmailKept={gmailKept} setup={setup} controller={forNew} others={accounts} failed={disconnect.setNotice} />
+          <Account title={steps.address === "" ? "Unknown account" : steps.address} via={MAIL_TAG.gmail} text={inProgress(forNew.attempt) ? "Waiting for you in the browser" : "Setup not finished"} tone="waiting" open={shown === "new"} onToggle={toggle("new")}>
+            <Parked {...props} gmailKept={gmailKept} setup={setup} controller={forNew} others={all} failed={disconnect.setNotice} />
           </Account>
         ) : null}
       </div>
-      {begun ? null : <AddAccount onAdd={add} disabled={offline} />}
+      <AddAccount onAdd={() => go("choose")} disabled={offline} />
       {disconnect.question}
+      {refused.question}
     </div>
   );
 }
@@ -219,7 +332,10 @@ function Gone({ address, any }: { readonly address: string; readonly any: boolea
   );
 }
 
-function Account({ title, text, tone, open, onToggle, children }: { readonly title: string; readonly text: string; readonly tone: "ok" | "waiting" | "danger"; readonly open: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
+/** The service an account is at, beside its address. */
+export const MAIL_TAG = Object.freeze({ gmail: "Gmail", yahoo: "Yahoo" });
+
+function Account({ title, via, text, tone, open, onToggle, children }: { readonly title: string; readonly via: string; readonly text: string; readonly tone: "ok" | "waiting" | "danger"; readonly open: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
   const id = useId();
   return (
     <section className="integrations-acc" data-open={open} data-testid={IDS.gmailAccountRow}>
@@ -227,7 +343,7 @@ function Account({ title, text, tone, open, onToggle, children }: { readonly tit
         <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>
           <ChevronGlyph />
           <span>
-            <b>{title}</b>
+            <b>{title}</b> <span className="integrations-via">{via}</span>
             <span className="integrations-acc-line" data-tone={tone}>
               {tone === "ok" ? <CheckGlyph /> : <WarnGlyph />}
               {text}
