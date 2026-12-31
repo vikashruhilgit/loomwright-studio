@@ -393,6 +393,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/reopen", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
+  { method: "POST", path: "/loomwright/workspaces/:id/requirements/mark-done", origin: "d322" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
@@ -2391,6 +2392,43 @@ export interface MemoryDeleteResponse {
   readonly backup: string;
 }
 
+// ---- D322: take back a message, cancel a wake-up, delete a trigger, restore a skill ----------------------------------
+
+/** `200`: the message will not be answered. Its words, the message it answered and what it pointed at go back to the box. */
+export interface MessageTakeBackResponse {
+  readonly message_id: number;
+  readonly text: string;
+  readonly continues: number | null;
+  /** Each with the agent of its thread. */
+  readonly references: readonly (AskReference & { readonly agent: string })[];
+}
+
+/** `200`: Loomwright marked the item done. `problem`: marked in the checkout but not published, with why; the same press publishes it again. */
+export interface RequirementMarkDoneResponse {
+  readonly path: string;
+  readonly problem: string | null;
+}
+
+/** `path` is the kept copy (`MemoryDeleteResponse.backup`); `replace_hash` the hash of the newer file the owner agreed to replace. */
+export interface MemoryRestoreBody {
+  readonly path: string;
+  readonly replace_hash?: string;
+}
+
+/** `200`: the skill is back at `path`; the copy stays, and `backup` is the copy of a file it replaced. */
+export interface MemoryRestoreResponse {
+  readonly path: string;
+  readonly restored: true;
+  readonly backup?: string;
+}
+
+/** `409`: a file of that name exists now. Nothing was restored. */
+export interface MemoryNewerFileError extends ApiError {
+  readonly error: "newer_file";
+  readonly path: string;
+  readonly current_hash: string;
+}
+
 // ---- Phase 7 item 07: GET /budget/usage and GET /audit -----------------------------------
 
 export interface BudgetUsageQuery {
@@ -3187,6 +3225,7 @@ export interface ContractRouteMap {
   "POST /loomwright/requirement-threads/:id/add": Route<NoQuery, RequirementAddBody, RequirementAddResponse>;
   "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
   "POST /loomwright/requirement-threads/:id/reopen": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
+  "POST /loomwright/workspaces/:id/requirements/mark-done": Route<NoQuery, { readonly path: string; readonly pr: number }, RequirementMarkDoneResponse>;
   "POST /loomwright/requirement-threads/:id/close-drafts": Route<NoQuery, RequirementCloseDraftsBody, RequirementCloseDraftsResponse>;
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
   "PUT /loomwright/workspaces/:id/ai-routing": Route<NoQuery, AiRoutingSaveBody, AiRoutingWriteResponse>;

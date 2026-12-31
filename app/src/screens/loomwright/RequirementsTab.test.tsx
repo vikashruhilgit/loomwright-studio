@@ -402,10 +402,33 @@ describe("the groups", () => {
     mount(kernel(only([file(`${R}/a/41.md`, { facts: facts({ built_by: { number: 1258, title: "Fix it" } }) })])), {}, project([]));
     const row = await screen.findByTestId("lw-req-file");
     expect(row.getAttribute("data-built")).toBe("named");
-    expect(within(row).getByTestId("lw-req-built").textContent).toBe("PR 1258 is merged and says it builds this, so a run may find nothing left to do. Check it");
+    expect(within(row).getByTestId("lw-req-built").textContent).toBe("PR 1258 is merged and says it builds this, so a run may find nothing left to do. Check it Mark done");
     expect(within(row).getByText("Looks already built")).toBeTruthy();
     expect(paths("lw-req-ready")).toHaveLength(1);
     expect(counts()[3]).toBe("Done and abandoned 0");
+  });
+
+  it("Mark done asks first, names the PR, and says when it was marked but not published (D322)", async () => {
+    const fake = kernel(only([file(`${R}/a/41.md`, { facts: facts({ built_by: { number: 1258, title: "Fix it" } }) })]));
+    const sent: unknown[] = [];
+    let answer: object = ok({ path: `${R}/a/41.md`, problem: "closed here, but not published: the push was rejected" });
+    fake.route("POST /loomwright/workspaces/:id/requirements/mark-done", (req) => {
+      sent.push(req.body);
+      return answer as never;
+    });
+    mount(fake, {}, project([]));
+    fireEvent.click(await screen.findByTestId("lw-req-mark-done"));
+    const asked = screen.getByRole("dialog");
+    expect(asked.textContent).toContain("PR 1258");
+    expect(asked.textContent).not.toMatch(/backlog|--/);
+    expect(sent).toEqual([]);
+    fireEvent.click(within(asked).getByRole("button", { name: "Mark done" }));
+    expect((await screen.findByTestId("lw-req-mark-done-problem")).textContent).toBe(" Marked done here, but not published: the push was rejected");
+    expect(sent).toEqual([{ path: `${R}/a/41.md`, pr: 1258 }]);
+    answer = { ok: false, status: 409, body: { error: "run_live", message: "a run is working in this project; mark the item done when it has ended" } };
+    fireEvent.click(screen.getByTestId("lw-req-mark-done"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark done" }));
+    expect((await screen.findByTestId("lw-req-mark-done-failure")).textContent).toContain("a run is working in this project");
   });
 
   it("lists a finished item as done though the board is older, and an abandoned one beside it", async () => {

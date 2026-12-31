@@ -1806,6 +1806,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `Wright asked your window to open ${open === undefined ? "a screen" : placeText(open.place)}.`;
   },
   // D280: `{message, restarts}`.
+  // D322: `{workspace, path, pr, published}`.
+  requirement_marked_done: (p) => {
+    const g = reader(p);
+    return `You marked ${g("path") ?? "a requirement"} done${withText(g("pr"), ", with PR ")} as the evidence${fields(p).published === false ? "; it is not published yet" : ""}.`;
+  },
+  message_taken_back: (p) => `You took back a message to ${reader(p)("agent") ?? "an agent"} before its answer began.`,
   message_joined: (p) => `You added words to a request while Wright was on it, so Wright started again${nthTime(p)}.`,
   // D281: `{turn, restarts}`.
   requirement_joined: (p) => `You added words while the product owner was on your last ones, so it started again${nthTime(p)}.`,

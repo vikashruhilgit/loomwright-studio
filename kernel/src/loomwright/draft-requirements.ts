@@ -35,7 +35,7 @@ export const MAX_THREAD_DRAFTS = 40;
 export const COVERS_SECTION = "From drafts";
 
 /** A path Studio passes to a session's prompt or a script: no space, quote or other mark in a file name. */
-const PLAIN_PATH = /^[A-Za-z0-9._/@+-]+$/;
+export const PLAIN_PATH = /^[A-Za-z0-9._/@+-]+$/;
 
 interface Workspace {
   readonly id: number;
@@ -50,7 +50,7 @@ interface Copies {
 }
 
 /** The texts of `paths`, from both places. Never throws. */
-function copiesOf(store: Store, ws: Workspace, paths: readonly string[], walk: CheckoutWalk = walkCheckoutRequirements(ws.path)): Copies {
+export function copiesOf(store: Store, ws: Workspace, paths: readonly string[], walk: CheckoutWalk = walkCheckoutRequirements(ws.path)): Copies {
   const wanted = new Set(paths);
   const local = new Map(walk.ok ? walk.files.filter((f) => wanted.has(f.path)).map((f) => [f.path, f.text] as const) : []);
   const { read } = metaReadOf(store.dataDir, ws);
@@ -65,8 +65,8 @@ function copiesOf(store: Store, ws: Workspace, paths: readonly string[], walk: C
   }
 }
 
-const settled = (text: string | undefined): boolean => text !== undefined && ["done", "abandoned"].includes(itemStatusOf(text) ?? "");
-const metaText = (c: Copies, path: string): string | undefined => (c.meta === null || c.meta === "unreadable" ? undefined : c.meta.get(path));
+export const settled = (text: string | undefined): boolean => text !== undefined && ["done", "abandoned"].includes(itemStatusOf(text) ?? "");
+export const metaText = (c: Copies, path: string): string | undefined => (c.meta === null || c.meta === "unreadable" ? undefined : c.meta.get(path));
 
 /** The drafts the owner ticked, checked, or the first thing wrong with them. */
 export function checkDrafts(store: Store, ws: Workspace, raw: unknown): { readonly ok: true; readonly drafts: readonly string[] } | { readonly ok: false; readonly message: string } {
@@ -191,7 +191,7 @@ export type CloseDraftsRefusal = "kill_switch" | "workspace_unavailable" | "loom
 export type CloseDraftsAnswer = { readonly ok: true; readonly drafts: readonly string[]; readonly done: Promise<void> } | { readonly ok: false; readonly error: CloseDraftsRefusal; readonly message: string };
 
 /** The verdict of the `meta-publish: …` line in `out`: null when published (or there is nowhere to publish to). */
-function publishProblem(out: string): string | null {
+export function publishProblem(out: string): string | null {
   const line = out.split("\n").map((l) => l.trim().replace(/^backlog-stamp: /, "")).find((l) => l.startsWith("meta-publish: "));
   if (line === undefined) return null;
   const verdict = line.slice("meta-publish: ".length);
@@ -204,7 +204,7 @@ function publishProblem(out: string): string | null {
   return `closed here, but not published: ${oneReason(why)}`;
 }
 
-function failureOf(err: unknown): string {
+export function failureOf(err: unknown): string {
   const e = err as { killed?: unknown; stderr?: unknown; message?: unknown };
   if (e.killed === true) return "it took too long, so it was stopped";
   const line = typeof e.stderr === "string" ? e.stderr.split("\n").find((l) => l.trim() !== "") : undefined;
