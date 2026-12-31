@@ -40,7 +40,8 @@ export async function replaceFile(from: string, to: string, { windows, move, wai
       await wait(ms);
     }
   } finally {
-    if (moved) await rm(old, { force: true, maxRetries: 5, retryDelay: 50 }).catch(() => undefined);
+    // `recursive`, because without it Node tries only once.
+    if (moved) await rm(old, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => undefined);
   }
 }
 
