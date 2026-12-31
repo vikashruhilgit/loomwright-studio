@@ -390,7 +390,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       {some && listIn === id ? <SignInsBox api={api} tab={tab} button={key} onClose={closeList} onSignedOut={setSignedOut} onLost={onLost} /> : null}
       {offers ? <StayOffer key={`offer-${id}-${host}`} api={api} tab={tab} button={key} /> : null}
       <span className="vh" role="status">
-        {offers ? `Stay signed in to ${host}? The question is beside the address.` : ""}
+        {offers ? `${tab.login === undefined ? "Stay signed in to" : "Remember"} ${host}? The question is beside the address.` : ""}
       </span>
       <span className="vh" role="status">
         {signedOut === "" ? "" : `Signed out of ${signedOut}`}
