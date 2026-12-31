@@ -501,7 +501,7 @@ describe("suggestions", () => {
     expect(openSuggestion(store, env.clock.at)).toBeUndefined();
     const file = agentSettingsPath(store.dataDir, "wright");
     const json = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    writeFileSync(file, JSON.stringify({ ...json, browser: { access: "looking", sites: [], limits: { pages: 5, tokens: 50_000, pause_seconds: 1, minutes: 5 } } }));
+    writeFileSync(file, JSON.stringify({ ...json, browser: { access: "public", model: "same", limits: { pages: 5, tokens: 50_000, pause_seconds: 1, minutes: 5 } } }));
     const of: LimitOf = { scope: "browser", key: "wright" };
     const web = (outcome: string): void => void store.prepare("INSERT INTO browser_tasks (agent, task, status, outcome, tokens, model, model_by, page_limit, token_limit, pause_ms, minute_limit, started_at) VALUES ('wright', 'x', 'failed', ?, 51000, 'm', 'member', 1, 50000, 0, 1, '2026-09-20T00:00:00.000Z')").run(outcome);
     for (let i = 0; i < 5; i += 1) web("token_limit");

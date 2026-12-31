@@ -261,6 +261,14 @@ describe("the dock's unusual-use badge (D161)", () => {
     expect(b.dataset.tip).toBe('Unusual use, 2 open · "state L7 stalled" woke the coordinator 9 times');
   });
 
+  it("counts token limit messages too, names each kind, and opens the one that stands first (D327)", async () => {
+    await renderDock(withUsage({ ...usage({ open: 1, burning: 0, newest: null }), limit_messages: 2 }));
+    const b = button("Unusual use, 1 open; Token limits, 2 messages");
+    expect(b.querySelector(".dock-badge")?.textContent).toBe("3");
+    fireEvent.click(b);
+    expect(window.location.hash).toBe("#/budget/messages");
+  });
+
   it("turns red while an alert names a running session", async () => {
     await renderDock(withUsage(usage({ open: 1, burning: 1, newest: { id: 7, rule: "heavy_session", title: "Session 200 used 12,000,000 tokens", opened_at: "2026-10-22T09:00:00Z" } })));
     expect(button("Unusual use, 1 open").querySelector<HTMLElement>(".dock-badge")?.dataset.tone).toBe("danger");

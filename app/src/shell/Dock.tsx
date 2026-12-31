@@ -219,11 +219,12 @@ export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
     });
   };
 
+  // The messages stand right above the unusual use, so with both open the first of them shows both.
   const budget: readonly BudgetItem[] = [
     { tip: tokenCount === undefined ? "Tokens today" : `Tokens today · ${TOKEN_FORMAT.format(tokenCount)}`, label: "Tokens today", onClick: goBudget("tokens"), icon: <><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></> },
     { tip: weeklyLimitTip(status, usage.read.lastOk?.cap_state, now), label: "Weekly limit", onClick: goBudget("limits"), icon: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></> },
     { tip: costTip, label: "Spend at API rates", onClick: goBudget("spend"), icon: API_RATES_ICON },
-    { tip: [unusual?.tip, limitTip].filter((t) => t !== undefined).join(" · ") || (usage.read.lastOk === undefined ? "Unusual use · not read yet" : "Unusual use · nothing open"), label: [unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`, limitTip?.replace(" ·", ",")].filter((t) => t !== undefined).join("; "), onClick: goBudget(messages > 0 && unusual === undefined ? "messages" : "unusual"), badge: open === 0 ? undefined : open, badgeTone: unusual?.tone ?? (messages > 0 ? "attention" : undefined), icon: UNUSUAL_ICON },
+    { tip: [unusual?.tip, limitTip].filter((t) => t !== undefined).join(" · ") || (usage.read.lastOk === undefined ? "Unusual use · not read yet" : "Unusual use · nothing open"), label: [unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`, limitTip?.replace(" ·", ",")].filter((t) => t !== undefined).join("; "), onClick: goBudget(messages > 0 ? "messages" : "unusual"), badge: open === 0 ? undefined : open, badgeTone: unusual?.tone ?? (messages > 0 ? "attention" : undefined), icon: UNUSUAL_ICON },
   ];
 
   return (
