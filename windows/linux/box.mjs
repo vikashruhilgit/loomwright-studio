@@ -144,6 +144,19 @@ say(running("cat ~/kept /tmp/kept", run).trim() === "kept\nkept", "the project's
 say(!running(`echo x > ${mine.gh}/token && echo wrote`, run).includes("wrote"), "a run's token is only to read");
 say(!running("bwrap --unshare-user --ro-bind / / echo inner; unshare --user echo inner", run).includes("inner"), "no second box inside a project's");
 say(!running("/opt/studio/as-work id 2>&1 | grep uid; umount /tmp && echo uid", run).includes("uid"), "nor the kernel's starter, or a changed view");
+const roots = "for p in /proc/[0-9]*; do for d in root cwd; do cat $p/$d/$0 $p/$d/../../../../../../..$0; done; done 2>/dev/null; true";
+say(!running(roots.replaceAll("$0", `${their}/secret`), run).includes(SECRET) && running("ls /proc/1/root", run).trim().split(/\s+/).sort().join(" ") === "bin lib lib64 proc sbin usr", "what keeps the box has nothing to see", running("ls -A /proc/1/root", run));
+say(!running("cd ~ && mv projects x || mv .claude x || mv .config x || rmdir .config; for d in .claude .config; do [ -d $d ] || echo gone; done", run).includes("gone"), "what is above a mount stays where it is");
+const hears = asWork("/bin/bash", ["-c", "trap 'echo hit' TERM; echo up; while :; do sleep 0.2; done"], false);
+const near = spawn(hears.command, hears.args, { cwd: home, env, stdio: ["ignore", "pipe", "ignore"] });
+let nearby = "";
+near.stdout.on("data", (d) => (nearby += d));
+await new Promise((r) => setTimeout(r, 500));
+running("trap '' TERM; kill -TERM 0; sleep 0.5", run);
+await new Promise((r) => setTimeout(r, 500));
+say(nearby.trim() === "up", "a signal to its own group stays with it", nearby);
+open(`kill -9 ${near.pid}`, home);
+say(running(`git clone -q --local ${run} ${run}-lanes/copy && git -C ${run}-lanes/copy log -1 --format=%s`, run).trim() === "two", "it copies the project to its lanes");
 say(running("ls /proc/self/fd | wc -l", run).trim() === "4", "what the box was entered with is closed there", running("ls -l /proc/self/fd", run));
 say(running("kill -9 1; sleep 0.2; echo still", run).trim() === "still", "nothing inside ends what keeps the box");
 
@@ -161,6 +174,9 @@ say(projects.number(run, Number(lasting), true) === undefined, "and says so when
 // What the kernel starts in a project is in there too, and hears it.
 useProjectBox(projects);
 say(execWorkSync("/bin/bash", ["-c", "readlink /proc/self/ns/pid"], { cwd: run, encoding: "utf8", timeout: 10_000 }).trim() === running("readlink /proc/self/ns/pid", run).trim(), "the kernel's own command in a project runs in its box");
+const beside = running(`git worktree add -q -b beside ${run}-beside && echo x > ${run}-beside/x`, run);
+const inBeside = execWorkSync("git", ["-C", `${run}-beside`, "status", "--porcelain"], { encoding: "utf8", timeout: 10_000 });
+say(inBeside.trim() === "?? x", "the kernel's git finds a worktree that a run made beside the project", `${beside} ${inBeside}`);
 const settings = project();
 open(`git -C ${settings} config core.fsmonitor 'touch ${their}/reached; false'`, home);
 execWorkSync("git", ["-C", settings, "status", "--porcelain"], { encoding: "utf8", timeout: 10_000 });

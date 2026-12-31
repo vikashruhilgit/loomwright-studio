@@ -134,12 +134,12 @@ export function runningPrograms(dataDir: string, exec: typeof execWorkSync = exe
   }
   // Another numbering with no session's folder mounted: a run made it, and not Studio. One whose mounts can't be read isn't
   // asked: for a box, its own process outside speaks.
-  const speaking = [...numbering].flatMap(([pid, its]) => (its === outside || mounted.get(pid)?.size === 0 ? [pid] : []));
+  const speaking = [...numbering].flatMap(([pid, its]) => (!inProject.has(pid) && (its === outside || mounted.get(pid)?.size === 0) ? [pid] : []));
   const carried = ask(CARRY, `=${folder}(/[^/]*)?$|^${PROJECT_BOX_ENV}=1$`, ...speaking).said;
   const entering = new Set(carried.flatMap(([pid, , says]) => (says === `${PROJECT_BOX_ENV}=1` ? [pid] : [])));
   for (const [pid, , says] of carried) {
     if (!says.includes(SESSION)) continue;
-    const boxed = entering.has(pid) || inProject.has(pid);
+    const boxed = entering.has(pid);
     add(!boxed && numbering.get(pid) === outside && boxes.has(pid) ? "box" : "open", numberIn(says), boxed);
   }
   return [...found.values()];

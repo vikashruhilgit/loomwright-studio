@@ -86,9 +86,11 @@ describe("which project a place belongs to", () => {
   it("isn't changed by what a project holds", () => {
     for (const d of ["x/.git", "x-lanes/r1"]) mkdirSync(p("home/projects/a-lanes/r1/L1", d), { recursive: true });
     expect(top("home/projects/a-lanes/r1/L1/x-lanes/r1")).toBe(p(A));
-    // A project whose own name ends that way is a project.
-    git("init", "-q", p("home/projects/b-lanes"));
-    expect(top("home/projects/b-lanes")).toBe(p("home/projects/b-lanes"));
+    // Neither by what a run puts among its lanes, or in its project.
+    for (const d of ["a-lanes/.git", "a-lanes/r1/L1/.git", "a/in/.git"]) mkdirSync(p("home/projects", d), { recursive: true });
+    for (const d of ["a-lanes/r1/L1", "a-lanes", "a/in"]) expect([d, top(`home/projects/${d}`)]).toEqual([d, p(A)]);
+    git("init", "-q", p("home/projects/other-lanes"));
+    expect(top("home/projects/other-lanes")).toBe(p("home/projects/other-lanes"));
     // A worktree's file that names a folder which doesn't name it back.
     mkdirSync(p("home/projects/c"));
     writeFileSync(p("home/projects/c/.git"), `gitdir: ${p(A)}/.git/worktrees/none\n`);
@@ -170,6 +172,76 @@ describe("what a program in it gets", () => {
     rmSync(p("home/projects/a-lanes"), { recursive: true });
     symlinkSync(p("home/projects/b"), p("home/projects/a-lanes"));
     expect(() => args(p(A))).toThrow();
+  });
+});
+
+describe("a place that is only in the box", () => {
+  const own = (): string => p("home/.studio-projects", readdirSync(p("home/.studio-projects"))[0] as string);
+  it("is the project's: beside it, or among its temporary files", () => {
+    const { args, box } = boxes();
+    args(p(A));
+    mkdirSync(join(own(), "home/projects/a-sub"));
+    mkdirSync(join(own(), "home/projects/c-sub"));
+    const at = p("home/projects/a-sub");
+    expect(box.seen(at)).toBe(join(own(), "home/projects/a-sub"));
+    expect([box.seen(p(A)), box.seen(p("home/projects/c-sub"))]).toEqual([p(A), p("home/projects/c-sub")]);
+    expect([box.same(p(A), at), box.same(p("home/projects/b"), at)]).toEqual([true, false]);
+    const a = args(at);
+    expect([last(a, p(A)), a[a.indexOf("--chdir") + 1]]).toEqual(["write", at]);
+  });
+
+  it("when two projects have one of that name, is neither's", () => {
+    git("init", "-q", p("home/projects/a-b"));
+    const { args, box } = boxes();
+    for (const d of ["a", "a-b"]) args(p("home/projects", d));
+    for (const d of readdirSync(p("home/.studio-projects"))) mkdirSync(p("home/.studio-projects", d, "home/projects/a-b-1"));
+    expect(() => box.same(p(A), p("home/projects/a-b-1"))).toThrow(/more than one/);
+  });
+});
+
+describe("no box is only for a command outside every project", () => {
+  it("and an error for a folder that isn't there, or that a run can't work in", () => {
+    const { box } = boxes();
+    const wrap = (cwd: string, always = false) => box.wrap({ command: "git", args: [] }, { cwd, env: {}, always });
+    expect(wrap(p("home/.claude/plugins"))).toBeUndefined();
+    expect(() => wrap(p("home/projects/none"))).toThrow(/no folder/);
+    for (const d of ["home", "data", "."]) expect(() => wrap(p(d), true)).toThrow(/no folder that a run/);
+    boxes().args(p(A));
+    expect(() => wrap(p("home/.studio-projects"))).toThrow(/own/);
+  });
+
+  it("nor when git came to the project after something that still runs there", () => {
+    mkdirSync(p("home/projects/new"));
+    const t = boxes();
+    t.args(p("home/projects/new"));
+    t.world.numbers.set(40, 940);
+    git("init", "-q", p("home/projects/new"));
+    expect(() => t.args(p("home/projects/new"))).toThrow(/only now/);
+    t.world.numbers.delete(40);
+    expect(last(t.args(p("home/projects/new")), p("home/projects/new/.git/config"))).toBe("read");
+  });
+});
+
+describe("what a run leaves in the way", () => {
+  it("a worktree among the lanes or in another project isn't mounted by itself", () => {
+    for (const d of ["a-lanes/w", "b/w", "a/w"]) git("-C", p(A), "worktree", "add", "-q", p("home/projects", d));
+    const a = boxes().args(p(A));
+    for (const d of ["a-lanes/w", "b/w", "a/w"]) expect([d, last(a, p("home/projects", d))]).toEqual([d, undefined]);
+  });
+
+  it("the folders above a mount are mounts too", () => {
+    const a = boxes().args(p(A));
+    for (const d of ["home/projects", "home/.claude", "home/.config"]) expect([d, last(a, p(d))]).toEqual([d, "write own"]);
+    expect(a.lastIndexOf(p("home/projects"))).toBeLessThan(a.lastIndexOf(p(A)));
+  });
+
+  it("a pipe in place of a file isn't waited for", () => {
+    mkdirSync(p(A, ".git/worktrees/x"), { recursive: true });
+    execFileSync("mkfifo", [p(A, ".git/worktrees/x/gitdir")]);
+    boxes().args(p(A));
+    rmSync(p(A, ".git/config"));
+    execFileSync("mkfifo", [p(A, ".git/config")]);
+    expect(() => boxes().args(p(A))).toThrow(/ordinary/);
   });
 });
 

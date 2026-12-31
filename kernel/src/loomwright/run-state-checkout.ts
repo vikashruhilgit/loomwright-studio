@@ -19,7 +19,7 @@ import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import type { RunGateView } from "../sessions/policy.js";
 import { confinementVerdict } from "../sessions/run-confinement.js";
 import type { ConfinementRefusal, ResolvedOperand } from "../sessions/run-confinement.js";
-import { execWorkSync } from "../sessions/work-user.js";
+import { execWorkSync, seenAt } from "../sessions/work-user.js";
 
 /**
  * Where a git call runs: a checkout directory (`git -C <dir>`), or (28r) a bare repository the kernel owns, named
@@ -121,6 +121,7 @@ export function refTracksRunState(cwd: unknown, target: string): boolean {
   }
   try {
     const root = git(["rev-parse", "--show-toplevel"]).trim();
+    const seen = seenAt(root);
     for (const entry of git(["ls-tree", "-r", "-z", tree]).split("\0")) {
       const tab = entry.indexOf("\t");
       if (tab === -1) continue;
@@ -129,7 +130,7 @@ export function refTracksRunState(cwd: unknown, target: string): boolean {
       const [mode, type, blob] = entry.slice(0, tab).split(" ");
       if (type !== "blob" || (mode !== "100644" && mode !== "100755")) return true;
       const local = join(root, path);
-      if (!isRegularFile(local)) return true;
+      if (!isRegularFile(join(seen, path))) return true;
       if (git(["hash-object", "--no-filters", "--", local]).trim() !== blob) return true;
     }
     return false;
@@ -175,12 +176,12 @@ function trustedWorktree(path: string, common: string): boolean {
   const dotGit = join(path, ".git");
   let stat;
   try {
-    stat = lstatSync(dotGit);
+    stat = lstatSync(join(seenAt(path), ".git"));
   } catch {
     return false;
   }
   if (stat.isDirectory()) return sameResolved(dotGit, common);
-  const text = stat.isFile() ? regularFileText(dotGit) : undefined;
+  const text = stat.isFile() ? regularFileText(join(seenAt(path), ".git")) : undefined;
   const m = text === undefined ? null : /^gitdir: (.+)$/.exec(text.replace(/\r?\n$/, ""));
   if (m === null) return false;
   const admin = linkTarget(path, m[1] as string);

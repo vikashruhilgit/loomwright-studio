@@ -220,6 +220,9 @@ async function kernel() {
   expect("the owner's own link still works", (await api("GET", link)).status, 200);
   running.close();
   expect("the kernel stops cleanly", await step("the kernel stops", 30, () => running.ended), 0);
+  const waits = (address) => `import socket\nfor kind, at in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET, "0.0.0.0")):\n  s = socket.socket(kind); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n  try: s.bind((at, ${address})); s.listen(); print("waits")\n  except OSError as err: print(err.strerror)`;
+  expect("a session can wait at a port of its own", await closed("studio-work", ["python3", "-c", waits(0)]), "waits\nwaits");
+  expect("and not at the kernel's, now that it is gone", await closed("studio-work", ["python3", "-c", waits(port)]), "Address already in use\nAddress already in use");
 }
 
 /** On Linux: that `closed` takes the socket away and nothing else. Windows needs none for this. */

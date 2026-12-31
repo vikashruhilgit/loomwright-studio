@@ -71,7 +71,7 @@ import { projectBoxes } from "./fence/project-box.js";
 import { RunNotes } from "./fence/run-notes.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
-import { useProjectBox, workStarter } from "./sessions/work-user.js";
+import { useProjectBox, workHome, workStarter } from "./sessions/work-user.js";
 import { Store, resolveDataDir } from "./store/store.js";
 import { cardDeliveryNote, deliverCardAnswer, recoverCardDeliveries, relaySentNote, sendRelayedCardAnswer } from "./loomwright/lane-card.js";
 import { coordinatesOpenLaneRun, heldScopesOf, installOfSession } from "./loomwright/lane-view.js";
@@ -625,7 +625,14 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         },
         // D95: a run session's background command runs as a kernel step, detached from the session (`sessions/run-steps.ts`).
         runSteps: async (request) => {
-          const marker = await startRunStep(store, request, now(), undefined, (command, at) => projectBox?.wrap(command, { cwd: at.cwd, env: at.env, writes: [at.dir], always: true }) ?? runNotes?.wrap(command, at));
+          const marker = await startRunStep(store, request, now(), undefined, (command, at) => {
+            if (projectBox === undefined) return runNotes?.wrap(command, at);
+            // The folder is what the session's own process says, and something else in the box could speak for it.
+            const of = store.prepare<[number], { cwd: string | null }>("SELECT cwd FROM sessions WHERE id = ?").get(at.sessionId)?.cwd;
+            if (of == null || !projectBox.same(of, at.cwd)) throw new Error("this folder isn't the session's project");
+            const boxed = projectBox.wrap(command, { cwd: at.cwd, env: at.env, writes: [at.dir], always: true });
+            return boxed === undefined ? undefined : { ...boxed, from: workHome() };
+          });
           return { step: marker.step, denyText: runStepDenyText(marker) };
         },
         // D197: which effort levels a session's model takes, from the model list already read (none read: the CLI decides).

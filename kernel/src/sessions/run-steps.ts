@@ -115,7 +115,7 @@ export interface RunStepRequest {
 }
 
 /** Puts the project's box around a step (D321), or on a Mac the notes about what the fence would refuse (D235); `undefined` starts it as it is. */
-export type NoteStep = (command: { readonly command: string; readonly args: readonly string[] }, at: { readonly sessionId: number; readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly dir: string }) => { readonly command: string; readonly args: readonly string[] } | undefined;
+export type NoteStep = (command: { readonly command: string; readonly args: readonly string[] }, at: { readonly sessionId: number; readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly dir: string }) => { readonly command: string; readonly args: readonly string[]; readonly from?: string } | undefined;
 
 /** The process side of a step, injected by the tests. */
 export interface RunStepProcs {
@@ -147,8 +147,9 @@ export async function startRunStep(store: Store, request: RunStepRequest, now: D
   let pid: number;
   try {
     const plain = { command: "/bin/bash", args: ["-c", WRAPPER, "run-step", request.command, exit] };
-    const noted = note?.(plain, { sessionId: request.sessionId, cwd: request.cwd, env: request.env, dir }) ?? plain;
-    pid = procs.spawnDetached(noted.args, request.cwd, request.env, fd, noted.command);
+    const noted = note?.(plain, { sessionId: request.sessionId, cwd: request.cwd, env: request.env, dir }) ?? { ...plain, from: undefined };
+    // A box is entered from elsewhere: the folder may be only in there.
+    pid = procs.spawnDetached(noted.args, noted.from ?? request.cwd, request.env, fd, noted.command);
   } finally {
     closeSync(fd);
   }

@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import { PROJECT_BOX_MARK, runningPrograms } from "../sessions/project-hold.js";
 import type { RunningFor } from "../sessions/project-hold.js";
@@ -19,6 +19,7 @@ import { writeFileAtomic } from "../tools/handoff.js";
 import { gitDirsOf } from "./git-dirs.js";
 import { closedGit, ensureOrdinary, kindOf, readOnly, writable } from "./linux.js";
 import { mayWriteIn } from "./may-write.js";
+import { readPlain } from "./read-plain.js";
 import { readFenceSetting } from "./setting.js";
 import type { FencedCommand } from "./types.js";
 
@@ -46,26 +47,44 @@ interface Kept {
   readonly top: string;
   readonly mode?: "box" | "open";
   readonly keeper?: Keeper;
+  /** Whether git was there when the keeper was started, or came later and nothing older ran on. */
+  readonly git?: boolean;
   /** The conversations whose folders in `loomwright-state` belong to this project's runs. */
   readonly sessions: readonly string[];
 }
 
-/** The folder a place belongs to: the main checkout, also for a worktree or a lane of it. */
-export function projectTop(place: string, home: string, data: string): string | undefined {
+/**
+ * The folder a place belongs to: the main checkout, also for a worktree or a lane of it. The outermost project counts, so
+ * nothing that a run puts in its project, or among its lanes, is a project of its own: the folder around such a one is
+ * the run's to change, also while a box is being made. `known`: projects that have a box, for one that isn't git's.
+ */
+export function projectTop(place: string, home: string, data: string, known: readonly string[] = []): string | undefined {
   const at = resolvedPath(place);
-  // A lane is a whole copy beside the project. The outermost such folder counts: nothing in a project can stand in for it.
+  const outer = known.filter((k) => isInsideResolved(at, k)).sort((a, b) => a.length - b.length)[0];
+  if (outer !== undefined) return outer;
   const parts = at.split(sep);
   for (let i = 2; i <= parts.length; i++) {
-    const lanes = parts.slice(0, i).join(sep);
-    if (lanes.endsWith(LANES) && kindOf(join(lanes, ".git")) === undefined && kindOf(join(lanes.slice(0, -LANES.length), ".git")) === "folder") return lanes.slice(0, -LANES.length);
+    const dir = parts.slice(0, i).join(sep);
+    if (isInsideResolved(home, dir) || isInsideResolved(data, dir)) continue;
+    const of = dir.slice(0, -LANES.length);
+    // A lane is a whole copy beside the project.
+    if (dir.endsWith(LANES) && kindOf(join(of, ".git")) === "folder") return of;
+    const is = kindOf(join(dir, ".git"));
+    if (is === undefined) continue;
+    const git = is === "file" ? gitDirsOf(dir) : undefined;
+    return git !== undefined && basename(git.common) === ".git" ? dirname(git.common) : dir;
   }
-  const git = gitDirsOf(at);
-  if (git !== undefined) return basename(git.common) === ".git" ? dirname(git.common) : git.top;
   return mayWriteIn(at, home, data) ? at : undefined;
 }
 
-/** The project's worktrees that lie elsewhere. One counts only when both sides name each other. */
-function worktreesOf(top: string): string[] {
+/** So many worktrees of a project that lie elsewhere are given to its box, and folders of its earlier runs: Linux's command has an end. */
+const MOST = 200;
+
+/**
+ * The project's worktrees that lie elsewhere. One counts only when both sides name each other, and when it is in no other
+ * project's folder.
+ */
+function worktreesOf(top: string, home: string, data: string): string[] {
   const common = join(top, ".git");
   let names: string[];
   try {
@@ -73,15 +92,21 @@ function worktreesOf(top: string): string[] {
   } catch {
     return [];
   }
-  return names.flatMap((n) => {
-    try {
-      const at = dirname(readFileSync(join(common, "worktrees", n, "gitdir"), "utf8").trim());
-      const git = gitDirsOf(at);
-      return git?.common === common && git.top === resolvedPath(at) && !isInsideResolved(git.top, top) ? [git.top] : [];
-    } catch {
-      return [];
-    }
-  });
+  const elsewhere = (d: string): boolean => {
+    for (let up = dirname(d); up !== dirname(up); up = dirname(up)) if (up === top || up.endsWith(LANES) || (!isInsideResolved(home, up) && kindOf(join(up, ".git")) !== undefined)) return false;
+    return d !== top;
+  };
+  return names
+    .flatMap((n) => {
+      try {
+        const at = dirname(readPlain(join(common, "worktrees", n, "gitdir")).trim());
+        const git = gitDirsOf(at);
+        return git?.common === common && git.top === resolvedPath(at) && elsewhere(git.top) && mayWriteIn(git.top, home, data) ? [git.top] : [];
+      } catch {
+        return [];
+      }
+    })
+    .slice(0, MOST);
 }
 
 /** Where a box mounts something in the project's own home: real folders all the way, whatever was left there. */
@@ -115,6 +140,21 @@ export function projectLines(scope: ProjectScope): string[] {
   const [top, home, data] = [scope.top, scope.homeDir, scope.dataDir].map(resolvedPath) as [string, string, string];
   const own = { home: join(scope.own, "home"), tmp: join(scope.own, "tmp") };
   const lines = [...readOnly("/"), "--dev", "/dev", "--proc", "/proc", "--bind", own.tmp, "/tmp", "--bind", own.home, home, "--tmpfs", data, "--tmpfs", join(data, PROJECT_BOX_MARK)];
+  const git = kindOf(join(top, ".git")) === "folder";
+  const lanes = `${top}${LANES}`;
+  const mine = mayWriteIn(top, home, data);
+  if (!mine && (isInsideResolved(home, top) || isInsideResolved(data, top) || isInsideResolved(top, join(home, HOMES)))) throw new Error(`${top} is no folder that a run can work in`);
+  if (mine && git && kindOf(join(ensureOrdinary(lanes, "folder"), ".git")) !== undefined) throw new Error(`${lanes} is another project, and Loomwright keeps this one's lanes there`);
+  const work = [top, ...(mine && git ? [lanes, ...worktreesOf(top, home, data)] : [])];
+  // Each folder of the project's own home that has a mount somewhere in it is one itself. Linux lets nobody rename such a
+  // folder, so a program that is in the box already can't lead the next one's mounts elsewhere.
+  const above = new Set([".claude", ".config"].map((d) => join(home, d)));
+  for (const d of work) for (let up = dirname(d); up !== home && isInsideResolved(up, home) && !isInsideResolved(up, data); up = dirname(up)) above.add(up);
+  for (const d of [...above].sort((a, b) => a.length - b.length)) {
+    const at = join(own.home, relative(home, d));
+    room(own.home, at, "folder");
+    lines.push("--bind", at, d);
+  }
   const give = (path: string, how: (p: string) => string[]): void => {
     const is = kindOf(path);
     if (is !== "file" && is !== "folder") return;
@@ -123,16 +163,9 @@ export function projectLines(scope: ProjectScope): string[] {
   };
   for (const p of [".gitconfig", join(".config", "git"), join(".config", "loomwright"), join(".claude", "plugins")]) give(join(home, p), readOnly);
   if (scope.login) give(join(home, ".claude", ".credentials.json"), writable);
-  if (mayWriteIn(top, home, data)) {
-    const git = kindOf(join(top, ".git")) === "folder";
-    const lanes = `${top}${LANES}`;
-    if (git) {
-      if (kindOf(join(ensureOrdinary(lanes, "folder"), ".git")) !== undefined) throw new Error(`${lanes} is another project, and Loomwright keeps this one's lanes there`);
-    }
-    for (const d of [top, ...(git ? [lanes, ...worktreesOf(top).filter((w) => mayWriteIn(w, home, data))] : [])]) give(d, writable);
-    // A run adds and removes worktrees, so their folder stays open. What git runs or obeys later is closed.
-    if (git) lines.push(...closedGit({ top, common: join(top, ".git") }, true));
-  } else give(top, readOnly);
+  for (const d of work) give(d, mine ? writable : readOnly);
+  // A run adds and removes worktrees, so their folder stays open. What git runs or obeys later is closed.
+  if (mine && git) lines.push(...closedGit({ top, common: join(top, ".git") }, true));
   for (const d of scope.readOnly) lines.push(...readOnly(resolvedPath(d)));
   for (const d of scope.readWrite) lines.push(...writable(resolvedPath(d)));
   return [...lines, "--chdir", resolvedPath(scope.cwd)];
@@ -196,6 +229,7 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
   const boot = (deps.bootOf ?? (() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()))();
   const now = deps.now ?? (() => performance.now());
   const known = new Map<string, Kept>();
+  let listed = false;
   const seen = new Map<string, { readonly at: number; readonly keeper: number; readonly numbers: ReadonlyMap<number, number> }>();
 
   const idOf = (top: string): string => createHash("sha256").update(top).digest("hex").slice(0, 20);
@@ -208,6 +242,18 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
       known.set(top, kept);
     }
     return kept;
+  };
+  /** Every project that has a box. */
+  const tops = (): string[] => {
+    if (!listed && existsSync(join(data, RECORDS))) {
+      for (const f of readdirSync(join(data, RECORDS))) {
+        if (!f.endsWith(".json")) continue;
+        const kept = JSON.parse(readFileSync(join(data, RECORDS, f), "utf8")) as Kept;
+        if (!known.has(kept.top)) known.set(kept.top, kept);
+      }
+    }
+    listed = true;
+    return [...known.values()].filter((k) => k.keeper !== undefined).map((k) => k.top);
   };
   const write = (kept: Kept): Kept => {
     mkdirSync(join(data, RECORDS), { recursive: true, mode: 0o700 });
@@ -237,7 +283,7 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
     (deps.running ?? (() => runningPrograms(data)))().some((p) => {
       if (p.kind !== "open" || p.inProjectBox === true) return false;
       const row = store.prepare<[number], { cwd: string | null }>("SELECT cwd FROM sessions WHERE id = ?").get(p.root);
-      return row?.cwd != null && projectTop(row.cwd, home, data) === top;
+      return row?.cwd != null && topOf(row.cwd) === top;
     });
 
   /**
@@ -265,25 +311,62 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
     const began = start(pid);
     if (began === undefined) throw new Error("the project's box ended at once");
     const keeper = { pid, start: began, boot };
-    write({ ...kept, keeper });
+    write({ ...kept, keeper, git: kindOf(join(top, ".git")) === "folder" });
     return keeper;
   };
+  /** A program from before the project had git would still see what later ones have closed. */
+  const gitCame = (top: string): void => {
+    if (read(top).git !== false || kindOf(join(top, ".git")) !== "folder") return;
+    if (numbers(top, true).size > 2) throw new Error("this project has git only now, and something that was started before still runs in it");
+    write({ ...read(top), git: true });
+  };
 
-  const topOf = (place: string): string | undefined => projectTop(place, home, data);
+  const topOf = (place: string): string | undefined => projectTop(place, home, data, tops());
+
+  /** The project in whose own folders `place` is, and where that is, for a place that is only in a box. */
+  const beside = (place: string): { readonly top: string; readonly at: string } | undefined => {
+    const at = resolve(place);
+    const found = tops().flatMap((top) => {
+      const [base, dir] = isInsideResolved(at, "/tmp") ? ["/tmp", "tmp"] : [home, "home"];
+      if (dir === "home" && (!isInsideResolved(at, dirname(top)) || !relative(dirname(top), at).startsWith(`${basename(top)}-`))) return [];
+      const real = join(own(top), dir, relative(base, at));
+      return kindOf(real) === undefined ? [] : [{ top, at: real }];
+    });
+    if (found.length > 1) throw new Error(`more than one project has its own ${place}`);
+    return found[0];
+  };
+  /** The project of a place that is there, for the kernel or in a box. */
+  const topAt = (place: string): string | undefined => {
+    if (existsSync(place)) return topOf(place);
+    const at = beside(place);
+    if (at === undefined) throw Object.assign(new Error(`there is no folder ${place}`), { code: "ENOENT" });
+    return at.top;
+  };
 
   return {
     mode: (place) => mode(topOf(place) ?? resolvedPath(place)),
+    seen: (place) => (existsSync(place) ? place : (beside(place)?.at ?? place)),
+    same: (a, b) => {
+      const top = topAt(a) ?? resolvedPath(a);
+      return top === (topAt(b) ?? resolvedPath(b));
+    },
     wrap(command, at: BoxedPlace): FencedCommand | undefined {
-      const top = topOf(at.cwd) ?? (at.always === true ? resolvedPath(at.cwd) : undefined);
-      if (top === undefined || !existsSync(at.cwd) || mode(top) === "open") return undefined;
+      // Only two things have no box: what the owner turned it off for, and a command outside every project.
+      const top = topAt(at.cwd) ?? (at.always === true ? resolvedPath(at.cwd) : undefined);
+      if (top === undefined) {
+        if (isInsideResolved(at.cwd, join(home, HOMES))) throw new Error(`${at.cwd} is a project's own`);
+        return undefined;
+      }
+      if (mode(top) === "open") return undefined;
       const keeper = keeperOf(top);
+      gitCame(top);
       const mine = own(top);
       for (const d of [mine, join(mine, "home"), join(mine, "tmp")]) mkdirSync(d, { recursive: true, mode: 0o700 });
       const { state, github, files } = namedParts(data, at.env, command.args);
       let kept = read(top);
-      if (state !== undefined && !kept.sessions.includes(basename(state))) kept = write({ ...kept, sessions: [...kept.sessions, basename(state)] });
-      // Every one of this project's: a later session goes on with the lanes of an earlier one.
-      const states = kept.sessions.map((s) => join(data, "loomwright-state", s)).filter((d) => kindOf(d) === "folder");
+      if (state !== undefined && kept.sessions.at(-1) !== basename(state)) kept = write({ ...kept, sessions: [...kept.sessions.filter((s) => s !== basename(state)), basename(state)] });
+      // The project's earlier ones too: a later session goes on with their lanes.
+      const states = kept.sessions.map((s) => join(data, "loomwright-state", s)).filter((d) => kindOf(d) === "folder").slice(-MOST);
       const lines = projectLines({
         top,
         cwd: at.cwd,
@@ -302,7 +385,7 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
       return { command: PROGRAM, args: ["in", String(keeper.pid), ...lines, ...set, "--", "/bin/bash", "-c", ENTER, numbersFile, command.command, ...command.args] };
     },
     number(place, pid, fresh = false) {
-      const top = topOf(place);
+      const top = existsSync(place) ? topOf(place) : (beside(place)?.top ?? topOf(place));
       if (top === undefined || (read(top).mode !== "box" && mode(top) === "open")) return pid;
       return numbers(top, fresh).get(pid);
     },

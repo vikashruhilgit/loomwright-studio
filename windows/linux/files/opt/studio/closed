@@ -68,16 +68,30 @@ def ports_in_use():
     return {int(row[1].rsplit(":", 1)[1], 16) for row in rows if row[3] == "0A"}
 
 
+def keep_from_sessions(port):
+    """Holds the port, without waiting on it, until this Linux stops: so no session can answer there once the kernel is gone."""
+    hold = socket.socket(socket.AF_INET6 if socket.has_ipv6 and os.path.exists("/proc/net/if_inet6") else socket.AF_INET, socket.SOCK_STREAM)
+    hold.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    if hold.family == socket.AF_INET6:
+        hold.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    hold.bind(("", port))
+    subprocess.Popen(["/usr/bin/sleep", "infinity"], pass_fds=[hold.fileno()], start_new_session=True, cwd="/", env={}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    hold.close()
+
+
 def open_port():
     # A second start beside a running kernel ends by itself, so the first one's rule stays.
     tables = subprocess.run([NFT, "list", "tables", "inet"], check=True, capture_output=True, text=True).stdout.split()
     old = [name for name in tables if name.startswith(TABLE) and int(name[len(TABLE) :]) not in ports_in_use()]
     door = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # Linux lets two hold one port only when both say so and both are the same user's: here root's.
+    door.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
     door.bind(("127.0.0.1", 0))
     port = door.getsockname()[1]
+    keep_from_sessions(port)
     kernel, work = pwd.getpwnam("studio").pw_uid, pwd.getpwnam("studio-work").pw_uid
     rules = "".join(f"delete table inet {name}\n" for name in old)
-    # Windows comes in as root. The last line: once the kernel is gone, no session is taken for it at that port.
+    # Windows comes in as root. The last line is a second lock: nothing of a session's leaves from that port.
     rules += f"""table inet {TABLE}{port} {{
   chain out {{
     type filter hook output priority 0; policy accept;

@@ -26,6 +26,7 @@
 // here, not under `src/automate/`, which starts no process (its scan test), and runs
 // nothing but `ps` and Loomwright's own `run-lock.sh`, with fixed argument shapes.
 import { held } from "../loop/holds.js";
+import { readPlain } from "../fence/read-plain.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -112,7 +113,7 @@ function boxedSessions(dataDir: string, pid: number): number[] {
     return readdirSync(states).flatMap((name) => {
       const id = /^session-(\d{1,15})$/.exec(name)?.[1];
       try {
-        return id !== undefined && readFileSync(join(states, name, BOX_NUMBERS), "utf8").split("\n").includes(String(pid)) ? [Number(id)] : [];
+        return id !== undefined && readPlain(join(states, name, BOX_NUMBERS)).split("\n").includes(String(pid)) ? [Number(id)] : [];
       } catch {
         return [];
       }

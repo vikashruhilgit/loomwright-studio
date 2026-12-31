@@ -44,7 +44,7 @@ export interface BoxedPlace {
   readonly writes?: readonly string[];
   /** A run's own session, not a command of the kernel's. */
   readonly session?: boolean;
-  /** Also where there is no project: it then writes only in the folders of its own. */
+  /** Also where there is no project: it then writes only in the folders of its own. Without it, a command there has no box. */
   readonly always?: boolean;
 }
 
@@ -56,6 +56,13 @@ export interface ProjectBox {
   mode(place: string): "box" | "open";
   /** The command in the box of the project `at.cwd` is in, or `undefined` when none is to be around it. Throws when it can't be made. */
   wrap(command: { readonly command: string; readonly args: readonly string[] }, at: BoxedPlace): { readonly command: string; readonly args: string[] } | undefined;
+  /**
+   * Where the kernel finds what a program in a box calls `place`. Loomwright makes worktrees beside the project and in
+   * the temporary folder: in the box both are the project's own.
+   */
+  seen(place: string): string;
+  /** Whether both places are the same project's. */
+  same(a: string, b: string): boolean;
   /**
    * The number the kernel knows a program by, for the number `pid` that a file in the project at `place` names it by.
    * `undefined`: no such program runs. Throws when that can't be told. `fresh`: looked up now, for what acts on it.
@@ -72,17 +79,25 @@ export function useProjectBox(box: ProjectBox | undefined): void {
 /** `ProjectBox.number`, which is the number itself where there are no boxes. */
 export const programAt = (place: string, pid: number, fresh?: boolean): number | undefined => (projectBox === undefined ? pid : projectBox.number(place, pid, fresh));
 
-type Started = { readonly file: string; readonly args: readonly string[]; readonly boxed: boolean };
+/** `ProjectBox.seen`, which is the place itself where there are no boxes. */
+export const seenAt = (place: string): string => projectBox?.seen(place) ?? place;
+
+type Started = { readonly file: string; readonly args: readonly string[]; readonly boxed: boolean; readonly cwd?: string };
 /** What the kernel starts itself, with the project's box around it when it is started in one. */
 function placed(file: string, args: readonly string[], options: { readonly cwd?: string | URL | undefined; readonly env?: NodeJS.ProcessEnv | undefined }): Started {
   const at = basename(file) === "git" && args[0] === "-C" ? args[1] : options.cwd;
   const box = projectBox === undefined || at === undefined ? undefined : projectBox.wrap({ command: file, args }, { cwd: String(at), env: stripCredentialEnv(options.env ?? process.env) });
-  return box === undefined ? { file, args, boxed: false } : { file: box.command, args: box.args, boxed: true };
+  return box === undefined ? { file, args, boxed: false } : { file: box.command, args: box.args, boxed: true, cwd: workHome() };
 }
 
 const SIGNAL_WITHIN_MS = 2_000;
+/** No program has this name. */
+const NOWHERE = "/nonexistent/studio";
 /** `timeout`'s own answer when it ended the command. */
 const TIMED_OUT = 124;
+
+/** Where the box is entered from: the folder itself may be only in there. */
+const from = (at: Started): { readonly cwd?: string } => (at.cwd === undefined ? {} : { cwd: at.cwd });
 
 /** What crosses over: never a credential of the kernel's own. The starter sets the home, the user and the paths. */
 const crossing = <O extends { readonly env?: NodeJS.ProcessEnv | undefined }>(options: O): O => ({ ...options, env: stripCredentialEnv(options.env ?? process.env) });
@@ -157,7 +172,7 @@ function reachable<C extends ChildProcess>(child: C, boxed: boolean): C {
 export function spawnWork<C extends ChildProcess>(file: string, args: readonly string[], options: SpawnOptions, starter = workStarter()): C {
   if (starter === undefined) return spawn(file, [...args], options) as C;
   const at = placed(file, args, options);
-  return reachable(spawn(starter, [at.file, ...at.args], crossing(options)), at.boxed) as C;
+  return reachable(spawn(starter, [at.file, ...at.args], { ...crossing(options), ...from(at) }), at.boxed) as C;
 }
 
 /**
@@ -177,8 +192,14 @@ export function execWork(
   starter = workStarter(),
 ): ChildProcess {
   if (starter === undefined) return execFile(file, [...args], options, done);
-  const at = placed(file, args, options);
-  return reachable(execFile(starter, [at.file, ...at.args], crossing(options), done), at.boxed);
+  let at: Started;
+  try {
+    at = placed(file, args, options);
+  } catch (err) {
+    // As every other failure to start: said to `done`, later.
+    return execFile(NOWHERE, [], { encoding: "utf8" }, (none) => done(Object.assign(none as ExecFileException, { message: err instanceof Error ? err.message : String(err) }), "", ""));
+  }
+  return reachable(execFile(starter, [at.file, ...at.args], { ...crossing(options), ...from(at) }, done), at.boxed);
 }
 
 /**
@@ -197,7 +218,7 @@ function runWorkSync(file: string, args: readonly string[], options: ExecFileSyn
   if (starter === undefined) return execFileSync(file, [...args], options);
   const at = placed(file, args, options);
   try {
-    return execFileSync("/bin/sh", ["-c", '"$@"; exit $?', "sh", starter, "timeout", "--kill-after=1", String(options.timeout / 1000), at.file, ...at.args], { ...crossing(options), timeout: options.timeout + 2_000 });
+    return execFileSync("/bin/sh", ["-c", '"$@"; exit $?', "sh", starter, "timeout", "--kill-after=1", String(options.timeout / 1000), at.file, ...at.args], { ...crossing(options), ...from(at), timeout: options.timeout + 2_000 });
   } catch (err) {
     if ((err as { status?: unknown }).status === TIMED_OUT) throw Object.assign(err as Error, { code: "ETIMEDOUT", signal: "SIGTERM" });
     throw err;

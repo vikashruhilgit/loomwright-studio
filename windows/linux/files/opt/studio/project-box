@@ -14,9 +14,18 @@ hold)
 first)
   # Nothing in here makes a box of its own. Then every right that came with the new box is given up.
   echo 0 > /proc/sys/user/max_user_namespaces
+  # What it sees, everything in the box could look at through it. So it moves to a root of its own with nothing but the
+  # system's programs, and the old one is taken away before anything else is in here.
+  exec 9<>/dev/null
+  r=/mnt; mount -t tmpfs -o mode=755,nosuid,nodev box $r
+  mkdir $r/usr $r/proc $r/old
+  for l in bin sbin lib lib64; do [ ! -L /$l ] || ln -s "$(readlink /$l)" $r/$l; done
+  mount --rbind /usr $r/usr; mount --rbind /proc $r/proc
+  cd $r; pivot_root . old; cd /
+  umount -l /old; rmdir /old; mount -o remount,ro /
   exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all --no-new-privs bash -c '
     trap "" HUP INT TERM
-    echo ready; exec </dev/null >/dev/null 2>&1; cd /
+    echo ready; exec <&9 >&9 2>&1 9>&-; cd /
     # The first program takes the end of every other one whose parent is gone.
     while :; do sleep 1000000 & wait; done' keeper
   ;;

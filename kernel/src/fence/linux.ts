@@ -5,7 +5,7 @@
 //
 // Everything is there to read except the homes, which hold only what is this session's. Writing is closed except there.
 import { spawnSync } from "node:child_process";
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
@@ -13,16 +13,17 @@ import { asWork, workHome } from "../sessions/work-user.js";
 import { gitDirsOf } from "./git-dirs.js";
 import type { GitDirs } from "./git-dirs.js";
 import { mayWriteIn } from "./may-write.js";
+import { readPlain } from "./read-plain.js";
 import type { Fence, FenceCheck, FenceScope, FencedCommand } from "./types.js";
 
 const BOX = "/usr/bin/bwrap";
 const CHECK_TIMEOUT_MS = 10_000;
 
 /** What is at `path` itself: a link is a link, whatever it leads to. */
-export function kindOf(path: string): "file" | "folder" | "link" | undefined {
+export function kindOf(path: string): "file" | "folder" | "link" | "other" | undefined {
   try {
     const st = lstatSync(path);
-    return st.isSymbolicLink() ? "link" : st.isDirectory() ? "folder" : "file";
+    return st.isSymbolicLink() ? "link" : st.isDirectory() ? "folder" : st.isFile() ? "file" : "other";
   } catch {
     return undefined;
   }
@@ -40,7 +41,7 @@ export function ensureOrdinary(path: string, want: "file" | "folder"): string {
 
 /** A file with exactly `says` in it. Git writes nothing else there, so anything else is put right. */
 function saying(path: string, says: string): string {
-  if (readFileSync(ensureOrdinary(path, "file"), "utf8").trim() !== says) writeFileSync(path, `${says}\n`);
+  if (readPlain(ensureOrdinary(path, "file")).trim() !== says) writeFileSync(path, `${says}\n`);
   return path;
 }
 
