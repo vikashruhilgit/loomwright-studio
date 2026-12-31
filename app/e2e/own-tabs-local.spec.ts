@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
-import { createServer as createNet } from "node:net";
+import { connect, createServer as createNet } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -226,6 +226,40 @@ test("however a page of it leads on to the web, its own tab never stands at that
   expect([failed, stood.filter((address) => address !== "" && !address.startsWith(`http://localhost:${port}/`))]).toEqual([[], []]);
 });
 
+/** In a turn of its own, as a click in Studio's window comes: the test's own call can land in the middle of anything the main process does. */
+const ends = (store: "own" | "kept"): Promise<void> =>
+  app.evaluate((_electron, [handle, name]) => new Promise<void>((done) => setImmediate(() => {
+    (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.end(name);
+    done();
+  })), [OWN_TABS_TEST_HANDLE, store] as const);
+
+for (const step of ["setProxy", "closeAllConnections"] as const) {
+  test(`a store that never answers once it is ended keeps its port, and the next tab opens: ${step}`, async () => {
+    await type("http://one.test/next");
+    await expect(tab("Page /next")).toBeVisible();
+    const through = await app.evaluate(async (_electron, [handle, what]) => {
+      const its = (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.session("own") as Electron.Session;
+      const way = await its.resolveProxy("http://one.test/");
+      its[what] = () => new Promise(() => undefined);
+      return Number(way.split(":").at(-1));
+    }, [OWN_TABS_TEST_HANDLE, step] as const);
+    expect(through).toBeGreaterThan(0);
+    await ends("own");
+    await type("http://one.test/start");
+    await expect(tab("Page /start")).toBeVisible({ timeout: 10_000 });
+    const taken = await new Promise<string>((done) => {
+      const other = createNet().once("error", (error: NodeJS.ErrnoException) => done(String(error.code)));
+      other.listen(through, "127.0.0.1", () => other.close(() => done("free")));
+    });
+    const said = await new Promise<string>((done) => {
+      let text = "";
+      const socket = connect(through, "127.0.0.1", () => socket.write("GET http://one.test/next HTTP/1.1\r\nHost: one.test\r\n\r\n"));
+      socket.on("data", (data) => void (text += String(data))).on("error", () => undefined).on("close", () => done(text));
+    });
+    expect([taken, said]).toEqual(["EADDRINUSE", ""]);
+  });
+}
+
 for (const kind of ["local", "ordinary", "kept"] as const) {
   test(`once its tabs are ended, nothing of a page is asked for any more, neither at its site nor at the port they went through: ${kind}`, async () => {
     const got = (path: string): string[] => (kind === "local" ? asked : pages.asked).filter((one) => one.endsWith(path));
@@ -236,7 +270,8 @@ for (const kind of ["local", "ordinary", "kept"] as const) {
       (globalThis as unknown as Record<string, unknown>).its = its;
       return { kept: its !== undefined && its === own?.session("kept"), way: (await its?.resolveProxy("http://one.test/")) ?? "" };
     }, OWN_TABS_TEST_HANDLE);
-    const leaves = async (): Promise<number> => {
+    /** `young`: doesn't wait until the page is well under way. */
+    const leaves = async (young = false): Promise<number> => {
       await type(kind === "local" ? `localhost:${port}/leaves` : "http://one.test/leaves");
       await expect.poll(async () => (await store()).way).toMatch(/:\d+$/);
       if (kind === "kept") {
@@ -247,7 +282,7 @@ for (const kind of ["local", "ordinary", "kept"] as const) {
         await expect.poll(async () => (await store()).kept).toBe(true);
       }
       const before = got("/again").length;
-      await expect.poll(() => got("/again").length).toBeGreaterThan(before + 2);
+      if (!young) await expect.poll(() => got("/again").length).toBeGreaterThan(before + 2);
       return Number(/127\.0\.0\.1:(\d+)$/.exec((await store()).way)?.[1]);
     };
     // What it sends on leaving does arrive while its tab is there. Without that, the rest would show nothing.
@@ -256,14 +291,14 @@ for (const kind of ["local", "ordinary", "kept"] as const) {
     await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/leaves"))?.reload());
     await expect.poll(() => got("/after").length).toBeGreaterThan(already);
 
-    const through = await leaves();
+    const through = await leaves(true);
     expect(through).toBeGreaterThan(0);
     let came = 0;
     const other = createNet((socket) => {
       came += 1;
       socket.on("error", () => undefined).destroy();
     });
-    await app.evaluate((_electron, [handle, name]) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.end(name), [OWN_TABS_TEST_HANDLE, kind === "kept" ? "kept" : "own"] as const);
+    await ends(kind === "kept" ? "kept" : "own");
     // Another program takes the port as soon as it is free.
     await expect(async () => {
       await new Promise<void>((done, no) => other.once("error", no).listen(through, "127.0.0.1", done));

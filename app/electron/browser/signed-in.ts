@@ -148,6 +148,8 @@ export interface SignedInSites {
   onChange(listener: () => void): void;
   /** Chromium lost the store (its network process ended). Locks without saving, so the file keeps what it had. */
   lost(): void;
+  /** The store no longer answers, and its tabs are closed. Locks, if something was open, and begins with a new one. */
+  renew(): void;
   /** The owner is at a kept tab. */
   used(): void;
 }
@@ -935,6 +937,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
     locked: () => !open,
     onChange: (listener) => void listeners.add(listener),
     lost,
+    renew,
     used,
   };
 }

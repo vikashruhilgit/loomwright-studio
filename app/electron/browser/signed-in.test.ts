@@ -251,6 +251,14 @@ describe("locking", () => {
     expect(await sites.unlock()).toEqual({ ok: true });
     expect(tabs.renew).toHaveBeenCalledTimes(2);
   });
+  it("comes at once when the tabs' store no longer answers, and the next unlock goes on in a new one", async () => {
+    const { sites, store, tabs } = setUp([cookie()]);
+    await sites.unlock();
+    sites.renew();
+    expect([sites.locked(), store(), tabs.renew.mock.calls]).toEqual([true, [], [["kept"]]]);
+    expect(await sites.unlock()).toEqual({ ok: true });
+    expect([sites.locked(), store().length > 0]).toEqual([false, true]);
+  });
   it("comes five minutes after the last use, and a page that changes by itself is no use", async () => {
     const { sites, site } = setUp();
     await sites.unlock();
