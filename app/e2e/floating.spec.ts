@@ -51,6 +51,8 @@ let kernel: FixtureKernel;
 let input: RealInput;
 let other: OtherApp;
 let studio: Page;
+/** Studio's own window. By its number: the other app's may be as wide, and Electron lists windows in no fixed order. */
+let studioId = 0;
 let dir = "";
 
 function macApp(): OtherApp {
@@ -109,14 +111,14 @@ const tray = (id: string) => app.evaluate((_e, [key, which]) => (globalThis as u
 const lines = () => app.evaluate((_e, key) => (globalThis as unknown as Record<string, TraySeam>)[key]?.model().items.filter((i) => i.id.startsWith("floating")).map((i) => i.label), TRAY_SEAM_GLOBAL);
 /** Asked again until it is: macOS doesn't always let an app come to the front at once. */
 const studioInFront = (): Promise<void> =>
-  expect.poll(() => app.evaluate(({ app: electron, BaseWindow }) => {
-    const window = BaseWindow.getAllWindows().find((w) => w.getTitle() !== "Wright" && w.getBounds().width > 700);
+  expect.poll(() => app.evaluate(({ app: electron, BaseWindow }, id) => {
+    const window = BaseWindow.fromId(id);
     if (process.platform === "darwin" ? electron.isActive() : window?.isFocused()) return true;
     window?.show();
     electron.focus({ steal: true });
     window?.focus();
     return false;
-  }), { intervals: [300], timeout: 10_000 }).toBe(true);
+  }, studioId), { intervals: [300], timeout: 10_000 }).toBe(true);
 const set = (patch: object) => studio.evaluate((p) => (window as unknown as { api: StudioBridge }).api.floating?.set(p), patch);
 
 test.describe.configure({ timeout: 180_000 + 2 * REST_MS });
@@ -128,6 +130,7 @@ test.beforeEach(async () => {
   app = await launchApp({ ...kernel.env, STUDIO_APP_PREFS_DIR: dir, STUDIO_APP_FAKE_OS: "1", [TRAY_SEAM_ENV]: "1" }, join(dir, "profile"));
   studio = await app.firstWindow();
   await expect(studio.getByTestId("sidebar")).toBeVisible();
+  studioId = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.id ?? 0);
   other = MAC ? macApp() : await plainApp();
   await studioInFront();
 });

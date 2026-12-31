@@ -143,6 +143,21 @@ describe("when it is there", () => {
     expect(t.floating.menu()).toEqual([]);
   });
 
+  it("off, it asks nothing of Electron or macOS, whatever Studio's window does", async () => {
+    const native = { quiet: vi.fn(() => true), keys: vi.fn(() => true) };
+    const t = await setup(false, native);
+    await t.call("get");
+    const menuChanged = vi.fn();
+    t.floating.onMenu(menuChanged);
+    // Whatever could take the keyboard, or even ask who has it.
+    const asked = [vi.spyOn(electron.app, "focus"), vi.spyOn(electron.app, "isActive"), vi.spyOn(t.studio, "isFocused"), vi.spyOn(t.studio, "isVisible"), vi.spyOn(t.studio, "isMinimized"), native.quiet, native.keys, menuChanged, t.showStudio];
+    for (const event of ["minimize", "hide", "blur", "restore", "show", "focus"]) t.studio.emit(event);
+    for (const event of ["did-resign-active", "did-become-active"]) electron.app.emit(event);
+    expect(asked.map((call) => call.mock.calls.length)).toEqual(asked.map(() => 0));
+    expect(electron.made).toHaveLength(0);
+    expect(t.studio.webContents.sent).toEqual([]);
+  });
+
   it("no window without a talk, and none after it", async () => {
     const t = await setup();
     t.front(false);
