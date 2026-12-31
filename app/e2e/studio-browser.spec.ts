@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer as createTlsServer } from "node:https";
-import { createServer as createTcpServer } from "node:net";
+import { connect, createServer as createTcpServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -857,3 +857,81 @@ test("does what the kernel asks while a browser task is on, and ends at once whe
   expect(Date.now() - from).toBeLessThan(2_000);
   expect(output).not.toContain(MARKER);
 });
+
+/** In a turn of its own, as the app ends it: the test's own call can land in the middle of anything the main process does. */
+const stop = (): Promise<void> =>
+  (app as ElectronApplication).evaluate((_electron, handle) => new Promise<void>((done) => setImmediate(() => {
+    (globalThis as unknown as Record<string, StudioBrowser>)[handle]?.stop();
+    done();
+  })), BROWSER_TEST_HANDLE);
+/** The port the page goes through. Keeps its profile as `its`, for when the page is gone. */
+const through = (): Promise<number> =>
+  (app as ElectronApplication).evaluate(async ({ webContents }) => {
+    const its = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http://site.test/"))?.session;
+    (globalThis as unknown as Record<string, unknown>).its = its;
+    return Number(/127\.0\.0\.1:(\d+)$/.exec((await its?.resolveProxy("http://site.test/")) ?? "")?.[1] ?? 0);
+  });
+
+for (const step of ["setProxy", "closeAllConnections"] as const) {
+  test(`a profile that never answers once its page is ended keeps the port, and the next page opens: ${step}`, async () => {
+    PAGES["site.test/"] = html("Next");
+    await start();
+    expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+    const at = await through();
+    expect(at).toBeGreaterThan(0);
+    await (app as ElectronApplication).evaluate((_electron, what) => {
+      (globalThis as unknown as { its: Electron.Session }).its[what] = () => new Promise(() => undefined);
+    }, step);
+    await stop();
+    expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+    const taken = await new Promise<string>((done) => {
+      const other = createTcpServer().once("error", (error: NodeJS.ErrnoException) => done(String(error.code)));
+      other.listen(at, "127.0.0.1", () => other.close(() => done("free")));
+    });
+    const before = requests.length;
+    const said = await new Promise<string>((done) => {
+      let text = "";
+      const socket = connect(at, "127.0.0.1", () => socket.write("GET http://site.test/ HTTP/1.1\r\nHost: site.test\r\n\r\n"));
+      socket.on("data", (data) => void (text += String(data))).on("error", () => undefined).on("close", () => done(text));
+    });
+    expect([taken, said, requests.length]).toEqual(["EADDRINUSE", "", before]);
+  });
+}
+
+for (const when of ["done", "loading"] as const) {
+  test(`once its page is ended, nothing of it is asked for any more, neither at its site nor at the port it went through: ${when}`, async () => {
+    const got = (): number => requests.filter((one) => one === "site.test/again").length;
+    PAGES["site.test/again"] = (_req, res) => void res.end();
+    // Never answered, so the page goes on loading.
+    PAGES["site.test/slow"] = () => undefined;
+    PAGES["site.test/busy"] = html(`<script>setInterval(() => { for (let i = 0; i < 6; i += 1) fetch("/again", { keepalive: true }).catch(() => undefined); }, 10)</script>${when === "loading" ? '<img src="/slow">' : ""}`);
+    PAGES["site.test/"] = html("Next");
+    await start();
+    const opened = call("open", "http://site.test/busy");
+    if (when === "done") {
+      expect(await opened).toMatchObject({ ok: true });
+      await expect.poll(got).toBeGreaterThan(2);
+    }
+    let at = 0;
+    await expect.poll(async () => (at = await through())).toBeGreaterThan(0);
+    let came = 0;
+    const other = createTcpServer((socket) => {
+      came += 1;
+      socket.on("error", () => undefined).destroy();
+    });
+    await stop();
+    await opened;
+    // Another program takes the port as soon as it is free.
+    await expect(async () => {
+      await new Promise<void>((done, no) => other.once("error", no).listen(at, "127.0.0.1", done));
+    }).toPass({ intervals: [5], timeout: 10_000 });
+    const before = requests.length;
+    await new Promise((done) => setTimeout(done, 5_000));
+    await new Promise((done) => other.close(done));
+    expect(came).toBe(0);
+    expect(requests.length).toBe(before);
+    expect(await (app as ElectronApplication).evaluate(() => ((globalThis as unknown as Record<string, unknown>).its as Electron.Session).resolveProxy("http://site.test/"))).toBe("PROXY 127.0.0.1:0");
+    // The next page works as before.
+    expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  });
+}

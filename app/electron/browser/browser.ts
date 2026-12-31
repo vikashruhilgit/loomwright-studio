@@ -13,6 +13,7 @@ import type { Lookup, Vet } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
 import { handsOff } from "./hands-off";
+import { LET_GO_MS, inTime, leadThrough, letGo } from "./let-go";
 import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrollScript, searchScript } from "./page-reader";
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
@@ -76,6 +77,8 @@ export interface StudioBrowserOptions {
   readonly partition?: string;
   /** The owner types and clicks in its pages while they are shown. Otherwise they only watch: their mouse, wheel and keys never reach the page, and one that can't be kept so is never shown. */
   readonly used: boolean;
+  /** For the tests. */
+  readonly letGoMs?: number;
 }
 
 /** The page on its way in: from its main request until Chromium says that it has replaced the one before. */
@@ -95,6 +98,7 @@ interface Page {
   readonly contents: WebContents;
   readonly home: BaseWindow;
   readonly proxy: GuardProxy;
+  readonly store: Session;
   timer: NodeJS.Timeout | undefined;
   /** Set while the page is in Studio's window. */
   shownIn: { readonly window: BaseWindow; readonly leave: () => void } | undefined;
@@ -136,11 +140,16 @@ const hostOf = (address: string): string => new URL(address).hostname.replace(/^
 const plainHost = (host: string): string => host.replace(/^www\./, "");
 const withoutFragment = (address: string): string => address.split("#", 1)[0] ?? "";
 
-export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS, partition = PARTITION, used }: StudioBrowserOptions): StudioBrowser {
+export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort, limits = LIMITS, partition = PARTITION, used, letGoMs = LET_GO_MS }: StudioBrowserOptions): StudioBrowser {
   const vet: Vet = createVet(lookup, testPort);
   const listeners = new Set<(event: BrowserEvent) => void>();
   let page: Page | undefined;
   let profile: Session | undefined;
+  /** The one with the folder. It is `profile`, unless it was given up. */
+  let saved: Session | undefined;
+  let givenUp = 0;
+  /** Settles when the last page's proxy is gone for good, or the profile was given up. The next page waits for that. */
+  let parted: Promise<void> | undefined;
   /** Every wait in progress. Ending the page settles them all, so no caller is left hanging on a dead page. */
   const waits = new Set<(reason: BrowserReason) => void>();
   let opening = false;
@@ -188,7 +197,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     if (ended === undefined) return;
     clearInterval(ended.timer);
     ended.shownIn?.leave();
-    ended.proxy.close();
+    partFrom(ended.proxy, ended.store);
     if (!ended.contents.isDestroyed()) {
       // Kills the page's process without asking it, so a page stuck in a loop goes too. `close` then ends its frames' processes.
       ended.contents.forcefullyCrashRenderer();
@@ -196,6 +205,34 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     }
     if (!ended.home.isDestroyed()) ended.home.destroy();
     emit("ended", { reason });
+  }
+
+  /**
+   * A profile that doesn't let go of its proxy is given up. The next page gets an empty one, in memory: Chromium opens a folder only once,
+   * so what sites stored before is there again when Studio is started anew.
+   */
+  function partFrom(proxy: GuardProxy, store: Session): void {
+    parted = letGo(proxy, store, letGoMs).then((done) => {
+      if (done || profile !== store) return;
+      profile = undefined;
+      givenUp += 1;
+      // What it still says is not about the next page.
+      const { webRequest } = store;
+      webRequest.onBeforeRequest((_details, answer) => answer({ cancel: true }));
+      webRequest.onBeforeSendHeaders((_details, answer) => answer({ cancel: true }));
+      webRequest.onHeadersReceived((_details, answer) => answer({ cancel: true }));
+      webRequest.onCompleted(null);
+      webRequest.onErrorOccurred(null);
+    });
+  }
+
+  /** The profile for the next page. */
+  function profileNow(): Session {
+    if (profile === undefined) {
+      profile = lockProfile(givenUp === 0 ? partition : `${partition.replace("persist:", "")}-${givenUp}`);
+      if (givenUp === 0) saved = profile;
+    }
+    return profile;
   }
 
   /** May this address be opened? Address first, then the owner's own list, then what its name resolves to, then the site rules. */
@@ -236,9 +273,9 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
   }
 
   /** The profile's locks. Set once; they read `page`, so with no page open everything is refused. */
-  function lockProfile(): Session {
+  function lockProfile(name: string): Session {
     // No disk cache: what the profile keeps is what sites store on purpose, not the pages that were read.
-    const ses = session.fromPartition(partition, { cache: false });
+    const ses = session.fromPartition(name, { cache: false });
     ses.setPermissionRequestHandler((_contents, permission, decide) => {
       refused(permission === "openExternal" ? "outside-app" : "permission");
       decide(false);
@@ -365,7 +402,8 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
 
   async function startPage(): Promise<Page | undefined> {
     const mine = ends;
-    profile ??= lockProfile();
+    await parted;
+    const store = profileNow();
     const proxy = await startGuardProxy({
       vet,
       onBytes: (count) => {
@@ -380,17 +418,22 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
         refused(reason);
       },
     });
-    // `<-loopback>` takes away Chromium's habit of reaching this Mac without the proxy. An ended page leaves the setting
-    // pointing at a closed port, so anything left over reaches nothing.
-    await profile.setProxy({ mode: "fixed_servers", proxyRules: `http://127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
-    await profile.clearAuthCache();
+    // `<-loopback>` takes away Chromium's habit of reaching this Mac without the proxy. Once a page is ended, its
+    // profile is led nowhere (`let-go.ts`), so anything left over reaches nothing.
+    try {
+      await leadThrough(store, proxy, letGoMs);
+      await inTime(store.clearAuthCache(), letGoMs);
+    } catch (error) {
+      partFrom(proxy, store);
+      throw error;
+    }
     if (mine !== ends) {
-      proxy.close();
+      partFrom(proxy, store);
       return undefined;
     }
     const view = new WebContentsView({
       webPreferences: {
-        session: profile,
+        session: store,
         contextIsolation: true,
         nodeIntegration: false,
         nodeIntegrationInSubFrames: false,
@@ -413,7 +456,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     view.setBounds({ x: 0, y: 0, ...START_SIZE });
     const contents = view.webContents;
     lockContents(contents, proxy);
-    const made: Page = { keepsMouse: keepMouse(contents, home, used), view, contents, home, proxy, timer: undefined, shownIn: undefined, untouchable: false, ready: false, status: 0, bytes: 0, move: undefined, cutOff: false, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
+    const made: Page = { keepsMouse: keepMouse(contents, home, used), view, contents, home, proxy, store, timer: undefined, shownIn: undefined, untouchable: false, ready: false, status: 0, bytes: 0, move: undefined, cutOff: false, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
     const live = (): boolean => page === made;
     const changed = (): void => {
       made.version += 1;
@@ -593,6 +636,18 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     return page === from && answer !== undefined ? { ok: true, value: { from, answer } } : failure("not-answering");
   }
 
+  async function clear(store: Session): Promise<void> {
+    await closeConnections(store);
+    await store.clearData();
+    await store.clearAuthCache();
+    // A cookie from an answer that was already in can still be written after the clearing.
+    for (let tries = 0; (await store.cookies.get({})).length > 0; tries += 1) {
+      if (tries === CLEAR_TRIES) throw new Error("not cleared");
+      await new Promise((done) => setTimeout(done, CUT_WAIT_MS));
+      await store.clearData();
+    }
+  }
+
   function hide(): BrowserResult<undefined> {
     if (page === undefined) return failure("no-page");
     if (page.shownIn === undefined) return { ok: true, value: undefined };
@@ -663,16 +718,8 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     stop: () => end("stopped"),
     async clearProfile() {
       end("stopped");
-      profile ??= lockProfile();
-      await closeConnections(profile);
-      await profile.clearData();
-      await profile.clearAuthCache();
-      // A cookie from an answer that was already in can still be written after the clearing.
-      for (let tries = 0; (await profile.cookies.get({})).length > 0; tries += 1) {
-        if (tries === CLEAR_TRIES) throw new Error("not cleared");
-        await new Promise((done) => setTimeout(done, CUT_WAIT_MS));
-        await profile.clearData();
-      }
+      const now = profileNow();
+      await Promise.all([...new Set([saved ?? now, now])].map(clear));
     },
     onEvent(listener) {
       listeners.add(listener);

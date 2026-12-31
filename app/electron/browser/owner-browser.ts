@@ -24,6 +24,7 @@ import { startGuardProxy } from "./guard-proxy";
 import { isAt, localPlace, localVet, studiosOwn } from "./local-pages";
 import type { LocalPlace, StudiosPorts } from "./local-pages";
 import type { GuardProxy } from "./guard-proxy";
+import { LET_GO_MS, leadThrough, letGo } from "./let-go";
 import { findPlace } from "./find-box";
 import type { FindBox, MakeFindBox } from "./find-box";
 import { LONGEST_FIND } from "../../src/find/bridge";
@@ -45,12 +46,8 @@ export type TabStore = "own" | "kept";
 const PARTITIONS: Readonly<Record<TabStore, string>> = { own: "studio-own-tabs", kept: "studio-kept-tabs" };
 /** A window without an address: its opener fills it, or gives it one later. */
 const EMPTY = /^(?:about:blank)?$/i;
-/** Where an ended store is led: to no program, because none can listen at port 0. `<-loopback>` takes away Chromium's habit of reaching this computer without the proxy. */
-const NOWHERE = { mode: "fixed_servers", proxyRules: "http://127.0.0.1:0", proxyBypassRules: "<-loopback>" } as const;
 /** An empty window says "Opening…" for this long. Then its opener most likely writes into it, and Studio says that it doesn't show that. */
 const EMPTY_MS = 4_000;
-/** How long a store may take to let go of its proxy, or to take one. */
-const LET_GO_MS = 2_000;
 /** The next page is placed well within this after an empty window in front closed. */
 const STEPS_IN_MS = 1_000;
 /** Electron lays what a page asks for over the real window it hands on, so a page that names this gets no window of Chromium's own. */
@@ -760,11 +757,6 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
   }
 
-  /** Fails when that takes longer than a store may. */
-  function inTime(work: Promise<void>): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([work, new Promise<void>((_done, fail) => (timer = setTimeout(fail, letGoMs, new Error("no answer"))))]).finally(() => clearTimeout(timer));
-  }
   /** A new, empty store in place of this one. No page is left that could reach the old one. */
   function replace(of: Store): void {
     // What it still holds is only in memory. If it does answer one day, that goes too.
@@ -778,23 +770,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     of.dropped.clear();
     of.barred.clear();
   }
-  /**
-   * Nothing more gets through at once. The port stays taken until the store is led nowhere and has no connection left: another program there
-   * would get what the store still sends. If that fails or takes too long, the port stays taken for good, and the store is given up.
-   */
-  function letGo(of: Store, proxy: GuardProxy, store: Session): void {
-    proxy.refuse();
-    of.letGo = (async () => {
-      try {
-        await inTime(store.setProxy(NOWHERE));
-        await inTime(store.closeAllConnections());
-        proxy.close();
-      } catch {
-        if (of.session !== store) return;
-        if (of === stores.kept && gaveUp !== undefined) gaveUp();
-        if (of.session === store) replace(of);
-      }
-    })();
+  /** A store that doesn't let go of its proxy is given up, and a tab that opens next waits until that is settled. */
+  function partFrom(of: Store, proxy: GuardProxy, store: Session): void {
+    of.letGo = letGo(proxy, store, letGoMs).then((done) => {
+      if (done || of.session !== store) return;
+      if (of === stores.kept && gaveUp !== undefined) gaveUp();
+      if (of.session === store) replace(of);
+    });
   }
   function start(of: Store): Promise<{ readonly store: Session; readonly proxy: GuardProxy }> {
     const mine = of.ends;
@@ -814,13 +796,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         throw new Error("stopped");
       }
       of.running = proxy;
-      await inTime(store.setProxy({ ...NOWHERE, proxyRules: `http://127.0.0.1:${proxy.port}` }));
+      await leadThrough(store, proxy, letGoMs);
       if (mine !== of.ends) throw new Error("stopped");
       return { store, proxy };
     })());
     started.catch(() => {
       if (mine !== of.ends) return;
-      if (of.running !== undefined && of.session !== undefined) letGo(of, of.running, of.session);
+      if (of.running !== undefined && of.session !== undefined) partFrom(of, of.running, of.session);
       of.running = undefined;
       of.started = undefined;
     });
@@ -1669,7 +1651,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (store === stores.own) through.clear();
     store.ends += 1;
     closeAll((tab) => tab.store === store, () => {
-      if (store.running !== undefined && store.session !== undefined) letGo(store, store.running, store.session);
+      if (store.running !== undefined && store.session !== undefined) partFrom(store, store.running, store.session);
       store.running = undefined;
       store.started = undefined;
     });
