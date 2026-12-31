@@ -217,7 +217,6 @@ test("however a page of it leads on to the web, its own tab never stands at that
     }
   }
   const { failed, stood, order } = await seen();
-  console.log(`order: ${JSON.stringify(order)}`);
   // It was led on, and stopped there before anything was asked for or could fail.
   expect(order.length).toBeGreaterThan(0);
   expect(stood.length).toBeGreaterThan(0);
