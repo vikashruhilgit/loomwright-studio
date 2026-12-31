@@ -1781,6 +1781,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const days = typeof f.new === "number" && Number.isInteger(f.new) ? String(f.new) : undefined;
     return days === undefined ? "The usage window was changed." : `The usage window was set to ${days} ${days === "1" ? "day" : "days"}.`;
   },
+  wakeup_cancelled: (p) => {
+    const g = reader(p);
+    return `You cancelled wake-up${withText(g("wakeup_id"), " #")}${withText(g("reason"), ": ")}.`;
+  },
   wakeup_scheduled: (p, r) => {
     const g = reader(p);
     return `Wake-up${withText(g("wakeup_id"), " #")} is due ${timeOf(fields(p).due_at, r) ?? "later"}${withText(g("reason"), ": ")}.`;

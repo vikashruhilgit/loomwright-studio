@@ -74,6 +74,25 @@ export function scheduleWakeup(store: Store, params: ScheduleWakeupParams, now: 
   });
 }
 
+export type WakeupCancelled = "cancelled" | "not_found" | "not_pending" | "kernels";
+
+/**
+ * The owner cancels one `pending` wake-up (D322): it moves to `cancelled` and never fires. The kernel's own cap wake-ups
+ * are `kernels` and stay: they let work go on that waits for a usage limit.
+ */
+export function cancelWakeup(store: Store, id: number, now: Date): WakeupCancelled {
+  const at = now.toISOString();
+  return store.transaction((): WakeupCancelled => {
+    const row = store.prepare<[number], { reason: string; task_id: number | null; status: string }>("SELECT reason, task_id, status FROM wakeups WHERE id = ?").get(id);
+    if (row === undefined) return "not_found";
+    if (row.status !== "pending") return "not_pending";
+    if (isReservedWakeupReason(row.reason)) return "kernels";
+    store.prepare("UPDATE wakeups SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'pending'").run(at, id);
+    appendEvent(store, "wakeup_cancelled", { sessionId: null, taskId: row.task_id }, { wakeup_id: id, reason: row.reason }, at);
+    return "cancelled";
+  });
+}
+
 export interface FiredWakeup {
   readonly wakeupId: number;
   /** The `wakeup` queue row it became. */
@@ -94,7 +113,7 @@ interface DueRow {
  * `{ wakeupId, reason, dueAt }`, `sourceRef: 'wakeup:<id>'`). The status guard
  * plus the unique `source_ref` make each fire exactly once, even across a
  * crash or two racing ticks. Only `pending` rows fire: a `superseded` row
- * (the budget module replaced it with a later cap wake-up) never does.
+ * (the budget module replaced it with a later cap wake-up) or a `cancelled` one never does.
  *
  * Rows the budget module writes (reason `cap_reset:…` / `cap_recheck:…`, a
  * namespace `scheduleWakeup` refuses, so only the kernel writes it) fire the
