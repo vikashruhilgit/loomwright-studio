@@ -45,7 +45,8 @@ export async function openDoor(dir: string, answer: (word: DoorWord) => KeeperAn
     server.once("error", fail);
     server.listen(name, done);
   });
-  await writeAtomically(join(dir, DOOR_FILENAME), `${JSON.stringify({ name, code })}\n`);
+  // The app asks at this very moment and has the old one open. That one leads to a keeper that is gone.
+  await writeAtomically(join(dir, DOOR_FILENAME), `${JSON.stringify({ name, code })}\n`, { aside: true });
   return server;
 }
 
@@ -81,6 +82,32 @@ async function askDoor(dir: string, word: DoorWord): Promise<Record<string, unkn
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether no keeper is there: there is no door, or nothing listens behind it. Windows removes the pipe with the program
+ * that made it. A keeper that is only slow to answer is there, and so is one that can't be asked.
+ */
+export async function noKeeper(dir: string): Promise<boolean> {
+  let door: { name?: unknown } | null;
+  try {
+    door = JSON.parse(await readFile(join(dir, DOOR_FILENAME), "utf8")) as typeof door;
+  } catch (err) {
+    // A damaged file leads to no keeper.
+    return err instanceof SyntaxError || (err as { code?: string }).code === "ENOENT";
+  }
+  const name = door?.name;
+  if (typeof name !== "string" || name === "") return true;
+  return new Promise((done) => {
+    const socket = connect(name);
+    const settle = (none: boolean): void => {
+      socket.destroy();
+      done(none);
+    };
+    socket.setTimeout(ANSWER_WITHIN_MS, () => settle(false));
+    socket.once("connect", () => settle(false));
+    socket.on("error", (err: { code?: string }) => settle(err.code === "ENOENT" || err.code === "ECONNREFUSED"));
+  });
 }
 
 /** Where the kernel is, or `undefined` when no keeper answers. */

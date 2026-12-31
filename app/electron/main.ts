@@ -31,7 +31,7 @@ import { showsWindow } from "./hidden-window";
 import { createKernelConnection } from "./kernel-connection";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
 import { askUpdate } from "./keeper/door";
-import { isKeeperStart, keeperDir, runKeeper, startKeeper } from "./keeper";
+import { createOwnKeeper, isKeeperStart, keeperDir, runKeeper } from "./keeper";
 import { macKernelPlace, resolveDataDir, tokenReaderFor, usesFixtureKernel, windowsKernelPlace } from "./kernel-place";
 import { createMicrophone, fakeMicrophone, macMicrophone } from "./microphone";
 import type { Microphone } from "./microphone";
@@ -475,9 +475,10 @@ async function main(): Promise<void> {
   };
   // It starts the keeper once Studio's Linux is there. The keeper goes on when Studio is quit, and with it the kernel.
   const played = playedPcFile(process.env, app.isPackaged) !== undefined;
+  const keeper = kept || played ? createOwnKeeper() : undefined;
   const setup =
-    kept || played
-      ? setUpWindows({ tell: (state) => send(CHANNELS.setupState, state), log, startKernel: startKeeper, kernelRuns: async () => (await place.where()).state === "found" })
+    keeper !== undefined
+      ? setUpWindows({ tell: (state) => send(CHANNELS.setupState, state), log, startKernel: keeper.start, kernelRuns: async () => (await place.where()).state === "found" })
       : undefined;
   const prefs = createPreferences({ env: process.env, isPackaged: app.isPackaged, dataDir });
   const voiceDir = (): string => prefsDirFor(process.env, app.isPackaged, () => app.getPath("userData"));
@@ -626,6 +627,7 @@ async function main(): Promise<void> {
     return created;
   };
   const showWindow = (): void => {
+    keeper?.opened();
     if (window === undefined) createWindow();
     else if (shows) {
       // Windows shows a minimised window without opening it.
@@ -660,7 +662,10 @@ async function main(): Promise<void> {
   // The theme goes on before any window exists, so the first paint is already in the owner's theme.
   await prefs.load();
   void microphone.start();
-  powerMonitor.on("shutdown", () => quitting.pass());
+  powerMonitor.on("shutdown", () => {
+    keeper?.leave();
+    quitting.pass();
+  });
   powerMonitor.on("suspend", () => quiet("asleep"));
   powerMonitor.on("lock-screen", () => quiet("locked"));
   // A screen that turns off without locking. Electron has no event of its own for it.
@@ -683,6 +688,7 @@ async function main(): Promise<void> {
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`), browserAsked: browserLink.wake });
   app.on("before-quit", (event) => {
     if (quitting.hold()) return event.preventDefault();
+    keeper?.leave();
     browserLink.stop();
     ownTabs?.stop();
     void signedIn?.lock(true);
