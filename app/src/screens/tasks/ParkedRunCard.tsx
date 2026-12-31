@@ -446,6 +446,9 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
   const laned = framing !== null;
   const counts = run.lane_counts ?? null;
   const laneRuns = run.lane_runs ?? [];
+  const rows = foldTries(laneRuns);
+  // Each lane's stop is said once: no list when the lines above name every lane with its reason, and a row would add nothing.
+  const rowsSaid = setupStop !== undefined && rows.every(({ lane: l, tries }) => setupStop.lanes.includes(l.lane) && l.pr === null && tries.length === 0);
   const working = pausedRunColumn(run) === "work";
 
   const resume = async (): Promise<void> => {
@@ -522,9 +525,9 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
             {`PR: ${printable(run.pr)}`}
           </span>
         )}
-        {laneRuns.length === 0 ? null : (
+        {laneRuns.length === 0 || rowsSaid ? null : (
           <ul className="tasks-card-meta parked-run-lane-rows" aria-label="Lanes" data-testid="parked-run-lane-rows">
-            {foldTries(laneRuns).map(({ lane: l, tries }) => (
+            {rows.map(({ lane: l, tries }) => (
               <li key={l.lane} className="parked-run-text" data-testid={`parked-run-lane-${printable(l.lane)}`}>
                 {laneRowText(l, tries)}
               </li>

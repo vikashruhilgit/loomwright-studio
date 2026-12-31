@@ -18,6 +18,8 @@ export interface SetupStopped {
   readonly carded: boolean;
   /** Whether the owner's approval ends any of it. */
   readonly waits: boolean;
+  /** The lanes that `parts` names with the same reason as their own row gives. */
+  readonly lanes: readonly string[];
 }
 
 type Stopped = Pick<PausedRunView, "setup_stop" | "setup_cards" | "lane_runs">;
@@ -37,6 +39,7 @@ export function setupStopped(run: Stopped): SetupStopped | undefined {
   const whole = run.setup_stop !== undefined;
   // Lanes are said together only where one card answers them all, or where none has a card and the reason is the same.
   const groups = new Map<string, { readonly stop: RunSetupStop; readonly card: number | undefined; readonly lanes: string[] }>();
+  const said: string[] = [];
   if (run.setup_stop !== undefined) groups.set("", { stop: run.setup_stop, card: cardFor(null, run.setup_stop), lanes: [] });
   else {
     for (const l of run.lane_runs ?? []) {
@@ -46,19 +49,20 @@ export function setupStopped(run: Stopped): SetupStopped | undefined {
       const group = groups.get(key);
       if (group === undefined) groups.set(key, { stop: l.setup_stop, card, lanes: [safe(l.lane)] });
       else group.lanes.push(safe(l.lane));
+      if (laneStopWords(group?.stop ?? l.setup_stop) === laneStopWords(l.setup_stop)) said.push(l.lane);
     }
   }
   const all = [...groups.values()];
   if (all.length === 0) return undefined;
-  return { whole, carded: all.some((g) => g.card !== undefined), waits: all.some((g) => canWait(g.stop)), parts: all.map((g) => ({ card: g.card, text: words(g.stop, g.lanes, g.card !== undefined, all.length > 1) })) };
+  return { whole, lanes: said, carded: all.some((g) => g.card !== undefined), waits: all.some((g) => canWait(g.stop)), parts: all.map((g) => ({ card: g.card, text: words(g.stop, g.lanes, g.card !== undefined) })) };
 }
 
-function words(stop: RunSetupStop, lanes: readonly string[], card: boolean, named: boolean): string {
+function words(stop: RunSetupStop, lanes: readonly string[], card: boolean): string {
   const who = lanes.length === 0 ? "This run" : lanes.length === 1 ? `Lane ${lanes[0]}` : `Lanes ${lanes.slice(0, -1).join(", ")} and ${lanes.at(-1)}`;
   if (stop.why === "cli_below_min") return `${who} stopped: the Claude tool on this computer is too old for Loomwright. Update it, then resume.`;
   if (stop.why === "hooks_not_loaded") return `${who} stopped: Loomwright's own checks didn't load. Resume to try again.`;
   const one = lanes.length > 1 ? ` One answer covers ${lanes.length === 2 ? "both" : `all ${lanes.length}`} lanes.` : "";
   const why = stop.why === "unreadable" ? "Loomwright couldn't read your setup" : "your setup or instructions changed";
   if (!card) return `${who} stopped: ${why}. If no card for it comes up in Approvals, resume it yourself.`;
-  return `${named ? `${who} ${lanes.length > 1 ? "are" : "is"} waiting` : "Waiting"} for your yes: ${why}.${one}`;
+  return `${lanes.length > 0 ? `${who} ${lanes.length > 1 ? "are" : "is"} waiting` : "Waiting"} for your yes: ${why}.${one}`;
 }
