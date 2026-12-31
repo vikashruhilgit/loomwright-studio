@@ -264,6 +264,8 @@ describe("what Linux says is running", () => {
     const outer = { ns: "out", bwrap: true, project: true, says: state("5") } as const;
     expect(look({ 20: outer, 21: { ns: "in", project: true, mounts: [4, 5], says: state("9") } })).toEqual([{ kind: "open", root: 5, inProjectBox: true }]);
     expect(look({ 20: outer })).toEqual([{ kind: "open", root: 5, inProjectBox: true }]);
+    // One that a command of the kernel left there says nothing for any session.
+    expect(look({ 21: { ns: "in", project: true, says: state("9") } })).toEqual([]);
     // What keeps the box is nobody's program.
     expect(look({ 8: { ns: "out" }, 9: { ns: "in" } })).toEqual([]);
   });

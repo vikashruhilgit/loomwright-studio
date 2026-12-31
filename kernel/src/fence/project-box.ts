@@ -143,7 +143,6 @@ export function projectLines(scope: ProjectScope): string[] {
   const git = kindOf(join(top, ".git")) === "folder";
   const lanes = `${top}${LANES}`;
   const mine = mayWriteIn(top, home, data);
-  if (!mine && (isInsideResolved(home, top) || isInsideResolved(data, top) || isInsideResolved(top, join(home, HOMES)))) throw new Error(`${top} is no folder that a run can work in`);
   if (mine && git && kindOf(join(ensureOrdinary(lanes, "folder"), ".git")) !== undefined) throw new Error(`${lanes} is another project, and Loomwright keeps this one's lanes there`);
   const work = [top, ...(mine && git ? [lanes, ...worktreesOf(top, home, data)] : [])];
   // Each folder of the project's own home that has a mount somewhere in it is one itself. Linux lets nobody rename such a
@@ -357,6 +356,8 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
         if (isInsideResolved(at.cwd, join(home, HOMES))) throw new Error(`${at.cwd} is a project's own`);
         return undefined;
       }
+      // Before anything is written down: what has a box counts as a project from then on.
+      if ([home, data].some((d) => isInsideResolved(d, top)) || isInsideResolved(top, join(home, HOMES))) throw new Error(`${top} is no folder that a run can work in`);
       if (mode(top) === "open") return undefined;
       const keeper = keeperOf(top);
       gitCame(top);

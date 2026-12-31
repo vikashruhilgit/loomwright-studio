@@ -224,7 +224,8 @@ describe("no box is only for a command outside every project", () => {
 
 describe("what a run leaves in the way", () => {
   it("a worktree among the lanes or in another project isn't mounted by itself", () => {
-    for (const d of ["a-lanes/w", "b/w", "a/w"]) git("-C", p(A), "worktree", "add", "-q", p("home/projects", d));
+    mkdirSync(p("home/projects/a-lanes"));
+    for (const d of ["a-lanes/w", "b/w", "a/w"]) git("-C", p(A), "worktree", "add", "-q", "-b", d.replace("/", "-"), p("home/projects", d));
     const a = boxes().args(p(A));
     for (const d of ["a-lanes/w", "b/w", "a/w"]) expect([d, last(a, p("home/projects", d))]).toEqual([d, undefined]);
   });
