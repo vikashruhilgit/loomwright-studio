@@ -314,7 +314,7 @@ test("What is using this Mac: a crowd of processes is one line that opens to wha
   }
 });
 
-// D303: a process that looks stuck stands above the list, with what is sure and what isn't. D318: Kill… asks for its card.
+// D303: a process that looks stuck stands above the list, with what is sure and what isn't. D318: Stop… asks for its card.
 const STUCK_FOLDER = `${homedir()}/Documents/shop/.claude/worktrees/old-search`;
 const STUCK: HealthGroupsResponse = {
   ...GROUPS,
@@ -347,7 +347,7 @@ test("What is using this Mac: a process that looks stuck stands above the list, 
   await expect(card).toContainText("A test run has kept one core busy for 40 minutes, and what started it has ended.");
   await expect(card).toContainText("Whether it is still doing something useful.");
   await expect(list.getByRole("button", { name: /kill|stop/i })).toHaveCount(1);
-  await card.getByRole("button", { name: /Kill/ }).click();
+  await card.getByRole("button", { name: /^Stop process/ }).click();
   await expect(card).toContainText("Nothing is stopped until you say yes there.");
   expect(asked).toEqual([{ pid: 2210, started_at: STUCK.groups.stuck?.processes[0]?.started_at, cmd_hash: "0123456789abcdef", stuck: true }]);
   for (const [size, width] of [["wide", 1280], ["narrow", 800]] as const) {

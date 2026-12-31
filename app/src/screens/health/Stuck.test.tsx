@@ -50,8 +50,8 @@ describe("a process that looks stuck", () => {
     render(<Groups api={fake.bridge} reading={{ processes: [], processes_note: null, at: AT } as never} home="/Users/o" onAsked={() => undefined} refreshed={0} />);
     const [first, second] = await screen.findAllByTestId(IDS.stuck);
     expect(within(second as HTMLElement).queryByRole("button")).toBeNull();
-    expect(second?.textContent).toContain("No Kill buttonA terminal window that is open holds it.");
-    fireEvent.click(within(first as HTMLElement).getByRole("button", { name: /Kill/ }));
+    expect(second?.textContent).toContain("No Stop buttonA terminal window that is open holds it.");
+    fireEvent.click(within(first as HTMLElement).getByRole("button", { name: "Stop process 2210…" }));
     await act(async () => undefined);
     expect(sent).toEqual([{ pid: 2210, started_at: STUCK.started_at, cmd_hash: "0123456789abcdef", stuck: true }]);
     expect(first?.textContent).toContain("Nothing is stopped until you say yes there.");

@@ -46,6 +46,8 @@ export function KillControl({ api, p, onAsked }: { readonly api: StudioBridge; r
       </span>
     );
   }
+  // As its card says it: "Stop it".
+  const word = p.stuck === true ? "Stop" : "Kill";
   const press = (): void => {
     setState({ kind: "asking" });
     void (async () => {
@@ -57,8 +59,8 @@ export function KillControl({ api, p, onAsked }: { readonly api: StudioBridge; r
   };
   return (
     <span className="health-kill">
-      <Button size="row" variant="secondary" loading={state.kind === "asking"} onClick={press} data-testid={IDS.kill} aria-label={`Kill process ${p.pid}…`}>
-        Kill…
+      <Button size="row" variant="secondary" loading={state.kind === "asking"} onClick={press} data-testid={IDS.kill} aria-label={`${word} process ${p.pid}…`}>
+        {word}…
       </Button>
       {state.kind === "refused" ? (
         <FailureLine report={state.failure.report}>

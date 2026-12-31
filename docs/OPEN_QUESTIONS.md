@@ -752,7 +752,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 
 ### D318 and D319: the stop card and the model question (NEEDS VERIFICATION in the installed app)
 
-- [ ] **A real stuck process** on the owner's Mac: Kill…, the card, the yes, and what the card then says. Tried on 2026-12-31 only with two small processes made for it, with the busy time filled in by hand; one ended when asked, one was forced, and a third that listened on a port was refused.
+- [ ] **A real stuck process** on the owner's Mac: Stop…, the card, the yes, and what the card then says. Tried on 2026-12-31 only with two small processes made for it, with the busy time filled in by hand; one ended when asked, one was forced, and a third that listened on a port was refused.
 - [ ] **What a real Wright says to "What is this?"** It should read the card before it answers. No paid call was made.
 - [ ] **A real browser task** that starts from the model question.
 

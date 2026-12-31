@@ -4,7 +4,7 @@ Drawn on 2026-12-31 by a headless browser from the app's own components with mad
 
 | Picture | Shows |
 |---|---|
-| [`line-light.png`](line-light.png), [dark](line-dark.png) | System health: a process with Kill…, and one with the reason why it has none |
+| [`line-light.png`](line-light.png), [dark](line-dark.png) | System health: a process with Stop…, and one with the reason why it has none |
 | [`stop-light.png`](stop-light.png), [dark](stop-dark.png) | The stop card; in the dark one Details is open |
 | [`stopask-light.png`](stopask-light.png), [dark](stopask-dark.png) | After "What is this?" |
 | [`each-light.png`](each-light.png), [dark](each-dark.png) | "Ask me each time" |
