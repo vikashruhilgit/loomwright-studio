@@ -25,8 +25,11 @@ it("keeps each choice, also two at once", async () => {
 });
 
 it("refuses what is no choice, and a place it can't write, and then nothing changed", async () => {
-  const { store } = fresh();
+  const { dir, store } = fresh();
   for (const bad of [null, {}, [], { on: 1 }, { on: true, more: true }]) await expect(store.set(bad)).rejects.toThrow("invalid");
-  await expect(createFloatingStore(() => "/dev/null/none").set({ on: true })).rejects.toThrow();
+  // A file where the folder should be: no system writes into it.
+  const file = join(dir, "a-file");
+  writeFileSync(file, "");
+  await expect(createFloatingStore(() => file).set({ on: true })).rejects.toThrow();
   expect(await store.get()).toEqual({ on: false, small: false });
 });

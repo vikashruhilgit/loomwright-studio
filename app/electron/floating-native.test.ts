@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { loadNative, nativeFile } from "./floating-native";
 
@@ -18,6 +19,6 @@ it("is not there when the file is missing, is something else, or this macOS does
 });
 
 it("is read from the app itself, never from another folder", () => {
-  expect(nativeFile(true, "/A.app/Contents/Resources", "/elsewhere")).toBe("/A.app/Contents/Resources/floating-window/floating-window.node");
-  expect(nativeFile(false, "/r", "/repo/app")).toBe("/repo/app/dist-floating-window/floating-window.node");
+  expect(nativeFile(true, "/A.app/Contents/Resources", "/elsewhere")).toBe(join("/A.app/Contents/Resources", "floating-window", "floating-window.node"));
+  expect(nativeFile(false, "/r", "/repo/app")).toBe(join("/repo/app", "dist-floating-window", "floating-window.node"));
 });
