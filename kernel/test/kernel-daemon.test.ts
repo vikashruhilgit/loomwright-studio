@@ -14,6 +14,7 @@ import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/i
 import { AUTH_CHOICE_FILE, writeAuthChoice } from "../src/auth/choice.js";
 import { daemonKernelDeps } from "../src/daemon-deps.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
+import { holdPort } from "../src/host/own-ports.js";
 import { STUB_MACHINE_HEALTH_SOURCE, machineHealthSource } from "../src/automate/machine-health-source.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel, KernelDeps, KernelOptions } from "../src/kernel.js";
@@ -93,6 +94,24 @@ function storeIsReopenable(): boolean {
 }
 
 describe("startKernel", () => {
+  it("api.json names each other port the kernel listens on, as long as anyone holds it, and isn't written again once the kernel stopped", async () => {
+    const { d } = deps();
+    const kernel = await start(options(), d);
+    const also = (): unknown => (JSON.parse(readFileSync(kernel.apiInfoPath, "utf8")) as { also: unknown }).also;
+    const [first, second] = [holdPort(47253), holdPort(47253)];
+    expect(also()).toEqual([47253]);
+    first();
+    first();
+    expect(also()).toEqual([47253]);
+    second();
+    expect(also()).toEqual([]);
+    const late = holdPort(5);
+    await kernel.stop();
+    late();
+    holdPort(6)();
+    expect(existsSync(kernel.apiInfoPath)).toBe(false);
+  });
+
   it("writes api.json (mode 0600) with the bound port and no token, and serves /status with the Keychain token", async () => {
     const { d, keychain } = deps();
     const kernel = await start(options(), d);

@@ -73,6 +73,9 @@ const tab = (name: string) => list().getByRole("button", { name, exact: true });
 const field = () => page.getByRole("textbox", { name: "Address or search" });
 async function type(words: string): Promise<void> {
   await list().getByRole("button", { name: /^New tab/ }).click();
+  // Until the new tab is in front, the field is still the last one's.
+  await expect(page.getByTestId("own-new")).toBeVisible();
+  await expect(field()).toHaveValue("");
   await field().fill(words);
   await field().press("Enter");
 }

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createVet } from "./addresses";
 import { guardPorts, startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
-import { isAt, localPlace, localVet } from "./local-pages";
+import { allStudiosPorts, isAt, localPlace, localVet, studiosOwn } from "./local-pages";
 import type { LocalPlace } from "./local-pages";
 
 const place = (address: string): LocalPlace => localPlace(address) as LocalPlace;
@@ -32,6 +32,21 @@ describe("which addresses are of this computer", () => {
     expect(["http://localhost:5173/x", "ws://localhost:5173/hmr"].map((address) => isAt(at, address))).toEqual([true, true]);
     for (const address of ["https://localhost:5173/", "wss://localhost:5173/", "http://localhost:5174/", "http://127.0.0.1:5173/", "http://[::1]:5173/", "http://localhost/", "http://localhost.:5173/", "https://tidewater.example/"]) expect(isAt(at, address)).toBe(false);
   });
+});
+
+describe("Studio's own ports", () => {
+  it("are the kernel's, each other one it names, and every guard proxy's", async () => {
+    guardPorts.add(4100);
+    const ports = await allStudiosPorts(async () => ({ state: "found", port: 4317, also: [47253] }))();
+    guardPorts.delete(4100);
+    expect([...(ports ?? [])]).toEqual(expect.arrayContaining([4317, 47253, 4100]));
+    expect(ports?.has(5173)).toBe(false);
+  });
+  it.each([
+    ["isn't found", async () => ({ state: "unreachable", reason: "daemon_not_running" }) as const],
+    ["doesn't say what else it listens on", async () => ({ state: "found", port: 4317 }) as const],
+    ["can't be asked", () => Promise.reject(new Error("no answer"))],
+  ])("can't be told where the kernel %s, so nothing opens", async (_how, kernel) => expect(await studiosOwn(5173, allStudiosPorts(kernel))).toBe("studio-unsure"));
 });
 
 describe("the proxy of one address", () => {

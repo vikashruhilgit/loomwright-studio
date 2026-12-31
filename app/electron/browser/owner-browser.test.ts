@@ -3435,6 +3435,86 @@ describe("pages of this computer (D329)", () => {
     expect(last().loads).toEqual(["https://tidewater.example/"]);
   });
 
+  it("Enter on an address here that stands in the field allows it only in the tab it was typed in", async () => {
+    const page = await opened();
+    // Nothing is known to bring it there. If something did, it still wouldn't be the owner's word.
+    page.emit("did-navigate", {}, DEV);
+    expect(tab()?.address).toBe(DEV);
+    await type(DEV);
+    expect(electron.hooks.partitions).toHaveLength(1);
+    browser.act({ do: "new" });
+    await type(DEV);
+    const local = last();
+    local.emit("did-fail-provisional-load", {}, -20, "", "http://localhost:9999/", true);
+    expect(tab(1)?.address).toBe("");
+    local.emit("did-navigate", {}, "http://localhost:9999/");
+    await type("http://localhost:9999/");
+    expect(electron.hooks.partitions).toHaveLength(2);
+    // Its own address is allowed already.
+    local.emit("did-navigate", {}, DEV);
+    await type(DEV);
+    expect(electron.hooks.partitions).toHaveLength(2);
+    expect(tab(1)).toMatchObject({ address: DEV, local: true });
+  });
+
+  it("its own window is a tab of the same store that can't talk to it, one for each press, and one to the web an ordinary tab", async () => {
+    browser.act({ do: "new" });
+    await type(DEV);
+    const page = last();
+    page.emit("did-navigate", {}, DEV);
+    const opens = (url: string) => page.openHandler({ url, disposition: "foreground-tab", referrer: { url: DEV }, features: "" } as never);
+    page.emit("input-event", {}, { type: "mouseUp" });
+    expect(opens(`${DEV}two`)).toEqual({ action: "deny" });
+    await settled();
+    expect(tab(1)).toMatchObject({ local: true });
+    expect([last().opener, electron.hooks.partitions.length]).toEqual([null, 1]);
+    expect(opens(`${DEV}three`)).toEqual({ action: "deny" });
+    expect(browser.state().tabs).toHaveLength(2);
+    page.emit("input-event", {}, { type: "mouseUp" });
+    expect(opens("https://tidewater.example/")).toEqual({ action: "deny" });
+    await settled();
+    expect(browser.state().tabs).toHaveLength(3);
+    expect(browser.state().tabs.filter((one) => one.local === true)).toHaveLength(2);
+    expect(last().opener).toBeNull();
+  });
+
+  it("one press opens one tab, and a move that was stopped already opens none", async () => {
+    browser.act({ do: "new" });
+    await type(DEV);
+    const page = last();
+    page.emit("did-navigate", {}, DEV);
+    page.emit("input-event", {}, { type: "mouseUp" });
+    page.emit("will-navigate", { url: "https://one.example/", defaultPrevented: true, preventDefault: () => undefined });
+    expect(browser.state().tabs).toHaveLength(1);
+    for (const site of ["one", "two", "three"]) goes(page, "will-navigate", `https://${site}.example/`);
+    await settled();
+    expect(browser.state().tabs).toHaveLength(2);
+    expect(last().loads).toEqual(["https://one.example/"]);
+  });
+
+  it("its text can be read for the owner's question, a kept tab's never, and a kept tab doesn't lead there", async () => {
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async () => [{ address: "93.184.216.34", family: 4 }], studiosPorts: async () => own, storeFor: (address) => (address.startsWith("https://bank.example") ? "kept" : "own") });
+    browser.attend(window as unknown as StudioWindow);
+    const answers = (contents: (typeof electron.made)[number], address: string): void => {
+      contents.url = address;
+      contents.answer = async () => ({ address, text: "High tide at 9", cut: false, password: false });
+    };
+    browser.act({ do: "new" });
+    await type(DEV);
+    last().emit("did-navigate", {}, DEV);
+    answers(last(), DEV);
+    expect(await browser.read(browser.state().open, DEV)).toMatchObject({ ok: true, site: "localhost" });
+    const bank = await opened("https://bank.example/");
+    answers(bank, "https://bank.example/");
+    expect(tab(1)?.kept).toBe(true);
+    expect(await browser.read(browser.state().open, "https://bank.example/")).toEqual({ ok: false, why: "unread" });
+    expect(goes(bank, "will-navigate", DEV)).toBe(true);
+    expect(tab(1)?.trouble).toMatchObject({ reason: "local-link", site: "localhost:5173" });
+    bank.emit("input-event", {}, { type: "mouseUp" });
+    bank.openHandler({ url: DEV, disposition: "foreground-tab", referrer: { url: "https://bank.example/" }, features: "" } as never);
+    expect(browser.state().tabs).toHaveLength(2);
+  });
+
   it("nothing that answers is said as that", async () => {
     browser.act({ do: "new" });
     await type(DEV);
@@ -3446,8 +3526,15 @@ describe("pages of this computer (D329)", () => {
     browser.act({ do: "new" });
     await type(DEV);
     last().emit("did-navigate", {}, DEV);
+    browser.put(PLACE, "none");
     browser.act({ do: "corner", tab: 1 });
     expect(browser.state()).not.toHaveProperty("corner");
+    // As it stands, an ordinary one does.
+    await opened();
+    browser.put(PLACE, "none");
+    browser.act({ do: "corner", tab: 2 });
+    expect(browser.state()).toHaveProperty("corner");
+    browser.act({ do: "close", tab: 2 });
     expect([browser.tabs("own"), browser.tabs("kept")]).toEqual([[], []]);
   });
 

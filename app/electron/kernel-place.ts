@@ -141,7 +141,7 @@ export function macKernelPlace(deps: MacKernelPlaceDeps): KernelPlace {
       if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535 || typeof pid !== "number" || !Number.isInteger(pid) || pid < 1) return unreadable;
       // Before the token is read or sent: a stale api.json (left by a kill -9) names a dead pid.
       if (!isPidAlive(pid)) return { state: "unreachable", reason: "daemon_not_running" };
-      return { state: "found", port, ...(Array.isArray(also) ? { also: also.filter((one): one is number => typeof one === "number") } : {}) };
+      return { state: "found", port, ...(Array.isArray(also) && also.every((one) => Number.isInteger(one)) ? { also: also as number[] } : {}) };
     },
     token: deps.readToken,
   };

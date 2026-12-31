@@ -342,6 +342,8 @@ export const titleIn = (title: string, address: string): string => (["", "http:/
 const refuse = (address: string): BrowserReason | undefined => refuseAddress(address.replace(/^ws(s?):/i, "http$1:"));
 /** What one store's pages may not reach. The pages of this computer have their own place as well. */
 const refuseIn = ({ place }: Store, address: string): BrowserReason | undefined => (place !== undefined && isAt(place, address) ? undefined : refuse(address));
+/** Whether it is a place on this computer other than the store's own. */
+const isOtherPlace = ({ place }: Store, address: string): boolean => localPlace(address) !== undefined && (place === undefined || !isAt(place, address));
 /** The window knows a sentence for each of its own reasons. Any other is said as a page that couldn't be loaded. */
 const told = (reason: BrowserReason | OwnTabReason): OwnTabReason => OWN_TAB_REASONS.find((known) => known === reason) ?? "could-not-load";
 /** What every page of the owner's is held to. All of it is named, also what is Electron's own choice: a page may ask for some of it when it opens a window. */
@@ -1214,7 +1216,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       page.there = false;
       comesTo(tab, address);
       // Never a place on this computer that the owner didn't type: Enter on what stands in the field would then allow it.
-      tab.address = studiosPorts !== undefined && tab.store.place === undefined && localPlace(address) !== undefined ? "" : address;
+      tab.address = studiosPorts !== undefined && isOtherPlace(tab.store, address) ? "" : address;
       tab.title = "";
       tab.loading = false;
       trouble(tab, page.refusal ?? (code <= -200 && code > -300 ? "bad-certificate" : tab.store.place !== undefined ? "no-answer" : code === -105 ? "not-found" : "could-not-load"), true);
@@ -1499,7 +1501,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       // Nor do words: the owner named no site, and what a search finds has no business beside the kept sign-ins.
       tab.owns = address;
       // The owner's typing is what allows a page of this computer. Enter on what stands there already is that only where it was allowed.
-      const place = studiosPorts === undefined || (unchanged && tab.store.place === undefined) ? undefined : localPlace(address);
+      const place = studiosPorts === undefined || (unchanged && isOtherPlace(tab.store, address)) ? undefined : localPlace(address);
       if (place !== undefined && studiosPorts !== undefined) return void load(tab, address, localStore(place, studiosPorts), { from: address, byLink: false }, true);
       const ordinary = unchanged ? tab.store === stores.own : isSearch(address, engine);
       return void load(tab, address, ordinary ? stores.own : choose(address), { from: address, byLink: false }, true);

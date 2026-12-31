@@ -13,8 +13,8 @@ import { createCookieJar } from "./cookie-jar";
 import { PROVEN_ON } from "./hands-off";
 import { createOwnerBrowser } from "./owner-browser";
 import type { OwnerBrowser, OwnerBrowserOptions } from "./owner-browser";
-import { guardPorts } from "./guard-proxy";
-import type { StudiosPorts } from "./local-pages";
+import type { KernelWhere } from "../kernel-place";
+import { allStudiosPorts } from "./local-pages";
 import { createRobotsReader } from "./robots-read";
 import { createSignedInSites } from "./signed-in";
 import type { SignedInSites } from "./signed-in";
@@ -51,13 +51,9 @@ export const mayOpenLocalPages = (isPackaged: boolean): boolean => !isPackaged;
 export const mayKeepSignIns = (isPackaged: boolean, platform: NodeJS.Platform): boolean => !isPackaged && platform !== "win32";
 
 /** The owner's tabs. Nothing starts until the owner opens an address. No one else gets hold of it. `signedIn` says which of them are kept. */
-export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, given: Pick<OwnerBrowserOptions, "window" | "tell" | "menu" | "search" | "outside" | "findBox" | "leave">, signedIn: () => SignedInSites | undefined, kernelsPorts: () => Promise<readonly number[] | undefined>): OwnerBrowser {
+export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, given: Pick<OwnerBrowserOptions, "window" | "tell" | "menu" | "search" | "outside" | "findBox" | "leave">, signedIn: () => SignedInSites | undefined, kernel: () => Promise<KernelWhere>): OwnerBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  const studiosPorts: StudiosPorts = async () => {
-    const kernels = await kernelsPorts();
-    return kernels === undefined ? undefined : new Set([...kernels, ...guardPorts]);
-  };
-  const options: OwnerBrowserOptions = { ...given, ...(mayOpenLocalPages(isPackaged) ? { studiosPorts } : {}), storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", mayFollow: (from, to, byLink) => signedIn()?.mayFollow(from, to, byLink) ?? false, used: () => signedIn()?.used() };
+  const options: OwnerBrowserOptions = { ...given, ...(mayOpenLocalPages(isPackaged) ? { studiosPorts: allStudiosPorts(kernel) } : {}), storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", mayFollow: (from, to, byLink) => signedIn()?.mayFollow(from, to, byLink) ?? false, used: () => signedIn()?.used() };
   const tabs = createOwnerBrowser(seam === undefined ? options : { ...options, lookup: seam.lookup, testPort: seam.testPort });
   if (seam !== undefined) (globalThis as Record<string, unknown>)[OWN_TABS_TEST_HANDLE] = tabs;
   return tabs;

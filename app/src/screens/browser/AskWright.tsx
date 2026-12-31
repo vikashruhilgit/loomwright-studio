@@ -118,7 +118,8 @@ function AskPopup({ api, tab, address, cut, local, parts, gaps, drawings, button
   /** Undefined while it is read. */
   const [text, setText] = useState<OwnPageText | undefined>(undefined);
   const [open, setOpen] = useState(false);
-  const [named, setNamed] = useState(true);
+  // Where a program on this computer stands says nothing to Claude, so it doesn't go.
+  const [named, setNamed] = useState(!local);
   const id = useId();
   const { running } = useBrowserNow(api);
   const picked = parts.length + gaps.length + drawings.length > 0;
