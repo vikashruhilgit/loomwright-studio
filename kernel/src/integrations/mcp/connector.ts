@@ -75,7 +75,7 @@ import type { McpConnectRefusal, McpGrant, McpOAuth, McpWindowOutcome } from "./
 import { mcpRoutes } from "./routes.js";
 import { GMAIL_MCP_URL, GMAIL_OPTIONAL_PERMISSIONS, GMAIL_PERMISSIONS, GMAIL_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_REVOKE_URL } from "./gmail.js";
 import { GOOGLE_CALENDAR_MCP_URL, GOOGLE_CALENDAR_PERMISSIONS, GOOGLE_CALENDAR_SCOPES, googleProjectOf } from "./google-calendar.js";
-import { isSignedIn, isUsableMcpStatus, lapsedToolsOf, mcpAccount, mcpRow, mcpRows, newSlot, setupAccount, storedToolsOf } from "./rows.js";
+import { isSignedIn, isUsableMcpStatus, lapsedToolsOf, mailRows, mcpAccount, mcpRow, mcpRows, newSlot, setupAccount, storedToolsOf } from "./rows.js";
 import type { McpAccount, McpKind, McpRow, McpTarget } from "./rows.js";
 import { planProxyTools } from "./tools.js";
 import type { McpDropCounts } from "./tools.js";
@@ -535,7 +535,9 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   /** Whether another connection of the service is for `address`: one mailbox under two sets of ticks would not say which counts. */
   function usedElsewhere(store: Store, target: McpTarget, address: string): boolean {
     const { kind, slot } = mcpAccount(target);
-    return mcpRows(store).some((row) => row.kind === kind && row.slot !== slot && row.account_address !== null && sameMailbox(row.account_address, address));
+    // An address can exist at Google and at Yahoo. Email's ticks go by address alone, so it is connected once (D320).
+    const rows = kind === "gmail" ? mailRows(store) : mcpRows(store).filter((row) => row.kind === kind);
+    return rows.some((row) => !(row.kind === kind && row.slot === slot) && row.account_address !== null && sameMailbox(row.account_address, address));
   }
 
   /** What a connect does once the browser came back and the code was exchanged. Runs on the credential queue. */

@@ -155,6 +155,16 @@ describe("two accounts of one service", () => {
     expect(connector.cancel("gmail")).toEqual({ cancelled: true });
   });
 
+  it("an address that is connected as a Yahoo mailbox is refused too, typed or named by Google (D320)", async () => {
+    env.store.prepare("INSERT INTO mcp_connections (kind, slot, status, account_address) VALUES ('yahoo', '00000009', 'connected', ?)").run(FIRST);
+    expect(await connector.connect(env.store, LATER, env.now, CLIENT, [], FIRST.toUpperCase())).toMatchObject({ ok: false, error: "account_already_connected" });
+    f.idClaims = { email: FIRST };
+    const opened = await connector.connect(env.store, LATER, env.now, CLIENT);
+    if (!opened.ok) throw new Error(opened.error);
+    await f.browse(opened.authorize_url);
+    expect(await opened.done).toEqual({ ok: false, reason: "account_already_connected" });
+  });
+
   it("an account that is already connected is refused: when it is typed, and when Google names it", async () => {
     await connect("gmail", FIRST);
     const paths = f.paths.length;

@@ -6,7 +6,8 @@ const BREAKS = new Set(["br", "p", "div", "tr", "li", "table", "ul", "ol", "h1",
 const DROPPED = new Set(["script", "style", "head", "title", "template", "noscript"]);
 
 export function textOfHtml(html: string): string {
-  const lower = html.toLowerCase();
+  // Letters of tags only: a letter such as `İ` gets longer in lower case, and every position after it would be off.
+  const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase());
   let out = "";
   let at = 0;
   while (at < html.length) {

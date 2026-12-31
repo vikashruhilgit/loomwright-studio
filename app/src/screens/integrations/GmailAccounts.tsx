@@ -216,10 +216,9 @@ export function GmailPane(props: GmailPaneProps) {
           taken={all.flatMap((row) => (row.kind === "yahoo" && mcpStateOf(row) === "connected" && typeof row.account_address === "string" ? [row.account_address] : []))}
           offline={offline}
           onLeave={back}
-          onConnected={(row, renewed) => {
+          onConnected={(row, renewed, here) => {
             setSaid({ id: keyOf(row), text: renewed ? "Connected again, with the same ticks." : "Connected. Nobody can use it until you tick them." });
-            yahoo.begin();
-            if (all.some((account) => keyOf(account) === row.id)) go(row.id);
+            if (here && all.some((account) => keyOf(account) === row.id)) go(row.id);
             onChanged();
           }}
         />

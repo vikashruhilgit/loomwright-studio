@@ -308,15 +308,17 @@ A second service behind the same four actions. Code: `kernel/src/integrations/em
 | `routes.ts`, `view.ts` | The three owner routes; the row as `GET /connectors` lists it |
 | `mailbox.ts` | Reading over IMAP with `imapflow` (loaded when a mailbox is first opened): one connection for each piece of work |
 | `service.ts` | Drafts, replies and the copy in Sent, which Google does itself for Gmail |
+| `draft-state.ts` | How far each draft is: `open`, `sending`, `sent`, `tidied` |
 | `compose.ts`, `smtp.ts` | The finished email, and handing it over once |
 | `search-words.ts`, `html-text.ts` | Gmail's search words as IMAP's; an email with only HTML, as text |
 
 - **Routes.** `POST /connectors/yahoo/connect` takes `{address, password}`, or `{connection, password}` for a new password. `…/disconnect` clears the ticks, then deletes the item. `…/password-deleted` ends the reminder. No answer, event or error repeats the password.
 - **Rows** share `mcp_connections` with `kind: "yahoo"` and no `server_url`. A disconnected one keeps its address and is in `mcp_former` until the owner says the password is deleted.
-- **Ticks** are in the `gmail` map under the address, as for a second Gmail: `gmail/<address>:email_read`. The same address can't be connected at both services.
+- **Ticks** are in the `gmail` map under the address, as for a second Gmail: `gmail/<address>:email_read`. The same address can't be connected at both services, in either order.
 - **Ids.** Agents get Yahoo's own lasting numbers for emails and conversations. A draft has Studio's id (`yahoo_drafts`, migration 63), since each change is a new email at Yahoo.
-- **A server that hides old email is refused** (`yahoo_unsupported`): without `UIDONLY` or `PARTIAL` a big folder shows only its newest 1,000.
-- **Sending** follows [the steps below](#sending-an-email-d220) without the service's own question. A refused recipient stops the email for everyone. Silence after the text was handed over is `unknown`. `email_send_started` and `email_send_settled` carry `service: "yahoo"`.
+- **A server that hides old email is refused** (`yahoo_unsupported`): without `UIDONLY` a big folder shows only its newest 1,000, and without `OBJECTID` an email has no lasting number.
+- **Sending** follows [the steps below](#sending-an-email-d220) without the service's own question. A refused recipient stops the email for everyone. Silence after the text was handed over is `unknown`. `email_send_started` and `email_send_settled` carry `service: "yahoo"`. The draft's state changes in the same transactions; past `open` it can't be changed, and once `sent` it can't be asked about again. The tidying (a copy in Sent, the draft away) runs after the card is settled, and again after ten minutes or a restart, at most six times for each run of the kernel.
+- **A search** asks for no email's inner structure, since one email can have tens of thousands of parts. When the results don't fit, each conversation is shortened to its newest emails (`older_messages_not_shown`) instead of being left out; this holds for Gmail too.
 - **The page** is `YahooSetup.tsx` inside `GmailAccounts.tsx`, which is the pane for both ([pictures](../evidence/integrations-yahoo/README.md)). `#/integrations/gmail/<row number>` opens a Yahoo account too. The password field is read once, in the submit handler, and is never state. Yahoo's one page is allowed whole in `app/electron/open-external.ts`.
 
 ### Sending an email (D220)

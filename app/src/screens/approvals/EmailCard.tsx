@@ -262,7 +262,7 @@ export function EmailCard({ api, approval, email }: EmailCardProps) {
         )
       ) : email.stage === "unknown" ? (
         <Band tone="danger" title={email.unknownWhy} report={emailReport(email.reason, "unknown", approval.requested_at, email.gmailSaid, email.service)}>
-          {email.mailbox === "" ? `Look in your ${MAIL_NAME[email.service]} Sent folder.` : `Look in the Sent folder of ${printable(email.mailbox)}.`} Studio won&apos;t send it again unless you say so.
+          {email.mailbox === "" ? `Look in your ${MAIL_NAME[email.service]} Sent folder.` : `Look in the Sent folder of ${printable(email.mailbox)}.`} {email.service === "yahoo" ? "If it isn't there, it may have been sent all the same. Ask the person before you send it again. " : ""}Studio won&apos;t send it again unless you say so.
         </Band>
       ) : needs !== undefined ? (
         <Band tone="attention" title="Sending needs one more sign-in at Google first." report={email.note === "not_reached" ? emailReport(email.reason, "no", approval.requested_at, undefined, email.service) : undefined}>

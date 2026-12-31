@@ -245,6 +245,11 @@ describe("on the Approvals screen", () => {
       expect(opened).toEqual([SENT_URL]);
     }
   });
+
+  it("says that an empty Sent folder at Yahoo proves nothing (D320)", async () => {
+    mount(emailApproval(1, { stage: "unknown", unknown_why: "dropped", account: { kind: "yahoo", slot: "00000001" } }));
+    expect((await screen.findByTestId("email-card")).textContent).toContain("If it isn't there, it may have been sent all the same. Ask the person before you send it again.");
+  });
 });
 
 describe("in the thread", () => {

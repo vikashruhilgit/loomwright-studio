@@ -503,7 +503,7 @@ Yahoo Mail is tested only against made-up servers. The owner's first try settles
 
 - [ ] Yahoo offers the owner's account an app password, on the page Studio opens, under the names in step 2.
 - [ ] The password works with its spaces taken out, and signs in to both servers.
-- [ ] The server names `UIDONLY`, `PARTIAL` and lasting email numbers, as its developer pages say. If not, Studio says "Yahoo's mail server doesn't offer what Studio needs" and connects nothing.
+- [ ] The server names `UIDONLY` and `OBJECTID` (lasting email numbers), as its developer pages say. If not, Studio says "Yahoo's mail server doesn't offer what Studio needs" and connects nothing.
 - [ ] A search finds an old email in a folder with more than 1,000.
 - [ ] A draft appears once in Yahoo's Drafts, also after it was changed twice, and Yahoo's own page can open and send it.
 - [ ] An email sent on one yes arrives once, is in Sent once, and its draft is gone. Whether Yahoo keeps a copy of what an app sends isn't written down; Studio looks, and adds one if there is none.

@@ -40,7 +40,7 @@ export function yahooQuery(text: string, now: Date): SearchQuery | undefined {
   let parts = 0;
   for (const [, minus, name, quoted, bare] of text.matchAll(/(-?)(?:([A-Za-z_]+):)?(?:"([^"]*)"|(\S+))/g)) {
     const operator = name?.toLowerCase();
-    let value = (quoted ?? bare ?? "").trim();
+    let value = (quoted ?? bare ?? "").replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
     if (value === "") continue;
     if (quoted === undefined && (/^[({]|[)}]$/.test(value) || (operator === undefined && /^(OR|AND|\|)$/.test(value)))) return undefined;
     if (operator !== undefined && GMAIL_ONLY.has(operator)) return undefined;

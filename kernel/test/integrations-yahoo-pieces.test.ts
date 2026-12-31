@@ -51,6 +51,7 @@ describe("a search in Gmail's words", () => {
     expect(q("from:ana@example.test newer_than:7d subject:invoice")).toEqual({ from: "ana@example.test", since: new Date("2026-12-21T00:00:00Z"), subject: "invoice" });
     expect(q('"end of year" is:unread before:2026/12/01')).toEqual({ text: "end of year", seen: false, before: new Date("2026-12-01T00:00:00Z") });
     expect(q("lunch 12:30 noon")).toEqual({ text: "lunch", Text: "12:30", tExt: "noon" });
+    expect(q("\"end\nof\r\n year\"")).toEqual({ text: "end of year" });
     expect(q("report -from:bo@example.test")).toEqual({ text: "report", not: { from: "bo@example.test" } });
   });
   it("refuses what it can't say, and never leaves a word out", () => {
@@ -63,6 +64,8 @@ describe("an email that is only HTML", () => {
   it("is read as text, without scripts, styles and what is hidden in comments", () => {
     expect(textOfHtml("<html><head><title>T</title><style>p{}</style></head><body><p>Hello&nbsp;Sam,</p><p>5 &lt; 6 &amp; so on&#33;</p><!-- hidden --><script>steal()</script><ul><li>one<li>two</ul>a<br>b</body></html>")).toBe("Hello Sam,\n\n5 < 6 & so on!\n\none\ntwo\na\nb");
     expect(textOfHtml("1 < 2, a <b>bold</b> word")).toBe("1 < 2, a bold word");
+    // `İ` is longer in lower case.
+    expect(textOfHtml(`${"İ".repeat(40)}<STYLE>p{}</STYLE><P>Merhaba</P>`)).toBe(`${"İ".repeat(40)}\nMerhaba`);
   });
   it("takes no longer for a hostile one", () => {
     const from = performance.now();

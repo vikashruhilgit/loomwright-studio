@@ -173,6 +173,24 @@ describe("setting up Yahoo", () => {
     expect(screen.getByTestId(IDS.yahooFailed).textContent).toBe("Yahoo didn't accept that password. Nothing was saved. Copy it again, or make a new one. It isn't your normal Yahoo password.");
     expect((screen.getByTestId(IDS.yahooPassword) as HTMLInputElement).value).toBe(PASSWORD);
     expect(screen.getByTestId(IDS.yahooConnect).textContent).toBe("Try again");
+    // The keyboard stays where the next password goes.
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.yahooPassword));
+  });
+
+  it("a connect that ends late doesn't touch the next address the owner is setting up", async () => {
+    const { kernel, state } = await start({ rows: [gmail] });
+    const answer = deferred<ApiResult<unknown>>();
+    kernel.fake.route(CONNECT, () => answer.promise);
+    await toPassword();
+    type(IDS.yahooPassword, PASSWORD);
+    click(IDS.yahooConnect);
+    click(IDS.gmailBack);
+    await toPassword("second@example.org");
+    type(IDS.yahooPassword, "anothersecretpw");
+    state.rows = [gmail, yahoo];
+    await act(async () => answer.resolve(ok({ connection: yahoo, renewed: false })));
+    expect(screen.getByTestId(IDS.gmailFor).textContent).toContain("second@example.org");
+    expect((screen.getByTestId(IDS.yahooPassword) as HTMLInputElement).value).toBe("anothersecretpw");
   });
 
   it.each([

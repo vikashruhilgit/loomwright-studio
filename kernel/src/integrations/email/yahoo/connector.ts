@@ -158,6 +158,8 @@ export function openYahoo(store: Store, account: MailAccount, deps: YahooOpenDep
       changeDraft: (id, fields) => told(mail.changeDraft(id, fields)),
       readDraft: (id) => told(mail.readDraft(id)),
       sendDraft: (id, answer, always, approved) => mail.sendDraft(id, answer, always, approved),
+      wasSent: (id) => told(mail.wasSent?.(id) ?? Promise.resolve(false)),
+      tidy: (id) => told(mail.tidy?.(id) ?? Promise.resolve()),
     },
   };
 }

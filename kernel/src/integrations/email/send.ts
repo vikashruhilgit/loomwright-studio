@@ -43,10 +43,11 @@ import { emptyConsolePart } from "../../console/types.js";
 import type { DueWorkContext } from "../../loop/types.js";
 import { NO_REF, appendEvent } from "../../loop/internal.js";
 import { enqueueEvent } from "../../loop/queue.js";
+import { setYahooDraftState, untidiedYahooDrafts, yahooDraftState } from "./yahoo/draft-state.js";
 import { sinceWrite } from "../../store/since-write.js";
 import type { Store } from "../../store/store.js";
 import type { McpHttpOptions } from "../mcp/client.js";
-import { emailCardAccount, mailRow, mailRows, mailServiceName, sendPermissionNeed } from "../mcp/rows.js";
+import { emailCardAccount, isUsableMcpStatus, mailAccountRow, mailRow, mailRows, mailServiceName, sendPermissionNeed } from "../mcp/rows.js";
 import type { MailAccount, NoAccount, SendPermissionNeed } from "../mcp/rows.js";
 import { signInOf } from "../mcp/tools.js";
 import type { IntegrationsPart } from "../types.js";
@@ -122,6 +123,8 @@ function yahooRefusedWords(why: EmailSendReason["case"]): string {
       return `Nothing was sent: Yahoo did not accept Studio's password for sending. ${drafts} If it happens again, paste a new password in Integrations.`;
     case "draft_refused":
       return "Nothing was sent: Yahoo refused to open the draft just then. Ask again.";
+    case "internal":
+      return `Nothing was sent: Studio couldn't put the email together. ${drafts}`;
     default:
       return `Nothing was sent: Yahoo refused to send it. ${drafts}`;
   }
@@ -272,6 +275,8 @@ export function askToSend(store: Store, ask: { readonly agent: string | null; re
   const why = unsendable(ask.email, ask);
   if (why !== undefined) return { ok: false, why };
   return store.transaction((): EmailAsk => {
+    const state = ask.account.kind === "yahoo" ? yahooDraftState(store, ask.mailbox, ask.draftId) : undefined;
+    if (state === "sent" || state === "tidied") return { ok: false, why: "it was already sent" };
     const open = openCards(store).filter((r) => cardOf(r).draft_id === ask.draftId && cardOf(r).mailbox === ask.mailbox);
     // Decided and on its way, or at a later question: a second card could send it twice.
     const busy = open.find((r) => r.decided_by !== "kernel" && (r.status !== "pending" || cardOf(r).stage !== "send"));
@@ -324,6 +329,8 @@ function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: str
       { approval_id: row.id, ...serviceOf(cardOf(row)), outcome, text: always === undefined ? text : `${text} ${ALWAYS_WORDS[always]}`, ...(always === undefined ? {} : { gmail_always: always }), ...(next === undefined ? {} : { next }), ...(more.url === undefined ? {} : { url: more.url }), ...(more.service_state === undefined ? {} : { service_state: more.service_state }), ...(more.reason === undefined ? {} : { reason: more.reason }), ...(more.unclear === true ? { unclear: true } : {}), ...(more.always_offered === undefined ? {} : { always_offered: more.always_offered }) },
       now.toISOString(),
     );
+    // Written down with the card, so that no stop in between can have it offered and sent once more.
+    if (isYahoo(cardOf(row)) && outcome !== "unknown") setYahooDraftState(store, cardOf(row).mailbox, cardOf(row).draft_id, outcome === "sent" || outcome === "owner_says_sent" ? "sent" : "open");
     const tell = more.unclear === true ? UNCLEAR_TELL : TELL[outcome];
     if (next !== undefined || tell === undefined) return;
     const { draft_id: draft } = cardOf(row);
@@ -347,6 +354,9 @@ export interface EmailSenderDeps {
 
 type Opened = { readonly ok: true; readonly mail: EmailService; readonly needs: SendPermissionNeed | undefined } | { readonly ok: false; readonly none: NoAccount } | { readonly ok: false; readonly none?: undefined; readonly reason: EmailSendReason };
 
+const TIDY_TRIES = 6;
+const TIDY_AGAIN_MS = 10 * 60_000;
+
 /**
  * Moves each email card one step on. The service is never awaited on the
  * kernel's loop: a card in the middle of its step is kept in this process's
@@ -354,6 +364,8 @@ type Opened = { readonly ok: true; readonly mail: EmailService; readonly needs: 
  */
 export class EmailSender {
   readonly #running = new Map<number, Promise<void>>();
+  /** By draft: the tidying after a send, how often it was tried since the kernel started, and when it may be again. */
+  readonly #tidying = new Map<string, { work?: Promise<void> | undefined; tries: number; next: number }>();
   readonly #deps: EmailSenderDeps;
   #reader: KeychainReader | undefined;
 
@@ -364,11 +376,12 @@ export class EmailSender {
 
   /** Resolves once every step in progress has ended (tests). */
   async idle(): Promise<void> {
-    await Promise.all([...this.#running.values()]);
+    await Promise.all([...this.#running.values(), ...[...this.#tidying.values()].flatMap((t) => (t.work === undefined ? [] : [t.work]))]);
   }
 
   /** One pass: withdraw what a Disconnect made pointless, and take each answered card one step on. */
   pass(store: Store, now: () => Date): void {
+    this.#tidy(store, now);
     for (const row of sinceWrite(store, "email-open-cards", () => openCards(store))) {
       if (this.#running.has(row.id)) continue;
       const card = cardOf(row);
@@ -392,6 +405,29 @@ export class EmailSender {
           .finally(() => this.#running.delete(row.id));
         this.#running.set(row.id, step);
       }
+    }
+  }
+
+  /** After a Yahoo send: the copy in Sent and the draft away. It changes nothing about the sending, so a failure is tried again later, also after a restart. */
+  #tidy(store: Store, now: () => Date): void {
+    for (const { draft_id: id, mailbox } of sinceWrite(store, "email-untidied", () => untidiedYahooDrafts(store))) {
+      const at = this.#tidying.get(id) ?? { tries: 0, next: 0 };
+      if (at.work !== undefined || at.tries >= TIDY_TRIES || now().getTime() < at.next) continue;
+      const own = mailAccountRow(store, mailbox);
+      if (own === undefined || own.kind !== "yahoo" || !isUsableMcpStatus(own.status)) continue;
+      at.tries++;
+      at.next = now().getTime() + TIDY_AGAIN_MS;
+      at.work = (async () => {
+        const { mail } = openYahoo(store, { kind: "yahoo", slot: own.slot }, { ...this.#deps.yahoo, keychain: (this.#reader ??= host().secrets) }, now);
+        await mail.tidy?.(id);
+        setYahooDraftState(store, mailbox, id, "tidied");
+        this.#tidying.delete(id);
+      })()
+        .catch(() => (this.#deps.warn ?? ((line: string) => void process.stderr.write(`${line}\n`)))(`studio: email draft ${id}: sent; the copy in Sent or the old draft could not be seen to (try ${at.tries} of ${TIDY_TRIES})`))
+        .finally(() => {
+          at.work = undefined;
+        });
+      this.#tidying.set(id, at);
     }
   }
 
@@ -472,7 +508,11 @@ export class EmailSender {
     }
     const why = unsendable(current, card);
     if (why !== undefined) return refused(`Nothing was sent. The draft was changed, and now ${why}.`);
-    if (card.stage === "unknown") return this.#again(store, row, card, current, "asked_again", now());
+    if (card.stage === "unknown") {
+      // The owner didn't find it. Studio looks as well: they may have looked too early, or in another folder.
+      if ((await opened.mail.wasSent?.(card.draft_id).catch(() => false)) === true) return settle(store, row, "sent", "It was sent: Studio found it in your Sent folder. Nothing was sent again.", now());
+      return this.#again(store, row, card, current, "asked_again", now());
+    }
     if (!same(card.email, current)) return this.#again(store, row, card, current, "changed", now());
 
     // The service's question came with a state of its own, which goes back with the owner's yes.
@@ -484,7 +524,10 @@ export class EmailSender {
     if (!still.ok) return closed(still);
     if (still.needs !== undefined) return lacking(still.needs);
     const always = card.stage === "service" && (asked as EmailSendQuestion["state"]).always === true && eventOf(store, "approval_decided", "id", row.id)?.["gmail_always"] === true;
-    appendEvent(store, EMAIL_SEND_STARTED, NO_REF, { approval_id: row.id, ...serviceOf(card), ...(always ? { gmail_always: true } : {}) }, now().toISOString());
+    store.transaction(() => {
+      appendEvent(store, EMAIL_SEND_STARTED, NO_REF, { approval_id: row.id, ...serviceOf(card), ...(always ? { gmail_always: true } : {}) }, now().toISOString());
+      if (isYahoo(card)) setYahooDraftState(store, card.mailbox, card.draft_id, "sending");
+    });
     const result = await still.mail.sendDraft(card.draft_id, asked as EmailSendQuestion["state"] | undefined, always, card.email);
     const log = this.#deps.warn ?? ((line: string) => void process.stderr.write(`${line}\n`));
     if ("reason" in result) log(`studio: email card ${row.id}: ${result.kind}, ${JSON.stringify(result.reason)}`);
@@ -493,7 +536,8 @@ export class EmailSender {
       case "sent":
         settle(store, row, "sent", isYahoo(card) ? "Yahoo Mail accepted it. Studio looks for the copy in your Sent folder, and adds one if there is none." : "Gmail confirmed it. It is in your Sent folder.", now(), { url: result.url });
         // The card is settled first: whatever becomes of the tidying, a sent email is never asked about again.
-        await result.after?.().catch(() => log(`studio: email card ${row.id}: sent; the copy in Sent or the old draft could not be seen to`));
+        this.#tidy(store, now);
+        await this.#tidying.get(card.draft_id)?.work;
         return;
       case "asks": {
         const { state, ...question } = result.question;

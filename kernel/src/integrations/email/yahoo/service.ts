@@ -16,6 +16,7 @@ import { EmailServiceError } from "../gmail.js";
 import type { EmailConversation, EmailDraft, EmailDraftFields, EmailMessage, EmailSendReason, EmailSendResult, EmailService } from "../gmail.js";
 import { composeEmail, messageIds, newMessageId } from "./compose.js";
 import type { OutgoingEmail } from "./compose.js";
+import { yahooDraftState } from "./draft-state.js";
 import { MAILBOX_TIMES, messageOf, withMailbox } from "./mailbox.js";
 import type { DraftFound, Head, Mailbox, MailboxTimes } from "./mailbox.js";
 import { yahooQuery } from "./search-words.js";
@@ -66,11 +67,29 @@ function quoted(m: EmailMessage): string {
   return `${on}${cleanLine(m.from)} wrote:\n${text.split("\n").map((l) => (l === "" ? ">" : `> ${l}`)).join("\n")}`;
 }
 
+/** Whom a reply goes to when the agent names nobody. Never somebody the email doesn't say: an address Studio can't write to is refused, not left out. */
+function answerTo({ message, replyTo }: { readonly message: EmailMessage; readonly replyTo: readonly string[] }, mailbox: string): string[] {
+  const plain = (who: string): string => /<([^<>]+)>$/.exec(who)?.[1] ?? who;
+  const own = (address: string): boolean => address.toLowerCase() === mailbox;
+  // A reply to an email the owner sent goes on to whom that one went to.
+  const list = own(plain(message.from)) ? message.to.map(plain) : replyTo;
+  const others = list.filter((a) => !own(a));
+  const answer = others.length > 0 ? others : own(plain(message.from)) ? [mailbox] : [];
+  if (answer.length === 0 || !answer.every((a) => PLAIN_ADDRESS.test(a))) throw new EmailServiceError("reply_address");
+  return answer;
+}
+
 export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = {}): EmailService {
   const servers = deps.servers ?? YAHOO_SERVERS;
   const now = deps.now ?? ((): Date => new Date());
   const mailbox = login.address.toLowerCase();
   const open = <T>(work: (m: Mailbox) => Promise<T>): Promise<T> => withMailbox(login, servers, work, deps.times ?? MAILBOX_TIMES);
+
+  /** Refuse a draft that went out, or may have: a change or a second card would send it twice. */
+  function notSent(id: string, sendingToo: boolean): void {
+    const state = yahooDraftState(store, mailbox, id);
+    if (state === "sent" || state === "tidied" || (sendingToo && state === "sending")) throw new EmailServiceError("already_sent");
+  }
 
   /** Studio's draft `id` as it stands. `not_plain`: it is gone, or not the plain text Studio saved. */
   async function draftOf(m: Mailbox, id: string): Promise<{ readonly number: string; readonly found: DraftFound; readonly email: EmailDraft }> {
@@ -103,9 +122,7 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
     createDraft: (fields, replyTo) =>
       open(async (m) => {
         const answered = replyTo === undefined ? undefined : await m.forReply(replyTo);
-        const others = (list: readonly string[]): string[] => list.filter((a) => PLAIN_ADDRESS.test(a) && a.toLowerCase() !== mailbox);
-        // A reply to an email the owner sent goes on to whom that one went to.
-        const answer = answered === undefined ? [] : others(answered.replyTo).length > 0 ? others(answered.replyTo) : others(answered.message.to.map((t) => /<([^<>]+)>$/.exec(t)?.[1] ?? t));
+        const answer = answered === undefined || fields.to !== undefined ? [] : answerTo(answered, mailbox);
         const before = answered === undefined ? "" : cleanLine(answered.message.subject);
         const email: OutgoingEmail = {
           from: login.address,
@@ -124,6 +141,7 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
       }),
     changeDraft: (draftId, fields: EmailDraftFields) =>
       open(async (m) => {
+        notSent(draftId, true);
         const { number, found, email } = await draftOf(m, draftId);
         const next: OutgoingEmail = {
           from: login.address,
@@ -138,12 +156,16 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
         };
         const saved = await save(m, next);
         // Two changes at once: the later one finds the number changed, and takes its own version back.
-        const mine = store.prepare("UPDATE yahoo_drafts SET email_id = ? WHERE draft_id = ? AND mailbox = ? AND email_id = ?").run(saved, draftId, mailbox, number).changes === 1;
+        const mine = store.prepare("UPDATE yahoo_drafts SET email_id = ? WHERE draft_id = ? AND mailbox = ? AND email_id = ? AND state = 'open'").run(saved, draftId, mailbox, number).changes === 1;
         const gone = await m.removeDraft(mine ? number : saved).catch(() => false);
         if (!mine) throw new EmailServiceError("refused");
         return { draft_id: draftId, ...(gone ? {} : { old_left: true }) };
       }),
-    readDraft: (draftId) => open(async (m) => (await draftOf(m, draftId)).email),
+    readDraft: (draftId) =>
+      open(async (m) => {
+        notSent(draftId, false);
+        return (await draftOf(m, draftId)).email;
+      }),
     async sendDraft(draftId, _answer, _always, approved): Promise<EmailSendResult> {
       const no = (reason: EmailSendReason, said?: string): EmailSendResult => ({ kind: "refused", reason, ...(said === undefined ? {} : { said }) });
       if (approved === undefined) return no({ case: "draft_changed" });
@@ -156,7 +178,7 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
         return no({ case: code === "not_plain" ? "draft_changed" : code === "timeout" ? "not_reached_timeout" : code === "unreachable" ? "not_reached" : "draft_refused" });
       }
       if (!sameEmail(read.email, approved)) return no({ case: "draft_changed" });
-      const { found, number } = read;
+      const { found } = read;
       let source: Buffer;
       try {
         source = composeEmail(
@@ -164,33 +186,34 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
           { bcc: false, date: now() },
         );
       } catch {
-        return no({ case: "recipient_refused" });
+        return no({ case: "internal" });
       }
       if (deps.stillConnected?.() === false) return no({ case: "not_connected" });
-      const result = await smtpSend(login, servers, [...approved.to, ...approved.cc, ...approved.bcc], source, deps.smtpTimes);
+      const result = await smtpSend(login, servers, [...approved.to, ...approved.cc, ...approved.bcc], source, deps.smtpTimes, () => deps.stillConnected?.() !== false);
       if (result.kind === "unknown") return { kind: "unknown", reason: { case: result.why } };
       if (result.kind === "not_sent") {
         const facts = result.code === undefined ? {} : { service_code: result.code };
-        const which = ({ sign_in: "sign_in", recipient: "recipient_refused", email: "said_no", unreachable: "not_reached", timeout: "not_reached_timeout" } as const)[result.stage];
+        const which = ({ sign_in: "sign_in", recipient: "recipient_refused", email: "said_no", unreachable: "not_reached", timeout: "not_reached_timeout", stopped: "not_connected" } as const)[result.stage];
         return result.stage === "sign_in" ? { kind: "unauthorized", reason: { case: which, ...facts }, ...(result.said === undefined ? {} : { said: result.said }) } : no({ case: which, ...facts }, result.said);
       }
-      return {
-        kind: "sent",
-        // It is sent, whatever happens here: a copy in Sent when Yahoo keeps none, and the draft away.
-        after: () =>
-          open(async (m) => {
-            try {
-              let copy = await m.inSent(found.messageId);
-              for (let i = 0; i < 2 && !copy; i++) {
-                await new Promise((resolve) => setTimeout(resolve, deps.copyWaitMs ?? 4_000));
-                copy = await m.inSent(found.messageId);
-              }
-              if (!copy) await m.addToSent(source);
-            } finally {
-              await m.removeDraft(number);
-            }
-          }),
-      };
+      return { kind: "sent" };
     },
+    wasSent: (draftId) => open(async (m) => m.inSent((await draftOf(m, draftId)).found.messageId)),
+    tidy: (draftId) =>
+      open(async (m) => {
+        const number = numberOf(store, mailbox, draftId);
+        const found = number === undefined ? undefined : await m.draft(number);
+        if (number === undefined || found === undefined) return;
+        let copy = await m.inSent(found.messageId);
+        for (let i = 0; i < 2 && !copy; i++) {
+          await new Promise((resolve) => setTimeout(resolve, deps.copyWaitMs ?? 4_000));
+          copy = await m.inSent(found.messageId);
+        }
+        if (!copy) {
+          const { email } = await draftOf(m, draftId);
+          await m.addToSent(composeEmail({ ...email, from: login.address, messageId: found.messageId, inReplyTo: found.inReplyTo, references: messageIds(found.references) }, { bcc: false, date: now() }));
+        }
+        await m.removeDraft(number);
+      }),
   };
 }

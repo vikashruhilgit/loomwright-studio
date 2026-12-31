@@ -95,6 +95,25 @@ function fitMessage(m: EmailMessage, room: number): { readonly message: EmailMes
   return low <= 0 ? undefined : { message: { ...m, body: m.body.slice(0, low) }, cut: true };
 }
 
+const cutText = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max).replace(/[\ud800-\udbff]$/, "")}…`);
+/** A name can be as long as its writer likes; the address in it stays whole. */
+const shortPerson = (who: string): string => (who.length <= 80 ? who : (/<([^<>]{3,80})>$/.exec(who)?.[1] ?? cutText(who, 80)));
+const shortPeople = (list: readonly string[]): string[] => [...list.slice(0, 3).map(shortPerson), ...(list.length > 3 ? [`and ${list.length - 3} more`] : [])];
+
+/** A found conversation in about `room` bytes: long lists and lines shortened, and the newest emails kept. Never nothing: a long one, or one a stranger blew up, must not hide itself or the others. */
+function fitFound(messages: readonly EmailMessage[], room: number): { readonly messages: readonly EmailMessage[]; readonly left: number } {
+  if (jsonBytes(messages) <= room) return { messages, left: 0 };
+  const kept: EmailMessage[] = [];
+  let used = 0;
+  for (const m of [...messages].reverse()) {
+    const short = { ...m, from: shortPerson(m.from), to: shortPeople(m.to), cc: shortPeople(m.cc), subject: cutText(m.subject, 150), ...(m.preview === undefined ? {} : { preview: cutText(m.preview, 150) }) };
+    used += jsonBytes(short) + 1;
+    if (kept.length > 0 && used > room) break;
+    kept.unshift(short);
+  }
+  return { messages: kept, left: messages.length - kept.length };
+}
+
 /** A conversation within the limit: the newest messages first claim on the room, and which older ones were left out. */
 function fitConversation(c: EmailConversation): { readonly value: Record<string, unknown>; readonly cut: boolean } {
   const kept: EmailMessage[] = [];
@@ -131,6 +150,8 @@ const FAILURES: Readonly<Record<EmailFailureCode, string>> = Object.freeze({
   unreachable: "the mailbox could not be reached",
   timeout: "the mailbox did not answer in time",
   protocol: "the mailbox answered something Studio can't read",
+  already_sent: "that draft was already sent, or Studio is finding out whether it was. Leave it: tell the owner, and do not make the same email again by yourself",
+  reply_address: "nothing was saved: that email asks for answers at an address Studio can't write to. Name the people in `to`, and only ones the owner wants. If the owner did not say, ask them",
   refused_url: "the mailbox's address is not one Studio will call",
 });
 
@@ -252,10 +273,15 @@ const search: Build = (m) =>
       const inTurn = Array.from({ length: longest }, (_, i) => lists.flatMap((l) => l.found.conversations.slice(i, i + 1).map((c) => ({ c, mailbox: l.mailbox })))).flat();
       const shown: Record<string, unknown>[] = [];
       let room = EMAIL_RESULT_MAX_BYTES;
-      for (const { c, mailbox } of inTurn.slice(0, lists.length > 1 ? limit : EMAIL_SEARCH_MAX)) {
-        const value = { ...where(ctx.store, mailbox), thread_id: c.thread_id, ...(c.messages_total === undefined ? {} : { messages_total: c.messages_total }), messages: c.messages.map(cleanMessage) };
-        room -= jsonBytes(value) + 1;
-        if (room < 0) break;
+      const chosen = inTurn.slice(0, lists.length > 1 ? limit : EMAIL_SEARCH_MAX).map(({ c, mailbox }) => ({ c, mailbox, messages: c.messages.map(cleanMessage) }));
+      // Shortened only when they don't all fit as they are.
+      const share = chosen.reduce((sum, { messages }) => sum + jsonBytes(messages) + 300, 0) <= room ? room : Math.floor(room / chosen.length) - 300;
+      for (const { c, mailbox, messages } of chosen) {
+        const fit = fitFound(messages, share);
+        const value = { ...where(ctx.store, mailbox), thread_id: c.thread_id, ...(c.messages_total === undefined ? {} : { messages_total: c.messages_total }), messages: fit.messages, ...(fit.left === 0 ? {} : { older_messages_not_shown: fit.left }) };
+        const size = jsonBytes(value) + 1;
+        if (size > room) continue;
+        room -= size;
         shown.push(value);
       }
       const more = lists.some((l) => l.found.more) || shown.length < inTurn.length;

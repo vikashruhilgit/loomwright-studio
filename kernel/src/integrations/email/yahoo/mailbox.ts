@@ -120,10 +120,10 @@ export class Mailbox {
     return { uids, more: false };
   }
 
-  /** The emails `uids` name in the open folder, with their outline. One without a usable id is left out. */
+  /** The emails `uids` name in the open folder, with who, when and what about. Never what they are made of: one email can have tens of thousands of parts. One without a usable id is left out. */
   async #heads(path: string, validity: string, uids: readonly number[]): Promise<Head[]> {
     if (uids.length === 0) return [];
-    const found = await this.#c.fetchAll(uids.join(","), { uid: true, envelope: true, internalDate: true, threadId: true, bodyStructure: true }, { uid: true });
+    const found = await this.#c.fetchAll(uids.join(","), { uid: true, envelope: true, internalDate: true, threadId: true }, { uid: true });
     return found.flatMap((m) => {
       const head = headOf(m, path);
       if (head === undefined) return [];
@@ -168,7 +168,7 @@ export class Mailbox {
         if (mailboxError(err).code !== "refused") throw err;
       }
     }
-    const { look } = await this.folders();
+    const { look, more: tooMany } = await this.folders();
     for (const path of look) {
       const box = await this.#open(path);
       const { uids, more } = await this.#find(box, { emailId: id }, 1);
@@ -176,7 +176,8 @@ export class Mailbox {
       if (head?.id === id) return head;
       if (more && uids.length === 0) throw new EmailServiceError("timeout");
     }
-    throw new EmailServiceError("refused");
+    // Folders were left out: it may be in one of those.
+    throw new EmailServiceError(tooMany ? "timeout" : "refused");
   }
 
   async readMessage(id: string): Promise<EmailMessage> {
@@ -212,13 +213,21 @@ export class Mailbox {
     return { messages, total: heads.length, incomplete };
   }
 
-  /** The text of the email `head`, whose folder is open. */
-  async #read(head: Head): Promise<EmailMessage> {
-    const body = await this.#textOf(head);
-    return { ...messageOf(head), body, ...(head.outline.files.length === 0 ? {} : { attachments: head.outline.files }) };
+  /** What the email `uid` in the open folder is made of. */
+  async #outline(uid: number): Promise<Outline> {
+    const got = await this.#c.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+    if (got === false) throw new EmailServiceError("refused");
+    return outlineOf(got.bodyStructure);
   }
 
-  async #textOf({ uid, outline }: Head, maxBytes = MAX_TEXT_BYTES): Promise<string> {
+  /** The text of the email `head`, whose folder is open. */
+  async #read(head: Head): Promise<EmailMessage> {
+    const outline = await this.#outline(head.uid);
+    const body = await this.#textOf(head.uid, outline);
+    return { ...messageOf(head), body, ...(outline.files.length === 0 ? {} : { attachments: outline.files }) };
+  }
+
+  async #textOf(uid: number, outline: Outline, maxBytes = MAX_TEXT_BYTES): Promise<string> {
     const get = async (part: string): Promise<string> => {
       const got = await this.#c.download(String(uid), part, { uid: true, maxBytes });
       if (got.content === undefined) throw new EmailServiceError("unreadable");
@@ -252,7 +261,8 @@ export class Mailbox {
     if (uids.length === 0 && more) throw new EmailServiceError("timeout");
     const head = (await this.#heads(drafts, box.validity, uids)).find((h) => h.id === id);
     if (head === undefined) return undefined;
-    return { uid: head.uid, plain: head.outline.simple, message: messageOf(head), bcc: head.bcc, body: await this.#textOf(head, MAX_DRAFT_BYTES), messageId: head.messageId, inReplyTo: await this.#header(head.uid, "in-reply-to"), references: await this.#header(head.uid, "references") };
+    const outline = await this.#outline(head.uid);
+    return { uid: head.uid, plain: outline.simple, message: messageOf(head), bcc: head.bcc, body: await this.#textOf(head.uid, outline, MAX_DRAFT_BYTES), messageId: head.messageId, inReplyTo: await this.#header(head.uid, "in-reply-to"), references: await this.#header(head.uid, "references") };
   }
 
   /** Save `source` as a draft and answer the id Yahoo gave it. Any failure after the hand-over leaves it unsure whether it was saved. */
@@ -328,7 +338,6 @@ export interface Head {
   readonly date: string;
   readonly subject: string;
   readonly messageId: string;
-  readonly outline: Outline;
 }
 
 const personOf = (a: MessageAddressObject): string[] => (a.address === undefined || a.address === "" ? [] : [a.name === undefined || a.name === "" || a.name === a.address ? a.address : `${a.name} <${a.address}>`]);
@@ -346,7 +355,7 @@ function outlineOf(root: MessageStructureObject | undefined): Outline {
     const { node, depth } = queue.shift() as (typeof queue)[number];
     const type = node.type.toLowerCase();
     if (node.childNodes !== undefined && type.startsWith("multipart/")) {
-      if (depth < 20) queue.unshift(...node.childNodes.map((child) => ({ node: child, depth: depth + 1 })));
+      if (depth < 20) queue.unshift(...node.childNodes.slice(0, 500).map((child) => ({ node: child, depth: depth + 1 })));
       continue;
     }
     const name = node.dispositionParameters?.["filename"] ?? node.parameters?.["name"];
@@ -380,7 +389,6 @@ function headOf(m: FetchMessageObject, path: string): Head | undefined {
     date: when?.toISOString() ?? "",
     subject: env.subject ?? "",
     messageId: env.messageId ?? "",
-    outline: outlineOf(m.bodyStructure),
   };
 }
 

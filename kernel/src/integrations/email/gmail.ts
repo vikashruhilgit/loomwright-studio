@@ -117,8 +117,7 @@ export interface EmailSendReason extends McpAnswerFacts {
  * `refused`: nothing was sent. `unknown`: it may or may not have been sent, so it must never be tried again by itself.
  */
 export type EmailSendResult =
-  /** `after`: tidying that is left and changes nothing about the sending. It may fail. */
-  | { readonly kind: "sent"; readonly url?: string; readonly after?: () => Promise<void> }
+  | { readonly kind: "sent"; readonly url?: string }
   | { readonly kind: "asks"; readonly question: EmailSendQuestion }
   | {
       readonly kind: "refused" | "unauthorized" | "unknown";
@@ -132,9 +131,10 @@ export type EmailSendResult =
  * `unreadable`: it answered something the kernel cannot read. `not_plain`: Gmail
  * would not give the draft and named no passing reason: it holds more than text,
  * or is gone, or something Studio can't tell. `search_words`: a search with words
- * the service can't look for. The rest are the MCP client's.
+ * the service can't look for. `already_sent`: that draft was sent, or it isn't known yet whether it was. `reply_address`: an
+ * answer to that email would go to an address Studio can't write to. The rest are the MCP client's.
  */
-export type EmailFailureCode = "refused" | "unreadable" | "not_plain" | "search_words" | "unauthorized" | "unreachable" | "timeout" | "protocol" | "refused_url";
+export type EmailFailureCode = "refused" | "unreadable" | "not_plain" | "search_words" | "unauthorized" | "unreachable" | "timeout" | "protocol" | "refused_url" | "already_sent" | "reply_address";
 
 export class EmailServiceError extends Error {
   readonly code: EmailFailureCode;
@@ -166,6 +166,10 @@ export interface EmailService {
   readDraft(draftId: string): Promise<EmailDraft>;
   /** Send the draft as it is now, once. With `answer`, carrying the owner's yes to the service's question, and with `always` their lasting one. `approved` is the email the owner said yes to, for a service that is handed the text and not a draft's id. Never throws. */
   sendDraft(draftId: string, answer?: EmailSendQuestion["state"], always?: boolean, approved?: EmailDraft): Promise<EmailSendResult>;
+  /** Whether the Sent folder has the email of this draft. `false` proves nothing. Only for a service that leaves it to Studio (Yahoo). */
+  wasSent?(draftId: string): Promise<boolean>;
+  /** After a send: a copy in Sent when there is none, and the draft away. Only for a service that does neither by itself (Yahoo). Safe to repeat. */
+  tidy?(draftId: string): Promise<void>;
 }
 
 type Obj = Record<string, unknown>;

@@ -185,6 +185,144 @@ describe("sending", () => {
   });
 });
 
+describe("an email that went out is never sent a second time", () => {
+  const draftId = (card: ApprovalView): string => (card.payload as { draft_id: string }).draft_id;
+  const state = (id: string) => r.env.store.prepare<[string], string>("SELECT state FROM yahoo_drafts WHERE draft_id = ?").pluck().get(id);
+
+  it("the tidying failed: the draft can't be sent or changed again, and the next start sees to it", async () => {
+    const card = await asked();
+    r.y.smtp.accept = () => {
+      r.y.signInAnswer = "NO [UNAVAILABLE] later";
+      return undefined;
+    };
+    expect(await answer(card, true)).toMatchObject({ outcome: "sent" });
+    r.y.signInAnswer = undefined;
+    expect(folder("Draft")).toHaveLength(1);
+    expect(state(draftId(card))).toBe("sent");
+    await expect(r.tool("email_send", { draft_id: draftId(card) })).rejects.toThrow(/^email_already_sent/);
+    await expect(r.tool("email_draft", { draft_id: draftId(card), body: "Again" })).rejects.toThrow(/^email_already_sent/);
+    expect(pending()).toEqual([]);
+    // Not at once again, but after a restart.
+    await pass();
+    expect(folder("Draft")).toHaveLength(1);
+    sender = new EmailSender({ keychain: r.kc.reader, yahoo: r.deps, warn: (line) => logged.push(line) });
+    await pass();
+    expect(folder("Draft")).toEqual([]);
+    expect(folder("Sent")).toHaveLength(1);
+    expect(state(draftId(card))).toBe("tidied");
+    expect(r.y.handed).toHaveLength(1);
+    await expect(r.tool("email_send", { draft_id: draftId(card) })).rejects.toThrow(/^email_already_sent/);
+  });
+
+  it("while nobody knows, the draft can't be changed, and \"It was sent\" tidies it", async () => {
+    r.y.smtp = { accept: "drop" };
+    const card = await asked();
+    await answer(card, true);
+    await expect(r.tool("email_draft", { draft_id: draftId(card), body: "Again" })).rejects.toThrow(/^email_already_sent/);
+    expect(await r.tool("email_send", { draft_id: draftId(card) })).toMatch(/^already with the owner/);
+    expect(await answer(pending()[0] as ApprovalView, true)).toMatchObject({ outcome: "owner_says_sent" });
+    await pass();
+    expect(folder("Draft")).toEqual([]);
+    expect(folder("Sent")).toHaveLength(1);
+  });
+
+  it("\"It wasn't\" while the Sent folder has it: Studio says so and asks nothing", async () => {
+    r.y.keepsSent = true;
+    r.y.smtp = { accept: "drop" };
+    await answer(await asked(), true);
+    r.y.folders.get("Sent")?.emails.splice(0);
+    r.y.add("Sent", { source: r.y.handed[0]?.source as string });
+    expect(await answer(pending()[0] as ApprovalView, false)).toMatchObject({ outcome: "sent", text: "It was sent: Studio found it in your Sent folder. Nothing was sent again." });
+    expect(pending()).toEqual([]);
+    expect(r.y.handed).toHaveLength(1);
+  });
+
+  it("\"It wasn't\" with nothing there asks again, and the draft can be changed again", async () => {
+    r.y.smtp = { accept: "drop" };
+    const card = await asked();
+    await answer(card, true);
+    expect(await answer(pending()[0] as ApprovalView, false)).toMatchObject({ outcome: "asked_again" });
+    expect(pending()[0]?.payload).toMatchObject({ stage: "send", note: "asked_again" });
+    expect(state(draftId(card))).toBe("open");
+  });
+
+  it("a Disconnect while Yahoo is asked about the people still stops it", async () => {
+    const card = await asked();
+    r.y.smtp.rcpt = () => {
+      void r.connector.disconnect(r.env.store, listYahooConnections(r.env.store)[0]?.id as number, r.env.now);
+      return undefined;
+    };
+    const ended = await answer(card, true);
+    expect(ended).toMatchObject({ outcome: "refused", reason: { case: "not_connected" } });
+    expect(r.y.handed).toEqual([]);
+  });
+
+  it("an answer nobody asked for is never taken for a yes", async () => {
+    r.y.smtp = { data: "354 go on\r\n250 stray" };
+    expect(await answer(await asked(), true)).toMatchObject({ outcome: "refused", reason: { case: "not_reached" } });
+    expect(r.y.handed).toEqual([]);
+  });
+
+  it("a server that repeats the password doesn't get it kept", async () => {
+    r.y.smtp = { auth: `535 bad credentials for ${PASSWORD} ${Buffer.from(PASSWORD).toString("base64")}` };
+    await answer(await asked(), true);
+    const kept = JSON.stringify([r.env.store.prepare("SELECT * FROM approvals").all(), r.env.store.prepare("SELECT * FROM events").all()]) + logged.join("");
+    expect(kept).toContain("bad credentials for [password] [password]");
+    expect(kept).not.toContain(PASSWORD);
+    expect(kept).not.toContain(Buffer.from(PASSWORD).toString("base64"));
+  });
+});
+
+describe("a reply goes only where the email says", () => {
+  const people = "sam.home@example.test, boss@example.test, rival@example.test";
+  const reply = (id: string, more: Record<string, unknown> = {}) => r.tool("email_draft", { reply_to_message_id: id, body: "Keep it private", ...more });
+
+  it.each([
+    ["From", { from: "Ivan <ivan@post.xn--p1ai>" }],
+    ["Reply-To", { extra: "Reply-To: Ana <ana@post.xn--p1ai>" }],
+  ])("an unusual address in %s is refused, never swapped for the other people", async (_where, o) => {
+    const { emailId } = r.y.add("INBOX", { source: emailSource({ to: people, ...o }) });
+    await expect(reply(emailId)).rejects.toThrow(/^email_reply_address: nothing was saved/);
+    expect(folder("Draft")).toEqual([]);
+    await reply(emailId, { to: ["ana@example.test"] });
+    expect(folder("Draft")[0]?.source).toMatch(/\r\nTo: ana@example\.test\r\n/);
+  });
+
+  it("an answer to the owner's own email goes to whom that one went to", async () => {
+    const { emailId } = r.y.add("Sent", { source: emailSource({ from: HOME, to: "ana@example.test" }) });
+    await reply(emailId);
+    expect(folder("Draft")[0]?.source).toMatch(/\r\nTo: ana@example\.test\r\n/);
+  });
+});
+
+describe("a search hides nothing without saying so", () => {
+  interface Found { messages: { subject: string; from: string; to: string[] }[]; older_messages_not_shown?: number }
+  const search = async (): Promise<Found[]> => inside(await r.tool("email_search", { query: "alert" })) as Found[];
+
+  it("one email with fifty very long names doesn't push the others out", async () => {
+    for (let i = 0; i < 5; i++) r.y.add("INBOX", { source: emailSource({ subject: `Bank alert ${i}` }) });
+    r.y.add("INBOX", { source: emailSource({ subject: "security alert", from: `${"n".repeat(900)} <eve@example.test>`, to: Array.from({ length: 50 }, (_, i) => `${"x".repeat(980)} <p${i}@example.test>`).join(", ") }) });
+    const found = await search();
+    expect(found).toHaveLength(6);
+    const long = found.find((c) => c.messages[0]?.subject === "security alert")?.messages[0];
+    expect(long).toMatchObject({ from: "eve@example.test", to: ["p0@example.test", "p1@example.test", "p2@example.test", "and 47 more"] });
+  });
+
+  it("a conversation of sixty emails is shown by its newest, with a count of the rest", async () => {
+    const to = Array.from({ length: 14 }, (_, i) => `Somebody With A Long Name ${i} <somebody.with.a.long.name.${i}@example.test>`).join(", ");
+    for (let i = 0; i < 60; i++) r.y.add("INBOX", { threadId: "77", source: emailSource({ subject: `alert ${i}`, to }), date: new Date(Date.UTC(2026, 11, 1, 0, i)) });
+    const [first] = await search();
+    expect(first?.messages.at(-1)?.subject).toBe("alert 59");
+    expect((first?.messages.length ?? 0) + (first?.older_messages_not_shown ?? 0)).toBe(60);
+  });
+
+  it("asks for no email's inner structure", async () => {
+    r.y.add("INBOX", { source: emailSource({ subject: "alert" }) });
+    await search();
+    expect(r.y.imapLog.join("\n")).not.toContain("BODYSTRUCTURE");
+  });
+});
+
 describe("Gmail and Yahoo together", () => {
   const OTHER = "sam.other@example.test";
   beforeEach(() => {

@@ -96,6 +96,8 @@ const START: Steps = Object.freeze({ step: 1, address: "", none: false, renew: u
 export interface YahooSteps {
   readonly steps: Steps;
   readonly change: (next: Partial<Steps>) => void;
+  /** `address` is connected: start afresh, unless the owner is setting up another one by now. */
+  readonly finish: (address: string) => void;
   /** Begin with a new account, or with a new password for `renew`. */
   readonly begin: (renew?: McpConnection) => void;
 }
@@ -105,6 +107,7 @@ export function useYahooSteps(): YahooSteps {
   return {
     steps,
     change: (next) => setSteps((before) => ({ ...before, ...next })),
+    finish: (address) => setSteps((before) => (before.address.trim().toLowerCase() === address.toLowerCase() ? START : before)),
     begin: (renew) => setSteps(renew?.id === undefined ? START : { step: 2, address: renew.account_address ?? "", none: false, renew: renew.id }),
   };
 }
@@ -140,7 +143,8 @@ export interface YahooSetupProps {
   readonly taken: readonly string[];
   readonly offline: boolean;
   readonly onLeave: () => void;
-  readonly onConnected: (connection: McpConnection, renewed: boolean) => void;
+  /** `here`: the owner is still on these steps. */
+  readonly onConnected: (connection: McpConnection, renewed: boolean, here: boolean) => void;
 }
 
 export function YahooSetup({ api, setup, taken, offline, onLeave, onConnected }: YahooSetupProps) {
@@ -189,7 +193,8 @@ export function YahooSetup({ api, setup, taken, offline, onLeave, onConnected }:
     running.current = false;
     if (reply.kind === "ok") {
       // Told even when the owner looks at another service now: the accounts are read again.
-      onConnected(reply.body.connection, reply.body.renewed);
+      setup.finish(address);
+      onConnected(reply.body.connection, reply.body.renewed, alive.current);
       return;
     }
     if (!alive.current) return;
@@ -197,6 +202,7 @@ export function YahooSetup({ api, setup, taken, offline, onLeave, onConnected }:
     const next = endedOf(reply);
     setEnded(next);
     if (next.kind === "address" && renew === undefined) change({ step: 1 });
+    else password.current?.focus();
   };
 
   if (none) {
@@ -349,7 +355,7 @@ export function YahooSetup({ api, setup, taken, offline, onLeave, onConnected }:
               label="App password"
               hint={`Kept in this ${WORDS.computer}'s ${WORDS.keyStore}. Never shown again.`}
               {...(ended?.kind === "password" ? { error: ended.text } : {})}
-              disabled={busy}
+              readOnly={busy}
               autoComplete="off"
               spellCheck={false}
               onChange={() => {
@@ -359,7 +365,7 @@ export function YahooSetup({ api, setup, taken, offline, onLeave, onConnected }:
             />
             <YahooLimits />
             <div className="integrations-actions" data-align="start">
-              <Button type="submit" variant="primary" loading={busy} disabled={busy || offline} title={offline ? NEEDS_KERNEL : undefined} data-testid={IDS.yahooConnect}>
+              <Button type="submit" variant="primary" loading={busy} disabled={offline} title={offline ? NEEDS_KERNEL : undefined} data-testid={IDS.yahooConnect}>
                 {ended === undefined ? "Connect" : "Try again"}
               </Button>
               <Button

@@ -11,8 +11,8 @@ import type { YahooLogin, YahooServers } from "./servers.js";
 
 export type SmtpOutcome =
   | { readonly kind: "sent" }
-  /** `stage`: what the server said no to. `unreachable` and `timeout`: no answer, before the text was handed over. All of them: not sent. */
-  | { readonly kind: "not_sent"; readonly stage: "sign_in" | "recipient" | "email" | "unreachable" | "timeout"; readonly code?: number; readonly said?: string }
+  /** `stage`: what the server said no to. `unreachable` and `timeout`: no answer, before the text was handed over. `stopped`: the mailbox was disconnected meanwhile. All of them: not sent. */
+  | { readonly kind: "not_sent"; readonly stage: "sign_in" | "recipient" | "email" | "unreachable" | "timeout" | "stopped"; readonly code?: number; readonly said?: string }
   | { readonly kind: "unknown"; readonly why: "dropped" | "timeout" | "unreadable" };
 
 export interface SmtpTimes {
@@ -74,6 +74,10 @@ class Replies {
       return { code: Number(m[1]), lines };
     }
   }
+  /** Something came that nobody asked for. Taken as the answer to what is said next, it would tell a lie. */
+  get spoke(): boolean {
+    return this.#text !== "";
+  }
   async next(ms: number): Promise<Reply> {
     const until = Date.now() + ms;
     for (;;) {
@@ -95,15 +99,18 @@ class Replies {
 }
 
 /** Send `message` (its bytes, lines ending in CRLF) from the mailbox to `recipients`, once. Never throws. */
-export async function smtpSend(login: YahooLogin, servers: YahooServers, recipients: readonly string[], message: Buffer, times: SmtpTimes = TIMES): Promise<SmtpOutcome> {
+export async function smtpSend(login: YahooLogin, servers: YahooServers, recipients: readonly string[], message: Buffer, times: SmtpTimes = TIMES, mayGo: () => boolean = () => true): Promise<SmtpOutcome> {
   const people = [...new Set(recipients)];
   if (people.length === 0 || ![login.address, ...people].every((a) => PLAIN_ADDRESS.test(a))) return { kind: "not_sent", stage: "recipient" };
   const { host, port } = servers.smtp;
   const socket = connect({ host, port, servername: host, rejectUnauthorized: true, minVersion: "TLSv1.2", ...(servers.ca === undefined ? {} : { ca: servers.ca }) });
   const replies = new Replies(socket);
   let handedOver = false;
-  const refused = (stage: "sign_in" | "recipient" | "email", { code, lines }: Reply): SmtpOutcome => ({ kind: "not_sent", stage, code, said: lines.join(" ").slice(0, 2_000) });
+  // What the server says is kept for the owner to read. It never keeps the password, should a server repeat it.
+  const secrets = [`\0${login.address}\0${login.password}`, login.password].map((s) => Buffer.from(s, "utf8").toString("base64")).concat(login.password).filter((s) => s !== "");
+  const refused = (stage: "sign_in" | "recipient" | "email", { code, lines }: Reply): SmtpOutcome => ({ kind: "not_sent", stage, code, said: secrets.reduce((text, secret) => text.replaceAll(secret, "[password]"), lines.join(" ")).slice(0, 2_000) });
   const say = async (line: string): Promise<Reply> => {
+    if (replies.spoke) throw new SmtpGone("unreadable");
     socket.write(`${line}\r\n`);
     return replies.next(times.answerMs);
   };
@@ -134,6 +141,9 @@ export async function smtpSend(login: YahooLogin, servers: YahooServers, recipie
     if (ready.code !== 354) return refused("email", ready);
     // A line that is a dot alone ends the text, so a dot at the start of a line is doubled.
     const text = message.toString("latin1").replace(/(^|\r\n)\./g, "$1..");
+    if (replies.spoke) throw new SmtpGone("unreadable");
+    // A Disconnect while Yahoo was answering: this is the last moment it still counts.
+    if (!mayGo()) return { kind: "not_sent", stage: "stopped" };
     handedOver = true;
     socket.write(Buffer.from(`${text}${text.endsWith("\r\n") ? "" : "\r\n"}.\r\n`, "latin1"));
     const answer = await replies.next(times.acceptMs);
