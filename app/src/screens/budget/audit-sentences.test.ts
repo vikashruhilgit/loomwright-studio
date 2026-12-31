@@ -797,6 +797,7 @@ it("D235: the fence's switch, a session without it, and what it stopped, read as
   const say = (kind: string, payload: unknown): string => auditSentence(kind, payload, refs({ sessionId: 7 }));
   expect(say("fence_set", { sessions: "off" })).toBe("The fence around Studio's saved keys was turned off.");
   expect(say("session_unfenced", { reason: "loomwright_run" })).toContain("Loomwright runs are not fenced yet");
+  expect(say("session_unfenced", { reason: "older_work" })).toContain("work from while the fence was turned off");
   expect(say("session_unfenced", { reason: "loomwright_run", noted: true })).toContain("was only watched");
   expect(say("session_fence_noted", { noted: [{ program: "git", what: "tried to change git's hooks or settings: /w/.git/config" }], more: 2 })).toMatch(/^The fence would have stopped .* in 3 things: git tried .*\. Nothing was refused\.$/);
   expect(say("session_fence_refused", { refused: [{ program: "cat", what: "tried to read a file" }, {}] })).toMatch(/^The fence stopped .*: cat tried to read a file, and 1 more\.$/);

@@ -14,6 +14,7 @@ A session that can run commands runs inside a fence held by macOS. It covers the
 | One that can't run commands | no fence |
 | A Loomwright run, or a session for any other Loomwright command, reading ones too | on a Mac only noted, nothing refused; a `session_unfenced` event with `loomwright_run`, and `noted` true or false. [On a PC](#on-a-pc) it works in its project's box |
 | The owner turned the fence off | no fence; a `session_unfenced` event with `owner_off` |
+| The fence is on again, but work from before still runs in the project (on a PC) | no box until that ends; a `session_unfenced` event with `older_work` |
 | The fence can't hold, or the session would sign in from the Keychain | it does not start: `fence_unavailable`, and a notification |
 
 ## What a fenced session can do

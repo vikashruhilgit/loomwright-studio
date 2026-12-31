@@ -81,17 +81,21 @@ function checkedPort(req: Pick<FenceRequest, "store" | "agent" | "sessionId" | "
 }
 
 /**
- * D321: a Loomwright run or command in its project's box, or `undefined` when the owner turned the boxes off. Its
+ * D321: a Loomwright run or command in its project's box, or `undefined` when the owner turned the boxes off, or work
+ * from then still runs there. Its
  * environment stays whole: its lanes read the key there, and only programs of the same project can.
  */
 export function projectBoxLaunch(req: Omit<FenceRequest, "conversation" | "env" | "homeDir" | "stateDir" | "hasCredential"> & { readonly env: NodeJS.ProcessEnv }, box: ProjectBox | undefined): FencedCommand | undefined {
   if (box === undefined) refuse(req, "there is no box for its project");
+  let open: boolean;
   try {
-    if (box.mode(req.cwd) === "open") return undefined;
+    open = box.mode(req.cwd) === "open";
   } catch (err) {
     refuse(req, err instanceof Error ? err.message : String(err));
   }
+  if (open && readFenceSetting(req.store.dataDir) === "off") return undefined;
   checkedPort(req);
+  if (open) return undefined;
   try {
     return box.wrap({ command: req.command, args: req.args }, { cwd: req.cwd, env: req.env, signsIn: true, session: true, always: true });
   } catch (err) {

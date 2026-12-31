@@ -10,8 +10,8 @@ import type { ProjectBoxesDeps } from "../src/fence/project-box.js";
 import { writeFenceSetting } from "../src/fence/setting.js";
 import { laneProcAlive } from "../src/loomwright/lanes.js";
 import type { LaneTableRow } from "../src/loomwright/lanes.js";
-import { useProjectBox } from "../src/sessions/work-user.js";
 import type { RunningFor } from "../src/sessions/project-hold.js";
+import { execWork, runsOwn, useProjectBox } from "../src/sessions/work-user.js";
 import { Store } from "../src/store/index.js";
 
 let root: string;
@@ -56,7 +56,7 @@ function boxes(over: ProjectBoxesDeps = {}) {
     ...over,
   });
   const args = (cwd: string, more: { env?: NodeJS.ProcessEnv; args?: string[]; session?: boolean; signsIn?: boolean; writes?: string[] } = {}): string[] => {
-    const w = box.wrap({ command: "claude", args: more.args ?? [] }, { cwd, env: more.env ?? {}, ...(more.session ? { session: true } : {}), ...(more.writes ? { writes: more.writes } : {}) });
+    const w = box.wrap({ command: "claude", args: more.args ?? [] }, { cwd, env: more.env ?? {}, ...(more.session ? { session: true } : {}), ...(more.signsIn ? { signsIn: true } : {}), ...(more.writes ? { writes: more.writes } : {}) });
     if (w === undefined) throw new Error("no box");
     return w.args;
   };
@@ -145,8 +145,20 @@ describe("what a program in it gets", () => {
     const login = (at: Parameters<typeof args>[1]) => last(args(p(A), at), p("home/.claude/.credentials.json"));
     expect(login({ env: { X }, signsIn: true })).toBe("write");
     expect(login({ env: { X, ANTHROPIC_API_KEY: "made-up" }, signsIn: true })).toBeUndefined();
-    // Nor for the kernel's own git, gh and scripts there: none of them starts Claude.
-    expect(login({ env: { X } })).toBeUndefined();
+  });
+
+  it("and not for the kernel's own git, gh and scripts there, only for what starts a lane again", async () => {
+    const starter = p("as-work");
+    writeFileSync(starter, '#!/bin/bash\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+    useProjectBox(boxes().box);
+    try {
+      const env = { PATH: process.env["PATH"], X: p("data/loomwright-state/session-5") };
+      const login = async (its: NodeJS.ProcessEnv): Promise<boolean> => (await new Promise<string>((done) => void execWork("git", ["status"], { encoding: "utf8", cwd: p(A), env: its }, (_, out) => done(out), starter))).split("\n").includes(p("home/.claude/.credentials.json"));
+      const key = { ...env, ANTHROPIC_API_KEY: "made-up" };
+      expect([await login(env), await login(key), await login(runsOwn(key, starter)), await login(runsOwn(env, starter))]).toEqual([false, false, false, true]);
+    } finally {
+      useProjectBox(undefined);
+    }
   });
 
   it("writes a run session's own number down, and nobody else's", () => {

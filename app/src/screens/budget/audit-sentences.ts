@@ -981,7 +981,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   session_unfenced: (p, r) => {
     const why = reader(p)("reason");
     if (why === "loomwright_run" && fields(p).noted === true) return `${sessionNo(r)}, a Loomwright run, was only watched: the fence around Studio's saved keys refused it nothing.`;
-    return `${sessionNo(r)} ran without the fence around Studio's saved keys${why === "loomwright_run" ? ": Loomwright runs are not fenced yet" : why === "owner_off" ? ": the fence was turned off" : ""}.`;
+    return `${sessionNo(r)} ran without the fence around Studio's saved keys${why === "loomwright_run" ? ": Loomwright runs are not fenced yet" : why === "owner_off" ? ": the fence was turned off" : why === "older_work" ? ": work from while the fence was turned off still ran in its project" : ""}.`;
   },
   session_fence_noted: (p, r) => {
     const noted = fields(p).noted;

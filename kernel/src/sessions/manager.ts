@@ -2383,7 +2383,7 @@ export class SessionManager {
           { store: this.#store, fence: this.#fence, sessionId: live.id, agent: this.getSession(live.id)?.agent ?? "A Loomwright run", command: options.command, args: options.args, env: options.env, cwd: options.cwd ?? process.cwd(), apiPort: this.#apiPortNow(), now: this.#now },
           this.#projectBox,
         );
-        if (boxed === undefined) this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "owner_off" });
+        if (boxed === undefined) this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: readFenceSetting(this.#store.dataDir) === "off" ? "owner_off" : "older_work" });
         return { options: boxed === undefined ? options : { ...options, command: boxed.command, args: [...boxed.args] }, credential: undefined, fenced: undefined };
       }
       const gh = options.env["GH_CONFIG_DIR"];
