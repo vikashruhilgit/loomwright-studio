@@ -6,7 +6,7 @@
 // guard, Edit in English's handoff, the kernel going away, the keyboard and the
 // registered ⌘K commands, the live feed, the version history and hostile text.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { ApiRequest, ApiResult, Approval, BudgetLimitUsage, EventFrame, PlaybookListing, PlaybookRun, PlaybookVersion, StudioBridge, Trigger } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -264,6 +264,18 @@ describe("the designed states", () => {
     expect(screen.queryByTestId("btn-spinner")).toBeNull();
     await act(async () => gate.release(ok({ playbooks: [] })));
     await waitFor(() => expect(root.dataset.state).toBe("empty"));
+  });
+
+  it("a playbook left open whose list can't be read again says why, instead of loading for ever (D322)", async () => {
+    const leave = navigation.install();
+    onTestFinished(leave);
+    navigation.keep("playbooks:view", { kind: "detail", id: standard().playbooks?.[0]?.id });
+    const { kernel } = mount({ ...standard(), playbooksAnswer: () => ({ ok: false, status: 500, body: { error: "store_locked", message: "the store is locked" } }) });
+    expect((await screen.findByTestId(IDS.error)).textContent).toContain("Couldn't load playbooks");
+    expect(screen.getByTestId(IDS.screen).querySelector(".pb-skeleton")).toBeNull();
+    delete kernel.playbooksAnswer;
+    fireEvent.click(screen.getByTestId(IDS.retry));
+    await screen.findByTestId(IDS.detail);
   });
 
   it("empty: 'No playbooks yet.' with one action that opens Wright's thread and sends nothing", async () => {

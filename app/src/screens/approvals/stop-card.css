@@ -1,0 +1,89 @@
+/* The card that asks before a stuck process is stopped (D318). Colour, type and spacing come only from tokens.css. */
+.stop-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 720px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.stop-card p,
+.stop-card dl,
+.stop-card dd {
+  margin: 0;
+}
+.stop-card > dl,
+.stop-card details dl > div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+}
+.stop-card details dl {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.stop-card dt,
+.stop-card summary {
+  color: var(--ink-secondary);
+}
+.stop-card summary {
+  cursor: pointer;
+}
+.stop-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.stop-card .stop-card-ask {
+  margin-inline-start: auto;
+  color: var(--accent);
+}
+.stop-card-talk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--hairline);
+}
+.stop-card-talk > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.stop-card-talk [role="status"] {
+  color: var(--ink-secondary);
+}
+.stop-card-talk form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.stop-card-talk form:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.stop-card-field {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+}
+.stop-card-talk label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.stop-card-failure {
+  color: var(--danger);
+}

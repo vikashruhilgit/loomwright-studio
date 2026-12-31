@@ -8,6 +8,9 @@
 //                                    still has the hash the owner read (else 409 `changed_since_read`)
 //   DELETE /memory/file              {path, base_hash}: the owner's delete of one skill file
 //                                    (`<agent>/skills/<file>.md` only, D52), after a 0600 backup beside it
+//   POST /memory/file/restore        {path, replace_hash?}: the owner's restore of such a backup (`path`) under the name it
+//                                    had (D322). A file of that name now is 409 `newer_file`, unless `replace_hash` is
+//                                    its hash: then it is backed up first. The backup stays.
 //
 // The routes live in one named array. Mechanism only (invariant 1). Every gui route is an
 // owner route that needs the API token: none sets `unauthenticated`. A file's text and its
@@ -328,6 +331,16 @@ function readTyped(path: string): Buffer | ContributedRouteResponse {
   }
 }
 
+/** A copy of `file`'s bytes beside it, by the `role.bak-…` idiom of `ensureMemoryFiles`: exclusive create, mode 0600. A throw is the 500, with nothing changed. */
+function keepCopy(dir: string, agent: string, file: string, bytes: Buffer, at: Date): string {
+  const name = `${file.slice(0, -".md".length)}.bak-${at.toISOString().replace(/[-:.]/g, "")}-${randomBytes(4).toString("hex")}.md`;
+  writeFileSync(join(dir, name), bytes, { flag: "wx", mode: 0o600 });
+  return `${agent}/${SKILLS_DIR}/${name}`;
+}
+
+/** A backup's name as `keepCopy` writes it; the group is the file's name without `.md`. */
+const COPY_NAME = /^(.+)\.bak-\d{8}T\d{9}Z-[0-9a-f]{8}\.md$/;
+
 /**
  * `DELETE /memory/file`: the owner's delete of one skill file (D52). Only
  * `<agent>/skills/<file>.md` (`isSkillShape`, after the shared guard); every
@@ -363,10 +376,7 @@ function deleteHandler(req: ContributedRouteRequest): Promise<ContributedRouteRe
       },
     });
   }
-  // The `role.bak-…` idiom of `ensureMemoryFiles`: exclusive create, mode 0600. A throw here is the 500, nothing deleted.
-  const backupName = `${file.slice(0, -".md".length)}.bak-${req.now().toISOString().replace(/[-:.]/g, "")}-${randomBytes(4).toString("hex")}.md`;
-  writeFileSync(join(dir, backupName), current, { flag: "wx", mode: 0o600 });
-  const backup = `${agent}/${SKILLS_DIR}/${backupName}`;
+  const backup = keepCopy(dir, agent, file, current, req.now());
   const at = req.now().toISOString();
   // The event and the unlink in one savepoint, the unlink last: an unlink that throws rolls the event back (the backup stays).
   req.store.transaction(() => {
@@ -376,11 +386,49 @@ function deleteHandler(req: ContributedRouteRequest): Promise<ContributedRouteRe
   return Promise.resolve({ status: 200, body: { path: resolved.relative, deleted: true, backup } });
 }
 
+/**
+ * `POST /memory/file/restore`: a deleted skill back from its backup (D322), past the delete's guards. Synchronous, like the
+ * delete, and never over a file the owner was not asked about.
+ */
+function restoreHandler(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const { path, replace_hash: replace } = (typeof req.body === "object" && req.body !== null ? req.body : {}) as { path?: unknown; replace_hash?: unknown };
+  if (typeof path !== "string" || (replace !== undefined && typeof replace !== "string")) return Promise.resolve(refusal(400, "invalid_body"));
+  if (req.caller?.client === "session") return Promise.resolve(refusal(403, "session_refused"));
+  const resolved = resolveMemoryPath(req.store.dataDir, path);
+  if (!resolved.ok) return Promise.resolve(refusal(resolved.status, resolved.error));
+  const segments = resolved.relative.split("/");
+  const stem = COPY_NAME.exec(segments[2] ?? "")?.[1];
+  if (!isSkillShape(segments) || stem === undefined) return Promise.resolve(refusal(400, "not_a_copy"));
+  const root = memoryDir(req.store.dataDir);
+  const linked = typedPathRefusal(root, segments);
+  if (linked !== undefined) return Promise.resolve(linked);
+  const [agent, , copy] = segments as [string, string, string];
+  const dir = join(root, agent, SKILLS_DIR);
+  const kept = readTyped(join(dir, copy));
+  if (!Buffer.isBuffer(kept)) return Promise.resolve(kept);
+  const file = `${stem}.md`;
+  const target = join(dir, file);
+  const relative = `${agent}/${SKILLS_DIR}/${file}`;
+  let backup: string | undefined;
+  if (lstatOrUndefined(target) !== undefined) {
+    const current = readTyped(target);
+    if (!Buffer.isBuffer(current)) return Promise.resolve(current);
+    const currentHash = sha256(current);
+    if (currentHash !== replace) return Promise.resolve({ status: 409, body: { error: "newer_file", message: `memory/${relative} exists; nothing was restored`, path: relative, current_hash: currentHash } });
+    backup = keepCopy(dir, agent, file, current, req.now());
+    writeFileAtomic(target, kept.toString("utf8"));
+  } else writeFileSync(target, kept, { flag: "wx", mode: 0o600 });
+  const at = req.now().toISOString();
+  appendEvent(req.store, MEMORY_UPDATED, NO_REF, { path: relative, by: "owner", restored: true, from: resolved.relative, ...(backup === undefined ? {} : { backup }), size: kept.length, content_hash: sha256(kept) }, at);
+  return Promise.resolve({ status: 200, body: { path: relative, restored: true, ...(backup === undefined ? {} : { backup }) } });
+}
+
 export const memoryRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "GET", path: "/memory", handler: treeHandler },
   { method: "GET", path: "/memory/file", handler: readHandler },
   { method: "PUT", path: "/memory/file", handler: writeHandler },
   { method: "DELETE", path: "/memory/file", handler: deleteHandler },
+  { method: "POST", path: "/memory/file/restore", handler: restoreHandler },
 ] satisfies ContributedRoute[]);
 
 export const memoryPart: GuiPart = Object.freeze({

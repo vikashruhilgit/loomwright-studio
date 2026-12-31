@@ -185,20 +185,37 @@ function hostsIn(text: string): string[] {
 
 const list = (words: readonly string[], most: number): string => `${words.slice(0, most).join(", ")}${words.length > most ? ` and ${words.length - most} more` : ""}`;
 
+/** What one change's new lines ask to be looked at twice. */
+export interface Finding {
+  readonly change: SetupReviewChange;
+  readonly places: readonly string[];
+  readonly hosts: readonly string[];
+  readonly invisible: boolean;
+}
+
+export function setupFindings(read: SetupReviewRead): Finding[] {
+  return read.review.changes.flatMap((c, i): Finding[] => {
+    const texts = (read.lines[i]?.added ?? []).map((l) => l.text);
+    const runs = (text: string): boolean => RUNS_PROGRAMS.includes(c.kind) || /"(?:command|args)"/.test(text);
+    const places = PLACES.filter(([pattern]) => texts.some((t) => runs(t) && pattern.test(t))).map(([, place]) => place);
+    const hosts = [...new Set(texts.flatMap(hostsIn))];
+    const invisible = texts.some(hasInvisible);
+    return places.length + hosts.length === 0 && !invisible ? [] : [{ change: c, places, hosts, invisible }];
+  });
+}
+
 /** What the new lines of every change ask to be looked at twice, also in changes that are folded away. */
 export function setupWarnings(read: SetupReviewRead): SetupWarning[] {
   const places = new Map<string, Set<string>>();
   const hosts = new Map<string, Set<string>>();
   const invisible = new Set<string>();
   const note = (map: Map<string, Set<string>>, key: string, name: string): void => void map.set(key, (map.get(key) ?? new Set()).add(name));
-  read.review.changes.forEach((c, i) => {
-    const name = changeName(c);
-    for (const { text } of read.lines[i]?.added ?? []) {
-      if (RUNS_PROGRAMS.includes(c.kind) || /"(?:command|args)"/.test(text)) for (const [pattern, place] of PLACES) if (pattern.test(text)) note(places, place, name);
-      for (const host of hostsIn(text)) note(hosts, host, name);
-      if (hasInvisible(text)) invisible.add(name);
-    }
-  });
+  for (const f of setupFindings(read)) {
+    const name = changeName(f.change);
+    for (const place of f.places) note(places, place, name);
+    for (const host of f.hosts) note(hosts, host, name);
+    if (f.invisible) invisible.add(name);
+  }
   return [
     ...[...places].map(([place, names]): SetupWarning => ({ kind: "place", title: `It runs a program from ${place}`, names: [...names] })),
     ...(hosts.size === 0 ? [] : [{ kind: "address" as const, title: `It names ${hosts.size === 1 ? "a web address" : "web addresses"}: ${lineText([...hosts.keys()].join(", "))}`, names: [...new Set([...hosts.values()].flatMap((n) => [...n]))] }]),

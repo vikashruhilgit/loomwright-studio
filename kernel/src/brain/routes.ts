@@ -8,6 +8,8 @@
 //                        (`?all=1`: at most `MAX_MESSAGES_LIST`); `?agent=<id>` only that agent's
 //   POST /messages/:id/add  body {text}: words the owner added while Wright answers (D280, `./join.ts`)
 //                        200 {message_id, text, restarts}; 409 {error} when it can't join: the words are a message of their own
+//   POST /messages/:id/take-back   the owner takes back a message whose answer hasn't begun (D322, `./take-back.ts`)
+//                        200 {message_id, text, continues, references}; 409 already_begun / not_yours
 //
 // `POST /ask` refuses, queueing nothing: `400 invalid_body`; `409
 // kill_switch_engaged`; `404 no_such_agent` (an `agent` that is neither
@@ -46,6 +48,7 @@ import { enqueueEvent } from "../loop/queue.js";
 import { MAX_MESSAGE_CHARS } from "./context.js";
 import { listedWorkspace } from "./handler.js";
 import { addToMessage } from "./join.js";
+import { takeBackMessage } from "./take-back.js";
 import { ensureBrainMessage, getBrainMessage, listBrainMessages } from "./messages.js";
 import { parsePlace } from "./place.js";
 import type { MessagePlace } from "./place.js";
@@ -225,6 +228,7 @@ async function messages(req: ContributedRouteRequest): Promise<ContributedRouteR
 export const brainRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "POST", path: "/ask", handler: ask },
   { method: "POST", path: "/messages/:id/add", handler: addToMessage },
+  { method: "POST", path: "/messages/:id/take-back", handler: takeBackMessage },
   { method: "GET", path: "/messages/:id", handler: message },
   { method: "GET", path: "/messages", handler: messages },
 ]);

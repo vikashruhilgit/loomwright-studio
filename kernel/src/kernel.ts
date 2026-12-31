@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { settleStranded } from "./brain/answers.js";
 import { LOOKING_TOOLS, countLooking, recoverLooking, stopLooking } from "./browser/looking.js";
+import { closeModelQuestions } from "./browser/model-question.js";
 import { CHAT_TOOLS } from "./brain/chats.js";
 import { browserTaskTool } from "./browser/task-tool.js";
 import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
@@ -684,7 +685,10 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     recoverAsks(store, now());
     // D230: the same for a task in Studio's browser.
     recoverLooking(store, now());
+    // D319: a question about the model of one starts nothing after a restart.
+    closeModelQuestions(store, now());
     // D268: an agent that asked another one gets its answer, or that it was cut off, also when the kernel stopped meanwhile.
+    // D322: so does the owner, for their own message.
     settleStranded(store, now());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:
     // it runs Loomwright's lane commands, and never throws).

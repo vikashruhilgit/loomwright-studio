@@ -13,6 +13,9 @@
 //   POST /loomwright/requirement-threads/:id/reopen              the owner opens a closed one again; starts nothing
 //   POST /loomwright/requirement-threads/:id/close-drafts        D195: the owner closes the drafts its published requirements
 //                                                                cover ({drafts: [{path, became}]}); answers at once
+//   POST /loomwright/workspaces/:id/requirements/mark-done       D322: the owner marks an item that looks already built done
+//                                                                ({path, pr}); 200 {path, problem}: problem says why it is
+//                                                                marked here but not published
 //
 // The writes start sessions in the owner's name, so each is the owner's command only: a kernel-started session is
 // refused 403 `session_refused` (here, and before the body is read by the API server, `isRequirementWrite`). The
@@ -26,6 +29,7 @@ import type { RequirementThreadDeps } from "../loomwright/requirement-threads.js
 import { readHoldingRuns } from "../automate/run-history.js";
 import { metaReadOf } from "../loomwright/meta-mirror.js";
 import { readRequirementFile, requirementsView } from "../loomwright/requirements.js";
+import { markRequirementDone } from "../loomwright/mark-done.js";
 import { startOutlook } from "../loomwright/actions.js";
 import { waitingItems } from "../loomwright/picked-items.js";
 import { cockpitEngineFor } from "./loomwright.js";
@@ -38,6 +42,7 @@ export const REQUIREMENTS_ROUTES: readonly { readonly method: ContributedRoute["
   { method: "GET", path: "/loomwright/workspaces/:id/requirements" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements/file" },
   { method: "POST", path: "/loomwright/workspaces/:id/requirements/threads" },
+  { method: "POST", path: "/loomwright/workspaces/:id/requirements/mark-done" },
   { method: "GET", path: "/loomwright/requirement-threads/:id" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/add" },
@@ -74,7 +79,7 @@ const notFound = (what: string, raw: string | undefined): ContributedRouteRespon
 /** Whether `method path` starts or answers a requirements conversation: refused to a kernel-started session (D135). */
 export function isRequirementWrite(method: string | undefined, path: string): boolean {
   if (method !== "POST") return false;
-  return /^\/loomwright\/workspaces\/[^/]+\/requirements\/threads$/.test(path) || /^\/loomwright\/requirement-threads\/[^/]+\/(turns|add|close|reopen|close-drafts)$/.test(path);
+  return /^\/loomwright\/workspaces\/[^/]+\/requirements\/(threads|mark-done)$/.test(path) || /^\/loomwright\/requirement-threads\/[^/]+\/(turns|add|close|reopen|close-drafts)$/.test(path);
 }
 
 type Handler = (deps: RequirementThreadDeps, req: ContributedRouteRequest) => Promise<ContributedRouteResponse> | ContributedRouteResponse;
@@ -175,10 +180,19 @@ const closeDraftsRoute = withDeps((deps, req) => {
   return closing.ok ? { status: 202, body: { thread: thread.id, drafts: closing.drafts } } : refusal(closing.error, closing.message);
 }, true);
 
+const markDoneRoute = withDeps(async (deps, req) => {
+  const id = idParam(req.params.id);
+  if (id === undefined || getSavedWorkspace(req.store, id) === undefined) return notFound("saved workspace", req.params.id);
+  const body = bodyOf(req);
+  const marked = await markRequirementDone(deps.actions, id, body?.path, body?.pr, () => deps.metaFetch?.(id));
+  return marked.ok ? { status: 200, body: { path: body?.path, problem: marked.problem } } : refusal(marked.error, marked.message);
+}, true);
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = {
   "GET /loomwright/workspaces/:id/requirements": listRoute,
   "GET /loomwright/workspaces/:id/requirements/file": fileRoute,
   "POST /loomwright/workspaces/:id/requirements/threads": startRoute,
+  "POST /loomwright/workspaces/:id/requirements/mark-done": markDoneRoute,
   "GET /loomwright/requirement-threads/:id": threadRoute,
   "POST /loomwright/requirement-threads/:id/turns": replyRoute,
   "POST /loomwright/requirement-threads/:id/add": addRoute,

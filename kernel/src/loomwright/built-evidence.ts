@@ -5,7 +5,7 @@
 // connection nothing is read and nothing is claimed) and keeps, per pull request, only the names that line gives.
 //
 // It is evidence for a warning and never a state: an item stays what Loomwright calls it (invariant 4), and only
-// Loomwright's `/backlog --verify` stamps it. A pull request body is untrusted data: a fixed pattern takes requirement
+// Loomwright's own command stamps it: through `/backlog --verify`, or when the owner marks it done (D322, `./mark-done.ts`). A pull request body is untrusted data: a fixed pattern takes requirement
 // names out of it, and nothing else of it is stored or shown.
 //
 // The read follows the board: the due work reads again only after the board was read again, so it costs one request per

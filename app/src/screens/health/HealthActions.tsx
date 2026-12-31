@@ -31,22 +31,27 @@ async function ask<T>(api: StudioBridge, req: Parameters<StudioBridge["request"]
 
 type KillState = { readonly kind: "idle" } | { readonly kind: "asking" } | { readonly kind: "card"; readonly id: number } | { readonly kind: "refused"; readonly failure: Failure };
 
+/** The process a "Kill…" is for: a leftover, or (`stuck`) one that looks stuck. */
+type KillTarget = Pick<HealthProcess, "pid" | "started_at" | "cmd_hash"> & { readonly stuck?: true };
+
 /** A leftover's "Kill…": asks for the approval card, then points at it. */
-export function KillControl({ api, p, onAsked }: { readonly api: StudioBridge; readonly p: HealthProcess; readonly onAsked: () => void }) {
+export function KillControl({ api, p, onAsked }: { readonly api: StudioBridge; readonly p: KillTarget; readonly onAsked: () => void }) {
   const [state, setState] = useState<KillState>({ kind: "idle" });
   if (state.kind === "card") {
     return (
       <span className="health-detail" data-testid={IDS.killAsked}>
         {"Card "}
         <a href={`#/approvals/${state.id}`}>{`#${state.id}`}</a>
-        {" is waiting in Approvals. Nothing is signalled until you approve it."}
+        {p.stuck === true ? " waits in Approvals. Nothing is stopped until you say yes there." : " is waiting in Approvals. Nothing is signalled until you approve it."}
       </span>
     );
   }
+  // As its card says it: "Stop it".
+  const word = p.stuck === true ? "Stop" : "Kill";
   const press = (): void => {
     setState({ kind: "asking" });
     void (async () => {
-      const result = await ask<HealthKillResponse>(api, { method: "POST", path: "/health/kill", body: { pid: p.pid, started_at: p.started_at, cmd_hash: p.cmd_hash } });
+      const result = await ask<HealthKillResponse>(api, { method: "POST", path: "/health/kill", body: { pid: p.pid, started_at: p.started_at, cmd_hash: p.cmd_hash, ...(p.stuck === true ? { stuck: true } : {}) } });
       if (result?.ok === true && typeof result.body?.approval_id === "number") setState({ kind: "card", id: result.body.approval_id });
       else setState({ kind: "refused", failure: failed(result, { action: "Ask to end a process", request: "POST /health/kill", undone: "nothing was asked", check: "Look in Approvals for its card before you press it again." }) });
       onAsked();
@@ -54,8 +59,8 @@ export function KillControl({ api, p, onAsked }: { readonly api: StudioBridge; r
   };
   return (
     <span className="health-kill">
-      <Button size="row" variant="secondary" loading={state.kind === "asking"} onClick={press} data-testid={IDS.kill} aria-label={`Kill process ${p.pid}…`}>
-        Kill…
+      <Button size="row" variant="secondary" loading={state.kind === "asking"} onClick={press} data-testid={IDS.kill} aria-label={`${word} process ${p.pid}…`}>
+        {word}…
       </Button>
       {state.kind === "refused" ? (
         <FailureLine report={state.failure.report}>
@@ -78,7 +83,7 @@ export function RecentKills({ kills }: { readonly kills: readonly HealthKillReco
         {kills.map((k) => (
           <li key={k.approval_id} className="health-kill-row" data-testid={IDS.killRow} data-outcome={k.outcome ?? k.status}>
             <a href={`#/approvals/${k.approval_id}`}>{`Card #${k.approval_id}`}</a>
-            <span className="health-num">{`PID ${k.pid}`}</span>
+            <span className="health-num">{k.stuck === undefined ? `PID ${k.pid}` : `${k.stuck}, ID ${k.pid}`}</span>
             <span className="health-detail">{killOutcomeText(k)}</span>
           </li>
         ))}
@@ -94,9 +99,9 @@ function cleanupLink(workspaceId: number | null): string {
 }
 
 /** Optimise: leftovers first (their kill is on their row), then storage, measured on the owner's press. */
-export function Optimise({ api, reading, home }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined }) {
+export function Optimise({ api, processes, home }: { readonly api: StudioBridge; readonly processes: readonly HealthProcess[]; readonly home: string | undefined }) {
   const [state, setState] = useState<StorageState>({ kind: "unmeasured" });
-  const leftovers = reading.processes.filter((p) => p.kill.offered);
+  const leftovers = processes.filter((p) => p.kill.offered);
   const measure = (): void => {
     const fresh = state.kind === "measured";
     setState({ kind: "measuring", ...(state.kind === "measured" ? { last: state.storage } : {}) });

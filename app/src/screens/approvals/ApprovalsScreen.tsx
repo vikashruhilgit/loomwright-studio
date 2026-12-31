@@ -50,7 +50,7 @@
 import type { ReadStep } from "../../components/Failure/failure-model";
 import { ReadFailure, ReadSentence, type Unread, isDown, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { SetupCardPayload } from "../../api/contract";
+import type { BrowserModelQuestion, SetupCardPayload, StuckCardPayload } from "../../api/contract";
 import type { ReactNode, RefObject } from "react";
 import type {
   ApiRequest,
@@ -95,6 +95,10 @@ import { MergeApprovalCard } from "./MergeApprovalCard";
 import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
 import { OwnerHold } from "./OwnerHold";
 import { SetupApprovalCard } from "./SetupApprovalCard";
+import { StopForm, StopOutcome } from "./StopCard";
+import { stopCardOf, stopTitle } from "./stop-card";
+import { ModelQuestionForm } from "./ModelQuestionCard";
+import { memberName, modelOutcome, modelQuestionOf, modelQuestionTitle } from "./model-question";
 import { setupCardOf, setupRowWord, setupTitle } from "./setup-approval";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
 import { deliverySentence } from "./delivery";
@@ -197,6 +201,8 @@ function clock(iso: string | null): string {
 function decisionWord(a: Approval): string {
   const setup = setupCardOf(a);
   if (setup !== undefined) return a.status !== "pending" ? setupRowWord(a) : typeof a.setup?.left_at === "string" ? "left for later" : "waiting on you";
+  if (stopCardOf(a) !== undefined && a.status !== "pending") return a.status === "denied" ? "left running" : "you said yes";
+  if (modelQuestionOf(a) !== undefined && a.status !== "pending") return modelOutcome(a).word;
   if (a.status === "pending") return a.owner_hold === undefined ? "waiting on you" : "held for you";
   // 23s: the kernel withdrew it when the owner discarded its run's attempt. Stored as denied, but nobody decided it.
   if (a.withdrawn_for_discard !== undefined) return "withdrawn";
@@ -244,6 +250,10 @@ function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): st
 function rowTitle(a: Approval): string {
   const setup = setupCardOf(a);
   if (setup !== undefined) return cardTitle(a.id, setupTitle(setup));
+  const stop = stopCardOf(a);
+  if (stop !== undefined) return cardTitle(a.id, stopTitle(stop));
+  const model = modelQuestionOf(a);
+  if (model !== undefined) return cardTitle(a.id, modelQuestionTitle(model));
   const email = emailApprovalOf(a);
   return cardTitle(a.id, email === undefined ? (accessRequestOf(a)?.title ?? actionTitle(a)) : emailRowTitle(email));
 }
@@ -258,6 +268,7 @@ function rowFrom(a: Approval): string {
 function rowWho(a: Approval): string {
   const setup = setupCardOf(a);
   if (setup !== undefined) return printable(setup.project);
+  if (stopCardOf(a) !== undefined) return "from System health";
   if (a.started_by === "owner") return "you";
   if (a.started_by === "signal") return "a report signal";
   return `${printable(a.requesting_agent)} · ${a.playbook === null ? IN_CHAT : playbookText(a.playbook)}`;
@@ -493,6 +504,10 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
       if (approval.status !== "pending" || inFlight.current.has(approval.id)) return;
       // D304: the card's own buttons answer it. No key and no command does: a press here must be meant.
       if (setupCardOf(approval) !== undefined) {
+        setNotice(approval.id, { tone: "attention", text: SETUP_NO_KEYS });
+        return;
+      }
+      if (stopCardOf(approval) !== undefined || (modelQuestionOf(approval) !== undefined && decision !== "deny")) {
         setNotice(approval.id, { tone: "attention", text: SETUP_NO_KEYS });
         return;
       }
@@ -934,6 +949,10 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
               questionDraft={questionDrafts.get(selected.id) ?? EMPTY_DRAFT}
               onQuestionDraft={(draft) => draftQuestion(selected.id, draft)}
               onDecide={(decision) => void decide(selected, decision)}
+              onOutcome={(answered) => {
+                setOutcomes((current) => new Map(current).set(answered.id, answered));
+                store.refetch("messages");
+              }}
               onGmailAlways={() => void decide(selected, "once", undefined, true)}
               onAnswer={(draft, recommended) => void decide(selected, "once", { draft, recommended })}
             />
@@ -976,6 +995,8 @@ interface ApprovalDetailProps {
   readonly questionDraft: QuestionDraft;
   readonly onQuestionDraft: (draft: QuestionDraft) => void;
   readonly onDecide: (decision: Decision) => void;
+  /** A card that sends its own answer says how it ended. */
+  readonly onOutcome: (approval: Approval) => void;
   /** D257: Gmail's own lasting answer, on its question. No key: a key pressed out of habit must never give it. */
   readonly onGmailAlways: () => void;
   /** D169: answer a question card with `draft` (a click on its advice); `recommended`: the one-click recommendation. */
@@ -1016,10 +1037,71 @@ function charterMember(a: Approval): string {
   return subject?.kind === "member" ? subject.id : "the crew member";
 }
 
-/** A setup card is read and answered by its own component (D304); every other approval by `ApprovalDetail`. */
+/** A setup card is read and answered by its own component (D304), as is the question about a model (D319); every other approval by `ApprovalDetail`. */
 function Detail(props: ApprovalDetailProps) {
   const setup = setupCardOf(props.approval);
-  return setup === undefined ? <ApprovalDetail {...props} /> : <SetupDetail {...props} setup={setup} />;
+  if (setup !== undefined) return <SetupDetail {...props} setup={setup} />;
+  const stop = stopCardOf(props.approval);
+  if (stop !== undefined) return <StopDetail {...props} card={stop} />;
+  const model = modelQuestionOf(props.approval);
+  return model === undefined ? <ApprovalDetail {...props} /> : <ModelDetail {...props} question={model} />;
+}
+
+function StopDetail({ card, ...props }: ApprovalDetailProps & { readonly card: StuckCardPayload }) {
+  const { api, approval: a, onOutcome } = props;
+  return (
+    <OwnDetail {...props} title={stopTitle(card)} who="You asked for this in System health">
+      {a.status === "pending" ? <StopForm key={a.id} api={api} approval={a} card={card} onAnswered={onOutcome} /> : <StopOutcome api={api} approval={a} />}
+    </OwnDetail>
+  );
+}
+
+function ModelDetail({ question, ...props }: ApprovalDetailProps & { readonly question: BrowserModelQuestion }) {
+  const { api, approval: a, onOutcome } = props;
+  return (
+    <OwnDetail {...props} title={modelQuestionTitle(question)} who={memberName(a.requesting_agent)}>
+      {a.status === "pending" ? (
+        <ModelQuestionForm key={a.id} api={api} approval={a} question={question} onAnswered={onOutcome} />
+      ) : (
+        <>
+          <p className="approvals-note">Task: “{printable(question.task)}”</p>
+          <p role="status">{modelOutcome(a).text}</p>
+        </>
+      )}
+    </OwnDetail>
+  );
+}
+
+/** The frame of a card with its own words and its own buttons. */
+function OwnDetail({ approval: a, focusLost, notice, title, who, children }: ApprovalDetailProps & { readonly title: string; readonly who: string; readonly children: ReactNode }) {
+  const titleId = useId();
+  const ref = useRef<HTMLElement>(null);
+  usePaneFocus(focusLost, ref, () => ref.current);
+  useLayoutEffect(() => {
+    if (a.status !== "pending" && document.activeElement === document.body) ref.current?.focus();
+  }, [a.status]);
+  return (
+    <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} ref={ref} tabIndex={-1}>
+      <header className="approvals-head">
+        <h2 className="approvals-title" id={titleId} data-testid="approval-action">
+          {title}
+        </h2>
+        <div className="approvals-meta">
+          <span>{who}</span>
+          <span aria-hidden="true">·</span>
+          <span>
+            {cardName(a.id)} · requested <time dateTime={a.requested_at}>{clock(a.requested_at)}</time>
+          </span>
+        </div>
+      </header>
+      {children}
+      {notice === undefined || a.status !== "pending" ? null : (
+        <p className="approvals-notice" data-tone={notice.tone} role="status" data-testid="approval-notice">
+          {notice.text}
+        </p>
+      )}
+    </section>
+  );
 }
 
 function SetupDetail({ api, approval: a, focusLost, notice, setup }: ApprovalDetailProps & { readonly setup: SetupCardPayload }) {

@@ -130,13 +130,13 @@ const getFile = (path: string) => call("GET", `/memory/file?path=${encodeURIComp
 const putFile = (body: unknown) => call("PUT", "/memory/file", body);
 
 describe("the memory part (phase 7 item 06)", () => {
-  it("is the fourth gui part and holds exactly GET /memory, GET /memory/file, PUT /memory/file and DELETE /memory/file (D52), none unauthenticated", () => {
+  it("is the fourth gui part and holds exactly GET /memory, GET /memory/file, PUT /memory/file, DELETE /memory/file (D52) and its restore (D322), none unauthenticated", () => {
     expect(GUI_PARTS[3]).toBe(memoryPart);
     expect(memoryPartDirect).toBe(memoryPart);
     expect(memoryPart.name).toBe("memory");
     expect(memoryPart.routes).toBe(memoryRoutes);
     expect(Object.isFrozen(memoryRoutes)).toBe(true);
-    expect(memoryRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /memory", "GET /memory/file", "PUT /memory/file", "DELETE /memory/file"]);
+    expect(memoryRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /memory", "GET /memory/file", "PUT /memory/file", "DELETE /memory/file", "POST /memory/file/restore"]);
     expect(memoryRoutes.filter((r) => r.unauthenticated === true)).toEqual([]);
   });
 
@@ -699,5 +699,53 @@ describe("D52 AC11: DELETE /memory/file deletes a skill file only, after a 0600 
     expect(await deleteFile({ path: "wright/skills/x.md", base_hash: sha("keep\n") })).toEqual({ status: 500, body: { error: "internal_error" } });
     expect(snapshot()).toEqual(before);
     expect(updates()).toEqual([]);
+  });
+});
+
+describe("POST /memory/file/restore: a deleted skill back from its copy (D322)", () => {
+  const restore = (body: unknown) => call("POST", "/memory/file/restore", body);
+  const kept = async (text: string): Promise<string> => {
+    put(memory("wright", "skills", "x.md"), text);
+    return (await deleteFile({ path: "wright/skills/x.md", base_hash: sha(text) })).body.backup as string;
+  };
+
+  it("puts the bytes back under the file's own name, keeps the copy and records one memory_updated", async () => {
+    seed();
+    const copy = await kept("# X\n");
+    expect(await restore({ path: copy })).toEqual({ status: 200, body: { path: "wright/skills/x.md", restored: true } });
+    expect(readFileSync(memory("wright", "skills", "x.md"), "utf8")).toBe("# X\n");
+    expect(existsSync(memory(...copy.split("/")))).toBe(true);
+    expect(JSON.parse(updates().at(-1)?.payload_json as string)).toEqual({ path: "wright/skills/x.md", by: "owner", restored: true, from: copy, size: 4, content_hash: sha("# X\n") });
+  });
+
+  it("never goes over a newer file unasked: 409 with its hash, and with that hash the newer one is kept as a copy too", async () => {
+    seed();
+    const copy = await kept("old\n");
+    put(memory("wright", "skills", "x.md"), "newer\n");
+    const before = snapshot();
+    const asked = await restore({ path: copy });
+    expect(asked).toMatchObject({ status: 409, body: { error: "newer_file", path: "wright/skills/x.md", current_hash: sha("newer\n") } });
+    expect((await restore({ path: copy, replace_hash: sha("something else") })).status).toBe(409);
+    expect(snapshot()).toEqual(before);
+    const done = await restore({ path: copy, replace_hash: asked.body.current_hash });
+    expect(done.status).toBe(200);
+    expect(readFileSync(memory("wright", "skills", "x.md"), "utf8")).toBe("old\n");
+    expect(readFileSync(memory(...(done.body.backup as string).split("/")), "utf8")).toBe("newer\n");
+  });
+
+  it("takes only a kept copy: another file, a link, a missing one and a bad body change nothing", async () => {
+    seed();
+    const copy = await kept("old\n");
+    put(memory("wright", "skills", "y.md"), "y\n");
+    const linked = "wright/skills/z.bak-20261030T100000000Z-00000000.md";
+    symlinkSync(memory("wright", "role.md"), memory(...linked.split("/")));
+    const before = snapshot();
+    expect(await restore({ path: "wright/skills/y.md" })).toMatchObject({ status: 400, body: { error: "not_a_copy" } });
+    expect(await restore({ path: "wright/role.md" })).toMatchObject({ status: 400, body: { error: "not_a_copy" } });
+    expect((await restore({ path: linked })).status).toBeGreaterThanOrEqual(400);
+    expect((await restore({ path: copy.replace(/[0-9a-f]{8}\.md$/, "ffffffff.md") })).status).toBe(404);
+    expect((await restore({ path: 3 })).status).toBe(400);
+    expect((await restore({ path: "../other.md" })).status).toBe(400);
+    expect(snapshot()).toEqual(before);
   });
 });

@@ -1,4 +1,4 @@
-// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's fourteen owner routes and one due work,
+// The console's Loomwright cockpit part (lc-1 seams, lc-2 engine): the cockpit's owner routes and one due work,
 // over the engine modules `../loomwright/reports.ts`, `../loomwright/actions.ts` and `../loomwright/readiness.ts`.
 //
 //   GET  /loomwright/overview                             every saved workspace: reports (status, age, scope), signal hits,
@@ -113,6 +113,8 @@
 // Mechanism only (invariant 1). Value imports are CLI-safe: `./types.js`, `./workspaces.js` and the Loomwright engine
 // modules; the session manager is a type only (`EventSessions`), never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { held } from "../loop/holds.js";
 import { setHelpHoldMinutes } from "../approvals/help-hold.js";
 import type { BaseEnv } from "../auth/types.js";
@@ -181,8 +183,11 @@ import { fetchMetaMirror, metaReadOf } from "../loomwright/meta-mirror.js";
 import { readyCheck } from "../loomwright/ready-check.js";
 import { guardedPull, withPullGuard } from "../loomwright/ready-pull.js";
 import type { PullDeps } from "../loomwright/ready-pull.js";
-import { parseUnattendedBody, pluginUpdateView, setUnattendedUpdate, startPluginUpdate, unattendedUpdateDue } from "../loomwright/plugin-update.js";
+import { defaultInstalledPluginsJsonPath, parseUnattendedBody, pluginUpdateView, setUnattendedUpdate, startPluginUpdate, unattendedUpdateDue } from "../loomwright/plugin-update.js";
 import { isPaused } from "./pause.js";
+import { approveUpdate, publishedInstall } from "../loomwright/update-approval.js";
+import type { PublishedDeps } from "../loomwright/update-approval.js";
+import type { PublishedHash } from "../loomwright/published-release.js";
 import type { PluginUpdateDeps, UpdateRunner } from "../loomwright/plugin-update.js";
 import { endSetupOrphans, setupCardsDue } from "../loomwright/setup-card.js";
 import type { SetupCardDeps } from "../loomwright/setup-card.js";
@@ -326,6 +331,8 @@ export interface LoomwrightCockpitDeps {
   /** lq8 (D60): the session manager's lane command env and stop, for the lane watch and the owner's lane answer. Absent: no lane watch. */
   /** D62: the Update Loomwright commands' runner and binary check; seams for tests (never the real update in a test). */
   readonly updateRunner?: UpdateRunner;
+  /** D317: tests only: the published version's hash. */
+  readonly publishedLoomwright?: PublishedHash;
   readonly isExecutable?: (path: string) => boolean;
   /** D62: where Claude Code's marketplace catalogue for atelier is; a seam for tests. */
   readonly marketplacePath?: string;
@@ -455,6 +462,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     now: deps.now,
     installOf: (path) => resolveInstall(path).installPath,
     projects: () => listSavedWorkspaces(store).map((ws) => ({ workspace_id: ws.id, path: ws.path })),
+    publishedOf: (version) => publishedInstall(publishedDeps(store, deps), version),
     ...(deps.baseEnv === undefined ? {} : { baseEnv: deps.baseEnv }),
   });
   const unregisterReadiness = registerReadiness({
@@ -1926,10 +1934,18 @@ const readyPullRoute = withEngine(async (engine, req) => {
   return { status: 200, body: { pull: result, check: withPullGuard(readyCheck(target, { store: req.store, now: engine.deps.now }, true), target, deps) } };
 });
 
+/** D317: where the installed Loomwright and its source are named. */
+function publishedDeps(store: Store, deps: Pick<LoomwrightCockpitDeps, "loomwright" | "homeDir" | "publishedLoomwright">): PublishedDeps {
+  const installed = deps.loomwright?.installedPluginsPath ?? defaultInstalledPluginsJsonPath((deps.homeDir ?? homedir)());
+  return { store, installedPluginsPath: installed, knownMarketplacesPath: join(dirname(installed), "known_marketplaces.json"), ...(deps.publishedLoomwright === undefined ? {} : { published: deps.publishedLoomwright }) };
+}
+
 /** D62: the Update Loomwright deps over the engine (install files, binary, runner, live-work check, version watcher). */
 function pluginUpdateDeps(engine: Engine): PluginUpdateDeps {
   const { deps, store } = engine;
   const loomwright = deps.loomwright ?? {};
+  // A folder of the owner's own runs instead of the installed one, and no update changes that.
+  const owned = loomwright.configured === undefined || loomwright.configured.trim() === "";
   return {
     store,
     now: deps.now,
@@ -1943,6 +1959,7 @@ function pluginUpdateDeps(engine: Engine): PluginUpdateDeps {
     ...(loomwright.installedPluginsPath === undefined ? {} : { installedPluginsPath: loomwright.installedPluginsPath }),
     ...(deps.marketplacePath === undefined ? {} : { marketplacePath: deps.marketplacePath }),
     ...(loomwright.configured === undefined ? {} : { configuredDir: loomwright.configured }),
+    ...(owned ? { approveUpdate: (update) => approveUpdate({ ...publishedDeps(store, deps), now: deps.now }, update) } : {}),
     checkVersionNow: () => {
       const outcome = checkLoomwrightVersion({ store, now: deps.now, loomwright }, loomwright);
       return outcome.kind === "noted" ? { note_path: outcome.note_path, notification_id: outcome.notification_id } : null;
@@ -1960,8 +1977,8 @@ function updatePanelView(engine: Engine): Record<string, unknown> {
 const pluginUpdateRoute = withEngine((engine) => ({ status: 200, body: updatePanelView(engine) }));
 
 /** D93: the owner's Update when ready. Answers the panel's view, which carries the hold. */
-const startHoldRoute = withEngine((engine) => {
-  const started = startUpdateHold(pluginUpdateDeps(engine));
+const startHoldRoute = withEngine((engine, req) => {
+  const started = startUpdateHold(pluginUpdateDeps(engine), req.caller?.client === "app");
   if (!started.ok) return refusal(started.error, started.message);
   return { status: 200, body: updatePanelView(engine) };
 });
@@ -1987,9 +2004,10 @@ const holdStopRoute = withEngine(async (engine, req) => {
 });
 
 /** D62: the owner's Update Loomwright. Answers at once with the running update; the page reads it again until it ends. */
-const startPluginUpdateRoute = withEngine((engine) => {
-  const deps = pluginUpdateDeps(engine);
-  const started = startPluginUpdate(deps);
+const startPluginUpdateRoute = withEngine((engine, req) => {
+  // D317: only a press in the app counts as the owner's yes for the update's own files.
+  const { approveUpdate: yes, ...deps } = pluginUpdateDeps(engine);
+  const started = startPluginUpdate(req.caller?.client === "app" && yes !== undefined ? { ...deps, approveUpdate: yes } : deps);
   if (!started.ok) return refusal(started.error, started.message, started.blockers === undefined ? {} : { blockers: started.blockers });
   started.done.catch(() => undefined);
   return { status: 200, body: updatePanelView(engine) };
@@ -2257,5 +2275,5 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
 /** The loomwright part's one due work. */
 export const LOOMWRIGHT_DUE_WORK: DueWorkFn = cockpitDueWork;
 
-/** The `loomwright` console part: the fourteen cockpit routes and one due work; no tools, handlers or subcommands. */
+/** The `loomwright` console part: the cockpit routes and one due work; no tools, handlers or subcommands. */
 export const loomwrightPart: ConsolePart = Object.freeze({ ...emptyConsolePart("loomwright"), routes, dueWork: Object.freeze([LOOMWRIGHT_DUE_WORK]) });
