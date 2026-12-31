@@ -3,6 +3,9 @@ import { app } from "electron";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createWalletHelper, walletProgram } from "../wallet/helper";
+import type { WalletHelper } from "../wallet/helper";
+import { createSavedLogins } from "../wallet/logins";
+import type { SavedLogins } from "../wallet/logins";
 import type { StudioBrowser, StudioBrowserOptions } from "./browser";
 import { PARTITION, createStudioBrowser } from "./browser";
 import { createVet, systemLookup } from "./addresses";
@@ -79,20 +82,29 @@ function clearedFully(browser: StudioBrowser): Pick<StudioBrowser, "clearProfile
 
 export { keptTabsAct, keptTabsAction, keptTabsState } from "./kept-tabs-link";
 
+/** The one helper for everything that is locked away. Two would ask the owner two things at once. */
+export function setUpWallet(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean): WalletHelper {
+  const seam = browserTestSeam(env, isPackaged);
+  return createWalletHelper({
+    program: seam?.wallet?.program ?? walletProgram(isPackaged, process.resourcesPath, app.getAppPath()),
+    // A development build has a folder of its own: it runs a helper that a session may have changed.
+    folder: join(app.getPath("userData"), isPackaged ? "wallet" : "wallet-development"),
+    ...(seam?.wallet === undefined ? {} : { env: { PATH: env.PATH } }),
+  });
+}
+
+/** The owner's saved usernames and passwords (D316). Nothing asks for them yet. On and off with the kept sign-ins. */
+export const setUpSavedLogins = (isPackaged: boolean, wallet: WalletHelper): SavedLogins => createSavedLogins({ wallet, on: mayKeepSignIns(isPackaged, process.platform) });
+
 /** The sites the owner stays signed in to, and their lock. Call it once the app is ready, before any page is opened. */
-export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, publicBrowser: StudioBrowser, tabs: OwnerBrowser): SignedInSites {
+export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, publicBrowser: StudioBrowser, tabs: OwnerBrowser, wallet: WalletHelper): SignedInSites {
   const seam = browserTestSeam(env, isPackaged);
   const sites = createSignedInSites({
     tabs,
     jars: { own: createCookieJar(() => tabs.session("own")), kept: createCookieJar(() => tabs.session("kept")) },
     on: mayKeepSignIns(isPackaged, process.platform),
     publicBrowser: clearedFully(publicBrowser),
-    wallet: createWalletHelper({
-      program: seam?.wallet?.program ?? walletProgram(isPackaged, process.resourcesPath, app.getAppPath()),
-      // A development build has a folder of its own: it runs a helper that a session may have changed.
-      folder: join(app.getPath("userData"), isPackaged ? "wallet" : "wallet-development"),
-      ...(seam?.wallet === undefined ? {} : { env: { PATH: env.PATH } }),
-    }),
+    wallet,
     ...(seam?.wallet?.idleMs === undefined ? {} : { idleMs: seam.wallet.idleMs }),
   });
   app.on("child-process-gone", (_event, gone) => {

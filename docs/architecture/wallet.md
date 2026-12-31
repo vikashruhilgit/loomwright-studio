@@ -2,7 +2,7 @@
 
 Part of [the architecture](../ARCHITECTURE.md). Decision: [D247](../decisions/D247.md). Code: `app/wallet/` (the Mac's helper, Swift) and `app/electron/wallet/helper.ts` (Studio's side).
 
-**Only the signed-in sites use this** ([below](#the-signed-in-sites)). Only the app's main process may. The kernel and the sessions have no way to it, and the window can only ask for what the owner can press there.
+**The signed-in sites use this** ([below](#the-signed-in-sites)), and so do [the saved logins](#the-saved-logins), which nothing in Studio shows yet. Only the app's main process may. The kernel and the sessions have no way to it, and the window can only ask for what the owner can press there.
 
 ## The calls
 
@@ -54,12 +54,34 @@ One locked file, `signed-in`, holds the list of kept sites and their lasting coo
 
 **Nobody else hears of it.** No site, address or number goes to the kernel or a log. `e2e/signed-in.spec.ts` looks for them there.
 
+## The saved logins
+
+Decision: [D316](../decisions/D316.md). Code: `app/electron/wallet/logins.ts`, made by `setUpSavedLogins` in `app/electron/browser/index.ts`. **Nothing calls it yet but the lock,** and it is off where the kept sign-ins are. It shares their helper (`setUpWallet`), so two questions never come at once.
+
+| Call | Asks the owner | Does |
+|---|---|---|
+| `look` | no | whether a finger can open anything now, and whether any login is saved |
+| `unlock` | once, if anything is saved | opens the list. `unlisted` counts files of logins that it doesn't know |
+| `list` | no | id, site, username, saved, changed. Empty while locked |
+| `add`, `remove` | no | need the open list |
+| `change` | only for a new username without a new password | the site can't change. The login gets another id |
+| `use` | once | gives one login to a piece of work and then overwrites the password. Refuses an address that isn't on the login's exact site (`siteFor`) before it asks |
+| `removeAll` | no | works while locked |
+| `lock` | no | at once: the list and any opened password go. What is being written is finished |
+
+**The files:** each login has one under a random name, with its site bound in: a line of JSON (`version`, `site`, `username`), then the password as it is. `logins` holds the list, and `going`, the files to be deleted.
+
+**A change** first names its new file as `going`, then writes it, then writes the list with it, then deletes the old one. So wherever it stops, the list on disk leads to a whole login, and the next unlock deletes the rest. A failed write may have happened, so after one nothing is deleted until a later write has worked.
+
+**Not an empty list:** `refused` (it doesn't open: damaged, changed, or other fingers), `damaged` (it opens, and something else is in it), `newer`, and `list-gone` (logins without a list). In all four the store stays locked, so nothing can be written over it. If someone deletes everything, that looks as if nothing was ever saved.
+
 ## For the next steps
 
 - **The folder** is `wallet` in the packaged app's own folder. A development build has `wallet-development`, because it runs a helper that a session may have changed.
-- **The list of logins, with their sites, must be a locked item too.**
 - **Tell the owner when a later change could not be saved.** `keep` says it; after that the lock tries again and says nothing.
-- **One touch for a login and the saved sign-ins together:** the helper can (`open` takes both), `unlock` doesn't offer it yet.
+- **One touch for the list of logins and the saved sign-ins together:** the helper can (`open` takes both), but each `unlock` asks for its own. A list that shows both must not ask twice.
+- **Whoever fills a login in** does it inside `use`, and has to expect that a lock overwrites the password meanwhile.
+- **A username can come from a page.** A screen that shows one must not let odd characters in it change how the rest reads.
 
 ## Another system
 
@@ -68,5 +90,7 @@ It needs a program that answers the same calls, in the same place (`walletProgra
 ## Tests
 
 `npm run test:wallet` in `app/`, on a Mac; CI runs it in the `macos` job. It builds two programs that never go into the app: one with a stand-in for the finger, and one that goes to the real chip without a finger, which has to refuse. That last one is skipped where there is no chip or no finger, as on GitHub's Macs, so run it on a real one after a change to `app/wallet`. No test asks anybody. `check-package.mjs` fails if the helper is missing, is the stand-in, or has another program beside it.
+
+The saved logins have `logins.test.ts` in `electron/wallet/`: most of it on a stand-in in memory, the last part with `npm run test:wallet`.
 
 The signed-in sites have `signed-in.test.ts` and `cookie-jar.test.ts` in `electron/browser/` on stand-ins, and `e2e/signed-in.spec.ts` in the real app: made-up sites, Chromium's real stores, and `e2e/fixtures/wallet-stand-in.mjs` for the helper. A packaged app ignores that stand-in.
