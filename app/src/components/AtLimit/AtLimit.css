@@ -1,0 +1,55 @@
+/* D327: what happens when a token limit is reached. */
+.at-limit {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.at-limit legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  font-weight: 600;
+}
+.at-limit-box {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.at-limit label {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  padding: var(--space-3);
+  cursor: pointer;
+}
+.at-limit label + label {
+  border-top: 1px solid var(--hairline);
+}
+.at-limit label:has(:checked) {
+  background: var(--accent-soft);
+}
+.at-limit input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+.at-limit input:focus-visible {
+  outline-offset: 1px;
+}
+.at-limit b {
+  font-weight: 600;
+}
+.at-limit span {
+  grid-column: 2;
+  color: var(--ink-secondary);
+}
+/* Which limit it is, for a screen reader alone. */
+.at-limit .at-limit-of {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

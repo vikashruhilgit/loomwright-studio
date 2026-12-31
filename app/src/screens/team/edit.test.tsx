@@ -11,7 +11,7 @@ import type { AgentEditResponse, RosterEntry } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
-import { MANAGER_NEEDS, MODES_NARROW_TO_WIDE, changesBetween, changesBody, fieldKey, formOf, rebase, startOf, whenText, withFittingEffort } from "./edit";
+import { MANAGER_NEEDS, MODES_NARROW_TO_WIDE, atLimitBody, changesBetween, changesBody, fieldKey, formOf, rebase, startOf, whenText, withFittingEffort } from "./edit";
 import { BROWSER_LIMITS, siteOf } from "./browser";
 import { navigation } from "../../shell/navigation";
 import { EditCrewMember } from "./EditCrewMember";
@@ -111,6 +111,31 @@ describe("the Edit form (D198)", () => {
     const inspector = await screen.findByTestId("team-inspector");
     expect(within(inspector).getByTestId("team-insp-notice").textContent).toBe("Saved 2 changes. Used from Mason's next session. A playbook's run keeps the playbook's own model.");
     expect(saves(s)).toEqual([{ version: "v1", changes: { effort: "high", limits: { tokens_per_day: 200000 } } }]);
+  });
+
+  it("shows what happens at a token number once there is one, and sends the choice only when it changed (D327)", async () => {
+    const at_limit = { tokens_per_day: null, browser_tokens: null };
+    const s = await openEdit("Mason", { ...OPENED, at_limit });
+    s.fake.route("POST /agents/:id/edit", () => ok({ id: "mason", fields: [], changed: true }));
+    expect(screen.queryByTestId("at-limit")).toBeNull();
+    set("Tokens per day", "200000");
+    // A first number starts at telling, which is what the kernel does with it, so there is nothing more to list.
+    expect((screen.getByLabelText("Tell me and go on") as HTMLInputElement).checked).toBe(true);
+    expect(rows()).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Finish this one, then wait for me"));
+    expect(rows()[1]).toBe("At its tokens per dayUndonothing → Finish this one, then wait for me");
+    fireEvent.click(button("Save"));
+    await screen.findByTestId("team-inspector");
+    expect(saves(s)).toEqual([{ version: "v1", changes: { limits: { tokens_per_day: 200000 } }, at_limit: { tokens_per_day: "wait" } }]);
+  });
+
+  it("opens a number from before with what it does today", () => {
+    const values = { ...VALUES, limits: { ...VALUES.limits, tokens_per_day: 5 } };
+    const was = formOf("mason", values, { tokens_per_day: null, browser_tokens: null });
+    expect(was.atLimit).toBe("wait");
+    expect(changesBody(was, { ...was, atLimit: "tell" })).toEqual({});
+    expect(atLimitBody(was, { ...was, atLimit: "tell" })).toEqual({ at_limit: { tokens_per_day: "tell" } });
+    expect(changesBody(was, { ...was, tokensPerDay: "9" })).toEqual({ limits: { tokens_per_day: 9 } });
   });
 
   it("says under the Model menu why no other AI is there, with the way to AI providers (D210)", async () => {

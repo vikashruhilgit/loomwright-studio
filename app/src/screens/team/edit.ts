@@ -1,7 +1,8 @@
 // The Edit form's view model (D198): the opened values as form text, what changed since, and the save's body. Plain
 // TypeScript: no React, no DOM. What a change gives a member is decided by the kernel (`POST /agents/:id/edit` answers
 // `confirm_required` with it); `more` here only marks the row and the button before that.
-import type { AgentEditValues, DetectedModel } from "../../api/contract";
+import type { AgentEditResponse, AgentEditValues, DetectedModel, TokenLimitChoice } from "../../api/contract";
+import { choiceTitle } from "../../components/AtLimit/AtLimit";
 import { countText } from "../../components/format";
 import { type CharterForm, STUDIOS_STOP, isWright, limitOf, linesOf, toolsOf } from "./model";
 import { BROWSER_ACCESS, BROWSER_LIMITS, type BrowserForm, browserBody, browserFormOf, browserLimitProblem, chosenModel, namedModel } from "./browser";
@@ -9,7 +10,11 @@ import { type OtherChatsForm, otherChatsBody, otherChatsFormOf, otherChatsReach,
 import { EFFORT_LEVELS } from "./pickers";
 
 /** The New crew member form's fields, and the browser (D230) and the other chats (D273), which only an edit can turn on. */
-export interface EditForm extends CharterForm, BrowserForm, OtherChatsForm {}
+export interface EditForm extends CharterForm, BrowserForm, OtherChatsForm {
+  /** What happens at each token number (D327); blank where there was no number. Read it with `choiceOf`. */
+  readonly atLimit: string;
+  readonly browserAtLimit: string;
+}
 export type EditKey = Exclude<keyof EditForm, "id">;
 
 /** Every field of the form in the order it shows them, in words. */
@@ -27,6 +32,7 @@ export const EDIT_LABELS: Readonly<Record<EditKey, string>> = {
   allowedBashPrefixes: "Bash commands",
   never: "Never list",
   tokensPerDay: "Tokens per day",
+  atLimit: "At its tokens per day",
   sessionsAtOnce: "Sessions at once",
   delegationDepth: "Requests in a row",
   otherChats: "Writing in other chats",
@@ -35,6 +41,7 @@ export const EDIT_LABELS: Readonly<Record<EditKey, string>> = {
   browserModel: "Model for web pages",
   browserPages: "Pages for one task",
   browserTokens: "Tokens for one task",
+  browserAtLimit: "At the tokens for one task",
   browserPause: "Seconds between pages",
   browserMinutes: "Minutes for one task",
   workspaces: "Workspaces",
@@ -58,6 +65,8 @@ const WIRE_FIELDS: readonly (readonly [prefix: string, key: EditKey])[] = [
   ["limits.tokens_per_day", "tokensPerDay"],
   ["limits.sessions_at_once", "sessionsAtOnce"],
   ["limits.delegation_depth", "delegationDepth"],
+  ["at_limit.tokens_per_day", "atLimit"],
+  ["at_limit.browser_tokens", "browserAtLimit"],
   ["workspaces", "workspaces"],
   ["browser.sites", "browserSites"],
   ["browser.model", "browserModel"],
@@ -74,8 +83,12 @@ export function fieldKey(field: string | undefined): EditKey | undefined {
 const limitText = (n: number | null): string => (n === null ? "" : String(n));
 
 /** The opened values as the form holds them. */
-export function formOf(id: string, v: AgentEditValues): EditForm {
+export function formOf(id: string, v: AgentEditValues, at?: AgentEditResponse["at_limit"]): EditForm {
+  // A number saved before D327 has no choice, and waits.
+  const saved = (number: number | null | undefined, choice: TokenLimitChoice | null | undefined): string => ((number ?? null) === null ? "" : (choice ?? "wait"));
   return {
+    atLimit: saved(v.limits.tokens_per_day, at?.tokens_per_day),
+    browserAtLimit: saved(v.browser?.limits?.tokens, at?.browser_tokens),
     id,
     displayName: v.display_name ?? "",
     shape: v.avatar?.shape ?? "",
@@ -98,6 +111,12 @@ export function formOf(id: string, v: AgentEditValues): EditForm {
   };
 }
 
+/** The choice at a token number as it will be saved: blank with no number, and a first number starts at telling the owner. */
+export function choiceOf(form: EditForm, key: "atLimit" | "browserAtLimit"): TokenLimitChoice | "" {
+  if (form[key === "atLimit" ? "tokensPerDay" : "browserTokens"].trim() === "") return "";
+  return form[key] === "wait" ? "wait" : "tell";
+}
+
 /** The form to start from: as opened, but a saved effort word no session can use (D197) starts cleared, listed as a change. */
 export function startOf(opened: EditForm): EditForm {
   return opened.effort === "" || EFFORT_LEVELS.includes(opened.effort) ? opened : { ...opened, effort: "" };
@@ -117,6 +136,7 @@ const PROSE: readonly EditKey[] = ["persona", "duties", "boundaries"];
 
 function textOf(form: EditForm, key: Exclude<EditKey, "never">): string {
   if (key === "otherChats") return otherChatsReach(form);
+  if (key === "atLimit" || key === "browserAtLimit") return choiceOf(form, key);
   return PROSE.includes(key) ? linesOf(form[key]).join("\n") : form[key].trim();
 }
 
@@ -139,6 +159,7 @@ export interface EditChange {
 
 /** A single value in the owner's words. */
 export function valueText(key: EditKey, value: string): string {
+  if (key === "atLimit" || key === "browserAtLimit") return value === "" ? "nothing" : choiceTitle(value as TokenLimitChoice, key === "browserAtLimit");
   if (key === "hue") return value.replace(/^crew-/, "");
   if (key === "effort") return value === "" ? "the model's default" : value;
   if (key === "tokensPerDay" || key === "sessionsAtOnce" || key === "delegationDepth") {
@@ -176,6 +197,8 @@ export function changesBetween(was: EditForm, now: EditForm, models: readonly De
     const k = key as Exclude<EditKey, "never">;
     const [from, to] = [textOf(was, k), textOf(now, k)];
     if (from === to) return [];
+    // The choice comes and goes with its number, which has its own row.
+    if ((key === "atLimit" || key === "browserAtLimit") && (to === "" || (from === "" && to === "tell"))) return [];
     if (PROSE.includes(key)) return [{ key, label, more: false }];
     if (key === "otherChats") return [{ key, label, from: otherChatsWords(was, nameOf), to: otherChatsWords(now, nameOf), more: reachesMore(was, now) }];
     const more = key === "browserAccess" ? to !== "off" && from !== "public" : key === "permissionMode" && MODES_NARROW_TO_WIDE.indexOf(to) > MODES_NARROW_TO_WIDE.indexOf(from);
@@ -240,7 +263,7 @@ export function changesBody(was: EditForm, now: EditForm): Record<string, unknow
   if (keys.has("delegationDepth")) limits.delegation_depth = limitOf(now.delegationDepth) ?? null;
   if (Object.keys(limits).length > 0) body.limits = limits;
   if (keys.has("workspaces")) body.workspaces = linesOf(now.workspaces);
-  if (BROWSER_KEYS.some((k) => keys.has(k))) body.browser = browserBody(was, now);
+  if (BROWSER_KEYS.some((k) => k !== "browserAtLimit" && keys.has(k))) body.browser = browserBody(was, now);
   if (keys.has("otherChats")) body.other_chats = otherChatsBody(now);
   return body;
 }
@@ -256,6 +279,7 @@ const SHOWN_AT_ONCE: readonly EditKey[] = ["displayName", "shape", "hue"];
 /** When saved changes take effect, in one or two sentences (the same words before and after Save). */
 export function whenText(name: string, changes: readonly EditChange[], running: number): string {
   if (changes.every((c) => SHOWN_AT_ONCE.includes(c.key))) return "Shown everywhere as soon as you save.";
+  if (changes.every((c) => c.key === "atLimit")) return "Counts as soon as you save.";
   // The browser's settings are read when a browser task starts, also by a session that already runs (D255).
   if (changes.every((c) => BROWSER_KEYS.includes(c.key))) return `Used from ${name}'s next browser task.`;
   const when = running === 0 ? `Used from ${name}'s next session.` : `${name}'s running ${running === 1 ? "session keeps what it" : "sessions keep what they"} started with. The next one uses these.`;
@@ -264,3 +288,10 @@ export function whenText(name: string, changes: readonly EditChange[], running: 
 
 /** The never items a project's Manager can't have: its runs push and open the pull request (the kernel's `PAGE_RUN_NEEDS`). */
 export const MANAGER_NEEDS: readonly string[] = Object.freeze(["git_push", "gh_pr_create", "gh_pr_edit", "gh_pr_comment"]);
+
+/** The choices at the token numbers that changed, sent beside the changes: the kernel keeps them, not the settings file (D327). */
+export function atLimitBody(was: EditForm, now: EditForm): { readonly at_limit?: { readonly tokens_per_day?: string; readonly browser_tokens?: string } } {
+  const keys = new Set(changesBetween(was, now).map((c) => c.key));
+  if (!keys.has("atLimit") && !keys.has("browserAtLimit")) return {};
+  return { at_limit: { ...(keys.has("atLimit") ? { tokens_per_day: choiceOf(now, "atLimit") } : {}), ...(keys.has("browserAtLimit") ? { browser_tokens: choiceOf(now, "browserAtLimit") } : {}) } };
+}

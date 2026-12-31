@@ -38,6 +38,7 @@ import type { EventRow } from "../console/events.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { normalizeInstant } from "../loop/internal.js";
 import { limitOf, positiveIntegerOf } from "./query.js";
+import { limitMessagesOf } from "./token-limits.js";
 import { alertSummaryOf } from "./usage-alerts.js";
 import { usageByReason } from "../budget/usage-by-reason.js";
 import type { StartReasonRow } from "../budget/usage-by-reason.js";
@@ -290,7 +291,7 @@ function usage(req: ContributedRouteRequest): Promise<ContributedRouteResponse> 
   // D160: where the tokens went, today and this week (whatever `days` asks for).
   const start_reasons = { today: startReasonWindow(req.store, today, today), week: startReasonWindow(req.store, dayBefore(now, START_REASON_WEEK_DAYS - 1), today) };
   // D161: the open usage alerts, for the Dock's badge (the page reads `GET /budget/alerts`).
-  return Promise.resolve({ status: 200, body: { rows, limits: limitsOf(req, now), cap_state: capStateOf(req), start_reasons, alerts: alertSummaryOf(req.store) } });
+  return Promise.resolve({ status: 200, body: { rows, limits: limitsOf(req, now), cap_state: capStateOf(req), start_reasons, alerts: alertSummaryOf(req.store), limit_messages: limitMessagesOf(req.store, now) } });
 }
 
 // ---- GET /audit --------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import type { HoldAnswer } from "../budget/token-limits.js";
 import type { RunNotes } from "../fence/run-notes.js";
 import type { SessionPicture } from "./prompt.js";
 import type { RunningFor } from "./project-hold.js";
@@ -656,6 +657,9 @@ export type AdmissionRefusalReason =
   | "settings_invalid"
   | "settings_missing"
   | "playbook_daily_limit"
+  /** D327: a stop at five times a token limit waits for the owner, or they ended it for today (`budget/token-limits.ts`). */
+  | "limit_stop"
+  | "limit_stop_ended"
   | "paused"
   | "restarting"
   | "discard_running"
@@ -869,6 +873,8 @@ export interface SessionManagerDeps {
 }
 
 export interface SessionManagerOptions {
+  /** D327: asked before each tool call is judged; waits while a stop at a token limit covers the session (`../budget/token-limits.ts`). A throw refuses the call. */
+  readonly beforeTool?: (sessionId: number, tool: string, gone: () => boolean) => Promise<HoldAnswer>;
   readonly store: Store;
   readonly authProvider: AuthProvider;
   /**

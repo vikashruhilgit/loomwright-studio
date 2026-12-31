@@ -4,6 +4,7 @@
 //
 // Loaded by the `studio` CLI through the integrations routes: only `node:*`, the registry, the settings reader, the
 // event helper and types; never the Agent SDK, the session manager or `kernel.ts`.
+import { numberSaved } from "../budget/token-limits.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -92,6 +93,7 @@ export function replaceSettingsFile(req: Pick<ContributedRouteRequest, "store" |
   if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) return refusal(409, "settings_invalid", `${file}: the change would make it over ${MAX_SETTINGS_BYTES} bytes`, { file, field: "the file" });
   try {
     replaceTogether(req.store, [{ file, was: base }], [{ file, was: base, text }], () => {
+      if (payload.field === "limits.tokens_per_day") numberSaved(req.store, { scope: "agent", key: String(payload.id) }, payload.old as number | null, payload.new as number | null, req.now().toISOString());
       appendEvent(req.store, "agent_settings_set" satisfies AgentAuditKind, NO_REF, payload, req.now().toISOString());
     });
   } catch (err) {

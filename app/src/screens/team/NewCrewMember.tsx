@@ -204,7 +204,7 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
         </fieldset>
 
         <LimitFields form={form} set={patch}>
-          <p className="team-new-hint">Limits are tokens and sessions, not dollars. The kernel parks this crew member at its daily limit.</p>
+          <p className="team-new-hint">Limits are tokens and sessions, not dollars. At its tokens per day Studio tells you and it goes on. At five times that it stops and asks you.</p>
         </LimitFields>
 
         <WorkspacePicker value={form.workspaces} onChange={(workspaces) => patch({ workspaces })} saved={saved} />

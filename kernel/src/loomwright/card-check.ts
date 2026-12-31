@@ -325,6 +325,8 @@ const REFUSED_BY_ADMISSION: Readonly<Record<string, string>> = Object.freeze({
   restarting: "Studio is restarting. Try again in a moment.",
   update_hold: "Studio is waiting to update Loomwright, so no check starts until that is done.",
   cap_parked: "The account's usage limit is reached, so no check starts until it resets.",
+  limit_stop: "Wright used five times its number of tokens and waits for your answer, so no check starts until then.",
+  limit_stop_ended: "You stopped Wright for today at five times its number of tokens, so no check starts today.",
   agent_daily_limit: "Wright's daily token limit is reached, so no check starts today unless you raise it.",
   agent_sessions_at_once: "Wright is already running as many sessions as you allow at once. Try again when one ends.",
   settings_missing: "Wright's settings can't be read, so its limits aren't known and no check starts.",

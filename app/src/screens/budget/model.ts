@@ -346,16 +346,16 @@ export function windowLabel(type: string): string {
 }
 
 /** D143: the Dock's budget icons open these sections: `#/budget/tokens`, `#/budget/limits`, `#/budget/spend`, and (D161) `#/budget/unusual`. */
-export type BudgetSection = "tokens" | "limits" | "spend" | "unusual";
+export type BudgetSection = "tokens" | "limits" | "spend" | "unusual" | "messages";
 
 /** The section a `#/budget/<section>` hash names, or undefined for the bare page and anything else. */
 export function budgetSectionFromHash(hash: string): BudgetSection | undefined {
-  const id = /^#\/budget\/(tokens|limits|spend|unusual)(?:$|[/?#])/.exec(hash)?.[1];
-  return id === "tokens" || id === "limits" || id === "spend" || id === "unusual" ? id : undefined;
+  const id = /^#\/budget\/(tokens|limits|spend|unusual|messages)(?:$|[/?#])/.exec(hash)?.[1];
+  return id === "tokens" || id === "limits" || id === "spend" || id === "unusual" || id === "messages" ? id : undefined;
 }
 
 /** Each section's heading, which takes focus when the section is opened. */
-export const BUDGET_SECTION_HEADINGS: Readonly<Record<BudgetSection, string>> = { tokens: "budget-day-h", limits: "budget-cap-h", spend: "budget-now-h", unusual: "budget-unusual-h" };
+export const BUDGET_SECTION_HEADINGS: Readonly<Record<BudgetSection, string>> = { tokens: "budget-day-h", limits: "budget-cap-h", spend: "budget-now-h", unusual: "budget-unusual-h", messages: "budget-messages-h" };
 
 export function capMeterLabel(type: string, percent: number, gone?: number | null): string {
   const used = `${windowLabel(type)}: ${percent} percent used`;

@@ -19,6 +19,7 @@ import {
   playbookTokenLimit,
 } from "./internal.js";
 import type { Clock } from "./internal.js";
+import { allowedFrom, goesOn, limitStopRefusal, noteReached } from "./token-limits.js";
 import { BudgetConfigError, DEFAULT_BUDGET_CONFIG, validateBudgetConfig } from "./types.js";
 import type { AgentLimitsLookup, BudgetAuth, BudgetConfig, BudgetDeps, BudgetOptions } from "./types.js";
 
@@ -33,6 +34,8 @@ export interface PlaybookAdmissionRequest extends AdmissionRequest {
 /** Why the playbook gate refused: `BudgetAdmission`'s reasons (the cap and the three agent checks), or the playbook's own daily limit. */
 export type PlaybookRefusalReason =
   | "cap_parked"
+  | "limit_stop"
+  | "limit_stop_ended"
   | "agent_daily_limit"
   | "agent_sessions_at_once"
   | "settings_invalid"
@@ -184,10 +187,18 @@ export class PlaybookAdmission {
       }
       const day = this.#clock.dayOf(now);
 
+      // D327: a stop at five times the number holds a start and a resume until the owner answers.
+      const of = { scope: "playbook", key: String(playbook) } as const;
+      const stop = limitStopRefusal(this.#store, this.#clock, of, limit, now);
+      if (stop !== null) return this.#refuse(request, stop.reason, stop.retryAt, stop.details, at);
+
       // The playbook's limit gates starts only, as the agent limit does.
       if (request.kind === "start" && limit !== null) {
         const counted = playbookCountedTokens(this.#store, playbook, day);
-        if (counted >= limit) {
+        const tell = goesOn(this.#store, of);
+        const reached = counted >= allowedFrom(this.#store, of, day) + limit;
+        if (reached) noteReached(this.#store, { of, day, limit, used: counted, choice: tell ? "tell" : "wait", session: null }, at);
+        if (reached && !tell) {
           const retryAt = this.#clock.startOfNextDay(now).toISOString();
           notePlaybookLimitReached(
             this.#store,

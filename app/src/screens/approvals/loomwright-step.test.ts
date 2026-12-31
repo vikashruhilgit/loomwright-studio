@@ -103,3 +103,18 @@ describe("loomwrightStepWords", () => {
     expect(literalWords("bash 'open")).toBeUndefined();
   });
 });
+
+describe("work that waits at five times its number (D327)", () => {
+  const stop = { action: "Evening wrap-up used 5 times its number of tokens. Go on?", payload: { source: "limit-stop", scope: "playbook", key: "3", name: "Evening wrap-up", limit: 50_000, used: 251_000 }, requesting_session: null };
+  it("says what happened and what each answer does", () => {
+    const words = loomwrightStepWords(stop);
+    expect(words?.title).toBe("Evening wrap-up used five times its number of tokens");
+    expect(words?.lines).toContain("It used 251,000. Its number is 50,000.");
+    expect(words?.lines).toContain("Go on: it asks again after 250,000 more.");
+  });
+  it("gives a session's own card no such words", () => {
+    expect(loomwrightStepWords({ ...stop, requesting_session: 7 })).toBeUndefined();
+    const { requesting_session: _, ...unknown } = stop;
+    expect(loomwrightStepWords(unknown)).toBeUndefined();
+  });
+});

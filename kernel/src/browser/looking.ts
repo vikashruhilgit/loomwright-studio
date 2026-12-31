@@ -38,6 +38,8 @@ import type { Store } from "../store/store.js";
 import { askBrowser, closeBrowser, openBrowser } from "./link.js";
 import type { BrowserAction, NoAnswer } from "./link.js";
 import type { ModelChooser } from "./model-choice.js";
+import { STOP_TIMES, noteReached } from "../budget/token-limits.js";
+import type { BrowserUse } from "../budget/token-limits.js";
 import { BROWSER_LIMIT_MAX } from "./settings.js";
 
 /** The most UTF-8 bytes one tool result may have, so the CLI never moves it to a file of its own (as D214 for email). */
@@ -63,6 +65,8 @@ export interface LookingLimits {
   readonly pauseMs: number;
   /** Then the task ends, however slow its pages are. */
   readonly minutes: number;
+  /** D327: at the number the owner is told and the task goes on; the kernel stops it at five times. Absent: it reports then. */
+  readonly goesOn?: boolean;
 }
 
 /** What the owner sends of a page of theirs (D299, D302), in place of looking. */
@@ -173,6 +177,8 @@ interface Live {
   site: string | undefined;
   links: ReadonlyMap<string, string>;
   cancel: () => void;
+  /** When its minutes run out, or how many ms are left while a stop at its tokens holds it. */
+  due: { readonly at: number } | { readonly left: number };
   readonly settle: (row: LookingRow | undefined) => void;
 }
 const lives = new WeakMap<Store, Live>();
@@ -224,7 +230,7 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   const most = BROWSER_LIMIT_MAX;
   if (!whole(pages, params.given === undefined ? 1 : 0, most.pages) || !whole(tokens, 1, most.tokens) || !whole(pauseMs, 0, most.pause_seconds * 1_000) || !whole(minutes, 1, most.minutes) || params.model.trim() === "") return refuse("limits_not_set", "The browser's limits and model aren't set, so no browser task starts.");
   // The first call to the model already brings all of it, and the count of tokens can only stop the next one.
-  if (params.given !== undefined && params.given.tokens > tokens) return refuse("text_over_limit", "What the owner sends takes more tokens than they allow for one browser task.");
+  if (params.given !== undefined && params.given.tokens > tokens * (params.limits.goesOn === true ? STOP_TIMES : 1)) return refuse("text_over_limit", "What the owner sends takes more tokens than they allow for one browser task.");
   const held = await (deps.machineHeld ?? machineHeld)();
   if (held.length > 0) return refuse("machine_busy", `This ${words().computer} is over the level you set for new work (${held.join(", ")}), so no browser task starts now.`);
   if (isKillSwitchEngaged(store)) return refuse("kill_switch", "The kill switch is on, so no browser task starts.");
@@ -238,7 +244,7 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   );
   let settle!: Live["settle"];
   const ended = new Promise<LookingRow | undefined>((resolve) => (settle = resolve));
-  const live: Live = { id, deps, limits: params.limits, session: undefined, busy: false, pages: 0, tokens: 0, calls: new Map(), pictures: (params.given?.pictures?.length ?? 0) > 0, answersLeft: LAST_ANSWERS, asked: new Map(), site: undefined, links: new Map(), cancel: () => undefined, settle };
+  const live: Live = { id, deps, limits: params.limits, session: undefined, busy: false, pages: 0, tokens: 0, calls: new Map(), pictures: (params.given?.pictures?.length ?? 0) > 0, answersLeft: LAST_ANSWERS, asked: new Map(), site: undefined, links: new Map(), cancel: () => undefined, due: { left: minutes * 60_000 }, settle };
   lives.set(store, live);
   onHalt(store, (halt) => void end(store, live, "stopped", halt));
 
@@ -277,7 +283,7 @@ export async function startLooking(deps: LookingDeps, params: LookingParams): Pr
   });
   appendEvent(store, BROWSER_STARTED_EVENT, { ...NO_REF, sessionId: handle.id }, { id, agent: params.agent }, deps.now().toISOString());
   if (params.given === undefined) openBrowser(store, params.sites);
-  live.cancel = (deps.schedule ?? unrefTimer)(() => void end(store, live, "failed", "took_too_long"), minutes * 60_000);
+  runMinutes(store, live);
   const over = (status: string): void => {
     live.cancel();
     void end(store, live, status === "stopped" ? "stopped" : "failed", status === "completed" ? "no_report" : `session_${status}`);
@@ -360,9 +366,43 @@ export function countLooking(store: Store, session: number, message: unknown): v
   const of = (name: string): number => (typeof usage[name] === "number" && (usage[name] as number) > 0 ? (usage[name] as number) : 0);
   const spent = of("input_tokens") + of("output_tokens") + of("cache_creation_input_tokens");
   const before = live.calls.get(id);
-  if (before === undefined && live.tokens >= live.limits.tokens && live.answersLeft-- <= 0) return void end(store, live, "failed", "token_limit");
+  if (before === undefined && live.limits.goesOn !== true && live.tokens >= live.limits.tokens && live.answersLeft-- <= 0) return void end(store, live, "failed", "token_limit");
   live.calls.set(id, Math.max(before ?? 0, spent));
   live.tokens += Math.max(0, spent - (before ?? 0));
+  if (live.limits.goesOn !== true || live.tokens < live.limits.tokens) return;
+  const at = live.deps.now().toISOString();
+  noteReached(store, { of: { scope: "browser", key: agentOf(store, live.id) }, day: `task:${live.id}`, limit: live.limits.tokens, used: live.tokens, choice: "tell", session }, at);
+}
+
+const agentOf = (store: Store, id: number): string => lookingRow(store, id)?.agent ?? "";
+
+/** The running task of `session`, for the stop at five times its tokens (D327, `../budget/token-limits.ts`). */
+export function browserUse(store: Store, session: number): BrowserUse | undefined {
+  const live = lives.get(store);
+  if (live === undefined || live.session !== session) return undefined;
+  return { task: live.id, agent: agentOf(store, live.id), limit: live.limits.tokens, tokens: live.tokens, goesOn: live.limits.goesOn === true };
+}
+
+/** While the owner is asked, the task's minutes stand still. */
+export function holdLooking(store: Store, session: number, held: boolean): void {
+  const live = lives.get(store);
+  if (live === undefined || live.session !== session) return;
+  if (held && "at" in live.due) {
+    live.cancel();
+    live.due = { left: Math.max(0, live.due.at - Date.now()) };
+  } else if (!held && "left" in live.due) runMinutes(store, live);
+}
+
+/** The owner ended the work at its stop. */
+export function endAtStop(store: Store, session: number): void {
+  const live = lives.get(store);
+  if (live !== undefined && live.session === session) void end(store, live, "failed", "token_limit");
+}
+
+function runMinutes(store: Store, live: Live): void {
+  const left = "left" in live.due ? live.due.left : 0;
+  live.due = { at: Date.now() + left };
+  live.cancel = (live.deps.schedule ?? unrefTimer)(() => void end(store, live, "failed", "took_too_long"), left);
 }
 
 // ---- What the session is told and may do ---------------------------------------------------------------------------
@@ -490,7 +530,7 @@ async function load(ctx: ContributedToolContext, action: Extract<BrowserAction, 
 async function look(ctx: ContributedToolContext, action: BrowserAction, from = 0): Promise<string | { readonly at_end: boolean }> {
   const { store } = ctx;
   const live = liveOf(ctx);
-  if (live.tokens >= live.limits.tokens) throw new Error(`token_limit: this task has used its tokens. Call ${REPORT_TOOL} now with what you have`);
+  if (live.limits.goesOn !== true && live.tokens >= live.limits.tokens) throw new Error(`token_limit: this task has used its tokens. Call ${REPORT_TOOL} now with what you have`);
   if (live.busy) throw new Error("one_at_a_time: wait for the look before this one to finish");
   live.busy = true;
   try {

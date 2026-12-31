@@ -32,6 +32,7 @@
 // `../loop/internal.js`, the CLI-safe job vocabulary (`../features/catalogue.js`),
 // the triggers feature's public index and this feature's types, never the
 // Agent SDK, the session manager or `kernel.ts`.
+import { numberSaved } from "../budget/token-limits.js";
 import { TOOL_JOB_IDS, isToolJob } from "../features/catalogue.js";
 import type { ToolJob } from "../features/catalogue.js";
 import { appendEvent } from "../loop/internal.js";
@@ -628,6 +629,7 @@ export function createPlaybook(store: Store, params: CreatePlaybookParams, now: 
           at,
         ).lastInsertRowid,
     );
+    numberSaved(store, { scope: "playbook", key: String(id) }, null, (policy.get("token_limit") ?? null) as number | null, at);
     writeSnapshot(store, id, 1, at);
     appendEvent(store, "playbook_created", refOf(sessionId), { playbook_id: id, slug, owning_agent: agent, version: 1, by: WRIGHT, trigger_id: triggerId }, at);
     const row = readRow(store, id) as PlaybookRow;
@@ -658,6 +660,7 @@ function writeVersion(
   store
     .prepare(`UPDATE playbooks SET ${[...columns.map((c) => `${c} = ?`), "status = ?", "version = ?", "updated_at = ?"].join(", ")} WHERE id = ?`)
     .run(...columns.map((c) => sets.get(c) ?? null), status, version, at, row.id);
+  if (sets.has("token_limit_per_day")) numberSaved(store, { scope: "playbook", key: String(row.id) }, row.token_limit_per_day, (sets.get("token_limit_per_day") ?? null) as number | null, at);
   writeSnapshot(store, row.id, version, at);
   appendEvent(store, "playbook_updated", refOf(sessionId), { playbook_id: row.id, version, by, fields: [...fields] }, at);
   const after = readRow(store, row.id) as PlaybookRow;
@@ -850,6 +853,24 @@ export function setPlaybookPolicy(store: Store, params: SetPlaybookPolicyParams,
     // The owner's new daily limit takes effect now for work the old one held (`wakeLimitHeld`).
     if (field === "token_limit" && !unchanged) wakeLimitHeld(store, row.id, at);
     return change;
+  });
+}
+
+/**
+ * D327: the owner's press on a suggested number of tokens a day. It changes nothing the playbook does, so unlike `setPlaybookPolicy` it makes
+ * no version and leaves an enabled playbook on; the version's snapshot stays as it was. Answers why not, or nothing.
+ */
+export function setPlaybookTokenNumber(store: Store, id: number, tokens: number, now: Date): string | undefined {
+  const value = checkPolicyValue("token_limit", tokens, true) as number;
+  const at = now.toISOString();
+  return store.transaction(() => {
+    const row = readRow(store, id);
+    if (row === undefined) return `There is no playbook ${id}.`;
+    store.prepare("UPDATE playbooks SET token_limit_per_day = ?, token_limit_set_by = ?, updated_at = ? WHERE id = ?").run(value, OWNER, at, id);
+    numberSaved(store, { scope: "playbook", key: String(id) }, row.token_limit_per_day, value, at);
+    appendEvent(store, "playbook_updated", refOf(null), { playbook_id: id, version: row.version, by: OWNER, fields: ["token_limit"], token_limit: value }, at);
+    wakeLimitHeld(store, id, at);
+    return undefined;
   });
 }
 

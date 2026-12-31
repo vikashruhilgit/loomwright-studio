@@ -21,6 +21,8 @@ export interface BrowserFieldsProps {
   readonly models: readonly DetectedModel[];
   /** Why the kernel refused a field. */
   readonly errors: Partial<Record<keyof BrowserForm, string>>;
+  /** What happens at the tokens for one task (D327). */
+  readonly atLimit?: ReactNode;
 }
 
 interface OptionProps {
@@ -102,7 +104,7 @@ function Sites({ value, onChange, error }: { readonly value: string; readonly on
   );
 }
 
-export function BrowserFields({ id, form, was, set, name, model, models, errors }: BrowserFieldsProps) {
+export function BrowserFields({ id, form, was, set, name, model, models, errors, atLimit }: BrowserFieldsProps) {
   const group = useId();
   const own = chosenModel(form.browserModel);
   const reads = form.browserModel === "same" ? model : own;
@@ -180,6 +182,7 @@ export function BrowserFields({ id, form, was, set, name, model, models, errors 
                 />
               ))}
             </div>
+            {atLimit}
             {was.browserPages === "" ? <p className="team-new-hint">{`${name} can't start a browser task until you save these.`}</p> : null}
           </fieldset>
         </>

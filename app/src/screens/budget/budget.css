@@ -656,3 +656,66 @@
   justify-content: space-between;
   gap: var(--space-2);
 }
+
+/* D327: a token limit that was reached, and a better number. */
+.limit-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: var(--space-3);
+}
+.limit-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.limit-card h3,
+.limit-card p {
+  margin: 0;
+}
+.limit-card h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+.limit-card p {
+  color: var(--ink-secondary);
+}
+.limit-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-1);
+}
+.limit-bar {
+  position: relative;
+  padding-bottom: 20px;
+}
+.limit-bar-track {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--hairline);
+}
+.limit-bar-used {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.limit-bar-mark {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 14px;
+  background: var(--ink);
+}
+.limit-bar-label {
+  position: absolute;
+  bottom: 0;
+  font-size: var(--type-caption-size);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}

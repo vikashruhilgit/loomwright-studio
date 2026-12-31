@@ -13,6 +13,7 @@ import { fakeBridge } from "../store/fake-bridge";
 import { ApprovalsScreen } from "./approvals/ApprovalsScreen";
 import { SkillProposalCard } from "./approvals/SkillProposalCard";
 import { BudgetScreen } from "./budget/BudgetScreen";
+import { LimitMessages } from "./budget/LimitMessages";
 import { UnusualUse } from "./budget/UnusualUse";
 import { ChatScreen } from "./chat/Thread";
 import { DiskScreen } from "./health/DiskScreen";
@@ -55,6 +56,7 @@ const SCREENS: readonly (readonly [string, string, (api: StudioBridge) => ReactE
   ["the size hints", "GET /agents", (api) => <ThreadsSection api={api} offline={false} />],
   ["Schedules", "GET /schedule", (api) => <SchedulesScreen api={api} registry={registry} />],
   ["Budget", "GET /budget/usage", (api) => <BudgetScreen api={api} registry={registry} />],
+  ["the token limits", "GET /budget/limits", (api) => <LimitMessages api={api} refreshKey={0} />],
   ["the unusual use alerts", "GET /budget/alerts", (api) => <UnusualUse api={api} refreshKey={0} />],
   ["System health", "GET /health", (api) => <HealthScreen api={api} />],
   ["the disk page", "GET /health/disk", (api) => <DiskScreen api={api} />],
