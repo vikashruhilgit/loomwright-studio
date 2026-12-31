@@ -352,6 +352,19 @@ describe("D140: a coordinator's lane-answer that carries a decided card's answer
     await end();
   });
 
+  it("D330: the session's own choice called the owner's is refused before it runs, and told how to run it", async () => {
+    const l4 = lane("L4", "awaiting_input");
+    const { gate, session, end } = await coordinator({ relayCardAnswer: async () => "kernel_relay: should not be used" });
+    setUp(session, l4);
+    const own = liveCommand(l4).replace("--answer 'Save'", "--answer 'Discard'");
+    const claimed = await gate(`${own} --answered-by owner`);
+    expect(claimed.permissionDecision).toBe("deny");
+    expect(claimed.permissionDecisionReason).toMatch(/^not_the_owners_answer: Studio has no record that the owner chose this answer for lane L4/);
+    expect(relayed()).toEqual([]);
+    expect((await gate(own)).permissionDecision).toBe("allow");
+    await end();
+  });
+
   it("a lane-answer with a label no decided card gave is the session's own choice: it runs and is credited to its agent", async () => {
     const l4 = lane("L4", "awaiting_input");
     const { gate, session, end } = await coordinator({ relayCardAnswer: async () => "kernel_relay: should not be used" });

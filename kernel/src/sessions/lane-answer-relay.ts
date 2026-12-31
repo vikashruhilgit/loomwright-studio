@@ -46,6 +46,8 @@ export interface LaneAnswerCall {
   /** D140: the chosen labels one by one (one per part of a several-part question), when the command carries them. */
   readonly labels: readonly string[] | null;
   readonly via: string | null;
+  /** D330: who the session says chose it (`--answered-by`, the last one, as Loomwright reads it), when it says so. */
+  readonly answeredBy?: string;
 }
 
 /** The value of option `name` in `words` (`--name v` or `--name=v`), else `undefined`. Pure. */
@@ -87,7 +89,9 @@ export function laneAnswerCallOf(command: string): LaneAnswerCall | undefined {
   if (parsed.words.includes("--deliver-pending")) return undefined;
   const answer = optionOf(parsed.words, "--answer");
   const labels = answer !== undefined ? [answer] : stdinLabels;
-  return { dir, id, label: labels === null ? null : labels.join(" / "), labels, via: optionOf(parsed.words, "--via") ?? null };
+  const at = parsed.words.reduce((last, w, i) => (w === "--answered-by" || w.startsWith("--answered-by=") ? i : last), -1);
+  const answeredBy = at < 0 ? undefined : optionOf(parsed.words.slice(at), "--answered-by");
+  return { dir, id, label: labels === null ? null : labels.join(" / "), labels, via: optionOf(parsed.words, "--via") ?? null, ...(answeredBy === undefined ? {} : { answeredBy }) };
 }
 
 /** The open linked run and lane whose directory is `dir` (`<checkout>-lanes/<run>/L<n>`), or `undefined`. */
@@ -178,6 +182,16 @@ export function heldAnswerRelayDenial(store: Store, relay: Pick<LaneAnswerRelay,
   const checkout = store.prepare<[number], string>("SELECT checkout FROM lane_runs WHERE id = ?").pluck().get(relay.target.lane_run);
   const held = checkout === undefined ? undefined : readHeldAnswer({ checkout, parent_run_id: relay.target.parent_run_id }, { lane: relay.target.lane, tool_use_id: relay.call.id });
   return held === undefined ? undefined : `${ANSWER_HELD}: ${heldAnswerText(relay.target.lane, held.label)}. Don't answer it again: hand the kept answer over with lane-answer <lane_dir> --deliver-pending when the run's load allows.`;
+}
+
+/**
+ * D330: what a run session's own `lane-answer --answered-by owner` is told when Studio has no record that the owner chose
+ * that answer: Loomwright would tell the lane it is the owner's decision. `undefined`: it claims no such thing, or it
+ * carries a card the owner decided. Reads only.
+ */
+export function ownerClaimDenial(store: Store, sessionId: number, relay: Pick<LaneAnswerRelay, "call" | "target">): string | undefined {
+  if (relay.call.answeredBy !== "owner" || relayedCardOf(store, sessionId, relay)?.answered_by?.role === "owner") return undefined;
+  return `not_the_owners_answer: Studio has no record that the owner chose this answer for lane ${relay.target.lane}, so the lane must not be told that they did. If the choice is yours to make, run it again without --answered-by owner.`;
 }
 
 /** D140: the decided card a relay carries the answer of (`relayedCardOf`). */

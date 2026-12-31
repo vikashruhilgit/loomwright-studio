@@ -90,7 +90,7 @@ export function managerModeOf(v: unknown): ManagerMode | null {
 /**
  * D117: Loomwright's `--answered-by` words for an answer someone other than the owner chose (`manager, auto mode`), so
  * its run-file line reads `<lane> answered <gate>: <label> (by <who>, via <client>)`, never `owner answered`; `undefined`
- * for the owner's own answer (Loomwright's default). Only letters, digits, space and `_.,-`, at most 48 (Loomwright
+ * for the owner's own answer (Loomwright's default before 19.5.3; D330's `answeredByFlag` names the owner from there). Only letters, digits, space and `_.,-`, at most 48 (Loomwright
  * refuses anything else). Pure.
  */
 export function answeredByWords(by: AnsweredBy | undefined): string | undefined {

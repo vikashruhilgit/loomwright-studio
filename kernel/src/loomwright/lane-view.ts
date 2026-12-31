@@ -95,6 +95,9 @@ export const SCOPE_QUESTION_MIN_VERSION = "18.15.0";
 /** D117: the first Loomwright whose scope `lane-answer` takes `--answered-by` (an older one refuses the flag). */
 export const ANSWERED_BY_MIN_VERSION = "18.28.0";
 
+/** D330: the first Loomwright whose `lane-answer` takes `--answered-by` on every question, and tells the lane that nobody was named without it (loomwright#1373). */
+export const ANSWERED_BY_ALL_MIN_VERSION = "19.5.3";
+
 /** Whether `X.Y.Z` version `v` is `min` or later. Pure; an unreadable version is not. */
 export function versionAtLeast(v: string | undefined, min: string): boolean {
   const parse = (x: string | undefined): number[] | undefined => (x !== undefined && /^\d+\.\d+\.\d+$/.test(x) ? x.split(".").map(Number) : undefined);
@@ -513,9 +516,11 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   const flight = answersInFlight(store);
   const key = inFlightKey(r.id, input.lane, input.tool_use_id);
   flight.set(key, (flight.get(key) ?? 0) + 1);
+  const chooser = chooserOf(store, deps);
+  const who = optout === undefined ? answeredByFlag(install, chooser, false) : OWNER_ANSWERED_BY.role;
   let answered: Awaited<ReturnType<typeof laneAnswer>>;
   try {
-    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, sent, r.owner_command, env, input.note, viaFor(deps.by), optout === undefined ? undefined : OWNER_ANSWERED_BY.role);
+    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, sent, r.owner_command, env, input.note, viaFor(deps.by), who);
   } finally {
     const n = (flight.get(key) ?? 1) - 1;
     if (n > 0) flight.set(key, n);
@@ -527,7 +532,7 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     { sessionId: r.coordinator_session, taskId: null },
     {
       by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
-      answered_by: deps.answeredBy ?? OWNER_ANSWERED_BY, via: viaFor(deps.by),
+      ...(chooser === undefined ? {} : { answered_by: chooser }), via: viaFor(deps.by),
       lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, tool_use_id: input.tool_use_id, label: labels.join(" / "),
       ...(labels.length > 1 ? { labels } : {}),
       ...(input.note === undefined ? {} : { note: input.note }), ok: answered.ok, ...(answered.kept ? { kept: true } : {}), line: answered.line,
@@ -584,6 +589,22 @@ export function heldAnswerText(lane: string, label: string): string {
   return `${lane}'s question is already answered ("${label}"): Loomwright keeps that answer and hands it to the lane when it can start it again. Only the owner can change it`;
 }
 
+/** D330: who chose this answer, as Studio knows it: recorded on `lane_answered` and told to Loomwright. `undefined`: nobody Studio can name. */
+function chooserOf(store: Store, deps: Pick<LaneAnswerDeps, "by" | "answeredBy">): AnsweredBy | undefined {
+  return deps.answeredBy ?? answeredByName(store, deps.by ?? "owner");
+}
+
+/**
+ * D330: the `--answered-by` value for an answer `chooser` chose, or `undefined` for no flag. From 19.5.3 it goes with every
+ * answer, `owner` for the owner's own. Before, a held lane's (`scope`) takes it from 18.28.0, where no flag means the owner,
+ * and an ordinary question refuses it.
+ */
+function answeredByFlag(install: string, chooser: AnsweredBy | undefined, scope: boolean): string | undefined {
+  const version = installedVersionAt(install);
+  if (versionAtLeast(version, ANSWERED_BY_ALL_MIN_VERSION)) return chooser?.role === "owner" ? OWNER_ANSWERED_BY.role : answeredByWords(chooser);
+  return scope && versionAtLeast(version, ANSWERED_BY_MIN_VERSION) ? answeredByWords(chooser) : undefined;
+}
+
 /** Whether the owner answers by hand (the Lanes tab, a card): not the Manager, an agent, or a standing answer (D120). Pure. */
 function answersByHand(deps: Pick<LaneAnswerDeps, "by" | "answeredBy">): boolean {
   return (deps.by === undefined || deps.by === "owner") && (deps.answeredBy === undefined || (deps.answeredBy.role === OWNER_ANSWERED_BY.role && deps.answeredBy.standing === undefined));
@@ -631,9 +652,8 @@ async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: 
   const run = deps.run ?? runScript;
   const laneDir = `${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`;
   // D117: who chose goes to Loomwright too, so its run-file line never reads "owner answered" for the Manager's answer.
-  const chooser = deps.answeredBy ?? (deps.by === undefined || deps.by === "owner" ? undefined : answeredByName(store, deps.by));
-  const who = versionAtLeast(installedVersionAt(install), ANSWERED_BY_MIN_VERSION) ? answeredByWords(chooser) : undefined;
-  const answered = await laneScopeAnswer(run, install, r.checkout, laneDir, input.label, r.owner_command, env, viaFor(deps.by), who);
+  const chooser = chooserOf(store, deps);
+  const answered = await laneScopeAnswer(run, install, r.checkout, laneDir, input.label, r.owner_command, env, viaFor(deps.by), answeredByFlag(install, chooser, true));
   const ran = scopeDecisionOf(answered.lines);
   const outcome = scopeOutcome(q.lane, ran?.decision, ran?.after, answered.code, answered.lines);
   appendEvent(
@@ -642,7 +662,7 @@ async function answerScopeHold(store: Store, r: LaneRunRow, install: string, q: 
     { sessionId: r.coordinator_session, taskId: null },
     {
       by: deps.by ?? "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
-      answered_by: deps.answeredBy ?? OWNER_ANSWERED_BY,
+      ...(chooser === undefined ? {} : { answered_by: chooser }),
       lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, label: input.label,
       via: "lane-answer", gate: q.header, decision: ran?.decision ?? null, after: ran?.after ?? null, asked_at: q.asked_at, code: answered.code, ok: outcome.ok,
       line: (answered.lines[answered.lines.length - 1] ?? "").slice(0, 300),
