@@ -20,7 +20,7 @@ import type { CookieJar, JarCookie } from "./cookie-jar";
 import type { NeverAsk } from "./never-ask";
 import type { Led, OwnerBrowser, TabStore } from "./owner-browser";
 import { nameAt } from "./sign-in-hint";
-import { hasLogins, siteFor } from "../wallet/logins";
+import { LOST, hasLogins, siteFor } from "../wallet/logins";
 import type { LoginAnswer, LoginRefusal, SavedLogin, SavedLogins } from "../wallet/logins";
 import { openTogether } from "../wallet/one-touch";
 
@@ -528,7 +528,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
     const done = again ? (never.known() === "unreadable" ? never.clear() : never.remove(site)) : never.add(site);
     return limited(done).catch(() => false);
   }
-  const wantsLogin = ({ site, username }: Pick<SavedLogin, "site" | "username">): boolean => logins?.list().some((one) => one.site === site && one.username === username) !== true;
+  const wantsLogin = ({ site, username }: Pick<SavedLogin, "site" | "username">): boolean => !(open && trouble !== undefined) && logins?.list().some((one) => one.site === site && one.username === username) !== true;
   async function remember(id: number, host: string, { stay, login: save }: { readonly stay: boolean; readonly login: boolean }): Promise<RememberAnswer> {
     const mine = round;
     const typed = tabs.takeLogin(id, host);
@@ -543,7 +543,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
           // The other one would ask for the finger again.
           if (!opened.ok || round !== mine) return { login: { ok: false, why: "locked" }, ...(stay ? { stay: { kept: false, why: "locked" } as const } : {}) };
           used();
-          login = await logins.add({ address: typed.site, username: typed.username, password: typed.password });
+          // The sign-ins are open, and the logins aren't.
+          login = trouble !== undefined ? { ok: false, why: trouble } : await logins.add({ address: typed.site, username: typed.username, password: typed.password });
           if (login.ok) hadSaved = true;
           tell();
         }
@@ -885,6 +886,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
     removeLogin: (id) => withLogins((from) => from.remove(id)),
     removeLogins: () =>
       withLogins(async (from) => {
+        // A list that is well is never given up as a whole, whoever says so.
+        if (!open || trouble === undefined || !LOST.has(trouble)) return { ok: false, why: open ? "failed" : "locked" };
         const mine = round;
         const gone = await from.removeAll();
         if (!gone.ok) return gone;

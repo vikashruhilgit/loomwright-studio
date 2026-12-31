@@ -78,6 +78,8 @@ interface Of {
   turn: number;
   /** Where the keyboard was in a password field, and whether that may be read. */
   field?: { readonly origin: string; readonly may: Promise<boolean> } | undefined;
+  /** How often the tab went on to another address or page. */
+  moves: number;
   held?: (TypedLogin & { readonly at: number; readonly timer: NodeJS.Timeout }) | undefined;
   asked: number;
   looking: boolean;
@@ -102,8 +104,10 @@ export interface SignInHintsOptions {
 export function createSignInHints({ may, mayRead, wants = () => true, changed, now = () => performance.now() }: SignInHintsOptions): SignInHints {
   const tabs = new Map<number, Of & { page: HintTab }>();
   const cookies = new Map<string, { any: number; closed: number }>();
+  /** How often everything typed was forgotten. */
+  let forgot = 0;
   const of = (tab: number, page: HintTab): Of & { page: HintTab } => {
-    const known = tabs.get(tab) ?? { turn: 0, asked: -Infinity, looking: false, page };
+    const known = tabs.get(tab) ?? { turn: 0, moves: 0, asked: -Infinity, looking: false, page };
     known.page = page;
     tabs.set(tab, known);
     return known;
@@ -122,13 +126,14 @@ export function createSignInHints({ may, mayRead, wants = () => true, changed, n
   }
   /** What is in the fields now, if it may be read. `at`: when the owner pressed. */
   function read(tab: Watched, page: HintTab, at: number, script: string): void {
-    const { field, turn } = tab;
+    const { field, turn, moves } = tab;
     const address = page.address();
     if (field === undefined || address === undefined || siteFor(address) !== field.origin) return;
     const counts = (): boolean => tab.page === page && tab.turn === turn && [...tabs.values()].includes(tab);
     void field.may
       .then(async (yes) => {
-        if (!yes || !counts()) return;
+        // What comes next isn't what the owner sent off. While a page loads, a question waits for it and is answered by the next one.
+        if (!yes || !counts() || tab.moves !== moves || page.loading()) return;
         const login = readTyped(await page.ask(script), field.origin);
         if (login === undefined) return;
         // By now the tab may be on its way elsewhere.
@@ -193,6 +198,7 @@ export function createSignInHints({ may, mayRead, wants = () => true, changed, n
       const site = siteAt(address ?? "");
       if (address === undefined || site === undefined) return;
       tab.looking = true;
+      const was = forgot;
       void page
         .ask(IN_PASSWORD_SCRIPT)
         .catch(() => false)
@@ -204,7 +210,8 @@ export function createSignInHints({ may, mayRead, wants = () => true, changed, n
           // It isn't what was sent off before.
           if (tab.held !== undefined && at > tab.held.at && drop(tab) && tab.offer !== undefined) changed();
           const origin = siteFor(address);
-          if (mayRead === undefined || origin === undefined || tab.done === site || tab.field?.origin === origin) return;
+          // After a lock the owner has to type again.
+          if (forgot !== was || mayRead === undefined || origin === undefined || tab.done === site || tab.field?.origin === origin) return;
           tab.field = { origin, may: mayRead(address).catch(() => false) };
           if (key === "Enter") read(tab, page, at, READ_SCRIPT);
         });
@@ -219,7 +226,10 @@ export function createSignInHints({ may, mayRead, wants = () => true, changed, n
       const tab = of(id, page);
       if (on && tab.seen !== undefined) tab.seen.on = true;
       const site = siteAt(address);
-      if (on) tab.field = undefined;
+      if (on) {
+        tab.moves += 1;
+        tab.field = undefined;
+      }
       if (tab.held !== undefined && siteAt(tab.held.site) !== site) drop(tab);
       if (tab.done !== undefined && tab.done !== site) tab.done = undefined;
       if (tab.offer !== undefined && tab.offer !== nameAt(address)) {
@@ -254,6 +264,7 @@ export function createSignInHints({ may, mayRead, wants = () => true, changed, n
     },
     forget: (site) => {
       let told = false;
+      forgot += 1;
       for (const tab of tabs.values()) {
         // Also what is just being read, of whatever site.
         tab.turn += 1;

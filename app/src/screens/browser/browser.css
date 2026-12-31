@@ -622,6 +622,15 @@
   flex: 1;
   min-width: 0;
 }
+.login-none {
+  font-style: italic;
+}
+.login-whose {
+  overflow-wrap: anywhere;
+}
+.login-whose .login-name {
+  white-space: normal;
+}
 .login-ask .btn {
   flex: none;
 }

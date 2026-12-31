@@ -228,7 +228,7 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
               </small>
             </label>
             {/* It can be typed at another address than the one the owner ends up at. */}
-            {placeOf(login.site).replace(/^www\./, "") === host ? null : (
+            {login.site === URL.parse(tab.address)?.origin ? null : (
               <p>
                 The password is for <b>{placeOf(login.site)}</b>.
               </p>

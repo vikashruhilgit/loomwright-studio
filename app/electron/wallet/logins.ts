@@ -91,6 +91,9 @@ export interface SavedLoginsOptions {
 /** Whether any of the locked files is a login's, or their list. */
 export const hasLogins = (items: readonly string[]): boolean => items.some((item) => item === LIST.item || NAME.test(item));
 
+/** The list is there and will not open again, or its logins have none. Only then may the owner give up all of them at once. */
+export const LOST: ReadonlySet<LoginRefusal> = new Set(["refused", "damaged", "list-gone"]);
+
 const no = <W extends LoginRefusal>(why: W) => ({ ok: false, why }) as const;
 
 /** The exact site of an address: `https`, the whole name and the port. `www.shop.test` and `shop.test` are two. Undefined where no login may be saved. */

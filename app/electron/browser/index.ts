@@ -95,7 +95,7 @@ export function setUpWallet(env: Readonly<Record<string, string | undefined>>, i
   });
 }
 
-/** The owner's saved usernames and passwords (D316). Nothing asks for them yet. On and off with the kept sign-ins. */
+/** The owner's saved usernames and passwords (D316). Opened, locked, and on and off with the kept sign-ins (D328). */
 export const setUpSavedLogins = (isPackaged: boolean, wallet: WalletHelper): SavedLogins => createSavedLogins({ wallet, on: mayKeepSignIns(isPackaged, process.platform), idleMs: null });
 
 /** The sites the owner stays signed in to, and their lock. Call it once the app is ready, before any page is opened. */

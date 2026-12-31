@@ -117,6 +117,15 @@ describe("the question after a sign-in", () => {
     expect(offer().textContent).toContain("The password is for login.harbourbooks.example.");
     expect(offer().textContent).toContain("No username");
   });
+  it("says it as well when only www or the port differs", async () => {
+    for (const site of ["https://www.harbourbooks.example", "https://harbourbooks.example:8443"]) {
+      await ask({ ...HARBOUR, login: { site, username: "ada" } });
+      expect(offer().textContent).toContain(`The password is for ${site.slice(8)}.`);
+      cleanup();
+    }
+    await ask();
+    expect(offer().textContent).not.toContain("The password is for");
+  });
   it("Never for this site, and the ways to close it, save nothing", async () => {
     await ask();
     await press("Never for this site", offer());
@@ -129,7 +138,10 @@ describe("the question after a sign-in", () => {
   });
   it.each<[KeptTabsAnswer, RegExp | undefined]>([
     [{ ok: true, login: "saved" }, undefined],
-    [{ ok: true, login: "already" }, /^The password for harbourbooks\.example isn't saved.*username already/],
+    // Locked by then: the site is a kept one now, so it isn't named.
+    [{ ok: true, login: "already" }, /^The password isn't saved.*username already/],
+    [{ ok: true, also: ["bank.example"], login: "saved" }, /^You stay signed in\. You had signed in to another kept site(?!.*(bank|harbour))/],
+    [{ ok: false, why: "refused", login: "refused" }, /Your saved passwords don't open/],
     [{ ok: false, why: "locked", login: "locked" }, /^Nothing was saved for harbourbooks\.example/],
     [{ ok: false, why: "not-lasting", login: "saved" }, /^This sign-in can't be kept.*The password is saved\.$/],
     [{ ok: false, why: "failed", login: "failed" }, /^Your sign-in to harbourbooks\.example isn't kept.*The password for harbourbooks\.example isn't saved/],
@@ -158,10 +170,20 @@ describe("the list under the key", () => {
     const rows = rowsOf({ sites: [site("shop.example")], logins: [login(1, "https://login.shop.example", "a"), login(2, "https://bank.example:8443", "b"), login(3, "https://www.bank.example", "c")] });
     expect(rows.map(({ name, kept: is, logins }) => [name, is !== undefined, logins.map(({ username }) => username)])).toEqual([["shop.example", true, ["a"]], ["bank.example", false, ["c"]], ["bank.example:8443", false, ["b"]]]);
   });
+  it("tells two addresses of one site apart, in the list and in the question", async () => {
+    await look({ ...OPEN, logins: [ADA, login(3, "https://www.harbourbooks.example", "ada.lind")] });
+    const text = within(box()).getAllByRole("listitem")[0]?.textContent;
+    expect(text).toMatch(/ada\.lind •+harbourbooks\.exampleChange.*ada\.lind •+www\.harbourbooks\.exampleChange/);
+    await press("Delete the password of ada.lind at www.harbourbooks.example");
+    expect(box().textContent).toContain("Delete this password?ada.lind at www.harbourbooks.example");
+  });
+  it("writes out a blank that draws nothing, and marks that pile up", () => {
+    expect([plainly("ada\u2800"), plainly("e\u0301"), plainly("e\u0301\u0301\u0301"), plainly("No username")]).toEqual(["ada[U+2800]", "e\u0301", "e\u0301\u0301[U+0301]", "No username"]);
+  });
   it("asks once, in its place, before it deletes, and Keep goes back", async () => {
     await look();
     await press("Delete the password of ada.lind at harbourbooks.example");
-    expect([box().textContent?.includes("Delete this password?No undo. You stay signed in."), did]).toEqual([true, []]);
+    expect([box().textContent?.includes("Delete this password?ada.lindNo undo. You stay signed in."), did]).toEqual([true, []]);
     expect(document.activeElement).toBe(button("Keep"));
     await press("Keep");
     expect([box().textContent?.includes("Delete this password?"), did]).toEqual([false, []]);

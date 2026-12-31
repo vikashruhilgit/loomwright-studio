@@ -170,11 +170,11 @@ describe("the login that was typed", () => {
   const PASSWORD = "made-up";
   const bytesOf = (text: string): number[] => [...Buffer.from(text)];
   function reading({ mayRead = async () => true, wants = () => true, may = async () => true }: { mayRead?: (address: string) => Promise<boolean>; wants?: (login: { site: string; username: string }) => boolean; may?: () => Promise<boolean> } = {}) {
-    const page = { at: "https://shop.test/sign-in", inPassword: true, stillAsks: false, fields: ["https://shop.test", "ada", bytesOf(PASSWORD)] as unknown, reads: 0, slow: undefined as Promise<void> | undefined };
+    const page = { at: "https://shop.test/sign-in", inPassword: true, stillAsks: false, fields: ["https://shop.test", "ada", bytesOf(PASSWORD)] as unknown, reads: 0, loads: false, slow: undefined as Promise<void> | undefined };
     const answers: number[][] = [];
     const tab = {
       address: () => page.at,
-      loading: () => false,
+      loading: () => page.loads,
       ask: async (script: string): Promise<unknown> => {
         if (script === IN_PASSWORD_SCRIPT) return page.inPassword;
         if (script === STILL_ASKS_SCRIPT) return page.stillAsks;
@@ -189,7 +189,7 @@ describe("the login that was typed", () => {
     const hints = createSignInHints({ may, mayRead, wants, changed, now: () => Date.now() });
     const wait = (ms = 1_000) => vi.advanceTimersByTimeAsync(ms);
     const it = {
-      page, hints, changed, wait, answers,
+      page, tab, hints, changed, wait, answers,
       key: async (key: string, ms = 400) => (hints.typed(1, tab, key), await wait(ms)),
       click: async () => (hints.pressed(1, tab), await wait(10)),
       go: async (address: string) => ((page.at = address), hints.moved(1, tab, address, true), await wait()),
@@ -233,6 +233,51 @@ describe("the login that was typed", () => {
     await plain.key("x");
     await plain.key("Enter");
     expect(plain.page.reads).toBe(0);
+  });
+  it("isn't read at another address than the one that was asked about", async () => {
+    const it = reading();
+    await it.key("x");
+    it.page.at = "https://shop.test:8443/sign-in";
+    await it.click();
+    expect(it.page.reads).toBe(0);
+  });
+  it("doesn't count when the owner says Never for the site while the page is still answering and has already gone on", async () => {
+    const it = reading();
+    await it.key("x");
+    let answer = (): void => undefined;
+    it.page.slow = new Promise((done) => (answer = done));
+    await it.key("Enter");
+    it.hints.cookie("shop.test", true);
+    await it.go("https://shop.test/account");
+    it.hints.forget("shop.test");
+    answer();
+    await it.wait(10);
+    expect([it.hints.offered(1), it.hints.login(1), it.take()]).toEqual(["shop.test", undefined, undefined]);
+  });
+  it("isn't read when a lock comes while the page still says where the keyboard is", async () => {
+    const it = reading();
+    it.hints.typed(1, it.tab, "Enter");
+    it.hints.forget();
+    await it.wait();
+    expect(it.page.reads).toBe(0);
+    await it.key("x");
+    await it.key("Enter");
+    expect(it.page.reads).toBe(1);
+  });
+  it("isn't read from the next page, when it takes a while to find out whether it may be, nor while a page loads", async () => {
+    let may = (_yes: boolean): void => undefined;
+    const it = reading({ mayRead: () => new Promise((done) => (may = done)) });
+    await it.key("x");
+    await it.click();
+    it.hints.moved(1, it.tab, "https://shop.test/sign-in", true);
+    may(true);
+    await it.wait();
+    expect(it.page.reads).toBe(0);
+    const loads = reading();
+    await loads.key("x");
+    loads.page.loads = true;
+    await loads.click();
+    expect(loads.page.reads).toBe(0);
   });
   it("counts when it was pasted and sent off at once", async () => {
     const it = reading();
@@ -333,6 +378,11 @@ describe("what the page is asked", () => {
     expect(read(`<form><input value=ada><input type=password value=old><input type=password value=new><input type=password value=new></form>`)).toEqual(["ada", "new"]);
     expect(read(`<form><input value=ada><input type=password value=one></form><form><input value=bea><input type=password id=here value=two></form>`, "here")).toEqual(["bea", "two"]);
     expect(read(`<form><input value=ada><input name=otp value=123><input type=password value="pä 1"></form>`)).toEqual(["ada", "pä 1"]);
+    // A password that the page shows never passes for a username.
+    expect(read(`<form><input name=user value=ada><input name=pwd value=one><input name=pwd2 type=password value=one></form>`)).toEqual(["ada", "one"]);
+    expect(read(`<form><input name=current value=old><input name=new type=password value=one></form>`)).toEqual(["", "one"]);
+    expect(read(`<form><input name=a value=one><input name=b type=password value=one></form>`)).toEqual(["", "one"]);
+    expect(read(`<form><input name=user value=ada><label>Secret answer <input value=rex></label><input type=password value=one></form>`)).toEqual(["ada", "one"]);
     expect([read(`<input value=ada><input type=password>`), read(`<p>Hello</p>`), read(`<input type=password value=${"a".repeat(1_025)}>`)]).toEqual([null, null, null]);
     // A space is part of a password, and presses a button.
     expect(read(`<input type=password id=p value=half>`, "p", READ_AT_SPACE_SCRIPT)).toBeNull();

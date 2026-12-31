@@ -149,7 +149,7 @@ export function wordsFor(action: KeptTabsAction, at: string, answer: KeptTabsAns
   const failed = (title: string, body: string): Words => ({ kind: "failed", title, body });
   const name = "name" in action ? action.name : at;
   const to = named ? ` to ${name}` : "";
-  if (action.do === "remember") return remembered(action, at, answer);
+  if (action.do === "remember") return remembered(action, at, answer, named);
   if (action.do === "change-login" || action.do === "delete-login" || action.do === "delete-all-logins") return ofLogin(action.do, answer);
   if (answer.ok && action.do === "sign-out") {
     if (answer.left !== true) return undefined;
@@ -200,16 +200,17 @@ export function wordsFor(action: KeptTabsAction, at: string, answer: KeptTabsAns
 }
 
 type Did<A extends KeptTabsAction["do"]> = Extract<KeptTabsAction, { do: A }>;
-/** What came of the question after a sign-in: of staying signed in, of the password, or of both. That page isn't a kept one, so it may be named. */
-function remembered({ stay, login, tab, host }: Did<"remember">, at: string, answer: KeptTabsAnswer): Words | undefined {
+/** What came of the question after a sign-in: of staying signed in, of the password, or of both. After a lock the page may be named only if nothing is kept or saved for it. */
+function remembered({ stay, login, tab, host }: Did<"remember">, at: string, answer: KeptTabsAnswer, named: boolean): Words | undefined {
   const said = !login ? undefined : (answer.login ?? (answer.ok ? "failed" : answer.why));
+  const told = named || !((stay && answer.ok) || said === "saved" || said === "already");
   if (stay && !answer.ok && answer.why === "locked" && said === "locked") return { kind: "failed", title: `Nothing was saved for ${at}`, body: "Your sign-ins are locked." };
-  const kept = stay ? wordsFor({ do: "keep", tab, host }, at, answer) : undefined;
+  const kept = stay ? wordsFor({ do: "keep", tab, host }, at, answer, { named }) : undefined;
   const why = said === undefined || said === "saved" ? undefined : passwordWhy(said);
-  const password: Words | undefined = why === undefined ? undefined : { kind: "failed", title: `The password for ${at} isn't saved`, body: why };
+  const password: Words | undefined = why === undefined ? undefined : { kind: "failed", title: `The password${told ? ` for ${at}` : ""} isn't saved`, body: why };
   if (kept !== undefined && password !== undefined) return { ...kept, kind: "failed", body: `${kept.body} ${password.title}. ${password.body}` };
   if (kept !== undefined) return said === "saved" ? { ...kept, body: `${kept.body} The password is saved.` } : kept;
-  return password ?? (said === "saved" && !stay ? { kind: "more", title: `The password for ${at} is saved`, body: "It is behind the key beside the address." } : undefined);
+  return password ?? (said === "saved" && !stay ? { kind: "more", title: `The password${told ? ` for ${at}` : ""} is saved`, body: "It is behind the key beside the address." } : undefined);
 }
 function passwordWhy(why: KeptTabsWhy): string {
   switch (why) {
@@ -218,6 +219,8 @@ function passwordWhy(why: KeptTabsWhy): string {
     case "locked":
     case "cancelled":
       return "Your sign-ins are locked.";
+    case "refused":
+      return "Your saved passwords don't open. The key beside the address says what you can do.";
     case "full":
       return "Studio keeps up to 1,000 passwords. Delete one first.";
     case "bad-login":

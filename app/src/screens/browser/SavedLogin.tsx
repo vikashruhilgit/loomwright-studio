@@ -9,8 +9,8 @@ import { Glyph } from "../../components/Glyph";
 import { KEY } from "./kept-tabs";
 import type { Words } from "./kept-tabs";
 
-/** What draws nothing, or changes how the rest reads: a username can come from a page. */
-const ODD = /([\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs})/u;
+/** What draws nothing, draws over the lines beside it, or changes how the rest reads: a username can come from a page. */
+const ODD = /([\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}|(?<=\p{M}\p{M})\p{M})/u;
 const partsOf = (text: string): readonly { readonly text: string; readonly odd: boolean }[] =>
   text.split(ODD).flatMap((part, at) => (part === "" ? [] : [at % 2 === 0 ? { text: part, odd: false } : { text: `U+${(part.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`, odd: true }]));
 /** In words, with every odd character by its number. */
@@ -19,7 +19,7 @@ export const isOdd = (username: string): boolean => ODD.test(username);
 
 export function Username({ of }: { readonly of: string }): ReactNode {
   return (
-    <bdi className="login-name" title={plainly(of)}>
+    <bdi className={of === "" ? "login-name login-none" : "login-name"} title={plainly(of)}>
       {of === "" ? "No username" : partsOf(of).map(({ text, odd }, at) => (odd ? <span key={at} className="login-odd">{text}</span> : <Fragment key={at}>{text}</Fragment>))}
     </bdi>
   );
@@ -40,6 +40,8 @@ interface LineProps {
   readonly login: KeptLogin;
   /** The name of the row it stands in. */
   readonly under: string;
+  /** The row has passwords for more than one address. */
+  readonly several: boolean;
   readonly off: boolean;
   readonly asking: boolean;
   readonly goes: boolean;
@@ -49,7 +51,7 @@ interface LineProps {
   readonly onAsk: (asks: boolean) => void;
   readonly onDelete: () => void;
 }
-export function LoginLine({ login, under, off, asking, goes, stays, onChange, onAsk, onDelete }: LineProps): ReactNode {
+export function LoginLine({ login, under, several, off, asking, goes, stays, onChange, onAsk, onDelete }: LineProps): ReactNode {
   const { site, username } = login;
   const whose = `${plainly(username)} at ${placeOf(site)}`;
   const keep = useRef<HTMLButtonElement>(null);
@@ -65,6 +67,15 @@ export function LoginLine({ login, under, off, asking, goes, stays, onChange, on
       <div className="login-ask" role="group" aria-label={`Delete the password of ${whose}?`}>
         <div>
           <b>Delete this password?</b>
+          <span className="login-whose">
+            <Username of={username} />
+            {!several && shortOf(site) === under ? null : (
+              <>
+                {" "}
+                at <bdi>{placeOf(site)}</bdi>
+              </>
+            )}
+          </span>
           <span>No undo.{stays ? " You stay signed in." : ""}</span>
         </div>
         <Button size="row" variant="danger" aria-label={`Delete the password of ${whose}`} loading={goes} disabled={off && !goes} onClick={onDelete}>
@@ -82,7 +93,7 @@ export function LoginLine({ login, under, off, asking, goes, stays, onChange, on
         <span>
           <Username of={username} /> <Dots />
         </span>
-        {shortOf(site) === under ? null : (
+        {!several && shortOf(site) === under ? null : (
           <span className="login-place" title={placeOf(site)}>
             {placeOf(site)}
           </span>

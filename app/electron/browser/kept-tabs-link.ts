@@ -2,10 +2,10 @@
 // something is locked, and how many tabs wait: never a cookie, a password or a whole address. It goes to that window and nowhere else.
 // One password can come from the window: a new one that the owner types to replace a saved one.
 import type { KeptTabsAction, KeptTabsAnswer, KeptTabsState, KeptTabsWhy } from "../../src/api/contract";
+import { LOST } from "../wallet/logins";
 import type { LoginAnswer, LoginRefusal } from "../wallet/logins";
 import type { KeepAnswer, SignedInSites } from "./signed-in";
 
-const LOST: ReadonlySet<LoginRefusal> = new Set(["refused", "damaged", "list-gone"]);
 const LOGIN_WHY: Partial<Record<LoginRefusal, KeptTabsWhy>> = { cancelled: "cancelled", locked: "locked", already: "already", full: "full", "bad-login": "bad-login", refused: "refused" };
 const whyOf = (why: LoginRefusal): KeptTabsWhy => LOGIN_WHY[why] ?? "failed";
 

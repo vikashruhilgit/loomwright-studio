@@ -236,6 +236,7 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut, onLo
                       key={login.id}
                       login={login}
                       under={name}
+                      several={new Set(logins.map((one) => one.site)).size > 1}
                       stays={site !== undefined}
                       off={any || moved}
                       asking={deleting === login.id}

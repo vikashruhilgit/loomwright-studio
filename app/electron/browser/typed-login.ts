@@ -31,9 +31,12 @@ export const readScript = (fields: string, codes: string, space: boolean): strin
   // Where a password is changed, the new one comes last.
   const last = group[group.length - 1];
   const names = all.filter((e) => e.form === one.form && e.value.trim() !== "" && ["text", "email", "tel"].includes(e.type) && !secret(e) && !e.matches(${JSON.stringify(codes)}));
+  const called = (e) => [e.name, e.id, e.placeholder, e.getAttribute("aria-label") || "", ...Array.from(e.labels || [], (l) => l.textContent)].join(" ").replace(/([a-z])([A-Z])/g, "$1 $2");
+  // A password that the page shows is in a text field too, and so is the answer to a secret question. Neither may pass for a username.
+  const hides = (e) => /pass|pwd|secret|answer|(^|[^a-z])(pw|pin|current|old|new|repeat|confirm)([^a-z]|$)/i.test(called(e)) || group.some((p) => p.value === e.value);
   const says = (e) => /(^|\\s)(username|email)(\\s|$)/i.test(e.autocomplete || e.getAttribute("autocomplete") || "") || e.type === "email";
-  const before = names.filter((e) => seen(e) && (e.compareDocumentPosition(group[0]) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
-  const name = before.filter(says).pop() || before.pop() || names.find(says);
+  const before = names.filter((e) => seen(e) && !hides(e) && (e.compareDocumentPosition(group[0]) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  const name = before.filter(says).pop() || before.pop() || names.find((e) => says(e) && !hides(e));
   const bytes = new TextEncoder().encode(last.value);
   if (bytes.length > 1024) return null;
   return [location.origin, name === undefined ? "" : name.value.trim(), Array.from(bytes)];

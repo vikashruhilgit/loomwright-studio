@@ -1242,6 +1242,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       if (!live()) return;
       page.startsFor = undefined;
       page.gone = true;
+      // Nothing comes after a sign-in there any more.
+      hints?.gone(tab.id);
       closeEmpty(page);
       trouble(tab, "crashed", true);
     });

@@ -2,7 +2,8 @@
 // wallet in memory, with made-up logins. Each store's own tests are `signed-in.test.ts` and `wallet/logins.test.ts`.
 import { describe, expect, it, vi } from "vitest";
 import type { WalletAnswer, WalletHelper, WalletItem, WalletRefusal } from "../wallet/helper";
-import { createSavedLogins } from "../wallet/logins";
+import { createSavedLogins, LIST } from "../wallet/logins";
+import { openTogether } from "../wallet/one-touch";
 import type { CookieJar, JarCookie } from "./cookie-jar";
 import { createSignedInSites } from "./signed-in";
 import type { SignedInOptions } from "./signed-in";
@@ -72,6 +73,7 @@ function studio(files: Files = new Map()) {
   const logins = createSavedLogins({ wallet, on: true, idleMs: null });
   const sites = createSignedInSites({ tabs: tabs as unknown as SignedInOptions["tabs"], jars: { own, kept: jarOf() }, publicBrowser: { clearProfile: async () => undefined } as unknown as SignedInOptions["publicBrowser"], wallet, never, logins, on: true, againMs: 0 });
   return {
+    wallet: wallet as { -readonly [K in keyof WalletHelper]: WalletHelper[K] },
     sites, logins, files, asked, given, tabs, spoilt, own,
     finger: (is: typeof finger): void => void (finger = is),
     type: (password = bytes(PASSWORD), username = "ada", site = SITE): Buffer => ((typed = { site, username, password }), password),
@@ -107,11 +109,48 @@ describe("one touch", () => {
   it("a spoilt list of logins costs no sign-in, and can be given up", async () => {
     const it = await withBoth();
     it.spoilt.add("logins");
-    expect([await it.sites.unlock(), it.asked, it.sites.sites().length, it.sites.logins()]).toEqual([{ ok: true }, ["signed-in + logins", "signed-in"], 1, { list: [], unlisted: 0, trouble: "refused" }]);
+    expect([await it.sites.unlock(), it.asked, it.sites.sites().length, it.sites.logins()]).toEqual([{ ok: true }, ["signed-in + logins", "signed-in", "logins"], 1, { list: [], unlisted: 0, trouble: "refused" }]);
+    // Such a list takes none, and Studio doesn't ask to save one.
+    it.type();
+    expect([it.sites.wantsLogin({ site: SITE, username: "bea" }), await it.sites.remember(1, "shop.test", { stay: false, login: true })]).toEqual([false, { login: { ok: false, why: "refused" } }]);
     expect(await it.sites.removeLogins()).toEqual({ ok: true });
     expect([[...it.files.keys()], it.sites.logins(), it.sites.locked()]).toEqual([["signed-in"], { list: [], unlisted: 0 }, false]);
     it.type();
     expect(await it.sites.remember(1, "shop.test", { stay: false, login: true })).toEqual({ login: expect.objectContaining({ ok: true }) as unknown });
+  });
+  it("nothing opens when the owner takes the finger away, also with passwords alone", async () => {
+    const it = await withBoth();
+    it.files.delete("signed-in");
+    it.finger("cancelled");
+    expect([await it.sites.unlock(), it.sites.locked(), it.logins.locked()]).toEqual([{ ok: false, why: "cancelled" }, true, true]);
+  });
+  it("opens nothing, and so saves nothing over the old lists, when nobody can look or a file goes meanwhile", async () => {
+    const it = await withBoth();
+    const { state } = it.wallet;
+    it.wallet.state = async () => ({ ready: false, why: "unavailable", items: [] });
+    expect([await it.sites.unlock(), it.sites.locked()]).toEqual([{ ok: false, why: "unavailable" }, true]);
+    it.wallet.state = async () => {
+      const said = await state();
+      it.files.delete("signed-in");
+      return said;
+    };
+    expect([await it.sites.unlock(), it.sites.locked()]).toEqual([{ ok: false, why: "failed" }, true]);
+  });
+  it("says that the passwords are lost only when their own list was refused, and gives up no other", async () => {
+    const it = await withBoth();
+    const { open } = it.wallet;
+    let calls = 0;
+    it.wallet.open = async (...given) => ((calls += 1) === 1 ? { ok: false, why: "refused" } : open(...given));
+    expect([await it.sites.unlock(), it.names(), it.sites.logins().trouble]).toEqual([{ ok: true }, [`ada ${SITE}`], undefined]);
+    expect([await it.sites.removeLogins(), it.names()]).toEqual([{ ok: false, why: "failed" }, [`ada ${SITE}`]]);
+    await it.sites.lock();
+    expect([await it.sites.removeLogins(), it.files.has("logins")]).toEqual([{ ok: false, why: "locked" }, true]);
+  });
+  it("a list that ends the helper costs no sign-in either", async () => {
+    const it = await withBoth();
+    const { open } = it.wallet;
+    it.wallet.open = async (items, signal) => (items.some(({ item }) => item === "logins") ? { ok: false, why: "failed" } : open(items, signal));
+    expect([await it.sites.unlock(), it.sites.sites().length, it.sites.logins().trouble]).toEqual([{ ok: true }, 1, "failed"]);
   });
   it("opens neither when the sign-ins don't open", async () => {
     const it = await withBoth();
@@ -212,4 +251,12 @@ describe("a saved login", () => {
     await it.sites.ask(1, "shop.test", false);
     expect(it.tabs.forgetLogins).toHaveBeenCalledWith("shop.test");
   });
+});
+
+it("a lock that comes before the question means that nobody is asked", async () => {
+  const open = vi.fn();
+  const signIns = { item: "signed-in" };
+  const wallet = { state: async () => ({ ready: true as const, items: [signIns.item, LIST.item] }), open };
+  const no = { ok: false, why: "cancelled" };
+  expect([await openTogether(wallet, signIns, () => true), open.mock.calls]).toEqual([{ signIns: no, logins: no }, []]);
 });
