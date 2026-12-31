@@ -273,17 +273,18 @@ for (const kind of ["local", "ordinary", "kept"] as const) {
     /** `young`: doesn't wait until the page is well under way. */
     const leaves = async (young = false): Promise<number> => {
       await type(kind === "local" ? `localhost:${port}/leaves` : "http://one.test/leaves");
-      await expect.poll(async () => (await store()).way).toMatch(/:\d+$/);
+      let its = await store();
+      await expect.poll(async () => /:\d+$/.test(its.way) || (its = await store()).way).toBe(true);
       if (kind === "kept") {
         await app.evaluate((_electron, handle) => {
           const own = (globalThis as unknown as Record<string, OwnerBrowser>)[handle];
           own?.move(own.state().open ?? 0, "kept");
         }, OWN_TABS_TEST_HANDLE);
-        await expect.poll(async () => (await store()).kept).toBe(true);
+        await expect.poll(async () => (its = await store()).kept).toBe(true);
       }
       const before = got("/again").length;
       if (!young) await expect.poll(() => got("/again").length).toBeGreaterThan(before + 2);
-      return Number(/127\.0\.0\.1:(\d+)$/.exec((await store()).way)?.[1]);
+      return Number(/127\.0\.0\.1:(\d+)$/.exec(its.way)?.[1]);
     };
     // What it sends on leaving does arrive while its tab is there. Without that, the rest would show nothing.
     await leaves();
