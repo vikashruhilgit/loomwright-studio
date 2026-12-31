@@ -75,6 +75,14 @@
 .chat-state.parked {
   color: var(--attention);
 }
+/* Take back and Send again, under the owner's own message (D322). */
+.chat-own {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding-left: var(--space-6);
+}
 .chat-detail {
   font-family: var(--type-mono-family);
 }

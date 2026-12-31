@@ -122,6 +122,7 @@ import {
   threadLinks,
   threadProblem,
   threadIdOf,
+  writtenByStudio,
 } from "../brain/threads.js";
 import type { Continuation } from "../brain/threads.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
@@ -205,6 +206,8 @@ export interface ThreadMessageFields {
   readonly place: MessagePlace | null;
   /** The owner said it out loud (`../brain/spoken.ts`, D216); absent for any other message. */
   readonly spoken?: true;
+  /** A button of a thread wrote the words, not the owner (D322): they are never taken back or sent again; absent for any other message. */
+  readonly written_by_studio?: true;
   /** What passed between two agents (D273); absent for a message no agent sent. */
   readonly between?: BetweenAgents;
 }
@@ -504,6 +507,7 @@ function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
     session_title: row.session_id === null ? null : sessionTitle(store, row.session_id),
     place: messagePlaceOf(store, row),
     ...(messageSpokenOf(store, row) ? { spoken: true as const } : {}),
+    ...(row.source === "ask" && writtenByStudio(store, row.id) ? { written_by_studio: true as const } : {}),
     ...(row.from_agent === null ? {} : { between: betweenOf(store, row) }),
   };
 }

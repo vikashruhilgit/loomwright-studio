@@ -116,6 +116,7 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/sessions/:id/abandon", origin: "phase-1" },
   { method: "POST", path: "/ask", origin: "brain" },
   { method: "POST", path: "/messages/:id/add", origin: "brain" },
+  { method: "POST", path: "/messages/:id/take-back", origin: "d322" },
   { method: "GET", path: "/messages", origin: "brain" },
   { method: "GET", path: "/messages/:id", origin: "brain" },
   { method: "GET", path: "/notifications", origin: "notifications" },
@@ -471,6 +472,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(existing.filter((r) => r.origin === "hk-1").map(key)).toEqual(["POST /playbooks/:id/archive", "POST /playbooks/:id/restore", "POST /agents/:id/archive", "POST /agents/:id/restore"]);
     expect(existing.filter((r) => r.origin === "d51").map(key)).toEqual(["GET /away", "PUT /away", "POST /away/off", "POST /away/keep"]);
     expect(existing.filter((r) => r.origin === "d52").map(key)).toEqual(["DELETE /memory/file"]);
+    expect(existing.filter((r) => r.origin === "d322").map(key)).toEqual(["POST /messages/:id/take-back", "POST /triggers/:id/remove", "POST /wakeups/:id/cancel", "POST /memory/file/restore", "POST /loomwright/workspaces/:id/requirements/mark-done", "GET /usage-window", "PUT /usage-window"]);
     const unserved = existing.filter((r) => !served.has(key(r))).map(key);
     expect(unserved).toEqual([]);
   });

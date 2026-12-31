@@ -119,8 +119,9 @@ import { buildContext, isOwnerSource, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
 import { JOINED_LINES, JOIN_RECHECK_MS, joinedOf, wasJoined } from "./join.js";
 import { ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
-import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, getBrainMessage, messageFieldsOf, messageSourceOf, pageNote, updateBrainMessage } from "./messages.js";
+import { FINAL_MESSAGE_STATUSES, TAKEN_BACK, ensureBrainMessage, getBrainMessage, isTakenBack, messageFieldsOf, messageSourceOf, pageNote, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow } from "./messages.js";
+import { START_STEP } from "./take-back.js";
 import { messagePlaceOf, placeSection } from "./place.js";
 import { voiceApprovalOn } from "../approvals/voice.js";
 import { SPOKEN_AGAIN, aroundLines, messageAroundOf, messageHumourOf, messageSpokenOf, spokenLines, talkPolicy, talkYesOf, yesLines } from "./spoken.js";
@@ -574,7 +575,9 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     let short: TalkSent | undefined;
     let started: { session_id: number; continuation?: Continuation } | { refused: string };
     try {
-      started = await ctx.runStepAsync("start-session", async () => {
+      started = await ctx.runStepAsync(START_STEP, async () => {
+        // D322: taken back while this read what it needed. The row has its end already.
+        if (isTakenBack(getBrainMessage(store, row.id))) return { refused: TAKEN_BACK };
         if (continuing && plan?.replay !== undefined) {
           // A continuation: the resume, else (a precondition refused) the one replay. An admission refusal parks either.
           const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, effort, permissionMode, cwd, policy, ...beside, startReason, ...written };

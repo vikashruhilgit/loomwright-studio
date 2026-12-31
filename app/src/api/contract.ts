@@ -64,6 +64,7 @@ export type RouteOrigin =
   | "d42"
   | "d51"
   | "d52"
+  | "d322"
   | "lc-1"
   | "lc-2"
   | "lw-catchup"
@@ -186,6 +187,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/sessions/:id/abandon", origin: "phase-1" },
   { method: "POST", path: "/ask", origin: "brain" },
   { method: "POST", path: "/messages/:id/add", origin: "brain" },
+  { method: "POST", path: "/messages/:id/take-back", origin: "d322" },
   { method: "GET", path: "/messages", origin: "brain" },
   { method: "GET", path: "/messages/:id", origin: "brain" },
   { method: "GET", path: "/notifications", origin: "notifications" },
@@ -1777,6 +1779,8 @@ export interface ThreadMessageFields {
   readonly place?: AskPlace | null;
   /** D216: the owner said it out loud. The one field sent only when it is so. */
   readonly spoken?: true;
+  /** D322: a button of a thread wrote the words (a summary request, Start fresh), not the owner. Sent only when it is so. */
+  readonly written_by_studio?: true;
   /** D273: what passed between two agents; absent for a message no agent sent, and from an older kernel. */
   readonly between?: BetweenAgents;
 }
@@ -2999,6 +3003,10 @@ export interface ContractRouteMap {
   "GET /memory/file": Route<MemoryFileQuery, undefined, MemoryFileResponse>;
   "PUT /memory/file": Route<NoQuery, MemoryWriteBody, MemoryWriteResponse>;
   "DELETE /memory/file": Route<NoQuery, MemoryDeleteBody, MemoryDeleteResponse>;
+  "POST /memory/file/restore": Route<NoQuery, MemoryRestoreBody, MemoryRestoreResponse>;
+  "POST /messages/:id/take-back": Route<NoQuery, undefined, MessageTakeBackResponse>;
+  "POST /triggers/:id/remove": Route<NoQuery, undefined, { readonly id: number; readonly removed: true }>;
+  "POST /wakeups/:id/cancel": Route<NoQuery, undefined, { readonly id: number; readonly cancelled: true }>;
   "GET /budget/usage": Route<BudgetUsageQuery, undefined, BudgetUsageResponse>;
   "GET /budget/alerts": Route<NoQuery, undefined, UsageAlertsResponse>;
   "PUT /budget/usage-checks": Route<NoQuery, { readonly checks: UsageChecks | null }, { readonly setting: UsageAlertsResponse["setting"] }>;

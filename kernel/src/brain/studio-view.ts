@@ -76,6 +76,7 @@ import { formatZoned } from "../triggers/cron.js";
 import { listTriggers } from "../triggers/store.js";
 import { defuseWrapperTags, localTimeLine, wrapUntrusted } from "./context.js";
 import { cutChars } from "./memory.js";
+import { TAKEN_BACK } from "./messages.js";
 
 /** The section's limit, in characters, as rendered (heading, kernel line and wrapper included). */
 export const MAX_STUDIO_VIEW_CHARS = 6_000;
@@ -247,14 +248,14 @@ function recentMistakes(store: Store, s: Scope, since: string): Read {
       failures.push(line(`- ${kind}: unavailable (${reasonOf(err)})`));
     }
   };
-  // Its messages that failed (the `detail`).
+  // Its messages that failed (the `detail`); one the owner took back (D322) is none.
   source(
     "message failed",
-    () => store.prepare<[string, string], number>("SELECT COUNT(*) FROM brain_messages WHERE agent = ? AND status = 'failed' AND updated_at >= ?").pluck().get(s.agent, since) ?? 0,
+    () => store.prepare<[string, string], number>(`SELECT COUNT(*) FROM brain_messages WHERE agent = ? AND status = 'failed' AND detail IS NOT '${TAKEN_BACK}' AND updated_at >= ?`).pluck().get(s.agent, since) ?? 0,
     () =>
       store
         .prepare<[string, string, number], { at: string; detail: string | null }>(
-          "SELECT updated_at AS at, detail FROM brain_messages WHERE agent = ? AND status = 'failed' AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?",
+          `SELECT updated_at AS at, detail FROM brain_messages WHERE agent = ? AND status = 'failed' AND detail IS NOT '${TAKEN_BACK}' AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?`,
         )
         .all(s.agent, since, n)
         .map((r) => ({ at: r.at, kind: "message failed", why: r.detail ?? "(no detail)" })),
