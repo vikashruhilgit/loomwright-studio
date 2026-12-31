@@ -171,11 +171,11 @@ test("Stop ends a page that never comes and one that never ends, says so where t
   await expect.poll(() => inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Two");
 });
 
-test("this computer and its network can't be opened, however they are written or reached", async () => {
+test("the network, and other names for this computer, can't be opened, and no page leads here", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
-  for (const address of [`127.0.0.1:${pages.port}`, `http://localhost:${pages.port}/`, `http://2130706433:${pages.port}/`, "http://inside.test/", "http://one.test/to-this-computer"]) {
+  for (const address of [`192.168.1.1:${pages.port}`, `http://app.localhost:${pages.port}/`, `http://0.0.0.0:${pages.port}/`, `127.0.0.2:${pages.port}`, "http://inside.test/", "http://one.test/to-this-computer"]) {
     await go(address);
-    await expect(page.getByTestId("own-trouble")).toContainText("or your own network");
+    await expect(page.getByTestId("own-trouble")).toContainText(address.endsWith("/to-this-computer") ? "This page tried to open 127.0.0.1:9 on your" : "or your own network");
     // The line can still be the last address's. One that was looked up first stays in the field, and typing before it is there adds to it.
     if (address.includes(".test/")) await expect(field()).toHaveValue(address);
   }
@@ -197,7 +197,7 @@ test("this computer and its network can't be opened, however they are written or
   await page.waitForTimeout(1_500);
   expect(pages.asked.filter((a) => a.includes("127.0.0.1") || a.includes("secret") || a.includes("ahead"))).toEqual([]);
   await inside(`setTimeout(() => { location.href = ${JSON.stringify(here)} }, 0); 1`);
-  await expect(page.getByTestId("own-note")).toContainText("or your own network");
+  await expect(page.getByTestId("own-note")).toContainText(`This page tried to open 127.0.0.1:${pages.port} on your`);
   await expect(field()).toHaveValue("http://one.test/");
   expect(pages.asked.filter((a) => a.includes("127.0.0.1") || a.includes("secret") || a.includes("localhost"))).toEqual([]);
   // The attempt is a real one: without Studio's block the page is fetched.

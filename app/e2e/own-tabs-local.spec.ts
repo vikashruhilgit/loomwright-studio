@@ -1,0 +1,165 @@
+// Pages that a program on this computer serves (D329), in the built app: the owner types the address and it opens, and nothing else in
+// Studio's browser reaches it. Every page and server is this test's own.
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
+import { launchApp } from "./electron-harness";
+import { startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel } from "./fixture-kernel";
+import { browserScene } from "./fixtures/browser-page";
+import { startOwnPages } from "./fixtures/own-pages";
+import type { OwnPages } from "./fixtures/own-pages";
+
+let app: ElectronApplication;
+let kernel: FixtureKernel;
+let pages: OwnPages;
+let page: Page;
+let site: Server;
+let port = 0;
+/** What the program on this computer was asked, WebSockets as `WS path`. */
+let asked: string[] = [];
+let dir = "";
+
+const listen = async (server: Server, at = 0): Promise<number> => {
+  await new Promise<void>((done) => server.listen(at, "127.0.0.1", done));
+  return (server.address() as AddressInfo).port;
+};
+const program = (): Server =>
+  createServer((req, res) => {
+    asked.push(String(req.url));
+    if (req.url === "/on") return void res.writeHead(302, { Location: "http://one.test/next" }).end();
+    res.writeHead(200, { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" }).end(`<!doctype html><title>Program ${req.url}</title><h1>Mine</h1>
+      <a id="web" href="http://one.test/next" style="display:block;height:36px">web</a>`);
+  }).on("upgrade", (req, socket) => {
+    asked.push(`WS ${req.url}`);
+    socket.destroy();
+  });
+
+test.beforeEach(async () => {
+  asked = [];
+  dir = mkdtempSync(join(tmpdir(), "studio-own-local-"));
+  site = program();
+  port = await listen(site);
+  pages = await startOwnPages({ "/start": `<a id="here" href="http://localhost:${port}/link" style="display:block;height:36px">here</a><a id="window" target="_blank" href="http://localhost:${port}/window" style="display:block;height:36px">window</a>`, "/next": "<h1>Next</h1>", "/frame": "<h1>Frame</h1>" });
+  const scene = browserScene("idle");
+  kernel = await startFixtureKernel({
+    routes: {
+      "GET /browser/tasks": () => ({ status: 200, body: scene.tasks }),
+      "GET /agents": () => ({ status: 200, body: scene.agents }),
+      "GET /agents/:id/edit": ({ params }) => ({ status: 200, body: scene.edit(params.id ?? "") }),
+    },
+  });
+  app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"));
+  page = await app.firstWindow();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.evaluate(() => void (window.location.hash = "#/browser"));
+});
+test.afterEach(async () => {
+  await app.close().catch(() => undefined);
+  await kernel.close();
+  await pages.close();
+  site.closeAllConnections();
+  await new Promise((done) => site.close(done));
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const list = () => page.getByRole("list", { name: "Tabs" });
+const tab = (name: string) => list().getByRole("button", { name, exact: true });
+const field = () => page.getByRole("textbox", { name: "Address or search" });
+async function type(words: string): Promise<void> {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  // Until the new tab is in front, the field is still the last one's.
+  await expect(page.getByTestId("own-new")).toBeVisible();
+  await expect(field()).toHaveValue("");
+  await field().fill(words);
+  await field().press("Enter");
+}
+const inside = <T>(end: string, code: string): Promise<T> =>
+  app.evaluate(({ webContents }, [where, script]) => webContents.getAllWebContents().find((c) => c.getURL().endsWith(where))?.executeJavaScript(script) as never, [end, code] as const);
+async function press(end: string, id: string): Promise<void> {
+  const [x, y] = await inside<[number, number]>(end, `(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [Math.round(r.x + 5), Math.round(r.y + 15)]; })()`);
+  await app.evaluate(({ webContents }, [where, left, top]) => {
+    const found = webContents.getAllWebContents().find((c) => c.getURL().endsWith(where));
+    for (const kind of ["mouseDown", "mouseUp"] as const) found?.sendInputEvent({ type: kind, x: left, y: top, button: "left", clickCount: 1 });
+  }, [end, x, y] as const);
+}
+/** What a page gets when it asks for an address: "answered" or "refused". */
+const fetches = (end: string, address: string): Promise<string> => inside(end, `fetch(${JSON.stringify(address)}, { mode: "no-cors" }).then(() => "answered", () => "refused")`);
+/** Whether a frame of that address asked for anything, and was drawn from it. */
+const frames = (end: string, address: string): Promise<string> =>
+  inside(end, `new Promise((done) => { const f = document.createElement("iframe"); f.onload = () => { let own = ""; try { own = f.contentDocument?.title ?? ""; } catch {} done(own); }; f.src = ${JSON.stringify(address)}; document.body.append(f); setTimeout(() => done("nothing"), 3000); })`);
+
+test("typed, it opens without a question, and its own parts and its WebSocket work", async () => {
+  await type(`localhost:${port}`);
+  await expect(tab("Program /")).toBeVisible();
+  await expect(page.getByTestId("own-page")).toHaveAttribute("data-there", "");
+  expect(await fetches("/", `http://localhost:${port}/data`)).toBe("answered");
+  expect(await frames("/", `http://localhost:${port}/part`)).toBe("Program /part");
+  await inside("/", `void new WebSocket("ws://localhost:${port}/hmr")`);
+  await expect.poll(() => asked.includes("WS /hmr")).toBe(true);
+  await page.getByRole("button", { name: "Your page", exact: true }).click();
+  await expect(page.getByTestId("eye-popup")).toContainText("This page comes from a program on your");
+});
+
+test("it reaches the web, but no other address here, and takes no frame of another site", async () => {
+  await type(`localhost:${port}`);
+  await expect(tab("Program /")).toBeVisible();
+  expect(await fetches("/", "http://one.test/next")).toBe("answered");
+  for (const address of [`http://127.0.0.1:${port}/other`, `http://localhost:${kernel.port}/from-a-page`, `http://127.0.0.1:${kernel.port}/from-a-page`]) expect(await fetches("/", address)).toBe("refused");
+  await frames("/", "http://one.test/frame");
+  expect(pages.asked.filter((one) => one.endsWith("/frame"))).toEqual([]);
+  expect(asked).not.toContain("/other");
+  expect(kernel.requests.filter((one) => one.path === "/from-a-page")).toEqual([]);
+});
+
+test("no other page reaches it, also while it is open", async () => {
+  await type(`localhost:${port}`);
+  await expect(tab("Program /")).toBeVisible();
+  await type("http://one.test/start");
+  await expect(tab("Page /start")).toBeVisible();
+  const before = [...asked];
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) expect(await fetches("/start", `http://${host}:${port}/taken`)).toBe("refused");
+  await frames("/start", `http://localhost:${port}/framed`);
+  await inside("/start", `void new WebSocket("ws://localhost:${port}/taken")`);
+  await press("/start", "here");
+  await expect(page.getByTestId("own-note")).toContainText(`This page tried to open localhost:${port} on your`);
+  await page.getByTestId("own-note").getByRole("button", { name: "OK" }).click();
+  await press("/start", "window");
+  await expect(page.getByTestId("own-note")).toContainText(`This page tried to open localhost:${port}`);
+  await expect(tab("Page /start")).toBeVisible();
+  expect(asked.filter((one) => one !== "/favicon.ico")).toEqual(before.filter((one) => one !== "/favicon.ico"));
+});
+
+test("a link from it to the web opens an ordinary tab, and so does being sent on", async () => {
+  await type(`localhost:${port}`);
+  await expect(tab("Program /")).toBeVisible();
+  await press("/", "web");
+  await expect(tab("Page /next")).toBeVisible();
+  await expect(tab("Program /")).toBeVisible();
+  await tab("Page /next").click();
+  // Only a page of this computer has the box here.
+  await expect(field()).toHaveValue("http://one.test/next");
+  expect(await fetches("/next", `http://localhost:${port}/taken`)).toBe("refused");
+  await type(`localhost:${port}/on`);
+  await expect(field()).toHaveValue("http://one.test/next");
+  await expect(tab("Page /next")).toHaveCount(2);
+  expect(asked).not.toContain("/taken");
+});
+
+test("Studio's own address is refused, and one where nothing answers says so and can be tried again", async () => {
+  await type(`127.0.0.1:${kernel.port}/status`);
+  await expect(page.getByTestId("own-trouble")).toContainText("This address belongs to Studio");
+  site.closeAllConnections();
+  await new Promise((done) => site.close(done));
+  await type(`127.0.0.1:${port}`);
+  await expect(page.getByTestId("own-trouble")).toContainText("Nothing answers at this address");
+  site = program();
+  await listen(site, port);
+  await page.getByTestId("own-trouble").getByRole("button", { name: "Try again" }).click();
+  await expect(tab("Program /")).toBeVisible();
+});

@@ -20,8 +20,8 @@ const GOES_MS = 30_000;
 /** It comes unasked, so what is pressed just then was meant for the page. */
 const NOT_YET_MS = 800;
 
-/** As the owner is shown it. Empty while the tab has no page of a site. */
-export const hostOf = (tab: OwnTab): string => (tab.page && tab.trouble?.instead !== true && /^https?:/.test(tab.address) ? siteOf(tab.address) : "");
+/** As the owner is shown it. Empty while the tab has no page of a site. One from this computer (D329) is none: nothing of it is kept. */
+export const hostOf = (tab: OwnTab): string => (tab.page && tab.local !== true && tab.trouble?.instead !== true && /^https?:/.test(tab.address) ? siteOf(tab.address) : "");
 
 export function Letter({ name }: { readonly name: string }) {
   return (

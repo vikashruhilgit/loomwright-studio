@@ -2,6 +2,7 @@
 import { isIP } from "node:net";
 import type { SearchEngine } from "../../src/api/contract";
 import { bareHost } from "./addresses";
+import { isThisComputer } from "./local-pages";
 
 /** Each engine's own page for a search. The words go at the end. */
 const SEARCH_PAGES: Readonly<Record<SearchEngine, string>> = {
@@ -38,20 +39,23 @@ function holdsName(address: string): boolean {
   }
 }
 
-/** The address to open. A place on this computer stays an address, so that it is refused here and never sent to a search engine. */
+/** `https://`, but `http://` for a place on this computer: what runs there rarely has a certificate. */
+const withScheme = (text: string): string => (isThisComputer(URL.parse(`http://${text}`)?.hostname ?? "") ? `http://${text}` : `https://${text}`);
+
+/** The address to open. A place on this computer or its network is one too, so it never goes to a search engine. */
 export function addressFor(typed: string, engine: SearchEngine): string | undefined {
   const text = typed.trim();
   if (text === "") return undefined;
   // `about:`, `file:`, `javascript:` and the like are kept as they are: the check that follows refuses them.
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^(?:about|blob|data|file|javascript|view-source):/i.test(text)) return text;
   // A name and password before a site, and a name in the owner's own network with its port: neither goes to a search engine.
-  if (/^[^\s/:@]+:(?:\S.*)?@\S+$/.test(text) || /^(?=[^:]*[a-z])[a-z0-9-]+:\d{1,5}(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
+  if (/^[^\s/:@]+:(?:\S.*)?@\S+$/.test(text) || /^(?=[^:]*[a-z])[a-z0-9-]+:\d{1,5}(?:[/?#]\S*)?$/i.test(text)) return withScheme(text);
   // A name and password among other words, and a file of the owner's.
   const secret = /(?:^|\s)([^\s/:@]+:\S*@\S+)/.exec(text)?.[1];
   const signIn = secret === undefined || secret.includes("://") ? secret : `https://${secret}`;
   if (signIn !== undefined && holdsName(signIn)) return signIn;
   if (/^(?:~?\/|[a-z]:[\\/]|\\\\)/i.test(text)) return `file:${text}`;
-  if (/^::1(?:[/?#]|$)/.test(text)) return "https://[::1]";
-  if (isIP(text) === 6) return `https://[${text}]`;
-  return namesPlace(text) ? `https://${text}` : SEARCH_PAGES[engine] + encodeURIComponent(text);
+  if (/^::1(?:[/?#]|$)/.test(text)) return "http://[::1]";
+  if (isIP(text) === 6) return withScheme(`[${text}]`);
+  return namesPlace(text) ? withScheme(text) : SEARCH_PAGES[engine] + encodeURIComponent(text);
 }

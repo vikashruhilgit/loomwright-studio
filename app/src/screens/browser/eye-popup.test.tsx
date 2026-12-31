@@ -85,6 +85,20 @@ describe("the eye", () => {
     expect(page.queryByRole("button", { name: /^Your page/ })).toBeNull();
     expect(document.querySelectorAll(".eye-button, .tab-locked")).toHaveLength(0);
   });
+  it.each([true, false])("for a page of this computer it says what such a page can do, with nothing to press (kept tabs here: %s)", async (keeps) => {
+    if (!keeps) delete api.keptTabs;
+    await look(tab(1, "http://localhost:5173/", { local: true }));
+    expect(said()).toContain("This page comes from a program on your Mac");
+    expect(said()).toContain("Scripts it loads from the web can do whatever the page can.");
+    expect(said()).toContain("If another program takes over this address, it opens here too, until you quit Studio.");
+    expect(within(popup()).queryAllByRole("button")).toHaveLength(0);
+    expect(document.activeElement).toBe(popup());
+    fireEvent.keyDown(popup(), { key: "Escape" });
+    expect([page.queryByTestId("eye-popup"), document.activeElement]).toEqual([null, eye()]);
+    fireEvent.click(eye());
+    fireEvent.pointerDown(document.body);
+    expect(page.queryByTestId("eye-popup")).toBeNull();
+  });
   it("opens and closes: pressed again, with Escape, beside it, and with another tab", async () => {
     await look(BOOKS);
     expect(document.activeElement).toBe(popup());
