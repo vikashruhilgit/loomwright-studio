@@ -112,7 +112,7 @@ export function PageMenu({ api, tab, onFind }: { readonly api: StudioBridge; rea
             <span>Zoom</span>
             <span className="page-zoom">
               <button type="button" className="own-row-button" aria-label="Smaller" title="Smaller" onClick={() => act(api, { do: "zoom", tab: tab.id, way: "out" })}>
-                <Glyph className="find-glyph">
+                <Glyph className="page-zoom-glyph">
                   <path d="M5 12h14" />
                 </Glyph>
               </button>
@@ -120,7 +120,7 @@ export function PageMenu({ api, tab, onFind }: { readonly api: StudioBridge; rea
                 {now}
               </button>
               <button type="button" className="own-row-button" aria-label="Larger" title="Larger" onClick={() => act(api, { do: "zoom", tab: tab.id, way: "in" })}>
-                <Glyph className="find-glyph">
+                <Glyph className="page-zoom-glyph">
                   <path d="M5 12h14M12 5v14" />
                 </Glyph>
               </button>

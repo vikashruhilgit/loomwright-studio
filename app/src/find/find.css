@@ -1,0 +1,84 @@
+/* The box of Find (D315). Its view is exactly as large as the box, and sees through at the corners. No shadow: that would need room around
+   it, and clicks there would be lost to the page. */
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--type-body-family);
+  font-size: 14px;
+}
+.find-box {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  padding: 0 6px 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.find-box:has(.find-input:focus) {
+  border-color: var(--focus);
+}
+.find-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  user-select: text;
+}
+.find-input::placeholder {
+  color: var(--ink-secondary);
+}
+.find-count {
+  flex: none;
+  margin: 0 6px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.find-line {
+  width: 1px;
+  height: 20px;
+  margin-right: 4px;
+  background: var(--border);
+}
+.find-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+}
+.find-button:hover:not(:disabled) {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.find-button:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.find-button:disabled {
+  color: var(--ink-disabled);
+}
+.find-glyph {
+  display: block;
+  width: 15px;
+  height: 15px;
+}

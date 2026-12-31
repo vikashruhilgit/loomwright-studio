@@ -44,6 +44,8 @@ const LATE = `<button style="${FILL};top:0;height:100%" onclick="setTimeout(() =
 const FIELD = `<input id="q" autofocus style="${FILL};top:0;height:100%"><script>setInterval(() => q.focus(), 50)</script>`;
 /** Long, and counts what it gets of the mouse and the keys. */
 const WATCHED = `<div style="height:5000px;background:linear-gradient(#cde,#fff)">Watched</div><script>window.got = []; for (const kind of ["pointerdown", "mousedown", "click", "contextmenu", "keydown", "focus"]) addEventListener(kind, () => got.push(kind), true);</script>`;
+/** Takes the keyboard for its field again and again, and counts what it gets. */
+const GRABS = `<input id="q" style="position:fixed;left:0;top:50%;width:60%;height:60px"><div style="height:5000px">lantern</div><script>window.got = []; for (const kind of ["pointerdown", "click", "keydown"]) addEventListener(kind, () => got.push(kind), true); setInterval(() => { window.focus(); q.focus(); }, 50);</script>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -51,7 +53,7 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-input-"));
-  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED, "/late": LATE, "/greedy-field": FIELD, "/shop": SHOP, "/button": BUTTON, "/sign-in": SIGN_IN, "/watched": WATCHED });
+  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED, "/late": LATE, "/greedy-field": FIELD, "/shop": SHOP, "/button": BUTTON, "/sign-in": SIGN_IN, "/watched": WATCHED, "/grabs": GRABS });
   kernel = await startFixtureKernel();
   app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
 });
@@ -370,4 +372,39 @@ test("a page in the corner gets the wheel, no click and no key", async () => {
   await page.waitForTimeout(500);
   expect(await inside<string[]>("got")).toEqual([]);
   await expect(corner).toBeVisible();
+});
+
+test("Find's box keeps its clicks and its letters from the page, which stays in use around it", async () => {
+  const page = await app.firstWindow();
+  const input = realInput();
+  const at = await pageAt(page, "http://one.test/grabs");
+  const inside = <T>(code: string): Promise<T> => app.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/grabs"))?.executeJavaScript(script) as never, code);
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: /^Find in this page/ }).click();
+  const box = () => app.evaluate(({ BaseWindow }) => {
+    const [window] = BaseWindow.getAllWindows();
+    const [frame, its] = [window?.getContentBounds(), window?.contentView.children.find((view) => (view as Electron.WebContentsView).webContents.getURL().endsWith("find.html"))?.getBounds()];
+    return frame === undefined || its === undefined ? null : { x: frame.x + its.x, y: frame.y + its.y };
+  });
+  await expect.poll(box).not.toBeNull();
+  const where = await box();
+  const its = app.windows().find((one) => one.url().endsWith("find.html"));
+  const words = (): Promise<string> => (its as Page).getByRole("textbox").inputValue();
+  // Its letters are its own from the first one, though the page asks for the keyboard all the time.
+  await input.key("a");
+  await expect.poll(words).toBe("a");
+  await input.click([Math.round((where?.x ?? 0) + 60), Math.round((where?.y ?? 0) + 22)]);
+  await page.waitForTimeout(300);
+  await input.key("b");
+  await expect.poll(words).toContain("b");
+  expect([await inside("got"), await inside("q.value")]).toEqual([[], ""]);
+  // The page below it scrolls and takes a click and what is typed then, and the box is still there.
+  await input.wheel(await at(0.8));
+  await expect.poll(() => inside<number>("scrollY")).toBeGreaterThan(0);
+  await input.click(await at(0.8));
+  await expect.poll(() => inside<string[]>("got")).toContain("click");
+  await input.key("c");
+  await expect.poll(() => inside<string>("q.value")).toBe("c");
+  expect(await words()).not.toContain("c");
+  expect(await box()).not.toBeNull();
 });

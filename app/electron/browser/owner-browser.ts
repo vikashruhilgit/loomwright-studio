@@ -21,6 +21,9 @@ import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
+import { findPlace } from "./find-box";
+import type { FindBox, MakeFindBox } from "./find-box";
+import { LONGEST_FIND } from "../../src/find/bridge";
 import { atRest, coverUp, partsIn, readLaid } from "./own-page-still";
 import type { Laid } from "./own-page-still";
 import { PAGE_DRAWN_SCRIPT, PAGE_STILL_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
@@ -52,7 +55,6 @@ const MOST_PLACES = 5_000;
 export const MOST_TABS = 30;
 const LONGEST_TYPED = 8_192;
 /** What is looked for in a page. */
-const LONGEST_FIND = 200;
 /** The sizes that Zoom goes through. */
 const ZOOMS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const LONGEST_TITLE = 200;
@@ -72,7 +74,7 @@ const PAGE_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-
 /** Studio's own keys, with the key that menus use. They work while the page has the keyboard: the kill switch above all. */
 const STUDIOS_KEYS = /^[1-9fjkltwr,]$/;
 /** With Shift it is a page's own: some search all their files with it. */
-const WITHOUT_SHIFT = "f";
+const FIND_KEY = "f";
 /** The page's size, on each keyboard: with and without Shift. */
 const ZOOM_KEYS: Readonly<Record<string, "in" | "out" | "reset">> = { "+": "in", "=": "in", "-": "out", _: "out", "0": "reset" };
 /** Taken before the page sees them, so that no page keeps the owner from quitting, hiding or minimising. Windows has a key for the last alone. */
@@ -105,8 +107,11 @@ export interface OwnerBrowser {
   readonly state: () => OwnTabsState;
   /** What the window asks for. Anything it can't read is ignored. */
   readonly act: (raw: unknown) => void;
-  /** Where the open tab's page goes, in the window's own pixels, or null; and what Studio draws over it (`PageCover`). Answers whether it is there. `corner`: the same for the page in the corner, which nothing may lie over. */
-  readonly put: (place: unknown, cover: unknown, corner?: unknown) => boolean;
+  /**
+   * Where the open tab's page goes, in the window's own pixels, or null; and what Studio draws over it (`PageCover`). Answers whether it is there.
+   * `corner`: the same for the page in the corner, which nothing may lie over. `findFree`: what lies over the page doesn't lie over Find's box.
+   */
+  readonly put: (place: unknown, cover: unknown, corner?: unknown, findFree?: unknown) => boolean;
   /** The text of the page in the open tab, for the window alone. Never of a kept tab. */
   readonly read: (tab: unknown, address: unknown) => Promise<OwnPageText>;
   /** A picture of what is in sight of it, with its fields covered, and its parts. As `read`. */
@@ -174,6 +179,8 @@ export interface OwnerBrowserOptions {
   readonly outside: (address: string) => Promise<void>;
   /** The owner pressed the key for it while a page had the keyboard. */
   readonly leave: (how: Leaving) => void;
+  /** Makes the box of Find for a window. Missing: there is no Find. */
+  readonly findBox?: MakeFindBox;
   readonly lookup?: Lookup;
   readonly testPort?: (host: string) => number | undefined;
   readonly platform?: NodeJS.Platform;
@@ -260,10 +267,8 @@ interface Page {
   gone: boolean;
   /** Pictures being taken of it now. */
   stills: number;
-  /** Words the owner typed into Find meanwhile. They are looked for when the pictures are done. */
-  later: string | undefined;
-  /** What the owner looks for in it. */
-  find: { readonly words: string; request: number; readonly at: number; found: { readonly at: number; readonly of: number } | undefined } | undefined;
+  /** The search in it that runs now. */
+  find: { request: number; readonly at: number; found: { readonly at: number; readonly of: number } | undefined } | undefined;
 }
 
 interface Way {
@@ -360,7 +365,7 @@ const sumOf = (address: string): string => createHash("sha256").update(bare(addr
 const isSame = (one: string, other: string | undefined): boolean => other !== undefined && (one === other || URL.parse(one)?.href === URL.parse(other)?.href);
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mostPlaces = MOST_PLACES, findBox: makeBox }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
@@ -377,7 +382,16 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   /** Where the page in the corner just stood, and until when what is under it takes no press: one may have been meant for the page. */
   let uncovered: { readonly at: Rectangle; readonly until: number } | undefined;
   /** Who had the keyboard last. */
-  let keyboard: "page" | "studio" = "studio";
+  let keyboard: "page" | "studio" | "find" = "studio";
+  /** The open tab's page is being searched. `match`: where the page shows the one that was found, in the window. */
+  let finding: { readonly tab: number; words: string; match: Rectangle | undefined; readonly search: number } | undefined;
+  let box: { readonly window: BaseWindow; readonly is: FindBox } | undefined;
+  /** Where the box is. */
+  let boxAt: Rectangle | undefined;
+  let boxCovered = false;
+  /** The box had the keyboard when the window lost it. */
+  let boxHeld = false;
+  let [askedToFind, searches] = [0, 0];
   /** The tab whose next page gets the keyboard: the owner just typed its address and has pressed nothing in Studio since. */
   let next: { readonly tab: number; readonly ofPage: boolean; arrived: boolean } | undefined;
   /** The page that had the keyboard when the window lost it. */
@@ -403,9 +417,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     open: open ?? null,
     keyboard: keyboard === "page",
     ...(corner === undefined ? {} : { corner: { ...corner } }),
+    ...(boxAt === undefined ? {} : { find: inPoints(boxAt) }),
     tabs: tabs.map(({ id, store, page, address, title, loading, trouble, zoom = 1 }): OwnTab => {
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }), ...(page?.find?.found === undefined ? {} : { found: page.find.found }) };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }) };
     }),
   });
   const tellSoon = (): void => {
@@ -487,7 +502,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const at = small ? cornerAt : wanted;
     const place = at === null || window === undefined || window.isDestroyed() ? undefined : placeIn(at, window.webContents.getZoomFactor(), window.getContentBounds());
     const view = page?.there === true && !page.contents.isDestroyed() && (tab?.trouble?.instead ?? false) === false ? page.view : undefined;
+    if (small || view === undefined || finding?.tab !== open) endFinding(true);
     if (window === undefined || place === undefined || view === undefined) {
+      endFinding(true);
       takeAway();
       return false;
     }
@@ -498,7 +515,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       holdClicksAgain();
     }
     const below = !small && (covered || performance.now() < noClicksUntil);
-    if (shown?.covered !== below) {
+    const moved = shown?.covered !== below;
+    if (moved) {
       if (below) window.contentView.addChildView(view, 0);
       else window.contentView.addChildView(view);
       shown = { view, window, covered: below, small };
@@ -509,6 +527,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     view.setBounds(place);
     // It is there again, so a press on its bar counts.
     if (small) uncovered = undefined;
+    else {
+      boxFor(window);
+      putBox(window, place, moved);
+    }
     if (!small && !below && next?.arrived === true && next.tab === open) {
       next = undefined;
       if (window.isFocused()) page?.contents.focus();
@@ -770,8 +792,107 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (!page.contents.isDestroyed() && !page.contents.isCrashed()) page.contents.stopFindInPage("clearSelection");
   }
 
-  function onKey(event: { preventDefault(): void }, input: Input, tab: Tab): void {
-    if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter")) pressedIn(tab.page);
+  // ---- Find (D315) -------------------------------------------------------------------------------------------------------
+
+  const inPoints = ({ x, y, width, height }: Rectangle): Rectangle => {
+    const zoom = studio()?.webContents.getZoomFactor() ?? 1;
+    return { x: x / zoom, y: y / zoom, width: width / zoom, height: height / zoom };
+  };
+  const tellBox = (): void => {
+    const found = byId(finding?.tab)?.page?.find?.found;
+    box?.is.tell({ asked: askedToFind, search: searches, ...(found === undefined ? {} : { found }) });
+  };
+  /** Its own process, made with the first page, so that it is there when the owner asks for it. */
+  function boxFor(window: StudioWindow): FindBox | undefined {
+    if (box?.window === window) return box.is;
+    box?.is.end();
+    const is = makeBox?.(window, {
+      act: fromBox,
+      key: (event, input) => {
+        const tab = byId(finding?.tab);
+        if (tab !== undefined) onKey(event, input, tab, true);
+      },
+      focused: () => {
+        // It never has it unasked.
+        if (finding === undefined) return giveKeyboardBack(false);
+        keyboard = "find";
+        next = undefined;
+        tellSoon();
+      },
+      gone: () => {
+        endFinding(true);
+        box = undefined;
+      },
+    });
+    box = is === undefined ? undefined : { window, is };
+    return is;
+  }
+  function openFind(tab: Tab): void {
+    const page = tab.page;
+    const window = studio();
+    if (window === undefined || window.isDestroyed() || tab.id !== open || page?.there !== true || page.stills > 0 || page.contents.isDestroyed() || page.contents.isCrashed() || shown?.view !== page.view || shown.small) return;
+    const is = boxFor(window);
+    if (is === undefined) return;
+    askedToFind += 1;
+    if (finding === undefined) finding = { tab: tab.id, words: "", match: undefined, search: (searches += 1) };
+    // The menu it was asked from is still there for a moment.
+    settle();
+    tellBox();
+    next = undefined;
+    droppedUntil = 0;
+    if (window.isFocused()) is.focus();
+    else boxHeld = true;
+    tellSoon();
+  }
+  /** `unasked`: not by the owner's own doing. Otherwise the page has the keyboard next, if it is there to be typed in. */
+  function endFinding(unasked: boolean): void {
+    if (finding === undefined) return;
+    const page = byId(finding.tab)?.page;
+    finding = boxAt = undefined;
+    boxHeld = false;
+    endFind(page);
+    if (keyboard === "find") {
+      if (!unasked && page !== undefined && shown?.view === page.view && !shown.covered && !shown.small && !page.contents.isDestroyed() && studio()?.isFocused() === true) page.contents.focus();
+      else giveKeyboardBack(unasked);
+    }
+    box?.is.hide();
+    tellSoon();
+  }
+  function fromBox(raw: unknown): void {
+    if (finding === undefined || typeof raw !== "object" || raw === null) return;
+    const { do: what, words } = raw as Record<string, unknown>;
+    if (what === "end") return endFinding(false);
+    if (what === "next" || what === "back") return seek(what);
+    if (what !== "words" || typeof words !== "string" || words.length > LONGEST_FIND || words === finding.words) return;
+    finding.words = words;
+    if (words === "") {
+      endFind(byId(finding.tab)?.page);
+      finding.match = undefined;
+      settle();
+      return tellBox();
+    }
+    seek();
+  }
+  /** `way`: on from the one the page shows. Without it the search begins anew. */
+  function seek(way?: "next" | "back"): void {
+    const page = byId(finding?.tab)?.page;
+    if (finding === undefined || finding.words === "" || page?.there !== true || page.stills > 0 || page.contents.isDestroyed() || page.contents.isCrashed()) return;
+    const on = way !== undefined && page.find !== undefined;
+    page.find = { found: on ? page.find?.found : undefined, request: -1, at: performance.now() };
+    page.find.request = page.contents.findInPage(finding.words, { forward: way !== "back", findNext: !on });
+    tellBox();
+  }
+  /** `again`: the page was just put on top. */
+  function putBox(window: StudioWindow, page: Rectangle, again: boolean): void {
+    if (finding === undefined) return;
+    const zoom = window.webContents.getZoomFactor();
+    boxAt = findPlace(page, window.getContentBounds().width, zoom, finding.match);
+    boxFor(window)?.put(boxAt, zoom, boxCovered, again);
+  }
+
+  /** `inBox`: pressed in Find's box, so the page has no part in it. */
+  function onKey(event: { preventDefault(): void }, input: Input, tab: Tab, inBox = false): void {
+    if (!inBox && input.type === "keyDown" && !input.isAutoRepeat && input.key === "Enter") pressedIn(tab.page);
     if (input.type !== "keyDown" || !menuChord(input)) return;
     const key = input.key.toLowerCase();
     const leaving = leavingBy(input, key);
@@ -789,8 +910,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       event.preventDefault();
       return zoomBy(tab, size);
     }
-    if (!STUDIOS_KEYS.test(key) || (key === WITHOUT_SHIFT && input.shift)) return;
+    if (!STUDIOS_KEYS.test(key) || (key === FIND_KEY && input.shift)) return;
     event.preventDefault();
+    // Not by way of the window: what is typed right after it is meant for the box.
+    if (key === FIND_KEY) return input.isAutoRepeat ? undefined : openFind(tab);
     const window = studio();
     if (window === undefined || window.isDestroyed() || input.isAutoRepeat) return;
     giveKeyboardBack(false);
@@ -809,7 +932,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     // Given again for a window that Chromium made: with the page alone some of them are lost.
     const view = new WebContentsView({ ...(given === undefined ? {} : { webContents: given.contents }), webPreferences: limitsOf(store) });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, gone: false, stills: 0, later: undefined, find: undefined, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
+    const page: Page = { view, contents, id: contents.id, there: false, gone: false, stills: 0, find: undefined, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -921,6 +1044,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         if (!contents.isLoadingMainFrame()) page.way = undefined;
         // Stopped, a file, or answered with nothing: the page from before is still the one in use.
         if (page.there && tab.sent?.going === true && tab.sent.arrived === undefined && !contents.isLoadingMainFrame()) tab.sent = tab.sent.before;
+        // On the next page the same words are looked for again. Where they were found, the page stays at the one it shows.
+        if (finding?.tab === tab.id && (page.find?.found?.of ?? 0) === 0) seek();
         // Stopped, or answered with nothing, before there was a page.
         if (!page.there && tab.address !== "") tab.trouble ??= { reason: "could-not-load", instead: true };
       }),
@@ -935,6 +1060,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       page.gone = false;
       if (page.small !== undefined) page.small = UNKNOWN;
       endFind(page);
+      if (finding?.tab === tab.id) finding.match = undefined;
       if (page.startsFor !== undefined && EMPTY.test(address)) return;
       // A press was meant for the page it was in, not for the one it led to.
       page.pressed = page.copies = -Infinity;
@@ -976,10 +1102,14 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       if (!isMainFrame || !live() || !page.there) return;
       // Where the page changes its own address, the site leads on, but only once the owner uses it.
       led(tab, address, isStrange(tab, address) || (tab.brought && !page.used));
-      // Other content may stand here now, so the window's Find begins anew. Not where the search itself moved the page, and the page wrote
+      // Other content may stand here now, so Find begins anew. Not where the search itself moved the page, and the page wrote
       // down how far it is: Find would never get past the first one.
-      if (page.find !== undefined && performance.now() - page.find.at >= FIND_MOVES_MS && address.split("#")[0] !== tab.address.split("#")[0]) endFind(page);
+      const anew = page.find !== undefined && performance.now() - page.find.at >= FIND_MOVES_MS && address.split("#")[0] !== tab.address.split("#")[0];
       tab.address = address;
+      if (anew && finding?.tab === tab.id) {
+        endFind(page);
+        seek();
+      }
       tellSoon();
     });
     const failed = (_event: unknown, code: number, _text: string, address: string, isMainFrame: boolean): void => {
@@ -995,11 +1125,18 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     contents.on("did-fail-provisional-load", failed);
     // Alone, it tells of a page that broke off halfway: what came of it stays.
     contents.on("did-fail-load", (event, code, text, address, isMainFrame) => void (page.there || failed(event, code, text, address, isMainFrame)));
-    contents.on("found-in-page", (_event, { requestId, activeMatchOrdinal: at, matches: of, finalUpdate }) => {
+    contents.on("found-in-page", (_event, { requestId, activeMatchOrdinal: at, matches: of, finalUpdate, selectionArea }) => {
       // An answer to what was looked for before is late. One that isn't the last can still say too few.
-      if (page.find?.request !== requestId || !finalUpdate) return;
+      if (page.find?.request !== requestId || finding?.tab !== tab.id || shown?.view !== view) return;
+      if (selectionArea.width > 0 || of === 0) {
+        const { x, y } = view.getBounds();
+        finding.match = of === 0 ? undefined : { ...selectionArea, x: selectionArea.x + x, y: selectionArea.y + y };
+        settle();
+        tellSoon();
+      }
+      if (!finalUpdate) return;
       page.find.found = { at, of };
-      tellSoon();
+      tellBox();
     });
     contents.on("render-process-gone", () => {
       page.find = undefined;
@@ -1215,27 +1352,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       const { way } = raw as Record<string, unknown>;
       return way === "in" || way === "out" || way === "reset" ? zoomBy(tab, way) : undefined;
     }
-    if (what === "find" || what === "find-end") {
-      const { way, back } = raw as Record<string, unknown>;
-      const page = tab.page;
-      if (page !== undefined) page.later = undefined;
-      if (what === "find-end" || words === "") {
-        endFind(page);
-        if (back === true && tab.id === open && shown?.view === page?.view && shown?.covered === false && !shown.small) page?.contents.focus();
-        return changed();
-      }
-      if (tab.id !== open || page?.there !== true || page.contents.isDestroyed() || page.contents.isCrashed() || typeof words !== "string" || words.length > LONGEST_FIND) return;
-      // A picture is being taken of it, and marks have no business there.
-      if (page.stills > 0) return void (page.later = words);
-      const same = page.find?.words === words;
-      // Asked again when the page finished loading. Chromium would go on to the next one.
-      if (same && way === undefined && page.find?.found?.of !== 0) return;
-      const on = way !== undefined && same;
-      const found = on ? page.find?.found : undefined;
-      page.find = { words, found, request: -1, at: performance.now() };
-      page.find.request = page.contents.findInPage(words, { forward: way !== "back", findNext: !on });
-      return changed();
-    }
+    if (what === "find") return openFind(tab);
     if (what === "outside") {
       const { address } = raw as Record<string, unknown>;
       // Only a page the owner has in front of them. Nothing but the address goes.
@@ -1378,10 +1495,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   /** The page's picture with its fields covered, and its parts. Taken again when something moved meanwhile. */
   async function takeStill(page: Page, limit: <A>(answer: Promise<A>) => Promise<A | undefined>): Promise<OwnPageStill> {
     // Find's marks are no part of the page. They are gone before the first look at it, which waits until it is drawn anew.
-    if (page.find !== undefined) {
-      endFind(page);
-      changed();
-    }
+    endFinding(true);
     const laid = async (): Promise<Laid | Extract<OwnPageStill, { ok: false }>["why"]> => readLaid(await limit(asked(page, PAGE_STILL_SCRIPT)), page.contents.getURL());
     const drawn = async (): Promise<boolean> => (await limit(asked(page, PAGE_DRAWN_SCRIPT))) === true;
     if (!(await drawn())) return { ok: false, why: "unread" };
@@ -1415,7 +1529,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   return {
     state,
     act,
-    put: (place, cover, inCorner) => {
+    put: (place, cover, inCorner, findFree) => {
       if (inCorner === true) {
         cornerAt = place ?? null;
         return settle() && shown?.small === true;
@@ -1429,10 +1543,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       wanted = place ?? null;
       // Anything but the one word that says it is free puts the page below.
       covered = cover !== "none";
+      boxCovered = covered && (cover === "dialog" || findFree !== true);
       const there = settle() && shown?.small === false;
       // The owner went there, so what they press is meant for this screen.
       if (back) uncovered = undefined;
-      if (cover === "dialog" && keyboard === "page") giveKeyboardBack(true);
+      if (cover === "dialog" && keyboard !== "studio") giveKeyboardBack(true);
       return there;
     },
     read: async (id, address) => (await ofPage(id, address, (page, limit) => limit(asked(page, PAGE_TEXT_SCRIPT)), (raw, after) => cleanPageText(raw, after))) as OwnPageText,
@@ -1443,7 +1558,6 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         return (await ofPage(id, address, takeStill, (taken) => taken)) as OwnPageStill;
       } finally {
         if (page !== undefined) page.stills -= 1;
-        if (page?.stills === 0 && page.later !== undefined) act({ do: "find", tab: id, words: page.later });
       }
     },
     swipe: (way) => {
@@ -1456,6 +1570,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       const forget = (): void => {
         if (studio() !== window) return;
         wanted = cornerAt = null;
+        endFinding(true);
         takeAway();
       };
       // `close`, not `closed`: by then the window has taken the page with it.
@@ -1464,6 +1579,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         forget();
         // Pages stay open without a window, but nobody could tell where a sound comes from.
         mute(true);
+        if (box?.window !== window) return;
+        box.is.end();
+        box = undefined;
       });
       mute(false);
       window.webContents.on("did-start-navigation", (details) => details.isMainFrame && !details.isSameDocument && forget());
@@ -1507,14 +1625,21 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         keyboard = "studio";
         tellSoon();
       });
-      window.on("blur", () => void (held = keyboard === "page" ? byId(open)?.page : undefined));
+      window.on("blur", () => {
+        held = keyboard === "page" ? byId(open)?.page : undefined;
+        boxHeld = keyboard === "find";
+      });
       // After `studio-window.ts`, which gives Studio the keyboard each time the window gets it.
       window.on("focus", () => {
+        if (boxHeld && finding !== undefined && !boxCovered) return box?.is.focus();
         const page = byId(open)?.page;
         if (page !== undefined && page === held && shown?.covered === false && page.view === shown.view && !page.contents.isDestroyed()) page.contents.focus();
       });
     },
     stop: () => {
+      endFinding(true);
+      box?.is.end();
+      box = undefined;
       open = corner = undefined;
       for (const store of Object.values(stores)) endStore(store);
       clearTimeout(telling);

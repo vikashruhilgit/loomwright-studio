@@ -1039,8 +1039,7 @@ textarea.ask-question {
   align-items: center;
   margin-right: -6px;
 }
-.page-zoom .own-row-button,
-.find-field .own-row-button {
+.page-zoom .own-row-button {
   width: 24px;
   height: 24px;
 }
@@ -1057,49 +1056,10 @@ textarea.ask-question {
 .page-zoom-now:hover {
   background: var(--surface-sunken);
 }
-.find-glyph {
+.page-zoom-glyph {
   display: block;
   width: 14px;
   height: 14px;
-}
-/* Find (D315): it takes its room from the address, never from the page. */
-.find-field {
-  display: flex;
-  flex: 0 1 264px;
-  align-items: center;
-  gap: 2px;
-  min-width: 190px;
-  height: var(--row-height);
-  margin-right: var(--space-1);
-  padding: 0 2px 0 var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  -webkit-app-region: no-drag;
-}
-.find-field:has(.find-input:focus) {
-  outline: 2px solid var(--focus);
-}
-.find-input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-}
-.find-input::placeholder {
-  color: var(--ink-secondary);
-}
-.find-count {
-  flex: none;
-  margin-right: 2px;
-  color: var(--ink-secondary);
-  font-size: 12px;
-  white-space: nowrap;
 }
 /* The page in the corner (D307). The page itself lies over the part below the bar. */
 .corner {

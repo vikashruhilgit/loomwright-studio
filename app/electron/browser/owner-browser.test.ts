@@ -151,6 +151,9 @@ vi.mock("./guard-proxy", () => ({
     return { port: 4566 + proxy.all.length, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
   },
 }));
+type FindBoxEvents = import("./find-box").FindBoxEvents;
+type MakeFindBox = import("./find-box").MakeFindBox;
+type FindState = import("../../src/find/bridge").FindState;
 const { createOwnerBrowser, MOST_TABS, oneLine, titleIn } = await import("./owner-browser");
 
 type View = InstanceType<typeof electron.WebContentsView>;
@@ -180,6 +183,35 @@ let told: unknown[];
 let names: Record<string, string>;
 let left: string[];
 let browser: ReturnType<typeof createOwnerBrowser>;
+/** A stand-in for Find's box. In the window it lies as "find". */
+const box = {
+  events: undefined as unknown as FindBoxEvents,
+  at: undefined as unknown,
+  below: undefined as boolean | undefined,
+  told: [] as FindState[],
+  focused: 0,
+  ended: 0,
+  type: (words: unknown): void => box.events.act({ do: "words", words }),
+};
+const findBox: MakeFindBox = (_window, events) => {
+  Object.assign(box, { events, at: undefined, below: undefined, told: [], focused: 0 });
+  return {
+    put: (at, _zoom, below, again) => {
+      if (box.below !== below || again) window.contentView.addChildView("find", below ? 1 : undefined);
+      Object.assign(box, { at, below });
+    },
+    hide: () => {
+      if (window.views.includes("find")) window.contentView.removeChildView("find");
+      box.at = box.below = undefined;
+    },
+    focus: () => {
+      box.focused += 1;
+      events.focused();
+    },
+    tell: (state) => void box.told.push(state),
+    end: () => void (box.ended += 1),
+  };
+};
 const outside: string[] = [];
 const toOutside = async (address: string): Promise<void> => { outside.push(address); if (address.includes("fails")) throw new Error("no browser"); };
 beforeEach(() => {
@@ -194,7 +226,7 @@ beforeEach(() => {
   told = [];
   names = {};
   left = [];
-  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
+  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
   browser.attend(window as unknown as StudioWindow);
 });
 
@@ -2698,28 +2730,24 @@ describe("the open page held still, for the owner to pick parts of (D302)", () =
     expect([contents.read.length, contents.pictures]).toEqual([2, [1]]);
   });
 
-  it("has none of Find's marks: they go before the page is first looked at", async () => {
+  it("has none of Find's marks: they go, and the box with them, before the page is first looked at", async () => {
     const contents = await on(laid());
-    browser.act({ do: "find", tab: tab()?.id, words: "tide" });
+    browser.act({ do: "find", tab: tab()?.id });
+    box.type("tide");
     const ends = (): number => contents.did.filter((did) => did === "find-end clearSelection").length;
     let first: number | undefined;
     const { drawn } = contents;
     contents.drawn = () => {
       first ??= ends();
       // Nor does a search begin meanwhile.
-      browser.act({ do: "find", tab: tab()?.id, words: "table" });
+      browser.act({ do: "find", tab: tab()?.id });
+      box.type("table");
       return drawn();
     };
     expect(await browser.still(tab()?.id, AT)).toMatchObject({ ok: true });
-    // What was typed meanwhile is looked for once the picture is done, unless Find was closed.
-    expect([first, ends(), contents.asks]).toEqual([1, 1, 2]);
-    contents.drawn = () => {
-      browser.act({ do: "find", tab: tab()?.id, words: "tables" });
-      browser.act({ do: "find-end", tab: tab()?.id });
-      return drawn();
-    };
-    await browser.still(tab()?.id, AT);
-    expect(contents.asks).toBe(2);
+    expect([first, ends(), contents.asks, box.at]).toEqual([1, 1, 1, undefined]);
+    browser.act({ do: "find", tab: tab()?.id });
+    expect(box.at).toBeDefined();
   });
 
   it("is in the points of Studio's window when the owner made that larger", async () => {
@@ -2949,9 +2977,9 @@ describe("the page in a corner (D307)", () => {
   });
 });
 
-describe("Zoom, Find and Open in my own browser (D314)", () => {
+describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
   type Contents = (typeof electron.made)[number];
-  const answer = (contents: Contents, requestId: number, at: number, of: number, finalUpdate = true): void => contents.emit("found-in-page", {}, { requestId, activeMatchOrdinal: at, matches: of, finalUpdate });
+  const answer = (contents: Contents, requestId: number, at: number, of: number, finalUpdate = true): void => contents.emit("found-in-page", {}, { requestId, activeMatchOrdinal: at, matches: of, finalUpdate, selectionArea: { x: 0, y: 0, width: 0, height: 0 } });
   const chord = (contents: Contents, key: string): boolean => {
     let taken = false;
     contents.emit("before-input-event", { preventDefault: () => (taken = true) }, { type: "keyDown", key, meta: true, control: false, alt: false, shift: false, isAutoRepeat: false });
@@ -2976,80 +3004,181 @@ describe("Zoom, Find and Open in my own browser (D314)", () => {
     expect(only(1)).not.toHaveProperty("zoom");
   });
 
-  it("Find looks in the open tab alone, goes on from one to the next, and tells only the last answer to the last question", async () => {
-    const contents = await opened("https://a.example/");
+  /** Find's box open over a page the owner looks at. */
+  async function searched(address = "https://a.example/"): Promise<Contents> {
+    const contents = await opened(address);
     browser.put(PLACE, "none");
-    browser.act({ do: "find", tab: 1, words: "ta" });
-    browser.act({ do: "find", tab: 1, words: "table" });
+    browser.act({ do: "find", tab: browser.state().open });
+    return contents;
+  }
+
+  it("Find's box lies over the live page, below what Studio draws there, and goes on under a message that lies elsewhere", async () => {
+    const contents = await opened("https://a.example/");
+    browser.act({ do: "find", tab: 1 });
+    expect(window.views).toEqual(["studio"]);
+    browser.put(PLACE, "none");
+    const view = window.views[1];
+    browser.act({ do: "find", tab: 1 });
+    expect(window.views).toEqual(["studio", view, "find"]);
+    expect([box.at, box.focused, browser.state().keyboard]).toEqual([{ x: 668, y: 48, width: 320, height: 44 }, 1, false]);
+    window.webContents.zoom = 2;
+    browser.put({ x: 120, y: 20, width: 380, height: 300 }, "none");
+    expect(box.at).toEqual({ x: 336, y: 56, width: 640, height: 88 });
+    expect(browser.state().find).toEqual({ x: 168, y: 28, width: 320, height: 44 });
+    window.webContents.zoom = 1;
+    browser.put(PLACE, "over");
+    expect(window.views).toEqual([view, "find", "studio"]);
+    browser.put(PLACE, "over", undefined, true);
+    expect(window.views).toEqual([view, "studio", "find"]);
+    browser.put(PLACE, "dialog", undefined, true);
+    expect(window.views).toEqual([view, "find", "studio"]);
+    // What was being typed doesn't answer the dialog.
+    let stopped = 0;
+    window.webContents.emit("before-input-event", { preventDefault: () => (stopped += 1) }, { type: "keyDown", key: "a", meta: false, control: false });
+    expect([window.webContents.focused, stopped]).toEqual([1, 1]);
+    browser.put(PLACE, "none");
+    expect(window.views).toEqual(["studio", view, "find"]);
+    expect(contents.asks).toBe(0);
+  });
+
+  it("Find goes on from one to the next, and tells only the last answer to the last question", async () => {
+    const contents = await searched();
+    box.type("ta");
+    box.type("table");
     answer(contents, 1, 1, 9);
     answer(contents, 2, 1, 1, false);
-    expect(only(1)).not.toHaveProperty("found");
+    expect(box.told.at(-1)).not.toHaveProperty("found");
     answer(contents, 2, 1, 3);
-    expect(only(1)?.found).toEqual({ at: 1, of: 3 });
-    // The same again, as when the page finished loading, moves nothing.
-    browser.act({ do: "find", tab: 1, words: "table" });
+    expect(box.told.at(-1)).toEqual({ asked: expect.any(Number), search: expect.any(Number), found: { at: 1, of: 3 } });
+    // The page finished loading: it stays at the one it shows.
+    contents.emit("did-stop-loading");
     expect(contents.asks).toBe(2);
-    browser.act({ do: "find", tab: 1, words: "table", way: "next" });
-    browser.act({ do: "find", tab: 1, words: "table", way: "back" });
-    for (const words of [3, "x".repeat(201)]) browser.act({ do: "find", tab: 1, words });
+    box.events.act({ do: "next" });
+    box.events.act({ do: "back" });
+    for (const raw of [null, 3, "next", { do: "words", words: 3 }, { do: "words", words: "x".repeat(201) }, { do: "words", words: "table" }, { do: "zoom" }]) box.events.act(raw);
     expect(contents.did.filter((did) => did.startsWith("find"))).toEqual([
       'find ta {"forward":true,"findNext":true}',
       'find table {"forward":true,"findNext":true}',
       'find table {"forward":true,"findNext":false}',
       'find table {"forward":false,"findNext":false}',
     ]);
-    browser.act({ do: "find-end", tab: 1, back: true });
+    // None of the words are in what the window hears.
+    expect(JSON.stringify([told, browser.state()])).not.toContain("table");
+    box.type("");
+    expect(contents.did.at(-1)).toBe("find-end clearSelection");
+    box.type("x");
+    box.events.act({ do: "end" });
     expect(contents.did.slice(-2)).toEqual(["find-end clearSelection", "focus"]);
-    answer(contents, 4, 2, 3);
-    expect(only(1)).not.toHaveProperty("found");
-    await opened("https://b.example/");
-    const before = contents.did.length;
-    browser.act({ do: "find", tab: 1, words: "table" });
-    expect(contents.did).toHaveLength(before);
+    expect([window.views.includes("find"), browser.state().keyboard, browser.state().find]).toEqual([false, true, undefined]);
+    box.type("late");
+    expect(contents.did.at(-1)).toBe("focus");
+  });
+
+  it("Find's box moves aside where it would lie over what was found, and back", async () => {
+    const contents = await searched();
+    box.type("table");
+    const at = (x: number, y: number, request = 1): unknown => {
+      contents.emit("found-in-page", {}, { requestId: request, activeMatchOrdinal: 1, matches: 2, finalUpdate: true, selectionArea: { x, y, width: 40, height: 20 } });
+      return box.at;
+    };
+    const usual = { x: 668, y: 48, width: 320, height: 44 };
+    expect(at(20, 300)).toEqual(usual);
+    // Beside it, or under it where there is no room.
+    expect(at(600, 20)).toEqual({ ...usual, x: 512 });
+    expect(at(600, 20, 9)).toEqual({ ...usual, x: 512 });
+    window.views.length = 0;
+    window.views.push("studio");
+    browser.put({ ...PLACE, x: 600, width: 340 }, "none");
+    expect(at(80, 20)).toEqual({ ...usual, y: 88 });
+    expect(at(20, 300)).toEqual(usual);
+  });
+
+  it("Find ends with its tab, with the page and where the page is kept elsewhere, and what was being typed goes to nobody", async () => {
+    const contents = await searched();
+    let stopped = 0;
+    const typed = (): number => {
+      window.webContents.emit("before-input-event", { preventDefault: () => (stopped += 1) }, { type: "keyDown", key: "a", meta: false, control: false });
+      return stopped;
+    };
+    box.type("table");
+    contents.crashed = true;
+    contents.emit("render-process-gone");
+    expect([window.views, typed(), box.at]).toEqual([["studio"], 1, undefined]);
+    browser.act({ do: "find", tab: 1 });
+    expect(box.at).toBeUndefined();
+    contents.crashed = false;
+    contents.emit("did-navigate", {}, "https://a.example/");
+    for (const ends of [() => browser.act({ do: "new" }), () => browser.act({ do: "corner", tab: 1 }) ?? browser.put(null, "none"), () => browser.put(null, "none")]) {
+      browser.act({ do: "pick", tab: 1 });
+      browser.put(PLACE, "none");
+      browser.act({ do: "find", tab: 1 });
+      expect(window.views.at(-1)).toBe("find");
+      ends();
+      expect(window.views).not.toContain("find");
+      browser.act({ do: "corner-end", tab: 1 });
+    }
+  });
+
+  it("the window comes back with the keyboard in Find's box, a page never has it, and its keys are the page's own", async () => {
+    const contents = await searched();
+    window.emit("blur");
+    window.webContents.focus();
+    window.emit("focus");
+    expect(box.focused).toBe(2);
+    const pressed = (key: string, more: object = {}): boolean => {
+      let taken = false;
+      box.events.key({ preventDefault: () => (taken = true) }, { type: "keyDown", key, meta: true, control: false, alt: false, shift: false, isAutoRepeat: false, ...more } as never);
+      return taken;
+    };
+    expect([pressed("a", { meta: false }), pressed("v"), pressed("="), pressed("f"), pressed("f", { shift: true })]).toEqual([false, false, true, true, false]);
+    expect([only(1)?.zoom, box.focused, box.told.at(-1)?.asked]).toEqual([110, 3, (box.told[0]?.asked ?? 0) + 1]);
+    // Enter there is no press in the page, which could open a window with it.
+    pressed("Enter", { meta: false });
+    contents.openHandler({ url: "https://b.example/", disposition: "foreground-tab", referrer: { url: "" }, features: "" } as never);
+    await settled();
+    expect(browser.state().tabs).toHaveLength(1);
+    expect(pressed("t")).toBe(true);
+    expect(window.webContents.sent).toHaveLength(1);
+    // Its process ended: the next time there is another.
+    box.events.gone();
+    expect(browser.state().find).toBeUndefined();
   });
 
   it("Find begins anew where the page put other content under a new address, but not where the search itself moved the page", async () => {
-    const contents = await opened("https://a.example/one");
+    const contents = await searched("https://a.example/one");
     const goes = (address: string): void => contents.emit("did-navigate-in-page", {}, address, true);
-    const again = (): void => browser.act({ do: "find", tab: 1, words: "table" });
-    again();
+    box.type("table");
     answer(contents, 1, 1, 3);
     goes("https://a.example/one?place=2");
-    again();
     expect(contents.asks).toBe(1);
     vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1_100);
     goes("https://a.example/one?place=2#part");
-    again();
     expect(contents.asks).toBe(1);
     goes("https://a.example/two");
-    expect(contents.did.at(-1)).toBe("find-end clearSelection");
-    expect(only(1)).not.toHaveProperty("found");
-    again();
-    expect(contents.asks).toBe(2);
+    expect(contents.did.slice(-2)).toEqual(["find-end clearSelection", 'find table {"forward":true,"findNext":true}']);
+    expect(box.told.at(-1)).not.toHaveProperty("found");
     vi.restoreAllMocks();
+  });
+
+  it("the next page is searched for the same words", async () => {
+    const contents = await searched();
+    box.type("table");
+    answer(contents, 1, 1, 3);
+    contents.emit("did-navigate", {}, "https://a.example/next");
+    contents.emit("did-stop-loading");
+    expect(contents.asks).toBe(2);
+    expect(window.views.at(-1)).toBe("find");
   });
 
   it("Find's key is Studio's, and with Shift it stays the page's", async () => {
     const contents = await opened("https://a.example/");
+    browser.put(PLACE, "none");
     const pressed = (shift: boolean): boolean => {
       let taken = false;
       contents.emit("before-input-event", { preventDefault: () => (taken = true) }, { type: "keyDown", key: shift ? "F" : "f", meta: true, control: false, alt: false, shift, isAutoRepeat: false });
       return taken;
     };
-    expect([pressed(false), pressed(true)]).toEqual([true, false]);
-  });
-
-  it("the next page starts without what was found on the last, and a page that crashed isn't asked", async () => {
-    const contents = await opened("https://a.example/");
-    browser.act({ do: "find", tab: 1, words: "table" });
-    answer(contents, 1, 1, 3);
-    contents.emit("did-navigate", {}, "https://a.example/next");
-    expect(only(1)).not.toHaveProperty("found");
-    contents.crashed = true;
-    contents.emit("render-process-gone");
-    const [did, sizes] = [contents.did.length, contents.sizes.length];
-    for (const what of [{ do: "find", words: "x" }, { do: "find-end" }, { do: "zoom", way: "in" }]) browser.act({ ...what, tab: 1 });
-    expect([contents.did.length, contents.sizes.length]).toEqual([did, sizes]);
+    expect([pressed(true), box.focused, pressed(false), box.focused, window.webContents.sent.length]).toEqual([false, 0, true, 1, 0]);
   });
 
   it("only the address that the owner sees goes to their own browser, and only of the page in front of them", async () => {

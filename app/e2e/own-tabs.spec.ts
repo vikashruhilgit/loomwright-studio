@@ -17,6 +17,8 @@ import { fetchAhead } from "./fixtures/fetch-ahead";
 const FORM = `<form method="post" action="/sent"><input name="q" value="1"></form>`;
 /** What is typed stands on a colour of its own, so that it can be looked for in a picture; so does a part that is no field. */
 const PARTS_PAGE = `<body style="margin:0;background:#fff;font:15px sans-serif" onpointerdown="window.pressed = 1" onpointermove="window.moved = 1"><section style="padding:20px;background:#eee"><button style="display:block;width:160px;height:40px;border:0;background:#00c800;color:#fff">Order it</button><textarea style="display:block;margin-top:20px;width:200px;height:40px;background:#ff00ff;color:#ff00ff">TYPED 77ab</textarea></section><h2 style="margin:50px 20px 0;height:30px">Below</h2>`;
+/** A word in the very corner where Find's box lies, and one far down. */
+const ASIDE_PAGE = `<body style="margin:0;font:15px sans-serif"><b style="position:absolute;top:20px;right:40px">lantern</b><p style="margin:3000px 0 1000px">far below</p>`;
 /** Studio's own keys go by the Mac's, but for Windows. */
 const FIND_KEYS = process.platform === "win32" ? "Control+f" : "Meta+f";
 let app: ElectronApplication;
@@ -32,7 +34,7 @@ test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-tabs-"));
   output = "";
   asked = [];
-  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/many": "<h1>Winter table</h1><p>See the table</p><p>Tables</p>", "/form": FORM, "/text": TEXT_PAGE, "/parts": PARTS_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
+  pages = await startOwnPages({ "/": "<h1>One</h1>", "/two": "<h1>Two</h1>", "/many": "<h1>Winter table</h1><p>See the table</p><p>Tables</p>", "/aside": ASIDE_PAGE, "/form": FORM, "/text": TEXT_PAGE, "/parts": PARTS_PAGE, "/sign-in": "<p>Welcome</p><form><input type=password></form>", "/sent": "Thank you" }, { "inside.test": ["10.0.0.7"] });
   const scene = browserScene("idle");
   kernel = await startFixtureKernel({
     routes: {
@@ -79,10 +81,10 @@ async function zoom(factor: number): Promise<void> {
   }, factor);
   await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo((was * factor) / before, 2);
 }
-/** The views in Studio's window from the lowest: "page" for the owner's, with its rectangle. */
+/** The views in Studio's window from the lowest: "page" for the owner's, "find" for the box of Find, with its rectangle. */
 const views = (): Promise<{ readonly what: string; readonly at: { x: number; y: number; width: number; height: number } }[]> =>
   app.evaluate(({ BaseWindow }) =>
-    (BaseWindow.getAllWindows()[0]?.contentView.children ?? []).map((view) => ({ what: (view as Electron.WebContentsView).webContents.getURL().startsWith("http") ? "page" : "studio", at: view.getBounds() })),
+    (BaseWindow.getAllWindows()[0]?.contentView.children ?? []).map((view) => ({ what: /^http|find.html$/.exec((view as Electron.WebContentsView).webContents.getURL())?.[0].replace("http", "page").replace(".html", "") ?? "studio", at: view.getBounds() })),
   );
 const order = async (): Promise<string[]> => (await views()).map((v) => v.what);
 
@@ -561,7 +563,16 @@ test("Zoom changes one tab alone, also on its next page, in the corner and in a 
   await expect.poll(sizes).toEqual([full, other]);
 });
 
-test("Find marks the words in the page and counts them, in the page's own row, and tells nobody", async () => {
+/** Find's box, a page of Studio's own in a view of its own; and where it lies in the window, or null. */
+const finder = async (): Promise<Page> => {
+  const its = (): Page | undefined => app.windows().find((one) => one.url().endsWith("find.html"));
+  await expect.poll(() => its() !== undefined).toBe(true);
+  return its() as Page;
+};
+type At = { x: number; y: number; width: number; height: number };
+const boxAt = async (): Promise<At | undefined> => (await views()).find(({ what }) => what === "find")?.at;
+
+test("Find's box lies over the live page, marks the words and counts them, and tells nobody", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
   await go("http://one.test/many");
   await expect.poll(() => inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Winter table");
@@ -569,54 +580,114 @@ test("Find marks the words in the page and counts them, in the page's own row, a
   const seen = async (): Promise<number> => (await colours(await app.evaluate(async ({ webContents }) => (await webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.capturePage())?.toDataURL() ?? ""))).marked;
   // Windows draws letters with coloured edges, and some of them look like a mark.
   const plain = await seen();
-  await page.keyboard.press(FIND_KEYS);
-  const find = page.getByTestId("find-field");
-  await find.getByRole("textbox").fill("table");
-  await expect(find).toContainText("1 of 3");
+  const find = await finder();
+  const words = find.getByRole("textbox");
+  const count = find.getByRole("status");
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: /^Find in this page/ }).click();
+  // The page lies above Studio's drawing, where it gets the mouse, and the box above both.
+  await expect.poll(order).toEqual(["studio", "page", "find"]);
+  await expect.poll(() => app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL().endsWith("find.html") === true)).toBe(true);
   expect(await box().boundingBox()).toEqual(place);
-  await find.getByRole("textbox").press("Enter");
-  await expect(find).toContainText("2 of 3");
+  await words.fill("table");
+  await expect(count).toHaveText("1 of 3");
+  await words.press("Enter");
+  await expect(count).toHaveText("2 of 3");
   await find.getByRole("button", { name: "The one before" }).click();
-  await expect(find).toContainText("1 of 3");
+  await expect(count).toHaveText("1 of 3");
   // Asked for again, it is there to be typed over, wherever the keyboard is.
-  const selected = (): Promise<string> => find.getByRole("textbox").evaluate((at: HTMLInputElement) => (document.activeElement === at ? at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0) : ""));
-  await page.keyboard.press(FIND_KEYS);
-  await expect.poll(selected).toBe("table");
-  await page.keyboard.press("ArrowRight");
+  const selected = (): Promise<string> => words.evaluate((at: HTMLInputElement) => (document.activeElement === at ? at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0) : ""));
+  await words.press("ArrowRight");
   await expect.poll(selected).toBe("");
   await page.keyboard.press(FIND_KEYS);
   await expect.poll(selected).toBe("table");
 
+  // The menu lies over it, and gives it back.
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await expect.poll(order).toEqual(["page", "find", "studio"]);
+  await page.keyboard.press("Escape");
+  await expect.poll(order).toEqual(["studio", "page", "find"]);
+
   // The marks are in the page, and in no picture that is taken of it.
   await expect.poll(seen).toBeGreaterThan(plain + 300);
   for (const tool of ["Select a part of the page", "Draw on a picture of the page"]) {
-    if ((await find.count()) === 0) {
+    if ((await boxAt()) === undefined) {
       await page.keyboard.press(FIND_KEYS);
-      await find.getByRole("textbox").fill("table");
+      await expect.poll(boxAt).toBeDefined();
+      await expect(words).toHaveValue("");
+      await words.fill("table");
     }
-    await expect(find).toContainText("1 of 3");
+    await expect(count).toHaveText("1 of 3");
     await expect.poll(seen).toBeGreaterThan(plain + 300);
     await page.getByRole("button", { name: tool }).click();
     // Whichever tool it is, it lies on the picture that was taken.
     const picture = page.getByTestId("held-picture").or(page.getByTestId("draw-sheet")).locator("xpath=(. | ..)//img").first();
     await expect(picture).toBeVisible();
-    await expect(find).toHaveCount(0);
+    expect(await boxAt()).toBeUndefined();
     expect((await colours((await picture.getAttribute("src")) ?? "")).marked).toBeLessThanOrEqual(plain);
     await page.getByRole("button", { name: tool }).click();
     await expect(picture).toHaveCount(0);
   }
   await page.keyboard.press(FIND_KEYS);
-  await find.getByRole("textbox").fill("harbour 77ab");
-  await expect(find).toContainText("Not found");
-  await find.getByRole("textbox").fill("two");
-  await expect(find).toContainText("Not found");
+  await expect.poll(boxAt).toBeDefined();
+  await words.fill("harbour 77ab");
+  await expect(count).toHaveText("Not found");
+  await words.fill("two");
+  await expect(count).toHaveText("Not found");
   await inside("void location.assign('/two')");
-  await expect(find).toContainText("1 of 1");
-  await find.getByRole("textbox").press("Escape");
-  await expect(find).toHaveCount(0);
+  await expect(count).toHaveText("1 of 1");
+  await words.press("Escape");
+  await expect.poll(boxAt).toBeUndefined();
   await expect.poll(() => app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL() ?? "")).toBe("http://one.test/two");
   expect(JSON.stringify([kernel.requests, pages.asked])).not.toContain("77ab");
   expect(output).not.toContain("77ab");
+});
+
+test("Find's box moves aside for what it would lie over, also in a page made larger and at a phone's width", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/aside");
+  await expect(box()).toHaveAttribute("data-there", "");
+  await page.keyboard.press(FIND_KEYS);
+  const find = await finder();
+  const words = find.getByRole("textbox");
+  await expect.poll(boxAt).toBeDefined();
+  const usual = await boxAt();
+  /** The word, in the window's points: as the page says it, times how large it is drawn. */
+  const word = async (): Promise<At> => {
+    const [x, y, width, height, scale] = await inside<number[]>("(() => { const r = document.querySelector('b').getBoundingClientRect(); return [r.x, r.y, r.width, r.height, devicePixelRatio]; })()");
+    const [at, ratio] = [(await views()).find(({ what }) => what === "page")?.at, await page.evaluate(() => devicePixelRatio)];
+    const by = (scale ?? 1) / ratio;
+    return { x: (at?.x ?? 0) + (x ?? 0) * by, y: (at?.y ?? 0) + (y ?? 0) * by, width: (width ?? 0) * by, height: (height ?? 0) * by };
+  };
+  const clear = async (): Promise<string> => {
+    const [a, b] = [await word(), await boxAt()];
+    if (b === undefined) return "no box";
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height ? `the word at ${JSON.stringify(a)} is under the box at ${JSON.stringify(b)}` : "clear";
+  };
+  expect(await clear()).toContain("under the box");
+  await words.fill("lantern");
+  await expect.poll(clear).toBe("clear");
+  expect(await boxAt()).not.toEqual(usual);
+  await words.fill("far below");
+  await expect.poll(() => inside<number>("scrollY")).toBeGreaterThan(0);
+  await expect.poll(boxAt).toEqual(usual);
+  await words.fill("lantern");
+  await expect.poll(() => inside<number>("scrollY")).toBeLessThan(100);
+  await expect.poll(clear).toBe("clear");
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: "Larger" }).click();
+  await page.getByRole("button", { name: "Larger" }).click();
+  await page.keyboard.press("Escape");
+  await words.fill("");
+  await words.fill("lantern");
+  await expect.poll(clear).toBe("clear");
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("radio", { name: "Phone" }).check({ force: true });
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await views()).find(({ what }) => what === "page")?.at.width).toBe(390);
+  await words.fill("");
+  await words.fill("lantern");
+  await expect.poll(clear).toBe("clear");
 });
 
 test("Open in my own browser gives it the address and nothing else, by the owner's press", async () => {
