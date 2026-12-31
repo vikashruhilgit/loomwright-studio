@@ -43,7 +43,7 @@ const program = (): Server =>
     if (way !== undefined) return void res.writeHead(200, { "Content-Type": "text/html", ...(way === "header" ? { Refresh: `0; url=${on}` } : {}) }).end(`<!doctype html><title>Way ${way}</title>${{ form: `<form method="post"></form><script>document.forms[0].submit()</script>`, script: `<script>location.replace(${JSON.stringify(on)})</script>`, tag: `<meta http-equiv="refresh" content="0; url=${on}">` }[way] ?? ""}`);
     if (req.url === "/leaves") return void res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><title>Leaves</title><script>
       addEventListener("pagehide", () => { for (const to of ["/after", "http://one.test/after"]) { fetch(to, { keepalive: true, mode: "no-cors" }); navigator.sendBeacon(to, "x"); } });
-      setInterval(() => fetch("/again").catch(() => undefined), 20);</script>`);
+      setInterval(() => fetch("/again", { keepalive: true }).catch(() => undefined), 20);</script>`);
     res.writeHead(200, { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" }).end(`<!doctype html><title>Program ${req.url}</title><h1>Mine</h1>
       <a id="web" href="http://one.test/next" style="display:block;height:36px">web</a>`);
   }).on("upgrade", (req, socket) => {
@@ -230,9 +230,9 @@ test("once its tabs are ended, nothing of its page is asked for any more, neithe
     const way = await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/leaves"))?.session.resolveProxy("http://one.test/") as Promise<string>);
     return Number(/127\.0\.0\.1:(\d+)$/.exec(way)?.[1]);
   };
-  // A tab that only closes may still say goodbye. Without that, the rest would show nothing.
+  // What it sends on leaving does arrive while its tab is there. Without that, the rest would show nothing.
   await leaves();
-  await list().getByRole("button", { name: "Close Leaves" }).click();
+  await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/leaves"))?.reload());
   await expect.poll(() => asked.filter((one) => one === "/after").length).toBeGreaterThan(0);
 
   const through = await leaves();
