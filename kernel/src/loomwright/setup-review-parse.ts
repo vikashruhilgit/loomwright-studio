@@ -27,6 +27,8 @@ export interface SetupChange {
   readonly link: boolean;
   /** Why some of its text is not shown, or null. */
   readonly not_shown: string | null;
+  /** How many files it stands for, when Loomwright gives a dependency folder's files as one change (19.5.3). */
+  readonly files?: number;
   readonly lines_added: number;
   readonly lines_removed: number;
   readonly lines_omitted: number;
@@ -142,6 +144,7 @@ function changeOf(value: unknown): { readonly change: SetupChange; readonly line
       cannot_approve: textOrNull(raw.cannot_approve),
       link: raw.entry === "symlink",
       not_shown: textOrNull(raw.not_shown),
+      ...(raw.files === undefined ? {} : { files: count(raw.files) }),
       lines_added: count(raw.lines_added),
       lines_removed: count(raw.lines_removed),
       lines_omitted: count(raw.lines_omitted),
