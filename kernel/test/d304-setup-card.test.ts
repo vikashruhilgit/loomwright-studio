@@ -32,7 +32,7 @@ import { stopOneLane } from "../src/loomwright/lane-page.js";
 import { LANE_STOP_EVENT, openLaneStop, stopRunLanes } from "../src/loomwright/lane-stops.js";
 import { LANE_AUTH_EVENT, LANE_WATCH_MS, laneStopsDue, startLaneStopTimer, stopAllLanes, watchLanes } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow, LaneWatchSessions } from "../src/loomwright/lane-watch.js";
-import type { StopLaneDeps } from "../src/loomwright/lanes.js";
+import type { ScriptRun, StopLaneDeps } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
 import { aboutOf } from "../src/notifications/about.js";
 import { Store } from "../src/store/store.js";
@@ -757,7 +757,7 @@ describe("what goes on", () => {
     });
 
     const stops = (): Record<string, unknown>[] => store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(LANE_STOP_EVENT).map((p) => JSON.parse(p) as Record<string, unknown>);
-    const approveLane = async (): Promise<number> => {
+    const approveLane = async (launch?: ScriptRun): Promise<number> => {
       writeLanes({ L1: refusedRun("drift", "2026-12-30T11:00:00Z", `${RUN}-L1`) });
       store.prepare("UPDATE sessions SET loomwright_path = ? WHERE id = 846").run(plugin);
       setReview(doc());
@@ -766,7 +766,8 @@ describe("what goes on", () => {
       await press("open", id);
       await press("approve", id, { review_id: ID });
       if (others.length > 0) tableRow(76, "x");
-      await setupPass(starting());
+      const usual = starting();
+      await setupPass(launch === undefined ? usual : { ...usual, lanes: { ...usual.lanes!, run: (...asked) => (laneCalls.push([...asked[1]]), launch(...asked)) } });
       return id;
     };
 
@@ -822,6 +823,19 @@ describe("what goes on", () => {
       };
       await approveLane();
       expect([...procs]).toEqual([77]);
+    });
+
+    it.each([
+      ["started it", true, "started"],
+      ["started nothing", false, "not_started"],
+    ])("Loomwright gives no answer in time and %s: the card says what the lane table says", async (_, there, state) => {
+      const id = await approveLane(async () => {
+        if (there) l1Runs();
+        return { code: null, stdout: "", stderr: "" };
+      });
+      expect([[...procs], view(id).setup!.runs[0]!.state]).toEqual([there ? [4242] : [], state]);
+      await setupPass(starting());
+      expect(laneCalls).toHaveLength(1);
     });
 
     it("the kernel ended between the Stop and the end of the start: the next one ends the lane", async () => {
@@ -1022,6 +1036,23 @@ describe("what goes on", () => {
       now += 20_000;
       await setupPass(starting());
       expect([procs.has(4242), view(id).setup!.runs[0]!.state]).toEqual([false, "not_started"]);
+    });
+
+    it("Loomwright can't be found, and Studio ends again and again before its time is: the look is over half an hour after the start", async () => {
+      const id = await stoppedInTheLook(oneStop);
+      l1Runs();
+      const lost = (): SetupCardDeps => ({ ...starting(), lanes: { ...starting().lanes!, installOf: () => { throw new Error("no install"); } } });
+      const said: string[] = [];
+      for (let kernels = 0; kernels < 16; kernels++) {
+        await setupPass(lost());
+        now += 20_000;
+        await setupPass(lost());
+        said.push(view(id).setup!.runs[0]!.state);
+        now += 100_000;
+        store.close();
+        nextKernel();
+      }
+      expect([said[0], said[13], said.at(-1)]).toEqual(["starting", "starting", "not_started"]);
     });
 
     it("a start that never comes is over once its time is", async () => {
