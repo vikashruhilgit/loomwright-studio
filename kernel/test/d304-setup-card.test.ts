@@ -361,9 +361,24 @@ describe("the card", () => {
     for (const p of said.all()) expect(JSON.stringify(eventForSession({ kind: "approval_setup_stays", payload: JSON.parse(p) as unknown }))).not.toContain(RUN);
   });
 
-  it("a run the owner had approved before it was turned off still goes on (D334)", async () => {
+  it.each(["unreadable", "something new"])("where the check was never on, a run Loomwright refused for another reason is a stop like any other: %s (D334)", async (why) => {
+    rmSync(join(tmp, "home", APPROVED_SETUP_FILE));
+    const at = "2026-12-30T11:00:00Z";
+    writeRun(refusedRun(why));
+    await pass();
+    now += 24 * 60 * 60_000;
+    await pass();
+    const stop = listPausedRuns(store).runs[0]!.setup_stop!;
+    expect(stop).toMatchObject({ at });
+    expect(waitsForApproval(stop)).toBe(true);
+    expect(setupStopHeld(store, RUN, null, stop, new Date(now))).toBe(false);
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'approval_setup_stays'").pluck().get()).toBe(0);
+  });
+
+  it("a run the owner had approved before it was turned off still goes on, and isn't counted as one that stays (D334)", async () => {
     const id = await opened();
     expect(await press("approve", id, { review_id: ID })).toMatchObject({ body: { outcome: "recorded" } });
+    expect(approvedSetupView(store, setupReviewsOf(store)!, new Date(now)).stopped_runs).toBe(0);
     await turnOffSetup(deps());
     await pass();
     expect(queued()).toEqual([RUN]);

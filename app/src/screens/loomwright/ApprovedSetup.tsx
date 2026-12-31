@@ -41,8 +41,8 @@ function titleOf(v: ApprovedSetupResponse): string {
   const open = openProjects(v).map((p) => printable(p.project));
   return open.length === 0 ? "The check is on" : `Approve ${open.length > 2 ? counted(open.length, "project") : listed(open)} as ${open.length === 1 ? "it is" : "they are"} today`;
 }
-/** It was on before, and is off now. */
-const turnedOff = (v: ApprovedSetupResponse): boolean => !v.on && v.approvals.length > 0;
+/** It was on before, by the list or while this page was open, and is off now. */
+const turnedOff = (v: ApprovedSetupResponse, seenOn: boolean): boolean => !v.on && (seenOn || v.approvals.length > 0);
 const lastYes = (v: ApprovedSetupResponse): ApprovedSetupResponse["approvals"][number] | undefined => (v.approvals[0]?.how === "off" ? undefined : v.approvals[0]);
 const leadOf = (v: ApprovedSetupResponse): string =>
   v.on
@@ -99,7 +99,7 @@ export function ApprovedSetupPage({ api, polled }: { readonly api: StudioBridge;
               <FailureText failure={notOff.failure ?? null} className="loomwright-problem" />
             </div>
           )}
-          <Step key={was.offs} api={api} polled={polled} view={v} />
+          <Step key={was.offs} seenOn={was.offs > 0} api={api} polled={polled} view={v} />
           {v.on ? <Asks view={v} /> : null}
           <Past view={v} />
         </>
@@ -190,7 +190,7 @@ interface Look {
   readonly done: boolean;
 }
 
-function Step({ api, polled, view: v }: { readonly api: StudioBridge; readonly polled: Polled; readonly view: ApprovedSetupResponse }) {
+function Step({ api, polled, view: v, seenOn }: { readonly seenOn: boolean; readonly api: StudioBridge; readonly polled: Polled; readonly view: ApprovedSetupResponse }) {
   const [look, setLook] = useState<Look | null>(null);
   const [problem, setProblem] = useState<Failure | null>(null);
   const [sending, setSending] = useState(false);
@@ -228,7 +228,7 @@ function Step({ api, polled, view: v }: { readonly api: StudioBridge; readonly p
   useEffect(() => {
     if (begun.current) return;
     begun.current = true;
-    if (!turnedOff(v) && (!v.on || openProjects(v).length > 0) && !running) void start(v);
+    if (!turnedOff(v, seenOn) && (!v.on || openProjects(v).length > 0) && !running) void start(v);
   }, [v, running, start]);
   useEffect(
     () => () => {
@@ -257,7 +257,7 @@ function Step({ api, polled, view: v }: { readonly api: StudioBridge; readonly p
   if (running) return <Pressing view={v} />;
   const again = (
     <Button onClick={() => void start(v)} data-testid="approved-setup-again">
-      {turnedOff(v) && look === null ? "See what it covers" : "Look again"}
+      {turnedOff(v, seenOn) && look === null ? "See what it covers" : "Look again"}
     </Button>
   );
   if (!known) {
@@ -284,7 +284,7 @@ function Step({ api, polled, view: v }: { readonly api: StudioBridge; readonly p
         ) : (
           <div className="approved-band" data-tone="quiet" data-testid="approved-setup-off">
             <b>The check is off</b>
-            {!turnedOff(v) ? (
+            {!turnedOff(v, seenOn) ? (
               <p>Nothing was approved and a changed setup doesn&apos;t stop a run. You can turn it on here whenever you want.</p>
             ) : (
               <p>{`${v.turned_off_at === null ? "It was turned off" : `You turned it off ${offWhen(v.turned_off_at)}`}. A changed setup doesn't stop a run.`}</p>

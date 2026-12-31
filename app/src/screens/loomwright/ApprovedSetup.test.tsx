@@ -311,6 +311,18 @@ describe("turning it off (D334)", () => {
     expect(m.opened).toHaveLength(read);
   });
 
+  it("approved outside Studio and turned off there too: the open page doesn't start reading by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const m = mountOn({ ...ON, approvals: [] });
+    await screen.findByTestId("approved-setup-turn-off");
+    m.state.view = { ...VIEW };
+    await act(() => vi.advanceTimersByTimeAsync(IDLE_POLL_MS));
+    expect((await screen.findByTestId("approved-setup-off")).textContent).toContain("It was turned off.");
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(m.opened).toEqual([]);
+  });
+
   it("names the runs that stay stopped, one and more", async () => {
     mountOn({ ...ON, stopped_runs: 1 });
     expect((await ask()).textContent).toContain("1 run already stopped for a changed setup stays stopped until you resume it.");

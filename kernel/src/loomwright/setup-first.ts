@@ -180,7 +180,7 @@ function unsavedFolders(store: Store, reviews: SetupReviews): string[] {
 const projectsOf = (reviews: SetupReviews): readonly (SetupTarget & { readonly workspace_id: number })[] => reviews.targets().flatMap((t) => (t.workspace_id === null ? [] : [{ ...t, workspace_id: t.workspace_id }]));
 
 /** Reads no setup and starts nothing. */
-export function approvedSetupView(store: Store, reviews: SetupReviews): ApprovedSetupView {
+export function approvedSetupView(store: Store, reviews: SetupReviews, now = new Date()): ApprovedSetupView {
   const on = reviews.anythingApproved();
   const covered = on ? coveredSince(store) : new Map<number, string>();
   const approvals = pastApprovals(store);
@@ -195,7 +195,7 @@ export function approvedSetupView(store: Store, reviews: SetupReviews): Approved
     can_turn_off: reviews.canTurnOff,
     turning_off: memoryOf(store).turningOff,
     turned_off_at: !on && approvals[0]?.how === "off" ? approvals[0].at : null,
-    stopped_runs: on ? runsStoppedForSetup(store) : 0,
+    stopped_runs: on ? runsStoppedForSetup(store, now) : 0,
   };
 }
 

@@ -322,18 +322,21 @@ export async function openSetupCard(deps: SetupPressDeps, id: number): Promise<{
 /**
  * The approved setup is off (D334), so no card has anything left to ask. What they were for stays stopped: only the owner's
  * own Resume starts it, also after the check is turned on again. A stop that had no card yet is left to them as well, and
- * so is one that a check from before still made: each pass while it is off asks this again.
+ * so is one that a check from before still made: each pass while it is off (`later`) asks this again. Then only for a
+ * changed setup, which nothing but an approval can find: Loomwright refuses for other reasons without one too, and those
+ * stops are like any other.
  */
-export function closeSetupCards(store: Store, now: Date): void {
+export function closeSetupCards(store: Store, now: Date, later = false): void {
   for (const { row } of pendingSetupCards(store)) settle(store, row, "off", now);
-  noteStays(store, stoppedNow(store).stopped, now);
+  noteStays(store, stoppedNow(store).stopped.filter((s) => !later || s.why === "drift"), now);
   const memory = memoryOf(store);
   memory.maybeCovered.clear();
   memory.readFor.clear();
 }
 
-/** How many runs are stopped for a changed setup, themselves or with a lane, with a card or before it is there. */
-export const runsStoppedForSetup = (store: Store): number => new Set([...pendingSetupCards(store).flatMap((c) => c.card.waiting), ...stoppedNow(store).stopped].map((w) => w.run_id)).size;
+/** How many runs are stopped for a changed setup, themselves or with a lane, with a card or before it is there, less those that an approval already starts again. */
+export const runsStoppedForSetup = (store: Store, now: Date): number =>
+  new Set([...pendingSetupCards(store).flatMap((c) => c.card.waiting), ...stoppedNow(store).stopped].filter((w) => !goesOn(store, waitOf(w), now)).map((w) => w.run_id)).size;
 
 /** Something was approved, which may be what other cards wait for too: they are read again on the next pass. */
 export function rereadSetupCards(store: Store, now: Date): void {
@@ -407,7 +410,7 @@ export async function setupPass(deps: SetupCardDeps): Promise<void> {
   const reviews = setupReviewsOf(store);
   if (reviews === undefined || !store.isOpen) return;
   // Off, whoever turned it off: nothing is asked, so nothing is read either.
-  if (!reviews.anythingApproved()) return closeSetupCards(store, deps.now());
+  if (!reviews.anythingApproved()) return closeSetupCards(store, deps.now(), true);
   const { stopped, unread } = stoppedNow(store);
   const pending = pendingSetupCards(store);
   for (const { row, card } of pending) {
