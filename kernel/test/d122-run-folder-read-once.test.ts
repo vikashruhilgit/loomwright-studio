@@ -24,8 +24,8 @@ vi.mock("node:fs", async (importOriginal) => {
       return (fs.readFileSync as (...a: unknown[]) => unknown)(p, ...rest);
     }) as typeof fs.readFileSync,
     openSync: ((p: unknown, ...rest: unknown[]) => {
-      reads.opened.push(path(p));
       const fd = (fs.openSync as (...a: unknown[]) => unknown)(p, ...rest);
+      reads.opened.push(path(p));
       reads.at.set(fd, path(p));
       return fd;
     }) as typeof fs.openSync,
