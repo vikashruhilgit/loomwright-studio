@@ -34,9 +34,9 @@ describe("Find's box", () => {
     let stopped = false;
     made.on.get("will-navigate")?.({ preventDefault: () => (stopped = true) });
     expect(stopped).toBe(true);
-    box.tell({ asked: 1, search: 1 });
+    box.tell({ asked: 1, over: "", search: 1 });
     made.on.get("studio:find:ready")?.({});
-    expect(made.sent).toEqual([1, 2].map(() => ["studio:find:state", { asked: 1, search: 1 }]));
+    expect(made.sent).toEqual([1, 2].map(() => ["studio:find:state", { asked: 1, over: "", search: 1 }]));
     made.on.get("studio:find:act")?.({}, { do: "end" });
     expect(acts).toEqual([{ do: "end" }]);
     box.put({ x: 1, y: 2, width: 3, height: 4 }, 1.5, 1, false);
@@ -45,7 +45,7 @@ describe("Find's box", () => {
     box.hide();
     expect(views).toEqual(["page", "studio"]);
     box.end();
-    box.tell({ asked: 2, search: 1 });
+    box.tell({ asked: 2, over: "", search: 1 });
     expect(made.sent).toHaveLength(2);
   });
 

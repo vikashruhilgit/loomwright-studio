@@ -379,6 +379,10 @@ test("Find's box keeps its clicks and its letters from the page, which stays in 
   const input = realInput();
   const at = await pageAt(page, "http://one.test/grabs");
   const inside = <T>(code: string): Promise<T> => app.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/grabs"))?.executeJavaScript(script) as never, code);
+  await page.evaluate(() => {
+    const keys: string[] = ((window as unknown as { gotKeys: string[] }).gotKeys = []);
+    window.addEventListener("keydown", ({ key }) => void keys.push(key), true);
+  });
   await page.getByRole("button", { name: "More for this page" }).click();
   await page.getByRole("button", { name: /^Find in this page/ }).click();
   const box = () => app.evaluate(({ BaseWindow }) => {
@@ -392,7 +396,9 @@ test("Find's box keeps its clicks and its letters from the page, which stays in 
   const words = (): Promise<string> => (its as Page).getByRole("textbox").inputValue();
   // Its letters are its own from the first one, though the page asks for the keyboard all the time.
   await input.key("a");
-  await expect.poll(words).toBe("a");
+  // All three, so that a lost letter says where it went.
+  const letters = async () => ({ box: await words(), page: [await inside("got"), await inside("q.value")], studio: await page.evaluate(() => (window as unknown as { gotKeys: string[] }).gotKeys) });
+  await expect.poll(letters).toEqual({ box: "a", page: [[], ""], studio: [] });
   await input.click([Math.round((where?.x ?? 0) + 60), Math.round((where?.y ?? 0) + 16)]);
   await page.waitForTimeout(300);
   await input.key("b");

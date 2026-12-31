@@ -12,13 +12,22 @@ const WAYS = [
 
 export function FindBox({ find }: { readonly find: FindBridge }) {
   const field = useRef<HTMLInputElement>(null);
-  const [{ asked, search, found }, setState] = useState<FindState>({ asked: 0, search: 0 });
+  const [state, setState] = useState<FindState>();
+  const { asked, over, search, found } = state ?? {};
+  /** The search whose words are in the field. */
+  const of = useRef<number>(undefined);
   const [words, setWords] = useState("");
   useEffect(() => find.onState(setState), [find]);
-  useLayoutEffect(() => setWords(""), [search]);
+  useLayoutEffect(() => {
+    // What was typed before it heard of any search is for the first one.
+    if (of.current !== undefined && of.current !== search) setWords("");
+    of.current = search;
+  }, [search]);
   useLayoutEffect(() => {
     field.current?.focus();
-    field.current?.select();
+    // Not what was typed since: the next letter would take its place.
+    if (field.current?.value === over) field.current?.select();
+    // Only when it is asked for, not with each word.
   }, [asked]);
   const none = words === "" || found === undefined || found.of === 0;
   return (
@@ -44,7 +53,7 @@ export function FindBox({ find }: { readonly find: FindBridge }) {
         value={words}
         onChange={({ currentTarget: { value } }) => {
           setWords(value);
-          find.act({ do: "words", words: value });
+          find.act({ do: "words", words: value, ...(search === undefined ? {} : { search }) });
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing || none) return;
