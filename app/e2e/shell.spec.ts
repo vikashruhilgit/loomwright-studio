@@ -134,8 +134,8 @@ test("AC1: stopping the fixture's listener shows the one shared band over Integr
 /** The seven screens that draw the shared band themselves or under the shell's, by route and title. */
 const BAND_SCREENS = [
   ["#/tasks", "Tasks"],
-  ["#/automations/table", "Automations"],
-  ["#/automations/schedule", "Automations"],
+  ["#/automations/playbooks", "Automations"],
+  ["#/automations/schedules", "Automations"],
   ["#/memory", "Memory"],
   ["#/budget", "Budget & audit"],
   ["#/settings", "Settings"],

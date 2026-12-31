@@ -249,6 +249,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/schedule", origin: "p7-item-05" },
   { method: "GET", path: "/automations/starts", origin: "d326" },
   { method: "POST", path: "/automations/drafts", origin: "d326" },
+  { method: "GET", path: "/automations/history", origin: "d326" },
+  { method: "GET", path: "/automations/history/:id", origin: "d326" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -1148,7 +1150,7 @@ export interface Trigger {
   readonly created_at: IsoTime;
 }
 
-// ---- Automations (D326): GET /automations/starts, POST /automations/drafts ------
+// ---- Automations (D326): GET /automations/starts, POST /automations/drafts, GET /automations/history[/:id] ------
 
 /** What this kernel can start a playbook on, by its own names (`github.pulls`, …) beside a time. */
 export interface AutomationStartsResponse {
@@ -1170,6 +1172,54 @@ export interface AutomationDraftResponse {
   readonly playbook: Playbook;
   /** False: the same draft was already there, so none was made. */
   readonly created: boolean;
+}
+
+/** What came of a fire. `waiting`: not started yet, or put off; `unknown`: from before Studio kept what it started. */
+export type AutomationHistoryState = "running" | "waiting" | "failed" | "done" | "missed" | "unknown";
+
+/** One thing a fire started. `error` is untrusted. */
+export type AutomationStarted =
+  | { readonly kind: "run"; readonly state: AutomationHistoryState; readonly run: PlaybookRun }
+  | { readonly kind: "session"; readonly state: AutomationHistoryState; readonly session: number; readonly status: string }
+  | { readonly kind: "queued"; readonly state: AutomationHistoryState; readonly error: string | null };
+
+/** One time a trigger fired or missed, with what came of it. `name` and `reason` are untrusted. */
+export interface AutomationHistoryRow {
+  readonly id: number;
+  readonly kind: "trigger_fired" | "trigger_missed";
+  readonly at: IsoTime;
+  readonly trigger_id: number | null;
+  readonly scheduled_at: IsoTime | null;
+  readonly reason: string | null;
+  readonly action: string | null;
+  /** The playbook's name, else the trigger's text; "" when neither is there any more. */
+  readonly name: string;
+  readonly playbook: { readonly id: number; readonly slug: string; readonly name: string } | null;
+  readonly state: AutomationHistoryState;
+  /** How many things it started; `null` when that wasn't kept. */
+  readonly count: number | null;
+  /** The first of them in a list; all of them in `GET /automations/history/:id`. */
+  readonly started: readonly AutomationStarted[];
+}
+
+export interface AutomationHistoryQuery {
+  readonly before?: string;
+  readonly limit?: string;
+  readonly state?: AutomationHistoryState;
+  readonly trigger?: string;
+  readonly q?: string;
+}
+
+/** `rows` may be fewer than the limit, or none, with older ones left: go on from `next_before`. */
+export interface AutomationHistoryResponse {
+  readonly rows: readonly AutomationHistoryRow[];
+  /** The newest fire this page looked at; `null` with none. */
+  readonly newest: number | null;
+  readonly next_before: string | null;
+}
+
+export interface AutomationHistoryRowResponse {
+  readonly row: AutomationHistoryRow;
 }
 
 export interface TriggersQuery {
@@ -3020,6 +3070,8 @@ export interface ContractRouteMap {
   "GET /tasks/:kind/:id": Route<NoQuery, undefined, TaskHistoryResponse>;
   "GET /automations/starts": Route<NoQuery, undefined, AutomationStartsResponse>;
   "POST /automations/drafts": Route<NoQuery, AutomationDraftBody, AutomationDraftResponse>;
+  "GET /automations/history": Route<AutomationHistoryQuery, undefined, AutomationHistoryResponse>;
+  "GET /automations/history/:id": Route<NoQuery, undefined, AutomationHistoryRowResponse>;
   "GET /playbooks/:id/runs": Route<PlaybookRunsQuery, undefined, PlaybookRunsResponse>;
   "GET /playbooks/:id/versions": Route<NoQuery, undefined, PlaybookVersionsResponse>;
   "GET /schedule": Route<ScheduleQuery, undefined, ScheduleResponse>;

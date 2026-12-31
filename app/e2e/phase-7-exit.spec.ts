@@ -244,8 +244,8 @@ interface TourStop {
   readonly id: string;
   /** The sidebar button's text (`nav.label`). */
   readonly nav: string;
-  /** D326: a part of the Automations page, opened from it. */
-  readonly part?: { readonly button: string; readonly hash: string };
+  /** D326: a tab of the Automations page. */
+  readonly part?: { readonly tab: string; readonly hash: string };
   /** The title bar's `h1` (`title`). */
   readonly title: string;
   /** The designed marker of the screen populated, the one its own spec asserts. */
@@ -313,7 +313,7 @@ const TOUR: readonly TourStop[] = [
     id: "playbooks",
     nav: "Automations",
     title: "Automations",
-    part: { button: "All details", hash: "#/automations/table" },
+    part: { tab: "playbooks", hash: "#/automations/playbooks" },
     populated: async (page) => {
       await expect(byId(page, "screen-playbooks")).toHaveAttribute("data-state", "populated");
       await expect(byId(page, "playbooks-count")).toHaveText("3 playbooks · 2 on");
@@ -343,11 +343,11 @@ const TOUR: readonly TourStop[] = [
     id: "schedules",
     nav: "Automations",
     title: "Automations",
-    part: { button: "Coming up and past", hash: "#/automations/schedule" },
+    part: { tab: "schedules", hash: "#/automations/schedules" },
     populated: async (page) => {
       // Names are not read: the composed `GET /playbooks` is the Playbooks fixture's, so a trigger shows its text, not its playbook's name.
       await expect(byId(page, SCHEDULES.timeline)).toBeVisible();
-      await expect(byId(page, SCHEDULES.table)).toBeVisible();
+      await expect(byId(page, SCHEDULES.triggers)).toBeVisible();
       await expect(byId(page, SCHEDULES.entry)).toHaveCount(5);
       await expect(byId(page, SCHEDULES.summary)).toHaveText("5 upcoming · 4 triggers on");
     },
@@ -363,14 +363,13 @@ const TOUR: readonly TourStop[] = [
       await page.keyboard.press("k");
       await expect(selects.nth(1)).toBeFocused();
       await page.keyboard.press("Enter");
-      await expect(selects.nth(1)).toHaveAttribute("aria-current", "true");
-      await expect(selects.first()).not.toHaveAttribute("aria-current", "true");
-      // That trigger has not fired, so its history is empty; back to the first, whose firing history is the populated screen.
-      await expect(byId(page, SCHEDULES.historyEmpty)).toHaveText("Nothing has fired or been missed yet.");
+      // That trigger has not fired, so its history is empty; going up gives its row the focus.
+      await expect(byId(page, SCHEDULES.historyEmpty)).toHaveText("Nothing has fired yet.");
+      await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").click();
+      await expect(selects.nth(1)).toBeFocused();
       await page.keyboard.press("k");
       await expect(selects.first()).toBeFocused();
       await page.keyboard.press("Enter");
-      await expect(selects.first()).toHaveAttribute("aria-current", "true");
       await expect(byId(page, SCHEDULES.table)).toBeVisible();
     },
   },
@@ -479,7 +478,7 @@ test("AC1: one launch, the seven screens by keyboard only, each populated in lig
     await expect(page.locator("header h1.titlebar-title")).toHaveText(stop.title);
     if (stop.part !== undefined) {
       await expect(byId(page, "screen-automations")).toBeVisible();
-      await byId(page, "screen-automations").getByRole("button", { name: stop.part.button }).focus();
+      await byId(page, `automations-tab-${stop.part.tab}`).focus();
       await page.keyboard.press("Enter");
     }
     await expect(byId(page, `screen-${stop.id}`)).toBeVisible();

@@ -4,6 +4,7 @@
 //                              which of its ideas can't work yet, and stops saying it once a kernel can.
 //   POST /automations/drafts   {name, intent, cron, tz, model, token_limit} -> {playbook, created}: an idea the owner
 //                              read on its card becomes an ordinary draft of Wright's, exactly as the card showed it.
+//   GET  /automations/history[/:id]   what fired and what came of it (`./automation-history.ts`).
 //
 // The kernel holds no idea: the texts are the app's, and nothing exists here until the owner presses (invariant 1).
 // A draft never runs. It is turned on as every playbook is: a dry run first, then the owner's approval of the enable
@@ -15,6 +16,7 @@ import { PlaybookError, WRIGHT, createPlaybook, linkedTriggerOf, listPlaybooks }
 import type { PlaybookRow } from "../playbooks/store.js";
 import { POLL_SOURCES } from "../triggers/index.js";
 import type { Store } from "../store/store.js";
+import { automationHistoryRoutes } from "./automation-history.js";
 import type { GuiPart } from "./types.js";
 
 const FIELDS = ["name", "intent", "cron", "tz", "model", "token_limit"] as const;
@@ -96,6 +98,7 @@ function draft(req: ContributedRouteRequest): Promise<ContributedRouteResponse> 
 export const automationRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "GET", path: "/automations/starts", handler: starts },
   { method: "POST", path: "/automations/drafts", handler: draft },
+  ...automationHistoryRoutes,
 ]);
 
 export const automationsPart: GuiPart = Object.freeze({

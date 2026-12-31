@@ -274,8 +274,8 @@ export function pendingEnableApproval(approvals: readonly Approval[] | undefined
 /** Where the held approval is decided. */
 export const APPROVALS_HASH = "#/approvals";
 
-/** Where the detail's Trigger section sends the owner: the "Coming up and past" part of Automations. */
-export const SCHEDULES_HASH = "#/automations/schedule";
+/** Where the detail's Trigger section sends the owner: the Schedules & triggers tab of Automations. */
+export const SCHEDULES_HASH = "#/automations/schedules";
 
 // ---- runs ----------------------------------------------------------------------------------------
 

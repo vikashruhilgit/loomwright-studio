@@ -140,7 +140,7 @@ async function open(init: PlaybooksFixtureInit = {}): Promise<Opened> {
 
 async function goToPlaybooks(page: Page): Promise<void> {
   await page.evaluate(() => {
-    window.location.hash = "#/automations/table";
+    window.location.hash = "#/automations/playbooks";
   });
   await expect(page.getByTestId("screen-playbooks")).toBeVisible();
 }
@@ -603,11 +603,11 @@ test("AC5: at the window's minimum width the Model shows the short name on one l
 
 // ---- the detail's polish (item 24): link, chips, icons, crumb -------------------------------------------------------------
 
-test("item 24: the Trigger section's Coming up and past button (clock icon) opens that part of Automations", async () => {
+test("item 24: the Trigger section's Schedules & triggers button (clock icon) opens its trigger's page", async () => {
   const { page } = await openLoaded();
   await openDetail(page, REVIEW.name);
   const link = page.getByTestId("playbook-schedules-link");
-  await expect(link).toHaveText("Coming up and past");
+  await expect(link).toHaveText("Schedules & triggers");
   await expect(link.locator(".btn-icon svg")).toHaveCount(1);
   // Same row as the Trigger heading, at the section's right.
   const heading = await page.locator("#pb-h-trigger").boundingBox();
@@ -659,13 +659,13 @@ test("item 24: the toolbar and detail buttons carry their icons", async () => {
   for (const id of ["playbook-edit-english", "playbook-edit-fields", "playbook-history"]) await expect(page.getByTestId(id).locator(".btn-icon svg")).toHaveCount(1);
 });
 
-test("item 24: the detail's crumb is the shared 'All details / <name>'; opening focuses Back and Back returns focus to that playbook's row", async () => {
+test("item 24: the detail's crumb is the shared 'Playbooks / <name>'; opening focuses Back and Back returns focus to that playbook's row", async () => {
   const { page } = await openLoaded();
   await openDetail(page, WEEKLY.name);
   const crumb = page.getByTestId("playbook-detail").locator(".pb-crumb");
-  await expect(crumb).toHaveText(`All details/${WEEKLY.name}`);
+  await expect(crumb).toHaveText(`Playbooks/${WEEKLY.name}`);
   await expect(crumb.getByRole("button")).toHaveCount(1);
-  await expect(crumb.getByRole("button", { name: "All details" })).toBeFocused();
+  await expect(crumb.getByRole("button", { name: "Playbooks" })).toBeFocused();
   await expect(crumb.locator("button svg"), "the chevron is the title bar's Back alone (D191)").toHaveCount(0);
   await backButton(page).click();
   await expect(rowOf(page, WEEKLY.name).getByTestId("playbook-open")).toBeFocused();

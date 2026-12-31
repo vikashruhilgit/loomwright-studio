@@ -1,28 +1,39 @@
-// The parts of the Automations page (D326), each an address of its own: the page itself, what used to be the Playbooks
-// and the Schedules & triggers screens (their old addresses still open here), and one playbook or trigger from its row.
+// The addresses of Automations (D326): its four tabs, and one playbook, trigger or past fire from its row. The two old
+// screens' addresses open their tabs, and so do the names an earlier version of the page gave them.
 
 export const HOME_HASH = "#/automations";
-export const TABLE_HASH = "#/automations/table";
-export const SCHEDULE_HASH = "#/automations/schedule";
-export const TABLE_NAME = "All details";
-export const SCHEDULE_NAME = "Coming up and past";
+export const PLAYBOOKS_HASH = "#/automations/playbooks";
+export const SCHEDULES_HASH = "#/automations/schedules";
+export const HISTORY_HASH = "#/automations/history";
+/** The history on its "Not fired" filter. */
+export const MISSED_HASH = "#/automations/history/missed";
 
-export type AutomationsRoute =
-  | { readonly at: "home" }
-  | { readonly at: "table" }
-  | { readonly at: "schedule"; readonly trigger?: number }
-  | { readonly at: "playbook"; readonly id: number };
+export const HOME_NAME = "Overview";
+export const PLAYBOOKS_NAME = "Playbooks";
+export const SCHEDULES_NAME = "Schedules & triggers";
+export const HISTORY_NAME = "History";
+
+export type AutomationsTab = "home" | "playbooks" | "schedules" | "history";
+
+/** A tab, and the one thing opened in it. */
+export interface AutomationsRoute {
+  readonly tab: AutomationsTab;
+  readonly id?: number;
+  readonly missed?: true;
+}
 
 export const playbookHash = (id: number): string => `${HOME_HASH}/playbook/${id}`;
-export const triggerHash = (id: number): string => `${SCHEDULE_HASH}/${id}`;
+export const triggerHash = (id: number): string => `${HOME_HASH}/schedule/${id}`;
+export const fireHash = (id: number): string => `${HISTORY_HASH}/${id}`;
 
-/** The part `hash` names. An address this doesn't know is the page itself. */
+const PARTS: Readonly<Record<string, AutomationsTab>> = { playbooks: "playbooks", playbook: "playbooks", table: "playbooks", schedules: "schedules", schedule: "schedules", history: "history" };
+
+/** What `hash` names. An address this doesn't know is the first tab. */
 export function parseAutomationsHash(hash: string): AutomationsRoute {
-  const [, screen, part, rawId] = /^#\/([a-z]+)(?:\/([a-z]+))?(?:\/([1-9][0-9]{0,15}))?$/.exec(hash) ?? [];
-  if (screen === "schedules") return { at: "schedule" };
-  const id = rawId === undefined ? undefined : Number(rawId);
-  if (part === "table" && id === undefined) return { at: "table" };
-  if (part === "schedule") return id === undefined ? { at: "schedule" } : { at: "schedule", trigger: id };
-  if (part === "playbook" && id !== undefined) return { at: "playbook", id };
-  return { at: "home" };
+  const [, screen = "", part = "", rest] = /^#\/([a-z]+)(?:\/([a-z]+))?(?:\/([a-z0-9]+))?$/.exec(hash) ?? [];
+  if (screen === "playbooks" || screen === "schedules") return { tab: screen };
+  const tab = Object.hasOwn(PARTS, part) ? PARTS[part] : undefined;
+  if (tab === undefined) return { tab: "home" };
+  if (tab === "history" && rest === "missed") return { tab, missed: true };
+  return rest !== undefined && /^[1-9][0-9]{0,15}$/.test(rest) ? { tab, id: Number(rest) } : { tab };
 }

@@ -399,7 +399,7 @@ describe("AC4: every field, who set it, and 'not set'", () => {
     expect(runs[0]?.textContent).toContain("github:acme/widgets#42 @ 9f3c2a1");
     expect(within(detail).getByRole("switch", { name: "Review PRs is on" })).toBeTruthy();
     // A policy value nobody set reads "not set" in the detail too.
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "All details" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Playbooks" })));
     await openDetail("Weekly changelog");
     expect(within(screen.getByTestId(IDS.detail)).getAllByText("not set").length).toBeGreaterThanOrEqual(3);
   });
@@ -457,7 +457,7 @@ describe("AC5: a field edit is one /set, and nothing changes until the kernel an
     expect(screen.queryByText(/Save as/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Playbook" }));
     await screen.findByTestId(IDS.detail);
-    fireEvent.click(screen.getByRole("button", { name: "All details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
     await openEdit("Weekly changelog");
     expect(screen.queryByText(/Any change makes this playbook a draft again/)).toBeNull();
   });
@@ -543,7 +543,7 @@ describe("D191: words typed in a field editor are kept by playbook and field, no
   };
   let stop: () => void = () => undefined;
   beforeEach(async () => {
-    await goTo("#/automations/table");
+    await goTo("#/automations/playbooks");
     stop = navigation.install();
   });
   afterEach(() => {
@@ -555,7 +555,7 @@ describe("D191: words typed in a field editor are kept by playbook and field, no
   const freshVisit = async (unmount: () => void): Promise<Mounted> => {
     unmount();
     await goTo("#/chat");
-    await goTo("#/automations/table");
+    await goTo("#/automations/playbooks");
     const mounted = await mountLoaded();
     await openEdit("Review PRs");
     return mounted;
@@ -1268,9 +1268,9 @@ describe("AC10: the keyboard and the palette", () => {
     open.focus();
     fireEvent.click(open);
     await screen.findByTestId(IDS.detail);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "All details" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Playbooks" }));
     for (const id of [IDS.editEnglish, IDS.editFields, IDS.history, IDS.runNow]) expect(screen.getByTestId(id).tagName).toBe("BUTTON");
-    fireEvent.click(screen.getByRole("button", { name: "All details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
     await waitFor(() => expect(document.activeElement).toBe(within(rowOf("Review PRs")).getByTestId(IDS.open)));
   });
 });

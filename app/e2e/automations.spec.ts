@@ -36,10 +36,12 @@ async function open(hash: string): Promise<Page> {
   return page;
 }
 
-test("the old addresses open the page and its schedule part, and a row opens that playbook", async () => {
+test("the old addresses open their tabs, and a row of the Overview opens that playbook", async () => {
   const page = await open("#/playbooks");
-  await expect(page.getByTestId("screen-automations")).toBeVisible();
+  await expect(page.getByTestId("screen-playbooks")).toBeVisible();
   await expect(page.locator("h1")).toHaveText("Automations");
+  await expect(page.getByTestId("automations-tab-playbooks")).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("automations-tab-home").click();
   await expect(page.getByTestId("automations-row").first()).toBeVisible();
   await page.getByTestId("automations-row").first().getByRole("button").click();
   await expect(page.getByTestId("playbook-detail")).toBeVisible();

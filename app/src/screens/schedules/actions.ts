@@ -6,7 +6,7 @@
 // An answer is a `Reply` (`./model.ts`): the bridge's "kernel unreachable" (status 0)
 // stays apart from a refusal, because an unreachable kernel is never "nothing
 // scheduled". A thrown IPC call is a `failed` reply, never an exception.
-import type { ApiRequest, ApiResult, ScheduleResponse, StudioBridge, TriggerFiresResponse, TriggerToggleResponse } from "../../api/contract";
+import type { ApiRequest, ApiResult, ScheduleResponse, StudioBridge, TriggerToggleResponse } from "../../api/contract";
 import { type Reply, replyOf } from "./model";
 
 async function send<R>(api: StudioBridge, request: ApiRequest): Promise<Reply<R>> {
@@ -23,15 +23,6 @@ async function send<R>(api: StudioBridge, request: ApiRequest): Promise<Reply<R>
 /** `GET /schedule`: the next fires of every enabled trigger and every pending wake-up, soonest first. */
 export function readSchedule(api: StudioBridge): Promise<Reply<ScheduleResponse>> {
   return send<ScheduleResponse>(api, { method: "GET", path: "/schedule" });
-}
-
-/** `GET /triggers/:id/fires`: one page of a trigger's firing history, newest first; `before` is the cursor of the next older page. */
-export function readFires(api: StudioBridge, triggerId: number, before?: string): Promise<Reply<TriggerFiresResponse>> {
-  const request: ApiRequest =
-    before === undefined
-      ? { method: "GET", path: "/triggers/:id/fires", params: { id: triggerId } }
-      : { method: "GET", path: "/triggers/:id/fires", params: { id: triggerId }, query: { before } };
-  return send<TriggerFiresResponse>(api, request);
 }
 
 /**

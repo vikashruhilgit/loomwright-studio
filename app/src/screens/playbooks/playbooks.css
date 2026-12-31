@@ -12,9 +12,13 @@
 }
 .pb-tbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--row-height);
+}
+.pb-tbar > .filter-bar {
+  flex: 1 1 480px;
 }
 .pb-spacer {
   flex: 1 1 auto;

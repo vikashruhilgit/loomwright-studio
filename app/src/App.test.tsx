@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe("the shell", () => {
-  it("shows the sidebar's twelve entries: twelve buttons in nav order, Loomwright and Budget & audit with no key, and the Crew group", async () => {
+  it("shows the sidebar's twelve entries: twelve buttons in nav order, Loomwright, Automations and Budget & audit with no key, and the Crew group", async () => {
     await renderApp({ state: "connected", port: 1 });
     const sidebar = within(screen.getByTestId("sidebar"));
     const nav = within(sidebar.getByRole("navigation", { name: "Screens" }));
@@ -46,7 +46,7 @@ describe("the shell", () => {
       "Integrations⌘5",
       "Tasks⌘6",
       "Loomwright",
-      "Automations⌘7",
+      "Automations",
       "Memory⌘9",
       "Budget & audit",
       "Settings⌘,",
@@ -141,8 +141,10 @@ describe("the shell", () => {
       ["screens.integrations", "Screens", "⌘5"],
       ["screens.tasks", "Screens", "⌘6"],
       ["screens.loomwright", "Screens", undefined],
-      ["screens.automations", "Screens", "⌘7"],
-      ["screens.automations.schedule", "Screens", "⌘8"],
+      ["screens.automations", "Screens", undefined],
+      ["screens.automations.playbooks", "Screens", "⌘7"],
+      ["screens.automations.schedules", "Screens", "⌘8"],
+      ["screens.automations.history", "Screens", undefined],
       ["screens.memory", "Screens", "⌘9"],
       ["screens.budget", "Screens", undefined],
       ["screens.settings", "Screens", "⌘,"],

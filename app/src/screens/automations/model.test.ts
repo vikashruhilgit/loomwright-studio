@@ -5,7 +5,6 @@ import type { ConnectorsResponse, PlaybookRun, Trigger } from "../../api/contrac
 import { IDEAS, cronOf, intentOf, isTimed } from "./ideas";
 import type { IdeaDays, SourceId, TimedIdea } from "./ideas";
 import { kindCards } from "./kinds";
-import { parseAutomationsHash } from "./route";
 import { countWords, cronWords, looseTriggers, playbookStatus, startWords, triggerStatus } from "./rows";
 import { sourceStates } from "./sources";
 
@@ -13,21 +12,6 @@ const NOW = new Date(2026, 11, 31, 12, 0);
 const at = (h: number): string => new Date(2026, 11, 31, h, 0).toISOString();
 const run = (o: Partial<PlaybookRun> = {}): PlaybookRun => ({ id: 1, playbook: 1, version: 1, kind: "fire", status: "done", item_ref: null, item_revision: null, tokens: 1, session: null, started: at(8), ended: at(9), ...o });
 const timed = IDEAS.filter(isTimed);
-
-describe("addresses", () => {
-  it.each([
-    ["#/automations", { at: "home" }],
-    ["#/playbooks", { at: "home" }],
-    ["#/schedules", { at: "schedule" }],
-    ["#/automations/table", { at: "table" }],
-    ["#/automations/schedule", { at: "schedule" }],
-    ["#/automations/schedule/5", { at: "schedule", trigger: 5 }],
-    ["#/automations/playbook/12", { at: "playbook", id: 12 }],
-    ["#/automations/playbook", { at: "home" }],
-    ["#/automations/playbook/0", { at: "home" }],
-    ["#/automations/anything/9", { at: "home" }],
-  ])("%s", (hash, route) => expect(parseAutomationsHash(hash)).toEqual(route));
-});
 
 describe("what starts it", () => {
   it.each([

@@ -117,7 +117,6 @@ const SCREEN_KEYS = [
   ["4", "sessions", "Sessions"],
   ["5", "integrations", "Integrations"],
   ["6", "tasks", "Tasks"],
-  ["7", "automations", "Automations"],
   ["9", "memory", "Memory"],
   [",", "settings", "Settings"],
 ] as const;
@@ -138,11 +137,15 @@ test("AC1: ⌘1 to ⌘9 and ⌘, open the screen the sidebar labels, one navigat
     await expect.poll(() => hashes(page), { message: `after ⌘${key}` }).toHaveLength(index + 1);
   }
   expect(await hashes(page)).toEqual(SCREEN_KEYS.map(([, id]) => `#/${id}`));
-  // D326: ⌘8 opens the part of Automations that was its own screen.
+  // D326: ⌘7 and ⌘8 open the tabs of Automations that were screens of their own.
+  await page.keyboard.press("Meta+7");
+  await expect(byId(page, "screen-playbooks")).toBeVisible();
+  await expect(titleOf(page)).toHaveText("Automations");
+  await expect.poll(() => hashOf(page)).toBe("#/automations/playbooks");
   await page.keyboard.press("Meta+8");
   await expect(byId(page, "screen-schedules")).toBeVisible();
   await expect(titleOf(page)).toHaveText("Automations");
-  await expect.poll(() => hashOf(page)).toBe("#/automations/schedule");
+  await expect.poll(() => hashOf(page)).toBe("#/automations/schedules");
   await page.keyboard.press("Meta+,");
   await expect(byId(page, "screen-settings")).toBeVisible();
   // Budget & audit has no key: ⌘0 and ⌘10's first digit open nothing new.
@@ -467,8 +470,6 @@ test("AC5: Playbooks, J / K move the selection across the rows, Enter opens the 
   test.setTimeout(90_000);
   const page = await launch();
   await page.keyboard.press("Meta+7");
-  await byId(page, "screen-automations").getByRole("button", { name: "All details" }).focus();
-  await page.keyboard.press("Enter");
   await expect(byId(page, "screen-playbooks")).toHaveAttribute("data-state", "populated");
   await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
   const opens = byId(page, "playbook-open");

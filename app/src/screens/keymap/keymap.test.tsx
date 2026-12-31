@@ -65,7 +65,7 @@ describe("Go to a screen", () => {
     expect(rows.find((r) => r[0] === "Budget & audit")).toEqual(["Budget & audit", "none", "palette only"]);
     expect(rows.at(-1)?.slice(0, 2)).toEqual(["Settings", "⌘,"]);
     // D326: ⌘8 kept its key when its screen became a part of Automations.
-    expect(rows.find((r) => r[1] === "⌘8")?.[0]).toBe("Automations: Coming up and past");
+    expect(rows.find((r) => r[1] === "⌘8")?.[0]).toBe("Automations: Schedules & triggers");
     expect(rows.some((r) => r[0] === "Keyboard map")).toBe(false);
   });
 

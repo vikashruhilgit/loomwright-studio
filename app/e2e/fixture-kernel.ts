@@ -45,6 +45,7 @@ import type {
   ThreadRenameResponse,
   ThreadStartFreshResponse,
   ThreadSummarizeResponse,
+  AutomationHistoryResponse,
   TriggerFiresResponse,
   ProjectCopiesResponse,
 } from "../src/api/contract";
@@ -208,6 +209,7 @@ const DEFAULT_ROUTES: Partial<Record<RouteKey, FixtureRoute>> = {
   "GET /playbooks/:id/runs": () => ({ status: 200, body: { runs: [], next_before: null } satisfies PlaybookRunsResponse }),
   "GET /playbooks/:id/versions": () => ({ status: 200, body: { versions: [] } satisfies PlaybookVersionsResponse }),
   "GET /schedule": () => ({ status: 200, body: { entries: [] } satisfies ScheduleResponse }),
+  "GET /automations/history": () => ({ status: 200, body: { rows: [], newest: null, next_before: null } satisfies AutomationHistoryResponse }),
   "GET /triggers/:id/fires": () => ({ status: 200, body: { fires: [], next_before: null } satisfies TriggerFiresResponse }),
   "GET /memory": () => ({ status: 200, body: { agents: [], shared: [] } satisfies MemoryTreeResponse }),
   // An empty file at the path asked for (the hash is SHA-256 of the empty text).

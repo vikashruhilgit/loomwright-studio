@@ -108,6 +108,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   // Schedules & triggers.
   "GET /schedule",
   "GET /triggers/:id/fires",
+  "GET /automations/history",
+  "GET /automations/history/:id",
   "POST /triggers/:id/on",
   "POST /triggers/:id/off",
   // Memory.
@@ -257,6 +259,8 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     // Schedules & triggers.
     "GET /schedule": s("GET /schedule"),
     "GET /triggers/:id/fires": s("GET /triggers/:id/fires"),
+    "GET /automations/history": s("GET /automations/history"),
+    "GET /automations/history/:id": s("GET /automations/history/:id"),
     "POST /triggers/:id/on": s("POST /triggers/:id/on"),
     "POST /triggers/:id/off": s("POST /triggers/:id/off"),
     // Memory.

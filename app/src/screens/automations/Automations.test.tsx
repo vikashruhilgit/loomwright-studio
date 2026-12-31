@@ -39,7 +39,7 @@ function mount(given: Partial<Kernel> = {}, routes: Record<string, (req: ApiRequ
   fake.route("GET /playbooks/:id/versions", () => ok({ versions: [] }));
   fake.route("GET /budget/usage", () => ok({ rows: [], limits: [], cap_state: [] }));
   fake.route("GET /schedule", () => ok({ entries: [] }));
-  fake.route("GET /triggers/:id/fires", () => ok({ fires: [], next_before: null }));
+  fake.route("GET /automations/history", () => ok({ rows: [], newest: null, next_before: null }));
   fake.route("POST /automations/drafts", (req) => {
     const body = req.body as { name: string; intent: string };
     const made = playbook(9, { slug: "made", name: body.name, intent: body.intent, status: "draft" });
@@ -85,10 +85,27 @@ afterEach(async () => {
 });
 
 describe("the screen", () => {
-  it("is one entry on ⌘7, ⌘8 is its schedule part, and it answers the two old addresses", () => {
-    expect(automations.nav).toEqual({ label: "Automations", order: 7, shortcut: "⌘7" });
-    expect(automations.parts).toEqual([{ id: "schedule", title: "Coming up and past", hash: "#/automations/schedule", shortcut: "⌘8" }]);
+  it("is one row of the left bar; ⌘7 and ⌘8 open the two old screens' tabs, and it answers their addresses", () => {
+    expect(automations.nav).toEqual({ label: "Automations", order: 7 });
+    expect(automations.parts).toEqual([
+      { id: "playbooks", title: "Playbooks", hash: "#/automations/playbooks", shortcut: "⌘7" },
+      { id: "schedules", title: "Schedules & triggers", hash: "#/automations/schedules", shortcut: "⌘8" },
+      { id: "history", title: "History", hash: "#/automations/history" },
+    ]);
     expect(automations.formerly).toEqual(["playbooks", "schedules"]);
+  });
+
+  it("has four tabs, each a link, with how many there are, and says which one is open, also for a row's own page", async () => {
+    mount({ playbooks: [playbook(1), playbook(2)], triggers: [trigger(5)] });
+    const tabs = await screen.findByRole("navigation", { name: "Automations" });
+    await waitFor(() => expect(within(tabs).getAllByRole("link").map((a) => a.textContent)).toEqual(["Overview", "Playbooks2", "Schedules & triggers1", "History"]));
+    const open = (): (string | null)[] => within(tabs).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.getAttribute("href"));
+    expect(open()).toEqual(["#/automations"]);
+    for (const [hash, tab] of [["#/playbooks", "playbooks"], ["#/schedules", "schedules"], ["#/automations/playbook/1", "playbooks"], ["#/automations/schedule/5", "schedules"], ["#/automations/history/3", "history"]]) {
+      window.location.hash = hash!;
+      await settle();
+      expect(open()).toEqual([`#/automations/${tab}`]);
+    }
   });
 
   it("an empty kernel shows no playbook: only ideas, all off, and nothing is written", async () => {
@@ -122,21 +139,23 @@ describe("the box for Wright", () => {
 
 describe("Yours", () => {
   const mine = (): Partial<Kernel> => ({
-    playbooks: [playbook(1, { name: "Review PRs", trigger_id: 5 }), playbook(2, { name: "Changelog", status: "draft" }), playbook(3, { name: "Scout's rounds", owning_agent: "scout", status: "disabled" })],
+    playbooks: [playbook(1, { name: "Review PRs", trigger_id: 5 }), playbook(2, { name: "Changelog", status: "draft" }), playbook(3, { name: "Scout's rounds", owning_agent: "scout", status: "disabled" }), playbook(4, { name: "Scout's mail", owning_agent: "scout" })],
     triggers: [trigger(5, { kind: "poll", spec: { source: "github.pulls", repos: ["acme/widgets"] }, playbook: "pb-1" }), trigger(6, { text: "Water the plants", kind: "once", spec: { at: "2026-01-01T09:00:00.000Z" } })],
     agents: [agent("wright", { model: "m" }), agent("scout")],
   });
 
-  it("lists every playbook and every start with none, in words, each with its switch", async () => {
+  it("lists what is on or needs the owner, what needs them first, in words, each with its switch", async () => {
     mount(mine());
     expect((await row("playbook-1")).textContent).toContain("When a pull request changes in acme/widgets · Review PRs where I am requested");
-    expect((await row("playbook-3")).textContent).toContain("Scout: ");
+    expect((await row("playbook-4")).textContent).toContain("Scout: ");
     expect((await row("trigger-6")).textContent).toContain("Water the plants");
-    expect(screen.getAllByTestId("automations-row")).toHaveLength(4);
+    // The one that is off is in the Playbooks tab.
+    expect(screen.getAllByTestId("automations-row").map((r) => r.dataset.row)).toEqual(["playbook-2", "playbook-1", "playbook-4", "trigger-6"]);
+    expect(screen.getByRole("button", { name: "All playbooks, 4" })).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Review PRs is on" })).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Changelog is off" })).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Water the plants is on" })).toBeTruthy();
-    expect(screen.getByTestId("automations-count").textContent).toBe("4 automations · 2 on");
+    expect(screen.getByTestId("automations-count").textContent).toBe("5 automations · 3 on");
   });
 
   it("off is sent at once; on is never sent: it shows the approval that waits", async () => {
@@ -149,16 +168,24 @@ describe("Yours", () => {
     await waitFor(() => expect(writes(fake)).toEqual(["POST /playbooks/:id/off"]));
   });
 
+  it("what is turned off here stays until the owner leaves the page", async () => {
+    const { kernel } = mount(mine());
+    await row("playbook-1");
+    kernel.playbooks = kernel.playbooks.map((p) => (p.id === 1 ? { ...p, status: "disabled" } : p));
+    fireEvent.click(screen.getByRole("switch", { name: "Review PRs is on" }));
+    expect(await screen.findByRole("switch", { name: "Review PRs is off" })).toBeTruthy();
+  });
+
   it("a start's switch uses its own route, and one whose moment has passed asks before it fires", async () => {
     const past = trigger(6, { text: "Water the plants", kind: "once", enabled: false });
     const { fake } = mount({ triggers: [past] }, { "POST /triggers/:id/on": (req) => (req.body === undefined ? refuse(409, "needs_confirmation", "past") : ok({})) });
-    await row("trigger-6");
-    fireEvent.click(screen.getByRole("switch", { name: "Water the plants is off" }));
+    window.location.hash = "#/automations/schedules";
+    fireEvent.click(await screen.findByRole("switch", { name: "Water the plants trigger is off" }));
     fireEvent.click(button(await card(), "Turn on and fire now"));
     await waitFor(() => expect(fake.requestsTo("POST /triggers/:id/on").map((r) => r.req.body)).toEqual([undefined, { confirm: true }]));
   });
 
-  it("a row opens that playbook's own page with everything it had, and up comes back to the row", async () => {
+  it("a row opens that playbook's own page with everything it had, and up goes to its row in the Playbooks tab", async () => {
     mount(mine());
     fireEvent.click(within(await row("playbook-1")).getByRole("button"));
     await settle();
@@ -167,45 +194,74 @@ describe("Yours", () => {
     for (const id of [PLAYBOOKS_TEST_IDS.editEnglish, PLAYBOOKS_TEST_IDS.editFields, PLAYBOOKS_TEST_IDS.history, PLAYBOOKS_TEST_IDS.schedulesLink]) expect(within(detail).getByTestId(id), id).toBeTruthy();
     for (const name of [/^Run now/, /^Archive/]) expect(within(detail).getByRole("button", { name })).toBeTruthy();
     expect(within(detail).getByRole("switch", { name: "Review PRs is on" })).toBeTruthy();
-    fireEvent.click(within(detail).getByRole("button", { name: "Automations" }));
+    fireEvent.click(within(detail).getByRole("button", { name: "Playbooks" }));
     await settle();
-    expect(window.location.hash).toBe("#/automations");
-    await waitFor(() => expect((document.activeElement as HTMLElement).dataset.autoOpen).toBe("playbook-1"));
+    expect(window.location.hash).toBe("#/automations/playbooks");
+    await waitFor(() => expect((document.activeElement as HTMLElement).dataset.pbOpen).toBe("1"));
   });
 
-  it("archiving one from its page comes back here and says what happened", async () => {
+  it("archiving one from its page goes up to the list and says what happened", async () => {
     mount(mine());
     fireEvent.click(within(await row("playbook-1")).getByRole("button"));
     await settle();
     fireEvent.click(within(await screen.findByTestId(PLAYBOOKS_TEST_IDS.detail)).getByRole("button", { name: /^Archive/ }));
-    expect((await screen.findByTestId("automations-notice")).textContent).toContain("Review PRs was archived");
+    expect((await screen.findByText(/Review PRs was archived/)).textContent).toContain("its versions and runs kept");
+    expect(window.location.hash).toBe("#/automations/playbooks");
   });
 
-  it("a start's row opens its history, and the two links open all there was on the old screens", async () => {
+  it("a start's row opens its page, and the tabs hold all there was on the old screens", async () => {
     mount(mine());
     fireEvent.click(within(await row("trigger-6")).getByRole("button"));
     await settle();
     expect((await screen.findByTestId(SCHEDULES_TEST_IDS.detailName)).textContent).toContain("Water the plants");
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("button", { name: "Automations" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("button", { name: "Schedules & triggers" }));
     await settle();
+    expect(await screen.findByTestId(SCHEDULES_TEST_IDS.triggers)).toBeTruthy();
+    expect(screen.getByTestId(SCHEDULES_TEST_IDS.timelineEmpty)).toBeTruthy();
+    window.location.hash = "#/automations";
     await row("trigger-6");
-    fireEvent.click(screen.getByRole("button", { name: "All details" }));
+    fireEvent.click(screen.getByRole("button", { name: "All playbooks, 4" }));
     await settle();
     const table = await screen.findByTestId(PLAYBOOKS_TEST_IDS.list);
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Playbook", "Trigger", "Dedupe key", "Priority", "Model", "Mode", "Last run", "Tokens today", "On"]);
     expect(screen.getByTestId("pb-show-archived")).toBeTruthy();
-    window.location.hash = "#/schedules";
-    await settle();
-    expect(await screen.findByTestId(SCHEDULES_TEST_IDS.triggers)).toBeTruthy();
-    expect(screen.getByTestId(SCHEDULES_TEST_IDS.timelineEmpty)).toBeTruthy();
+  });
+
+  it("the Playbooks tab is searched and filtered: on, off, needs you", async () => {
+    mount({ ...mine(), runs: { 4: [{ id: 1, playbook: 4, version: 1, kind: "fire", status: "failed", item_ref: null, item_revision: null, tokens: null, session: 7, started: "2026-12-30T08:00:00Z", ended: "2026-12-30T08:01:00Z" }] } });
+    window.location.hash = "#/automations/playbooks";
+    await screen.findByTestId(PLAYBOOKS_TEST_IDS.list);
+    const shown = (): (string | undefined)[] => [...document.querySelectorAll<HTMLElement>("[data-pb-open]")].map((b) => b.dataset.pbOpen);
+    expect(screen.getByTestId("playbooks-foot").textContent).toBe("4 playbooks. Press one for what it does, its limits, versions and runs.");
+    fireEvent.click(screen.getByRole("button", { name: "On" }));
+    expect(shown()).toEqual(["1", "4"]);
+    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    expect(shown()).toEqual(["2", "3"]);
+    fireEvent.click(screen.getByRole("button", { name: "Needs you" }));
+    await waitFor(() => expect(shown()).toEqual(["2", "4"]));
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a playbook" }), { target: { value: "scout" } });
+    expect(shown()).toEqual(["3", "4"]);
+    expect(screen.getByTestId("playbooks-foot").textContent).toContain("2 of 4 playbooks.");
+  });
+
+  it("a playbook's runs each lead to their session, and the older ones are there on request", async () => {
+    const runs = Array.from({ length: 12 }, (_, i): PlaybookRun => ({ id: 20 - i, playbook: 1, version: 1, kind: "fire", status: "completed", item_ref: null, item_revision: null, tokens: 5, session: 100 + i, started: "2026-12-30T08:00:00Z", ended: "2026-12-30T08:01:00Z" }));
+    mount({ ...mine(), runs: { 1: runs } });
+    window.location.hash = "#/automations/playbook/1";
+    const list = await screen.findByTestId(PLAYBOOKS_TEST_IDS.runs);
+    await waitFor(() => expect(within(list).getAllByTestId(PLAYBOOKS_TEST_IDS.run)).toHaveLength(10));
+    expect(within(list).getByRole("link", { name: "Open session #100" }).getAttribute("href")).toBe("#/sessions/100");
+    fireEvent.click(within(list).getByRole("button", { name: "Show 2 older" }));
+    expect(within(list).getAllByTestId(PLAYBOOKS_TEST_IDS.run)).toHaveLength(12);
   });
 
   it("J and K move between the rows", async () => {
     mount(mine());
-    const first = within(await row("playbook-1")).getByRole("button");
+    const first = within(await row("playbook-2")).getByRole("button");
     first.focus();
     fireEvent.keyDown(first, { key: "j" });
-    expect((document.activeElement as HTMLElement).dataset.autoOpen).toBe("playbook-2");
+    expect((document.activeElement as HTMLElement).dataset.autoOpen).toBe("playbook-1");
     fireEvent.keyDown(document.activeElement!, { key: "k" });
     expect(document.activeElement).toBe(first);
   });

@@ -102,6 +102,11 @@ export function playbookStatus(playbook: PlaybookListing, trigger: Trigger | und
   return plain(next === null ? "On, hasn't run yet" : `Next ${whenLabel(next, now)}`);
 }
 
+/** Whether a playbook waits on the owner: a draft, an enable to approve, or one that is on and isn't working. */
+export function needsOwner(playbook: PlaybookListing, status: RowStatus): boolean {
+  return stateOf(playbook) === "draft" || status.tone === "waits" || (isOn(playbook) && status.tone === "wrong");
+}
+
 /** A row for a start with no playbook of its own (a reminder, a scheduled message). */
 export function triggerStatus(trigger: Trigger, playbookOff: boolean, now: Date): RowStatus {
   if (playbookOff && trigger.enabled) return { text: "Its playbook is off", tone: "waits" };

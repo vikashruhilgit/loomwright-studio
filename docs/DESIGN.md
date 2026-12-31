@@ -150,7 +150,7 @@ D36 adds a GitHub App connect beside the token path; the contract is in [integra
 
 ## Phase 7: GUI v2
 
-> **2026-12-31 ([D326](decisions/D326.md)):** Playbooks and Schedules & triggers are now one page, Automations (`⌘7`), to the picture the owner approved that day. Their screens below are its parts, unchanged: All details, and Coming up and past (`⌘8`).
+> **2026-12-31 ([D326](decisions/D326.md)):** Playbooks and Schedules & triggers are now one page, Automations, to the picture the owner approved that day. It has four tabs: Overview, Playbooks (`⌘7`), Schedules & triggers (`⌘8`) and History. The screens below are in their tabs with everything they do, plus a search and filters; the firing history has its own tab, and one trigger or one past time opens as a page.
 
 Phase 7 builds six screens (Tasks, Playbooks, Schedules & triggers, Memory, Budget & audit and Settings) and a polish pass on Integrations. As D9 requires, the mockup comes before any screen code: `design/mockups/gui-v2.html`, one HTML file with every screen and every designed state, in light and dark. Its screenshots, its token audit and the map from every field to a kernel column or route are in [the evidence folder](evidence/gui-v2-mockup/README.md). Open the file in a browser and use the review strip, or force a view with the URL hash (`#view=tasks-waiting&theme=dark`). The owner approves the design by merging the PR that adds it. Its token block is the verbatim output of `node app/scripts/tokens.mjs`. The mockup adds no route and no code: items 03–09 build the screens to it, and each adds the routes it reads.
 

@@ -284,27 +284,141 @@
   color: var(--ink-secondary);
 }
 
-/* The parts that were the two old screens: the way up, then the screen as it was. */
+/* The tabs: they stay in reach while a long list scrolls under them. */
+.auto-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.auto-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--ground);
+}
+.auto-tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: calc(var(--control-height) + var(--space-1));
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-secondary);
+  text-decoration: none;
+}
+.auto-tabs a:hover {
+  color: var(--ink);
+}
+.auto-tabs a[aria-current] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+.auto-count {
+  color: var(--ink-secondary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
 .auto-crumb {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   flex: none;
-  padding: var(--space-3) var(--space-5) 0;
 }
 .auto-crumb .btn {
   margin-left: calc(var(--space-2) * -1);
 }
-/* A playbook opened in the table has its own way up. */
-.auto-crumb:has(+ .playbooks .pb-crumb) {
-  display: none;
+
+/* The lists of the tabs. */
+.auto-table {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-spacing: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  table-layout: fixed;
 }
-.auto-fill {
+.auto-table th {
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-secondary);
+  font-weight: 400;
+  text-align: left;
+}
+.auto-table td {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+.auto-col-when {
+  width: 124px;
+}
+.auto-col-result {
+  width: 220px;
+}
+.auto-table .badge {
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+}
+.auto-history {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  gap: var(--space-3);
+  min-width: 0;
 }
-.auto-fill > .schedules {
-  flex: 1;
-  height: auto;
+.auto-history p {
+  margin: 0;
+}
+.auto-fire {
+  border-radius: var(--radius-xs);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.auto-fire:hover {
+  color: var(--accent);
+}
+.auto-fold {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.auto-fire-name {
+  color: var(--ink-secondary);
+}
+.auto-fire-facts {
+  grid-template-columns: 88px minmax(0, 1fr);
+}
+.auto-started {
+  display: flex;
+  flex-direction: column;
+}
+.auto-started > li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+}
+.auto-started > li + li {
+  border-top: 1px solid var(--hairline);
+}
+@media (max-width: 1000px) {
+  .auto-col-when {
+    width: 96px;
+  }
+  .auto-col-result {
+    width: 132px;
+  }
 }

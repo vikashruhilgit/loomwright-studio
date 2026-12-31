@@ -1,8 +1,8 @@
 // The Automations page itself (D326), built to the picture the owner approved on 2026-12-31: a box for Wright, "Yours",
 // what can start one, and the ideas.
 //
-// "Yours" is every playbook and every start the kernel lists, each with the switch it had on its old screen and the same
-// kernel routes behind it: off is sent at once, and a playbook goes on only through the approval Wright asks for
+// "Yours" is every playbook and every start of its own that is on or needs the owner, each with the switch it has in its
+// tab and the same kernel routes behind it: off is sent at once, and a playbook goes on only through the approval Wright asks for
 // (invariant 3). A row opens everything else there is to do with it (`route.ts`).
 //
 // Ideas are text (`ideas.ts`). Switching one on makes a draft (`POST /automations/drafts`) that says exactly what the
@@ -34,8 +34,8 @@ import { IDEAS, intentOf, isTimed } from "./ideas";
 import type { EventIdea, IdeaChoice, TimedIdea } from "./ideas";
 import { kindCards } from "./kinds";
 import type { KindId } from "./kinds";
-import { SCHEDULE_HASH, SCHEDULE_NAME, TABLE_HASH, TABLE_NAME, playbookHash, triggerHash } from "./route";
-import { type RowStatus, localZone, looseTriggers, playbookStatus, startWords, triggerName, triggerStatus, whoWords } from "./rows";
+import { PLAYBOOKS_HASH, playbookHash, triggerHash } from "./route";
+import { type RowStatus, localZone, looseTriggers, needsOwner, playbookStatus, startWords, triggerName, triggerStatus, whoWords } from "./rows";
 import { SOURCES, sourceStates } from "./sources";
 import type { SourceState } from "./sources";
 import { useAnswer } from "./useAnswer";
@@ -74,15 +74,7 @@ function ideaNote(idea: TimedIdea | EventIdea, starts: readonly string[] | undef
   return `Connect ${needs.map((id) => (id === "email" ? "email" : SOURCES[id].name)).join(" or ")} first`;
 }
 
-export interface HomeProps {
-  readonly api: StudioBridge;
-  /** What an action on a row's own page just did. */
-  readonly said: Notice | undefined;
-  /** The row the owner came back from: it takes the focus. */
-  readonly focusRow: string | undefined;
-}
-
-export function Home({ api, said, focusRow }: HomeProps) {
+export function Home({ api }: { readonly api: StudioBridge }) {
   const snapshot = useLiveStore(api);
   const playbooksRead = useResource("playbooks", api);
   const triggersRead = useResource("triggers", api);
@@ -105,20 +97,14 @@ export function Home({ api, said, focusRow }: HomeProps) {
   const [text, setText] = useDraft("automations:ask", "");
   const [open, setOpen] = useState<Open | undefined>(undefined);
   const [turnOn, setTurnOn] = useState<number | undefined>(undefined);
-  const [notice, setNotice] = useState<Notice | undefined>(said);
+  /** What was switched here stays on the page until the owner leaves it, so a row never goes from under its switch. */
+  const [touched, setTouched] = useState<readonly string[]>([]);
+  const [notice, setNotice] = useState<Notice | undefined>(undefined);
   const [cardNotice, setCardNotice] = useState<Notice | undefined>(undefined);
   const [pending, setPending] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ readonly id: number; readonly name: string } | undefined>(undefined);
   const [guard] = useState(inFlightGuard);
 
-  // Coming back from a row's own page: the focus is on that row again, once there is one.
-  const owed = useRef(focusRow);
-  const listed = playbooks !== undefined && triggers !== undefined;
-  useEffect(() => {
-    if (!listed || owed.current === undefined) return;
-    root.current?.querySelector<HTMLElement>(`[data-auto-open="${owed.current}"]`)?.focus({ preventScroll: true });
-    owed.current = undefined;
-  }, [listed]);
   // A card that fills the box closes on it: the dialog gives the focus back to what opened it, then the box takes it.
   const focusBox = useRef(false);
   useEffect(() => {
@@ -161,6 +147,7 @@ export function Home({ api, said, focusRow }: HomeProps) {
 
   // ---- the switches ------------------------------------------------------------------------------
   const turnOff = (playbook: PlaybookListing): void => {
+    setTouched((were) => [...were, `p${playbook.id}`]);
     void run(`off:${playbook.id}`, async () => {
       const outcome = await write(api, "/playbooks/:id/off", { id: playbook.id }, undefined, ["playbooks", "triggers"]);
       setNotice(outcome.ok ? undefined : { tone: "danger", text: `Turn off: ${outcome.text}`, report: outcome.failure.report });
@@ -233,6 +220,16 @@ export function Home({ api, said, focusRow }: HomeProps) {
   const now = new Date();
   const error = playbooksRead?.error;
   const loose = looseTriggers(triggers, playbooks ?? []);
+  // Only what is on or needs the owner, what needs them first. The rest is in the tabs.
+  const mine = (playbooks ?? [])
+    .map((p) => {
+      const trigger = triggers?.find((t) => t.id === p.trigger_id);
+      const status = playbookStatus(p, trigger, approvals, lastRuns.get(p.id)?.data, now);
+      return { p, trigger, status, needs: needsOwner(p, status) };
+    })
+    .filter(({ p, needs }) => needs || isOn(p) || turnOn === p.id || touched.includes(`p${p.id}`))
+    .sort((a, b) => Number(b.needs) - Number(a.needs));
+  const looseOn = loose.filter((t) => t.enabled || touched.includes(`t${t.id}`));
   const goTo = (hash: string) => (): void => navigate(hash);
   let yours: ReactNode;
   if (playbooks === undefined) {
@@ -255,13 +252,17 @@ export function Home({ api, said, focusRow }: HomeProps) {
         Nothing yet. Tell Wright what you want, or switch on an idea below.
       </p>
     );
+  } else if (mine.length === 0 && looseOn.length === 0) {
+    yours = (
+      <p className="auto-none" data-testid="automations-quiet">
+        Nothing is on, and nothing needs you.
+      </p>
+    );
   } else {
-    const triggerOf = (p: PlaybookListing): Trigger | undefined => triggers?.find((t) => t.id === p.trigger_id);
     yours = (
       <ul className="auto-box" data-nav-group="" data-testid="automations-yours" aria-labelledby={`${ids}-yours`}>
-        {playbooks.map((p) => {
+        {mine.map(({ p, trigger, status }) => {
           const who = whoWords(p.owning_agent, roster);
-          const trigger = triggerOf(p);
           // The starts haven't been read: say nothing about this one's, not that it has none.
           const words = trigger === undefined && p.trigger_id !== null ? "Its start couldn't be read" : startWords(trigger, now);
           return (
@@ -271,7 +272,7 @@ export function Home({ api, said, focusRow }: HomeProps) {
                   open={`playbook-${p.id}`}
                   words={trigger === undefined && p.trigger_id !== null && triggers === undefined && triggersRead?.error === undefined ? "…" : words}
                   does={`${who === undefined ? "" : `${who}: `}${safeBlock(p.intent).split("\n")[0] ?? ""}`}
-                  status={playbookStatus(p, trigger, approvals, lastRuns.get(p.id)?.data, now)}
+                  status={status}
                   opens={goTo(playbookHash(p.id))}
                   control={<PlaybookSwitch playbook={p} actions={actions} />}
               />
@@ -279,7 +280,7 @@ export function Home({ api, said, focusRow }: HomeProps) {
             </li>
           );
         })}
-        {loose.map((t) => {
+        {looseOn.map((t) => {
           const name = triggerName(t, playbooks);
           return (
             <li key={`t${t.id}`} className="auto-item">
@@ -298,7 +299,10 @@ export function Home({ api, said, focusRow }: HomeProps) {
                       aria-label={`${name} is ${t.enabled ? "on" : "off"}`}
                       aria-busy={pending === `trigger:${t.id}` ? "true" : undefined}
                       disabled={offline || pending !== null}
-                      onClick={() => toggle(t.id, name, !t.enabled, false)}
+                      onClick={() => {
+                        setTouched((were) => [...were, `t${t.id}`]);
+                        toggle(t.id, name, !t.enabled, false);
+                      }}
                     />
                   }
               />
@@ -314,7 +318,7 @@ export function Home({ api, said, focusRow }: HomeProps) {
     <div className="automations" ref={root} data-testid="screen-automations" data-offline={offline ? "true" : undefined}>
       <p className="auto-quiet">When something happens, someone on your team does what you asked for.</p>
       <form className="auto-ask" onSubmit={ask}>
-        <input ref={box} type="text" aria-label="Tell Wright what should happen, and when" placeholder="Tell Wright what should happen, and when" maxLength={4000} value={text} onChange={(event) => setText(event.target.value)} />
+        <input ref={box} className="auto-ask-input" type="text" aria-label="Tell Wright what should happen, and when" placeholder="Tell Wright what should happen, and when" maxLength={4000} value={text} onChange={(event) => setText(event.target.value)} />
         <Button variant="primary" type="submit" disabled={offline} title={offline ? "Needs the kernel" : undefined}>
           Ask Wright
         </Button>
@@ -331,12 +335,11 @@ export function Home({ api, said, focusRow }: HomeProps) {
         <div className="auto-head">
           <h2 id={`${ids}-yours`}>Yours</h2>
           <span className="pb-spacer" />
-          <Button variant="ghost" size="row" onClick={goTo(SCHEDULE_HASH)}>
-            {SCHEDULE_NAME}
-          </Button>
-          <Button variant="ghost" size="row" onClick={goTo(TABLE_HASH)}>
-            {TABLE_NAME}
-          </Button>
+          {playbooks === undefined || playbooks.length === 0 ? null : (
+            <Button variant="ghost" size="row" onClick={goTo(PLAYBOOKS_HASH)}>
+              {`All playbooks, ${playbooks.length}`}
+            </Button>
+          )}
         </div>
         {yours}
         {playbooks !== undefined && triggers === undefined && triggersRead?.error !== undefined ? (

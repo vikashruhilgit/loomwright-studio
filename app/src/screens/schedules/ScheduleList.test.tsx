@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-// Schedules & triggers, the all-triggers parts (phase 7 item 16) against a scripted bridge: the firing history of
-// every trigger as the default pane (merged newest first, its filter and "Load older" without a gap or a repeat), a
-// trigger's own detail one click away and "All triggers" back, the "playbook off: fires are skipped" note, two-line
-// titles that keep their full text as a tooltip, the title bar's count line (`Subtitle`), and the last data kept per
-// bridge so a screen mounted again while the kernel is stopped still shows it. The pure merge is `all-fires.test.ts`.
+// Schedules & triggers against a scripted bridge (phase 7 item 16, D326): the "playbook off: fires are skipped" note, two-line
+// titles that keep their full text as a tooltip, the title bar's count line (`Subtitle`), the search and filters of the
+// list, one trigger's page, and the last data kept per bridge so a screen mounted again while the kernel is stopped still
+// shows it. What fired is `../automations/History.test.tsx`.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ApiRequest, ApiResult, PlaybookListing, ScheduleEntry, StatusBody, Trigger, TriggerFire } from "../../api/contract";
+import type { ApiRequest, ApiResult, PlaybookListing, ScheduleEntry, StatusBody, Trigger } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { SCHEDULES_TEST_IDS as IDS, PLAYBOOK_OFF_TEXT } from "./model";
@@ -91,40 +90,23 @@ function playbook(slug: string, name: string, status = "enabled"): PlaybookListi
   } as PlaybookListing;
 }
 
-let clock = 0;
-function fire(id: number, kind: TriggerFire["kind"] = "trigger_fired", reason: string | null = null): TriggerFire {
-  clock += 1;
-  return { id, kind, at: new Date(Date.now() - (1000 - clock) * 60_000).toISOString(), scheduled_at: null, reason, session_id: null };
-}
-const missed = (id: number, reason: string | null): TriggerFire => fire(id, "trigger_missed", reason);
-
 interface Kernel {
   readonly fake: FakeBridge;
   triggers: Trigger[];
   playbooks: PlaybookListing[];
   entries: ScheduleEntry[];
-  fires: Map<number, TriggerFire[]>;
-  pageSize: number;
   down: boolean;
 }
 
 function createKernel(setup: Partial<Omit<Kernel, "fake" | "down">> = {}): Kernel {
   const fake = fakeBridge();
-  const kernel: Kernel = { fake, triggers: [], playbooks: [], entries: [], fires: new Map(), pageSize: 50, down: false, ...setup };
+  const kernel: Kernel = { fake, triggers: [], playbooks: [], entries: [], down: false, ...setup };
   const answer = (body: () => ApiResult<unknown>) => (): ApiResult<unknown> => (kernel.down ? UNREACHABLE : body());
   fake.route("GET /status", () => ok(STATUS));
   fake.route("GET /triggers", answer(() => ok({ triggers: kernel.triggers })));
   fake.route("GET /playbooks", answer(() => ok({ playbooks: kernel.playbooks })));
   fake.route("GET /schedule", answer(() => ok({ entries: kernel.entries })));
-  fake.route("GET /triggers/:id/fires", (req: ApiRequest) =>
-    answer(() => {
-      const all = kernel.fires.get(Number(req.params?.id)) ?? [];
-      const before = req.query?.before === undefined ? Infinity : Number(req.query.before);
-      const page = all.filter((f) => f.id < before).slice(0, kernel.pageSize);
-      const last = page[page.length - 1];
-      return ok({ fires: page, next_before: page.length === kernel.pageSize && last !== undefined ? String(last.id) : null });
-    })(),
-  );
+  fake.route("GET /automations/history", answer(() => ok({ rows: [], newest: null, next_before: null })));
   return kernel;
 }
 
@@ -145,10 +127,6 @@ async function start(setup: Partial<Omit<Kernel, "fake" | "down">>): Promise<Ker
   return kernel;
 }
 
-const fireReads = (kernel: Kernel) => kernel.fake.requestsTo("GET /triggers/:id/fires").map((r) => r.req);
-const rowsOf = (): HTMLElement[] => screen.getAllByTestId(IDS.allFire);
-const triggerNames = (): (string | null)[] => screen.getAllByTestId(IDS.fireTrigger).map((el) => el.textContent);
-
 /** Four triggers: a poll whose playbook is enabled, one whose playbook is off, one with no playbook, one whose playbook is missing. */
 function mixed(): Partial<Omit<Kernel, "fake" | "down">> {
   return {
@@ -162,135 +140,6 @@ function mixed(): Partial<Omit<Kernel, "fake" | "down">> {
     entries: [entry(1, { playbook: "review-prs", text: "review" }), entry(2, { playbook: "weekly", text: "weekly" }), entry(3, { text: "Friday wrap-up" }), entry(4, { playbook: "gone", text: "orphan" })],
   };
 }
-
-// ---- The default pane is all triggers ------------------------------------------------------------------------------------
-
-describe("the firing history of every trigger", () => {
-  /** Trigger 1 and 3 interleave by id; trigger 2 (playbook off) has two skipped fires; page size 3. */
-  function interleaved(): Partial<Omit<Kernel, "fake" | "down">> {
-    return {
-      ...mixed(),
-      pageSize: 3,
-      fires: new Map([
-        [1, [fire(12), fire(10), fire(8), fire(6), fire(4), fire(2)]],
-        [2, [missed(11, "playbook_not_enabled"), missed(9, "playbook_not_enabled")]],
-        [3, [fire(7), fire(5), fire(3), fire(1)]],
-      ]),
-    };
-  }
-
-  it("the default pane is all triggers and 'All triggers' returns from a trigger's detail", async () => {
-    const kernel = await start(interleaved());
-    await screen.findAllByTestId(IDS.allFire);
-    // No trigger is open: the history is the whole pane's content, with no detail and no way back.
-    expect(screen.queryByTestId(IDS.detail)).toBeNull();
-    expect(screen.queryByTestId(IDS.allTriggers)).toBeNull();
-    expect(screen.getByRole("heading", { level: 3, name: "Firing history" })).toBeTruthy();
-    expect(screen.getAllByTestId(IDS.select).every((b) => b.getAttribute("aria-current") === null)).toBe(true);
-    // Every trigger's first page was read once.
-    expect(fireReads(kernel).map((r) => [r.params?.id, r.query])).toEqual(expect.arrayContaining([[1, undefined], [2, undefined], [3, undefined], [4, undefined]]));
-
-    const select = screen.getAllByTestId(IDS.select)[2] as HTMLElement;
-    fireEvent.click(select);
-    expect((await screen.findByTestId(IDS.detailName)).textContent).toBe("Friday wrap-up");
-    expect(select.getAttribute("aria-current")).toBe("true");
-    await screen.findAllByTestId(IDS.fire);
-    expect(screen.queryByTestId(IDS.allFire)).toBeNull();
-
-    fireEvent.click(screen.getByTestId(IDS.allTriggers));
-    await screen.findAllByTestId(IDS.allFire);
-    expect(screen.queryByTestId(IDS.detail)).toBeNull();
-    expect(screen.queryByTestId(IDS.allTriggers)).toBeNull();
-    expect(select.getAttribute("aria-current")).toBeNull();
-    // Focus goes back to the row that opened the trigger, not to the page.
-    expect(document.activeElement).toBe(select);
-  });
-
-  it("lists every trigger's fires newest first by event id, each row naming its trigger", async () => {
-    await start(interleaved());
-    await screen.findAllByTestId(IDS.allFire);
-    // Page one per trigger: 12 10 8 | 11 9 | 7 5 3; the horizon is the newest of the unfinished triggers' oldest loaded
-    // fires (trigger 1's 8 and trigger 3's 3), so everything down to 8 shows.
-    expect(triggerNames()).toEqual(["Review PRs", "Weekly changelog", "Review PRs", "Weekly changelog", "Review PRs"]);
-    expect(rowsOf().map((r) => r.getAttribute("data-trigger"))).toEqual(["1", "2", "1", "2", "1"]);
-    expect(screen.getByTestId(IDS.table)).toBeTruthy();
-    expect(within(screen.getByTestId(IDS.table)).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["When", "Trigger", "Result"]);
-  });
-
-  it("Load older extends the list without dropping or repeating a fire, down to the last page", async () => {
-    await start(interleaved());
-    await screen.findAllByTestId(IDS.allFire);
-    const shown = () => rowsOf().flatMap((r) => Array(Number(r.getAttribute("data-count"))).fill(r.getAttribute("data-trigger")));
-    expect(screen.getByTestId(IDS.filterAll).textContent).toBe("All · 5+");
-    let guard = 0;
-    while (screen.queryByTestId(IDS.loadOlder) !== null && guard < 10) {
-      const before = shown().length;
-      fireEvent.click(screen.getByTestId(IDS.loadOlder));
-      await waitFor(() => expect(shown().length).toBeGreaterThanOrEqual(before));
-      await waitFor(() => expect((screen.queryByTestId(IDS.loadOlder) as HTMLButtonElement | null)?.disabled ?? false).toBe(false));
-      guard += 1;
-    }
-    expect(screen.queryByTestId(IDS.loadOlder)).toBeNull();
-    // 6 + 2 + 4 fires, each once, in id order: trigger 1 at 12 10 8 6 4 2, trigger 2 at 11 9, trigger 3 at 7 5 3 1.
-    expect(shown()).toEqual(["1", "2", "1", "2", "1", "3", "1", "3", "1", "3", "1", "3"]);
-    expect(screen.getByTestId(IDS.filterAll).textContent).toBe("All · 12");
-    expect(screen.getByTestId(IDS.filterMissed).textContent).toBe("Not fired · 2");
-  });
-
-  it("'All · N' and 'Not fired · N' filter it, and Not fired keeps only the missed rows", async () => {
-    await start(interleaved());
-    await screen.findAllByTestId(IDS.allFire);
-    expect(screen.getByTestId(IDS.filterMissed).textContent).toBe("Not fired · 2+");
-    fireEvent.click(screen.getByTestId(IDS.filterMissed));
-    expect(screen.getByTestId(IDS.filterMissed).getAttribute("aria-pressed")).toBe("true");
-    expect(rowsOf().map((r) => r.getAttribute("data-kind"))).toEqual(["trigger_missed", "trigger_missed"]);
-    fireEvent.click(screen.getByTestId(IDS.filterAll));
-    expect(rowsOf().length).toBeGreaterThan(2);
-  });
-
-  it("folds consecutive repeats of one trigger into one row with a count, never across two triggers", async () => {
-    await start({
-      ...mixed(),
-      fires: new Map([
-        [1, [missed(9, "paused"), missed(7, "paused"), missed(3, "paused")]],
-        [3, [missed(8, "paused"), missed(2, "paused")]],
-      ]),
-    });
-    await screen.findAllByTestId(IDS.allFire);
-    // By id: 9 (trigger 1), 8 (trigger 3), 7 and 3 (trigger 1, back to back, so one row), 2 (trigger 3).
-    expect(rowsOf().map((r) => [r.getAttribute("data-trigger"), r.getAttribute("data-count")])).toEqual([
-      ["1", "1"],
-      ["3", "1"],
-      ["1", "2"],
-      ["3", "1"],
-    ]);
-    expect(rowsOf()[2]?.textContent).toContain("×2");
-  });
-
-  it("a playbook-off trigger's own skipped fires read 'playbook off: fires are skipped' with the code beneath", async () => {
-    await start({ ...mixed(), fires: new Map([[2, [missed(5, "playbook_not_enabled"), missed(4, "playbook_not_enabled"), fire(1)]]]) });
-    await screen.findAllByTestId(IDS.allFire);
-    const skipped = rowsOf().find((r) => r.getAttribute("data-reason") === "playbook_not_enabled") as HTMLElement;
-    expect(skipped.getAttribute("data-count")).toBe("2");
-    expect(within(skipped).getByTestId(IDS.fireBadge).textContent).toBe(PLAYBOOK_OFF_TEXT);
-    expect(within(skipped).getByTestId(IDS.fireReason).textContent).toBe("playbook_not_enabled");
-    expect(within(skipped).getByTestId(IDS.fireTrigger).textContent).toBe("Weekly changelog");
-    // Its own history, one click away, says the same.
-    fireEvent.click(screen.getAllByTestId(IDS.select)[1] as HTMLElement);
-    const own = await screen.findAllByTestId(IDS.fire);
-    expect(within(own[0] as HTMLElement).getByTestId(IDS.fireBadge).textContent).toBe(PLAYBOOK_OFF_TEXT);
-  });
-
-  it("says so when nothing has fired, and when the history cannot be read", async () => {
-    await start(mixed());
-    expect((await screen.findByTestId(IDS.historyEmpty)).textContent).toBe("Nothing has fired or been missed yet.");
-    cleanup();
-    const down = createKernel(mixed());
-    down.down = true;
-    mount(down);
-    expect((await screen.findByTestId(IDS.unknown)).textContent).toContain("Status unknown");
-  });
-});
 
 // ---- A playbook that is off ------------------------------------------------------------------------------------------------
 
@@ -336,6 +185,71 @@ describe("a trigger that is on whose playbook is off", () => {
   });
 });
 
+// ---- The list, and one of them ---------------------------------------------------------------------------------------------
+
+describe("the list", () => {
+  const ids = () => screen.queryAllByTestId(IDS.trigger).map((r) => r.getAttribute("data-id"));
+
+  it("says what each waits for and starts, when it last looked and is next", async () => {
+    await start(mixed());
+    const table = await screen.findByRole("table", { name: "Triggers" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["What it waits for", "Starts", "Last looked", "Next", "On"]);
+    const cells = within(screen.getAllByTestId(IDS.trigger)[2] as HTMLElement).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells[1]).toBe("Friday wrap-up");
+    expect(cells[2]).toBe("Not yet");
+    expect(cells[3]).not.toBe("");
+  });
+
+  it("is searched and filtered: times, events and off", async () => {
+    const setup = mixed();
+    setup.triggers = setup.triggers?.map((t) => (t.id === 4 ? { ...t, enabled: false, next_fire_at: null } : t));
+    await start(setup);
+    await screen.findByTestId(IDS.triggers);
+    fireEvent.click(screen.getByRole("button", { name: "Events" }));
+    expect(ids()).toEqual(["1"]);
+    fireEvent.click(screen.getByRole("button", { name: "Times" }));
+    expect(ids()).toEqual(["2", "3", "4"]);
+    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    expect(ids()).toEqual(["4"]);
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    const find = screen.getByRole("searchbox", { name: "Find a schedule or trigger" });
+    fireEvent.change(find, { target: { value: "weekly CHANGE" } });
+    expect(ids()).toEqual(["2"]);
+    fireEvent.change(find, { target: { value: "nothing like it" } });
+    expect(screen.getByText("No schedule or trigger matches.")).toBeTruthy();
+    fireEvent.keyDown(find, { key: "Escape" });
+    expect(ids()).toHaveLength(4);
+  });
+
+  it("draws fifty at a time", async () => {
+    await start({ triggers: Array.from({ length: 60 }, (_, i) => trigger(i + 1)), entries: [] });
+    await screen.findByTestId(IDS.triggers);
+    expect(ids()).toHaveLength(50);
+    fireEvent.click(screen.getByRole("button", { name: "Show 10 more" }));
+    expect(ids()).toHaveLength(60);
+    expect(screen.queryByRole("button", { name: /more$/ })).toBeNull();
+  });
+
+  it("a row opens all its details, with a link to what it starts, and going up gives the row the focus", async () => {
+    await start(mixed());
+    fireEvent.click((await screen.findAllByTestId(IDS.select))[1] as HTMLElement);
+    const detail = await screen.findByTestId(IDS.detail);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Schedules & triggers" }));
+    for (const label of ["Waits for", "Starts", "Fires on", "Next", "Last time", "Last result", "Owner", "Set up by"]) expect(detail.textContent).toContain(label);
+    expect(within(detail).getByRole("link", { name: "Weekly changelog" }).getAttribute("href")).toBe("#/automations/playbook/1");
+    expect((await screen.findByTestId(IDS.historyEmpty)).textContent).toBe("Nothing has fired yet.");
+    fireEvent.click(screen.getByRole("button", { name: "Schedules & triggers" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId(IDS.select)[1]));
+  });
+
+  it("an entry coming up opens the trigger behind it", async () => {
+    await start(mixed());
+    await screen.findByTestId(IDS.triggers);
+    fireEvent.click(within(screen.getByTestId(IDS.timeline)).getByRole("button", { name: "Friday wrap-up" }));
+    expect((await screen.findByTestId(IDS.detailName)).textContent).toBe("Friday wrap-up");
+  });
+});
+
 // ---- Upcoming · Today and titles ------------------------------------------------------------------------------------------
 
 describe("the upcoming list", () => {
@@ -373,9 +287,9 @@ describe("the upcoming list", () => {
     expect(entryName.textContent).toBe(long);
     expect(entryName.getAttribute("title")).toBe(long);
     expect(entryName.classList.contains("schedules-clamp")).toBe(true);
-    const select = screen.getByTestId(IDS.select);
-    expect(select.getAttribute("title")).toBe(long);
-    expect(select.classList.contains("schedules-clamp")).toBe(true);
+    const starts = within(screen.getByTestId(IDS.trigger)).getByTitle(long);
+    expect(starts.textContent).toBe(long);
+    expect(starts.classList.contains("schedules-clamp")).toBe(true);
   });
 });
 
@@ -419,10 +333,9 @@ describe("the title bar's count line", () => {
 
 describe("when the kernel stops", () => {
   it("a remount while offline still shows the last data", async () => {
-    const kernel = await start({ ...mixed(), fires: new Map([[1, [fire(5), fire(3)]], [3, [missed(4, "paused")]]]) });
-    await screen.findAllByTestId(IDS.allFire);
+    const kernel = await start(mixed());
     const names = screen.getAllByTestId(IDS.entryName).map((e) => e.textContent);
-    const rows = rowsOf().length;
+    const rows = screen.getAllByTestId(IDS.trigger).length;
     expect(names).toHaveLength(4);
     cleanup();
     kernel.down = true;
@@ -431,11 +344,11 @@ describe("when the kernel stops", () => {
     expect(screen.queryByTestId(IDS.unknown)).toBeNull();
     expect(screen.queryByTestId(IDS.loading)).toBeNull();
     expect(screen.getAllByTestId(IDS.entryName).map((e) => e.textContent)).toEqual(names);
-    expect(rowsOf()).toHaveLength(rows);
+    expect(screen.getAllByTestId(IDS.trigger)).toHaveLength(rows);
     await waitFor(() => expect(screen.getByTestId(IDS.summary).textContent).toBe("4 upcoming · 4 triggers on · last known"));
     // It stays after the reads were refused: the rows, the band, every control that needs the kernel off.
     expect(screen.getAllByTestId(IDS.entryName).map((e) => e.textContent)).toEqual(names);
-    expect(rowsOf()).toHaveLength(rows);
+    expect(screen.getAllByTestId(IDS.trigger)).toHaveLength(rows);
     expect(screen.getByTestId(IDS.band)).toBeTruthy();
     for (const sw of screen.getAllByRole("switch")) {
       expect((sw as HTMLButtonElement).disabled).toBe(true);
@@ -470,7 +383,6 @@ describe("when the kernel stops", () => {
     kernel.down = true;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(screen.getByTestId(IDS.band)).toBeTruthy());
-    expect(fireReads(kernel).length).toBeGreaterThan(0);
     kernel.down = false;
     // The next event brings an answer; the band goes and the controls come back.
     kernel.fake.emit({ type: "event", id: 901, at: new Date().toISOString(), kind: "trigger_toggled", session_id: null, task_id: null, payload: {} });

@@ -1,21 +1,24 @@
-// Automations (D326): one page in place of Playbooks and Schedules & triggers. `./Home.tsx` is the page; what those two
-// screens did is unchanged and one press away, in the same components: every detail in a table, what is coming up and
-// what happened, and one playbook or trigger from its row. Their old addresses and ⌘8 still open them here.
-import { useEffect, useState } from "react";
+// Automations (D326): one page in place of Playbooks and Schedules & triggers, with four tabs. Overview (`./Home.tsx`) is
+// the page the owner approved; the two screens are whole in their own tabs, ⌘7 and ⌘8 still open them, and so do their
+// old addresses; History is everything that fired. One playbook, trigger or past fire has an address of its own.
+import { useEffect, useRef, useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { getBridge } from "../../api/bridge";
-import { Crumb } from "../../shell/Crumb";
+import { type Command, commandRegistry } from "../../commands/registry";
 import { useKernelReach, withLastKnown } from "../../shell/last-known";
 import { useResource } from "../../store/react";
 import { navigate } from "../chat/model";
-import type { Notice } from "../playbooks/parts";
-import { PlaybooksScreen } from "../playbooks/PlaybooksScreen";
+import { type CameFrom, PlaybooksScreen, useRowKeys } from "../playbooks/PlaybooksScreen";
 import { PlaybooksSubtitle } from "../playbooks/subtitle";
+import { SCHEDULES_GROUP } from "../schedules/commands";
 import { SchedulesScreen } from "../schedules/SchedulesScreen";
 import { Subtitle as ScheduleSubtitle } from "../schedules/Subtitle";
 import type { ScreenDefinition } from "../types";
+import { FireDetail } from "./FireDetail";
+import { HistoryList } from "./HistoryList";
 import { Home } from "./Home";
-import { HOME_HASH, SCHEDULE_HASH, SCHEDULE_NAME, TABLE_NAME, parseAutomationsHash } from "./route";
+import { Tabs } from "./Tabs";
+import { HISTORY_HASH, HISTORY_NAME, MISSED_HASH, PLAYBOOKS_HASH, PLAYBOOKS_NAME, SCHEDULES_HASH, SCHEDULES_NAME, parseAutomationsHash, triggerHash } from "./route";
 import { countWords } from "./rows";
 import "./automations.css";
 
@@ -31,11 +34,34 @@ function useHash(): string {
 
 const NAME = "Automations";
 
+/** "Show missed fires" is there wherever its fires are listed; Schedules & triggers has its own, beside Refresh. */
+const MISSED: Command = {
+  id: "automations.show-missed",
+  title: "Show missed fires",
+  group: SCHEDULES_GROUP,
+  keywords: ["not fired", "history", "paused", "kill switch", "trigger", "schedule"],
+  run: () => navigate(MISSED_HASH),
+};
+
+function History({ api, missed }: { readonly api: StudioBridge; readonly missed: boolean }) {
+  const triggers = useResource("triggers", api)?.data?.triggers;
+  const playbooks = useResource("playbooks", api)?.data?.playbooks;
+  const { offline } = useKernelReach(api);
+  useEffect(() => commandRegistry.register("automations", [MISSED]), []);
+  const root = useRef<HTMLDivElement>(null);
+  useRowKeys(root);
+  return (
+    <div ref={root} className="automations" data-testid="automations-history" data-offline={offline ? "true" : undefined}>
+      <HistoryList api={api} triggers={triggers} playbooks={playbooks} offline={offline} missed={missed} />
+    </div>
+  );
+}
+
 function Automations() {
   const api = getBridge() as StudioBridge | undefined;
   const hash = useHash();
-  const route = parseAutomationsHash(hash);
-  const [came, setCame] = useState<{ readonly row?: string; readonly said?: Notice }>({});
+  const { tab, id, missed } = parseAutomationsHash(hash);
+  const [came, setCame] = useState<CameFrom | undefined>(undefined);
   if (api === undefined) {
     return (
       <div className="automations" data-testid="screen-automations">
@@ -43,30 +69,35 @@ function Automations() {
       </div>
     );
   }
-  const up = (row?: string, said?: Notice): void => {
-    setCame({ ...(row === undefined ? {} : { row }), ...(said === undefined ? {} : { said }) });
-    navigate(HOME_HASH);
-  };
-  if (route.at === "playbook") {
-    return <PlaybooksScreen key={hash} api={api} opened={{ id: route.id, onUp: (said) => up(`playbook-${route.id}`, said) }} />;
-  }
-  if (route.at === "table") {
-    return (
-      <>
-        <Crumb className="auto-crumb" parent={NAME} current={TABLE_NAME} onBack={() => up()} />
-        <PlaybooksScreen key={hash} api={api} />
-      </>
-    );
-  }
-  if (route.at === "schedule") {
-    return (
-      <div className="auto-fill">
-        <Crumb className="auto-crumb" parent={NAME} current={SCHEDULE_NAME} onBack={() => up(route.trigger === undefined ? undefined : `trigger-${route.trigger}`)} />
-        <SchedulesScreen key={hash} api={api} opened={route.trigger} />
-      </div>
-    );
-  }
-  return <Home api={api} said={came.said} focusRow={came.row} />;
+  let page;
+  if (tab === "playbooks") {
+    page =
+      id === undefined ? (
+        <PlaybooksScreen key="list" api={api} came={came} />
+      ) : (
+        <PlaybooksScreen
+          key={id}
+          api={api}
+          opened={{
+            id,
+            onUp: (notice) => {
+              setCame({ id, ...(notice === undefined ? {} : { notice }) });
+              navigate(PLAYBOOKS_HASH);
+            },
+          }}
+        />
+      );
+  } else if (tab === "schedules") {
+    page = <SchedulesScreen api={api} address={{ id, open: (next) => navigate(next === undefined ? SCHEDULES_HASH : triggerHash(next)) }} />;
+  } else if (tab === "history") {
+    page = id === undefined ? <History key={missed === true ? "missed" : "all"} api={api} missed={missed === true} /> : <FireDetail key={id} api={api} id={id} onUp={() => navigate(HISTORY_HASH)} />;
+  } else page = <Home api={api} />;
+  return (
+    <div className="auto-page">
+      <Tabs api={api} at={tab} />
+      {page}
+    </div>
+  );
 }
 
 function HomeCount({ api }: { readonly api: StudioBridge }) {
@@ -78,18 +109,22 @@ function HomeCount({ api }: { readonly api: StudioBridge }) {
 }
 
 function Subtitle() {
-  const { at } = parseAutomationsHash(useHash());
+  const { tab } = parseAutomationsHash(useHash());
   const api = getBridge() as StudioBridge | undefined;
-  if (at === "schedule") return <ScheduleSubtitle />;
-  if (at !== "home") return <PlaybooksSubtitle />;
-  return api === undefined ? null : <HomeCount api={api} />;
+  if (tab === "schedules") return <ScheduleSubtitle />;
+  if (tab === "playbooks") return <PlaybooksSubtitle />;
+  return api === undefined || tab === "history" ? null : <HomeCount api={api} />;
 }
 
 export const screen: ScreenDefinition = {
   id: "automations",
   title: NAME,
-  nav: { label: NAME, order: 7, shortcut: "⌘7" },
-  parts: [{ id: "schedule", title: SCHEDULE_NAME, hash: SCHEDULE_HASH, shortcut: "⌘8" }],
+  nav: { label: NAME, order: 7 },
+  parts: [
+    { id: "playbooks", title: PLAYBOOKS_NAME, hash: PLAYBOOKS_HASH, shortcut: "⌘7" },
+    { id: "schedules", title: SCHEDULES_NAME, hash: SCHEDULES_HASH, shortcut: "⌘8" },
+    { id: "history", title: HISTORY_NAME, hash: HISTORY_HASH },
+  ],
   formerly: ["playbooks", "schedules"],
   Component: Automations,
   Subtitle,

@@ -202,7 +202,7 @@ Plain words for Studio's parts, and where the owner sees each in the app:
   triggers in Automations.
 - A schedule is a trigger that fires on a repeating time. A wakeup is one timed
   return an agent asked for (kernel_schedule_wakeup) to carry on later. The
-  owner sees both in Automations, under Coming up and past.
+  owner sees both in Automations, under Schedules & triggers.
 - An event is one entry the kernel queues or records: a message, a trigger
   firing, a wakeup coming due, an approval decided, a session ending. The owner
   reads them in the audit log under Budget & audit.

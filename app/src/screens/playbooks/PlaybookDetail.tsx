@@ -20,6 +20,7 @@ import { Icon } from "../../components/icons";
 import type { KernelPolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import { prClaimOf, prClaimText } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import { UsageBadge } from "../../components/UsageBadge";
+import { triggerHash } from "../automations/route";
 import { navigate, when } from "../chat/model";
 import type { WriteOutcome } from "../chat/model";
 import {
@@ -81,8 +82,6 @@ export interface PlaybookDetailProps {
   readonly offNotice: Notice | undefined;
   /** Run now's answer (queued, or the kernel's refusal). */
   readonly runNotice: Notice | undefined;
-  /** The page the crumb goes up to. */
-  readonly parentName?: string;
   readonly onBack: () => void;
   readonly onEdit: () => void;
   readonly onHistory: () => void;
@@ -127,6 +126,7 @@ function PolicyRow({ label, value, setBy, mono = false, note, title }: { readonl
 const READ_RUNS: ReadStep = { action: "Read the playbook's runs", request: "GET /playbooks/:id/runs" };
 
 function RunsSection({ playbookId, runs }: { readonly playbookId: number; readonly runs: Read<readonly PlaybookRun[]> }) {
+  const [all, setAll] = useState(false);
   if (runs.data === undefined) {
     return (
       <section className="pb-block" aria-labelledby="pb-h-runs" data-testid={IDS.runs}>
@@ -135,7 +135,7 @@ function RunsSection({ playbookId, runs }: { readonly playbookId: number; readon
       </section>
     );
   }
-  const shown = runs.data.slice(0, RECENT_RUNS);
+  const shown = all ? runs.data : runs.data.slice(0, RECENT_RUNS);
   return (
     <section className="pb-block" aria-labelledby="pb-h-runs" data-testid={IDS.runs}>
       <h3 id="pb-h-runs">Recent runs</h3>
@@ -166,10 +166,22 @@ function RunsSection({ playbookId, runs }: { readonly playbookId: number; readon
                   {runWhyText(run, when)}
                 </span>
               )}
+              {run.session === null ? null : (
+                <a className="pb-link" href={`#/sessions/${run.session}`} aria-label={`Open session #${run.session}`}>
+                  {`Session #${run.session}`}
+                </a>
+              )}
             </li>
           ))}
         </ul>
       )}
+      {runs.data.length > shown.length ? (
+        <div>
+          <Button variant="ghost" size="row" onClick={() => setAll(true)}>
+            {`Show ${runs.data.length - shown.length} older`}
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -316,7 +328,6 @@ export function PlaybookDetail({
   turnOnOpen,
   offNotice,
   runNotice,
-  parentName = "Playbooks",
   onBack,
   onEdit,
   onHistory,
@@ -336,7 +347,7 @@ export function PlaybookDetail({
   return (
     <div className="pb-split" data-testid={IDS.detail} data-playbook={playbook.id}>
       <div className="pb-main">
-        <PlaybookCrumb parent={parentName} current={safe(playbook.name)} onBack={onBack} />
+        <PlaybookCrumb parent="Playbooks" current={safe(playbook.name)} onBack={onBack} />
         <div className="pb-head">
           <h2>{safe(playbook.name)}</h2>
           <Badge tone={STATE_TONE[state] ?? "neutral"}>{state === "on" ? "on" : state === "draft" ? "draft" : "off"}</Badge>
@@ -415,8 +426,8 @@ export function PlaybookDetail({
           <div className="pb-sech">
             <h3 id="pb-h-trigger">Trigger</h3>
             <span className="pb-spacer" />
-            <Button variant="ghost" size="row" data-testid={IDS.schedulesLink} icon={<Icon name="clock" className="pb-glyph" />} onClick={() => navigate(SCHEDULES_HASH)}>
-              Coming up and past
+            <Button variant="ghost" size="row" data-testid={IDS.schedulesLink} icon={<Icon name="clock" className="pb-glyph" />} onClick={() => navigate(trigger === undefined ? SCHEDULES_HASH : triggerHash(trigger.id))}>
+              Schedules &amp; triggers
             </Button>
           </div>
           <dl className="pb-kv">
