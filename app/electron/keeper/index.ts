@@ -19,7 +19,7 @@ import { createComputerReader, createPowerReader, saysNothing } from "./readings
 import type { PageBattery } from "./readings";
 import { createKernelRun } from "./run";
 import { ALREADY_KEPT, orSay, sayHowItGoes } from "./start";
-import { LOOK_EVERY_MS, createKeeperWatch } from "./watch";
+import { LOOK_EVERY_MS, createKeeperWatch, whyNotNow } from "./watch";
 import { KERNEL_ARGS, STUDIO_LINUX, WSL_ENV, hasLinux, installerRuns, kernelAnswers, studiosLinux, wslExe } from "./windows";
 
 /** What Studio is started with to be the keeper. A plain word and no option: the packaged app refuses those (D244). */
@@ -48,13 +48,6 @@ function startKeeper(): ChildProcess {
   return child;
 }
 
-/** Why the app may not start a keeper by itself now. What isn't known is a reason too: it is looked at again in a moment. */
-async function whyNotNow(goneMs: number): Promise<string | undefined> {
-  if ((await studiosLinux()).state !== "whole") return "Windows doesn't list Studio's Linux as ready";
-  if (await mayBeAtWork(keeperDir(), goneMs)) return "an update of the kernel was cut off, and may still be at work";
-  return (await installerRuns()) === false ? undefined : "Studio may be being installed or uninstalled";
-}
-
 export interface OwnKeeper {
   /** Called once Studio's Linux is there. From then on the app looks after the keeper. */
   start(): void;
@@ -70,7 +63,15 @@ export function createOwnKeeper(): OwnKeeper {
   let timer: NodeJS.Timeout | undefined;
   const start = (): void => void (mine = startKeeper());
   const runs = (): boolean => mine?.pid !== undefined && mine.exitCode === null && mine.signalCode === null;
-  const watch = createKeeperWatch({ gone: async () => !runs() && (await noKeeper(keeperDir())), held: whyNotNow, start, log: appSays });
+  const held = async (goneMs: number): Promise<string | undefined> =>
+    whyNotNow({ linux: (await studiosLinux()).state, installer: await installerRuns(), cutOff: await mayBeAtWork(keeperDir(), goneMs) }, goneMs);
+  const startAgain = (): void => {
+    start();
+    mine?.once("exit", (code) => {
+      if (code === ALREADY_KEPT) watch.kept();
+    });
+  };
+  const watch = createKeeperWatch({ gone: async () => !runs() && (await noKeeper(keeperDir())), held, start: startAgain, log: appSays });
   return {
     start: () => {
       start();

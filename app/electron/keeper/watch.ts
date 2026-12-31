@@ -10,10 +10,31 @@ export const WAITS_MS = [30_000, 2 * 60_000, 5 * 60_000, 15 * 60_000, 30 * 60_00
 /** A keeper that was there for so long worked, and the next one that ends is a new case. */
 export const STEADY_MS = 10 * 60_000;
 
+/** Another keeper turned out to be there, only without a door yet. It may wait for Windows for long. */
+export const KEPT_MS = 5 * 60_000;
+/** After this long without an answer from Windows a keeper is started all the same. It looks for itself whether it can run. */
+export const UNSURE_MS = 5 * 60_000;
+
+/** What Windows says of the PC now. Undefined: no answer. */
+export interface Around {
+  readonly linux: "none" | "whole" | "half" | "unknown";
+  readonly installer: boolean | undefined;
+  /** An update of the kernel was cut off, and its script may still be at work. */
+  readonly cutOff: boolean;
+}
+
+/** Why the app may not start a keeper by itself now, in words for the log. `goneMs` is how long none has been there. */
+export function whyNotNow({ linux, installer, cutOff }: Around, goneMs: number): string | undefined {
+  if (cutOff) return "an update of the kernel was cut off, and may still be at work";
+  if (installer === true) return "Studio is being installed or uninstalled";
+  if (linux === "none" || linux === "half") return "Windows doesn't list Studio's Linux as ready";
+  return (linux === "unknown" || installer === undefined) && goneMs < UNSURE_MS ? "Windows doesn't answer" : undefined;
+}
+
 export interface KeeperWatchDeps {
   /** Whether no keeper is there. "Not known" is false. */
   readonly gone: () => Promise<boolean>;
-  /** Why none may be started now, in words for the log. `goneMs` is how long none has been there. */
+  /** `whyNotNow`, with what is around now. */
   readonly held: (goneMs: number) => Promise<string | undefined>;
   readonly start: () => void;
   readonly log: (line: string) => void;
@@ -22,6 +43,8 @@ export interface KeeperWatchDeps {
 
 export interface KeeperWatch {
   look(): Promise<void>;
+  /** The one that this started found another there. */
+  kept(): void;
   /** The owner opened Studio again: it is tried anew. */
   opened(): void;
   /** Studio quits. None is started any more, also by a look that has begun. */
@@ -31,7 +54,9 @@ export interface KeeperWatch {
 export function createKeeperWatch({ gone, held, start, log, now = Date.now }: KeeperWatchDeps): KeeperWatch {
   let looking = false;
   let stopped = false;
-  let goneSince: number | undefined;
+  /** How long none has been there while the PC was awake: during sleep nothing else gets on either. */
+  let goneMs = 0;
+  let lookedAt: number | undefined;
   let thereSince: number | undefined;
   let starts = 0;
   let nextAt = 0;
@@ -45,7 +70,8 @@ export function createKeeperWatch({ gone, held, start, log, now = Date.now }: Ke
 
   const once = async (): Promise<void> => {
     if (!(await gone())) {
-      goneSince = undefined;
+      goneMs = 0;
+      lookedAt = undefined;
       thereSince ??= now();
       if (now() - thereSince >= STEADY_MS) {
         starts = nextAt = 0;
@@ -54,17 +80,18 @@ export function createKeeperWatch({ gone, held, start, log, now = Date.now }: Ke
       return;
     }
     thereSince = undefined;
-    goneSince ??= now();
-    if (now() - goneSince < GONE_FOR_MS || now() < nextAt) return;
+    goneMs += Math.max(0, Math.min(now() - (lookedAt ?? now()), 2 * LOOK_EVERY_MS));
+    lookedAt = now();
+    if (goneMs < GONE_FOR_MS || now() < nextAt) return;
     const wait = WAITS_MS[starts];
     if (wait === undefined) return say("the keeper ended each time, so it is not started again by itself. Opening Studio tries once more");
-    const why = await held(now() - goneSince);
+    const why = await held(goneMs);
     if (stopped) return;
-    if (why !== undefined) return say(`no keeper runs, and none is started now: ${why}`);
+    if (why !== undefined) return say(`no keeper answers, and none is started now: ${why}`);
     starts++;
     nextAt = now() + wait;
-    goneSince = undefined;
-    say(`no keeper runs, so it is started again (${starts} of ${WAITS_MS.length})`);
+    goneMs = 0;
+    say(`no keeper answers, so one is started (${starts} of ${WAITS_MS.length})`);
     start();
   };
 
@@ -79,6 +106,10 @@ export function createKeeperWatch({ gone, held, start, log, now = Date.now }: Ke
       } finally {
         looking = false;
       }
+    },
+    kept: () => {
+      starts = Math.max(0, starts - 1);
+      nextAt = now() + KEPT_MS;
     },
     opened: () => {
       starts = nextAt = 0;

@@ -20,7 +20,7 @@ import { createComputerReader, createPowerReader } from "./readings";
 import { END_WITHIN_MS, READY_WITHIN_MS, REST_ANSWER_MS, START_EVERY_MS, createKernelRun } from "./run";
 import type { KernelProcess, RunDeps } from "./run";
 import { ALREADY_KEPT, orSay, sayHowItGoes } from "./start";
-import { GONE_FOR_MS, LOOK_EVERY_MS, STEADY_MS, WAITS_MS, createKeeperWatch } from "./watch";
+import { GONE_FOR_MS, KEPT_MS, LOOK_EVERY_MS, STEADY_MS, UNSURE_MS, WAITS_MS, createKeeperWatch, whyNotNow } from "./watch";
 import { installerIn, kernelAnswers, linuxIn } from "./windows";
 
 let dir: string;
@@ -536,8 +536,10 @@ describe("a keeper that fails on its way", () => {
 describe("whether a keeper is there", () => {
   it("is not, without a door, with a damaged one, and with one that nothing listens behind", async () => {
     expect(await noKeeper(dir)).toBe(true);
-    writeFileSync(join(dir, DOOR_FILENAME), "{ha");
-    expect(await noKeeper(dir)).toBe(true);
+    for (const text of ["{ha", "", "null", '{"name":""}']) {
+      writeFileSync(join(dir, DOOR_FILENAME), text);
+      expect(await noKeeper(dir)).toBe(true);
+    }
     writeFileSync(join(dir, DOOR_FILENAME), JSON.stringify({ name: join(dir, "nobody.sock"), code: "x" }));
     expect(await noKeeper(dir)).toBe(true);
     const door = await openDoor(dir, () => ({ state: "starting" }));
@@ -583,7 +585,7 @@ describe("the app looks after its keeper", () => {
     const ended = time;
     await passes(watch, 60_000);
     expect(starts).toEqual([ended + GONE_FOR_MS]);
-    expect(logged).toEqual([`no keeper runs, so it is started again (1 of ${WAITS_MS.length})`]);
+    expect(logged).toEqual([`no keeper answers, so one is started (1 of ${WAITS_MS.length})`]);
   });
 
   it("doesn't take a short moment without one for its end", async () => {
@@ -641,7 +643,7 @@ describe("the app looks after its keeper", () => {
     why = "Studio may be being installed or uninstalled";
     await passes(watch, 5 * 60_000);
     expect(starts).toEqual([]);
-    expect(logged).toEqual([`no keeper runs, and none is started now: ${why}`]);
+    expect(logged).toEqual([`no keeper answers, and none is started now: ${why}`]);
     why = undefined;
     await watch.look();
     expect(starts).toHaveLength(1);
@@ -662,6 +664,42 @@ describe("the app looks after its keeper", () => {
     await looking;
     await passes(watch, 60_000);
     expect(starts).toEqual([]);
+  });
+});
+
+describe("the app looks after its keeper, in odd cases", () => {
+  it("doesn't count the time the PC slept", async () => {
+    let time = 0;
+    const gone: number[] = [];
+    const watch = createKeeperWatch({ gone: async () => true, held: async (ms) => (gone.push(ms), "no"), start: () => undefined, log, now: () => time });
+    for (const ms of [0, 5_000, 5_000, 3_600_000]) {
+      time += ms;
+      await watch.look();
+    }
+    expect(gone).toEqual([10_000, 10_000 + 2 * LOOK_EVERY_MS]);
+  });
+
+  it("leaves one that has no door yet alone, and doesn't count it", async () => {
+    let time = 0;
+    const starts: number[] = [];
+    const watch = createKeeperWatch({ gone: async () => true, held: async () => undefined, start: () => (starts.push(time), watch.kept()), log, now: () => time });
+    for (; time < 2 * 60 * 60_000; time += LOOK_EVERY_MS) await watch.look();
+    expect(starts.length).toBeGreaterThan(WAITS_MS.length);
+    starts.slice(1).forEach((at, i) => expect(at - starts[i]!).toBeGreaterThanOrEqual(KEPT_MS));
+  });
+
+  const fine = { linux: "whole", installer: false, cutOff: false } as const;
+  it.each([
+    ["all is well", {}, 0, false],
+    ["an installer runs", { installer: true }, UNSURE_MS * 10, true],
+    ["an update was cut off", { cutOff: true }, 0, true],
+    ["Linux isn't there", { linux: "none" }, UNSURE_MS * 10, true],
+    ["Linux is half in", { linux: "half" }, UNSURE_MS * 10, true],
+    ["Windows doesn't answer about Linux", { linux: "unknown" }, 0, true],
+    ["Windows doesn't answer about installers", { installer: undefined }, 0, true],
+    ["Windows never answers", { linux: "unknown", installer: undefined }, UNSURE_MS, false],
+  ] as const)("when %s", (_what, around, goneMs, held) => {
+    expect(whyNotNow({ ...fine, ...around }, goneMs) !== undefined).toBe(held);
   });
 });
 

@@ -88,14 +88,15 @@ async function askDoor(dir: string, word: DoorWord): Promise<Record<string, unkn
  * that made it. A keeper that is only slow to answer is there, and so is one that can't be asked.
  */
 export async function noKeeper(dir: string): Promise<boolean> {
-  let name: unknown;
+  let door: { name?: unknown } | null;
   try {
-    ({ name } = JSON.parse(await readFile(join(dir, DOOR_FILENAME), "utf8")) as { name?: unknown });
+    door = JSON.parse(await readFile(join(dir, DOOR_FILENAME), "utf8")) as typeof door;
   } catch (err) {
     // A damaged file leads to no keeper.
     return err instanceof SyntaxError || (err as { code?: string }).code === "ENOENT";
   }
-  if (typeof name !== "string") return true;
+  const name = door?.name;
+  if (typeof name !== "string" || name === "") return true;
   return new Promise((done) => {
     const socket = connect(name);
     const settle = (none: boolean): void => {

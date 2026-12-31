@@ -87,11 +87,12 @@ async function check() {
   const said = () => readFileSync(LOG, "utf8");
   expect("the log says that Studio started the keeper", said().includes(`app: the keeper is started (process ${keptBy})`), true);
   endHard(keptBy);
+  // Studio starts another after 10 seconds, so the next kernel may already be there.
   await step("the log says how it ended", 20, () => until(() => said().includes(`app: the keeper with process ${keptBy} ended (1)`)));
-  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) === ""));
+  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) !== fresh.pid));
   // Studio is still open, and nobody but Studio starts one here.
   const first = await step("Studio starts a keeper again by itself", 120, () => running(fresh.pid));
-  expect("the log says so", said().includes("app: no keeper runs, so it is started again (1 of"), true);
+  expect("the log says so", said().includes("app: no keeper answers, so one is started (1 of"), true);
   expect("the key saved just before is there", await hasKey(first), true);
   expect("with the same token", first.token === fresh.token, true);
 

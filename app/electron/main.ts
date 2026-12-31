@@ -626,6 +626,7 @@ async function main(): Promise<void> {
     return created;
   };
   const showWindow = (): void => {
+    keeper?.opened();
     if (window === undefined) createWindow();
     else if (shows) {
       // Windows shows a minimised window without opening it.
@@ -645,7 +646,6 @@ async function main(): Promise<void> {
   if (WINDOWS) {
     links.open(linkIn(process.argv));
     app.on("second-instance", (_event, argv) => {
-      keeper?.opened();
       showWindow();
       links.open(linkIn(argv));
     });
