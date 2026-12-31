@@ -220,9 +220,18 @@ async function kernel() {
   expect("the owner's own link still works", (await api("GET", link)).status, 200);
   running.close();
   expect("the kernel stops cleanly", await step("the kernel stops", 30, () => running.ended), 0);
-  const waits = (address) => `import socket\nfor kind, at in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET, "0.0.0.0")):\n  s = socket.socket(kind); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n  try: s.bind((at, ${address})); s.listen(); print("waits")\n  except OSError as err: print(err.strerror)`;
-  expect("a session can wait at a port of its own", await closed("studio-work", ["python3", "-c", waits(0)]), "waits\nwaits");
-  expect("and not at the kernel's, now that it is gone", await closed("studio-work", ["python3", "-c", waits(port)]), "Address already in use\nAddress already in use");
+  const waits = `import socket, sys
+for at in ("127.0.0.1", "0.0.0.0"):
+  s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+  try: s.bind((at, int(sys.argv[1]))); s.listen(); print("waits")
+  except OSError as err: print(err.strerror)`;
+  const session = ["/opt/studio/closed", "studio-work", "python3", "-c", waits];
+  expect("a session can wait at a port of its own", await root([...session, "0"]), "waits\nwaits");
+  // Outside Windows each command here has a list of programs of its own, and what holds the port ends with it. So there
+  // the port is opened and tried in one.
+  const its = "import socket; print(socket.socket(fileno=200).getsockname()[1])";
+  const held = WINDOWS ? [...session, String(port)] : ["bash", "-c", 'port=$(/opt/studio/closed --port studio python3 -c "$0"); exec "$@" "$port"', its, ...session];
+  expect("and not at the kernel's, now that it is gone", await root(held), "Address already in use\nAddress already in use");
 }
 
 /** On Linux: that `closed` takes the socket away and nothing else. Windows needs none for this. */

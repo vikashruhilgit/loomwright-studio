@@ -2,9 +2,11 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 
 function open(path: string, flags: number): number {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | flags);
-  if (fstatSync(fd).isFile()) return fd;
+  const st = fstatSync(fd);
+  if (st.isFile()) return fd;
   closeSync(fd);
-  throw new Error(`${path} isn't a plain file`);
+  // For a folder, what reading one says.
+  throw Object.assign(new Error(`${path} isn't a plain file`), st.isDirectory() ? { code: "EISDIR" } : {});
 }
 
 function textOf(path: string, fd: number, max: number): string {
