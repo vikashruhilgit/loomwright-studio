@@ -7,6 +7,7 @@ export async function keptTabsState(sites: SignedInSites): Promise<KeptTabsState
   const { ready, saved } = await sites.look();
   const never = sites.neverHere();
   const locked = sites.locked();
+  // Hidden only where the owner can unlock: with nothing saved there is no lock to open, and the line is the way to undo it (D325).
   return { ready, saved, locked, waiting: sites.waiting(), sites: sites.sites(), ...(never.length > 0 && !(saved && locked) ? { never } : {}) };
 }
 
