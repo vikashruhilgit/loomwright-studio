@@ -12,9 +12,13 @@
 }
 .pb-tbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--row-height);
+}
+.pb-tbar > .filter-bar {
+  flex: 1 1 480px;
 }
 .pb-spacer {
   flex: 1 1 auto;
@@ -95,7 +99,14 @@
   background: var(--ok-soft);
   color: var(--ok);
 }
-/* A status line with no message holds its height, so the line appearing moves nothing. */
+/* With no message the line takes no room at all; it stays in the page, so a screen reader hears what it says next. */
+.pb-status-line:empty {
+  position: absolute;
+  min-height: 0;
+}
+.pb-raw {
+  display: block;
+}
 .pb-status-line {
   min-height: var(--type-body-line);
   margin: 0;
@@ -219,6 +230,17 @@
 }
 .pb-table .pb-c-trigger {
   width: 108px;
+}
+/* A page's address can be 300 characters long: that row stays as low as the others, and the whole address is in the detail. */
+.pb-start[data-watch] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.pb-table .pb-look-failed {
+  display: block;
+  color: var(--danger);
 }
 .pb-table .pb-c-dedupe {
   width: 112px;

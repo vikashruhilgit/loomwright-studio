@@ -1,21 +1,15 @@
-// Schedules' view model: the reasons, the grouping of repeats, the paging of the
-// history, names and specs, times, the feed's kinds and the toggle's outcomes.
+// Schedules' view model: the reasons, names and specs, times, the feed's kinds and the toggle's outcomes.
 import { describe, expect, it } from "vitest";
 import type { PlaybookListing, ScheduleEntry, Trigger, TriggerFire, TriggerFiresResponse } from "../../api/contract";
 import {
   SCHEDULES_TEST_IDS,
-  appendOlderPage,
-  countFires,
   entryName,
-  filterGroups,
   fireTime,
   fireView,
-  groupFires,
   iconOf,
   isPlaybookOff,
   isScheduleKind,
   linksToIntegrations,
-  mergeFirstPage,
   newestScheduleEventId,
   nextRead,
   reasonView,
@@ -31,7 +25,7 @@ import {
   wakeupNote,
   whenLabel,
 } from "./model";
-import type { History, Reply } from "./model";
+import type { Reply } from "./model";
 
 let at = 0;
 function fire(id: number, kind: TriggerFire["kind"], reason: string | null = null): TriggerFire {
@@ -90,105 +84,6 @@ describe("the reasons a fire did not happen", () => {
     expect(linksToIntegrations({ kind: "trigger_missed", reason: "source_error" })).toBe(false);
     expect(linksToIntegrations({ kind: "trigger_fired", reason: "connector_missing" })).toBe(false);
     expect(linksToIntegrations({ kind: "trigger_missed", reason: null })).toBe(false);
-  });
-});
-
-// ---- Repeats -----------------------------------------------------------------------------------------------
-
-describe("repeats are grouped", () => {
-  it("folds consecutive rows of one kind and reason into one group with a count and the first and last fire", () => {
-    const groups = groupFires([missed(9, "paused"), missed(8, "paused"), missed(7, "paused"), fired(6), missed(5, "paused")]);
-    expect(groups.map((g) => [g.kind, g.reason, g.count])).toEqual([
-      ["trigger_missed", "paused", 3],
-      ["trigger_fired", null, 1],
-      ["trigger_missed", "paused", 1],
-    ]);
-    expect(groups[0]?.newest.id).toBe(9);
-    expect(groups[0]?.oldest.id).toBe(7);
-  });
-
-  it("does not merge two missed reasons, or a fired row with a missed one", () => {
-    const groups = groupFires([missed(4, "paused"), missed(3, "kill_switch"), fired(2), missed(1, "kill_switch")]);
-    expect(groups.map((g) => g.count)).toEqual([1, 1, 1, 1]);
-  });
-
-  it("returns fewer groups than rows when there are repeats (a pin: the grouping is not the identity)", () => {
-    const rows = [missed(3, "paused"), missed(2, "paused"), missed(1, "paused")];
-    expect(groupFires(rows)).toHaveLength(1);
-    expect(groupFires(rows)).not.toHaveLength(rows.length);
-  });
-
-  it("keys a group by its oldest fire, so a newer fire joining it keeps the key", () => {
-    const before = groupFires([missed(7, "paused"), missed(6, "paused")]);
-    const after = groupFires([missed(8, "paused"), missed(7, "paused"), missed(6, "paused")]);
-    expect(after[0]?.key).toBe(before[0]?.key);
-    expect(after[0]?.count).toBe(3);
-  });
-
-  it("is empty for no fires", () => {
-    expect(groupFires([])).toEqual([]);
-  });
-
-  it("filters to the missed groups, counting fires and not groups", () => {
-    const fires = [missed(5, "paused"), missed(4, "paused"), fired(3), missed(2, "rate_limited")];
-    const groups = groupFires(fires);
-    expect(filterGroups(groups, "all")).toHaveLength(3);
-    expect(filterGroups(groups, "missed").map((g) => g.reason)).toEqual(["paused", "rate_limited"]);
-    expect(countFires(fires, "all")).toBe(4);
-    expect(countFires(fires, "missed")).toBe(3);
-  });
-});
-
-// ---- Paging -----------------------------------------------------------------------------------------------
-
-describe("paging the history", () => {
-  it("a first page is the history, with the page's cursor", () => {
-    const h = mergeFirstPage(undefined, page([fired(3), fired(2)], "2"));
-    expect(h.fires.map((f) => f.id)).toEqual([3, 2]);
-    expect(h.cursor).toBe("2");
-  });
-
-  it("an older page follows the loaded fires and replaces the cursor; the last page's cursor is null", () => {
-    const first: History = { fires: [fired(5), fired(4)], cursor: "4" };
-    const second = appendOlderPage(first, page([fired(3), fired(2)], "2"));
-    expect(second.fires.map((f) => f.id)).toEqual([5, 4, 3, 2]);
-    expect(second.cursor).toBe("2");
-    const last = appendOlderPage(second, page([fired(1)], null));
-    expect(last.fires.map((f) => f.id)).toEqual([5, 4, 3, 2, 1]);
-    expect(last.cursor).toBeNull();
-  });
-
-  it("does not add a fire twice when a page overlaps the loaded ones", () => {
-    const first: History = { fires: [fired(5), fired(4)], cursor: "4" };
-    expect(appendOlderPage(first, page([fired(4), fired(3)], null)).fires.map((f) => f.id)).toEqual([5, 4, 3]);
-  });
-
-  it("a refetch of the first page keeps the older pages that were loaded, and their cursor", () => {
-    const loaded: History = { fires: [fired(6), fired(5), fired(4), fired(3)], cursor: "3" };
-    const merged = mergeFirstPage(loaded, page([fired(7), fired(6)], "6"));
-    expect(merged.fires.map((f) => f.id)).toEqual([7, 6, 5, 4, 3]);
-    expect(merged.cursor).toBe("3");
-  });
-
-  it("a refetch that touches nothing loaded restarts from the fresh page: a gap would hide fires", () => {
-    const loaded: History = { fires: [fired(6), fired(5)], cursor: "5" };
-    const merged = mergeFirstPage(loaded, page([fired(20), fired(19)], "19"));
-    expect(merged.fires.map((f) => f.id)).toEqual([20, 19]);
-    expect(merged.cursor).toBe("19");
-  });
-
-  it("a refetch that now holds the whole history has no cursor, and drops nothing", () => {
-    const loaded: History = { fires: [fired(3), fired(2), fired(1)], cursor: null };
-    const merged = mergeFirstPage(loaded, page([fired(4), fired(3), fired(2), fired(1)], null));
-    expect(merged.fires.map((f) => f.id)).toEqual([4, 3, 2, 1]);
-    expect(merged.cursor).toBeNull();
-  });
-
-  it("reads a malformed page as no fires, never a throw", () => {
-    const bad = { fires: "nope", next_before: 7 } as unknown as TriggerFiresResponse;
-    expect(mergeFirstPage(undefined, bad)).toEqual({ fires: [], cursor: null });
-    const junk = { fires: [null, 4, { id: "x" }, fired(2)], next_before: null } as unknown as TriggerFiresResponse;
-    expect(mergeFirstPage(undefined, junk).fires.map((f) => f.id)).toEqual([2]);
   });
 });
 

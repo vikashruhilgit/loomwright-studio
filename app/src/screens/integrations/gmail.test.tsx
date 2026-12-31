@@ -83,6 +83,8 @@ async function start(mcp: McpConnection[] = [], roster?: RosterEntry[], kept: Mc
   await mountScreen(kernel);
   fireEvent.click(screen.getByTestId(IDS.rowGmail));
   await waitFor(() => expect(screen.getByTestId(IDS.mcp).getAttribute("data-state")).not.toBe("loading"));
+  // D320: with no account the pane asks which service first.
+  if (screen.queryByTestId(IDS.emailChooseGmail) !== null) fireEvent.click(screen.getByTestId(IDS.emailChooseGmail));
   return started;
 }
 
@@ -262,9 +264,10 @@ describe("a setup that is not finished (D226)", () => {
     expect(requests(kernel, REMOVE)).toEqual([]);
     click(IDS.gmailRemove);
     confirmRemove();
-    await waitFor(() => expect(screen.getByTestId(IDS.mcpConnect)).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId(IDS.emailChoose)).toBeTruthy());
     expect(requests(kernel, REMOVE)).toHaveLength(1);
     expect(screen.getByTestId(IDS.rowGmail).textContent).toContain("Not connected");
+    click(IDS.emailChooseGmail);
     click(IDS.mcpConnect);
     await waitFor(() => expect(step()).toBe("1"));
     expect(addressField().value).toBe("");
@@ -350,7 +353,7 @@ describe("a setup that is not finished (D226)", () => {
     kernel.fake.route(SETUP, () => refused(500, { error: "keychain_failed" }));
     await mountScreen(kernel);
     fireEvent.click(await screen.findByTestId(IDS.rowGmail));
-    await waitFor(() => expect(screen.getByTestId(IDS.mcpConnect)).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId(IDS.emailChoose)).toBeTruthy());
     expect(screen.getByTestId(IDS.rowGmail).textContent).toContain("Not connected");
   });
 });
@@ -445,7 +448,7 @@ describe("connected", () => {
     click(IDS.mcpDisconnect);
     expect(screen.getByRole("alertdialog").textContent).toContain("Drafts already in your mailbox stay there.");
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
-    await waitFor(() => expect(screen.getByTestId(IDS.mcpConnect)).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId(IDS.emailChoose)).toBeTruthy());
     expect(screen.queryByText(/Google couldn't be told/) === null).toBe(told);
   });
 });

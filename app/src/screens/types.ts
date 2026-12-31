@@ -10,6 +10,10 @@ export interface ScreenDefinition {
   readonly title: string;
   /** A sidebar entry, in `order`; a screen without one is reached only by route (a deep link, the palette). */
   readonly nav?: { readonly label: string; readonly order: number; readonly shortcut?: string };
+  /** Parts of this screen with a command of their own, in the palette and on the keyboard map. */
+  readonly parts?: readonly { readonly id: string; readonly title: string; readonly hash: string; readonly shortcut?: string }[];
+  /** Screens this one replaced: an old link to one opens this. */
+  readonly formerly?: readonly string[];
   readonly Component: ComponentType;
   /** A sidebar group the screen owns, shown after the entries (Chat's Crew group). */
   readonly SidebarSection?: ComponentType;

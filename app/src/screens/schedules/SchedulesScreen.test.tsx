@@ -8,7 +8,7 @@
 // covered by `kernel/test/gui-schedules.test.ts`; the built app by `e2e/schedules.spec.ts`.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiRequest, ApiResult, PlaybookListing, ScheduleEntry, StatusBody, Trigger, TriggerFire } from "../../api/contract";
+import type { ApiRequest, ApiResult, PlaybookListing, ScheduleEntry, StatusBody, Trigger } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -100,13 +100,6 @@ function playbook(slug: string, name: string): PlaybookListing {
   };
 }
 
-let fireClock = 0;
-function fire(id: number, kind: TriggerFire["kind"], reason: string | null = null): TriggerFire {
-  fireClock += 1;
-  return { id, kind, at: new Date(Date.now() - (100 - fireClock) * 60_000).toISOString(), scheduled_at: null, reason, session_id: null };
-}
-const missed = (id: number, reason: string | null): TriggerFire => fire(id, "trigger_missed", reason);
-
 type Answer = ApiResult<unknown> | Promise<ApiResult<unknown>>;
 
 interface Kernel {
@@ -115,20 +108,14 @@ interface Kernel {
   triggers: Trigger[];
   playbooks: PlaybookListing[];
   entries: ScheduleEntry[];
-  /** Every fire of each trigger, newest first; the route pages them `pageSize` at a time. */
-  fires: Map<number, TriggerFire[]>;
-  pageSize: number;
   schedule: (req: ApiRequest) => Answer;
   toggle: (req: ApiRequest) => Answer;
-  fireRoute: (req: ApiRequest) => Answer;
 }
 
 interface Setup {
   readonly triggers?: Trigger[];
   readonly playbooks?: PlaybookListing[];
   readonly entries?: ScheduleEntry[];
-  readonly fires?: Map<number, TriggerFire[]>;
-  readonly pageSize?: number;
   readonly schedule?: Kernel["schedule"];
   readonly toggle?: Kernel["toggle"];
 }
@@ -141,8 +128,6 @@ function createKernel(setup: Setup = {}): Kernel {
     triggers: setup.triggers ?? [],
     playbooks: setup.playbooks ?? [],
     entries: setup.entries ?? [],
-    fires: setup.fires ?? new Map(),
-    pageSize: setup.pageSize ?? 50,
     schedule: setup.schedule ?? (() => ok({ entries: kernel.entries })),
     toggle:
       setup.toggle ??
@@ -154,19 +139,12 @@ function createKernel(setup: Setup = {}): Kernel {
         kernel.triggers = kernel.triggers.map((t) => (t.id === id ? next : t));
         return ok({ trigger: next, changed: true });
       }),
-    fireRoute: (req) => {
-      const all = kernel.fires.get(Number(req.params?.id)) ?? [];
-      const before = req.query?.before === undefined ? Infinity : Number(req.query.before);
-      const page = all.filter((f) => f.id < before).slice(0, kernel.pageSize);
-      const last = page[page.length - 1];
-      return ok({ fires: page, next_before: page.length === kernel.pageSize && last !== undefined ? String(last.id) : null });
-    },
   };
   fake.route("GET /status", () => ok(STATUS));
   fake.route("GET /triggers", () => ok({ triggers: kernel.triggers }));
   fake.route("GET /playbooks", () => ok({ playbooks: kernel.playbooks }));
   fake.route("GET /schedule", (req) => kernel.schedule(req));
-  fake.route("GET /triggers/:id/fires", (req) => kernel.fireRoute(req));
+  fake.route("GET /automations/history", () => ok({ rows: [], newest: null, next_before: null }));
   fake.route("POST /triggers/:id/on", (req) => kernel.toggle(req));
   fake.route("POST /triggers/:id/off", (req) => kernel.toggle(req));
   return kernel;
@@ -186,16 +164,10 @@ async function mount(kernel: Kernel): Promise<void> {
   await waitFor(() => expect(screen.queryByTestId(IDS.loading)).toBeNull());
 }
 
-/** The default pane is the firing history of every trigger; this opens trigger `index`'s own detail and history from the list. */
+/** Opens trigger `index`'s own page from the list. */
 async function openTrigger(index = 0): Promise<void> {
   fireEvent.click((await screen.findAllByTestId(IDS.select))[index] as HTMLElement);
   await screen.findByTestId(IDS.detail);
-}
-
-/** `openTrigger`, then wait for that trigger's own history rows. */
-async function openOwnHistory(index = 0): Promise<void> {
-  await openTrigger(index);
-  await screen.findAllByTestId(IDS.fire);
 }
 
 async function start(setup: Setup = {}): Promise<Kernel> {
@@ -231,30 +203,6 @@ function populated(): Setup {
   ];
   return { triggers, entries, playbooks: [playbook("review-prs", "Review PRs on studio-sandbox")] };
 }
-
-/** Eleven fires of trigger 1, newest first; at a page size of 6 the "rate limited" repeat runs across the two pages. */
-function history(): Map<number, TriggerFire[]> {
-  return new Map([
-    [
-      1,
-      [
-        missed(11, "paused"),
-        missed(10, "paused"),
-        missed(9, "paused"),
-        fire(8, "trigger_fired"),
-        missed(7, "connector_missing"),
-        missed(6, "rate_limited"),
-        missed(5, "rate_limited"),
-        missed(4, "playbook_not_enabled"),
-        missed(3, "kill_switch"),
-        missed(2, "already_done"),
-        missed(1, "brand_new_code"),
-      ],
-    ],
-  ]);
-}
-
-const withHistory = (): Setup => ({ ...populated(), fires: history(), pageSize: 6 });
 
 // ---- The states ---------------------------------------------------------------------------------------------
 
@@ -297,7 +245,7 @@ describe("the states", () => {
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
   });
 
-  it("populated: the timeline, 'Triggers · N' and the firing history of every trigger with no trigger open; no h1 and no count line of its own", async () => {
+  it("populated: the timeline and 'Triggers · N' with no trigger open; no h1 and no count line of its own", async () => {
     const { container } = render(<SchedulesScreen api={createKernel(populated()).fake.bridge} />);
     await screen.findByTestId(IDS.timeline);
     await screen.findByTestId(IDS.triggers);
@@ -306,9 +254,7 @@ describe("the states", () => {
     expect(screen.getByTestId(IDS.triggersHeading).textContent).toBe("Triggers · 4");
     // The count line is the title bar's (`Subtitle`), not the screen body's.
     expect(screen.queryByTestId(IDS.summary)).toBeNull();
-    expect(screen.getByRole("heading", { level: 3, name: "Firing history" })).toBeTruthy();
     expect(screen.queryByTestId(IDS.detail)).toBeNull();
-    expect(screen.getAllByTestId(IDS.select).every((b) => b.getAttribute("aria-current") === null)).toBe(true);
   });
 
   it("a route failure with no data: a card saying why, distinct from the band; Try again reads once more", async () => {
@@ -399,17 +345,17 @@ describe("the upcoming timeline", () => {
     expect(screen.getAllByTestId(IDS.entry).map((e) => e.getAttribute("data-kind"))).toEqual(["trigger", "trigger", "wakeup", "trigger"]);
   });
 
-  it("is a labelled list; a trigger's kind and spec come from its own row, a wake-up shows its reason", async () => {
+  it("is a labelled list; what a trigger waits for comes from its own row, a wake-up shows its reason", async () => {
     await start(populated());
     // "Upcoming · Today" and, when some entry is due on a later day, "Later": one region holds every entry.
     await screen.findByRole("heading", { level: 2, name: "Upcoming · Today" });
     expect(within(screen.getByTestId(IDS.timeline)).getAllByRole("listitem")).toHaveLength(4);
-    await waitFor(() => expect(names(IDS.entrySpec)[1]).toBe("poll · every 10 min · studio-sandbox"));
+    await waitFor(() => expect(names(IDS.entrySpec)[1]).toBe("When something changes in studio-sandbox"));
     const specs = names(IDS.entrySpec);
     // The pinned clock puts 300 minutes ahead at 14:30 today.
-    expect(specs[0]).toBe("once · today 14:30");
+    expect(specs[0]).toBe("Once, today 14:30");
     expect(specs[2]).toBe("Reason: PR #3 review may be ready");
-    expect(specs[3]).toBe("cron · 0 9 * * 5 · UTC");
+    expect(specs[3]).toMatch(/^Every Friday at 09:00( \(UTC\))?$/);
   });
 
   it("has a generic icon and no spec for a trigger whose row has not loaded", async () => {
@@ -585,166 +531,22 @@ describe("the confirm for a once trigger whose time has passed", () => {
   });
 });
 
-// ---- AC2, AC3: the firing history -------------------------------------------------------------------------------
-
-describe("the firing history", () => {
-  const reasons = (): (string | null)[] => screen.getAllByTestId(IDS.fireReason).map((el) => el.textContent);
-  const rows = (): HTMLElement[] => screen.getAllByTestId(IDS.fire);
-
-  it("is a captioned table of When, Trigger and Result", async () => {
-    await start(withHistory());
-    const table = await screen.findByRole("table", { name: "Firing history" });
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["When", "Trigger", "Result"]);
-  });
-
-  it("shows each missed fire's recorded reason verbatim beneath its label, newest first; a fired one has no reason line", async () => {
-    await start(withHistory());
-    await openOwnHistory();
-    expect(rows().map((r) => r.getAttribute("data-kind"))).toEqual(["trigger_missed", "trigger_fired", "trigger_missed", "trigger_missed"]);
-    expect(reasons()).toEqual(["paused", "connector_missing", "rate_limited"]);
-    const badges = screen.getAllByTestId(IDS.fireBadge).map((b) => b.textContent);
-    expect(badges).toEqual(["missed · paused", "fired", "no connector", "rate limited"]);
-  });
-
-  it("shows a reason it does not know verbatim, with a neutral 'missed' badge", async () => {
-    await start(withHistory());
-    await openOwnHistory();
-    fireEvent.click(screen.getByTestId(IDS.loadOlder));
-    await waitFor(() => expect(reasons()).toContain("brand_new_code"));
-    const odd = rows().find((r) => r.getAttribute("data-reason") === "brand_new_code");
-    expect(odd?.querySelector(".badge")?.textContent).toBe("missed");
-    expect(odd?.querySelector(".badge")?.getAttribute("data-tone")).toBe("neutral");
-    expect(within(odd as HTMLElement).getByTestId(IDS.fireReason).textContent).toBe("brand_new_code");
-  });
-
-  it("links a missed fire with no connector to Integrations, and no other row", async () => {
-    await start(withHistory());
-    await screen.findByTestId(IDS.table);
-    const links = screen.getAllByTestId(IDS.fireLink);
-    expect(links).toHaveLength(1);
-    expect(links[0]?.getAttribute("href")).toBe("#/integrations");
-    expect(links[0]?.tagName).toBe("A");
-    expect(links[0]?.closest("tr")?.getAttribute("data-reason")).toBe("connector_missing");
-  });
-
-  it("groups consecutive repeats into one row with a count and the first and last time", async () => {
-    await start(withHistory());
-    await openOwnHistory();
-    const first = rows()[0] as HTMLElement;
-    expect(first.getAttribute("data-count")).toBe("3");
-    expect(first.textContent).toContain("×3");
-    expect(first.textContent).toContain("3 times");
-    expect(first.textContent).toMatch(/poll · 3 times, .+ to .+/);
-    // Eleven fires, six loaded: four rows.
-    expect(rows()).toHaveLength(4);
-  });
-
-  it("'Load older' fetches the next page with next_before, continues a repeat across the pages, and goes away at the last page", async () => {
-    const kernel = await start(withHistory());
-    await openOwnHistory();
-    const rate = () => rows().find((r) => r.getAttribute("data-reason") === "rate_limited") as HTMLElement;
-    expect(rate().getAttribute("data-count")).toBe("1");
-    fireEvent.click(screen.getByTestId(IDS.loadOlder));
-    await waitFor(() => expect(rows()).toHaveLength(8));
-    expect(rate().getAttribute("data-count")).toBe("2");
-    // The first pages (one per trigger, and the open trigger's own) carry no cursor; the one older page does.
-    expect(reads(kernel, "GET /triggers/:id/fires").filter((r) => r.query !== undefined).map((r) => [r.params, r.query])).toEqual([[{ id: 1 }, { before: "6" }]]);
-    expect(screen.queryByTestId(IDS.loadOlder)).toBeNull();
-    expect(reasons()).toEqual(["paused", "connector_missing", "rate_limited", "playbook_not_enabled", "kill_switch", "already_done", "brand_new_code"]);
-  });
-
-  it("'Load older' unmounting at the last page hands focus to the first row it added, not to the page", async () => {
-    await start(withHistory());
-    await openOwnHistory();
-    const button = screen.getByTestId(IDS.loadOlder);
-    button.focus();
-    expect(document.activeElement).toBe(button);
-    fireEvent.click(button);
-    await waitFor(() => expect(rows()).toHaveLength(8));
-    expect(screen.queryByTestId(IDS.loadOlder)).toBeNull();
-    // The focus moves in a passive effect after the commit that adds the rows, so on a loaded runner the rows can be
-    // in the DOM before it has run: wait for the focus too, not only for the rows.
-    await waitFor(() => expect(document.activeElement).toBe(rows()[4]));
-  });
-
-  it("'Load older' does not move focus when the user has moved on, nor when a refetch lands", async () => {
-    const kernel = await start(withHistory());
-    await openOwnHistory();
-    const button = screen.getByTestId(IDS.loadOlder);
-    button.focus();
-    fireEvent.click(button);
-    const chip = screen.getByTestId(IDS.filterAll);
-    chip.focus();
-    await waitFor(() => expect(rows()).toHaveLength(8));
-    // Give the focus effect its turn (it runs after the commit) so this checks it left the chip alone, rather than
-    // passing because it has not run yet.
-    await sleep(30);
-    expect(document.activeElement).toBe(chip);
-    emit(kernel, "trigger_fired");
-    await sleep(30);
-    expect(document.activeElement).toBe(chip);
-  });
-
-  it("filters to 'Not fired' with counts of the fires loaded, '+' while older pages exist", async () => {
-    await start(withHistory());
-    await openOwnHistory();
-    expect(screen.getByTestId(IDS.filterAll).textContent).toBe("All · 6+");
-    expect(screen.getByTestId(IDS.filterMissed).textContent).toBe("Not fired · 5+");
-    expect(screen.getByTestId(IDS.filterAll).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByTestId(IDS.filterMissed));
-    expect(screen.getByTestId(IDS.filterMissed).getAttribute("aria-pressed")).toBe("true");
-    expect(rows().map((r) => r.getAttribute("data-kind"))).toEqual(["trigger_missed", "trigger_missed", "trigger_missed"]);
-    fireEvent.click(screen.getByTestId(IDS.loadOlder));
-    await waitFor(() => expect(screen.getByTestId(IDS.filterMissed).textContent).toBe("Not fired · 10"));
-    expect(screen.getByTestId(IDS.filterAll).textContent).toBe("All · 11");
-  });
-
-  it("opens the history of the trigger chosen in the list", async () => {
-    const setup = withHistory();
-    setup.fires?.set(2, [missed(40, "source_error")]);
-    const kernel = await start(setup);
-    await screen.findByTestId(IDS.table);
-    fireEvent.click(screen.getAllByTestId(IDS.select)[1] as HTMLElement);
-    await waitFor(() => expect(screen.getByTestId(IDS.detailName).textContent).toBe("Weekly changelog draft"));
-    await waitFor(() => expect(reasons()).toEqual(["source_error"]));
-    expect(reads(kernel, "GET /triggers/:id/fires").at(-1)?.params).toEqual({ id: 2 });
-    expect(screen.getAllByTestId(IDS.select)[1]?.getAttribute("aria-current")).toBe("true");
-  });
-
-  it("says so when nothing has fired or been missed", async () => {
-    await start(populated());
-    expect((await screen.findByTestId(IDS.historyEmpty)).textContent).toBe("Nothing has fired or been missed yet.");
-  });
-
-  it("a history that cannot load says why and keeps the rest of the screen", async () => {
-    const setup = populated();
-    const kernel = createKernel(setup);
-    kernel.fireRoute = () => refused(404, { error: "not_found" });
-    await mount(kernel);
-    const error = await screen.findByTestId(IDS.historyError);
-    expect(error.textContent).toBe("Couldn't load the firing history: the kernel refused.");
-    expect(screen.getAllByTestId(IDS.entry)).toHaveLength(4);
-  });
-});
-
 // ---- AC5: the kernel unreachable -------------------------------------------------------------------------------------
 
 describe("the kernel unreachable", () => {
   it("keeps the last data, marks it last known and disables every control that needs the kernel", async () => {
-    const kernel = await start(withHistory());
-    await screen.findByTestId(IDS.table);
+    const kernel = await start(populated());
+    await screen.findByTestId(IDS.triggers);
     kernel.schedule = () => UNREACHABLE;
     emit(kernel, "trigger_fired");
     await waitFor(() => expect(screen.getByTestId(IDS.summary).textContent).toBe("4 upcoming · 3 triggers on · last known"));
     expect(screen.getAllByTestId(IDS.entry)).toHaveLength(4);
-    expect(screen.getAllByTestId(IDS.allFire)).toHaveLength(4);
     expect(screen.queryByTestId(IDS.empty)).toBeNull();
     expect(screen.queryByTestId(IDS.error)).toBeNull();
     for (const sw of screen.getAllByRole("switch")) expect((sw as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId(IDS.loadOlder) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(true);
     // The filter only changes what is shown of data held, so it stays usable.
-    expect((screen.getByTestId(IDS.filterMissed) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Events" }) as HTMLButtonElement).disabled).toBe(false);
     // A click on a disabled switch sends nothing.
     fireEvent.click(screen.getAllByRole("switch")[0] as HTMLElement);
     expect(kernel.fake.requests.filter((r) => r.req.method === "POST")).toEqual([]);
@@ -802,12 +604,10 @@ describe("live updates", () => {
     expect(extra).toBeLessThanOrEqual(2);
   });
 
-  it("shows the new entry and the changed history with no loading state in between, and keeps the older pages loaded", async () => {
-    const kernel = await start(withHistory());
-    await screen.findByTestId(IDS.table);
-    fireEvent.click(screen.getByTestId(IDS.loadOlder));
-    await waitFor(() => expect(screen.getAllByTestId(IDS.allFire)).toHaveLength(8));
-    const before = screen.getAllByTestId(IDS.allFire);
+  it("shows the new entry with no loading state in between", async () => {
+    const kernel = await start(populated());
+    await screen.findByTestId(IDS.triggers);
+    const before = screen.getAllByTestId(IDS.trigger);
     // The route answers slowly this time: the rows on screen must stay until it does.
     let release: (value: ApiResult<unknown>) => void = () => undefined;
     kernel.schedule = () =>
@@ -815,7 +615,6 @@ describe("live updates", () => {
         release = resolve;
       });
     kernel.entries = [...kernel.entries, entry("wakeup", 9, minutes(1200), { text: "later" })];
-    kernel.fires.set(1, [missed(12, "paused"), ...(kernel.fires.get(1) ?? [])]);
     emit(kernel, "trigger_missed");
     await waitFor(() => expect(reads(kernel, "GET /schedule").length).toBeGreaterThanOrEqual(2));
     expect(screen.queryByTestId(IDS.loading)).toBeNull();
@@ -823,12 +622,8 @@ describe("live updates", () => {
     release(ok({ entries: kernel.entries }));
     await waitFor(() => expect(screen.getAllByTestId(IDS.entry)).toHaveLength(5));
     expect(names(IDS.entryName).at(-1)).toBe("Wake-up #9");
-    // The top group took the new fire (same row, count 4); the second page's rows are still loaded.
-    await waitFor(() => expect(screen.getAllByTestId(IDS.allFire)[0]?.getAttribute("data-count")).toBe("4"));
-    expect(screen.getAllByTestId(IDS.allFire)).toHaveLength(8);
     // Rows already shown were updated in place, not remounted.
-    expect(screen.getAllByTestId(IDS.allFire)[0]).toBe(before[0]);
-    expect(screen.getAllByTestId(IDS.allFire)[1]).toBe(before[1]);
+    expect(screen.getAllByTestId(IDS.trigger)[0]).toBe(before[0]);
   });
 });
 
@@ -855,31 +650,22 @@ describe("untrusted text", () => {
     expect(container.querySelector("b:not(.schedules-clip)")).toBeNull();
     expect(names(IDS.entryName)[0]).toBe(markup);
     expect(names(IDS.entrySpec)[1]).toBe(`Reason: ${markup}`);
-    expect(names(IDS.select)).toEqual([markup, bold]);
+    expect(screen.getAllByTestId(IDS.trigger).map((t) => within(t).getAllByRole("cell")[1]?.textContent)).toEqual([markup, bold]);
     expect(screen.getByRole("switch", { name: `${markup} trigger is on` })).toBeTruthy();
   });
 
-  it("shows a fire's reason literally", async () => {
-    const markup = "<script>alert(1)</script>";
-    const kernel = createKernel({ ...populated(), fires: new Map([[1, [missed(2, markup)]]]) });
-    const { container } = render(<SchedulesScreen api={kernel.fake.bridge} />);
-    await screen.findByTestId(IDS.table);
-    expect(container.querySelector("script")).toBeNull();
-    expect(screen.getByTestId(IDS.fireReason).textContent).toBe(markup);
-  });
 });
 
 // ---- AC6: the keyboard and the palette ---------------------------------------------------------------------------------
 
 describe("the keyboard", () => {
   it("every control is a real button or link", async () => {
-    await start(withHistory());
-    await screen.findByTestId(IDS.table);
-    for (const el of [...screen.getAllByRole("switch"), ...screen.getAllByTestId(IDS.select), screen.getByTestId(IDS.filterAll), screen.getByTestId(IDS.filterMissed), screen.getByTestId(IDS.loadOlder)]) {
+    await start(populated());
+    await screen.findByTestId(IDS.triggers);
+    for (const el of [...screen.getAllByRole("switch"), ...screen.getAllByTestId(IDS.select), screen.getByRole("button", { name: "Events" })]) {
       expect(el.tagName).toBe("BUTTON");
       expect(el.getAttribute("tabindex")).not.toBe("-1");
     }
-    expect(screen.getByTestId(IDS.fireLink).tagName).toBe("A");
   });
 
   it("J and K move focus between the triggers, and stop at the ends", async () => {
@@ -909,27 +695,6 @@ describe("the keyboard", () => {
     expect(document.activeElement).toBe(selects[1]);
   });
 
-  it("J and K move between the history's rows, and are left alone with a modifier", async () => {
-    await start(withHistory());
-    await screen.findByTestId(IDS.table);
-    const rows = screen.getAllByTestId(IDS.allFire);
-    expect(rows[0]?.getAttribute("tabindex")).toBe("0");
-    expect(rows[1]?.getAttribute("tabindex")).toBe("-1");
-    rows[0]?.focus();
-    fireEvent.keyDown(document.activeElement as Element, { key: "j", metaKey: true });
-    expect(document.activeElement).toBe(rows[0]);
-    fireEvent.keyDown(document.activeElement as Element, { key: "j" });
-    expect(document.activeElement).toBe(rows[1]);
-    fireEvent.keyDown(document.activeElement as Element, { key: "k" });
-    expect(document.activeElement).toBe(rows[0]);
-  });
-
-  it("the link to Integrations is reached by Tab: it is a real anchor inside its row", async () => {
-    await start(withHistory());
-    const link = await screen.findByTestId(IDS.fireLink);
-    expect(link.closest("tr")?.getAttribute("data-reason")).toBe("connector_missing");
-    expect(link.getAttribute("tabindex")).toBeNull();
-  });
 });
 
 describe("the ⌘K commands", () => {
@@ -948,31 +713,29 @@ describe("the ⌘K commands", () => {
     expect(owned(kernel)).toEqual([]);
   });
 
-  it("Show missed fires opens the history on the 'Not fired' filter", async () => {
-    const kernel = await start(withHistory());
-    await screen.findByTestId(IDS.table);
-    expect(screen.getByTestId(IDS.filterAll).getAttribute("aria-pressed")).toBe("true");
+  it("Show missed fires goes to the history on its 'Not fired' filter", async () => {
+    const kernel = await start(populated());
+    await screen.findByTestId(IDS.triggers);
     act(() => {
       void command(kernel, "schedules.show-missed").run();
     });
-    expect(screen.getByTestId(IDS.filterMissed).getAttribute("aria-pressed")).toBe("true");
-    expect(document.activeElement).toBe(screen.getByTestId(IDS.filterMissed));
-    expect(screen.getAllByTestId(IDS.allFire).every((r) => r.getAttribute("data-kind") === "trigger_missed")).toBe(true);
+    expect(window.location.hash).toBe("#/automations/history/missed");
   });
 
-  it("Refresh schedule reads the schedule and every trigger's history again, and is disabled while the kernel is unreachable", async () => {
-    const kernel = await start(withHistory());
-    await screen.findByTestId(IDS.table);
+  it("Refresh schedule reads the schedule and the open trigger's history again, and is disabled while the kernel is unreachable", async () => {
+    const kernel = await start(populated());
+    await screen.findByTestId(IDS.triggers);
     const refresh = command(kernel, "schedules.refresh");
     expect(refresh.enabled?.()).toBe(true);
     const schedules = reads(kernel, "GET /schedule").length;
-    const firesOfOne = () => reads(kernel, "GET /triggers/:id/fires").filter((r) => r.params?.id === 1).length;
+    await openTrigger();
+    const firesOfOne = () => reads(kernel, "GET /automations/history").filter((r) => r.query?.trigger === "1").length;
+    await waitFor(() => expect(firesOfOne()).toBe(1));
     const fires = firesOfOne();
     await act(async () => {
       await refresh.run();
     });
     await waitFor(() => expect(reads(kernel, "GET /schedule")).toHaveLength(schedules + 1));
-    // Every trigger's first page is read again (one request each); trigger 1's is one of them.
     await waitFor(() => expect(firesOfOne()).toBe(fires + 1));
     kernel.schedule = () => UNREACHABLE;
     emit(kernel, "trigger_fired");
@@ -1058,5 +821,21 @@ describe("ending a trigger or a wake-up for good (D322)", () => {
     fireEvent.click(await screen.findByTestId(IDS.cancelWakeup));
     press("Cancel the wake-up");
     expect((await screen.findByTestId(IDS.endError)).textContent).toContain("This wake-up has fired already, or was cancelled.");
+  });
+});
+
+describe("one that waits for a page or a run (D324)", () => {
+  const watch = { waits: "the page https://harbour.test/tickets changes", counts: "All text of the page.", looks: "It looks every hour. Looking uses no AI.", looked_at: minutes(-60), found: "The page asks for a sign-in.", failed: true, started_at: null };
+  it("says so in its row and in its details: what it waits for, what counts, when it looks and why the last look failed", async () => {
+    const setup = populated();
+    const first = setup.triggers?.[0] as Trigger;
+    await mount(createKernel({ ...setup, triggers: [{ ...first, kind: "poll", spec: { source: "web.page" }, watch }, ...(setup.triggers ?? []).slice(1)] }));
+    const row = screen.getAllByTestId(IDS.trigger)[0] as HTMLElement;
+    expect(row.textContent).toContain("When the page https://harbour.test/tickets changes");
+    expect(row.textContent).toContain("the look failed");
+    await openTrigger(0);
+    const text = screen.getByTestId(IDS.detail).textContent ?? "";
+    for (const words of [watch.counts, watch.looks, "Next look", "Last start", "none yet"]) expect(text).toContain(words);
+    expect(screen.getByTestId(IDS.lastLook).textContent).toMatch(/It failed\. The page asks for a sign-in\.$/);
   });
 });

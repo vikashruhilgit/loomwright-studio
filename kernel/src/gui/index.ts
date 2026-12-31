@@ -18,6 +18,7 @@
 // registry's module graph).
 import { consoleContributionOf } from "../console/index.js";
 import type { FeatureContribution } from "../features/contribution.js";
+import { automationsPart } from "./automations.js";
 import { budgetAuditPart } from "./budget-audit.js";
 import { detectPart } from "./detect.js";
 import { discardAttemptPart } from "./discard-attempt.js";
@@ -36,7 +37,7 @@ import type { GuiPart } from "./types.js";
 export const GUI_NAME = "gui";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const GUI_PARTS: readonly GuiPart[] = Object.freeze([tasksPart, playbookHistoryPart, schedulesPart, memoryPart, budgetAuditPart, settingsPart, pausedRunsPart, discardAttemptPart, runQueuePart, detectPart, usageAlertsPart, tokenLimitsPart]);
+export const GUI_PARTS: readonly GuiPart[] = Object.freeze([tasksPart, playbookHistoryPart, schedulesPart, memoryPart, budgetAuditPart, settingsPart, pausedRunsPart, discardAttemptPart, runQueuePart, detectPart, usageAlertsPart, tokenLimitsPart, automationsPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys
@@ -52,6 +53,7 @@ export function guiContributionOf(parts: readonly GuiPart[]): FeatureContributio
 /** The shipped contribution: `GUI_PARTS` merged at module load (every part is empty and claims no handler kind, so it does not throw). */
 export const guiContribution: FeatureContribution = guiContributionOf(GUI_PARTS);
 
+export { automationsPart, automationRoutes } from "./automations.js";
 export { budgetAuditPart, budgetAuditRoutes } from "./budget-audit.js";
 export { detectPart, detectRoutes } from "./detect.js";
 export { usageAlertsPart, usageAlertRoutes } from "./usage-alerts.js";

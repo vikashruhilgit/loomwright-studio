@@ -307,7 +307,7 @@ describe("a held AUT-WAIVE lane card (the live card #178)", () => {
     expect(await answerLaneQuestion(store, manager(), waive, CATALOG, deps())).toMatchObject({ ok: false, error: "owner_hold" });
     expect(answerRunQuestion(store, manager(), { approval_id: card178, answer: "Waive this step", note: NOTE, citations: cite }, CATALOG, T1)).toMatchObject({ ok: false, error: "owner_hold" });
     // A session's own lane-answer on it is read as held (the session gate refuses it).
-    expect(laneAnswerRelayOf(store, `bash /lw-install/scripts/automate-lanes.sh lane-answer ${laneDir()} ${L14_ID} --owner-command x --answer 'Waive this step' --note '${NOTE}'`)).toMatchObject({ held: card178 });
+    expect(laneAnswerRelayOf(store, `bash /lw-install/scripts/automate-lanes.sh lane-answer ${laneDir()} ${L14_ID} --owner-command x --answer 'Waive this step' --note-file waiver.txt`)).toMatchObject({ held: card178 });
     expect(calls.some((c) => c[0] === "lane-answer")).toBe(false);
     expect(events("lane_answered")).toEqual([]);
     expect(getApproval(store, card178)).toMatchObject({ status: "pending", decided_by: null });

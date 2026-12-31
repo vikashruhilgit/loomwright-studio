@@ -34,7 +34,7 @@
 // Every kernel string is a React text child (invariant 3).
 import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import type { AgentDetailResponse, AgentSetField, McpCapability, McpConnectionKind, RosterEntry, StudioBridge, WorkspaceMismatch } from "../../api/contract";
+import type { AgentDetailResponse, AgentSetField, McpCapability, ConnectionKind, RosterEntry, StudioBridge, WorkspaceMismatch } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -402,7 +402,7 @@ export function Inspector({ api, agent, crew, avatar, detail, connectors, onEdit
   };
 
   // A per-tool MCP grant: the same route as GitHub's, one kind's tool list at a time.
-  const onMcpGrant = async (kind: McpConnectionKind, tools: readonly string[], mailbox?: string) => {
+  const onMcpGrant = async (kind: ConnectionKind, tools: readonly string[], mailbox?: string) => {
     setBusy(true);
     setNotice(undefined);
     try {

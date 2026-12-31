@@ -26,6 +26,9 @@ import type {
   McpConnectResponse,
   McpSetupResponse,
   McpConnectionKind,
+  YahooConnectBody,
+  YahooConnectResponse,
+  YahooDisconnectResponse,
   RepoPoliciesResponse,
   RepoPolicy,
   RepoPolicySetBody,
@@ -123,6 +126,21 @@ export function readMcpSetup(api: StudioBridge, kind: McpConnectionKind): Promis
 /** `POST /connectors/mcp/:kind/setup/remove` (D226): deletes the kept client and ends an open window. */
 export function removeMcpSetup(api: StudioBridge, kind: McpConnectionKind): Promise<Reply<McpSetupResponse>> {
   return send<McpSetupResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/setup/remove", params: { kind } });
+}
+
+/** `POST /connectors/yahoo/connect` (D320): the app password the owner just pasted, to the kernel by way of the main process, exactly as a pasted token travels. */
+export function connectYahoo(api: StudioBridge, body: YahooConnectBody): Promise<Reply<YahooConnectResponse>> {
+  return send<YahooConnectResponse>(api, { method: "POST", path: "/connectors/yahoo/connect", body });
+}
+
+/** `POST /connectors/yahoo/disconnect` (D320): deletes the password from the Keychain and drops the account's ticks. */
+export function disconnectYahoo(api: StudioBridge, connection: number): Promise<Reply<YahooDisconnectResponse>> {
+  return send<YahooDisconnectResponse>(api, { method: "POST", path: "/connectors/yahoo/disconnect", body: { connection } });
+}
+
+/** `POST /connectors/yahoo/password-deleted` (D320): the owner says the password is gone at Yahoo too. */
+export function yahooPasswordDeleted(api: StudioBridge, connection: number): Promise<Reply<{ readonly forgotten: true }>> {
+  return send<{ readonly forgotten: true }>(api, { method: "POST", path: "/connectors/yahoo/password-deleted", body: { connection } });
 }
 
 /** `GET /connectors/github/app/upgrade`: where the owner accepts the App's new permissions. The address is the kernel's, never built here. */

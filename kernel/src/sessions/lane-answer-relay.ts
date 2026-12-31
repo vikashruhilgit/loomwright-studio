@@ -35,6 +35,7 @@ import type { Store } from "../store/store.js";
 import { ownerQuestionsOf } from "./owner-question.js";
 import type { OwnerQuestion } from "./owner-question.js";
 import { LANE_ANSWER_SCRIPTS, laneAnswerStdinCall, pipelineStages } from "./pipelines.js";
+import { foldLetters } from "./respell.js";
 import { parseBashCommand } from "./shell-words.js";
 
 /** A `lane-answer` call as the command names it. */
@@ -50,21 +51,48 @@ export interface LaneAnswerCall {
   readonly answeredBy?: string;
 }
 
-/** The value of option `name` in `words` (`--name v` or `--name=v`), else `undefined`. Pure. */
-function optionOf(words: readonly string[], name: string): string | undefined {
-  for (const [i, w] of words.entries()) {
-    if (w === name) return words[i + 1];
-    if (w.startsWith(`${name}=`)) return w.slice(name.length + 1);
+/** The options `lane-answer` takes with a value, and those without, as Loomwright reads them (`lanes_answer`, relay.sh). */
+const VALUE_OPTIONS: ReadonlySet<string> = new Set(["--owner-command", "--answer", "--answers-file", "--note-file", "--selection", "--via", "--answered-by"]);
+const FLAG_OPTIONS: ReadonlySet<string> = new Set(["--deliver-pending", "--without-gate-optout"]);
+
+/**
+ * The arguments after `lane-answer`, walked as Loomwright walks them: options and the lane's folder and question id in
+ * any order, each value option taking the next word whatever it is, and the last of a repeated option winning.
+ * `undefined`: an unknown option, an option with no value, or a third word on its own. Pure.
+ */
+function readArguments(words: readonly string[]): { readonly own: readonly string[]; readonly options: ReadonlyMap<string, string>; readonly deliver: boolean } | undefined {
+  const own: string[] = [];
+  const options = new Map<string, string>();
+  let deliver = false;
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i] as string;
+    const eq = w.indexOf("=");
+    if (VALUE_OPTIONS.has(w)) {
+      const value = words[i + 1];
+      if (value === undefined) return undefined;
+      options.set(w, value);
+      i += 1;
+    } else if (FLAG_OPTIONS.has(w)) {
+      deliver ||= w === "--deliver-pending";
+    } else if (eq > 0 && VALUE_OPTIONS.has(w.slice(0, eq))) {
+      // No Loomwright takes this form; read all the same, so a later one that does is not a way past the gate.
+      options.set(w.slice(0, eq), w.slice(eq + 1));
+    } else if (w === "" || w.startsWith("-") || own.length === 2) {
+      return undefined;
+    } else {
+      own.push(w);
+    }
   }
-  return undefined;
+  return { own, options, deliver };
 }
 
 /**
- * The `lane-answer` call `command` runs, or `undefined` for any other command: `bash <…/automate-lanes.sh or
- * automate-helpers.sh> lane-answer <lane dir> <id> …`, alone or as the second stage of the D84 stdin pipe. A
- * `--deliver-pending` call is none: it delivers an answer chosen before, and chooses nothing. Pure.
+ * The `lane-answer` call `command` runs: `bash <…/automate-lanes.sh or automate-helpers.sh> lane-answer …`, alone or as
+ * the second stage of the D84 stdin pipe. `undefined` for any other command, and for a `--deliver-pending` call: it
+ * delivers an answer chosen before, and chooses nothing. `"unread"`: it is a `lane-answer` whose arguments this cannot
+ * tell apart, so nothing can be said about its question; the session gate refuses it (D332). Pure.
  */
-export function laneAnswerCallOf(command: string): LaneAnswerCall | undefined {
+export function laneAnswerCallOf(command: string): LaneAnswerCall | "unread" | undefined {
   const stages = pipelineStages(command);
   let call = command;
   let stdinLabels: string[] | null = null;
@@ -83,37 +111,42 @@ export function laneAnswerCallOf(command: string): LaneAnswerCall | undefined {
   }
   const parsed = parseBashCommand(call);
   if (parsed.kind !== "words") return undefined;
-  const [program, path, sub, dir, id] = parsed.words;
+  const [program, path, sub] = parsed.words;
   if (program !== "bash" || path === undefined || !LANE_ANSWER_SCRIPTS.has(basename(path)) || sub !== "lane-answer") return undefined;
-  if (dir === undefined || id === undefined || dir.startsWith("-") || id.startsWith("-")) return undefined;
-  if (parsed.words.includes("--deliver-pending")) return undefined;
-  const answer = optionOf(parsed.words, "--answer");
+  const read = readArguments(parsed.words.slice(3));
+  if (read === undefined) return "unread";
+  if (read.deliver) return undefined;
+  const [dir, id] = read.own;
+  if (dir === undefined || id === undefined) return "unread";
+  const answer = read.options.get("--answer");
   const labels = answer !== undefined ? [answer] : stdinLabels;
-  const at = parsed.words.reduce((last, w, i) => (w === "--answered-by" || w.startsWith("--answered-by=") ? i : last), -1);
-  const answeredBy = at < 0 ? undefined : optionOf(parsed.words.slice(at), "--answered-by");
-  return { dir, id, label: labels === null ? null : labels.join(" / "), labels, via: optionOf(parsed.words, "--via") ?? null, ...(answeredBy === undefined ? {} : { answeredBy }) };
+  const answeredBy = read.options.get("--answered-by");
+  return { dir, id, label: labels === null ? null : labels.join(" / "), labels, via: read.options.get("--via") ?? null, ...(answeredBy === undefined ? {} : { answeredBy }) };
 }
 
-/** The open linked run and lane whose directory is `dir` (`<checkout>-lanes/<run>/L<n>`), or `undefined`. */
-export function laneAt(store: Store, dir: string): { readonly lane_run: number; readonly parent_run_id: string; readonly lane: string } | undefined {
-  const lane = basename(dir);
-  if (!isLaneName(lane)) return undefined;
-  let wanted: string;
-  try {
-    wanted = resolvedPath(resolve(dir));
-  } catch {
-    wanted = resolve(dir);
-  }
+/**
+ * The open linked run and lane whose directory is `dir` (`<checkout>-lanes/<run>/L<n>`), or `undefined`. A relative `dir`
+ * is read from `cwd`, the session's own; letter case is ignored, as a Mac's or Windows' disk does (where it counts, the
+ * other spelling is no folder and Loomwright refuses it).
+ */
+export function laneAt(store: Store, dir: string, cwd?: string): { readonly lane_run: number; readonly parent_run_id: string; readonly lane: string } | undefined {
+  const real = (path: string): string => {
+    try {
+      return resolvedPath(path);
+    } catch {
+      return path;
+    }
+  };
+  const fold = (path: string): string => foldLetters(path).toLowerCase();
+  const plain = cwd === undefined ? resolve(dir) : resolve(cwd, dir);
+  const wanted = real(plain);
   const runs = store.prepare<[], { id: number; checkout: string; parent_run_id: string }>("SELECT id, checkout, parent_run_id FROM lane_runs WHERE settled_at IS NULL ORDER BY id DESC").all();
   for (const r of runs) {
     const root = lanesRootOf(r.checkout, r.parent_run_id);
-    let resolvedRoot: string;
-    try {
-      resolvedRoot = resolvedPath(root);
-    } catch {
-      resolvedRoot = root;
+    for (const [path, base] of [[plain, root], [wanted, real(root)]] as const) {
+      const lane = basename(path).toUpperCase();
+      if (isLaneName(lane) && fold(path) === fold(`${base}/${lane}`)) return { lane_run: r.id, parent_run_id: r.parent_run_id, lane };
     }
-    if (`${root}/${lane}` === resolve(dir) || `${resolvedRoot}/${lane}` === wanted) return { lane_run: r.id, parent_run_id: r.parent_run_id, lane };
   }
   return undefined;
 }
@@ -125,14 +158,34 @@ export interface LaneAnswerRelay {
   readonly held?: number;
 }
 
-/** The relay `command` is, when it is a `lane-answer` call on a lane of an open linked run; else `undefined`. */
-export function laneAnswerRelayOf(store: Store, command: string): LaneAnswerRelay | undefined {
+/** The relay `command` is, when it is a `lane-answer` call on a lane of an open linked run; else `undefined`. `cwd`: the session's. */
+export function laneAnswerRelayOf(store: Store, command: string, cwd?: string): LaneAnswerRelay | undefined {
   const call = laneAnswerCallOf(command);
-  if (call === undefined) return undefined;
-  const target = laneAt(store, call.dir);
+  if (call === undefined || call === "unread") return undefined;
+  const target = laneAt(store, call.dir, cwd);
   if (target === undefined) return undefined;
   const held = laneQuestionHold(store, target.lane_run, target.lane, call.id);
   return { call, target, ...(held === undefined ? {} : { held }) };
+}
+
+/** Whether `--answered-by`'s words name the owner, in any letter case. Loomwright takes only exactly `owner` for them. Pure. */
+function namesOwner(answeredBy: string | undefined): boolean {
+  return answeredBy !== undefined && foldLetters(answeredBy).trim().toLowerCase() === "owner";
+}
+
+/**
+ * D332: what a run session's own `lane-answer` is told when Studio cannot tell which question it answers or in whose
+ * name, so no rule about held, kept or decided answers could be asked of it: its arguments don't read, or it names the
+ * owner for a lane that belongs to no open run Studio knows. `undefined`: neither. Reads only.
+ */
+export function unreadLaneAnswerDenial(store: Store, command: string, cwd?: string): string | undefined {
+  const call = laneAnswerCallOf(command);
+  if (call === undefined) return undefined;
+  if (call === "unread") {
+    return "lane_answer_unread: Studio can't read which question this answers, so it didn't run. Write it out in full: lane-answer <full path of the lane's folder> <question id> --owner-command '<command>' --answer '<label>', with nothing it doesn't know.";
+  }
+  if (!namesOwner(call.answeredBy) || laneAt(store, call.dir, cwd) !== undefined) return undefined;
+  return "not_the_owners_answer: Studio knows no open run with this lane, so it has no record that the owner chose this answer. Check the lane's folder, and if the choice is yours to make, run it again without --answered-by owner.";
 }
 
 /**
@@ -185,12 +238,12 @@ export function heldAnswerRelayDenial(store: Store, relay: Pick<LaneAnswerRelay,
 }
 
 /**
- * D330: what a run session's own `lane-answer --answered-by owner` is told when Studio has no record that the owner chose
+ * D330, D332: what a run session's own `lane-answer --answered-by owner` (in any letter case) is told when Studio has no record that the owner chose
  * that answer: Loomwright would tell the lane it is the owner's decision. `undefined`: it claims no such thing, or it
  * carries a card the owner decided. Reads only.
  */
 export function ownerClaimDenial(store: Store, sessionId: number, relay: Pick<LaneAnswerRelay, "call" | "target">): string | undefined {
-  if (relay.call.answeredBy !== "owner" || relayedCardOf(store, sessionId, relay)?.answered_by?.role === "owner") return undefined;
+  if (!namesOwner(relay.call.answeredBy) || relayedCardOf(store, sessionId, relay)?.answered_by?.role === "owner") return undefined;
   return `not_the_owners_answer: Studio has no record that the owner chose this answer for lane ${relay.target.lane}, so the lane must not be told that they did. If the choice is yours to make, run it again without --answered-by owner.`;
 }
 

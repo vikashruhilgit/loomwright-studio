@@ -297,6 +297,30 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 - **The page.** `app/src/screens/integrations/GmailSetup.tsx` is the four steps and an unfinished setup (D226), `GmailAccounts.tsx` the accounts; the rest is the pane every MCP service has (`McpConnect.tsx`). [Pictures](../evidence/integrations-gmail/README.md). Google's two fixed pages are allowed whole in `app/electron/open-external.ts`.
 - **The warning beside the ticks** comes from `open_access` on each `GET /agents` entry: the ways an agent's tool policy lets it send text off this Mac with no card, `"web"` (WebFetch or WebSearch) and `"commands"` (an allowed command not on a short list of local, read-only ones). It is `null` when the settings file does not read ok.
 
+### Yahoo Mail (D320)
+
+A second service behind the same four actions. Code: `kernel/src/integrations/email/yahoo/`; tests: `kernel/test/integrations-yahoo*.test.ts`, against a made-up IMAP and SMTP server (`fixtures/yahoo-fake.ts`).
+
+| File | What it is |
+|---|---|
+| `servers.ts` | The two servers, fixed in code; TLS from the first byte |
+| `connector.ts` | Connect, renew, disconnect, expire; the Keychain item `loomwright-studio-mail-yahoo-<slot>` |
+| `routes.ts`, `view.ts` | The three owner routes; the row as `GET /connectors` lists it |
+| `mailbox.ts` | Reading over IMAP with `imapflow` (loaded when a mailbox is first opened): one connection for each piece of work |
+| `service.ts` | Drafts, replies and the copy in Sent, which Google does itself for Gmail |
+| `draft-state.ts` | How far each draft is: `open`, `sending`, `sent`, `tidied` |
+| `compose.ts`, `smtp.ts` | The finished email, and handing it over once |
+| `search-words.ts`, `html-text.ts` | Gmail's search words as IMAP's; an email with only HTML, as text |
+
+- **Routes.** `POST /connectors/yahoo/connect` takes `{address, password}`, or `{connection, password}` for a new password. `…/disconnect` clears the ticks, then deletes the item. `…/password-deleted` ends the reminder. No answer, event or error repeats the password.
+- **Rows** share `mcp_connections` with `kind: "yahoo"` and no `server_url`. A disconnected one keeps its address and is in `mcp_former` until the owner says the password is deleted.
+- **Ticks** are in the `gmail` map under the address, as for a second Gmail: `gmail/<address>:email_read`. The same address can't be connected at both services, in either order.
+- **Ids.** Agents get Yahoo's own lasting numbers for emails and conversations. A draft has Studio's id (`yahoo_drafts`, migration 65), since each change is a new email at Yahoo.
+- **A server that hides old email is refused** (`yahoo_unsupported`): without `UIDONLY` a big folder shows only its newest 1,000, and without `OBJECTID` an email has no lasting number.
+- **Sending** follows [the steps below](#sending-an-email-d220) without the service's own question. A refused recipient stops the email for everyone. Silence after the text was handed over is `unknown`. `email_send_started` and `email_send_settled` carry `service: "yahoo"`. The draft's state changes in the same transactions; past `open` it can't be changed, and once `sent` it can't be asked about again. The tidying (a copy in Sent, the draft away) runs after the card is settled, one draft at a time, and again after a restart or a wait that grows from ten minutes to a day.
+- **A search** asks for no email's inner structure, since one email can have tens of thousands of parts. When the results don't fit, each conversation is shortened to its newest emails (`older_messages_not_shown`) instead of being left out; this holds for Gmail too.
+- **The page** is `YahooSetup.tsx` inside `GmailAccounts.tsx`, which is the pane for both ([pictures](../evidence/integrations-yahoo/README.md)). `#/integrations/gmail/<row number>` opens a Yahoo account too. The password field is read once, in the submit handler, and is never state. Yahoo's one page is allowed whole in `app/electron/open-external.ts`.
+
 ### Sending an email (D220)
 
 **The permission.** A definition's `optional` lists what the owner may ask for later (Gmail: `send`). A row names those not yet given as `can_ask: [{id, label}]`, and `POST /connectors/mcp/:kind/connect` takes `{"permissions": ["send"]}` (`permission_unknown` for any other). That is a whole new sign-in with every permission; a later reconnect keeps it. If the owner leaves it unticked at Google, the connection stays as it was.

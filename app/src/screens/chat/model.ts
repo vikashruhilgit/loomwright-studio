@@ -282,6 +282,7 @@ export function refId(ref: unknown, field: string): number | undefined {
  * `cron <cron> (<tz>)`, and anything else reads as the trigger's kind alone.
  */
 export function triggerSchedule(trigger: Trigger): string {
+  if (trigger.watch !== undefined) return `starts when ${trigger.watch.waits}`;
   const spec = trigger.spec;
   if (typeof spec === "object" && spec !== null) {
     const { at, cron, tz } = spec as { readonly at?: unknown; readonly cron?: unknown; readonly tz?: unknown };
@@ -346,6 +347,7 @@ export function refusalOf(result: ApiResult<unknown> | undefined): { readonly st
 
 /** What each write does, in words, for the actual error (D240). */
 const WRITES: Readonly<Partial<Record<RoutePath, string>>> = Object.freeze({
+  "/automations/drafts": "Switch on an idea",
   "/approvals/:id/approve": "Allow a card",
   "/approvals/:id/deny": "Deny a card",
   "/ask": "Send a message",

@@ -725,7 +725,7 @@ function AgentThread({ api, agent, roster, approvals, archived = false }: AgentT
       if (at !== index) continue;
       const playbook = playbookList?.find((p) => p.id === id);
       const trigger = playbook?.trigger_id === null || playbook === undefined ? undefined : triggerList?.find((t) => t.id === playbook.trigger_id);
-      out.push({ key: `card:pb:${id}`, node: <PlaybookCard api={api} playbookId={id} playbook={playbook} trigger={trigger} agent={agent} /> });
+      out.push({ key: `card:pb:${id}`, node: <PlaybookCard api={api} playbookId={id} playbook={playbook} trigger={trigger} agent={agent} ownerName={playbook === undefined ? undefined : nameOf(roster, playbook.owning_agent)} /> });
     }
     for (const [id, at] of triggerAt) {
       if (at !== index || shownInPlaybook.has(id)) continue;

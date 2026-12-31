@@ -33,7 +33,8 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d327"
+  | "d326"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327"
   | "brain"
   | "notifications"
   | "approvals"
@@ -250,6 +251,10 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/playbooks/:id/runs", origin: "p7-item-04" },
   { method: "GET", path: "/playbooks/:id/versions", origin: "p7-item-04" },
   { method: "GET", path: "/schedule", origin: "p7-item-05" },
+  { method: "GET", path: "/automations/starts", origin: "d326" },
+  { method: "POST", path: "/automations/drafts", origin: "d326" },
+  { method: "GET", path: "/automations/history", origin: "d326" },
+  { method: "GET", path: "/automations/history/:id", origin: "d326" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -286,6 +291,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/connectors/mcp/:kind/disconnect", origin: "p8-item-06" },
   { method: "GET", path: "/connectors/mcp/:kind/setup", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/setup/remove", origin: "p8-item-06" },
+  { method: "POST", path: "/connectors/yahoo/connect", origin: "d320" },
+  { method: "POST", path: "/connectors/yahoo/disconnect", origin: "d320" },
+  { method: "POST", path: "/connectors/yahoo/password-deleted", origin: "d320" },
   { method: "GET", path: "/repos/policy", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo/detect", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo", origin: "p8-item-08" },
@@ -1162,6 +1170,97 @@ export interface Trigger {
   readonly last_result: string | null;
   readonly created_by: string;
   readonly created_at: IsoTime;
+  /** A trigger that waits for something new (D324). Absent on any other. */
+  readonly watch?: TriggerWatch;
+}
+
+/** What a watching trigger waits for and its last look, in the kernel's plain words (`kernel/src/triggers/watch.ts` `WatchView`). */
+export interface TriggerWatch {
+  /** "the page https://… changes". */
+  readonly waits: string;
+  /** What counts, and what doesn't. */
+  readonly counts: string;
+  /** How often it looks. */
+  readonly looks: string;
+  /** `null`: it hasn't looked since it was turned on or changed. */
+  readonly looked_at: IsoTime | null;
+  readonly found: string | null;
+  /** The last look failed: `found` says why. */
+  readonly failed: boolean;
+  /** When it last started the playbook. */
+  readonly started_at: IsoTime | null;
+}
+
+// ---- Automations (D326): GET /automations/starts, POST /automations/drafts, GET /automations/history[/:id] ------
+
+/** What this kernel can start a playbook on, by its own names (`github.pulls`, …) beside a time. */
+export interface AutomationStartsResponse {
+  readonly sources: readonly string[];
+}
+
+/** An idea the owner read on its card and switched on: the ordinary draft playbook to make of it. */
+export interface AutomationDraftBody {
+  readonly name: string;
+  readonly intent: string;
+  readonly cron: string;
+  /** An IANA zone. */
+  readonly tz: string;
+  readonly model: string;
+  readonly token_limit: number;
+}
+
+export interface AutomationDraftResponse {
+  readonly playbook: Playbook;
+  /** False: the same draft was already there, so none was made. */
+  readonly created: boolean;
+}
+
+/** What came of a fire. `waiting`: not started yet, or put off; `unknown`: from before Studio kept what it started. */
+export type AutomationHistoryState = "running" | "waiting" | "failed" | "done" | "missed" | "unknown";
+
+/** One thing a fire started. `error` is untrusted. */
+export type AutomationStarted =
+  | { readonly kind: "run"; readonly state: AutomationHistoryState; readonly run: PlaybookRun }
+  | { readonly kind: "session"; readonly state: AutomationHistoryState; readonly session: number; readonly status: string }
+  | { readonly kind: "queued"; readonly state: AutomationHistoryState; readonly error: string | null };
+
+/** One time a trigger fired or missed, with what came of it. `name` and `reason` are untrusted. */
+export interface AutomationHistoryRow {
+  readonly id: number;
+  readonly kind: "trigger_fired" | "trigger_missed";
+  readonly at: IsoTime;
+  readonly trigger_id: number | null;
+  readonly scheduled_at: IsoTime | null;
+  readonly reason: string | null;
+  readonly action: string | null;
+  /** The playbook's name, else the trigger's text; "" when neither is there any more. */
+  readonly name: string;
+  readonly playbook: { readonly id: number; readonly slug: string; readonly name: string } | null;
+  readonly state: AutomationHistoryState;
+  /** How many things it started; `null` when that wasn't kept. */
+  readonly count: number | null;
+  /** The first of them in a list; all of them in `GET /automations/history/:id`. */
+  readonly started: readonly AutomationStarted[];
+}
+
+export interface AutomationHistoryQuery {
+  readonly before?: string;
+  readonly limit?: string;
+  readonly state?: AutomationHistoryState;
+  readonly trigger?: string;
+  readonly q?: string;
+}
+
+/** `rows` may be fewer than the limit, or none, with older ones left: go on from `next_before`. */
+export interface AutomationHistoryResponse {
+  readonly rows: readonly AutomationHistoryRow[];
+  /** The newest fire this page looked at; `null` with none. */
+  readonly newest: number | null;
+  readonly next_before: string | null;
+}
+
+export interface AutomationHistoryRowResponse {
+  readonly row: AutomationHistoryRow;
 }
 
 export interface TriggersQuery {
@@ -1305,7 +1404,7 @@ export interface ConnectorGrants {
   readonly gmail?: readonly string[];
   /** D265: Studio's own calendar actions, never Google's tools. */
   readonly google_calendar?: readonly string[];
-  /** D226: `gmail` for each mailbox, by its address in lower case; `gmail` is then all of them together. Absent while only the first Gmail is ticked. */
+  /** D226: `gmail` for each mailbox, by its address in lower case, Yahoo's among them (D320); `gmail` is then all of them together. Absent while only the first Gmail is ticked. */
   readonly mailboxes?: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -1949,10 +2048,10 @@ export interface ConnectorsResponse {
   readonly mcp_former?: readonly McpFormerAccount[];
 }
 
-/** An account that was connected and isn't any more. Its number is never given to another account. */
+/** An account that was connected and isn't any more. Its number is never given to another account. A `yahoo` one is listed until the owner says its password is deleted at Yahoo (D320). */
 export interface McpFormerAccount {
   readonly id: number;
-  readonly kind: McpConnectionKind;
+  readonly kind: ConnectionKind;
   /** Untrusted text. */
   readonly account_address: string;
 }
@@ -2832,6 +2931,9 @@ export interface GitHubAppUpgradeResponse {
 /** The MCP connector kinds (D38): the `ConnectorKind`s that are not GitHub. */
 export type McpConnectionKind = Exclude<ConnectorKind, "github">;
 
+/** What `GET /connectors` lists as a connection: an MCP connection, or a Yahoo mailbox (D320), which comes in the same shape and has routes of its own. */
+export type ConnectionKind = McpConnectionKind | "yahoo";
+
 /**
  * An `mcp_connections` row, as the routes show it (item 06). It never carries a token,
  * which lives only in the Keychain. `granted_tools` are the names of the server's tools the
@@ -2841,7 +2943,7 @@ export type McpConnectionKind = Exclude<ConnectorKind, "github">;
 export interface McpConnection {
   /** The row's number (D226): how a link or a request names one of several accounts. Absent from an older kernel. */
   readonly id?: number;
-  readonly kind: McpConnectionKind;
+  readonly kind: ConnectionKind;
   readonly server_url: string | null;
   readonly status: ConnectorStatus;
   readonly granted_tools: readonly string[];
@@ -2903,6 +3005,25 @@ export interface McpTarget {
  * a first sign-in as another one is `account_not_expected`), or whose kept client to copy (D265: `client_from`, for that `account_address`), and the ids of further permissions to ask for (D220, `McpConnection.can_ask`).
  */
 export type McpConnectBody = Partial<McpOwnerClient> & McpTarget & { readonly client_from?: "gmail"; readonly account_address?: string; readonly permissions?: readonly string[] };
+
+/**
+ * `POST /connectors/yahoo/connect` (D320): the app password the owner made at Yahoo, for a new account (`address`) or for one
+ * that needs a new password (`connection`). Sent by the main process straight to the kernel, which signs in once with it and
+ * keeps it in the Keychain; no answer repeats it.
+ */
+export type YahooConnectBody = { readonly password: string } & ({ readonly address: string } | { readonly connection: number });
+
+export interface YahooConnectResponse {
+  readonly connection: McpConnection;
+  /** The account was there before: its ticks are as they were. */
+  readonly renewed: boolean;
+}
+
+/** `POST /connectors/yahoo/disconnect`: the account after it, and what became of its ticks. The password still works at Yahoo until the owner deletes it there. */
+export interface YahooDisconnectResponse {
+  readonly connection: McpConnection;
+  readonly grants?: ConnectorChangeResponse["grants"];
+}
 
 /** A setup the owner has not finished (D226): the kernel keeps their client, and no sign-in was made with it. */
 export interface McpSetup {
@@ -3123,6 +3244,10 @@ export interface ContractRouteMap {
   "POST /connectors/github/app/reconnect": Route<NoQuery, GitHubAppReconnectBody, ConnectorChangeResponse>;
   "GET /tasks": Route<TasksQuery, undefined, TasksResponse>;
   "GET /tasks/:kind/:id": Route<NoQuery, undefined, TaskHistoryResponse>;
+  "GET /automations/starts": Route<NoQuery, undefined, AutomationStartsResponse>;
+  "POST /automations/drafts": Route<NoQuery, AutomationDraftBody, AutomationDraftResponse>;
+  "GET /automations/history": Route<AutomationHistoryQuery, undefined, AutomationHistoryResponse>;
+  "GET /automations/history/:id": Route<NoQuery, undefined, AutomationHistoryRowResponse>;
   "GET /playbooks/:id/runs": Route<PlaybookRunsQuery, undefined, PlaybookRunsResponse>;
   "GET /playbooks/:id/versions": Route<NoQuery, undefined, PlaybookVersionsResponse>;
   "GET /schedule": Route<ScheduleQuery, undefined, ScheduleResponse>;
@@ -3163,6 +3288,9 @@ export interface ContractRouteMap {
   "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, { readonly connection: number } | undefined, ConnectorChangeResponse>;
   "GET /connectors/mcp/:kind/setup": Route<NoQuery, undefined, McpSetupResponse>;
   "POST /connectors/mcp/:kind/setup/remove": Route<NoQuery, undefined, McpSetupResponse>;
+  "POST /connectors/yahoo/connect": Route<NoQuery, YahooConnectBody, YahooConnectResponse>;
+  "POST /connectors/yahoo/disconnect": Route<NoQuery, { readonly connection: number }, YahooDisconnectResponse>;
+  "POST /connectors/yahoo/password-deleted": Route<NoQuery, { readonly connection: number }, { readonly forgotten: true }>;
   "GET /repos/policy": Route<NoQuery, undefined, RepoPoliciesResponse>;
   "POST /repos/policy/:owner/:repo/detect": Route<NoQuery, undefined, RepoPolicy>;
   "POST /repos/policy/:owner/:repo": Route<NoQuery, RepoPolicySetBody, RepoPolicy>;

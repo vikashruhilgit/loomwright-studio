@@ -40,7 +40,7 @@
 //
 // Every other key has exactly one fixture that serves it. The unreachable state is the shell's: `GET /status`
 // answers 503, as `tasks.spec.ts` AC7 forces it.
-import type { BrowserTasksResponse, DraftsResponse, EventsResponse, HealthSummaryResponse, PausedRunsResponse, PowerResponse, RouteKey } from "../../src/api/contract";
+import type { AutomationStartsResponse, BrowserTasksResponse, DraftsResponse, EventsResponse, HealthSummaryResponse, PausedRunsResponse, PowerResponse, RouteKey } from "../../src/api/contract";
 import type { FixtureKernel, FixtureRoute } from "../fixture-kernel";
 import { budgetFixture } from "./budget";
 import type { BudgetFixture, BudgetFixtureOptions } from "./budget";
@@ -69,6 +69,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   // A screen that couldn't be read keeps the failure (D240).
   "POST /app/failures",
   "GET /playbooks",
+  // What can start an automation (D326); no fixture serves it: the outside sources a kernel can poll.
+  "GET /automations/starts",
   "GET /triggers",
   "GET /drafts",
   // The newest events, read once before the feed subscribes (a cold start).
@@ -106,6 +108,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   // Schedules & triggers.
   "GET /schedule",
   "GET /triggers/:id/fires",
+  "GET /automations/history",
+  "GET /automations/history/:id",
   "POST /triggers/:id/on",
   "POST /triggers/:id/off",
   // Memory.
@@ -223,6 +227,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "GET /threads/:agent": p("GET /threads/:agent"),
     "POST /app/failures": () => ({ status: 200, body: { recorded: true } }),
     "GET /playbooks": p("GET /playbooks"),
+    "GET /automations/starts": () => ({ status: 200, body: { sources: ["github.pulls"] } satisfies AutomationStartsResponse }),
     "GET /triggers": s("GET /triggers"),
     "GET /drafts": () => ({ status: 200, body: { drafts: [] } satisfies DraftsResponse }),
     "GET /events/tail": () => ({ status: 200, body: { events: [] } satisfies EventsResponse }),
@@ -255,6 +260,8 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     // Schedules & triggers.
     "GET /schedule": s("GET /schedule"),
     "GET /triggers/:id/fires": s("GET /triggers/:id/fires"),
+    "GET /automations/history": s("GET /automations/history"),
+    "GET /automations/history/:id": s("GET /automations/history/:id"),
     "POST /triggers/:id/on": s("POST /triggers/:id/on"),
     "POST /triggers/:id/off": s("POST /triggers/:id/off"),
     // Memory.

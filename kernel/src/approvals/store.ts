@@ -35,7 +35,7 @@
 // modules that never load the Agent SDK.
 import { setupStateOf } from "./setup-state.js";
 import type { SetupState } from "./setup-state.js";
-import { emailCardAccount, isMcpKind, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
+import { emailCardAccount, isMcpKind, mailRow, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
 import type { McpKind, SendPermissionNeed } from "../integrations/mcp/rows.js";
 import { appendEvent, clip, errorMessage } from "../loop/internal.js";
 import { AUTOMATE_RUN_KEY, continuePayloadOf, runContinuationPrompt, runLaunchOf } from "../automate/run-sessions.js";
@@ -766,7 +766,7 @@ function emailNeedsOf(store: Store, payload: unknown): SendPermissionNeed | unde
   const { stage, account, mailbox } = payload as { stage?: unknown; account?: unknown; mailbox?: unknown };
   if (stage === "unknown" || typeof mailbox !== "string") return undefined;
   const own = emailCardAccount(store, { account, mailbox });
-  return typeof own === "string" ? undefined : sendPermissionNeed(mcpRow(store, own)?.granted_tools ?? null);
+  return typeof own === "string" ? undefined : own.kind === "yahoo" ? undefined : sendPermissionNeed(mailRow(store, own)?.granted_tools ?? null);
 }
 
 /** The connection a waiting email card is for, so the card can link to it (D226). */
@@ -774,7 +774,7 @@ function emailAccountOf(store: Store, payload: unknown): number | undefined {
   const { account, mailbox } = payload as { account?: unknown; mailbox?: unknown };
   if (typeof mailbox !== "string") return undefined;
   const own = emailCardAccount(store, { account, mailbox });
-  return typeof own === "string" ? undefined : mcpRow(store, own)?.id;
+  return typeof own === "string" ? undefined : mailRow(store, own)?.id;
 }
 
 /** An email card without its email, for a session (D220): the text is the owner's to read, not a member's who holds no mailbox tick, and no session's log keeps it. */
