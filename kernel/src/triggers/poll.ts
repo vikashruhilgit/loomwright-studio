@@ -747,7 +747,13 @@ async function fireOnePoll(store: Store, github: GitHubClient | undefined, row: 
 export const POLL_LANES = ["services", "pages"] as const;
 export type PollLane = (typeof POLL_LANES)[number];
 const PAGES_AT_ONCE = 4;
-const laneOf = (row: PollRow): PollLane => (row.spec_json.includes('"web.page"') ? "pages" : "services");
+function laneOf(row: PollRow): PollLane {
+  try {
+    return parsePollSpec(row.spec_json).source === "web.page" ? "pages" : "services";
+  } catch {
+    return "services"; // `fireOnePoll` records a spec that can't be read.
+  }
+}
 
 /**
  * Fire every enabled `poll` trigger whose next fire is at or before `now`,

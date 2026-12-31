@@ -89,6 +89,19 @@ describe("a web page changes", () => {
     expect(JSON.stringify(events(store))).not.toContain("On sale");
   });
 
+  it("only a page's look goes in the pages lane, not another source whose filter says web.page", async () => {
+    make(spec);
+    const issues = make({ ...spec, filters: { page: "https://other.test/" } }, "Issues");
+    // Stored directly: making it needs a connected GitHub.
+    const stored = { source: "github.issues", repos: ["o/r"], filters: { assignee: "web.page" }, interval_seconds: 3600 };
+    store.prepare("UPDATE triggers SET spec_json = ? WHERE id = ?").run(JSON.stringify(parsePollSpec(JSON.stringify(stored))), issues.trigger);
+    const at = new Date(clock.getTime() + 2 * 3_600_000);
+    const inLane = async (lane: "pages" | "services") => (await firePollTriggers(store, undefined, at, undefined, { readPage }, [lane])).map((o) => o.trigger_id);
+    expect(await inLane("pages")).not.toContain(issues.trigger);
+    expect(looks).toBe(1);
+    expect(await inLane("services")).toEqual([issues.trigger]);
+  });
+
   it("a change that is gone again starts nothing, and a new date isn't a change", async () => {
     const { trigger } = make(spec);
     for (const lines of [["A", "Updated 30 December"], ["A", "Updated 31 December"], ["B"], ["A", "Updated today"], ["A", "Updated today"]]) {
