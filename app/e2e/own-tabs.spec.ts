@@ -126,7 +126,7 @@ test("a tab: open it, type an address, go on, back, forward and reload, and clos
   await page.getByRole("button", { name: "Close Page /two" }).click();
   await expect(page.getByTestId("browser-row")).toBeVisible();
   await expect.poll(order).toEqual(["studio"]);
-  await expect.poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().length)).toBe(1);
+  await expect.poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => !c.getURL().endsWith("find.html")).length)).toBe(1);
 });
 
 test("a page keeps its place under a dialog of Studio's, and leaves with the screen", async () => {

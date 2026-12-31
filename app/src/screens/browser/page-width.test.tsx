@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // How wide the owner's page is drawn (D305): the menu, the chip, the edge, and that nobody but this window learns of it.
-import { act, cleanup, fireEvent, render, screen as page } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen as page, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnTab, OwnTabsBridge, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -171,6 +171,19 @@ it("a press on Stop just as the page got ready doesn't load it again", () => {
 describe("Find, Zoom and Open in my own browser (D314)", () => {
   const more = async (): Promise<void> => act(async () => void fireEvent.click(page.getByRole("button", { name: "More for this page" })));
   const press = (name: string | RegExp): boolean => fireEvent.click(page.getByRole("button", { name }));
+
+  it("says when a menu lies over Find's box, and when nothing does", async () => {
+    const find = { x: 932, y: 44, width: 260, height: 32 };
+    const place = vi.fn(async () => true);
+    Object.assign(api.ownTabs as object, { place, get: async () => ({ tabs: [tab()], open: 1, keyboard: false, find }) });
+    render(<All />);
+    await waitFor(() => expect(place).toHaveBeenLastCalledWith(expect.anything(), "none", undefined, true));
+    const menu = document.body.appendChild(document.createElement("i"));
+    // Over the place of Find's box and nothing else.
+    document.elementFromPoint = (x, y) => (x > 1_000 && y < 60 && place.mock.calls.length > 0 ? menu : page.queryByTestId("own-page"));
+    await waitFor(() => expect(place.mock.lastCall?.at(3)).toBe(false));
+    menu.remove();
+  });
 
   it("Find is asked for from the menu and by its key, and not of a page held still", async () => {
     render(<OwnRow api={api} tab={tab()} />);

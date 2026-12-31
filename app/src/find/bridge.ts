@@ -14,4 +14,6 @@ export interface FindBridge {
 }
 /** What the main process cuts at, too. */
 export const LONGEST_FIND = 200;
+/** Its name in the box's page. Not `find`: every page has a function of that name, and Electron puts nothing in its place. */
+export const FIND_BRIDGE = "studioFind";
 export const FIND_CHANNELS = Object.freeze({ act: "studio:find:act", state: "studio:find:state", ready: "studio:find:ready" });
