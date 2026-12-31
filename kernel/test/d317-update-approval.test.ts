@@ -91,6 +91,16 @@ describe("an update's own files", () => {
     expect(calls).toEqual([]);
   });
 
+  it("turned off while the update was looked at: nothing is approved and nothing asks (D334)", async () => {
+    const off = (): void => rmSync(join(tmp, "home", APPROVED_SETUP_FILE), { force: true });
+    expect(await approveUpdate(yes({ published: async () => (off(), HASH) }), UPDATE)).toBeNull();
+    writeFileSync(join(tmp, "home", APPROVED_SETUP_FILE), "{}");
+    review = { approved_file: "absent" };
+    expect(await approveUpdate(yes(), UPDATE)).toBeNull();
+    expect(approves()).toEqual([]);
+    expect(pastApprovals(store)).toEqual([]);
+  });
+
   it("anything else that changed asks for all of it", async () => {
     const others: Record<string, unknown>[][] = [
       [plugin(), file("user:claude")],

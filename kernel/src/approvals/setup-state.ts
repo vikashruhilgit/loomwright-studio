@@ -18,6 +18,9 @@ export const SETUP_MATCHES = "approval_setup_matches";
 /** D317: an approval for a repository goes out. Whatever comes back, what was known of its copies may no longer hold. */
 export const SETUP_SENT = "approval_setup_sent";
 
+/** D334: the owner turned the approved setup off, for every project. */
+export const SETUP_OFF = "approval_setup_off";
+
 /** Which press an approval was: the first one, the same step for some projects, a card, or Update Loomwright. */
 export type SetupHow = "first" | "projects" | "card" | "update";
 
@@ -58,9 +61,10 @@ export interface SetupWait {
 
 /**
  * How a card ended. `recorded`: the owner's press, and Loomwright recorded it. `covered`: nothing differs here since the
- * owner approved another card. `matches`: nothing differs, with no approval since. `over`: nothing waits for it.
+ * owner approved another card. `matches`: nothing differs, with no approval since. `over`: nothing waits for it. `off`: the
+ * approved setup was turned off, so nothing is asked, and what had stopped stays stopped until the owner resumes it (D334).
  */
-export type SetupOutcome = "recorded" | "covered" | "matches" | "over";
+export type SetupOutcome = "recorded" | "covered" | "matches" | "over" | "off";
 
 /** `held`: Loomwright held it back and started nothing, so it is tried again. `moved_on`: no longer in that stop. `not_started`: the owner resumes it on the run itself. */
 export type ResumeOutcome = "starting" | "held" | "started" | "moved_on" | "not_started";

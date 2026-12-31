@@ -89,14 +89,15 @@ export async function approveUpdate(deps: UpdateYesDeps, update: UpdatedLoomwrig
     const shared = reviews.targets().find((t) => t.workspace_id === null);
     if (shared === undefined) return null;
     const now = await reviews.readLines(shared);
-    if (now.review.state === "none") return null;
+    // The check may have been turned off while this was read (D334).
+    if (now.review.state === "none" || now.review.approved_file === "absent") return null;
     if (now.review.state !== "changes" || now.review.approved_file !== "present" || now.review.review_id === null) return { outcome: "asks", why: "not_recorded" };
     const hash = ownFilesHash(now);
     if (hash === undefined || !now.review.can_approve || now.review.counts.cannot_approve > 0) return { outcome: "asks", why: "other" };
     if (update.before === null || !isNewerRelease(update.before, update.after) || (await publishedInstall(deps, update.after)) !== hash) return { outcome: "asks", why: "unproven" };
     const id = now.review.review_id;
     const answer = await reviews.approve(shared, id);
-    if (!store.isOpen) return null;
+    if (!store.isOpen || (answer.outcome === "refused" && answer.why === "turned_off")) return null;
     let ok = answer.outcome === "recorded" && answer.left === 0;
     if (answer.outcome === "unknown") {
       const { review } = await reviews.readLines(shared);

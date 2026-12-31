@@ -4,13 +4,14 @@
 //
 // - It is off until the owner turns it on, and nothing but the row speaks of it (the owner, 2026-12-31).
 // - Nothing is read until the owner opens the page, and nothing is approved but by the button on it. No key and no command
-//   does it.
+//   does it. Turning it off again (D334) is the button at the end of the page's first line, after a question.
 // - The first time Loomwright gives a file's name and not its text, so the page says so. Entries that run something are
 //   shown with their lines.
 // - What was read lives in this component alone: no store, no cache, no log.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovedSetupOpenResponse, ApprovedSetupPlaceResult, ApprovedSetupResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { Dialog } from "../../components/Dialog/Dialog";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
 import { LoadingLine } from "../../components/Loader/Loader";
@@ -20,9 +21,9 @@ import type { Item, MustShow } from "../approvals/SetupApprovalCard";
 import { printable } from "../approvals/printable";
 import { lineKey } from "../approvals/setup-approval";
 import { replyFailed } from "../schedules/model";
-import { counted, coversWords, coveredWords, filesIn, howWords, leftovers, listed, lookTwice, placeName, placeWords, planOf, projectGroup, rowsOf, runsWhen, sharedGroups, standing } from "./approved-setup";
+import { counted, coversWords, coveredWords, filesIn, howWords, leftovers, listed, lookTwice, notOffWords, placeName, placeWords, planOf, projectGroup, rowsOf, runsWhen, sharedGroups, standing, turnOffAsks } from "./approved-setup";
 import type { Row, SetupGroup } from "./approved-setup";
-import { approveApprovedSetup, openApprovedSetup, readApprovedSetup, usePolledRead } from "./cockpit-api";
+import { approveApprovedSetup, openApprovedSetup, readApprovedSetup, turnOffApprovedSetup, usePolledRead } from "./cockpit-api";
 import type { PolledRead } from "./cockpit-api";
 import { Fold, ReadNote, SettingRow } from "./parts";
 import "./approved-setup.css";
@@ -31,7 +32,7 @@ type Polled = PolledRead<ApprovedSetupResponse>;
 const pressing = (v: ApprovedSetupResponse): boolean => v.press !== null && v.press.finished_at === null;
 
 /** The approved setup's own read; `shown` false reads nothing. */
-export const useApprovedSetup = (api: StudioBridge, shown: boolean, pollMs: number): Polled => usePolledRead<ApprovedSetupResponse>(shown ? "approved-setup" : "", () => readApprovedSetup(api), pressing, pollMs);
+export const useApprovedSetup = (api: StudioBridge, shown: boolean, pollMs: number): Polled => usePolledRead<ApprovedSetupResponse>(shown ? "approved-setup" : "", () => readApprovedSetup(api), (v) => pressing(v) || v.turning_off, pollMs);
 
 const openProjects = (v: ApprovedSetupResponse): ApprovedSetupResponse["projects"] => v.projects.filter((p) => p.covered_at === null);
 
@@ -40,10 +41,11 @@ function titleOf(v: ApprovedSetupResponse): string {
   const open = openProjects(v).map((p) => printable(p.project));
   return open.length === 0 ? "The check is on" : `Approve ${open.length > 2 ? counted(open.length, "project") : listed(open)} as ${open.length === 1 ? "it is" : "they are"} today`;
 }
+const lastYes = (v: ApprovedSetupResponse): ApprovedSetupResponse["approvals"][number] | undefined => (v.approvals[0]?.how === "off" ? undefined : v.approvals[0]);
 const leadOf = (v: ApprovedSetupResponse): string =>
   v.on
     ? openProjects(v).length === 0
-      ? `${v.approvals[0] === undefined ? "" : `Your last yes in Studio: ${when(v.approvals[0].at)}. `}Look again to see whether anything changed since. A run you leave working stops if it did.`
+      ? `${lastYes(v) === undefined ? "" : `Your last yes in Studio: ${when(lastYes(v)?.at)}. `}Look again to see whether anything changed since. A run you leave working stops if it did.`
       : `The check is on, and Studio has no current yes for ${openProjects(v).length === 1 ? "this project" : "these projects"}. A run you leave working there can stop until there is one.`
     : "From then on, a run you leave working stops if any of this changes without your yes. Until you approve, runs work as they do now.";
 
@@ -68,6 +70,11 @@ export function ApprovedSetupRow({ polled, onOpen }: { readonly polled: Polled; 
 
 export function ApprovedSetupPage({ api, polled }: { readonly api: StudioBridge; readonly polled: Polled }) {
   const v = polled.read.lastOk;
+  const [notOff, setNotOff] = useState<NotOff | null>(null);
+  // Once it is turned off, the page starts anew: what was read or pressed before it says nothing any more.
+  const [since, setSince] = useState<string | null>(null);
+  if (v !== undefined && v.turned_off_at !== null && v.turned_off_at !== since) setSince(v.turned_off_at);
+  if (v?.on === false && notOff !== null) setNotOff(null);
   return (
     <div className="approved" data-testid="approved-setup-page">
       <nav className="loomwright-crumbs" aria-label="Loomwright">
@@ -75,6 +82,7 @@ export function ApprovedSetupPage({ api, polled }: { readonly api: StudioBridge;
           Loomwright
         </a>
         <span className="loomwright-quiet">/ Approved setup</span>
+        {v !== undefined && v.available && v.on && !pressing(v) ? <TurnOff api={api} polled={polled} view={v} onNotOff={setNotOff} /> : null}
       </nav>
       {v === undefined ? (
         <ReadNote latest={polled.read.latest} reading="Reading the approved setup…" failed="The approved setup can't be read" route="GET /loomwright/approved-setup" />
@@ -82,8 +90,15 @@ export function ApprovedSetupPage({ api, polled }: { readonly api: StudioBridge;
         <p className="loomwright-note">{`Loomwright takes no approval from Studio on this ${WORDS.computer} yet, so nothing is stopped for a changed setup.`}</p>
       ) : (
         <>
-          <Step api={api} polled={polled} view={v} />
-          {v.on ? <Asks /> : null}
+          {notOff === null ? null : (
+            <div className="approved-band" role="status" data-testid="approved-setup-not-off">
+              <b>{notOff.title}</b>
+              {notOff.text === undefined ? null : <p>{notOff.text}</p>}
+              <FailureText failure={notOff.failure ?? null} className="loomwright-problem" />
+            </div>
+          )}
+          <Step key={since} api={api} polled={polled} view={v} />
+          {v.on ? <Asks view={v} /> : null}
           <Past view={v} />
         </>
       )}
@@ -91,8 +106,62 @@ export function ApprovedSetupPage({ api, polled }: { readonly api: StudioBridge;
   );
 }
 
-/** What asks again once the check is on, and that there is no way back yet: read before the first press, and shown on. */
-function Asks() {
+// ---- turning it off ------------------------------------------------------------------------------------------------
+
+interface NotOff {
+  readonly title: string;
+  readonly text?: string;
+  readonly failure?: Failure;
+}
+
+function TurnOff({ api, polled, view: v, onNotOff }: { readonly api: StudioBridge; readonly polled: Polled; readonly view: ApprovedSetupResponse; readonly onNotOff: (said: NotOff | null) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!v.can_turn_off) return <span className="loomwright-quiet approved-end" data-testid="approved-setup-cannot-turn-off">To turn it off here, update Loomwright first.</span>;
+  const turnOff = async (): Promise<void> => {
+    setAsking(false);
+    if (busy) return;
+    setBusy(true);
+    onNotOff(null);
+    const reply = await turnOffApprovedSetup(api);
+    setBusy(false);
+    if (reply.kind === "ok") {
+      const { outcome, why, file } = reply.body;
+      if (outcome === "on") onNotOff({ title: "Not turned off", text: notOffWords(why, file) });
+      else if (outcome === "unknown") onNotOff({ title: "It isn't known whether it is off", text: "Loomwright gave no answer. Look at this page again in a minute." });
+    } else if (reply.kind === "refused" && reply.error === "busy") onNotOff({ title: "Not turned off", text: notOffWords("busy", null) });
+    else onNotOff({ title: reply.kind === "refused" ? "Not turned off" : "No answer to Turn off", failure: replyFailed(reply, { action: "Turn off the approved setup", request: "POST /loomwright/approved-setup/turn-off", undone: "it is still on", check: "This page says whether it is on." }) });
+    polled.reload();
+  };
+  return (
+    <>
+      <span className="approved-end">
+        <Button size="row" loading={busy || v.turning_off} onClick={() => setAsking(true)} data-testid="approved-setup-turn-off">
+          Turn off
+        </Button>
+      </span>
+      {asking ? (
+        <Dialog
+          kind="confirm"
+          title="Turn off the approved setup?"
+          description={
+            <div className="approved-ask">
+              {turnOffAsks(v.stopped_runs).map((t) => (
+                <p key={t}>{t}</p>
+              ))}
+            </div>
+          }
+          cancelLabel="Keep it on"
+          action={{ label: "Turn off", onAction: () => void turnOff() }}
+          onCancel={() => setAsking(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** What asks again once the check is on, and whether it can be turned off again: read before the first press, and shown on. */
+function Asks({ view: v }: { readonly view: ApprovedSetupResponse }) {
   return (
     <div className="approved-band" data-tone="quiet" data-testid="approved-setup-asks">
       <b>When it asks</b>
@@ -105,7 +174,7 @@ function Asks() {
         <li>a project you add or move, when it has any of these of its own</li>
         <li>a lane that was already open when Loomwright was updated</li>
       </ul>
-      <p>It can&apos;t be turned off again in Studio yet: Loomwright has no command for that.</p>
+      {v.on ? null : <p>{v.can_turn_off ? "You can turn it off again on this page." : "It can't be turned off again here until you update Loomwright."}</p>}
     </div>
   );
 }
@@ -151,12 +220,13 @@ function Step({ api, polled, view: v }: { readonly api: StudioBridge; readonly p
     },
     [api, polled.reload],
   );
-  // With something to approve it is read at once. An approved setup and a press under way wait for a button.
+  // With something to approve it is read at once. An approved setup, one the owner turned off and a press under way wait
+  // for a button.
   const begun = useRef(false);
   useEffect(() => {
     if (begun.current) return;
     begun.current = true;
-    if ((!v.on || openProjects(v).length > 0) && !running) void start(v);
+    if (v.turned_off_at === null && (!v.on || openProjects(v).length > 0) && !running) void start(v);
   }, [v, running, start]);
   useEffect(
     () => () => {
@@ -185,7 +255,7 @@ function Step({ api, polled, view: v }: { readonly api: StudioBridge; readonly p
   if (running) return <Pressing view={v} />;
   const again = (
     <Button onClick={() => void start(v)} data-testid="approved-setup-again">
-      Look again
+      {v.turned_off_at !== null && look === null ? "See what it covers" : "Look again"}
     </Button>
   );
   if (!known) {
@@ -212,7 +282,11 @@ function Step({ api, polled, view: v }: { readonly api: StudioBridge; readonly p
         ) : (
           <div className="approved-band" data-tone="quiet" data-testid="approved-setup-off">
             <b>The check is off</b>
-            <p>Nothing was approved and a changed setup doesn&apos;t stop a run. You can turn it on here whenever you want.</p>
+            {v.turned_off_at === null ? (
+              <p>Nothing was approved and a changed setup doesn&apos;t stop a run. You can turn it on here whenever you want.</p>
+            ) : (
+              <p>{`You turned it off ${offWhen(v.turned_off_at)}. A changed setup doesn't stop a run.`}</p>
+            )}
           </div>
         )}
         <FailureText failure={problem} className="loomwright-problem" />
@@ -232,6 +306,8 @@ function Step({ api, polled, view: v }: { readonly api: StudioBridge; readonly p
     </section>
   );
 }
+
+const offWhen = (at: string): string => `${new Date(at).toDateString() === new Date().toDateString() ? "today at" : "on"} ${when(at)}`;
 
 const nameAt = (v: ApprovedSetupResponse, place: number | null | undefined): string => (place === null || place === undefined ? "what your projects share" : printable(v.projects.find((p) => p.workspace_id === place)?.project ?? "a project"));
 
@@ -294,7 +370,7 @@ function Shown({ view: v, reads, sending, problem, onApprove, onLeave, again }: 
           <p>{`A run you leave working there would stop until ${plan.left.length === 1 ? "it is" : "they are"} approved.`}</p>
         </div>
       )}
-      {v.on || plan.blocked !== undefined ? null : <Asks />}
+      {v.on || plan.blocked !== undefined ? null : <Asks view={v} />}
       {v.on || plan.blocked !== undefined ? null : (
         <div className="approved-band" data-tone="quiet" data-testid="approved-setup-unsaved">
           <b>Projects you haven&apos;t saved in Studio</b>
@@ -479,7 +555,7 @@ function Past({ view: v }: { readonly view: ApprovedSetupResponse }) {
             <li key={`${a.at}:${a.how}`}>
               <b>{howWords(a)}</b>
               <time dateTime={a.at}>{when(a.at)}</time>
-              <p>{`It covered ${coveredWords(a)}.`}</p>
+              <p>{coveredWords(a)}</p>
             </li>
           ))}
         </ul>

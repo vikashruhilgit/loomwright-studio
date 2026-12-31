@@ -239,7 +239,7 @@ function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date
       store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, row.id);
       appendEvent(store, "approval_decided", NO_REF, { id: row.id, decision: "deny", by: "kernel", action: row.action, withdrawn_question: `setup_${outcome}` }, at);
     }
-    appendEvent(store, SETUP_SETTLED, NO_REF, { approval_id: row.id, outcome, goes: goes.map(waitOf), workspace_id: card.workspace_id }, at);
+    appendEvent(store, SETUP_SETTLED, NO_REF, { approval_id: row.id, outcome, goes: goes.map(waitOf), ...(outcome === "off" ? { stays: stopsOf(store, card).map(waitOf) } : {}), workspace_id: card.workspace_id }, at);
   });
   memoryOf(store).shown.delete(row.id);
 }
@@ -262,6 +262,7 @@ function applyRead(store: Store, row: ApprovalRow, { review, repo_key }: Pick<Se
   // A read that failed says nothing about it: once more later.
   if (covered && review.state === "unreadable") maybeCovered.set(row.id, { ...may, next: now.getTime() + READ_AGAIN_MS });
   else maybeCovered.delete(row.id);
+  if (review.approved_file === "absent") return settle(store, row, "off", now);
   const facts = factsOf(review, true);
   if (facts !== null) return update(store, row, { ...cardOf(row), ...facts }, now);
   // No review at all says nothing about what was approved.
@@ -301,6 +302,20 @@ export async function openSetupCard(deps: SetupPressDeps, id: number): Promise<{
   }
   return { ok: true, review: read.review, lines: read.lines };
 }
+
+/**
+ * The approved setup is off (D334), so no card has anything left to ask. What they were for stays stopped: only the owner's
+ * own Resume starts it. The next approval reads what is stopped then anew.
+ */
+export function closeSetupCards(store: Store, now: Date): void {
+  for (const { row } of pendingSetupCards(store)) settle(store, row, "off", now);
+  const memory = memoryOf(store);
+  memory.maybeCovered.clear();
+  memory.readFor.clear();
+}
+
+/** How many runs wait on a setup card, themselves or with a lane. */
+export const runsOnSetupCards = (store: Store): number => new Set(pendingSetupCards(store).flatMap((c) => c.card.waiting.map((w) => w.run_id))).size;
 
 /** Something was approved, which may be what other cards wait for too: they are read again on the next pass. */
 export function rereadSetupCards(store: Store, now: Date): void {
@@ -373,6 +388,8 @@ export async function setupPass(deps: SetupCardDeps): Promise<void> {
   await resumeStopped(deps);
   const reviews = setupReviewsOf(store);
   if (reviews === undefined || !store.isOpen) return;
+  // Off, whoever turned it off: nothing is asked, so nothing is read either.
+  if (!reviews.anythingApproved()) return closeSetupCards(store, deps.now());
   const { stopped, unread } = stoppedNow(store);
   const pending = pendingSetupCards(store);
   for (const { row, card } of pending) {
@@ -549,8 +566,8 @@ function goesOn(store: Store, wait: SetupWait, now: Date): boolean {
 const NEW_STOP_MS = 10 * 60_000;
 
 /**
- * Whether a stop is the owner's to end, so no session is woken for it: its card waits, it goes on after an approval, or it
- * is too new for its card to be there. A stop that gets no card (a project Studio hasn't saved) stays everybody's.
+ * Whether a stop is the owner's to end, so no session is woken for it: its card waits, it goes on after an approval, it
+ * stayed stopped when the approved setup was turned off (D334), or it is too new for its card to be there. A stop that gets no card (a project Studio hasn't saved) stays everybody's.
  */
 export function setupStopHeld(store: Store, runId: string, lane: string | null, stop: SetupStop | undefined, now: Date): boolean {
   if (!waitsForApproval(stop)) return false;
@@ -559,5 +576,14 @@ export function setupStopHeld(store: Store, runId: string, lane: string | null, 
   const age = stop.at === null ? Number.NaN : now.getTime() - Date.parse(stop.at);
   if (age > -60_000 && age < NEW_STOP_MS) return true;
   if (pendingSetupCards(store).some((c) => c.card.waiting.some((w) => sameWait(w, wait)))) return true;
-  return goesOn(store, wait, now);
+  return goesOn(store, wait, now) || stays(store, wait);
+}
+
+/** Whether this very stop was left to the owner when the approved setup was turned off. */
+function stays(store: Store, wait: SetupWait): boolean {
+  return store
+    .prepare<[string, string], string>("SELECT payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.outcome') = 'off' AND instr(payload_json, ?) > 0")
+    .pluck()
+    .all(SETUP_SETTLED, wait.run_id)
+    .some((j) => (JSON.parse(j) as { stays: readonly SetupWait[] }).stays.some((s) => sameWait(s, wait)));
 }

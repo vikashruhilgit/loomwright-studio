@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d327"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d327" | "d334"
   | "brain"
   | "notifications"
   | "approvals"
@@ -417,6 +417,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/loomwright/approved-setup", origin: "d317" },
   { method: "POST", path: "/loomwright/approved-setup/open", origin: "d317" },
   { method: "POST", path: "/loomwright/approved-setup/approve", origin: "d317" },
+  { method: "POST", path: "/loomwright/approved-setup/turn-off", origin: "d334" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
@@ -3334,6 +3335,7 @@ export interface ContractRouteMap {
   "GET /loomwright/approved-setup": Route<NoQuery, undefined, ApprovedSetupResponse>;
   "POST /loomwright/approved-setup/open": Route<NoQuery, ApprovedSetupOpenBody, ApprovedSetupOpenResponse>;
   "POST /loomwright/approved-setup/approve": Route<NoQuery, ApprovedSetupApproveBody, ApprovedSetupResponse>;
+  "POST /loomwright/approved-setup/turn-off": Route<NoQuery, undefined, ApprovedSetupTurnOffResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -7582,10 +7584,10 @@ export interface SetupCardPayload {
   readonly kinds: readonly string[];
 }
 
-/** D304: what happened to a setup card. `runs`: each run and lane that goes on after the approval. */
+/** D304: what happened to a setup card. `runs`: each run and lane that goes on after the approval. `off`: the approved setup was turned off (D334). */
 export interface SetupCardState {
   readonly left_at: IsoTime | null;
-  readonly outcome: "recorded" | "covered" | "matches" | "over" | null;
+  readonly outcome: "recorded" | "covered" | "matches" | "over" | "off" | null;
   readonly runs: readonly { readonly run_id: string; readonly lane: string | null; readonly state: "waiting" | "starting" | "started" | "moved_on" | "not_started" }[];
 }
 
@@ -7622,10 +7624,10 @@ export interface ApprovedSetupPlaceResult {
   readonly why: string | null;
 }
 
-/** D317: one press that approved something. `changes` counts files and entries; no name of one is ever kept. */
+/** D317: one press that approved something, or that turned it all off (`off`, with no places; D334). `changes` counts files and entries; no name of one is ever kept. */
 export interface ApprovedSetupPast {
   readonly at: IsoTime;
-  readonly how: "first" | "projects" | "card" | "update";
+  readonly how: "first" | "projects" | "card" | "update" | "off";
   /** The Loomwright an update brought. */
   readonly version: string | null;
   readonly places: readonly { readonly workspace_id: number | null; readonly project: string | null; readonly lane: string | null; readonly changes: number; /** Something was left out that Loomwright can't approve. */ readonly partly: boolean }[];
@@ -7644,6 +7646,24 @@ export interface ApprovedSetupResponse {
   /** The press under way, or the last one since the kernel started. */
   readonly press: { readonly started_at: IsoTime; readonly finished_at: IsoTime | null; readonly places: readonly ApprovedSetupPlaceResult[] } | null;
   readonly approvals: readonly ApprovedSetupPast[];
+  /** D334: whether the installed Loomwright can turn it off again. */
+  readonly can_turn_off: boolean;
+  readonly turning_off: boolean;
+  /** When the owner turned it off here, while it is off and nothing was approved since. */
+  readonly turned_off_at: IsoTime | null;
+  /** Runs that wait on a card for a changed setup. */
+  readonly stopped_runs: number;
+}
+
+/**
+ * D334: `POST /loomwright/approved-setup/turn-off`, for every project at once. `on`: it is still on, and `why` in
+ * Loomwright's word, or null when it gave no answer. `unknown`: Studio can't tell. `file`: a file the owner has to look at.
+ */
+export interface ApprovedSetupTurnOffResponse {
+  readonly outcome: "off" | "on" | "unknown";
+  readonly why: string | null;
+  readonly file: string | null;
+  readonly view: ApprovedSetupResponse;
 }
 
 export interface ApprovedSetupOpenBody {

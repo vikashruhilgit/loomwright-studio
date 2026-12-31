@@ -3,12 +3,12 @@
 // button approves and with exactly what was read, and what it says afterwards.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ApprovedSetupOpenResponse, ApprovedSetupResponse, SetupReviewChange } from "../../api/contract";
+import type { ApprovedSetupOpenResponse, ApprovedSetupResponse, ApprovedSetupTurnOffResponse, SetupReviewChange } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { change, line, read } from "../approvals/setup-fixture";
 import { LoomwrightScreen } from "./LoomwrightScreen";
-import { coveredWords, leftovers, lookTwice, planOf, projectGroup, rowsOf, sharedGroups, standing, whyNot } from "./approved-setup";
+import { coveredWords, leftovers, lookTwice, planOf, projectGroup, rowsOf, sharedGroups, standing, turnOffAsks, whyNot } from "./approved-setup";
 import { refused } from "./test-fixtures";
 
 afterEach(() => {
@@ -27,7 +27,7 @@ const SHARED = answer(null, null, [file("CLAUDE.md", "user:claude"), file("skill
 const ONE = answer(1, "harbor-app", [file("CLAUDE.local.md")]);
 const TWO = answer(2, "loom-notes", [file(".mcp.json")]);
 
-const VIEW: ApprovedSetupResponse = { available: true, on: false, projects: [{ workspace_id: 1, project: "harbor-app", covered_at: null }, { workspace_id: 2, project: "loom-notes", covered_at: null }], unsaved: [], press: null, approvals: [] };
+const VIEW: ApprovedSetupResponse = { available: true, on: false, projects: [{ workspace_id: 1, project: "harbor-app", covered_at: null }, { workspace_id: 2, project: "loom-notes", covered_at: null }], unsaved: [], press: null, approvals: [], can_turn_off: true, turning_off: false, turned_off_at: null, stopped_runs: 0 };
 const place = (workspace_id: number | null, outcome: "waiting" | "recorded" | "moved" | "matches" | "refused" | "unknown" | "not_tried", why: string | null = null) => ({ workspace_id, project: workspace_id === null ? null : `p${workspace_id}`, outcome, why });
 
 function mount({ view = VIEW, reads = [SHARED, ONE, TWO], hash = "#/loomwright/approved-setup", press }: { view?: ApprovedSetupResponse; reads?: readonly ApprovedSetupOpenResponse[]; hash?: string; press?: ApprovedSetupResponse["press"] } = {}) {
@@ -112,11 +112,11 @@ describe("the page", () => {
     expect(await words()).toMatch(/new.*\+2.*4 files came through merged/);
   });
 
-  it("says before the press what asks again and that Studio can't turn it off yet, and keeps saying it once it is on", async () => {
+  it("says before the press what asks again and that it can be turned off again, and keeps saying what asks once it is on", async () => {
     mount();
     const said = await screen.findByTestId("approved-setup-asks");
     expect(said.textContent).toContain("made outside Studio");
-    expect(said.textContent).toContain("can't be turned off again in Studio yet");
+    expect(said.textContent).toContain("You can turn it off again on this page.");
     expect(said.compareDocumentPosition(screen.getByTestId("approved-setup-approve")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(button("approved-setup-approve"));
     await screen.findByTestId("approved-setup-ended");
@@ -226,6 +226,115 @@ describe("the page", () => {
     expect(m.opened).toEqual([null, 2]);
     expect(screen.getByTestId("approved-setup-page").textContent).toContain("Approve loom-notes as it is today");
     expect(screen.getByTestId("approved-setup-past").textContent).toContain("It covered what every project shares (14 changes) and harbor-app (1 change).");
+  });
+});
+
+describe("turning it off (D334)", () => {
+  const ON: ApprovedSetupResponse = { ...VIEW, on: true, projects: VIEW.projects.map((p) => ({ ...p, covered_at: "2026-12-30T09:00:00.000Z" })), approvals: [{ at: "2026-12-30T09:00:00.000Z", how: "first", version: null, places: [{ workspace_id: null, project: null, lane: null, changes: 14, partly: false }] }] };
+  const OFF: ApprovedSetupResponse = { ...ON, on: false, turned_off_at: "2026-12-31T14:20:00.000Z", approvals: [{ at: "2026-12-31T14:20:00.000Z", how: "off", version: null, places: [] }, ...ON.approvals] };
+  function mountOn(view: ApprovedSetupResponse, answer: Partial<ApprovedSetupTurnOffResponse> = {}) {
+    const m = mount({ view });
+    const sent: unknown[] = [];
+    m.fake.route("POST /loomwright/approved-setup/turn-off", (req) => {
+      sent.push(req.body);
+      const outcome = answer.outcome ?? "off";
+      if (outcome === "off") m.state.view = OFF;
+      return ok({ outcome, why: null, file: null, view: m.state.view, ...answer });
+    });
+    return { ...m, sent };
+  }
+  const ask = async (): Promise<HTMLElement> => {
+    fireEvent.click(await screen.findByTestId("approved-setup-turn-off"));
+    return screen.findByRole("alertdialog");
+  };
+  const confirm = async (): Promise<void> => void fireEvent.click(within(await ask()).getByRole("button", { name: "Turn off" }));
+
+  it("asks first, and Keep it on does nothing", async () => {
+    const m = mountOn(ON);
+    const dialog = await ask();
+    expect(dialog.textContent).toContain("It goes off for every project at once.");
+    expect(dialog.textContent).not.toContain("already stopped");
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep it on" }));
+    expect(m.sent).toEqual([]);
+    expect(screen.getByTestId("approved-setup-turn-off")).toBeTruthy();
+  });
+
+  it("one press turns it off, says when, and reads nothing until the owner asks what it covers", async () => {
+    const m = mountOn(ON);
+    await confirm();
+    const off = await screen.findByTestId("approved-setup-off");
+    expect(off.textContent).toMatch(/You turned it off (today at|on) .*A changed setup doesn't stop a run\./);
+    expect(m.sent).toEqual([undefined]);
+    expect(m.opened).toEqual([]);
+    expect(screen.queryByTestId("approved-setup-turn-off")).toBeNull();
+    expect(screen.getByTestId("approved-setup-past").textContent).toMatch(/^Turned off.*For every project\./);
+    expect(button("approved-setup-again").textContent).toBe("See what it covers");
+    fireEvent.click(button("approved-setup-again"));
+    await screen.findByTestId("approved-setup-approve");
+    expect(m.opened).toEqual([null, 1, 2]);
+    expect(screen.getByTestId("approved-setup-page").textContent).toContain("Approve your setup as it is today");
+  });
+
+  it("forgets the press that turned it on, and tells how turning it on again went", async () => {
+    const m = mountOn({ ...VIEW });
+    fireEvent.click(await screen.findByTestId("approved-setup-approve"));
+    await screen.findByTestId("approved-setup-ended");
+    m.fake.route("POST /loomwright/approved-setup/turn-off", () => {
+      m.state.view = OFF;
+      return ok({ outcome: "off", why: null, file: null, view: OFF });
+    });
+    await confirm();
+    await screen.findByTestId("approved-setup-off");
+    expect(screen.queryByTestId("approved-setup-lost")).toBeNull();
+    fireEvent.click(button("approved-setup-again"));
+    m.state.view = { ...OFF, turned_off_at: null };
+    fireEvent.click(await screen.findByTestId("approved-setup-approve"));
+    expect((await screen.findByTestId("approved-setup-ended")).textContent).toContain("Approved at");
+  });
+
+  it("names the runs that stay stopped, one and more", async () => {
+    mountOn({ ...ON, stopped_runs: 1 });
+    expect((await ask()).textContent).toContain("1 run already stopped for a changed setup stays stopped until you resume it.");
+    expect(turnOffAsks(2).at(-1)).toContain("2 runs already stopped for a changed setup stay stopped until you resume them.");
+  });
+
+  it.each([
+    ["busy", null, "Loomwright is still recording an approval. Try again in a minute."],
+    ["approved_file_not_regular", "/Users/me/x.json", "Look at it yourself: /Users/me/x.json"],
+    ["not_studio", null, "Loomwright didn't accept the call from Studio."],
+    ["move_failed", null, "Loomwright couldn't do it."],
+    [null, null, "gave no answer, and the check is still on"],
+  ])("says that it isn't off and why: %s", async (why, file, words) => {
+    mountOn(ON, { outcome: "on", why, file });
+    await confirm();
+    const said = await screen.findByTestId("approved-setup-not-off");
+    expect(said.textContent).toContain("Not turned off");
+    expect(said.textContent).toContain(words);
+    expect(screen.queryByTestId("approved-setup-off")).toBeNull();
+  });
+
+  it("says so when Studio can't tell, and when it is recording an approval itself", async () => {
+    mountOn(ON, { outcome: "unknown" });
+    await confirm();
+    expect((await screen.findByTestId("approved-setup-not-off")).textContent).toContain("It isn't known whether it is off");
+    cleanup();
+    const m = mountOn(ON);
+    m.fake.route("POST /loomwright/approved-setup/turn-off", () => refused(409, "busy", "An approval is already being recorded."));
+    await confirm();
+    expect((await screen.findByTestId("approved-setup-not-off")).textContent).toContain("still recording an approval");
+  });
+
+  it("with an older Loomwright there is one line and no button, and none of it while the check is off or an approval is recorded", async () => {
+    mountOn({ ...ON, can_turn_off: false });
+    expect((await screen.findByTestId("approved-setup-cannot-turn-off")).textContent).toBe("To turn it off here, update Loomwright first.");
+    expect(screen.queryByTestId("approved-setup-turn-off")).toBeNull();
+    for (const view of [OFF, { ...ON, press: { started_at: "2026-12-31T09:30:00.000Z", finished_at: null, places: [place(null, "waiting")] } }]) {
+      cleanup();
+      mountOn(view);
+      await screen.findByTestId("approved-setup-past");
+      expect(screen.queryByTestId("approved-setup-turn-off")).toBeNull();
+    }
   });
 });
 
