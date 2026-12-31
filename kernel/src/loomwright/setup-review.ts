@@ -1,9 +1,10 @@
 // The kernel's read of Loomwright's setup review (D225): what changed in the setup and instruction files since the owner
 // approved them, for this Mac, for each saved project and for a stopped lane's own folder. And, since D304, the one call
 // that approves: `approve`, with the fingerprint of what the owner saw, for `./setup-card.ts`, `./setup-first.ts` and
-// `./update-approval.ts` (D317) alone.
+// `./update-approval.ts` (D317) alone. And the one that turns the approval off again: `turnOff` (D334), for
+// `./setup-first.ts` alone.
 //
-// When it reads: only when it is asked (`readAll`, `readLines`, `approve`). Nothing here has a timer and no loop tick calls it. One
+// When it reads: only when it is asked (`readAll`, `readLines`, `approve`, `turnOff`). Nothing here has a timer and no loop tick calls it. One
 // read runs Loomwright's script for seconds (6 to 26 s measured), so it is a child process with a time limit, and one
 // read runs at a time, whoever asks.
 //
@@ -20,15 +21,15 @@
 //
 // Imports only `node:*` and CLI-safe leaves: the `studio` CLI loads the console part that uses it.
 import type { ChildProcessByStdio } from "node:child_process";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import type { BaseEnv } from "../auth/types.js";
 import { signalWork, spawnWork, workHome } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
-import { noReview, parseSetupApproval, parseSetupReview } from "./setup-review-parse.js";
-import type { SetupApproval, SetupReview, SetupReviewProblem, SetupReviewRead } from "./setup-review-parse.js";
+import { noReview, parseSetupApproval, parseSetupReview, parseSetupRevoke } from "./setup-review-parse.js";
+import type { SetupApproval, SetupReview, SetupReviewProblem, SetupReviewRead, SetupRevoke } from "./setup-review-parse.js";
 
 /** Loomwright's script, install-relative. */
 export const SETUP_REVIEW_SCRIPT = join("scripts", "config-integrity.sh");
@@ -116,6 +117,8 @@ export interface SetupReviewDeps {
   readonly baseEnv?: BaseEnv;
   /** D317: the hash of the installed Loomwright `version` as published on GitHub, or undefined when that can't be told. */
   readonly publishedOf?: (version: string) => Promise<string | undefined>;
+  /** D334: whether the Loomwright that is active for a folder has the command that turns the approval off. */
+  readonly turnsOff?: (path: string) => boolean;
   /** Seams for tests. */
   readonly run?: ReviewRunner;
   readonly timeoutMs?: number;
@@ -124,6 +127,15 @@ export interface SetupReviewDeps {
 
 /** Loomwright's list of what the owner approved, in the home of the user that runs it. Studio looks whether it is there and never opens it. */
 export const APPROVED_SETUP_FILE = join(".claude", "loomwright", "approved-config.json");
+
+/** The words of the call that turns the approval off (D334). Studio runs it only when Loomwright lists exactly these. */
+export const TURN_OFF_ARGS: readonly string[] = Object.freeze(["revoke", "--confirm", "--owner-host", "studio"]);
+
+/** Whether Loomwright's list of actions has that call, for the owner's own press alone. */
+export function listsTurnOff(actions: readonly { readonly name: string; readonly script: string; readonly args: readonly string[]; readonly owner_tap_only?: true }[]): boolean {
+  const action = actions.find((a) => a.name === "config-revoke");
+  return action?.owner_tap_only === true && action.script === SETUP_REVIEW_SCRIPT && JSON.stringify(action.args) === JSON.stringify(TURN_OFF_ARGS);
+}
 
 const keyOf = (t: SetupTarget): string => `${t.workspace_id ?? "machine"}\n${t.path}`;
 
@@ -141,6 +153,8 @@ export class SetupReviews {
   readonly #kept = new Map<string, SetupReview>();
   readonly #asked = new Map<string, Promise<SetupReviewRead<SetupReview>>>();
   readonly #stop = new AbortController();
+  /** Approvals that were asked for and have not ended. */
+  #approving = 0;
   /** The end of the queue: a read starts when the one before it has ended. */
   #last: Promise<unknown> = Promise.resolve();
   #all: Promise<void> | undefined;
@@ -151,7 +165,11 @@ export class SetupReviews {
 
   /** This Mac, then every saved project. */
   targets(): readonly SetupTarget[] {
-    return [{ workspace_id: null, path: join(this.#deps.store.dataDir, MACHINE_REVIEW_DIR) }, ...this.#deps.projects()];
+    return [this.#machine, ...this.#deps.projects()];
+  }
+
+  get #machine(): SetupTarget {
+    return { workspace_id: null, path: join(this.#deps.store.dataDir, MACHINE_REVIEW_DIR) };
   }
 
   /** Whether Loomwright takes an approval from Studio here: only from a kernel that macOS started as a service. */
@@ -161,8 +179,36 @@ export class SetupReviews {
 
   /** Whether anything was ever approved, so that a changed setup stops a run (D317). A look at one file, so it starts nothing. */
   anythingApproved(): boolean {
-    const home = this.#deps.baseEnv?.HOME ?? workHome();
-    return existsSync(join(home, APPROVED_SETUP_FILE));
+    return this.approvedFile() !== "gone";
+  }
+
+  get approvedPath(): string {
+    return join(this.#deps.baseEnv?.HOME ?? workHome(), APPROVED_SETUP_FILE);
+  }
+
+  /** Whether something stands in the approved file's place. A link counts, wherever it leads: Loomwright doesn't take that for nothing. */
+  approvedFile(): "there" | "gone" | "unknown" {
+    try {
+      lstatSync(this.approvedPath);
+      return "there";
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      return code === "ENOENT" || code === "ENOTDIR" ? "gone" : "unknown";
+    }
+  }
+
+  /** Whether the installed Loomwright can turn the approval off for Studio (D334). */
+  get canTurnOff(): boolean {
+    try {
+      return this.#deps.turnsOff?.(this.#machine.path) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether an approval is being recorded, or waits for its turn. */
+  get approving(): boolean {
+    return this.#approving > 0;
   }
 
   publishedOf(version: string): Promise<string | undefined> {
@@ -204,10 +250,24 @@ export class SetupReviews {
   /**
    * Approve the setup `target` was last read with, by the fingerprint `reviewId` of that read. Loomwright reads it all
    * again first and approves nothing when anything moved. A stopped or unanswered call is `unknown`: it may have been
-   * recorded. Never rejects.
+   * recorded. `first` is the one approval that turns the check on: any other is refused once the check is off, also when it
+   * was turned off while this one waited for its turn (D334). Never rejects.
    */
-  approve(target: SetupTarget, reviewId: string): Promise<SetupApproval> {
-    const done = this.#last.then(() => this.#approve(target, reviewId)).catch((): SetupApproval => ({ outcome: "unknown" }));
+  approve(target: SetupTarget, reviewId: string, first = false): Promise<SetupApproval> {
+    this.#approving += 1;
+    const done = this.#last
+      .then((): Promise<SetupApproval> | SetupApproval => (first || this.anythingApproved() ? this.#approve(target, reviewId) : { outcome: "refused", why: "turned_off" }))
+      .catch((): SetupApproval => ({ outcome: "unknown" }))
+      .finally(() => {
+        this.#approving -= 1;
+      });
+    this.#last = done;
+    return done;
+  }
+
+  /** Have Loomwright turn the approval off, for every project at once. It takes its turn like a read. Never rejects. */
+  turnOff(): Promise<SetupRevoke> {
+    const done = this.#last.then(() => this.#turnOff()).catch((): SetupRevoke => ({ outcome: "unknown" }));
     this.#last = done;
     return done;
   }
@@ -235,6 +295,16 @@ export class SetupReviews {
     if (this.#stop.signal.aborted || !/^[0-9a-f]{64}$/.test(reviewId) || !isFolder(target.path)) return { outcome: "refused", why: "failed" };
     const out = await this.#script(join(this.#deps.installOf(target.path), SETUP_REVIEW_SCRIPT), ["approve", "--confirm", "--owner-host", "studio", "--expect", reviewId, "--project", target.path], target);
     return "problem" in out ? { outcome: "unknown" } : parseSetupApproval(out.code, out.stdout, reviewId);
+  }
+
+  async #turnOff(): Promise<SetupRevoke> {
+    if (this.#stop.signal.aborted) return { outcome: "refused", why: "failed" };
+    // Asked again when its turn comes: an update may have put another Loomwright there.
+    if (!this.canTurnOff) return { outcome: "refused", why: "not_offered" };
+    const target = this.#machine;
+    mkdirSync(target.path, { recursive: true, mode: 0o700 });
+    const out = await this.#script(join(this.#deps.installOf(target.path), SETUP_REVIEW_SCRIPT), TURN_OFF_ARGS, target);
+    return "problem" in out ? { outcome: "unknown" } : parseSetupRevoke(out.code, out.stdout);
   }
 
   #script(script: string, args: readonly string[], target: SetupTarget): Promise<ReviewRunResult> {

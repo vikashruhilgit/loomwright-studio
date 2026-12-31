@@ -544,10 +544,6 @@
   flex-direction: column;
   gap: var(--space-3);
 }
-/* The conversation is as wide as the page, so the owner's words end where the tabs above do; an answer keeps a reading measure. */
-.lw-req-reply .chat-bubble__bubble.lw-req-reply-body {
-  max-width: 680px;
-}
 .lw-req-working,
 .lw-req-turn-end {
   display: inline-flex;
@@ -746,6 +742,7 @@
   font-size: var(--type-mono-small-size);
 }
 .lw-req-reply-body .lw-md {
+  max-width: none;
   font-family: var(--type-chat-family);
   font-size: var(--type-chat-size);
   line-height: var(--type-chat-line);

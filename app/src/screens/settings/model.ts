@@ -73,6 +73,7 @@ export const SETTINGS_TEST_IDS = {
   talkLoading: "settings-talk-loading",
   talkNote: "settings-talk-note",
   talkTone: "settings-talk-tone",
+  talkFloating: "settings-talk-floating",
   talkLimits: "settings-talk-limits",
   talkPhrases: "settings-talk-phrases",
   talkPhraseEdit: "settings-talk-phrase-edit",

@@ -35,6 +35,17 @@ export const CHANNELS = Object.freeze({
   talkHold: "studio:talk:hold",
   /** `talk.mute()`: closes the microphone, and the talk goes on (D310). */
   talkMute: "studio:talk:mute",
+  /** Renderer -> main: Wright above other apps (`floating.ts`, D323): the owner's choices, and a change of them, which the main process validates. */
+  floatingGet: "studio:floating:get",
+  floatingSet: "studio:floating:set",
+  /** Renderer -> main: how much of a talk it wants to know. Carries no argument. */
+  floatingWantsGet: "studio:floating:wants:get",
+  /** Renderer -> main: one `FloatingShown`, or null; the main process validates it. */
+  floatingTell: "studio:floating:tell",
+  /** Main -> renderer: one `FloatingWants`. */
+  floatingWants: "studio:floating:wants",
+  /** Main -> renderer: one `FloatingPress`. */
+  floatingPress: "studio:floating:press",
   /** Renderer -> main: when a talk goes on hold and ends (`talk-limits.ts`). Carries no argument. */
   talkLimitsGet: "studio:talk:limits:get",
   /** Renderer -> main: change that; the main process validates the patch. */
@@ -158,6 +169,10 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.talkStop,
   CHANNELS.talkHold,
   CHANNELS.talkMute,
+  CHANNELS.floatingGet,
+  CHANNELS.floatingSet,
+  CHANNELS.floatingWantsGet,
+  CHANNELS.floatingTell,
   CHANNELS.talkLimitsGet,
   CHANNELS.talkLimitsSet,
   CHANNELS.talkToneGet,
@@ -198,6 +213,16 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.keptTabsGet,
   CHANNELS.keptTabsAct,
 ];
+
+/** The floating window's own (`floating-preload.ts`). The main process hears them from that window alone. */
+export const FLOATING_CHANNELS = Object.freeze({
+  /** Main -> the floating window: one `FloatingView`. */
+  view: "studio:floating-window:view",
+  /** The floating window -> main: one `FloatingButton`; the main process validates it. */
+  press: "studio:floating-window:press",
+  /** The floating window -> main: `start`, `move` or `end`. Where the pointer is, the main process asks the computer. */
+  drag: "studio:floating-window:drag",
+} as const);
 
 /** A word the main process gives its own window in a test, so that the preload shows a Windows PC on any computer. */
 export const PLAYS_WINDOWS = "--studio-plays-windows";

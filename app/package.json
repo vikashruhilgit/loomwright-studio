@@ -15,7 +15,7 @@
     "tokens": "node scripts/tokens.mjs --write",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "test": "vitest run src electron scripts",
-    "build": "vite build && node scripts/build-electron.mjs && node scripts/build-listener.mjs && node scripts/build-wallet.mjs",
+    "build": "vite build && node scripts/build-electron.mjs && node scripts/build-listener.mjs && node scripts/build-wallet.mjs && node scripts/build-floating-window.mjs",
     "test:listener": "node scripts/build-listener.mjs --strict --tests",
     "test:wallet": "node scripts/build-wallet.mjs --strict --tests && WALLET_TESTS=1 vitest run electron/wallet",
     "start": "electron .",
@@ -67,6 +67,10 @@
       {
         "from": "dist-wallet",
         "to": "wallet"
+      },
+      {
+        "from": "dist-floating-window",
+        "to": "floating-window"
       }
     ],
     "protocols": [
@@ -96,7 +100,8 @@
       "entitlementsInherit": "build/entitlements.mac.inherit.plist",
       "signIgnore": [
         "/Contents/Resources/listener/wright-listener$",
-        "/Contents/Resources/wallet/wright-wallet$"
+        "/Contents/Resources/wallet/wright-wallet$",
+        "/Contents/Resources/floating-window/floating-window.node$"
       ],
       "gatekeeperAssess": false,
       "notarize": false,

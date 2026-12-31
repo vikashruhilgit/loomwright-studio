@@ -263,7 +263,9 @@ test("Requirements: a conversation shows the replies, its question and its publi
     const right = (selector: string): Promise<number> => page.locator(selector).first().evaluate((el) => Math.round(el.getBoundingClientRect().right));
     const tabs = await right(".loomwright-tabs");
     expect([await right(".lw-req-replybox .composer"), await right(".lw-req-turns .chat-bubble--right .chat-bubble__bubble")], `at ${width}`).toEqual([tabs, tabs]);
-    expect(await page.locator(".lw-req-reply-body").first().evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(680);
+    expect(await page.locator(".lw-req-reply-body").first().evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(1100);
+    // Nothing narrower than the window's own edge holds the conversation back.
+    expect(await page.locator(".loomwright-pad").evaluate((el) => el.clientWidth === el.parentElement?.clientWidth)).toBe(true);
   }
   // The row with Close chat stays right under the tabs while the chat scrolls, also where the tabs wrap.
   for (const width of [1180, 700]) {

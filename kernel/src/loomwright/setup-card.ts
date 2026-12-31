@@ -20,7 +20,7 @@
 import { basename } from "node:path";
 import { OWNER, SETUP_APPROVAL_CARD_SOURCE, decideApproval, getApproval, requestApproval } from "../approvals/store.js";
 import type { ApprovalRow } from "../approvals/store.js";
-import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, ownerStarting, recordResume, noteApprovalSent, recordSetupApproval, resumesOf, sameWait } from "../approvals/setup-state.js";
+import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_STAYS, SETUP_TRIED, SETUP_UPDATED, ownerStarting, recordResume, noteApprovalSent, recordSetupApproval, resumesOf, sameWait } from "../approvals/setup-state.js";
 import type { ResumeOutcome, SetupOutcome, SetupWait } from "../approvals/setup-state.js";
 import { latestRunSessionOf, runLaunchOf, runSessionAt } from "../automate/run-sessions.js";
 import { waitsForApproval } from "../automate/setup-stop.js";
@@ -134,7 +134,22 @@ function isOfProject(store: Store, { checkout, run_id: runId, workspace_id: work
 
 const isSaved = (store: Store, workspace: number): boolean => store.prepare<[number], number>("SELECT 1 FROM saved_workspaces WHERE id = ?").pluck().get(workspace) !== undefined;
 
-/** Every run and lane stopped for a setup an approval can clear, and the projects whose runs couldn't be read. */
+/** Whether this very stop was there when the approved setup was turned off (D334): then it is the owner's own to resume. */
+function stays(store: Store, wait: SetupWait): boolean {
+  return store
+    .prepare<[string, string], string>("SELECT payload_json FROM events WHERE kind = ? AND instr(payload_json, ?) > 0")
+    .pluck()
+    .all(SETUP_STAYS, wait.run_id)
+    .some((j) => (JSON.parse(j) as { stays: readonly SetupWait[] }).stays.some((s) => sameWait(s, wait)));
+}
+
+/** Leave `stops` to the owner, but for those that an approval from before already starts again. */
+function noteStays(store: Store, stops: readonly SetupWait[], now: Date): void {
+  const left = stops.filter((s) => !stays(store, s) && !goesOn(store, waitOf(s), now));
+  if (left.length > 0) appendEvent(store, SETUP_STAYS, NO_REF, { stays: left.map(waitOf) }, now.toISOString());
+}
+
+/** Every run and lane stopped for a setup an approval can clear, less those left to the owner when it was turned off, and the projects whose runs couldn't be read. */
 function stoppedNow(store: Store): { readonly stopped: readonly Stopped[]; readonly unread: ReadonlySet<string> } {
   const { runs, going, unreadable } = listPausedRuns(store);
   const stopped = [...runs, ...going].flatMap((r): Stopped[] => {
@@ -143,7 +158,7 @@ function stoppedNow(store: Store): { readonly stopped: readonly Stopped[]; reado
     // A run that is stopped itself brings its lanes back when it goes on.
     if (waitsForApproval(r.setup_stop)) return [{ ...of, lane: null, at: r.setup_stop.at, why: r.setup_stop.why }];
     return r.lane_runs.flatMap((l) => (waitsForApproval(l.setup_stop) ? [{ ...of, lane: l.lane, at: l.setup_stop.at, why: l.setup_stop.why }] : []));
-  }).filter((s) => isOfProject(store, s));
+  }).filter((s) => !stays(store, s) && isOfProject(store, s));
   return { stopped, unread: new Set(unreadable.map((u) => u.checkout)) };
 }
 
@@ -239,6 +254,7 @@ function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date
       store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, row.id);
       appendEvent(store, "approval_decided", NO_REF, { id: row.id, decision: "deny", by: "kernel", action: row.action, withdrawn_question: `setup_${outcome}` }, at);
     }
+    if (outcome === "off") noteStays(store, stopsOf(store, card), now);
     appendEvent(store, SETUP_SETTLED, NO_REF, { approval_id: row.id, outcome, goes: goes.map(waitOf), workspace_id: card.workspace_id }, at);
   });
   memoryOf(store).shown.delete(row.id);
@@ -262,6 +278,7 @@ function applyRead(store: Store, row: ApprovalRow, { review, repo_key }: Pick<Se
   // A read that failed says nothing about it: once more later.
   if (covered && review.state === "unreadable") maybeCovered.set(row.id, { ...may, next: now.getTime() + READ_AGAIN_MS });
   else maybeCovered.delete(row.id);
+  if (review.approved_file === "absent") return settle(store, row, "off", now);
   const facts = factsOf(review, true);
   if (facts !== null) return update(store, row, { ...cardOf(row), ...facts }, now);
   // No review at all says nothing about what was approved.
@@ -301,6 +318,25 @@ export async function openSetupCard(deps: SetupPressDeps, id: number): Promise<{
   }
   return { ok: true, review: read.review, lines: read.lines };
 }
+
+/**
+ * The approved setup is off (D334), so no card has anything left to ask. What they were for stays stopped: only the owner's
+ * own Resume starts it, also after the check is turned on again. A stop that had no card yet is left to them as well, and
+ * so is one that a check from before still made: each pass while it is off (`later`) asks this again. Then only for a
+ * changed setup, which nothing but an approval can find: Loomwright refuses for other reasons without one too, and those
+ * stops are like any other.
+ */
+export function closeSetupCards(store: Store, now: Date, later = false): void {
+  for (const { row } of pendingSetupCards(store)) settle(store, row, "off", now);
+  noteStays(store, stoppedNow(store).stopped.filter((s) => !later || s.why === "drift"), now);
+  const memory = memoryOf(store);
+  memory.maybeCovered.clear();
+  memory.readFor.clear();
+}
+
+/** How many runs are stopped for a changed setup, themselves or with a lane, with a card or before it is there, less those that an approval already starts again. */
+export const runsStoppedForSetup = (store: Store, now: Date): number =>
+  new Set([...pendingSetupCards(store).flatMap((c) => c.card.waiting), ...stoppedNow(store).stopped].filter((w) => !goesOn(store, waitOf(w), now)).map((w) => w.run_id)).size;
 
 /** Something was approved, which may be what other cards wait for too: they are read again on the next pass. */
 export function rereadSetupCards(store: Store, now: Date): void {
@@ -373,6 +409,8 @@ export async function setupPass(deps: SetupCardDeps): Promise<void> {
   await resumeStopped(deps);
   const reviews = setupReviewsOf(store);
   if (reviews === undefined || !store.isOpen) return;
+  // Off, whoever turned it off: nothing is asked, so nothing is read either.
+  if (!reviews.anythingApproved()) return closeSetupCards(store, deps.now(), true);
   const { stopped, unread } = stoppedNow(store);
   const pending = pendingSetupCards(store);
   for (const { row, card } of pending) {
@@ -419,7 +457,8 @@ async function readProject(deps: SetupCardDeps, workspace: number, stopped: read
   memory.readFor.set(workspace, key);
   const project = basename(target.path);
   const { review } = await reviews.readLines(target);
-  if (!store.isOpen) return;
+  // Turned off while this was read: nothing is asked any more.
+  if (!store.isOpen || !reviews.anythingApproved()) return;
   if (review.state === "unreadable" && review.approved_file === null) memory.readAgain.set(workspace, deps.now().getTime() + READ_AGAIN_MS);
   else memory.readAgain.delete(workspace);
   const facts = factsOf(review, checkIsOn(bare));
@@ -431,7 +470,7 @@ async function readProject(deps: SetupCardDeps, workspace: number, stopped: read
     const at = targetOf(store, of);
     if (at === undefined) continue;
     const own = factsOf((await reviews.readLines(at)).review, checkIsOn([s]));
-    if (!store.isOpen) return;
+    if (!store.isOpen || !reviews.anythingApproved()) return;
     if (own !== null) raise(store, { ...of, project }, [s], own, deps.now());
   }
 }
@@ -549,8 +588,8 @@ function goesOn(store: Store, wait: SetupWait, now: Date): boolean {
 const NEW_STOP_MS = 10 * 60_000;
 
 /**
- * Whether a stop is the owner's to end, so no session is woken for it: its card waits, it goes on after an approval, or it
- * is too new for its card to be there. A stop that gets no card (a project Studio hasn't saved) stays everybody's.
+ * Whether a stop is the owner's to end, so no session is woken for it: its card waits, it goes on after an approval, it
+ * stayed stopped when the approved setup was turned off (D334), or it is too new for its card to be there. A stop that gets no card (a project Studio hasn't saved) stays everybody's.
  */
 export function setupStopHeld(store: Store, runId: string, lane: string | null, stop: SetupStop | undefined, now: Date): boolean {
   if (!waitsForApproval(stop)) return false;
@@ -559,5 +598,5 @@ export function setupStopHeld(store: Store, runId: string, lane: string | null, 
   const age = stop.at === null ? Number.NaN : now.getTime() - Date.parse(stop.at);
   if (age > -60_000 && age < NEW_STOP_MS) return true;
   if (pendingSetupCards(store).some((c) => c.card.waiting.some((w) => sameWait(w, wait)))) return true;
-  return goesOn(store, wait, now);
+  return goesOn(store, wait, now) || stays(store, wait);
 }

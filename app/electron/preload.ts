@@ -11,6 +11,10 @@ import type {
   AppPreferences,
   AppPreferencesPatch,
   FeedRelayFrame,
+  FloatingPress,
+  FloatingSettings,
+  FloatingShown,
+  FloatingWants,
   KernelConnectionState,
   KernelLogReveal,
   KernelUpdate,
@@ -57,7 +61,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 }
 
 /** Talking uses parts only a Mac has. Without them the window shows no control for it, and Settings says so. */
-const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApproval" | "talkPhrases"> = {
+const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "floating" | "voiceApproval" | "talkPhrases"> = {
   voice: {
     get: () => ipcRenderer.invoke(CHANNELS.voiceGet) as Promise<VoiceSettings>,
     set: (patch: VoicePatch) => ipcRenderer.invoke(CHANNELS.voiceSet, patch) as Promise<VoiceSettings>,
@@ -88,6 +92,14 @@ const talking: Pick<StudioBridge, "voice" | "microphone" | "talk" | "voiceApprov
     cards: (which: TalkCards) => ipcRenderer.invoke(CHANNELS.talkCards, which) as Promise<boolean>,
     stopCard: () => ipcRenderer.invoke(CHANNELS.talkStopCard) as Promise<void>,
     onEvent: (listener: (event: TalkEvent) => void) => listen(CHANNELS.talkEvent, listener),
+  },
+  floating: {
+    get: () => ipcRenderer.invoke(CHANNELS.floatingGet) as Promise<FloatingSettings | null>,
+    set: (patch: Partial<FloatingSettings>) => ipcRenderer.invoke(CHANNELS.floatingSet, patch) as Promise<FloatingSettings>,
+    wants: () => ipcRenderer.invoke(CHANNELS.floatingWantsGet) as Promise<FloatingWants>,
+    onWants: (listener: (wants: FloatingWants) => void) => listen(CHANNELS.floatingWants, listener),
+    tell: (shown: FloatingShown | null) => ipcRenderer.invoke(CHANNELS.floatingTell, shown) as Promise<void>,
+    onPress: (listener: (press: FloatingPress) => void) => listen(CHANNELS.floatingPress, listener),
   },
   // The phrase goes in while the owner picks it, and never comes back.
   voiceApproval: {

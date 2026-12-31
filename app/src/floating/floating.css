@@ -1,0 +1,184 @@
+/* The small window above other apps (D323), as approved. Its sizes are `shape.ts`'s. The shadow round it is the system's. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+body {
+  color: var(--ink);
+  font: 13.5px/18px var(--font-sans);
+  cursor: default;
+}
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.floating {
+  position: fixed;
+  right: 8px;
+  bottom: 6px;
+  width: 356px;
+  height: 52px;
+}
+.floating[data-small] {
+  width: 52px;
+}
+.floating button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: 500 13px/18px var(--font-sans);
+}
+.floating button:hover {
+  background: var(--surface-sunken);
+}
+.floating button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.floating-card,
+.floating .floating-small {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.floating-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+}
+.floating:is([data-state="muted"], [data-state="hold"]) .floating-card {
+  background: var(--surface-sunken);
+}
+.floating:is([data-state="muted"], [data-state="hold"]) button:hover {
+  background: var(--hairline);
+}
+.floating-card p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.floating-card p b:not(.vh) {
+  margin-right: 4px;
+  font-weight: 600;
+}
+/* Beside its button there is no room for it in one line. */
+.floating[data-state="needs"] .floating-card p {
+  line-height: 16px;
+  white-space: normal;
+}
+/* The focus is never hidden under the three buttons. */
+.floating-card button:focus-visible {
+  z-index: 1;
+}
+.floating-card p:has(> b:not(.vh)) {
+  color: var(--ink-secondary);
+}
+.floating-card p > b {
+  color: var(--ink);
+}
+.floating-sign {
+  display: flex;
+  color: var(--accent);
+}
+.floating-glyph {
+  width: 16px;
+  height: 16px;
+}
+.floating .floating-go,
+.floating .floating-lit,
+.floating .floating-go:hover,
+.floating .floating-lit:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.floating .floating-go {
+  width: auto;
+  padding: 0 12px;
+}
+/* Wright without the marks beside it: the sign and the words say the same. */
+.floating .wright-figure {
+  width: 42px;
+  opacity: 1;
+}
+.floating .wright-figure svg > path,
+.floating .wright-figure-body > .wright-figure-thread:last-child {
+  display: none;
+}
+.floating-tools {
+  position: absolute;
+  top: -16px;
+  right: 12px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  opacity: 0;
+  pointer-events: none;
+}
+.floating-tools button {
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+}
+.floating:is(:hover, [data-keys]) .floating-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+.floating .floating-small {
+  position: relative;
+  border-radius: 16px;
+}
+.floating .floating-small:hover {
+  background: var(--surface);
+}
+.floating .floating-small .wright-figure {
+  width: 38px;
+}
+.floating-badge {
+  position: absolute;
+  right: -6px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+.floating-badge .floating-glyph {
+  width: 12px;
+  height: 12px;
+}
+.floating-badge .talk-level {
+  color: inherit;
+  transform: scale(0.65);
+  margin: 0 -4px;
+}

@@ -1,8 +1,5 @@
 /* "How Loomwright is doing" (D286). Colour comes only from tokens.css custom properties. The page measures its own
    width, so it holds beside the sidebar at 900px as well as full width. */
-.loomwright-pad[data-wide="true"] {
-  max-width: 1320px;
-}
 .doing {
   container: doing / inline-size;
   display: flex;

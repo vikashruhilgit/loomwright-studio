@@ -35,6 +35,7 @@ import { DockButton } from "./DockButton";
 import { DockBudget } from "./DockBudget";
 import type { BudgetItem } from "./DockBudget";
 import { TalkStrip, WrightButton, talkOf } from "./TalkView";
+import { useFloating } from "./floating-link";
 import { reportMachineLoad } from "../components/Loader/motion";
 import { showKeys } from "../platform/keys";
 
@@ -184,6 +185,7 @@ export function Dock({ api, onGo, folded = false, onToggleFold }: DockProps) {
     };
     talkOf(api).waits(cards.filter((c) => c.status === "pending").map((c) => ({ id: c.id, session: c.requesting_session, answer: answer(c.payload) })));
   }, [api, cards]);
+  useFloating(api, cards);
   const paused = status?.paused === true;
   const pauseAction = paused ? "unpause" : "pause-all";
   const theme = preferences.prefs?.theme ?? "system";

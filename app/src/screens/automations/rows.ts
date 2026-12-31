@@ -3,7 +3,7 @@
 import type { Approval, PlaybookListing, PlaybookRun, RosterEntry, Trigger } from "../../api/contract";
 import { WRIGHT, triggerState } from "../chat/model";
 import { isOn, pendingEnableApproval, runStatusWord, safe, stateOf } from "../playbooks/model";
-import { safe as inert, triggerName, whenLabel } from "../schedules/model";
+import { isPlaybookOff, safe as inert, triggerName, whenLabel } from "../schedules/model";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 
@@ -142,11 +142,16 @@ export function looseTriggers(triggers: readonly Trigger[] | undefined, playbook
   return (triggers ?? []).filter((t) => !linked.has(t.id));
 }
 
+/** Whether a start can start anything: it is on, and so is its playbook. */
+export function isRunning(trigger: Trigger, playbooks: readonly PlaybookListing[] | undefined): boolean {
+  return trigger.enabled && !isPlaybookOff(trigger.playbook, playbooks);
+}
+
 export { triggerName };
 
 /** "4 automations · 3 on". */
 export function countWords(playbooks: readonly PlaybookListing[], triggers: readonly Trigger[] | undefined): string {
   const loose = looseTriggers(triggers, playbooks);
   const all = playbooks.length + loose.length;
-  return `${all} ${all === 1 ? "automation" : "automations"} · ${playbooks.filter(isOn).length + loose.filter((t) => t.enabled).length} on`;
+  return `${all} ${all === 1 ? "automation" : "automations"} · ${playbooks.filter(isOn).length + loose.filter((t) => isRunning(t, playbooks)).length} on`;
 }

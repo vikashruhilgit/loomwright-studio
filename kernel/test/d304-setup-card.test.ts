@@ -2,7 +2,7 @@
 // throwaway folder that keeps Loomwright's contract; `d304-setup-approve-real.test.ts` has the one run of the real one.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SETUP_APPROVAL_CARD_SOURCE, approvalView, decideApproval, forSession, getApproval, requestApproval } from "../src/approvals/store.js";
 import type { ApprovalView } from "../src/approvals/store.js";
@@ -19,10 +19,11 @@ import { listPausedRuns, resumeRoutes } from "../src/gui/paused-runs.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import { SETUP_REFUSED } from "../src/automate/setup-stop.js";
 import * as setupCards from "../src/loomwright/setup-card.js";
-import { pendingSetupCards, setupCardsDue, setupPass, setupStopHeld } from "../src/loomwright/setup-card.js";
+import { approvedSetupView, turnOffSetup } from "../src/loomwright/setup-first.js";
+import { pendingSetupCards, rereadSetupCards, setupCardsDue, setupPass, setupStopHeld } from "../src/loomwright/setup-card.js";
 import type { SetupCard, SetupCardDeps } from "../src/loomwright/setup-card.js";
 import { parseSetupApproval } from "../src/loomwright/setup-review-parse.js";
-import { registerSetupReviews } from "../src/loomwright/setup-review.js";
+import { APPROVED_SETUP_FILE, registerSetupReviews, setupReviewsOf } from "../src/loomwright/setup-review.js";
 import { enqueueEvent } from "../src/loop/index.js";
 import { removeSavedWorkspace, restoreSavedWorkspace } from "../src/console/workspaces.js";
 import { engageKillSwitch, releaseKillSwitch } from "../src/api/kill-switch.js";
@@ -130,12 +131,14 @@ const cardId = (): number => pendingSetupCards(store)[0]!.row.id;
 const view = (id: number): ApprovalView => approvalView(store, getApproval(store, id)!);
 const queued = (): string[] => store.prepare<[], string>(`SELECT json_extract(payload_json, '$.${AUTOMATE_RUN_KEY}.run_id') FROM event_queue WHERE status = 'pending' AND json_extract(payload_json, '$.${AUTOMATE_RUN_KEY}.kind') = 'resume' ORDER BY id`).pluck().all();
 
-const listen = (): (() => void) => registerSetupReviews({ store, now: () => new Date(now), installOf: () => install, projects: () => store.prepare<[], { workspace_id: number; path: string }>("SELECT id AS workspace_id, path FROM saved_workspaces ORDER BY id").all() });
+const listen = (): (() => void) => registerSetupReviews({ store, now: () => new Date(now), installOf: () => install, baseEnv: { HOME: join(tmp, "home"), PATH: process.env.PATH ?? "/usr/bin:/bin" }, platform: "darwin", turnsOff: () => true, projects: () => store.prepare<[], { workspace_id: number; path: string }>("SELECT id AS workspace_id, path FROM saved_workspaces ORDER BY id").all() });
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "studio-d304-")));
   install = join(tmp, "loomwright");
   mkdirSync(join(install, "scripts"), { recursive: true });
+  mkdirSync(join(tmp, "home", dirname(APPROVED_SETUP_FILE)), { recursive: true });
+  writeFileSync(join(tmp, "home", APPROVED_SETUP_FILE), "{}");
   store = new Store({ dataDir: join(tmp, "data") });
   store.prepare("INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, charter_json) VALUES ('mason', 'Mason', 'crab', 'crew-teal', 'active', 'owner', '{}')").run();
   store.prepare("INSERT INTO playbooks (id, slug, name, owning_agent, intent, version, mode, merge_requirement, status) VALUES (5, 'pb5', 'pb5', 'mason', 'x', 2, 'live', 'none', 'enabled')").run();
@@ -148,6 +151,10 @@ echo "$*" >> "${tmp}/log"
 if [ "$1" = approve ]; then
   [ -f "${tmp}/after" ] && cp "${tmp}/after" "${tmp}/$(cat "${tmp}/after.name")"
   cat "${tmp}/approve.json"; exit "$(cat "${tmp}/approve.code")"
+fi
+if [ "$1" = revoke ]; then
+  rm -f "${tmp}/home/${APPROVED_SETUP_FILE}"
+  echo '{"schema_version":1,"status":"revoked","why":null}'; exit 0
 fi
 f="${tmp}/review-$(printf %s "$4" | tr -c 'A-Za-z0-9' _)"
 [ -f "$f" ] || exit 2
@@ -286,6 +293,133 @@ describe("the card", () => {
     writeRun(refusedRun().replace("paused", "done"));
     await pass();
     expect(view(next)).toMatchObject({ status: "denied", setup: { outcome: "over" } });
+  });
+
+  it("turning the approved setup off closes the card; the run stays stopped, is woken by nobody and gets no new card (D334)", async () => {
+    const id = await opened();
+    const at = "2026-12-30T11:00:00Z";
+    const held = (when = at): boolean => setupStopHeld(store, RUN, null, { why: "drift", at: when }, new Date(now));
+    expect(await turnOffSetup(deps())).toMatchObject({ outcome: "off" });
+    expect(view(id)).toMatchObject({ status: "denied", decided_by: "kernel", setup: { outcome: "off", runs: [] } });
+    now += 24 * 60 * 60_000;
+    const read = calls("review").length;
+    // What a read answers with no approval, and with no approval and nothing to approve.
+    for (const d of [doc({ approved_file: "absent" }), doc({ ...NOTHING, approved_file: "absent" })]) {
+      setReview(d);
+      await pass();
+    }
+    expect(cards()).toEqual([]);
+    expect(queued()).toEqual([]);
+    expect(calls("review")).toHaveLength(read);
+    expect(held()).toBe(true);
+    // Another stop of that run is another matter.
+    expect(held("2026-12-30T12:00:00Z")).toBe(false);
+    expect(await press("approve", id, { review_id: ID })).toMatchObject({ status: 409 });
+  });
+
+  it("turned on again with that run still stopped: no card, no notice, and an approval starts it no more (D334)", async () => {
+    await opened();
+    const at = "2026-12-30T11:00:00Z";
+    const notices = (): unknown => store.prepare("SELECT count(*) FROM notifications").pluck().get();
+    await turnOffSetup(deps());
+    // The first approval is recorded and the project still differs, as in the middle of the owner's press.
+    writeFileSync(join(tmp, "home", APPROVED_SETUP_FILE), "{}");
+    const before = notices();
+    await pass();
+    expect(cards()).toEqual([]);
+    setReview(doc(NOTHING));
+    rereadSetupCards(store, new Date(now));
+    await pass();
+    await pass();
+    expect(queued()).toEqual([]);
+    expect(notices()).toBe(before);
+    now += 24 * 60 * 60_000;
+    expect(setupStopHeld(store, RUN, null, { why: "drift", at }, new Date(now))).toBe(true);
+    // Once the owner resumed it and it stopped anew, it asks like any other.
+    writeRun(refusedRun("drift", "2026-12-31T11:00:00Z"));
+    setReview(doc());
+    await pass();
+    expect(cards()).toHaveLength(1);
+  });
+
+  it("a stop without a card yet is counted and stays the owner's too, also one that comes just after (D334)", async () => {
+    writeRun(refusedRun());
+    const count = (): number => approvedSetupView(store, setupReviewsOf(store)!).stopped_runs;
+    expect(count()).toBe(1);
+    await turnOffSetup(deps());
+    writeRun(refusedRun("drift", "2026-12-30T11:20:00Z", `${RUN}b`), `${RUN}b`);
+    await pass();
+    now += 24 * 60 * 60_000;
+    expect(setupStopHeld(store, RUN, null, { why: "drift", at: "2026-12-30T11:00:00Z" }, new Date(now))).toBe(true);
+    expect(setupStopHeld(store, `${RUN}b`, null, { why: "drift", at: "2026-12-30T11:20:00Z" }, new Date(now))).toBe(true);
+    expect(calls("review")).toEqual([]);
+    // Said once, however often it is looked at; and a session reads no run's name in it.
+    const said = store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'approval_setup_stays'").pluck();
+    const times = said.all().length;
+    await pass();
+    expect(said.all()).toHaveLength(times);
+    for (const p of said.all()) expect(JSON.stringify(eventForSession({ kind: "approval_setup_stays", payload: JSON.parse(p) as unknown }))).not.toContain(RUN);
+  });
+
+  it.each(["unreadable", "something new"])("where the check was never on, a run Loomwright refused for another reason is a stop like any other: %s (D334)", async (why) => {
+    rmSync(join(tmp, "home", APPROVED_SETUP_FILE));
+    const at = "2026-12-30T11:00:00Z";
+    writeRun(refusedRun(why));
+    await pass();
+    now += 24 * 60 * 60_000;
+    await pass();
+    const stop = listPausedRuns(store).runs[0]!.setup_stop!;
+    expect(stop).toMatchObject({ at });
+    expect(waitsForApproval(stop)).toBe(true);
+    expect(setupStopHeld(store, RUN, null, stop, new Date(now))).toBe(false);
+    expect(store.prepare("SELECT count(*) FROM events WHERE kind = 'approval_setup_stays'").pluck().get()).toBe(0);
+  });
+
+  it("a run the owner had approved before it was turned off still goes on, and isn't counted as one that stays (D334)", async () => {
+    const id = await opened();
+    expect(await press("approve", id, { review_id: ID })).toMatchObject({ body: { outcome: "recorded" } });
+    expect(approvedSetupView(store, setupReviewsOf(store)!, new Date(now)).stopped_runs).toBe(0);
+    await turnOffSetup(deps());
+    await pass();
+    expect(queued()).toEqual([RUN]);
+  });
+
+  it("turned off while a pass reads: no card and no notice, also when that read fails (D334)", async () => {
+    writeRun(refusedRun());
+    const reading = pass();
+    rmSync(join(tmp, "home", APPROVED_SETUP_FILE));
+    await reading;
+    expect(cards()).toEqual([]);
+    expect(store.prepare("SELECT count(*) FROM notifications").pluck().get()).toBe(0);
+  });
+
+  it("turned off outside Studio: the next look closes the card in the same way (D334)", async () => {
+    const id = await opened();
+    rmSync(join(tmp, "home", APPROVED_SETUP_FILE));
+    setReview(doc({ ...NOTHING, approved_file: "absent" }));
+    expect(await press("open", id)).toMatchObject({ status: 200 });
+    expect(view(id)).toMatchObject({ setup: { outcome: "off" } });
+    writeFileSync(join(tmp, "home", APPROVED_SETUP_FILE), "{}");
+    writeRun(refusedRun("drift", "2026-12-30T11:30:00Z"));
+    setReview(doc());
+    await pass();
+    const next = cardId();
+    rmSync(join(tmp, "home", APPROVED_SETUP_FILE));
+    await pass();
+    expect(view(next)).toMatchObject({ setup: { outcome: "off" } });
+    expect(queued()).toEqual([]);
+  });
+
+  it("an approval pressed while it is being turned off starts nothing and turns nothing on (D334)", async () => {
+    const id = await opened();
+    const off = turnOffSetup(deps());
+    const late = press("approve", id, { review_id: ID });
+    expect(await off).toMatchObject({ outcome: "off" });
+    expect(await late).toMatchObject({ status: 200, body: { outcome: "refused", why: "turned_off" } });
+    await pass();
+    expect(calls("approve")).toEqual([]);
+    expect(view(id)).toMatchObject({ status: "denied", setup: { outcome: "off" } });
+    expect(queued()).toEqual([]);
   });
 
   it("nothing that changed is stored or logged: no name and no line, in the database or any file", async () => {

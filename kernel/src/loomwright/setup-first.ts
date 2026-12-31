@@ -17,19 +17,19 @@
 // every run.
 //
 // What is kept. Per approval an event with the project's name, how many files and entries it was for, and which press it
-// was. Never a file's name and never a line. The press itself runs to its end in the kernel, whether the page stays open
+// was. Never a file's name and never a line. Turning it off (D334) is an entry of the same list. The press itself runs to its end in the kernel, whether the page stays open
 // or not; if the kernel ends in the middle, what was approved is in the list and the rest can be approved in another press.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { SETUP_MATCHES, SETUP_RECORDED, SETUP_SENT, noteApprovalSent, recordSetupApproval, repoMark } from "../approvals/setup-state.js";
+import { SETUP_MATCHES, SETUP_OFF, SETUP_RECORDED, SETUP_SENT, noteApprovalSent, recordSetupApproval, repoMark } from "../approvals/setup-state.js";
 import type { SetupHow } from "../approvals/setup-state.js";
 import { crewCheckouts } from "../gui/paused-runs.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
-import { rereadSetupCards } from "./setup-card.js";
+import { closeSetupCards, rereadSetupCards, runsStoppedForSetup } from "./setup-card.js";
 import type { SetupPressDeps } from "./setup-card.js";
-import type { SetupLines, SetupRefusal, SetupReview, SetupReviewRead } from "./setup-review-parse.js";
+import type { SetupLines, SetupRefusal, SetupReview, SetupReviewRead, SetupRevokeRefusal } from "./setup-review-parse.js";
 import { setupReviewsOf } from "./setup-review.js";
 import type { SetupReviews, SetupTarget } from "./setup-review.js";
 import { PLUGIN, pluginLine } from "./update-approval.js";
@@ -70,12 +70,24 @@ interface Memory {
   round: number;
   readonly projects: Map<number, Shown>;
   press: FirstPress | null;
+  /** Loomwright is being asked to turn it off. */
+  turningOff: boolean;
 }
 const MEMORY = new WeakMap<Store, Memory>();
 function memoryOf(store: Store): Memory {
   let m = MEMORY.get(store);
-  if (m === undefined) MEMORY.set(store, (m = { shared: undefined, round: 0, projects: new Map(), press: null }));
+  if (m === undefined) MEMORY.set(store, (m = { shared: undefined, round: 0, projects: new Map(), press: null, turningOff: false }));
   return m;
+}
+
+/** Why no look and no press begins now, or undefined. */
+const underWay = (m: Memory): "busy" | "turning_off" | undefined => (m.turningOff ? "turning_off" : m.press !== null && m.press.finished_at === null ? "busy" : undefined);
+
+/** What was on the screen no longer counts. */
+function forgetShown(m: Memory): void {
+  m.round += 1;
+  m.shared = undefined;
+  m.projects.clear();
 }
 
 // ---- What is approved -------------------------------------------------------------------------------------------------
@@ -91,10 +103,10 @@ export interface ApprovedPlace {
   readonly partly: boolean;
 }
 
-/** One press, newest first. `version`: the Loomwright an update brought. */
+/** One press, newest first. `off`: it was turned off, for every project, so `places` is empty. `version`: the Loomwright an update brought. */
 export interface PastApproval {
   readonly at: string;
-  readonly how: SetupHow;
+  readonly how: SetupHow | "off";
   readonly version: string | null;
   readonly places: readonly ApprovedPlace[];
 }
@@ -105,16 +117,17 @@ interface Recorded extends ApprovedPlace {
   readonly version: string | null;
 }
 
-/** Every approval the owner gave in Studio, grouped by press, newest first. */
+/** Every approval the owner gave in Studio, grouped by press, and each time they turned it off, newest first. */
 export function pastApprovals(store: Store): PastApproval[] {
   const presses = store
-    .prepare<[string, number], string>("SELECT json_extract(payload_json, '$.press') AS press FROM events WHERE kind = ? GROUP BY press ORDER BY max(id) DESC LIMIT ?")
+    .prepare<[string, string, number], string>("SELECT json_extract(payload_json, '$.press') AS press FROM events WHERE kind IN (?, ?) GROUP BY press ORDER BY max(id) DESC LIMIT ?")
     .pluck()
-    .all(SETUP_RECORDED, MAX_APPROVALS);
-  const of = store.prepare<[string, string], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.press') = ? ORDER BY id");
-  return presses.flatMap((press) => {
-    const rows = of.all(SETUP_RECORDED, press).map((r) => ({ at: r.at, ...(JSON.parse(r.payload_json) as Recorded) }));
+    .all(SETUP_RECORDED, SETUP_OFF, MAX_APPROVALS);
+  const of = store.prepare<[string, string, string], { at: string; kind: string; payload_json: string }>("SELECT at, kind, payload_json FROM events WHERE kind IN (?, ?) AND json_extract(payload_json, '$.press') = ? ORDER BY id");
+  return presses.flatMap((press): PastApproval[] => {
+    const rows = of.all(SETUP_RECORDED, SETUP_OFF, press).map((r) => ({ at: r.at, kind: r.kind, ...(JSON.parse(r.payload_json) as Recorded) }));
     const last = rows.at(-1);
+    if (last?.kind === SETUP_OFF) return [{ at: last.at, how: "off", version: null, places: [] }];
     return last === undefined ? [] : [{ at: last.at, how: last.how, version: last.version, places: rows.map((r) => ({ workspace_id: r.workspace_id, project: r.project, lane: r.lane, changes: r.changes, partly: r.partly === true })) }];
   });
 }
@@ -125,7 +138,7 @@ export function pastApprovals(store: Store): PastApproval[] {
  * was known of the others: a look tells whether they still match.
  */
 function coveredSince(store: Store): ReadonlyMap<number, string> {
-  const on = store.prepare<[string], number>("SELECT max(id) FROM events WHERE kind = ? AND json_extract(payload_json, '$.how') = 'first' AND json_extract(payload_json, '$.workspace_id') IS NULL").pluck().get(SETUP_RECORDED) ?? 0;
+  const on = store.prepare<[string, string], number>("SELECT max(id) FROM events WHERE kind = ? OR (kind = ? AND json_extract(payload_json, '$.how') = 'first' AND json_extract(payload_json, '$.workspace_id') IS NULL)").pluck().get(SETUP_OFF, SETUP_RECORDED) ?? 0;
   const rows = store.prepare<[number, string, string, string], { at: string; kind: string; payload_json: string }>("SELECT at, kind, payload_json FROM events WHERE id > ? AND kind IN (?, ?, ?) ORDER BY id").all(on, SETUP_RECORDED, SETUP_MATCHES, SETUP_SENT);
   const covered = new Map<number, { readonly at: string; readonly repo: string | null }>();
   for (const { at, kind, payload_json } of rows) {
@@ -147,6 +160,13 @@ export interface ApprovedSetupView {
   readonly unsaved: readonly string[];
   readonly press: FirstPress | null;
   readonly approvals: readonly PastApproval[];
+  /** Whether the installed Loomwright can turn it off again (D334). */
+  readonly can_turn_off: boolean;
+  readonly turning_off: boolean;
+  /** When the owner turned it off in Studio, while it is off and nothing was approved since. */
+  readonly turned_off_at: string | null;
+  /** How many runs are stopped for a changed setup. */
+  readonly stopped_runs: number;
 }
 
 /** Git checkouts a crew member works in and projects removed from Studio, still there and not saved: no press here covers them. */
@@ -160,9 +180,10 @@ function unsavedFolders(store: Store, reviews: SetupReviews): string[] {
 const projectsOf = (reviews: SetupReviews): readonly (SetupTarget & { readonly workspace_id: number })[] => reviews.targets().flatMap((t) => (t.workspace_id === null ? [] : [{ ...t, workspace_id: t.workspace_id }]));
 
 /** Reads no setup and starts nothing. */
-export function approvedSetupView(store: Store, reviews: SetupReviews): ApprovedSetupView {
+export function approvedSetupView(store: Store, reviews: SetupReviews, now = new Date()): ApprovedSetupView {
   const on = reviews.anythingApproved();
   const covered = on ? coveredSince(store) : new Map<number, string>();
+  const approvals = pastApprovals(store);
   const projects = projectsOf(reviews).map((t) => ({ workspace_id: t.workspace_id, project: basename(t.path), covered_at: covered.get(t.workspace_id) ?? null }));
   return {
     available: reviews.takesApprovals,
@@ -170,13 +191,17 @@ export function approvedSetupView(store: Store, reviews: SetupReviews): Approved
     projects,
     unsaved: unsavedFolders(store, reviews),
     press: memoryOf(store).press,
-    approvals: pastApprovals(store),
+    approvals,
+    can_turn_off: reviews.canTurnOff,
+    turning_off: memoryOf(store).turningOff,
+    turned_off_at: !on && approvals[0]?.how === "off" ? approvals[0].at : null,
+    stopped_runs: on ? runsStoppedForSetup(store, now) : 0,
   };
 }
 
 // ---- The presses -------------------------------------------------------------------------------------------------------
 
-export type SetupFirstError = "unavailable" | "no_such_project" | "shared_first" | "not_shown" | "busy";
+export type SetupFirstError = "unavailable" | "no_such_project" | "shared_first" | "not_shown" | "busy" | "turning_off";
 type Refused = { readonly ok: false; readonly error: SetupFirstError };
 
 /** One change with its lines, so that the same file with other lines is another change. */
@@ -223,13 +248,12 @@ export async function openPlace(deps: SetupPressDeps, workspace: number | null):
   const reviews = setupReviewsOf(store);
   if (reviews === undefined || !reviews.takesApprovals) return { ok: false, error: "unavailable" };
   const memory = memoryOf(store);
-  if (memory.press !== null && memory.press.finished_at === null) return { ok: false, error: "busy" };
+  const wait = underWay(memory);
+  if (wait !== undefined) return { ok: false, error: wait };
   const target = reviews.targets().find((t) => t.workspace_id === workspace);
   if (target === undefined) return { ok: false, error: "no_such_project" };
   if (workspace === null) {
-    memory.round += 1;
-    memory.shared = undefined;
-    memory.projects.clear();
+    forgetShown(memory);
   } else {
     memory.projects.delete(workspace);
     if (memory.shared === undefined) return { ok: false, error: "shared_first" };
@@ -238,7 +262,7 @@ export async function openPlace(deps: SetupPressDeps, workspace: number | null):
   const read = await reviews.readLines(target);
   const published = workspace === null ? await publishedIn(reviews, read) : null;
   // Another look began, or a press did, while this was read.
-  if (memory.round !== round || (memory.press !== null && memory.press.finished_at === null)) return { ok: false, error: "not_shown" };
+  if (memory.round !== round || underWay(memory) !== undefined) return { ok: false, error: "not_shown" };
   const keys = keysOf(read);
   const shared = workspace === null ? undefined : memory.shared;
   const own = keys.map((k) => shared?.keys.has(k) !== true);
@@ -275,7 +299,8 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
   const reviews = setupReviewsOf(store);
   if (reviews === undefined || !reviews.takesApprovals) return { ok: false, error: "unavailable" };
   const memory = memoryOf(store);
-  if (memory.press !== null && memory.press.finished_at === null) return { ok: false, error: "busy" };
+  const wait = underWay(memory);
+  if (wait !== undefined) return { ok: false, error: wait };
   const { shared } = memory;
   const targets = reviews.targets();
   const jobs = places.map((p) => ({ ...p, target: targets.find((t) => t.workspace_id === p.workspace_id), shown: p.workspace_id === null ? shared : memory.projects.get(p.workspace_id) }));
@@ -342,7 +367,7 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
       }
       if (repoOf !== null) ofRepo.set(i, { repo: repoOf, sent: true });
       noteApprovalSent(store, repoOf, deps.now());
-      const answer = await reviews.approve(target, id);
+      const answer = await reviews.approve(target, id, !on && !project);
       if (!store.isOpen) return;
       let ok = answer.outcome === "recorded" && answer.left === 0;
       if (answer.outcome === "unknown") {
@@ -379,11 +404,53 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
     .catch(() => undefined)
     .then(() => {
       // What was on the screen is from before the press.
-      memory.round += 1;
-      memory.shared = undefined;
-      memory.projects.clear();
+      forgetShown(memory);
       memory.press = { ...press, places: press.places.map((p) => (p.outcome === "waiting" ? { ...p, outcome: "unknown" } : p)), finished_at: deps.now().toISOString() };
       if (store.isOpen) rereadSetupCards(store, deps.now());
     });
   return { ok: true, done };
+}
+
+// ---- Turning it off (D334) ---------------------------------------------------------------------------------------------
+
+/**
+ * How the owner's Turn off ended. `on`: it is still on, and why; `why` is null when Loomwright gave no answer. `unknown`:
+ * neither an answer nor a look at the approved file tells. `file`: the approved file, when the owner has to look at it.
+ */
+export type TurnedOff = { readonly ok: true; readonly outcome: "off" | "on" | "unknown"; readonly why: SetupRevokeRefusal | null; readonly file: string | null };
+
+const ODD_FILE: readonly SetupRevokeRefusal[] = ["approved_file_not_regular", "approved_file_unreadable"];
+
+/**
+ * The owner's Turn off, for every project at once. Loomwright moves its approved file aside; Studio never touches it. What
+ * counts is whether the file is still there afterwards, whatever the answer said. It ends no run and starts none.
+ */
+export async function turnOffSetup(deps: SetupPressDeps): Promise<TurnedOff | Refused> {
+  const { store } = deps;
+  const reviews = setupReviewsOf(store);
+  if (reviews === undefined || !reviews.takesApprovals) return { ok: false, error: "unavailable" };
+  const memory = memoryOf(store);
+  const wait = underWay(memory) ?? (reviews.approving ? "busy" : undefined);
+  if (wait !== undefined) return { ok: false, error: wait };
+  if (!reviews.anythingApproved()) return { ok: true, outcome: "off", why: null, file: null };
+  memory.turningOff = true;
+  try {
+    const answer = await reviews.turnOff();
+    const file = reviews.approvedFile();
+    const off = file === "gone" || (file === "unknown" && answer.outcome === "off");
+    if (off) {
+      forgetShown(memory);
+      memory.press = null;
+      if (store.isOpen) {
+        const now = deps.now();
+        appendEvent(store, SETUP_OFF, NO_REF, { press: `off:${now.toISOString()}` }, now.toISOString());
+        closeSetupCards(store, now);
+      }
+      return { ok: true, outcome: "off", why: null, file: null };
+    }
+    const why = answer.outcome === "refused" ? answer.why : answer.outcome === "off" ? "failed" : null;
+    return { ok: true, outcome: file === "there" || answer.outcome === "refused" ? "on" : "unknown", why, file: why !== null && ODD_FILE.includes(why) ? reviews.approvedPath : null };
+  } finally {
+    memory.turningOff = false;
+  }
 }

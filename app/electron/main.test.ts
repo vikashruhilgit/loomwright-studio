@@ -354,6 +354,7 @@ describe("the main window", () => {
       "studio:connection",
       "studio:feed:subscribe",
       "studio:feed:unsubscribe",
+      ...(process.platform === "win32" ? [] : ["studio:floating:get", "studio:floating:set", "studio:floating:tell", "studio:floating:wants:get"]),
       "studio:home-dir",
       "studio:kept-tabs:act",
       "studio:kept-tabs:get",

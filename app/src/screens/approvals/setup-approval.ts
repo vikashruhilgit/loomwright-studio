@@ -252,6 +252,8 @@ export function setupEndWords(a: Pick<Approval, "setup">): string {
       return "Your approval of another card covered this one too.";
     case "matches":
       return "Nothing is different any more, so there was nothing to approve. Resume the run yourself when you want it to go on.";
+    case "off":
+      return "The approved setup was turned off, so nothing asks any more. Resume the run yourself when you want it to go on.";
     default:
       return "Nothing waits for this any more.";
   }
@@ -272,6 +274,7 @@ const REFUSED: Readonly<Record<string, string>> = {
   caller_unreadable: "Loomwright couldn't make sure that Studio asked. Restart Studio, then try again.",
   in_session: "Loomwright takes no approval from inside a Claude session.",
   claude_ancestor: "Loomwright takes no approval from inside a Claude session.",
+  turned_off: "The approved setup was turned off meanwhile.",
 };
 /** Why Loomwright approved nothing. */
 export const refusedWords = (why: string | undefined): string => (why !== undefined && Object.hasOwn(REFUSED, why) ? (REFUSED[why] as string) : "Loomwright couldn't record it. Look again and press once more.");

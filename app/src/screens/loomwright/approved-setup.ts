@@ -276,12 +276,44 @@ export function placeWords(p: ApprovedSetupPlaceResult): string {
   }
 }
 
-const HOW: Readonly<Record<ApprovedSetupPast["how"], string>> = { first: "First approval", projects: "Approved on this page", card: "A card in Approvals", update: "Update Loomwright" };
+const HOW: Readonly<Record<ApprovedSetupPast["how"], string>> = { first: "First approval", projects: "Approved on this page", card: "A card in Approvals", update: "Update Loomwright", off: "Turned off" };
 export const howWords = (a: ApprovedSetupPast): string => (a.how === "update" && a.version !== null ? `Update to Loomwright ${printable(a.version)}` : HOW[a.how]);
 
-/** What one past approval covered: places and counts, never a name of a file. */
-export const coveredWords = (a: ApprovedSetupPast): string =>
+/** What one entry of the list covered: places and counts, never a name of a file. */
+export const coveredWords = (a: ApprovedSetupPast): string => (a.how === "off" ? "For every project." : `It covered ${placesWords(a)}.`);
+const placesWords = (a: ApprovedSetupPast): string =>
   listed(a.places.map((p) => `${p.workspace_id === null ? "what every project shares" : `${printable(p.project ?? "a project")}${p.lane === null ? "" : `, lane ${printable(p.lane)}`}`} (${counted(p.changes, "change")}${p.partly ? ", not all of it" : ""})`));
+
+// ---- turning it off (D334) ------------------------------------------------------------------------------------------
+
+/** What the question says before it is turned off. `stopped`: runs that already wait for a changed setup. */
+export const turnOffAsks = (stopped: number): readonly string[] => [
+  "It goes off for every project at once. A changed setup then stops no run.",
+  "Turning it on again shows your whole setup as new.",
+  `A run that is going on isn't stopped.${stopped === 0 ? "" : ` ${counted(stopped, "run")} already stopped for a changed setup ${stopped === 1 ? "stays stopped until you resume it" : "stay stopped until you resume them"}.`}`,
+];
+
+/** Why it wasn't turned off, in one line. */
+export function notOffWords(why: string | null, file: string | null): string {
+  switch (why) {
+    case "busy":
+      return "Loomwright is still recording an approval. Try again in a minute.";
+    case "approved_file_not_regular":
+    case "approved_file_unreadable":
+      return `The file with your approval isn't as Loomwright wrote it. Look at it yourself${file === null ? "." : `: ${printable(file)}`}`;
+    case "in_session":
+    case "claude_ancestor":
+    case "not_studio":
+    case "caller_unreadable":
+      return "Loomwright didn't accept the call from Studio.";
+    case "not_offered":
+      return "This Loomwright can't do it. Update Loomwright first.";
+    case null:
+      return "Loomwright gave no answer, and the check is still on.";
+    default:
+      return "Loomwright couldn't do it.";
+  }
+}
 
 /** The row's one line. */
 export function standing(v: ApprovedSetupResponse): string {

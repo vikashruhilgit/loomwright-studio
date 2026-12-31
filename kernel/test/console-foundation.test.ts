@@ -248,6 +248,7 @@ describe("the console contribution", () => {
       "GET /loomwright/approved-setup",
       "POST /loomwright/approved-setup/open",
       "POST /loomwright/approved-setup/approve",
+      "POST /loomwright/approved-setup/turn-off",
       "GET /fence",
       "PUT /fence",
       "POST /app/failures",

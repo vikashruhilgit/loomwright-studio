@@ -104,6 +104,16 @@ describe("the generic runner never starts an action only the owner's card may st
     }
   }
 
+  it("config-revoke, as Loomwright 19.6.0 lists it, is started by nobody here either (D334)", async () => {
+    const contract = contractOf({ ...CONFIG_APPROVE, name: "config-revoke", args: ["revoke", "--confirm", "--owner-host", "studio"], needs_input: [] });
+    for (const startedBy of ["owner", "wright"] as const) {
+      const r = await startCockpitAction(depsOf(() => contract), { workspaceId: WS, action: "config-revoke", startedBy, input: {} });
+      expect(r, startedBy).toMatchObject({ ok: true, run: null, forced_manual: "never_from_host" });
+      expect(JSON.stringify(r)).toContain("only the owner's press on Turn off");
+    }
+    expect(ran).not.toHaveBeenCalled();
+  });
+
   it("an Ask card opened before Loomwright declared it so is refused when approved, and nothing runs", async () => {
     let contract = contractOf({ ...without("manual_only", "never_from_host", "owner_tap_only") });
     const deps = depsOf(() => contract);
