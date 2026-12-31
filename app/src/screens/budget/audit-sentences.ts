@@ -392,6 +392,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const outcome = reader(p)("outcome");
     return outcome !== undefined && Object.hasOwn(became, outcome) ? (became[outcome] as string) : `${card} closed.`;
   },
+  // D317: the approved setup (`kernel/src/loomwright/setup-first.ts`). A session and the live feed get the kind alone.
+  approval_setup_recorded: (p) => {
+    const g = reader(p);
+    const where = g("project") === undefined ? "" : ` for ${g("project")}${g("lane") === undefined ? "" : `, lane ${g("lane")}`}`;
+    return `Loomwright recorded your approval of the setup${where}${g("how") === "update" ? ", given with Update Loomwright" : ""}.`;
+  },
+  approval_setup_matches: () => "A project's setup was read and is already approved.",
   approval_setup_resumed: (p) => {
     const g = reader(p);
     const run = g("run_id") === undefined ? "a run" : `run ${g("run_id")}`;

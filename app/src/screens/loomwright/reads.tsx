@@ -8,6 +8,7 @@ export const READS = {
   "GET /approvals/:id/standing-answer": "Read a card's standing answers",
   "GET /automate/lane-limit": "Read the lane limit",
   "GET /automate/lane-watchdog": "Read the stuck-lane setting",
+  "GET /loomwright/approved-setup": "Read the approved setup",
   "GET /automate/paused-runs": "Read the parked runs",
   "GET /automate/run-queue": "Read the run queue",
   "GET /detect": "Look for AIs on this computer",

@@ -10,6 +10,33 @@ export const SETUP_STARTED = "approval_setup_started";
 export const SETUP_TRIED = "approval_setup_tried";
 export const SETUP_SETTLED = "approval_setup_settled";
 export const SETUP_RESUMED = "approval_setup_resumed";
+/** D317: one place that Loomwright recorded an approval for. */
+export const SETUP_RECORDED = "approval_setup_recorded";
+/** D317: a project that was read with nothing left to approve. */
+export const SETUP_MATCHES = "approval_setup_matches";
+
+/** Which press an approval was: the first one, the same step for some projects, a card, or Update Loomwright. */
+export type SetupHow = "first" | "projects" | "card" | "update";
+
+/** What the list of approvals keeps of one: counts and a project's name, never a file's name or a line. */
+export interface SetupRecord {
+  /** The same for every place of one press. */
+  readonly press: string;
+  readonly how: SetupHow;
+  readonly workspace_id: number | null;
+  readonly project: string | null;
+  /** A card's lane: that lane's own folder, and not the project. */
+  readonly lane: string | null;
+  readonly changes: number;
+  /** The Loomwright an update brought, or null. */
+  readonly version: string | null;
+  /** Loomwright recorded it and left something out that it can't approve. */
+  readonly partly?: true;
+}
+
+export function recordSetupApproval(store: Store, record: SetupRecord, now: Date): void {
+  appendEvent(store, SETUP_RECORDED, { sessionId: null, taskId: null }, { ...record }, now.toISOString());
+}
 
 /** One run, or one lane of it, that waits for the approval. `at` tells one stop from the next. */
 export interface SetupWait {

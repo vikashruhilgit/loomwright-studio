@@ -199,6 +199,22 @@ A marked session is refused both `POST`s before their body is read (`403 session
 - **Meanwhile** a stopped lane is `waits_for_setup` to the coordinator's wake and to the stall check, so neither wakes a session for it.
 - **In the app,** `SetupApprovalCard.tsx` draws the card and `setup-approval.ts` has its words. The run's line is `SetupStopLines.tsx`, on the parked run, the plan's row and the run's card.
 
+## The approved setup (D317)
+
+`#/loomwright/approved-setup`: the first approval, a project added later, and past approvals. `kernel/src/loomwright/setup-first.ts` holds what was shown, in memory, and does the press; the routes are in `kernel/src/console/setup-review.ts`.
+
+| Route | Answer |
+|---|---|
+| `GET /loomwright/approved-setup` | Whether anything is approved, when each saved project last had a yes (`covered_at`, not whether that still holds), `unsaved` folders by name, the press under way or the last one, and past approvals. Reads no setup. |
+| `POST /loomwright/approved-setup/open` | `{workspace_id}`, null for what every project shares and read first, to that place's fresh read. A project's answer leaves out changes already shown in the shared part and counts them in `shared`. |
+| `POST /loomwright/approved-setup/approve` | `{places: [{workspace_id, review_id}]}` to `202` and the view. The kernel goes on by itself; `press.places` says how each place ended; `refused` with `same_repo` is another copy of a repository that this press just covered. |
+
+- **Who may ask.** The app's window alone, as for the setup card.
+- **On or off** is only whether Loomwright's approved file exists. Studio never writes that file.
+- **What is stored.** `approval_setup_recorded` and `approval_setup_matches` events with places, counts and times. `partly` marks one that left something out; it covers no project.
+- **Update Loomwright.** `update-approval.ts` runs between the install and the end of an update the owner pressed in the app (a hold keeps that as `yes`). `published-release.ts` fetches the release commit from GitHub's `main` into a temporary bare repository, with none of the owner's git settings, and computes Loomwright's own content hash over it.
+- **In the app,** `ApprovedSetup.tsx` draws the row and the page; nothing else in the app speaks of it; `approved-setup.ts` has the groups, the folded folders and the words.
+
 ## How Loomwright is doing (D286)
 
 `#/loomwright/doing[?project=<id>]`, opened from a button on the Loomwright page. The kernel makes the view (`kernel/src/loomwright/doing.ts`, pure); the app draws it (`Doing.tsx` and `DoingParts.tsx`, with their words in `doing-model.ts` and `doing-parts-model.ts`). Neither scores anything.

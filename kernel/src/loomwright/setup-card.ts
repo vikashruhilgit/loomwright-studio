@@ -20,7 +20,7 @@
 import { basename } from "node:path";
 import { OWNER, SETUP_APPROVAL_CARD_SOURCE, decideApproval, getApproval, requestApproval } from "../approvals/store.js";
 import type { ApprovalRow } from "../approvals/store.js";
-import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, ownerStarting, recordResume, resumesOf, sameWait } from "../approvals/setup-state.js";
+import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, ownerStarting, recordResume, recordSetupApproval, resumesOf, sameWait } from "../approvals/setup-state.js";
 import type { ResumeOutcome, SetupOutcome, SetupWait } from "../approvals/setup-state.js";
 import { latestRunSessionOf, runLaunchOf, runSessionAt } from "../automate/run-sessions.js";
 import { waitsForApproval } from "../automate/setup-stop.js";
@@ -218,6 +218,10 @@ function stopsOf(store: Store, card: SetupCard): readonly SetupWait[] {
   return path !== undefined && unread.has(path) ? card.waiting : stopped.filter((s) => covers(card, s));
 }
 
+/** D317: the list of approvals names this card's press. */
+const recordCard = (store: Store, id: number, card: SetupCard, now: Date, partly = false): void =>
+  recordSetupApproval(store, { press: `card:${id}`, how: "card", workspace_id: card.workspace_id, project: card.project, lane: card.lane?.lane ?? null, changes: card.counts.changes - card.counts.cannot_approve, version: null, ...(partly ? { partly } : {}) }, now);
+
 /** Settle a waiting card, naming the stops that go on after it. */
 function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date): void {
   const at = now.toISOString();
@@ -226,8 +230,10 @@ function settle(store: Store, row: ApprovalRow, outcome: SetupOutcome, now: Date
     const others = pendingSetupCards(store).filter((c) => c.row.id !== row.id && c.card.lane !== null);
     const card = cardOf(row);
     const goes = outcome === "recorded" || outcome === "covered" ? stopsOf(store, card).filter((s) => !(card.lane === null && others.some((o) => o.card.waiting.some((w) => sameWait(w, s))))) : [];
-    if (outcome === "recorded") decideApproval(store, { id: row.id, decision: "once", by: OWNER, client: "app", setupRecorded: true }, now);
-    else {
+    if (outcome === "recorded") {
+      decideApproval(store, { id: row.id, decision: "once", by: OWNER, client: "app", setupRecorded: true }, now);
+      recordCard(store, row.id, card, now);
+    } else {
       store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, row.id);
       appendEvent(store, "approval_decided", NO_REF, { id: row.id, decision: "deny", by: "kernel", action: row.action, withdrawn_question: `setup_${outcome}` }, at);
     }
@@ -291,6 +297,14 @@ export async function openSetupCard(deps: SetupPressDeps, id: number): Promise<{
   return { ok: true, review: read.review, lines: read.lines };
 }
 
+/** Something was approved, which may be what other cards wait for too: they are read again on the next pass. */
+export function rereadSetupCards(store: Store, now: Date): void {
+  const memory = memoryOf(store);
+  for (const { row } of pendingSetupCards(store)) memory.maybeCovered.set(row.id, { until: now.getTime() + RESUME_FOR_MS, next: 0 });
+  memory.readFor.clear();
+  memory.lastPass = Number.NEGATIVE_INFINITY;
+}
+
 /** `partly`: recorded, but Loomwright can't approve `left` of it as it stands, so the runs would stop again. */
 export type SetupPress = { readonly ok: true; readonly outcome: "recorded" | "partly" | "moved" | "unknown" } | { readonly ok: true; readonly outcome: "refused"; readonly why: SetupRefusal } | Refused;
 
@@ -317,11 +331,8 @@ export async function approveSetupCard(deps: SetupPressDeps, id: number, reviewI
     appendEvent(store, SETUP_TRIED, NO_REF, { approval_id: id, review_id: reviewId, outcome, ...(answer.outcome === "refused" ? { why: answer.why } : {}) }, deps.now().toISOString());
     if (outcome === "recorded") {
       settle(store, found.row, "recorded", deps.now());
-      // The same change may have stopped runs of other projects: their cards are read again on the next pass.
-      for (const { row } of pendingSetupCards(store)) memory.maybeCovered.set(row.id, { until: deps.now().getTime() + RESUME_FOR_MS, next: 0 });
-      memory.readFor.clear();
-      memory.lastPass = Number.NEGATIVE_INFINITY;
-    }
+      rereadSetupCards(store, deps.now());
+    } else if (outcome === "partly") recordCard(store, id, found.card, deps.now(), true);
     return outcome === "refused" ? { ok: true, outcome, why: answer.outcome === "refused" ? answer.why : "failed" } : { ok: true, outcome };
   } finally {
     memory.approving.delete(id);

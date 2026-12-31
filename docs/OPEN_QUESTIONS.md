@@ -652,6 +652,21 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Not verified:** an approval that Loomwright records, a run and a lane that go on after it, and how a stop looks in a live run's file once the run has picked its work.
 - **How to settle it:** step 7 of D225, on a practice project, after the first approval is built.
 
+### D317: the first approval, and what Loomwright has to offer (NEEDS VERIFICATION on the installed service)
+
+- **Built and tested:** every rule with stand-ins for Loomwright's answers, and the published hash of 19.5.2 against the real release commit from a local copy.
+- **Not verified:** an approval that Loomwright records, the page on this Mac's real setup, and a real update that counts as the yes.
+- **How to settle it:** step 7 of D225. The owner opens Loomwright, Approved setup, and presses there; then a practice run is left working, one instruction file is changed, and the run should stop and go on after the card's yes.
+- **What Loomwright should leave out before the first approval.** In a project: `node_modules` and tool caches under `.claude/worktrees/`, and `.claude/scheduled_tasks.lock`. In the owner's own files: `skills/.trash/`. `skills/synced/` holds 674 files that are kept in step from elsewhere and got new dates on many days, so an approved setup would probably ask often because of them. Loomwright has to say how it treats those.
+- **Asking before a run stops is not built.** The mockup's "When it asks" also names the moment a file changes. D225 doesn't mention it and D304 looks at run files only, so it is a gap and not a decision. It isn't small: one read takes 6 to 34 seconds for each project, a card without a waiting run closes itself today, and Studio would need the list of files that Loomwright checks to know when to read.
+- **Turning the check off again needs a command from Loomwright.** 19.5.2 has only `check`, `approve`, `diff` and `review`. Studio needs a `revoke` that takes the same `--owner-host studio` caller as `approve`, moves the approved file aside in one step so that `check` answers `absent`, keeps the approved copies so that turning it on again shows only what changed since, answers with one JSON object, and is marked `owner_tap_only`. Then the page gets one button that says what turning it off means.
+- **Putting the old version back (step 6) needs this from Loomwright:** a `restore` for one changed thing, or for all of them, that
+  - takes the same `--owner-host studio` caller and the same `--expect <review_id>` as `approve`, and refuses when anything moved;
+  - puts the approved copy back in one step, keeps the changed one beside it and names where;
+  - also covers a new file (taken out and kept), a removed file (put back) and a link;
+  - says in `review`, for each change, whether it can be put back. Plugins can't, and an automatic step or a setting of which only a hash was kept can't;
+  - answers with one JSON object and is marked `owner_tap_only` in its capabilities.
+
 ### D230: tasks in Studio's own browser (NEEDS VERIFICATION as it is built)
 
 - **Checked 2026-12-27:** the browser alone, in a throwaway Electron 44 window with local pages, no Claude and no sign-in. [D230](decisions/D230.md) has the results.
