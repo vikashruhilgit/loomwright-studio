@@ -33,8 +33,8 @@ export interface WalletHelper {
   seal(item: WalletItem, secret: Uint8Array): Promise<WalletAnswer>;
   /** Asks the owner once and opens all of them, or none. At most one may have a site. With a `signal`, that takes it back and `lock` doesn't. */
   open(items: readonly WalletItem[], signal?: AbortSignal): Promise<WalletAnswer<{ readonly secrets: readonly Buffer[] }>>;
-  /** Takes back every `open` without a signal of its own that runs or waits; each answers `cancelled`. What is being written or removed is finished. */
-  lock(): void;
+  /** Takes back every `open` without a signal of its own that runs or waits; each answers `cancelled`. What is being written or removed is finished. With `everyone`, also those with one. */
+  lock(everyone?: true): void;
   remove(item: string): Promise<WalletAnswer>;
   /** Removes everything. Asks nobody. */
   wipe(): Promise<WalletAnswer>;
@@ -61,6 +61,7 @@ export function createWalletHelper(given: { readonly program: string; readonly f
   let waiting: Promise<unknown> = Promise.resolve();
   const never = new AbortController().signal;
   let round = new AbortController();
+  let everyones = new AbortController();
 
   function run(call: object, signal: AbortSignal, limit: number): Promise<Record<string, unknown>> {
     const no = (why: WalletRefusal) => ({ ok: false, why });
@@ -73,6 +74,11 @@ export function createWalletHelper(given: { readonly program: string; readonly f
         child = start();
       } catch {
         // A damaged program fails here, not in `error`.
+        return resolve(no("failed"));
+      }
+      // With no file handles left, Node gives a child without pipes and says why in `error` later.
+      if ((child.stdin as unknown) == null || (child.stdout as unknown) == null) {
+        child.once("error", () => undefined);
         return resolve(no("failed"));
       }
       const chunks: Buffer[] = [];
@@ -116,7 +122,8 @@ export function createWalletHelper(given: { readonly program: string; readonly f
   function ask(call: object, limit = QUICK_MS, signal = never): Promise<Record<string, unknown>> {
     const answer = waiting.then(() => run(call, signal, limit));
     // Without what it says: the next call may be long in coming, and until then an opened secret would stay in memory.
-    waiting = answer.then(() => undefined);
+    // One that fails must not take the later ones with it.
+    waiting = answer.then(() => undefined, () => undefined);
     return answer;
   }
   const why = (answer: Record<string, unknown>): WalletRefusal => REASONS.find((r) => r === answer.why) ?? "failed";
@@ -131,12 +138,16 @@ export function createWalletHelper(given: { readonly program: string; readonly f
     },
     seal: async (item, secret) => plain(await ask({ call: "seal", items: [item], secret: Buffer.from(secret.buffer, secret.byteOffset, secret.byteLength).toString("base64") })),
     async open(items, signal = round.signal) {
-      const answer = await ask({ call: "open", items }, ASK_MS, signal);
+      const answer = await ask({ call: "open", items }, ASK_MS, AbortSignal.any([signal, everyones.signal]));
       if (answer.ok !== true) return { ok: false, why: why(answer) };
       const secrets = texts(answer.secrets).map(unshared);
       return secrets.length === items.length ? { ok: true, secrets } : { ok: false, why: "failed" };
     },
-    lock() {
+    lock(everyone) {
+      if (everyone) {
+        everyones.abort();
+        everyones = new AbortController();
+      }
       round.abort();
       round = new AbortController();
     },

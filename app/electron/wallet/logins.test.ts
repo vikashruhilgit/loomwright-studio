@@ -473,6 +473,14 @@ describe("a password in memory", () => {
     await logins.add({ address: SHOP, username: "c", password: mine[2] as Buffer });
     const id = logins.list()[0]?.id ?? "";
     let wiped = false;
+    let heard: unknown;
+    expect(await logins.use(id, SHOP, ({ password }, locked) => {
+      locked.addEventListener("abort", () => (heard = [zero(password), logins.locked()]));
+      logins.lock();
+      locked.throwIfAborted();
+    })).toEqual(refused("cancelled"));
+    expect(heard).toEqual([true, true]);
+    await logins.unlock();
     expect(await logins.use(id, SHOP, async ({ password }, locked) => {
       logins.lock();
       wiped = zero(password) && locked.aborted;

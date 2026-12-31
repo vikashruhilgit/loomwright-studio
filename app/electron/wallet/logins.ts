@@ -169,7 +169,7 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
     idle = setTimeout(() => (asking > 0 ? used() : lock()), idleMs);
   }
   function lock(): void {
-    round.abort();
+    const over = round;
     round = new AbortController();
     current = undefined;
     unlisted = 0;
@@ -177,6 +177,8 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
     clearTimeout(idle);
     for (const password of opened) password.fill(0);
     opened.clear();
+    // Last: whoever hears it must find everything locked.
+    over.abort();
   }
   async function ask(item: { readonly item: string; readonly site?: string }, mine: AbortSignal): Promise<{ readonly ok: true; readonly secret: Buffer } | { readonly ok: false; readonly why: WalletRefusal }> {
     asking += 1;
@@ -384,7 +386,7 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
         return mine.aborted ? no("cancelled") : { ok: true, value };
       } catch {
         // The error could quote it.
-        return no("failed");
+        return no(mine.aborted ? "cancelled" : "failed");
       } finally {
         if (password !== undefined) letGo(password);
       }

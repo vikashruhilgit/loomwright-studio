@@ -14,7 +14,7 @@ The helper takes one line of JSON on its input and answers with one line, then e
 | `seal` | no | locks a secret away, in place of an older one |
 | `open` | once | opens up to eight items, or none; at most one may be a login with a site |
 | `remove`, `wipe` | no | deletes one, or everything |
-| `lock` (only on Studio's side) | no | ends an `open` that runs, question included, and drops those that wait, except one with a signal of its own; what is being written or removed is finished |
+| `lock` (only on Studio's side) | no | ends an `open` that runs, question included, and drops those that wait, except one with a signal of its own (`lock(true)` ends those too); what is being written or removed is finished |
 
 A call that fails answers with one of eight reasons (`WalletRefusal`), never with the system's own text. A file damaged on purpose can also crash the helper; that reads `failed`.
 
@@ -82,8 +82,8 @@ Decision: [D316](../decisions/D316.md). Code: `app/electron/wallet/logins.ts`, m
 - **One touch for the list of logins and the saved sign-ins together:** the helper can (`open` takes both), but each `unlock` asks for its own. A list that shows both must not ask twice.
 - **Whoever fills a login in** does it inside `use`, and stops when `locked` says that a lock came: the password is overwritten then.
 - **"Lock now" must lock the logins too.** Today it reaches only the kept sign-ins.
-- **A question holds up everything behind it,** for two minutes at most: a kept sign-in isn't saved while a login's question is on the screen.
-- **Two Studios on one folder overwrite each other's list.** The Mac keeps the installed app to one. Look at it again if that changes.
+- **A question holds up everything behind it,** for two minutes at most each: a kept sign-in isn't saved while a login's question is on the screen. Only signing out of everything takes it back.
+- **Two Studios on one folder overwrite each other's list.** The Mac normally keeps the installed app to one. Look at it again if that changes.
 - **A username can come from a page.** A screen that shows one must not let odd characters in it change how the rest reads.
 
 ## Another system
