@@ -96,7 +96,7 @@ export const ENGINE_NAMES: Readonly<Record<SearchEngine, string>> = { duckduckgo
 
 const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: string]>> = {
   "not-web": ["This isn't a web address", "Studio opens addresses that start with https:// or http://."],
-  "private-address": [`This address is on ${WORDS.computer} or your own network`, "Studio doesn't open those, so that no web page can reach them through it."],
+  "private-address": [`This address is on your ${WORDS.computer} or your own network`, "Studio doesn't open those, so that no web page can reach them through it."],
   "site-password": ["This address has a name and password in it", "Type it without them."],
   "not-found": ["This site wasn't found", "Check the address for a typing mistake, and that you are online."],
   "bad-certificate": ["This site couldn't prove who it is", "Someone could be reading along or pretending to be it, so Studio didn't open it."],
@@ -110,6 +110,15 @@ const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: st
   window: ["This page wants to open a window", "Studio opens it only if you say so."],
   "no-other-browser": ["Your own browser didn't open", "Copy the address and open it there yourself."],
   "empty-window": ["Studio doesn't show this window", "It has no web address. The page that opened it may be writing in it itself, and Studio shows only pages that come from the web."],
+  // Its title names the address, below.
+  "local-link": [`This page tried to open an address on your ${WORDS.computer}`, "Studio doesn't let pages do that. To open it, type the address yourself."],
+  "not-local": [`This address is on your ${WORDS.computer} or your own network`, `Studio opens pages from your ${WORDS.computer} by the names localhost, 127.0.0.1 and [::1], and none from other devices.`],
+  "studio-address": ["This address belongs to Studio", "Studio never opens its own addresses in a tab, so that no page can reach them."],
+  "studio-unsure": ["Studio can't open this now", `Studio can't tell right now which addresses on your ${WORDS.computer} are its own, so it opens none of them. Try again in a moment.`],
+  "no-answer": ["Nothing answers at this address", "The program behind it may not be running. Start it, then try again."],
   "too-many-tabs": ["Studio keeps up to 30 tabs open", "Close one first."],
 };
-export const troubleText = (reason: OwnTabReason): readonly [title: string, more: string] => SENTENCES[reason];
+export function troubleText({ reason, site }: Pick<NonNullable<OwnTab["trouble"]>, "reason" | "site">): readonly [title: string, more: string] {
+  const [title, more] = SENTENCES[reason];
+  return reason === "local-link" && site !== undefined ? [`This page tried to open ${site} on your ${WORDS.computer}`, more] : [title, more];
+}

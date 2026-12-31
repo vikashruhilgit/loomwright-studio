@@ -5,6 +5,7 @@
 // (tests). The phase 2 feature contributions (`SHIPPED_CONTRIBUTIONS`, each
 // shipping only what its item has built, e.g. the brain's `message` handler)
 // are merged once, before the store opens.
+import { onOwnPorts, ownPorts } from "./host/own-ports.js";
 import { withdrawOwnerQuestions } from "./approvals/replace.js";
 import { readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
@@ -90,6 +91,8 @@ export interface ApiInfo {
   readonly host: typeof API_HOST;
   readonly pid: number;
   readonly started_at: string;
+  /** The other ports the kernel listens on now (`./host/own-ports.ts`). Always written, so that a reader can tell "none" from "not said". */
+  readonly also: readonly number[];
 }
 
 export interface KernelOptions {
@@ -509,6 +512,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
   // D311: goes on with the lane stops while the kill switch has the loop stopped.
   let stopLaneStopTimer: (() => void) | undefined;
   let api: ApiServer | undefined;
+  let forgetPorts: (() => void) | undefined;
   let runNotes: RunNotes | undefined;
   // lc-2: the Loomwright cockpit engine registered over this store (Design decision 2); dropped before the store closes.
   let unregisterCockpit: (() => void) | undefined;
@@ -537,6 +541,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     if (sessions !== undefined) await step(() => (sessions as SessionManager).stopAll({ mode: "shutdown" }));
     if (runNotes !== undefined) await step(() => (runNotes as RunNotes).stop());
     setMachineHealthSource(undefined);
+    // First, so that a listener that closes now doesn't write the file again.
+    await step(() => forgetPorts?.());
     await step(() => removeApiInfoIfOurs(apiInfoPath, pid));
     if (unregisterCockpit !== undefined) await step(() => (unregisterCockpit as () => void)());
     await step(() => unregisterGateway());
@@ -806,8 +812,10 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     );
     api = server;
 
-    const info: ApiInfo = { port: server.port, host: API_HOST, pid, started_at: startedAt.toISOString() };
-    writeFileAtomic(apiInfoPath, `${JSON.stringify(info, null, 2)}\n`);
+    const info: Omit<ApiInfo, "also"> = { port: server.port, host: API_HOST, pid, started_at: startedAt.toISOString() };
+    const writeInfo = (): void => writeFileAtomic(apiInfoPath, `${JSON.stringify({ ...info, also: ownPorts() } satisfies ApiInfo, null, 2)}\n`);
+    writeInfo();
+    forgetPorts = onOwnPorts(writeInfo);
 
     let stopping: Promise<void> | undefined;
     return {

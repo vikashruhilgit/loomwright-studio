@@ -3,7 +3,7 @@
 //
 // `STUDIO_EVIDENCE=1` also writes the pictures to `docs/design/evidence/wright-bottom-bar/`.
 import { expect, test } from "@playwright/test";
-import type { ElectronApplication, Page } from "@playwright/test";
+import type { ElectronApplication, Locator, Page } from "@playwright/test";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,6 +69,9 @@ async function fits(page: Page): Promise<void> {
   });
   expect(seen).toEqual({ inside: true, apart: true, window: true });
 }
+
+/** Until the talk's short move is over (`talk.css`). During it, it is up to 30 points from where it comes to rest, and a press meant for it lands beside it. */
+const atRest = (strip: Locator): Promise<void> => strip.evaluate(async (el) => void (await Promise.all(el.getAnimations().map((move) => move.finished))));
 
 /** Where the bar's own icons are, without the talk's between them (D310). */
 const lefts = (page: Page): Promise<number[]> => page.getByTestId("dock").evaluate((bar) => [...bar.querySelectorAll("button")].filter((b) => b.closest(".talk-strip") === null).map((b) => b.getBoundingClientRect().left));
@@ -138,6 +141,7 @@ test("the bar starts with the fold button and Wright; nothing in it moves during
   await expect(strip).toHaveAttribute("data-place", "bar");
   // Dragged by its End button, up and down again: it moves, and the talk goes on.
   for (const [place, by] of [["row", -40], ["bar", 40]] as const) {
+    await atRest(strip);
     const end = await strip.getByRole("button", { name: "End talk" }).boundingBox();
     if (end === null) throw new Error("no End button");
     const [x, y] = [end.x + end.width / 2, end.y + end.height / 2];
@@ -148,9 +152,8 @@ test("the bar starts with the fold button and Wright; nothing in it moves during
     if (place === "bar") await fits(page);
     await page.mouse.up();
     await expect(strip).toHaveAttribute("data-place", place);
-    // The short move is over.
-    await page.waitForTimeout(250);
   }
+  await atRest(strip);
   await expect(strip).toContainText("Listening");
 
   // The smallest window, during a talk, open and folded.

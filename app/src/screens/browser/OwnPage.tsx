@@ -140,8 +140,8 @@ function PageBox({ api, tab }: { readonly api: StudioBridge; readonly tab: numbe
 
 function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
   if (tab.trouble === null) return null;
-  const [title, more] = troubleText(tab.trouble.reason);
-  const again = tab.address !== "" && ["not-found", "could-not-load", "stopped", "crashed", "bad-certificate"].includes(tab.trouble.reason);
+  const [title, more] = troubleText(tab.trouble);
+  const again = tab.address !== "" && ["not-found", "could-not-load", "stopped", "crashed", "bad-certificate", "no-answer", "studio-unsure"].includes(tab.trouble.reason);
   if (tab.trouble.instead)
     return (
       <section className="browser-card own-trouble" role="alert" data-testid="own-trouble">
@@ -161,7 +161,7 @@ function Trouble({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTa
       </section>
     );
   const { site } = tab.trouble;
-  if (site !== undefined)
+  if (site !== undefined && tab.trouble.reason === "window")
     return (
       <div className="own-note" role="alert" data-testid="own-note">
         <p>
