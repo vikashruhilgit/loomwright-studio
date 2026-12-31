@@ -22,9 +22,11 @@ export interface Looked {
   readonly state?: unknown;
   /** What to remember instead when the start must wait for room (`mostStarts`). Absent: what was remembered stays. */
   readonly heldState?: unknown;
-  /** What is new: one start of the playbook each. */
+  /** What is new: one start of the playbook each. A source that can find several gives no more than `room`. */
   readonly items: readonly SourceItem[];
-  /** A plain sentence for the Playbooks page. */
+  /** How many more are new and had no room. `state` leaves them out, so they are still new at a later look. */
+  readonly waiting?: number;
+  /** A plain sentence for the Automations page. */
   readonly found: string;
   readonly problem?: WatchProblem;
   /** Look again this soon, when the playbook's own interval is longer. */
@@ -33,7 +35,7 @@ export interface Looked {
   readonly notBefore?: string;
 }
 
-export type Settle = (at: { readonly store: Store; readonly state: unknown; readonly now: Date; readonly playbook: number }) => Looked;
+export type Settle = (at: { readonly store: Store; readonly state: unknown; readonly now: Date; readonly playbook: number; readonly room: number }) => Looked;
 
 /** What a source is to the owner, in plain words. */
 export interface WatchWords {

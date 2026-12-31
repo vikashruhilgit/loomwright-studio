@@ -587,7 +587,7 @@ function recordInstant(store: Store, id: number, scheduledAt: string, spec: Poll
       return missed("source_error", { reason: "source_error", error: "client_error", message: settled.problem.code, ...(settled.notificationId === undefined ? {} : { notification_id: settled.notificationId }) });
     }
     if (settled.items.length === 0) {
-      // A look that found nothing new is no fire: it is on the Playbooks page (`poll_watches`), not a row in the log each time.
+      // A look that found nothing new is no fire: it is on the Automations page (`poll_watches`), not a row in the log each time.
       store.prepare("UPDATE triggers SET last_result = 'nothing_new', next_fire_at = ? WHERE id = ?").run(next, id);
       return { trigger_id: id, scheduled_at: scheduledAt, result: "nothing_new", items: 0 };
     }

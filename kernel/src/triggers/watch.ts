@@ -10,7 +10,7 @@
 // The first look only remembers. So does the first one after the playbook or its trigger was turned on again, or after its
 // spec changed. A run that failed, parked or was put off is offered again at a later look, with growing gaps; one that
 // failed or put itself off too often is given up and told. A look that fails is a fixed code with a plain sentence, which the
-// Playbooks page shows, and the owner gets one notice per outage and cause, at most one a day. Looking starts no session.
+// Automations page shows, and the owner gets one notice per outage and cause, at most one a day. Looking starts no session.
 import type { PollSpec, SourceItem, WatchPollSpec } from "../integrations/types.js";
 import { clip } from "../loop/internal.js";
 import { MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
@@ -181,21 +181,20 @@ export function settleWatch(store: Store, id: number, spec: WatchPollSpec, settl
   const remembered = parsed(before?.state_json);
   const known = remembered !== undefined && source.knows(remembered);
   const damaged = before?.state_json != null && !known;
-  let looked = settle({ store, now, playbook: playbook.id, state: known ? remembered : undefined });
-  if (damaged) looked = { ...looked, found: `What it had remembered couldn't be read, so it began afresh. ${looked.found}` };
-
   // Counted over the spec's changes too, so an edit is no way past the bound. A time ahead of the clock counts for nothing.
   const times = parsed(row?.starts_json);
   const recent = (t: unknown): t is string => typeof t === "string" && Date.parse(t) > now.getTime() - DAY_MS && Date.parse(t) <= now.getTime();
   const starts = Array.isArray(times) ? times.filter(recent) : [];
-  let held = false;
-  let fresh = looked.items.slice(0, source.mostStarts);
-  if (fresh.length > 0 && starts.length > 0 && starts.length + fresh.length > source.mostStarts) {
-    // The old state stays, so what is new now is still new when there is room again.
-    const says = `It started its playbook ${starts.length} times within a day, and ${source.mostStarts} is the most Studio allows. What is new waits until there is room again.`;
-    looked = { state: looked.heldState, items: [], found: says, problem: { code: "too-many-starts", says, lasts: true } };
-    fresh = [];
-    held = true;
+  let looked = settle({ store, now, playbook: playbook.id, state: known ? remembered : undefined, room: Math.max(0, source.mostStarts - starts.length) });
+  if (damaged) looked = { ...looked, found: `What it had remembered couldn't be read, so it began afresh. ${looked.found}` };
+  let fresh = looked.items;
+  const noRoom = fresh.length > 0 && fresh.length > source.mostStarts - starts.length;
+  const held = noRoom || (looked.waiting ?? 0) > 0;
+  if (held) {
+    // What waits is left out of what is remembered, so it is still new when there is room again.
+    if (noRoom) fresh = [];
+    const says = `It started its playbook ${starts.length + fresh.length} times within a day, and ${source.mostStarts} is the most Studio allows. What is new waits until there is room again.`;
+    looked = { state: noRoom ? looked.heldState : looked.state, items: fresh, found: says, problem: { code: "too-many-starts", says, lasts: true } };
   }
 
   const { problem } = looked;
@@ -240,10 +239,10 @@ export function settleWatch(store: Store, id: number, spec: WatchPollSpec, settl
   let told = problem !== undefined && before?.told === 1 && before.problem === problem.code;
   let notificationId: number | undefined;
   if (problem !== undefined && !told && (problem.lasts || looks >= LOOKS_BEFORE_TELLING)) {
-    notificationId = tell(problem.code, looked.state === undefined ? `Can't look for “${name()}”` : `Check what “${name()}” watches`, `This playbook starts when ${source.words(store, spec).waits}. ${problem.says} Its page in Playbooks shows the last look.`);
+    notificationId = tell(problem.code, looked.state === undefined ? `Can't look for “${name()}”` : `Check what “${name()}” watches`, `This playbook starts when ${source.words(store, spec).waits}. ${problem.says} Its page in Automations shows the last look.`);
     told = notificationId !== undefined;
   }
-  for (const { item, says } of givenUp) tell(`gave-up:${item.revision}`, `“${name()}” didn't get through`, `${says} Its page in Playbooks shows the runs.`);
+  for (const { item, says } of givenUp) tell(`gave-up:${item.revision}`, `“${name()}” didn't get through`, `${says} Its page in Automations shows the runs.`);
 
   const state = looked.state === undefined ? (known ? (before?.state_json ?? null) : null) : JSON.stringify(looked.state);
   const items = [...again.map((g) => g.item), ...fresh];

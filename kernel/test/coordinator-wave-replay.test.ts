@@ -451,11 +451,16 @@ describe("D140: a coordinator's lane-answer that carries a decided card's answer
 
     it("the files Loomwright keeps an answer in are Loomwright's to write", async () => {
       const l4 = lane("L4", "awaiting_input");
-      const { write, end } = await coordinator();
+      const { write, gate, end } = await coordinator();
       const automate = join(co, ".supervisor", "automate");
       for (const path of [join(l4, ".supervisor/inbox/answers", `${L4.tool_use_id}.json`), join(l4, ".Supervisor/Inbox/Answers/x.json"), join(automate, "r.phase/drain/inbox/answers/x.json"), join(automate, `${RUN}.L4.answer-pending.json`)]) {
         expect(await write(path), path).toMatch(/^loomwright_run_state/);
       }
+      // A command that puts a file there is refused as well, by the file's name, the folder's or the one above it.
+      for (const to of [`.supervisor/inbox/answers/${L4.tool_use_id}.json`, ".supervisor/inbox/answers", ".Supervisor/logs/../Inbox/answers/", ".supervisor/inbox"]) {
+        for (const program of ["cp", "mv"]) expect(await reasonOf(gate, `${program} ${join(co, "made.json")} ${l4}/${to}`), `${program} ${to}`).toMatch(/^loomwright_run_state/);
+      }
+      expect(await reasonOf(gate, `cat ${l4}/.supervisor/inbox/answers/${L4.tool_use_id}.json`)).not.toMatch(/^loomwright_run_state/);
       // `--answers-file`'s own file, and a project folder of the same name, stay the session's.
       expect(await write(join(co, ".supervisor/answers/L4.json"))).toBe("tool_allowed");
       expect(await write(join(co, "src/inbox/answers/x.json"))).toBe("tool_allowed");

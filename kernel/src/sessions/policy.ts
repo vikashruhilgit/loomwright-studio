@@ -686,8 +686,8 @@ const READ_ONLY_PROGRAMS: readonly string[] = ["ls", "cat", "pwd", "date", "test
 /**
  * Whether an allowed Bash command could change run state. Its program is not
  * in `READ_ONLY_PROGRAMS`, and one of its words (case-folded):
- * - names `supervisor` with `automate`, with a glob or brace character, or as
- *   the `.supervisor` directory itself; or
+ * - names `supervisor` with `automate`, with `inbox`, with a glob or brace
+ *   character, or as the `.supervisor` directory itself; or
  * - for `git`, is a pathspec git itself could match against run state: one
  *   holding `*`, `?` or `[` (git matches those across `/`, so `'*.md'` reaches
  *   `.supervisor/automate/<run_id>.md` whatever the shell does), or starting
@@ -713,7 +713,8 @@ function bashTouchesLoomwrightRunState(all: readonly string[]): boolean {
     if (!w.includes("supervisor")) return false;
     if (w.includes("automate") || /[*?[\]{}]/.test(w)) return true;
     const segs = w.split("/").filter((s) => s !== "" && s !== ".");
-    return segs[segs.length - 1] === RUN_STATE_DIR[0];
+    // D332: a kept answer's folder, or the one above it, whatever the lane's own folder is called.
+    return segs[segs.length - 1] === RUN_STATE_DIR[0] || segs.includes("inbox");
   });
 }
 

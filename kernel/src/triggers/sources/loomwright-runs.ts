@@ -170,18 +170,27 @@ const createdAt = (project: Project, runId: string): number | undefined => runCr
 /** What the run said last, as data: its title, and why it stopped. */
 const about = (run: RunFile): string => [run.title === "" ? undefined : `Run: ${run.title}`, run.current?.item == null ? undefined : `Item: ${run.current.item}`, run.pause_reason === null ? undefined : `Reason: ${run.pause_reason}`].filter((l) => l !== undefined).join("\n");
 
-function compare(store: Store, spec: LoomwrightRunsPollSpec, { project, runs, asked }: Reading, state: State | undefined, playbook: number, now: Date): Looked {
+function compare(store: Store, spec: LoomwrightRunsPollSpec, { project, runs, asked }: Reading, state: State | undefined, playbook: number, now: Date, room: number): Looked {
   const wants = new Set<string>(spec.filters.ends);
-  const next: State = { runs: Object.fromEntries(runs.map((r) => [r.run_id, runStateKey(r)])), asked: asked.map((a) => a.card), since: state?.since ?? now.toISOString() };
+  const keys: Record<string, string> = Object.fromEntries(runs.map((r) => [r.run_id, runStateKey(r)]));
+  const next: State = { runs: keys, asked: asked.map((a) => a.card), since: state?.since ?? now.toISOString() };
   if (state === undefined) return { state: next, items: [], found: "It looked for the first time and noted the project's runs. What ends from now on counts." };
   const items: SourceItem[] = [];
   let left = 0;
   let unknown = 0;
-  const add = (item: SourceItem, starters: readonly number[]): void => {
+  let waiting = 0;
+  /** `false`: it is new, and there is no room for it now. */
+  const add = (item: SourceItem, starters: readonly number[]): boolean => {
     if (starters.some((s) => circles(store, s, playbook))) left += 1;
-    else items.push(item);
+    else if (items.length < room) items.push(item);
+    else {
+      waiting += 1;
+      return false;
+    }
+    return true;
   };
-  for (const run of runs) {
+  // The oldest first (a run's id begins with its time), so none is passed over for good.
+  for (const run of [...runs].sort((a, b) => (a.run_id < b.run_id ? -1 : 1))) {
     const key = next.runs[run.run_id] as string;
     const end = endOf(key);
     if (end === undefined || !wants.has(end) || state.runs[run.run_id] === key) continue;
@@ -193,8 +202,13 @@ function compare(store: Store, spec: LoomwrightRunsPollSpec, { project, runs, as
       unknown += 1;
       continue;
     }
-    add(runItem(project, end, { id: run.run_id, revision: `${end} ${now.toISOString()}`, text: about(run) }, now), startersOf(store, project, run.run_id, created));
+    if (add(runItem(project, end, { id: run.run_id, revision: `${end} ${now.toISOString()}`, text: about(run) }, now), startersOf(store, project, run.run_id, created))) continue;
+    // Remembered as it was, so it is still new at a later look.
+    const was = state.runs[run.run_id];
+    if (was === undefined) delete keys[run.run_id];
+    else keys[run.run_id] = was;
   }
+  const later = new Set<number>();
   if (wants.has("asks")) {
     for (const q of asked) {
       if (state.asked.includes(q.card)) continue;
@@ -202,11 +216,12 @@ function compare(store: Store, spec: LoomwrightRunsPollSpec, { project, runs, as
         unknown += 1;
         continue;
       }
-      add(runItem(project, "asks", { id: q.run ?? `question-${q.card}`, revision: `asks ${q.card}`, text: q.text }, now), q.run === null ? startersOf(store, project, "", undefined, q.session ?? undefined) : startersOf(store, project, q.run, createdAt(project, q.run), q.session ?? undefined));
+      const taken = add(runItem(project, "asks", { id: q.run ?? `question-${q.card}`, revision: `asks ${q.card}`, text: q.text }, now), q.run === null ? startersOf(store, project, "", undefined, q.session ?? undefined) : startersOf(store, project, q.run, createdAt(project, q.run), q.session ?? undefined));
+      if (!taken) later.add(q.card);
     }
   }
   const found = items.length > 0 ? `${items.map((i) => SAYS[i.status as RunEnd]).filter((s, i, all) => all.indexOf(s) === i).join(". ")}, so it started the playbook.` : left + unknown > 0 ? [left > 0 ? CIRCLES : "", unknown > 0 ? NO_BEGINNING : ""].filter((s) => s !== "").join(" ") : "No run ended since the look before.";
-  return { state: next, items, found };
+  return { state: { ...next, asked: next.asked.filter((card) => !later.has(card)) } satisfies State, items, found, ...(waiting === 0 ? {} : { waiting }) };
 }
 
 export const loomwrightRuns: WatchSource<LoomwrightRunsPollSpec> = {
@@ -222,7 +237,7 @@ export const loomwrightRuns: WatchSource<LoomwrightRunsPollSpec> = {
   check,
   look: async (store, spec) => {
     const reading = read(store, spec);
-    return (at) => ("code" in reading ? { items: [], found: reading.says, problem: reading } : compare(at.store, spec, reading, at.state as State | undefined, at.playbook, at.now));
+    return (at) => ("code" in reading ? { items: [], found: reading.says, problem: reading } : compare(at.store, spec, reading, at.state as State | undefined, at.playbook, at.now, at.room));
   },
   preview: async (store, spec, _deps, now) => {
     const reading = read(store, spec);

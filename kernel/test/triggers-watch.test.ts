@@ -709,6 +709,27 @@ describe("a Loomwright run ends", () => {
     expect(queued()).toHaveLength(3);
   });
 
+  it("more ends in one look than a day has room for: the oldest start it, the rest wait and aren't lost", async () => {
+    const { trigger } = runs(["finished", "asks"]);
+    await look(trigger);
+    clock = new Date(clock.getTime() + 1_000);
+    const ids = Array.from({ length: 58 }, (_, i) => `2026-12-31-1100${String(i).padStart(2, "0")}-many`);
+    for (const id of [...ids].reverse()) file(id, "done");
+    const cards = [ask(runSession(null, ids[0])), ask(runSession(null, ids[1]))];
+    expect(await look(trigger)).toMatchObject({ result: "fired", items: 50 });
+    expect(queued().map((q) => q.item.ref)).toEqual(ids.slice(0, 50).map((id) => `run:3/${id}`));
+    expect(watch(trigger)?.found).toContain("50 is the most Studio allows");
+    expect(await look(trigger)).toMatchObject({ result: "source_error" });
+    expect(notices().filter((n) => n.body.includes("50 is the most Studio allows"))).toHaveLength(1);
+    clock = new Date(clock.getTime() + 25 * 3_600_000);
+    expect(await look(trigger)).toMatchObject({ result: "fired", items: 10 });
+    // All 58 ends and both questions, each once.
+    expect(new Set(queued().map((q) => q.item.ref)).size).toBe(58);
+    expect(queued().filter((q) => cards.some((c) => q.item.revision === `asks ${c}`))).toHaveLength(2);
+    expect(queued()).toHaveLength(60);
+    expect(await look(trigger)).toMatchObject({ result: "nothing_new" });
+  });
+
   it("a project that is no longer saved is told", async () => {
     const { trigger } = runs();
     store.prepare("DELETE FROM saved_workspaces").run();

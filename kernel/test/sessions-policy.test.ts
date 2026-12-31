@@ -1457,6 +1457,9 @@ describe("25c: the run policy's new shapes (decideToolUse)", () => {
     expect(bash("mv .supervisor/automate/x.md y")).toEqual(RUN_STATE);
     expect(bash("rm .supervisor/automate/r1.next-step.json")).toEqual(RUN_STATE);
     expect(bash("chmod +x .supervisor")).toEqual(RUN_STATE);
+    // D332: where a lane's answer is kept, also in a folder that isn't named after its run.
+    for (const to of [".supervisor/inbox/answers/q1.json", "lanes/L4/.supervisor/inbox/answers", "lanes/L4/.Supervisor/Inbox/"]) expect(bash(`cp made.json ${to}`), to).toEqual(RUN_STATE);
+    expect(bash("cp made.json src/inbox/answers/q1.json")).not.toEqual(RUN_STATE);
     expect(bash("git rm .supervisor/automate/r1.md")).toEqual(RUN_STATE);
     // od only reads: a word naming run state is fine for it.
     expect(bash("od -c .supervisor/automate/r1.md")).toEqual(ALLOW);
