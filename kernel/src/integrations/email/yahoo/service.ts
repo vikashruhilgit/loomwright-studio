@@ -126,7 +126,7 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
             return await readOnce();
           } catch (err) {
             const code = err instanceof EmailServiceError ? err.code : "protocol";
-            if (at === undefined || skip.has(at) || skip.size >= 3 || (code !== "unreachable" && code !== "protocol")) throw err;
+            if (at === undefined || skip.has(at) || skip.size >= 10 || (code !== "unreachable" && code !== "protocol")) throw err;
             skip.add(at);
           }
         }

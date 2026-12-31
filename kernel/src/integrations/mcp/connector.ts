@@ -591,6 +591,9 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       return { ok: false, reason: "credential_failed" };
     }
 
+    // The list took a while: the same address may have been connected meanwhile, also at Yahoo.
+    if (account !== undefined && usedElsewhere(store, target, account)) return { ok: false, reason: "account_already_connected" };
+
     // 2. The Keychain, then the row. A new connect replaces any earlier sign-in, or leaves it as it was.
     let before: string | undefined;
     try {

@@ -22,3 +22,7 @@ export function yahooHandedAt(store: Store, mailbox: string, id: string): Date |
   const at = store.prepare<[string, string], string | null>("SELECT handed_at FROM yahoo_drafts WHERE draft_id = ? AND mailbox = ?").pluck().get(id, mailbox.toLowerCase());
   return typeof at === "string" ? new Date(at) : undefined;
 }
+
+/** From now on nobody can be sure that this draft never went out. */
+export const doubtYahooDraft = (store: Store, mailbox: string, id: string): void => void store.prepare("UPDATE yahoo_drafts SET doubted = 1 WHERE draft_id = ? AND mailbox = ?").run(id, mailbox.toLowerCase());
+export const yahooDraftDoubted = (store: Store, mailbox: string, id: string): boolean => store.prepare<[string, string], number>("SELECT doubted FROM yahoo_drafts WHERE draft_id = ? AND mailbox = ?").pluck().get(id, mailbox.toLowerCase()) === 1;

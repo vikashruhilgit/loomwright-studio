@@ -43,7 +43,7 @@ import { emptyConsolePart } from "../../console/types.js";
 import type { DueWorkContext } from "../../loop/types.js";
 import { NO_REF, appendEvent } from "../../loop/internal.js";
 import { enqueueEvent } from "../../loop/queue.js";
-import { setYahooDraftState, untidiedYahooDrafts, yahooDraftState } from "./yahoo/draft-state.js";
+import { doubtYahooDraft, setYahooDraftState, untidiedYahooDrafts, yahooDraftDoubted, yahooDraftState } from "./yahoo/draft-state.js";
 import { sinceWrite } from "../../store/since-write.js";
 import type { Store } from "../../store/store.js";
 import type { McpHttpOptions } from "../mcp/client.js";
@@ -269,7 +269,7 @@ function fileCard(store: Store, agent: string | null, card: Omit<EmailCard, "sou
   ).id;
 }
 
-export type EmailAsk = { readonly ok: true; readonly approval_id: number; readonly already: boolean } | { readonly ok: false; readonly why: string };
+export type EmailAsk = { readonly ok: true; readonly approval_id: number; readonly already: boolean; /** Nobody knows yet whether it was sent. */ readonly in_doubt?: true } | { readonly ok: false; readonly why: string };
 
 /** An agent's ask to send draft `draftId`, which reads as `email` now: a card for the owner, or why there is none. */
 export function askToSend(store: Store, ask: { readonly agent: string | null; readonly session: number; readonly mailbox: string; readonly account: MailAccount; readonly draftId: string; readonly email: EmailDraft }, now: Date): EmailAsk {
@@ -281,7 +281,7 @@ export function askToSend(store: Store, ask: { readonly agent: string | null; re
     const open = openCards(store).filter((r) => cardOf(r).draft_id === ask.draftId && cardOf(r).mailbox === ask.mailbox);
     // Decided and on its way, or at a later question: a second card could send it twice.
     const busy = open.find((r) => r.decided_by !== "kernel" && (r.status !== "pending" || cardOf(r).stage !== "send"));
-    if (busy !== undefined) return { ok: true, approval_id: busy.id, already: true };
+    if (busy !== undefined) return { ok: true, approval_id: busy.id, already: true, ...(cardOf(busy).stage === "unknown" ? { in_doubt: true as const } : {}) };
     const isOwn = (card: EmailCard): boolean => {
       const own = emailCardAccount(store, card);
       return typeof own !== "string" && own.kind === ask.account.kind && own.slot === ask.account.slot;
@@ -336,6 +336,11 @@ function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: str
       const went = outcome === "sent" || outcome === "owner_says_sent";
       // Once nobody knew, only a look in Sent that found nothing (`asked_again`) opens the draft again.
       const stays = outcome === "unknown" || (cardOf(row).stage === "unknown" && outcome !== "asked_again");
+      if (outcome === "unknown") {
+        // Also a card that was only about to send, when Studio couldn't look first.
+        setYahooDraftState(store, cardOf(row).mailbox, cardOf(row).draft_id, "sending");
+        doubtYahooDraft(store, cardOf(row).mailbox, cardOf(row).draft_id);
+      }
       if (went || !stays) setYahooDraftState(store, cardOf(row).mailbox, cardOf(row).draft_id, went ? "sent" : "open");
     }
     const doubt = cardOf(row).stage === "unknown" && outcome === "refused";
@@ -503,7 +508,7 @@ export class EmailSender {
       settle(store, row, "unknown", `${UNKNOWN_WORDS.not_looked} Studio still can't tell whether it was sent.`, now(), { next: { ...rest, stage: "unknown", unknown_why: "not_looked" } });
     };
     const doubted = card.stage === "unknown" && isYahoo(card);
-    if (doubted && !opened.ok) return opened.none === undefined ? notLooked() : refused("Studio did not send it again: that mailbox is not connected any more, so it can't look in the Sent folder.");
+    if (doubted && !opened.ok) return opened.none === undefined ? notLooked() : refused("Studio did not send it again: that mailbox was disconnected since, so it can't look in the Sent folder.");
     if (!opened.ok) return closed(opened);
     // The sign-in doesn't have the permission a send needs (D251): nothing is tried until the owner has signed in once more.
     const lacking = (needs: SendPermissionNeed): void => this.#again(store, row, card, card.email, "not_reached", now(), { case: needs, step: "sign_in" });
@@ -540,6 +545,13 @@ export class EmailSender {
     // The service's question came with a state of its own, which goes back with the owner's yes.
     const asked = card.stage === "service" ? eventOf(store, EMAIL_SEND_SETTLED, "next", row.id)?.["service_state"] : undefined;
     if (card.stage === "service" && asked === undefined) return refused("Nothing was sent: Gmail's question could not be answered.");
+
+    // It was in doubt once, and a copy can reach Sent long after Studio looked: a last look before it goes.
+    if (isYahoo(card) && yahooDraftDoubted(store, card.mailbox, card.draft_id)) {
+      const found = await (opened.mail.wasSent?.(card.draft_id) ?? Promise.resolve(false)).catch(() => undefined);
+      if (found === undefined) return notLooked();
+      if (found) return settle(store, row, "sent", "It was sent the first time: Studio found it in your Sent folder. Nothing was sent again.", now());
+    }
 
     // The mailbox may have been disconnected, or signed out, while the draft was read. Nothing is awaited from here to the call.
     const still = this.#open(store, card, now());

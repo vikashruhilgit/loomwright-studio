@@ -371,7 +371,7 @@ function outlineOf(root: MessageStructureObject | undefined): Outline {
     else if (!attached && type === "text/html") html.push(part);
     else if (attached || !type.startsWith("text/")) files.push(name ?? "(no name)");
   }
-  if (queue.length > 0) files.push("(and more that Studio did not look at)");
+  if (queue.length > 0) files.unshift("(there are more parts than Studio looks at, so files may be missing here)");
   return { plain, html, files, simple: root !== undefined && root.childNodes === undefined && plain.length === 1 };
 }
 

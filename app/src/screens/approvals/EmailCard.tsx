@@ -170,8 +170,8 @@ export function emailHeading(a: Pick<Approval, "status" | "email_send">, email: 
 
 /** What became of it, naming the mailbox where the kernel's sentence says only "your" folder. */
 function endedWords(ended: NonNullable<Approval["email_send"]>, email: EmailApproval): { readonly title: string; readonly more?: string } {
-  // "It wasn't", and Studio found it in Sent: nothing went out now.
-  if (email.mailbox === "" || email.stage === "unknown") return { title: printable(ended.text) };
+  // Studio found it in Sent instead of sending it: nothing went out now.
+  if (email.mailbox === "" || email.stage === "unknown" || (ended.outcome === "sent" && ended.text.startsWith("It was sent"))) return { title: printable(ended.text) };
   // Yahoo says yes to the text alone; the copy in Sent is looked for after that.
   if (ended.outcome === "sent" && email.service === "yahoo") return { title: "Yahoo Mail accepted it.", more: `Studio looks for the copy in the Sent folder of ${printable(email.mailbox)}, and adds one if there is none.` };
   if (ended.outcome === "sent") return { title: "Gmail confirmed it.", more: `It is in the Sent folder of ${printable(email.mailbox)}.` };

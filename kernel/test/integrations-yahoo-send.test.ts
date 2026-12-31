@@ -219,7 +219,9 @@ describe("an email that went out is never sent a second time", () => {
     const card = await asked();
     await answer(card, true);
     await expect(r.tool("email_draft", { draft_id: draftId(card), body: "Again" })).rejects.toThrow(/^email_already_sent/);
-    expect(await r.tool("email_send", { draft_id: draftId(card) })).toMatch(/^already with the owner/);
+    const again = await r.tool("email_send", { draft_id: draftId(card) });
+    expect(again).toMatch(/^already with the owner as approval \d+: Studio can't tell/);
+    expect(again).not.toContain("Nothing was sent");
     expect(await answer(pending()[0] as ApprovalView, true)).toMatchObject({ outcome: "owner_says_sent" });
     await pass();
     expect(folder("Draft")).toEqual([]);
@@ -246,6 +248,33 @@ describe("an email that went out is never sent a second time", () => {
     expect(state(draftId(card))).toBe("open");
   });
 
+  it("a copy that reaches Sent only after the look is found before the second yes sends", async () => {
+    r.y.add("Sent", { source: emailSource({ from: HOME, id: "<other@example.test>" }) });
+    r.y.smtp = { accept: "drop" };
+    await answer(await asked(), true);
+    await answer(pending()[0] as ApprovalView, false);
+    r.y.smtp = {};
+    const again = pending()[0] as ApprovalView;
+    expect(again.payload).toMatchObject({ stage: "send" });
+    // Studio can't look: nothing goes, and it is in doubt again.
+    r.y.dropAt = "HEADER MESSAGE-ID";
+    expect(await answer(again, true)).toMatchObject({ outcome: "unknown" });
+    r.y.dropAt = undefined;
+    await answer(pending()[0] as ApprovalView, false);
+    r.y.add("Sent", { source: r.y.handed[0]?.source as string });
+    expect(await answer(pending()[0] as ApprovalView, true)).toMatchObject({ outcome: "sent", text: "It was sent the first time: Studio found it in your Sent folder. Nothing was sent again." });
+    expect(r.y.handed).toHaveLength(1);
+  });
+
+  it("and with no copy anywhere, the second yes does send", async () => {
+    r.y.smtp = { accept: "drop" };
+    await answer(await asked(), true);
+    await answer(pending()[0] as ApprovalView, false);
+    r.y.smtp = {};
+    expect(await answer(pending()[0] as ApprovalView, true)).toMatchObject({ outcome: "sent", text: expect.stringContaining("Yahoo Mail accepted it") as string });
+    expect(r.y.handed).toHaveLength(2);
+  });
+
   it.each([
     ["Yahoo can't be reached", () => void (r.y.signInAnswer = "NO [UNAVAILABLE] later")],
     ["the look in Sent fails", () => void (r.y.dropAt = "HEADER MESSAGE-ID")],
@@ -269,7 +298,7 @@ describe("an email that went out is never sent a second time", () => {
     const card = await asked();
     await answer(card, true);
     await r.connector.disconnect(r.env.store, listYahooConnections(r.env.store)[0]?.id as number, r.env.now);
-    expect((await answer(pending()[0] as ApprovalView, false))?.text).toBe("Studio did not send it again: that mailbox is not connected any more, so it can't look in the Sent folder.");
+    expect((await answer(pending()[0] as ApprovalView, false))?.text).toBe("Studio did not send it again: that mailbox was disconnected since, so it can't look in the Sent folder.");
     await r.connect();
     await expect(r.tool("email_send", { draft_id: draftId(card) })).rejects.toThrow(/can't tell whether it was already sent/);
     await expect(r.tool("email_draft", { draft_id: draftId(card), body: "Again" })).rejects.toThrow(/^email_already_sent/);

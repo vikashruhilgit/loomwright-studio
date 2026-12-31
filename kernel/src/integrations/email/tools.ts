@@ -388,6 +388,7 @@ const send: Build = (m) =>
       const agent = ctx.store.prepare<[number], string | null>("SELECT agent FROM sessions WHERE id = ?").pluck().get(ctx.sessionId) ?? null;
       const asked = askToSend(ctx.store, { agent, session: ctx.sessionId, mailbox, account: { kind: box.kind, slot: box.slot }, draftId: args.draft_id, email }, ctx.now());
       if (!asked.ok) throw refusal("email_not_sendable", `that draft can't be sent: ${asked.why}`);
+      if (asked.in_doubt === true) return `already with the owner as approval ${asked.approval_id}: Studio can't tell whether it was sent, and asks them. End your turn now, and do not repeat the call.`;
       return `${asked.already ? "already with the owner" : "held"} as approval ${asked.approval_id}. Nothing was sent. The owner reads the whole email and decides in Studio; what became of it arrives as a new message. End your turn now, and do not repeat the call.`;
     },
   });
