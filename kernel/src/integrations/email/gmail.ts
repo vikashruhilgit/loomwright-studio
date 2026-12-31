@@ -44,9 +44,11 @@ export interface EmailMessage {
 
 export interface EmailConversation {
   readonly thread_id: string;
-  /** Messages in the whole conversation: a search answers only some of them. */
-  readonly messages_total: number;
+  /** Messages in the whole conversation: a search answers only some of them. Absent when the service doesn't say. */
+  readonly messages_total?: number;
   readonly messages: readonly EmailMessage[];
+  /** A read that couldn't look everywhere for the conversation (Yahoo). */
+  readonly incomplete?: true;
 }
 
 /** What a draft says. An absent field of a change keeps what the draft has. */
@@ -62,6 +64,8 @@ export interface SavedDraft {
   readonly draft_id: string;
   /** Where the owner opens it, only when it is an address of Gmail's. */
   readonly url?: string;
+  /** The version before the change is still in the Drafts folder too (Yahoo, which can't change a draft in place). */
+  readonly old_left?: true;
 }
 
 /** A draft as it would go out. */
@@ -98,9 +102,12 @@ export interface EmailSendQuestion {
  * documents), and a failure without a clear reason after which the draft is `draft_there`, `draft_gone` or `draft_unread`.
  * Before the sending (`step`): `keychain`, `sign_in_expired` and `not_connected` (no usable sign-in), `permission_needed` and `permission_changed` (it can't send, or not any more: D251), `draft_refused` (Gmail
  * wouldn't give the draft) and `internal` (Studio's own failure).
+ * Yahoo only (D320), all of them not sent: `recipient_refused` (its server refused one of the people, so nobody got it), `draft_changed`
+ * (the draft was no longer what the card shows when it was read a last time), `not_reached` and `not_reached_timeout` (no
+ * connection, or no answer, before the text was handed over).
  */
 export interface EmailSendReason extends McpAnswerFacts {
-  readonly case: "turned_down" | "said_no" | "question_unknown" | "sign_in" | "not_called" | "dropped" | "timeout" | "unreadable" | "server_error" | "no_message_id" | "draft_there" | "draft_gone" | "draft_unread" | "keychain" | "sign_in_expired" | "permission_needed" | "permission_changed" | "not_connected" | "draft_refused" | "internal";
+  readonly case: "turned_down" | "said_no" | "question_unknown" | "sign_in" | "not_called" | "dropped" | "timeout" | "unreadable" | "server_error" | "no_message_id" | "draft_there" | "draft_gone" | "draft_unread" | "keychain" | "sign_in_expired" | "permission_needed" | "permission_changed" | "not_connected" | "draft_refused" | "internal" | "recipient_refused" | "draft_changed" | "not_reached" | "not_reached_timeout";
   /** Which step failed; the sending when absent. */
   readonly step?: "sign_in" | "draft";
 }
@@ -123,9 +130,12 @@ export type EmailSendResult =
  * Why an email call failed. `refused`: Gmail ran the call and said no.
  * `unreadable`: it answered something the kernel cannot read. `not_plain`: Gmail
  * would not give the draft and named no passing reason: it holds more than text,
- * or is gone, or something Studio can't tell. The rest are the MCP client's.
+ * or is gone, or something Studio can't tell. `search_words`: a search with words
+ * the service can't look for. `already_sent`: that draft was sent, or it isn't known yet whether it was. `reply_address`: an
+ * answer to that email would go to an address Studio can't write to. `too_many_folders`:
+ * not found, and not every folder was looked in. The rest are the MCP client's.
  */
-export type EmailFailureCode = "refused" | "unreadable" | "not_plain" | "unauthorized" | "unreachable" | "timeout" | "protocol" | "refused_url";
+export type EmailFailureCode = "refused" | "unreadable" | "not_plain" | "search_words" | "unauthorized" | "unreachable" | "timeout" | "protocol" | "refused_url" | "already_sent" | "reply_address" | "too_many_folders";
 
 export class EmailServiceError extends Error {
   readonly code: EmailFailureCode;
@@ -142,6 +152,8 @@ export class EmailServiceError extends Error {
 export interface EmailSearch {
   readonly conversations: readonly EmailConversation[];
   readonly more: boolean;
+  /** Part of the mailbox was not looked at, so there may be more nobody knows of (Yahoo, in a very large mailbox). */
+  readonly unlooked?: true;
 }
 
 /** A mail service, in the kernel's words. Every call throws only `EmailServiceError`. */
@@ -153,8 +165,12 @@ export interface EmailService {
   changeDraft(draftId: string, fields: EmailDraftFields): Promise<SavedDraft>;
   /** The draft as it is now; `not_plain` when it holds more than text, or is gone. */
   readDraft(draftId: string): Promise<EmailDraft>;
-  /** Send the draft as it is now, once. With `answer`, carrying the owner's yes to the service's question, and with `always` their lasting one. Never throws. */
-  sendDraft(draftId: string, answer?: EmailSendQuestion["state"], always?: boolean): Promise<EmailSendResult>;
+  /** Send the draft as it is now, once. With `answer`, carrying the owner's yes to the service's question, and with `always` their lasting one. `approved` is the email the owner said yes to, for a service that is handed the text and not a draft's id. Never throws. */
+  sendDraft(draftId: string, answer?: EmailSendQuestion["state"], always?: boolean, approved?: EmailDraft): Promise<EmailSendResult>;
+  /** Whether the Sent folder has the email of this draft. `false` proves nothing. Only for a service that leaves it to Studio (Yahoo). */
+  wasSent?(draftId: string): Promise<boolean>;
+  /** After a send: a copy in Sent when there is none, and the draft away. Only for a service that does neither by itself (Yahoo). Safe to repeat. */
+  tidy?(draftId: string): Promise<void>;
 }
 
 type Obj = Record<string, unknown>;

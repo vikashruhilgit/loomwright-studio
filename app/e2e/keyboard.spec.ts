@@ -117,8 +117,6 @@ const SCREEN_KEYS = [
   ["4", "sessions", "Sessions"],
   ["5", "integrations", "Integrations"],
   ["6", "tasks", "Tasks"],
-  ["7", "playbooks", "Playbooks"],
-  ["8", "schedules", "Schedules & triggers"],
   ["9", "memory", "Memory"],
   [",", "settings", "Settings"],
 ] as const;
@@ -139,6 +137,17 @@ test("AC1: ⌘1 to ⌘9 and ⌘, open the screen the sidebar labels, one navigat
     await expect.poll(() => hashes(page), { message: `after ⌘${key}` }).toHaveLength(index + 1);
   }
   expect(await hashes(page)).toEqual(SCREEN_KEYS.map(([, id]) => `#/${id}`));
+  // D326: ⌘7 and ⌘8 open the tabs of Automations that were screens of their own.
+  await page.keyboard.press("Meta+7");
+  await expect(byId(page, "screen-playbooks")).toBeVisible();
+  await expect(titleOf(page)).toHaveText("Automations");
+  await expect.poll(() => hashOf(page)).toBe("#/automations/playbooks");
+  await page.keyboard.press("Meta+8");
+  await expect(byId(page, "screen-schedules")).toBeVisible();
+  await expect(titleOf(page)).toHaveText("Automations");
+  await expect.poll(() => hashOf(page)).toBe("#/automations/schedules");
+  await page.keyboard.press("Meta+,");
+  await expect(byId(page, "screen-settings")).toBeVisible();
   // Budget & audit has no key: ⌘0 and ⌘10's first digit open nothing new.
   await page.keyboard.press("Meta+0");
   expect(await hashOf(page)).toBe("#/settings");
@@ -268,20 +277,26 @@ test("AC4: ? opens the Keyboard map from Tasks, its three tables match the keys,
   await expect(titleOf(page)).toHaveText("Keyboard map");
   await expect(byId(page, "titlebar-subtitle")).toHaveText("every shortcut and palette command");
   await expect(byId(page, KEYMAP.screen)).toBeFocused();
-  // It is no sidebar entry: thirteen buttons, and the one marked is the screen it was opened from, Tasks.
+  // It is no sidebar entry: twelve buttons, and the one marked is the screen it was opened from, Tasks.
   const nav = byId(page, "sidebar").getByRole("navigation", { name: "Screens" });
-  await expect(nav.getByRole("button")).toHaveCount(13);
+  await expect(nav.getByRole("button")).toHaveCount(12);
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(nav.getByRole("button", { name: "Tasks", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("button", { name: "Tasks", exact: true })).toHaveClass(/selected/);
   await expect(nav.locator(".nav-item.selected")).toHaveCount(1);
 
-  // "Go to a screen": the sidebar's own labels and keys, in order, and none / palette only for Loomwright and Budget & audit.
+  // "Go to a screen": the sidebar's own labels and keys, in order, and none / palette only for Loomwright, Automations and Budget & audit.
   const sidebarKeys = await nav.getByRole("button").evaluateAll((buttons) =>
     buttons.map((b) => [(b.querySelector(".nav-text")?.textContent ?? "").trim(), (b.querySelector(".nav-key")?.textContent ?? "").trim()]),
   );
   const screensTable = await tableRows(page, KEYMAP.screens);
-  expect(screensTable.map((r) => [r[0], r[1] === "none" ? "" : r[1]])).toEqual(sidebarKeys);
+  // The tabs of Automations (D326) are listed under it; the rest is the sidebar.
+  expect(screensTable.filter((r) => r[0]?.startsWith("Automations: ")).map((r) => [r[0], r[1]])).toEqual([
+    ["Automations: Playbooks", "⌘7"],
+    ["Automations: Schedules & triggers", "⌘8"],
+    ["Automations: History", "none"],
+  ]);
+  expect(screensTable.filter((r) => !r[0]?.startsWith("Automations: ")).map((r) => [r[0], r[1] === "none" ? "" : r[1]])).toEqual(sidebarKeys);
   expect(screensTable.find((r) => r[0] === "Budget & audit")).toEqual(["Budget & audit", "none", "palette only"]);
   expect(screensTable.find((r) => r[0] === "Loomwright")).toEqual(["Loomwright", "none", "palette only"]);
   expect(screensTable.find((r) => r[0] === "Memory")).toEqual(["Memory", "⌘9", "shortcut, or the palette"]);
@@ -410,7 +425,7 @@ test("AC1: Esc closes the palette with focus back on the control that opened it,
   test.setTimeout(90_000);
   const page = await launch();
   const sidebar = byId(page, "sidebar");
-  const playbooks = sidebar.getByRole("button", { name: "Playbooks", exact: true });
+  const playbooks = sidebar.getByRole("button", { name: "Automations", exact: true });
   await playbooks.focus();
   await page.keyboard.press("Meta+k");
   await expect(paletteInput(page)).toBeFocused();
@@ -420,15 +435,15 @@ test("AC1: Esc closes the palette with focus back on the control that opened it,
 
   // Enter on the focused sidebar entry opens its screen, and the entry keeps focus.
   await page.keyboard.press("Enter");
-  await expect(byId(page, "screen-playbooks")).toBeVisible();
+  await expect(byId(page, "screen-automations")).toBeVisible();
   await settle(page);
   await expect(playbooks).toBeFocused();
-  // ⌘9 opens Memory; focus stays on the Playbooks entry.
+  // ⌘9 opens Memory; focus stays on the Automations entry.
   await page.keyboard.press("Meta+9");
   await expect(byId(page, "screen-memory")).toBeVisible();
   await settle(page);
   await expect(playbooks).toBeFocused();
-  expect(await focusPlace(page)).toEqual({ screen: null, nav: "Playbooks" });
+  expect(await focusPlace(page)).toEqual({ screen: null, nav: "Automations" });
 });
 
 // ---- AC5: J / K / Enter / Esc ---------------------------------------------------------------------------------------------------------

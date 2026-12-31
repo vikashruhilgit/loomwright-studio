@@ -61,6 +61,8 @@ import { mcpFormerAddress } from "./060_mcp_former_address.js";
 import { doingAsks } from "./061_doing_asks.js";
 import { removedWorkspaces } from "./062_removed_workspaces.js";
 import { tokenLimits } from "./063_token_limits.js";
+import { pollWatches } from "./064_poll_watches.js";
+import { yahooDrafts } from "./065_yahoo_drafts.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -130,4 +132,6 @@ export const migrations: readonly Migration[] = [
   doingAsks,
   removedWorkspaces,
   tokenLimits,
+  pollWatches,
+  yahooDrafts,
 ];

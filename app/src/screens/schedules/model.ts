@@ -53,12 +53,10 @@ export const SCHEDULES_TEST_IDS = {
   remove: "schedules-trigger-remove",
   cancelWakeup: "schedules-wakeup-cancel",
   endError: "schedules-end-error",
+  lastLook: "schedules-last-look",
   history: "schedules-history",
-  filterAll: "schedules-filter-all",
-  filterMissed: "schedules-filter-missed",
   table: "schedules-table",
   fire: "schedules-fire",
-  fireReason: "schedules-fire-reason",
   fireBadge: "schedules-fire-badge",
   fireLink: "schedules-fire-integrations",
   historyEmpty: "schedules-history-empty",
@@ -70,8 +68,6 @@ export const SCHEDULES_TEST_IDS = {
   todayEmpty: "schedules-today-empty",
   laterHeading: "schedules-later-heading",
   allTriggers: "schedules-all-triggers",
-  allFire: "schedules-all-fire",
-  fireTrigger: "schedules-fire-trigger",
   playbookOff: "schedules-playbook-off",
 } as const;
 
@@ -165,6 +161,7 @@ const KNOWN_REASONS: Readonly<Record<string, ReasonView>> = Object.freeze({
   rate_limited: { label: "rate limited", tone: "attention" },
   connector_missing: { label: "no connector", tone: "danger" },
   source_error: { label: "source error", tone: "danger" },
+  nothing_new: { label: "looked, nothing new", tone: "neutral" },
 });
 
 /**
@@ -206,106 +203,6 @@ export function linksToIntegrations(fire: Pick<TriggerFire, "kind" | "reason">):
 }
 
 export const INTEGRATIONS_HASH = "#/integrations";
-
-// ---- Repeats ------------------------------------------------------------------------------------------
-
-/** Consecutive fires of one kind and reason, shown as one row. */
-export interface FireGroup {
-  /** The oldest fire's id: it stays put when newer fires join the group at the top, so the row is not remounted. */
-  readonly key: string;
-  readonly kind: TriggerFire["kind"];
-  readonly reason: string | null;
-  readonly count: number;
-  /** The most recent fire of the group. */
-  readonly newest: TriggerFire;
-  /** The earliest fire of the group. */
-  readonly oldest: TriggerFire;
-}
-
-/**
- * `fires` (newest first) with each run of consecutive rows of one kind and reason folded into one group. A fired
- * row and a missed one never merge, and neither do two missed rows with different reasons.
- */
-export function groupFires(fires: readonly TriggerFire[]): FireGroup[] {
-  const groups: { kind: TriggerFire["kind"]; reason: string | null; count: number; newest: TriggerFire; oldest: TriggerFire }[] = [];
-  for (const fire of fires) {
-    const last = groups[groups.length - 1];
-    if (last !== undefined && last.kind === fire.kind && last.reason === fire.reason) {
-      last.count += 1;
-      last.oldest = fire;
-    } else {
-      groups.push({ kind: fire.kind, reason: fire.reason, count: 1, newest: fire, oldest: fire });
-    }
-  }
-  return groups.map((g) => ({ ...g, key: `fire-${g.oldest.id}` }));
-}
-
-export type HistoryFilter = "all" | "missed";
-
-/** The groups the filter shows ("Not fired" keeps the missed ones). Groups are made first, so one never spans a fired row. */
-export function filterGroups(groups: readonly FireGroup[], filter: HistoryFilter): FireGroup[] {
-  return filter === "all" ? [...groups] : groups.filter((g) => g.kind === "trigger_missed");
-}
-
-/** How many fires the filter counts: every loaded one, or the missed ones. */
-export function countFires(fires: readonly TriggerFire[], filter: HistoryFilter): number {
-  return filter === "all" ? fires.length : fires.filter((f) => f.kind === "trigger_missed").length;
-}
-
-// ---- Paging -------------------------------------------------------------------------------------------
-
-/** The firing history loaded for one trigger: newest first, and the cursor for the next older page (`null`: the oldest is loaded). */
-export interface History {
-  readonly fires: readonly TriggerFire[];
-  readonly cursor: string | null;
-}
-
-function isFire(value: unknown): value is TriggerFire {
-  if (typeof value !== "object" || value === null) return false;
-  const fire = value as { id?: unknown; kind?: unknown; at?: unknown };
-  return typeof fire.id === "number" && Number.isSafeInteger(fire.id) && (fire.kind === "trigger_fired" || fire.kind === "trigger_missed") && typeof fire.at === "string";
-}
-
-/** The page's fires, newest first, each id once; anything that is not a fire is dropped. */
-function firesOf(page: TriggerFiresResponse): TriggerFire[] {
-  const listed: unknown = page.fires;
-  if (!Array.isArray(listed)) return [];
-  const seen = new Set<number>();
-  const fires: TriggerFire[] = [];
-  for (const item of listed as unknown[]) {
-    if (!isFire(item) || seen.has(item.id)) continue;
-    seen.add(item.id);
-    fires.push(item);
-  }
-  return fires.sort((a, b) => b.id - a.id);
-}
-
-function cursorOf(page: TriggerFiresResponse): string | null {
-  return typeof page.next_before === "string" && page.next_before !== "" ? page.next_before : null;
-}
-
-/**
- * The history after a fresh first page landed. The older pages already loaded stay when the fresh page touches
- * them (it reaches back to a fire that was already loaded), so a live refetch never throws away what the owner paged
- * to. When newer fires than a page can hold arrived, the fresh page no longer touches them and the history restarts
- * from it: a gap would hide fires.
- */
-export function mergeFirstPage(prev: History | undefined, page: TriggerFiresResponse): History {
-  const fresh = firesOf(page);
-  const cursor = cursorOf(page);
-  if (prev === undefined || cursor === null || fresh.length === 0) return { fires: fresh, cursor };
-  const oldestFresh = (fresh[fresh.length - 1] as TriggerFire).id;
-  if (!prev.fires.some((f) => f.id >= oldestFresh)) return { fires: fresh, cursor };
-  const older = prev.fires.filter((f) => f.id < oldestFresh);
-  return { fires: [...fresh, ...older], cursor: older.length > 0 ? prev.cursor : cursor };
-}
-
-/** The history after an older page landed: its fires follow the loaded ones, and its cursor is the next. */
-export function appendOlderPage(prev: History, page: TriggerFiresResponse): History {
-  const have = new Set(prev.fires.map((f) => f.id));
-  const older = firesOf(page).filter((f) => !have.has(f.id));
-  return { fires: [...prev.fires, ...older], cursor: cursorOf(page) };
-}
 
 // ---- Names and specs ------------------------------------------------------------------------------------
 
@@ -375,7 +272,8 @@ export function specSummary(kind: string, spec: unknown, now: Date): string {
 }
 
 /** "poll · every 10 min · studio-sandbox": the trigger's kind, then its spec when there is one. */
-export function specLine(trigger: Pick<Trigger, "kind" | "spec">, now: Date): string {
+export function specLine(trigger: Pick<Trigger, "kind" | "spec" | "watch">, now: Date): string {
+  if (trigger.watch !== undefined) return safe(`when ${trigger.watch.waits}`);
   const spec = specSummary(trigger.kind, trigger.spec, now);
   const kind = safe(trigger.kind);
   return spec === "" ? kind : `${kind} · ${spec}`;

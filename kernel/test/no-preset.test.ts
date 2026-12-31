@@ -25,10 +25,12 @@ const TEMPLATES = new URL("../src/brain/templates.ts", import.meta.url);
 /**
  * The only files that call `createPlaybook(` / `createAgent(` (each runs on a
  * request): the owner's roster route, Wright's held `kernel_agent_create`
- * apply, and Wright's `kernel_playbook_create` tool.
+ * apply, Wright's `kernel_playbook_create` tool, and the owner's own press on
+ * an idea in Automations (`POST /automations/drafts`, D326; no session can call
+ * it, and it makes a draft that is off).
  */
 const CALL_SITES: Record<string, readonly string[]> = {
-  createPlaybook: ["playbooks/drafts.ts"],
+  createPlaybook: ["gui/automations.ts", "playbooks/drafts.ts"],
   createAgent: ["agents/charter-tools.ts", "agents/roster.ts"],
 };
 

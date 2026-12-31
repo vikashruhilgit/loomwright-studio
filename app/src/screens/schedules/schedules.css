@@ -9,16 +9,15 @@
 .schedules {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
 }
 .schedules-tbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
-  flex: none;
-  min-height: calc(var(--control-height) + var(--space-2));
-  padding: 0 var(--space-5);
+}
+.schedules-tbar > :only-child {
+  margin: 0 auto;
 }
 .schedules-spacer {
   flex: 1 1 auto;
@@ -118,52 +117,41 @@
 .failure-line:has(> .schedules-notice) {
   margin: 0 var(--space-5) var(--space-2);
 }
-.schedules-pane .failure-line:has(> .schedules-notice),
-.schedules-pane .schedules-notice {
-  margin: 0;
-}
-
-/* The split: the list pane, then the detail pane. Both keep their size through a refetch. */
+/* The list, and what is coming up beside it; under it in a narrow window. */
 .schedules-split {
   display: grid;
-  grid-template-columns: var(--list-pane-width) minmax(0, 1fr);
-  flex: 1 1 auto;
-  min-height: 0;
-  border-top: 1px solid var(--hairline);
+  grid-template-columns: minmax(0, 1fr) var(--list-pane-width);
+  align-items: start;
 }
-.schedules-list {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+.schedules-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
   min-width: 0;
-  min-height: 0;
-  border-right: 1px solid var(--hairline);
+  padding: var(--space-4) var(--space-3) var(--space-5) var(--space-5);
+}
+.schedules-main > p {
+  margin: 0;
 }
 .schedules-lsec {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  padding-bottom: var(--space-3);
-}
-.schedules-lsec + .schedules-lsec {
-  border-top: 1px solid var(--hairline);
+  padding: var(--space-2) var(--space-3) var(--space-3) 0;
 }
 .schedules-lsec > .schedules-label {
   padding: var(--space-3) var(--space-3) var(--space-1);
 }
-.schedules-pane {
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
+.schedules-one > .schedules-label {
+  margin-bottom: calc(var(--space-3) * -1);
 }
 .schedules-pad {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
   min-width: 0;
-  padding: var(--space-5) var(--space-6);
+  padding: var(--space-4) var(--space-5) var(--space-5);
 }
 .schedules-lsec > p.schedules-pad,
 .schedules-tlr > p.schedules-pad {
@@ -235,46 +223,28 @@
   justify-content: center;
   min-width: 0;
   min-height: calc(var(--type-body-line) + var(--type-caption-line) + var(--space-4) + 2px);
-  padding: 0 var(--space-3);
+  padding: var(--space-1) var(--space-3);
   overflow: hidden;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: var(--surface);
 }
 
-/* Triggers: the list with its switches. */
-.schedules-box {
-  list-style: none;
-  margin: var(--space-1) var(--space-2) 0;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+/* The list with its switches. */
+.schedules-triggers {
+  font-variant-numeric: tabular-nums;
 }
-.schedules-box > li {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--space-12);
-  padding: var(--space-1) var(--space-3);
+.schedules-col-waits {
+  width: 38%;
 }
-.schedules-box > li + li {
-  border-top: 1px solid var(--hairline);
+.schedules-col-time {
+  width: 112px;
 }
-.schedules-box > li[data-selected="true"] {
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
+.schedules-col-on {
+  width: 56px;
 }
-.schedules-box > li > .schedules-glyph {
-  color: var(--ink-tertiary);
-}
-.schedules-ttext {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
+.schedules-note {
+  display: block;
 }
 /* "playbook off: fires are skipped": a badge under a trigger row's or an upcoming entry's spec line. */
 .schedules-offnote {
@@ -297,13 +267,7 @@
 .schedules-select:hover {
   color: var(--accent);
 }
-.schedules-box > li[data-selected="true"] .schedules-cap {
-  color: var(--ink-secondary);
-}
 .schedules-cap[data-tone="danger"] {
-  color: var(--danger);
-}
-.schedules-box > li[data-selected="true"] .schedules-cap[data-tone="danger"] {
   color: var(--danger);
 }
 
@@ -380,134 +344,7 @@
   overflow-wrap: anywhere;
 }
 
-/* The firing history. */
-.schedules-sec {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.schedules-sec > p {
-  margin: 0;
-}
-.schedules-sech {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--row-height);
-}
-.schedules-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.schedules-chip {
-  height: var(--row-height);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-full);
-  background: var(--surface);
-  color: var(--ink-secondary);
-  font: inherit;
-  cursor: pointer;
-}
-.schedules-chip:hover {
-  border-color: var(--border);
-  color: var(--ink);
-}
-.schedules-chip[aria-pressed="true"] {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 500;
-}
-.schedules-table {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-}
-.schedules-c1 {
-  width: 96px;
-}
-.schedules-c3 {
-  width: 248px;
-}
-.schedules-table th {
-  padding: var(--space-2);
-  border-bottom: 1px solid var(--hairline);
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-  font-weight: var(--type-label-weight);
-  letter-spacing: var(--type-label-tracking);
-  text-align: left;
-  text-transform: uppercase;
-  color: var(--ink-tertiary);
-}
-.schedules-fire {
-  height: 72px;
-}
-.schedules-fire:focus-visible {
-  outline-offset: -2px;
-}
-.schedules-fire td {
-  box-sizing: border-box;
-  padding: var(--space-2);
-  overflow: hidden;
-  border-bottom: 1px solid var(--hairline);
-  vertical-align: top;
-}
-.schedules-fire td b {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.schedules-fire:hover td {
-  background: var(--surface);
-}
-.schedules-result {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-/* The Result chip wraps inside its cell instead of being cut off by it: the badge never wraps on its own (`Badge.css`
-   is shared and stays as it is), so this override is scoped to the history table. The chip wraps inside a width that
-   excludes the "×N" slot, so the count never changes the chip's lines, and the row keeps its fixed height. */
-.schedules-table .schedules-result {
-  position: relative;
-  /* The "×N" slot is reserved whether or not the row has a count (a row with none leaves it empty), so the chip's
-     width, and with it the row's height, never depends on the count: a 1 -> 2 or a 99 -> 100 moves nothing. */
-  /* 5ch holds "×999" whole in the default font and in Verdana (the e2e height test checks both);
-     a count of "×1000" or more, or a font wider than Verdana, can clip the count with an ellipsis and its full value is the title. */
-  padding-right: calc(5ch + var(--space-2));
-}
-.schedules-table .schedules-result .badge {
-  box-sizing: border-box;
-  height: auto;
-  min-height: 20px;
-  padding-top: 3px;
-  padding-bottom: 3px;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.schedules-table .schedules-result > .schedules-count {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 5ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 20px;
-}
-.schedules-count {
-  color: var(--ink-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.schedules-reason {
-  color: var(--ink-secondary);
-}
+/* A link in a detail. */
 .schedules-link {
   display: block;
   width: fit-content;
@@ -517,16 +354,7 @@
   white-space: nowrap;
   border-radius: var(--radius-xs);
   color: var(--accent);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
 }
-.schedules-more {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--control-height);
-}
-
 /* Empty, unknown, the route failure and the loading skeleton. */
 .schedules-empty {
   display: flex;
@@ -586,28 +414,26 @@
   width: 40%;
 }
 
-/* A narrow window (down to the 900px minimum): the list pane keeps its width, so the history table has about 250px.
-   When shrinks (a time wraps to two lines), the Result column takes what the Trigger column (kept above 96px) leaves,
-   the detail pane's padding and the cells' padding are tighter, and the fixed row is tall enough for the chip of
-   "playbook off: fires are skipped" above its reason line: five lines (128px) in the default font, six (139px) in a
-   Verdana-width font, where the "×N" slot (5ch) narrows the chip; 144px holds both (the e2e height test checks both fonts). */
+/* Beside what is coming up, a window of the usual size leaves the list little room: "Starts" gets more of it. */
+@media (max-width: 1279px) {
+  .schedules-col-waits {
+    width: 34%;
+  }
+  .schedules-col-time {
+    width: 88px;
+  }
+}
+
+/* A narrow window: what is coming up goes under the list. */
 @media (max-width: 1139px) {
-  .schedules-pane > .schedules-pad {
-    padding-left: var(--space-3);
-    padding-right: var(--space-3);
+  .schedules-split {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .schedules-c1 {
-    width: 52px;
+  .schedules-main {
+    padding-right: var(--space-5);
   }
-  .schedules-c3 {
-    width: 112px;
-  }
-  .schedules-table th,
-  .schedules-fire td {
-    padding: var(--space-2) var(--space-1);
-  }
-  .schedules-fire {
-    height: 144px;
+  .schedules-lsec {
+    padding: 0 var(--space-3) var(--space-5);
   }
 }
 

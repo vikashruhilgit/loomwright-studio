@@ -1,0 +1,424 @@
+/* Automations (D326), to the picture approved on 2026-12-31. Colour, type and radii come only from tokens.css. */
+.automations {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  container-type: inline-size;
+}
+.automations p,
+.auto-sheet p {
+  margin: 0;
+}
+.automations ul,
+.auto-sheet ul,
+.auto-sheet ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.auto-quiet {
+  color: var(--ink-secondary);
+}
+.auto-need,
+.auto-notyet {
+  color: var(--accent);
+}
+
+/* The box for Wright. */
+.auto-ask {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.auto-ask:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.auto-ask input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+}
+.auto-ask input::placeholder {
+  color: var(--ink-secondary);
+}
+
+.auto-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  min-height: var(--row-height);
+  margin-bottom: var(--space-1);
+}
+.auto-head h2 {
+  margin: 0;
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+}
+.auto-none {
+  color: var(--ink-secondary);
+}
+
+/* Yours. */
+.auto-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.auto-item + .auto-item {
+  border-top: 1px solid var(--hairline);
+}
+.auto-item > .pb-turnon {
+  margin: 0 var(--space-4) var(--space-3);
+}
+.auto-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 190px 32px;
+  align-items: center;
+  gap: 0 var(--space-3);
+  padding: 0 var(--space-4) 0 0;
+}
+.auto-open {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.auto-open b,
+.auto-idea-open b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.auto-open:hover b,
+.auto-idea-open:hover b {
+  color: var(--accent);
+}
+.auto-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.auto-status {
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.auto-status[data-tone="waits"] {
+  color: var(--accent);
+}
+.auto-status[data-tone="wrong"] {
+  color: var(--danger);
+}
+
+/* What can start one, and the ideas. */
+.auto-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.auto-grid > li {
+  display: flex;
+}
+.auto-kind,
+.auto-idea {
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+}
+.auto-kind {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.auto-kind .auto-need {
+  display: block;
+}
+.auto-kind:hover {
+  border-color: var(--accent);
+}
+.auto-info {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-full);
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  font-weight: 600;
+  line-height: 1;
+}
+.auto-kind:hover .auto-info {
+  color: var(--accent);
+}
+.auto-idea {
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-right: var(--space-3);
+}
+.auto-idea-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-self: stretch;
+  min-width: 0;
+  padding: var(--space-3) 0 var(--space-3) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.auto-idea > .pb-switch {
+  margin-top: var(--space-3);
+}
+
+@container (max-width: 860px) {
+  .auto-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 560px) {
+  .auto-row {
+    grid-template-columns: minmax(0, 1fr) 32px;
+  }
+  .auto-row > .auto-status {
+    grid-column: 1;
+    grid-row: 2;
+    padding: 0 0 var(--space-2) var(--space-4);
+  }
+  .auto-row > .auto-open {
+    padding-bottom: 0;
+  }
+}
+@container (max-width: 380px) {
+  .auto-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The cards. */
+.auto-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.auto-example {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+.auto-sub {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+.auto-sheet .auto-steps {
+  padding-left: var(--space-5);
+  list-style: decimal;
+}
+.auto-steps li::marker {
+  color: var(--accent);
+  font-weight: 600;
+}
+.auto-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.auto-facts {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+.auto-facts dt {
+  color: var(--ink-secondary);
+}
+.auto-facts dd {
+  margin: 0;
+}
+.auto-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.auto-reads label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.auto-reads li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+.auto-reads li:has(input:disabled) label {
+  color: var(--ink-secondary);
+}
+
+/* The tabs: they stay in reach while a long list scrolls under them. */
+.auto-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.auto-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--ground);
+}
+.auto-tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: calc(var(--control-height) + var(--space-1));
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-secondary);
+  text-decoration: none;
+}
+.auto-tabs a:hover {
+  color: var(--ink);
+}
+.auto-tabs a[aria-current] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+.auto-count {
+  color: var(--ink-secondary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.auto-crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.auto-crumb .btn {
+  margin-left: calc(var(--space-2) * -1);
+}
+
+/* The lists of the tabs. */
+.auto-table {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-spacing: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  table-layout: fixed;
+}
+.auto-table th {
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-secondary);
+  font-weight: 400;
+  text-align: left;
+}
+.auto-table td {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+.auto-col-when {
+  width: 124px;
+}
+.auto-col-result {
+  width: 220px;
+}
+.auto-table .badge {
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+}
+.auto-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.auto-history p {
+  margin: 0;
+}
+.auto-fire {
+  border-radius: var(--radius-xs);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.auto-fire:hover {
+  color: var(--accent);
+}
+.auto-fold {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.auto-fire-name {
+  color: var(--ink-secondary);
+}
+.auto-fire-facts {
+  grid-template-columns: 88px minmax(0, 1fr);
+}
+.auto-started {
+  display: flex;
+  flex-direction: column;
+}
+.auto-started > li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+}
+.auto-started > li + li {
+  border-top: 1px solid var(--hairline);
+}
+@media (max-width: 1000px) {
+  .auto-col-when {
+    width: 96px;
+  }
+  .auto-col-result {
+    width: 132px;
+  }
+}

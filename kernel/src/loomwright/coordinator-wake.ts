@@ -690,7 +690,7 @@ export function resumeComing(store: Store, checkout: string, runId: string, deps
 }
 
 /** The attribution fields a resume carries, copied from the coordinator's own checked launch payload. */
-const ATTRIBUTION = ["repo", "checkout", "playbook", "playbook_version", "task", "source_session", "workspace_id", "started_by"] as const;
+const ATTRIBUTION = ["repo", "checkout", "playbook", "playbook_version", "task", "source_session", "workspace_id", "started_by", "asked_by_playbook"] as const;
 
 /**
  * A bare `--resume` of `runId` copied from a kernel run launch's attribution (its repo, checkout, playbook or page

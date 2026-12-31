@@ -139,7 +139,7 @@ async function unselectableText(page: Page): Promise<string[]> {
   });
 }
 
-const SCREENS = ["Chat", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Playbooks", "Schedules & triggers", "Memory", "Budget & audit", "Settings"];
+const SCREENS = ["Chat", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Automations", "Playbooks", "Schedules & triggers", "History", "Memory", "Budget & audit", "Settings"];
 
 test("no visible body text on the main screens is unselectable outside a control or a gutter", async () => {
   const page = await open();
@@ -159,7 +159,10 @@ test("no visible body text on the main screens is unselectable outside a control
   const sidebar = page.getByTestId("sidebar");
   const found: string[] = [];
   for (const screen of SCREENS) {
-    await sidebar.getByRole("button", { name: new RegExp(`^${screen.replace(/[&]/g, "\\$&")}`) }).click();
+    // The tabs of Automations (D326) are on its page, not in the sidebar.
+    const tab = screen === "Playbooks" || screen === "Schedules & triggers" || screen === "History";
+    if (tab) await page.getByTestId("automations-tabs").getByRole("link", { name: new RegExp(`^${screen}`) }).click();
+    else await sidebar.getByRole("button", { name: new RegExp(`^${screen}`) }).click();
     await page.waitForTimeout(400);
     found.push(...(await unselectableText(page)).map((line) => `${screen}: ${line}`));
   }

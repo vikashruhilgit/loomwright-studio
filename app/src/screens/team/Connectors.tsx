@@ -38,10 +38,10 @@
 // granted". As with GitHub, the row changes only when the feed's `agent_*` event
 // refetches the detail.
 import { useEffect, useLayoutEffect, useRef } from "react";
-import type { McpCapability, McpConnection, McpConnectionKind, RosterEntry, StudioBridge } from "../../api/contract";
+import type { McpCapability, McpConnection, ConnectionKind, RosterEntry, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { type GithubGrantValue, setAgentConnectors, setAgentMcpTools } from "./actions";
-import { type ConnectorsState, connectorStateText, githubGranted, isRecord, MCP_KIND_LABELS, mcpToolsHeld } from "./model";
+import { type ConnectorsState, connectorStateText, githubGranted, isRecord, MCP_KIND_LABELS, grantKindOf, mcpToolsHeld } from "./model";
 import type { FailureReport } from "../../components/Failure/failure-model";
 
 /** The GitHub level the owner can give an agent: none, read (`github`), or write (`github:write`). */
@@ -125,7 +125,7 @@ export interface CapabilityChange {
 export async function changeMcpGrant(
   api: StudioBridge,
   agent: { readonly id: string; readonly display_name: string },
-  kind: McpConnectionKind,
+  kind: ConnectionKind,
   tools: readonly string[],
   capability?: CapabilityChange,
   /** The mailbox the ticks are for (D226), when the connection has an address. */
@@ -133,7 +133,7 @@ export async function changeMcpGrant(
 ): Promise<GrantOutcome> {
   const label = mailbox === undefined ? MCP_KIND_LABELS[kind] : `${MCP_KIND_LABELS[kind]} (${mailbox})`;
   if (tools.some((tool) => tool.includes(","))) return { ok: false, text: `A ${label} tool name holds a comma, which a grant cannot carry. Nothing was changed.` };
-  const outcome = await setAgentMcpTools(api, agent.id, kind, tools, mailbox);
+  const outcome = await setAgentMcpTools(api, agent.id, grantKindOf(kind), tools, mailbox);
   if (!outcome.ok) return { ok: false, text: outcome.message, ...(outcome.failure === undefined ? {} : { report: outcome.failure.report }) };
   if (!outcome.body.changed) return { ok: true, text: `${agent.display_name}'s ${label} tools were already as set.` };
   if (capability !== undefined) return { ok: true, text: `${label}: ${capability.label} ${capability.on ? "granted to" : "revoked from"} ${agent.display_name}.` };
@@ -156,7 +156,7 @@ export function nextCapabilityTools(held: readonly string[], capability: McpCapa
 export async function changeCapabilityGrant(
   api: StudioBridge,
   agent: { readonly id: string; readonly display_name: string },
-  kind: McpConnectionKind,
+  kind: ConnectionKind,
   capability: McpCapability,
   held: readonly string[] | undefined,
   on: boolean,
@@ -168,7 +168,7 @@ export async function changeCapabilityGrant(
 
 /** One connected MCP kind in the row: the tools it lists and the ones the agent holds (undefined: unknown). */
 export interface McpGrantRow {
-  readonly kind: McpConnectionKind;
+  readonly kind: ConnectionKind;
   /** The mailbox these ticks are for, when the connection has an address (D226). */
   readonly mailbox?: string;
   /** The account the connection reads, for a kind that has only one (D265). It is shown, and names no tick. */
@@ -205,7 +205,7 @@ export function mcpGrantRows(state: ConnectorsState, settingsContent: unknown): 
     const listed = row.granted_tools;
     const capabilities = row.capabilities ?? null;
     // Only email is ticked for each address (D226).
-    const mailbox = row.kind === "gmail" ? (row.account_address ?? undefined) : undefined;
+    const mailbox = grantKindOf(row.kind) === "gmail" ? (row.account_address ?? undefined) : undefined;
     const several = row.id !== undefined && connected.filter((other) => other.kind === row.kind).length > 1;
     return {
       kind: row.kind,
@@ -243,7 +243,7 @@ export interface ConnectorsProps {
   /** The connected MCP kinds and what the agent holds of each (`mcpGrantRows`); none by default. */
   readonly mcp?: readonly McpGrantRow[];
   /** The agent's full tool set for one kind after the owner ticked or cleared a tool (a row with no capabilities). */
-  readonly onMcpChange?: (kind: McpConnectionKind, tools: readonly string[], mailbox?: string) => void;
+  readonly onMcpChange?: (kind: ConnectionKind, tools: readonly string[], mailbox?: string) => void;
   /** The owner ticked (`on`) or unticked one capability of a kind; the screen posts it through `changeCapabilityGrant`. */
   readonly onCapabilityChange?: (row: McpGrantRow, capability: McpCapability, on: boolean) => void;
 }
@@ -280,7 +280,7 @@ function CapabilityBox({ label, state, disabled, onToggle }: { readonly label: s
 }
 
 export interface CapabilityListProps {
-  readonly kind: McpConnectionKind;
+  readonly kind: ConnectionKind;
   /** The connection's capabilities, each with only the tools it lists. */
   readonly capabilities: readonly McpCapability[];
   /** The listed tools no capability names: shown by name, never granted by a tick. */

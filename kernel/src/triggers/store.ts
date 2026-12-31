@@ -77,7 +77,9 @@ import type { CronSchedule } from "./cron.js";
 import { TriggerError, fireStepKey, inKillSwitchWindow, inPauseWindow, killSwitchWindows, linkedPlaybook, pauseWindows } from "./fire-shared.js";
 import type { KillSwitchWindow, LinkedPlaybook, PauseWindow } from "./fire-shared.js";
 import { appendTriggerMiss } from "./miss.js";
-import { checkPollShape, checkPollSpec, nextPollFire, parsePollSpec, storedPollIdentity } from "./poll.js";
+import { asStored, checkPollShape, checkPollSpec, nextPollFire, parsePollSpec, storedPollIdentity } from "./poll.js";
+import { watchView } from "./watch.js";
+import type { WatchView } from "./watch.js";
 
 export { TriggerError } from "./fire-shared.js";
 export type { TriggerErrorCode } from "./fire-shared.js";
@@ -105,9 +107,10 @@ export type TriggerToggler = (typeof TRIGGER_TOGGLERS)[number];
  * `triggers.last_result`: the closed set of what the last due instant came to.
  * The last three are a poll's (`./poll.ts`): its source answered
  * `rate_limited`, its GitHub connector (or the kernel's client) is missing,
- * or its source answered another failure.
+ * or its source answered another failure. `nothing_new` is a watching poll's
+ * (`./watch.ts`): it looked, and nothing it waits for had happened.
  */
-export const TRIGGER_RESULTS = ["fired", "missed_kill_switch", "missed_paused", "rate_limited", "connector_missing", "source_error"] as const;
+export const TRIGGER_RESULTS = ["fired", "missed_kill_switch", "missed_paused", "rate_limited", "connector_missing", "source_error", "nothing_new"] as const;
 export type TriggerResult = (typeof TRIGGER_RESULTS)[number];
 
 /** The audit event kinds this feature appends (actor `kernel`), one per change. */
@@ -169,6 +172,8 @@ export interface TriggerView {
   readonly last_result: string | null;
   readonly created_by: string;
   readonly created_at: string;
+  /** A trigger that waits for something new (D324): what it waits for and its last look, in plain words. Absent on any other. */
+  readonly watch?: WatchView;
 }
 
 function parseSpec(json: string): unknown {
@@ -197,6 +202,18 @@ function view(row: TriggerRow): TriggerView {
     created_by: row.created_by,
     created_at: row.created_at,
   };
+}
+
+/** `view` with a watching trigger's words. A stored spec that can't be read has none. */
+function fullView(store: Store, row: TriggerRow): TriggerView {
+  const plain = view(row);
+  if (row.kind !== "poll") return plain;
+  try {
+    const watch = watchView(store, row.id, parsePollSpec(row.spec_json));
+    return watch === undefined ? plain : { ...plain, watch };
+  } catch {
+    return plain;
+  }
 }
 
 function readRow(store: Store, id: number): TriggerRow | undefined {
@@ -506,7 +523,7 @@ export interface SpecUpdated {
 export function updateTriggerSpec(store: Store, params: UpdateSpecParams, now: Date): SpecUpdated {
   if (!isOneOf(TRIGGER_KINDS, params.kind)) throw new TriggerError("invalid_input", `kind must be one of ${TRIGGER_KINDS.join(", ")}`);
   // A poll's own checks run here; its connector checks only once the spec is known to change (below).
-  const pollShape = params.kind === "poll" ? checkPollShape(params.spec, params.tz) : undefined;
+  const pollShape = params.kind === "poll" ? asStored(store, checkPollShape(params.spec, params.tz)) : undefined;
   const checkedFirst = pollShape === undefined ? checkSpec(store, params.kind, params.spec, params.tz, now) : undefined;
   const at = now.toISOString();
   return store.transaction((): SpecUpdated => {
@@ -642,13 +659,13 @@ export function listTriggers(store: Store, params: ListParams = {}): TriggerView
   return store
     .prepare<unknown[], TriggerRow>(`SELECT ${COLUMNS} FROM triggers ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`} ORDER BY id`)
     .all(...args)
-    .map(view);
+    .map((row) => fullView(store, row));
 }
 
 /** One trigger, or `undefined`. */
 export function getTrigger(store: Store, id: number): TriggerView | undefined {
   const row = readRow(store, id);
-  return row === undefined ? undefined : view(row);
+  return row === undefined ? undefined : fullView(store, row);
 }
 
 export interface ToggleParams {

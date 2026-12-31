@@ -41,8 +41,10 @@ function invalidQuery(message: string): ContributedRouteResponse {
   return { status: 400, body: { error: "invalid_query", message } };
 }
 
+export const RUN_COLUMNS = "id, playbook, version, kind, status, item_ref, item_revision, tokens, session_id, started_at, ended_at, result_json";
+
 /** The `playbook_runs` columns the contract's `PlaybookRun` is built from. */
-interface RunRow {
+export interface RunRow {
   readonly id: number;
   readonly playbook: number;
   readonly version: number;
@@ -62,7 +64,7 @@ interface RunRow {
  * exposed; a `deferred` run (28d) adds only its `deferred_reason`, and one that
  * failed, parked or waits its `why` and `again` (D313).
  */
-function runOf(store: Store, r: RunRow) {
+export function runOf(store: Store, r: RunRow) {
   const deferredReason = deferredReasonOf(r.status, r.result_json);
   return {
     id: r.id,
@@ -105,7 +107,7 @@ async function runsOf(req: ContributedRouteRequest): Promise<ContributedRouteRes
   if (getPlaybook(req.store, id) === undefined) return notFound;
 
   // One row past the page says whether another page exists.
-  const columns = "id, playbook, version, kind, status, item_ref, item_revision, tokens, session_id, started_at, ended_at, result_json";
+  const columns = RUN_COLUMNS;
   const rows =
     before === undefined
       ? req.store.prepare<[number, number], RunRow>(`SELECT ${columns} FROM playbook_runs WHERE playbook = ? ORDER BY id DESC LIMIT ?`).all(id, limit + 1)

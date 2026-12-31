@@ -114,9 +114,9 @@ describe("AC2: Schedules & triggers", () => {
     expect(link.textContent).toBe("Schedules & triggers");
     expect(link.closest(".pb-sech")?.querySelector("#pb-h-trigger")).not.toBeNull();
     expect(link.querySelectorAll(".btn-icon svg")).toHaveLength(1);
-    expect(SCHEDULES_HASH).toBe("#/schedules");
+    expect(SCHEDULES_HASH).toBe("#/automations/schedules");
     fireEvent.click(link);
-    expect(window.location.hash).toBe("#/schedules");
+    expect(window.location.hash).toBe("#/automations/schedules");
   });
 });
 

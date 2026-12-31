@@ -35,11 +35,14 @@ import type { CommandRegistry } from "../../commands/registry";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
+import { FilterBar, type FilterChoice, ShowMore, finds, useShown } from "../../components/FilterBar/FilterBar";
 import { UsageBadge, windowText } from "../../components/UsageBadge";
 import type { KernelPolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import { KernelBand } from "../../shell/KernelStates";
 import { useKernelReach } from "../../shell/last-known";
 import { liveStoreFor, useLiveStore, useResource } from "../../store/react";
+import { PLAYBOOKS_HASH } from "../automations/route";
+import { needsOwner, playbookStart, playbookStatus, startWords } from "../automations/rows";
 import { handOffComposerText } from "../chat/handoff";
 import { WRIGHT, agentAvatarState, inFlightGuard, navigate, requestComposerFocus, threadHash, write } from "../chat/model";
 import type { InFlightGuard, WriteOutcome } from "../chat/model";
@@ -52,6 +55,7 @@ import {
   draftsOf,
   dryRunEnableLine,
   handoffLine,
+  isOn,
   newestRelevantEventId,
   pendingEnableApproval,
   safe,
@@ -79,14 +83,35 @@ export interface PlaybooksScreenProps {
   readonly api?: StudioBridge;
   /** Defaults to the app's one registry. */
   readonly registry?: CommandRegistry;
+  /** Opened by its own address (D326), from a row elsewhere: start on this playbook, and go up to the list's address. */
+  readonly opened?: OpenedAt;
+  /** The list, come up to from such an address: the row it was, and what an action there just did. */
+  readonly came?: CameFrom;
 }
+
+export interface OpenedAt {
+  readonly id: number;
+  readonly onUp: (notice?: Notice) => void;
+}
+export interface CameFrom {
+  readonly id: number;
+  readonly notice?: Notice;
+}
+
+type Filter = "all" | "on" | "off" | "needs";
+const FILTERS: readonly FilterChoice<Filter>[] = [
+  { id: "all", label: "All" },
+  { id: "on", label: "On" },
+  { id: "off", label: "Off" },
+  { id: "needs", label: "Needs you" },
+];
 
 /**
  * The screen. The shell hands screens no bridge, so this reads `window.api` itself and calls
  * no store hook before that check: with no bridge (the shell's own unit tests) it renders a
  * plain state, never a throw.
  */
-export function PlaybooksScreen({ api, registry = commandRegistry }: PlaybooksScreenProps) {
+export function PlaybooksScreen({ api, registry = commandRegistry, opened, came }: PlaybooksScreenProps) {
   const bridge = api ?? (getBridge() as StudioBridge | undefined);
   if (bridge === undefined) {
     return (
@@ -96,7 +121,7 @@ export function PlaybooksScreen({ api, registry = commandRegistry }: PlaybooksSc
       </div>
     );
   }
-  return <PlaybooksView api={bridge} registry={registry} />;
+  return <PlaybooksView api={bridge} registry={registry} opened={opened} came={came} />;
 }
 
 interface ListProps {
@@ -156,6 +181,8 @@ function PlaybookTable({ playbooks, lastRuns, tokensToday, offline, actions, tri
         <tbody data-nav-group="">
           {playbooks.map((playbook) => {
             const state = stateOf(playbook);
+            const trigger = triggerOf(playbook);
+            const watch = trigger?.watch;
             return (
               <tr key={playbook.id} data-nav-row="" data-testid={IDS.row} data-playbook={playbook.id} data-state={state}>
                 <td>
@@ -167,9 +194,10 @@ function PlaybookTable({ playbooks, lastRuns, tokensToday, offline, actions, tri
                   <UsageBadge usage={playbook.usage} window={usageWindow} testId="pb-row-usage" />
                 </td>
                 <td>
-                  <span className="pb-cap">
-                    <Breakable text={triggerText(triggerOf(playbook), playbook)} />
+                  <span className="pb-cap pb-start" data-watch={watch === undefined ? undefined : "true"} title={triggerText(trigger, playbook)}>
+                    <Breakable text={playbookStart(trigger, playbook, new Date())} />
                   </span>
+                  {watch?.failed === true ? <span className="pb-cap pb-look-failed">the last look failed</span> : null}
                 </td>
                 <td>
                   <div className="pb-cell">
@@ -267,7 +295,7 @@ function ErrorCard({ error, onRetry }: { readonly error: ResourceError; readonly
 }
 
 /** The key that moves focus between a group's rows: J down, K up, as the mockup's. Typing in a field is never taken. */
-function useRowKeys(rootRef: { readonly current: HTMLElement | null }): void {
+export function useRowKeys(rootRef: { readonly current: HTMLElement | null }): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -300,7 +328,7 @@ interface Tagged {
   readonly notice: Notice;
 }
 
-function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly registry: CommandRegistry }) {
+function PlaybooksView({ api, registry, opened, came }: { readonly api: StudioBridge; readonly registry: CommandRegistry; readonly opened: OpenedAt | undefined; readonly came: CameFrom | undefined }) {
   const snapshot = useLiveStore(api);
   // hk-1: the kernel leaves archived playbooks out unless asked; "Show archived" reads the resource that has them.
   const [showArchived, setShowArchived] = useKept("playbooks:archived", false);
@@ -324,7 +352,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const triggerOf = (playbook: PlaybookListing): Trigger | undefined => (playbook.trigger_id === null ? undefined : triggers?.find((t) => t.id === playbook.trigger_id));
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useKept<View>("playbooks:view", LIST_VIEW);
+  const [view, setView] = useKept<View>("playbooks:view", opened === undefined ? LIST_VIEW : { kind: "detail", id: opened.id });
   const openId = view.kind === "list" ? undefined : view.id;
   const current = openId === undefined ? undefined : playbooks?.find((p) => p.id === openId);
   const runs = useRuns(api, openId, eventId, live);
@@ -339,8 +367,8 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   usePlaceName(place === undefined || view.kind === "list" || view.kind === "detail" ? place : `${view.kind === "edit" ? "Edit" : "History"} of ${place}`, undefined, openId === undefined ? undefined : { kind: "playbook", id: openId });
   // D191: Back or Forward to a playbook the kernel no longer lists lands on the list, and says so.
   useGoneAfterReturn(view.kind === "list" || current !== undefined ? "here" : playbooks === undefined ? "reading" : "gone", () => {
-    setView(LIST_VIEW);
-    navigation.fallBack("#/playbooks", "That playbook is no longer in the kernel's list, so this is the list of playbooks.");
+    if (opened === undefined) setView(LIST_VIEW);
+    navigation.fallBack(PLAYBOOKS_HASH, "That playbook is no longer in the kernel's list, so this is the list of playbooks.");
   });
 
   const [turnOn, setTurnOn] = useState<number | undefined>(undefined);
@@ -348,7 +376,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const [runNotice, setRunNotice] = useState<Tagged | undefined>(undefined);
   // hk-1: Archive / Restore's answer. A refusal stays on the playbook's card; a done archive goes back to the list
   // (an archived playbook leaves it unless archived ones are shown), so its notice is shown there too.
-  const [archiveNotice, setArchiveNotice] = useState<Tagged | undefined>(undefined);
+  const [archiveNotice, setArchiveNotice] = useState<Tagged | undefined>(came?.notice === undefined ? undefined : { id: came.id, notice: came.notice });
   // The playbook whose card has its Live confirm open: nothing is sent while it is.
   const [liveAsk, setLiveAsk] = useState<number | undefined>(undefined);
   const [pending, setPending] = useState<string | null>(null);
@@ -357,6 +385,14 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
 
   // A view change unmounts the control the owner used: say which control takes focus.
   const focusAfter = useRef<string | null>(null);
+  // Come up from a playbook's own address: its row takes the focus, once the list is there.
+  const owed = useRef(came === undefined ? undefined : `[data-pb-open="${came.id}"]`);
+  const listed = playbooks !== undefined;
+  useLayoutEffect(() => {
+    if (!listed || owed.current === undefined) return;
+    rootRef.current?.querySelector<HTMLElement>(owed.current)?.focus({ preventScroll: true });
+    owed.current = undefined;
+  }, [listed]);
   useLayoutEffect(() => {
     const selector = focusAfter.current;
     if (selector === null) return;
@@ -367,6 +403,10 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     focusAfter.current = focus;
     // A confirm belongs to the card it was opened on: leaving the view drops it (the Live command sets it again after).
     setLiveAsk(undefined);
+    if (next.kind === "list" && opened !== undefined) {
+      opened.onUp();
+      return;
+    }
     // D191: a playbook, its edit form and its history are steps of their own: up goes back along them, a new one is added.
     const step = next.kind === "list" ? "" : `${next.kind}:${next.id}`;
     if (navigation.up(step)) return;
@@ -465,6 +505,10 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
         : to === "archive"
           ? `${name} was archived: turned off, its versions and runs kept.`
           : `${name} was restored. It is still off.`;
+      if (to === "archive" && opened !== undefined) {
+        opened.onUp({ tone: "ok", text });
+        return;
+      }
       setArchiveNotice({ id: playbook.id, notice: { tone: "ok", text } });
       if (to === "archive" && !showArchived) show({ kind: "list" }, `[data-testid="${IDS.list}"]`);
     });
@@ -487,6 +531,23 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     },
   );
   useRowKeys(rootRef);
+
+  // An archived playbook opened by its address (a past run's) is in the other list.
+  const elsewhere = opened !== undefined && view.kind !== "list" && playbooks !== undefined && current === undefined && !showArchived;
+  useEffect(() => {
+    if (elsewhere) setShowArchived(true);
+  }, [elsewhere, setShowArchived]);
+
+  // D326: the search, the filter and the pages of the list.
+  const [query, setQuery] = useKept("playbooks:find", "");
+  const [filter, setFilter] = useKept<Filter>("playbooks:filter", "all");
+  const { shown, more } = useShown("playbooks:shown", `${filter}|${query}`);
+  const now = new Date();
+  const found = (playbooks ?? []).filter((p) => {
+    if (!finds(query, [safe(p.name), p.slug, safeBlock(p.intent), p.owning_agent, p.model, startWords(triggerOf(p), now), triggerText(triggerOf(p), p)])) return false;
+    if (filter === "needs") return needsOwner(p, playbookStatus(p, triggerOf(p), approvals, lastRuns.get(p.id)?.data, now));
+    return filter === "all" || (filter === "on") === isOn(p);
+  });
 
   const error = playbooksRead?.error;
   let body: ReactNode;
@@ -567,7 +628,8 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
       <>
         <WaitingBand drafts={drafts} onReview={open} />
         {archiveNotice === undefined ? null : <ArchiveNotice notice={archiveNotice.notice} />}
-        <PlaybookTable playbooks={playbooks} lastRuns={lastRuns} tokensToday={tokensToday} offline={offline} actions={actions} triggerOf={triggerOf} onOpen={open} usageWindow={usageWindow} />
+        {found.length === 0 ? <p className="pb-cap" role="status">No playbook matches.</p> : <PlaybookTable playbooks={found.slice(0, shown)} lastRuns={lastRuns} tokensToday={tokensToday} offline={offline} actions={actions} triggerOf={triggerOf} onOpen={open} usageWindow={usageWindow} />}
+        <ShowMore total={found.length} shown={shown} onMore={more} />
         {offNotice === undefined ? null : (
           <FailureLine report={offNotice.notice.report}>
             <p className="pb-notice" data-tone={offNotice.notice.tone} role="alert" data-testid={IDS.notice}>
@@ -576,6 +638,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
           </FailureLine>
         )}
         {revealed === undefined || stateOf(revealed) === "on" ? null : <TurnOnNote playbook={revealed} approval={pendingEnableApproval(approvals, revealed)} actions={actions} />}
+        <p className="pb-cap" data-testid="playbooks-foot">{`${found.length === playbooks.length ? playbooks.length : `${found.length} of ${playbooks.length}`} ${playbooks.length === 1 ? "playbook" : "playbooks"}. Press one for what it does, its limits, versions and runs.`}</p>
       </>
     );
   }
@@ -588,10 +651,10 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
       {offline && !reach.shellBand ? <KernelBand testId={IDS.kernelBand} /> : null}
       {showToggle ? (
         <div className="pb-tbar">
+          {showToolbar ? <FilterBar find="Find a playbook" query={query} onQuery={setQuery} filters={FILTERS} filter={filter} onFilter={setFilter} testId="playbooks-filter" /> : null}
           <label className="pb-archived-toggle" title={windowText(usageWindow)}>
             <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} data-testid="pb-show-archived" /> Show archived
           </label>
-          <span className="pb-spacer" />
           {showToolbar ? (
             <Button variant="secondary" size="standalone" data-testid={IDS.askWright} icon={<Icon name="chat" className="pb-glyph" />} disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={askWright}>
               Ask Wright for a playbook

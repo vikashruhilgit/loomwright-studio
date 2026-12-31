@@ -17,7 +17,6 @@ import { takeComposerHandoff } from "../chat/handoff";
 import { approval, playbook, trigger } from "../chat/testkit";
 import { PLAYBOOKS_COMMANDS, PLAYBOOKS_OWNER } from "./commands";
 import { PlaybooksScreen } from "./PlaybooksScreen";
-import { screen as playbooksScreen } from "./index";
 import { PLAYBOOKS_TEST_IDS as IDS, dryRunEnableLine, liveChoosable, modeSavedText } from "./model";
 import { PlaybooksSubtitle } from "./subtitle";
 
@@ -241,12 +240,6 @@ describe("the bridge guard and the screen definition", () => {
     expect(() => render(<PlaybooksScreen registry={createCommandRegistry()} />)).not.toThrow();
     expect(screen.getByTestId(IDS.screen).dataset.state).toBe("no-bridge");
   });
-
-  it("keeps the shell's id, title and ⌘7 entry", () => {
-    expect(playbooksScreen.id).toBe("playbooks");
-    expect(playbooksScreen.title).toBe("Playbooks");
-    expect(playbooksScreen.nav).toEqual({ label: "Playbooks", order: 7, shortcut: "⌘7" });
-  });
 });
 
 describe("the designed states", () => {
@@ -324,8 +317,9 @@ describe("AC4: every field, who set it, and 'not set'", () => {
     const row = rowOf("Review PRs");
     const text = row.textContent ?? "";
     expect(text).toContain("When a PR opens or gets a new commit, read it and save a draft review for me.");
-    // The poll spec is shown whole: interval, both repos and the filter.
-    expect(text).toContain("poll every 600s · acme/widgets, acme/gadgets · state=open");
+    // What starts it is in words; the poll spec, whole (interval, both repos and the filter), is its tooltip.
+    expect(text).toContain("When a pull request changes in acme/widgets, acme/gadgets");
+    expect(within(row).getByTitle("poll every 600s · acme/widgets, acme/gadgets · state=open")).toBeTruthy();
     expect(text).toContain("item.id, item.revision");
     expect(text).toContain("high");
     expect(text).toContain("sonnet");
@@ -562,7 +556,7 @@ describe("D191: words typed in a field editor are kept by playbook and field, no
   };
   let stop: () => void = () => undefined;
   beforeEach(async () => {
-    await goTo("#/playbooks");
+    await goTo("#/automations/playbooks");
     stop = navigation.install();
   });
   afterEach(() => {
@@ -574,7 +568,7 @@ describe("D191: words typed in a field editor are kept by playbook and field, no
   const freshVisit = async (unmount: () => void): Promise<Mounted> => {
     unmount();
     await goTo("#/chat");
-    await goTo("#/playbooks");
+    await goTo("#/automations/playbooks");
     const mounted = await mountLoaded();
     await openEdit("Review PRs");
     return mounted;

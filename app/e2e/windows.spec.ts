@@ -193,7 +193,10 @@ test.describe("on Windows", () => {
   });
 });
 
-const SCREENS = ["chat", "team", "approvals", "sessions", "integrations", "tasks", "loomwright", "playbooks", "schedules", "memory", "budget", "settings"] as const;
+const SCREENS = ["chat", "team", "approvals", "sessions", "integrations", "tasks", "loomwright", "automations", "automations/playbooks", "automations/schedules", "automations/history", "memory", "budget", "settings"] as const;
+
+/** The two tabs of Automations (D326) keep the test ids they had as screens. */
+const PART_IDS: Readonly<Record<string, string>> = { "automations/playbooks": "playbooks", "automations/schedules": "schedules" };
 
 /** Every focus stop's ring on the shown screen, against what is behind it, for at most `stops` presses of Tab. */
 async function rings(page: Page, stops: number): Promise<{ readonly name: string; readonly width: number; readonly style: string }[]> {
@@ -223,9 +226,9 @@ for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ forcedColors: "active", colorScheme: scheme, reducedMotion: "reduce" });
     for (const id of SCREENS) {
       await page.evaluate((hash) => void (window.location.hash = hash), `#/${id}`);
-      await expect(page.getByTestId(`screen-${id}`)).toBeVisible();
+      await expect(page.getByTestId(id === "automations/history" ? "automations-history" : `screen-${PART_IDS[id] ?? id}`)).toBeVisible();
       await page.waitForTimeout(300);
-      await page.screenshot({ path: info.outputPath(`${id}.png`) });
+      await page.screenshot({ path: info.outputPath(`${id.replace("/", "-")}.png`) });
       // Every element with words of its own that is on screen and in use.
       await page.evaluate(() => {
         for (const el of document.querySelectorAll("[data-words]")) el.removeAttribute("data-words");

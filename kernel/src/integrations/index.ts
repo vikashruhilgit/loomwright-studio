@@ -38,6 +38,7 @@ import { githubRoutesPart } from "./github/routes.js";
 import { githubToolsPart } from "./github/tools.js";
 import { repoPolicyPart } from "./github/repo-policy-routes.js";
 import { emailPart } from "./email/send.js";
+import { yahooPart } from "./email/yahoo/routes.js";
 import { mcpPart } from "./mcp/connector.js";
 import type { IntegrationsPart } from "./types.js";
 
@@ -48,7 +49,7 @@ export const INTEGRATIONS_NAME = "integrations";
  * Every part, in merge order: tools, routes, subcommands and due work keep this order.
  * `githubAppRoutesPart` stays last (`integrations-github-app-contract.test.ts` pins it).
  */
-export const INTEGRATIONS_PARTS: readonly IntegrationsPart[] = Object.freeze([githubConnectorPart, githubRoutesPart, githubToolsPart, draftsPart, mcpPart, emailPart, repoPolicyPart, githubAppRoutesPart]);
+export const INTEGRATIONS_PARTS: readonly IntegrationsPart[] = Object.freeze([githubConnectorPart, githubRoutesPart, githubToolsPart, draftsPart, mcpPart, emailPart, yahooPart, repoPolicyPart, githubAppRoutesPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys

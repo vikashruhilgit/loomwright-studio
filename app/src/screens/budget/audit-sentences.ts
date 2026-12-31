@@ -540,6 +540,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     const card = `card #${g("approval_id") ?? "?"}`;
     // D220: the card's own account of the email is on Approvals; this row names no recipient, subject or text.
+    const mail = g("service") === "yahoo" ? "Yahoo Mail" : "Gmail";
     const became: Readonly<Record<string, string>> = {
       sent: "the email was sent",
       service_asks: "Gmail asked you a question of its own first; nothing was sent yet",
@@ -547,9 +548,9 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       changed: "the draft had changed, so nothing was sent and Studio asked you again",
       not_reached: "nothing was sent: Studio couldn't get as far as sending, and asked you again",
       asked_again: "you said it wasn't sent, so Studio asked you again",
-      refused: "Gmail did not send the email",
+      refused: `${mail} did not send the email`,
       denied: "you said no; nothing was sent",
-      withdrawn: fields(p).unclear !== true ? "the mailbox was disconnected; nothing was sent" : "the card didn't say which connected Gmail it was for; nothing was sent",
+      withdrawn: fields(p).unclear !== true ? "the mailbox was disconnected; nothing was sent" : "the card didn't say which connected mailbox it was for; nothing was sent",
       replaced: "a newer card took its place; nothing was sent",
       owner_says_sent: "you said the email was sent",
     };
@@ -567,7 +568,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `Email, ${card}: ${Object.hasOwn(became, outcome) ? became[outcome] : "it ended in a way this page doesn't know"}.${Object.hasOwn(lasting, always) ? lasting[always] : ""}${error}`;
   },
   email_send_started: (p) =>
-    `On your yes to card #${reader(p)("approval_id") ?? "?"}, the kernel asked Gmail to send the email.${fields(p).gmail_always === true ? " It carried your lasting yes for its recipients." : ""}`,
+    `On your yes to card #${reader(p)("approval_id") ?? "?"}, the kernel asked ${reader(p)("service") === "yahoo" ? "Yahoo Mail" : "Gmail"} to send the email.${fields(p).gmail_always === true ? " It carried your lasting yes for its recipients." : ""}`,
   draft_output_recorded: (p) => {
     const g = reader(p);
     const tool = g("tool");

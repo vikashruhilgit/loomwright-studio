@@ -14,8 +14,9 @@ const SCREENS: Readonly<Record<string, string>> = {
   integrations: "Integrations",
   tasks: "Tasks",
   loomwright: "Loomwright",
-  playbooks: "Playbooks",
-  schedules: "Schedules",
+  automations: "Automations",
+  playbooks: "Automations",
+  schedules: "Schedules & triggers",
   memory: "Memory",
   budget: "Budget & audit",
   settings: "Settings",
@@ -58,6 +59,7 @@ export function placeName(hash: string): string {
   if (id === "approvals" && item !== undefined) return `Approval #${item}`;
   if (id === "sessions" && item !== undefined) return `Session #${item}`;
   if (id === "health" && /^\/disk(?:$|[/?])/.test(rest)) return "Disk";
+  if (id === "automations" && /^\/schedule(?:$|\/)/.test(rest)) return SCREENS.schedules as string;
   const pane = id === "settings" ? /^\/([a-z-]+)/.exec(rest)?.[1] : undefined;
   if (pane !== undefined && Object.hasOwn(PANES, pane)) return `${PANES[pane]} settings`;
   return Object.hasOwn(SCREENS, id) ? (SCREENS[id] as string) : "Chat";

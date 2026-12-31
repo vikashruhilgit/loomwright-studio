@@ -198,7 +198,7 @@ export function GmailStart({ attempt, controller, blocked }: Pick<GmailSetupProp
   );
 }
 
-function Step({ number, current, title, done, children }: { readonly number: number; readonly current: number; readonly title: string; readonly done: string; readonly children: ReactNode }) {
+export function Step({ number, of = 4, current, title, done, children }: { readonly number: number; /** How many steps there are. */ readonly of?: number; readonly current: number; readonly title: string; readonly done: string; readonly children: ReactNode }) {
   const state = number < current ? "done" : number === current ? "now" : "next";
   return (
     <li data-state={state} data-testid={IDS.gmailStep} aria-current={state === "now" ? "step" : undefined}>
@@ -207,7 +207,7 @@ function Step({ number, current, title, done, children }: { readonly number: num
       </span>
       <div>
         <h3>
-          <span className="integrations-sr-only">{`Step ${number} of 4${state === "done" ? ", done" : ""}: `}</span>
+          <span className="integrations-sr-only">{`Step ${number} of ${of}${state === "done" ? ", done" : ""}: `}</span>
           {title}
         </h3>
         {state === "now" ? children : state === "done" ? <p className="integrations-cap">{done}</p> : null}
@@ -217,7 +217,7 @@ function Step({ number, current, title, done, children }: { readonly number: num
 }
 
 /** What the owner typed as an address, checked as the kernel checks it (and for a dot, so a name cut short is caught). */
-const ADDRESS = /^[^\s@<>"',;\\]+@[^\s@<>"',;\\]+\.[^\s@<>"',;\\]+$/;
+export const ADDRESS = /^[^\s@<>"',;\\]+@[^\s@<>"',;\\]+\.[^\s@<>"',;\\]+$/;
 
 /** The accounts that go on as they are, in the question before one is taken away. */
 export function Stay({ accounts }: { readonly accounts: readonly McpConnection[] }) {
@@ -230,7 +230,7 @@ export function Stay({ accounts }: { readonly accounts: readonly McpConnection[]
   );
 }
 
-const isTaken = (taken: readonly string[], address: string): boolean => taken.some((other) => other.toLowerCase() === address.toLowerCase());
+export const isTaken = (taken: readonly string[], address: string): boolean => taken.some((other) => other.toLowerCase() === address.toLowerCase());
 
 /** Which Gmail this is: step 1, and what is asked about a key kept before Studio asked. */
 function WhichAccount({ setup, attempt, blocked, taken, onSaid, children }: Pick<GmailSetupProps, "setup" | "attempt" | "blocked" | "taken"> & { readonly onSaid: (address: string) => void; readonly children?: ReactNode }) {

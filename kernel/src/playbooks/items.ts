@@ -11,7 +11,7 @@
 // title?, url?, updated_at?, text?, author?, kind?, pr?, status?}` (`SourceItem`
 // with the display fields optional; `text`, `author`, `kind` and `pr` are the
 // issue and comment sources', `text` and `status` the ticket sources'). `ref`
-// matches `GITHUB_ITEM_REF`, `JIRA_ITEM_REF` or `CLICKUP_ITEM_REF` (at most 512
+// matches one of `ITEM_REFS` (at most 512
 // characters): it becomes the wrapper's source, which the frame prints raw
 // outside the wrapper, so a ref that could carry words is refused, never
 // wrapped. Every author-controlled field (`title`, `text`, `author`, `status`)
@@ -46,7 +46,7 @@ import type { PlaybookRow } from "./store.js";
 // ---- The payload's item ----------------------------------------------------------
 
 /** The item an item-carrying playbook message is about: `SourceItem` with the display fields optional. */
-export type RunItem = Pick<SourceItem, "ref" | "revision"> & Partial<Pick<SourceItem, "title" | "url" | "updated_at" | "text" | "author" | "kind" | "pr" | "status">>;
+export type RunItem = Pick<SourceItem, "ref" | "revision"> & Partial<Pick<SourceItem, "title" | "url" | "updated_at" | "text" | "old_text" | "author" | "kind" | "pr" | "status">>;
 
 /**
  * A GitHub item's ref: `github:<owner>/<repo>#<n>` (a pull request or an
@@ -66,6 +66,14 @@ export const JIRA_ITEM_REF = /^jira:[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net\/[A-
 
 /** A ClickUp item's ref (phase 8 item 07): `clickup:<task id>`, the id in ClickUp's own characters. */
 export const CLICKUP_ITEM_REF = /^clickup:[A-Za-z0-9_-]{1,100}$/;
+
+/** A web page's ref (D324): `page:<host>/<hash of its address>`. The host is the owner's own choice; nothing of the page is in it. */
+export const PAGE_ITEM_REF = /^page:[a-z0-9.-]{1,253}\/[0-9a-f]{16}$/;
+
+/** A Loomwright run's ref (D324): `run:<saved project's id>/<run id>`, the run id in the characters `isRunId` allows. */
+export const RUN_ITEM_REF = /^run:[1-9][0-9]{0,15}\/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+
+const ITEM_REFS: readonly RegExp[] = [GITHUB_ITEM_REF, JIRA_ITEM_REF, CLICKUP_ITEM_REF, PAGE_ITEM_REF, RUN_ITEM_REF];
 
 /** The kinds a PR comment item has (`SourceItem.kind`), as `GITHUB_ITEM_REF` names them. */
 const ITEM_KINDS: readonly string[] = ["issue_comment", "review_comment", "review"];
@@ -95,10 +103,10 @@ export function runItemOf(eventId: number, value: unknown): RunItem | null {
   if (value === undefined) return null;
   const bad = (what: string): TypeError => new TypeError(`event ${eventId}: a playbook message needs ${what}`);
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw bad("item, absent or an object");
-  const { ref, revision, title, url, updated_at: updatedAt, text, author, kind, pr, status } = value as Record<string, unknown>;
-  if (typeof ref !== "string" || ref.length > MAX_ITEM_REF_CHARS || !(GITHUB_ITEM_REF.test(ref) || JIRA_ITEM_REF.test(ref) || CLICKUP_ITEM_REF.test(ref))) {
+  const { ref, revision, title, url, updated_at: updatedAt, text, old_text: oldText, author, kind, pr, status } = value as Record<string, unknown>;
+  if (typeof ref !== "string" || ref.length > MAX_ITEM_REF_CHARS || !ITEM_REFS.some((shape) => shape.test(ref))) {
     throw bad(
-      `item.ref, github:<owner>/<repo>#<n> (or …#<n>:<kind>:<id> for a PR comment), jira:<site>.atlassian.net/<KEY> or clickup:<task id> of at most ${MAX_ITEM_REF_CHARS} characters`,
+      `item.ref, github:<owner>/<repo>#<n> (or …#<n>:<kind>:<id> for a PR comment), jira:<site>.atlassian.net/<KEY>, clickup:<task id>, page:<host>/<hash> or run:<project>/<run id> of at most ${MAX_ITEM_REF_CHARS} characters`,
     );
   }
   if (typeof revision !== "string" || revision === "" || revision.length > MAX_ITEM_REVISION_CHARS || CONTROL.test(revision)) {
@@ -112,6 +120,7 @@ export function runItemOf(eventId: number, value: unknown): RunItem | null {
     throw bad(`item.updated_at, absent or a string of at most ${MAX_ITEM_UPDATED_AT_CHARS} characters`);
   }
   if (text !== undefined && typeof text !== "string") throw bad("item.text, absent or a string");
+  if (oldText !== undefined && typeof oldText !== "string") throw bad("item.old_text, absent or a string");
   if (author !== undefined && typeof author !== "string") throw bad("item.author, absent or a string");
   if (kind !== undefined && (typeof kind !== "string" || !ITEM_KINDS.includes(kind))) throw bad(`item.kind, absent or one of ${ITEM_KINDS.join(", ")}`);
   if (pr !== undefined && (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr < 1)) throw bad("item.pr, absent or a positive whole number");
@@ -125,6 +134,7 @@ export function runItemOf(eventId: number, value: unknown): RunItem | null {
     ...(url !== undefined ? { url } : {}),
     ...(updatedAt !== undefined ? { updated_at: updatedAt } : {}),
     ...(text !== undefined ? { text } : {}),
+    ...(oldText !== undefined ? { old_text: oldText } : {}),
     ...(author !== undefined ? { author } : {}),
     ...(kind !== undefined ? { kind: kind as RunItem["kind"] } : {}),
     ...(pr !== undefined ? { pr } : {}),
@@ -375,6 +385,7 @@ interface ItemExtras {
   readonly kind?: string;
   readonly pr?: string;
   readonly status?: string;
+  readonly old_text?: string;
   readonly text?: string;
 }
 
@@ -382,7 +393,7 @@ interface ItemExtras {
  * The fields inside the wrapper: the four every item has, then the optional
  * `author`, `kind`, `pr`, `status` and `text` when the item carries them (an item
  * without them renders as before). `text` comes last: it is the longest and
- * may span lines.
+ * may span lines. A changed page has its `old_text` just before it (D324).
  */
 function itemFields(ref: string, revision: string, title: string, url: string, extras: ItemExtras = {}): string {
   const lines = [`ref: ${ref}`, `revision: ${revision}`, `title: ${title}`, `url: ${url}`];
@@ -390,6 +401,7 @@ function itemFields(ref: string, revision: string, title: string, url: string, e
   if (extras.kind !== undefined) lines.push(`kind: ${extras.kind}`);
   if (extras.pr !== undefined) lines.push(`pr: ${extras.pr}`);
   if (extras.status !== undefined) lines.push(`status: ${extras.status}`);
+  if (extras.old_text !== undefined) lines.push(`old_text: ${extras.old_text}`);
   if (extras.text !== undefined) lines.push(`text: ${extras.text}`);
   return lines.join("\n");
 }
@@ -404,7 +416,7 @@ const MAX_ITEM_PR_CHARS = 10;
  * `<untrusted-data` becomes 18: at most 1.2 times).
  */
 export const MAX_ITEM_BLOCK_CHARS =
-  renderItemBlock("x".repeat(MAX_ITEM_REF_CHARS), itemFields("", "", "", "", { author: "", kind: "", pr: "", status: "", text: "" })).length +
+  renderItemBlock("x".repeat(MAX_ITEM_REF_CHARS), itemFields("", "", "", "", { author: "", kind: "", pr: "", status: "", old_text: "", text: "" })).length +
   Math.ceil(
     (MAX_ITEM_REF_CHARS +
       MAX_ITEM_REVISION_CHARS +
@@ -414,7 +426,7 @@ export const MAX_ITEM_BLOCK_CHARS =
       MAX_ITEM_KIND_CHARS +
       MAX_ITEM_PR_CHARS +
       MAX_ITEM_STATUS_CHARS +
-      MAX_ITEM_TEXT_PROMPT_CHARS) *
+      2 * MAX_ITEM_TEXT_PROMPT_CHARS) *
       1.2,
   );
 
@@ -424,7 +436,7 @@ export const MAX_ITEM_BLOCK_CHARS =
  * `MAX_ITEM_TITLE_PROMPT_CHARS`) and URL, an absent one shown as `(none)`,
  * then, only when the item has them, its author (cut at
  * `MAX_ITEM_AUTHOR_PROMPT_CHARS`), kind, pull request, status (a ticket's) and text (cut at
- * `MAX_ITEM_TEXT_PROMPT_CHARS`), all wrapped as untrusted data from the ref:
+ * `MAX_ITEM_TEXT_PROMPT_CHARS`, as is a changed page's `old_text`), all wrapped as untrusted data from the ref:
  * nothing author-controlled goes outside the wrapper. At most `MAX_ITEM_BLOCK_CHARS`.
  */
 export function itemPromptBlock(item: RunItem): string {
@@ -434,6 +446,7 @@ export function itemPromptBlock(item: RunItem): string {
     ...(item.kind === undefined ? {} : { kind: item.kind }),
     ...(item.pr === undefined ? {} : { pr: String(item.pr) }),
     ...(item.status === undefined ? {} : { status: cutChars(item.status, MAX_ITEM_STATUS_CHARS) }),
+    ...(item.old_text === undefined ? {} : { old_text: cutChars(item.old_text, MAX_ITEM_TEXT_PROMPT_CHARS) }),
     ...(item.text === undefined ? {} : { text: cutChars(item.text, MAX_ITEM_TEXT_PROMPT_CHARS) }),
   };
   return renderItemBlock(item.ref, itemFields(item.ref, item.revision, title, item.url ?? "(none)", extras));

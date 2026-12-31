@@ -1,27 +1,24 @@
 // What Schedules last read from the kernel, held per bridge, beyond any one mount of the screen.
 //
 // The screen keeps its last data under the shell's band when the kernel stops. That has to survive leaving the
-// screen and coming back while the kernel is still stopped, so the last good `GET /schedule` answer and the
-// per-trigger firing histories live here (one holder per bridge, like the live store's own data), not in a hook's
+// screen and coming back while the kernel is still stopped, so the last good `GET /schedule` answer
+// lives here (one holder per bridge, like the live store's own data), not in a hook's
 // state. The title bar's count line (`./Subtitle.tsx`) reads the same holder: it is drawn by the shell, outside the
 // screen, so it cannot share the screen's React state. The trigger list and the playbooks are the live store's own
 // resources, which the store already keeps per bridge.
 //
-// Only `useScheduleRead` and `useAllFires` write here, and only when an answer lands that is still the newest.
+// Only `useScheduleRead` writes here, and only when an answer lands that is still the newest.
 import { useMemo, useSyncExternalStore } from "react";
 import type { ScheduleResponse, StudioBridge } from "../../api/contract";
-import type { History } from "./model";
 
 export interface LastRead {
   /** The newest `ok` answer of `GET /schedule`, kept while later reads fail. */
   readonly schedule: ScheduleResponse | undefined;
   /** The newest answer to `GET /schedule` was status 0 (the kernel could not be asked). */
   readonly scheduleUnreachable: boolean;
-  /** Each trigger's loaded firing history. */
-  readonly histories: ReadonlyMap<number, History>;
 }
 
-const NOTHING: LastRead = Object.freeze({ schedule: undefined, scheduleUnreachable: false, histories: new Map<number, History>() });
+const NOTHING: LastRead = Object.freeze({ schedule: undefined, scheduleUnreachable: false });
 
 interface Holder {
   value: LastRead;

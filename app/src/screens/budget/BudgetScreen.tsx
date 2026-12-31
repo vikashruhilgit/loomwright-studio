@@ -362,7 +362,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
         <h2 className="budget-title">No tokens used yet.</h2>
         <p>
           Usage appears here once a session ends: tokens per day, per agent and per playbook, against the limits you set. Limits are in tokens and sessions at once, never dollars. Set an agent's in Team
-          and a playbook's in Playbooks.
+          and a playbook's in Automations.
         </p>
         <Button
           variant="primary"
