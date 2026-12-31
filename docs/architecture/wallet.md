@@ -2,7 +2,7 @@
 
 Part of [the architecture](../ARCHITECTURE.md). Decision: [D247](../decisions/D247.md). Code: `app/wallet/` (the Mac's helper, Swift) and `app/electron/wallet/helper.ts` (Studio's side).
 
-**The signed-in sites use this** ([below](#the-signed-in-sites)), and so do [the saved logins](#the-saved-logins), which nothing in Studio shows yet. Only the app's main process may. The kernel and the sessions have no way to it, and the window can only ask for what the owner can press there.
+**The signed-in sites use this** ([below](#the-signed-in-sites)), and so do [the saved logins](#the-saved-logins). Only the app's main process may. The kernel and the sessions have no way to it, and the window can only ask for what the owner can press there.
 
 ## The calls
 
@@ -58,7 +58,7 @@ One locked file, `signed-in`, holds the list of kept sites and their lasting coo
 
 ## The saved logins
 
-Decisions: [D316](../decisions/D316.md), [D328](../decisions/D328.md). Code: `app/electron/wallet/logins.ts`, made by `setUpSavedLogins` in `app/electron/browser/index.ts`. It is off where the kept sign-ins are. Only `signed-in.ts` calls it. It shares their helper (`setUpWallet`), so two questions never come at once.
+Decisions: [D316](../decisions/D316.md), [D328](../decisions/D328.md), [D333](../decisions/D333.md). Code: `app/electron/wallet/logins.ts`, made by `setUpSavedLogins` in `app/electron/browser/index.ts`. It is off where the kept sign-ins are. Only `signed-in.ts` calls it. It shares their helper (`setUpWallet`), so two questions never come at once.
 
 **One touch and one lock for both lists.** `openTogether` (`app/electron/wallet/one-touch.ts`) opens the files of both with one question and hands each its own answers. If a file doesn't open with the other (`refused`, `failed`), it asks for each alone, so a spoilt list of logins costs no sign-in. Only the list's own answer can call it lost, and only then does `removeLogins` delete all of them. `missing` means that the file wasn't there when `state` looked, because it opens an empty list that is later saved over the old one. If nobody could look, that is a refusal. Every lock of the kept sign-ins locks the logins.
 
@@ -73,9 +73,17 @@ Decisions: [D316](../decisions/D316.md), [D328](../decisions/D328.md). Code: `ap
 | `list` | no | id, site, username, saved, changed. Empty while locked |
 | `add`, `remove` | no | need the open list |
 | `change` | only for a new username without a new password | the site can't change. The login gets another id |
-| `use` | once | gives one login to a piece of work and then overwrites the password. If a lock comes meanwhile, the answer is `cancelled`. Refuses an address that isn't on the login's exact site (`siteFor`) before it asks. A page of this computer has no such site, so no login is saved for one |
+| `use` | once | gives one login to a piece of work and then overwrites the password. `until` takes the question back. If a lock comes meanwhile, the answer is `cancelled`. Refuses an address that isn't on the login's exact site (`siteFor`) before it asks. A page of this computer has no such site, so no login is saved for one |
 | `removeAll` | no | works while locked |
 | `lock` | no | at once: the list and any opened password go. What is being written is finished |
+
+**Filling in** ([D333](../decisions/D333.md)). While they are unlocked, `owner-browser.ts` asks the page in front every 700 ms whether it wants a login. It asks every `https` page, also one without a login, because a page can notice being asked. The answer counts only where one is saved (`hasLogin`). It is `fills` in the tab's state, the exact site, and `FillLogin.tsx` shows the line. A press goes to `fillLogin` in `signed-in.ts`:
+
+1. `fillIn` (`owner-browser.ts`) checks the tab and has the page choose and mark its fields. It gives back a signal, `over`, that ends with any move of the page or the tab.
+2. `use` asks for the finger. `over` takes the question back.
+3. `fill` checks the tab again and runs `fillScript`, once. The script looks at everything again in the page and fills only the marked fields.
+
+The scripts are in `fill-login.ts`, in a JavaScript world of their own. The mark is a random word known to that world alone, so a page that came in between has none. A script that a stuck page runs late does nothing: it has a time by which it must begin. `filled` on the page keeps `read` and `still` from it, and from the windows it opened, until another page comes. A script that gave no answer leaves it standing (`unsure`).
 
 **The files:** each login has one under a random name, with its site bound in: a line of JSON (`version`, `site`, `username`), then the password as it is. `logins` holds the list, and `going`, the files to be deleted.
 
@@ -87,7 +95,6 @@ Decisions: [D316](../decisions/D316.md), [D328](../decisions/D328.md). Code: `ap
 
 - **The folder** is `wallet` in the packaged app's own folder. A development build has `wallet-development`, because it runs a helper that a session may have changed.
 - **Tell the owner when a later change could not be saved.** `keep` says it; after that the lock tries again and says nothing.
-- **Whoever fills a login in** does it inside `use`, and stops when `locked` says that a lock came: the password is overwritten then.
 - **A question holds up everything behind it,** for two minutes at most each: a kept sign-in isn't saved while a login's question is on the screen. Only signing out of everything takes it back.
 - **Two Studios on one folder overwrite each other's list.** The Mac normally keeps the installed app to one. Look at it again if that changes.
 - **A username can come from a page.** Show one with `Username` (`SavedLogin.tsx`), which writes odd characters out.
@@ -100,6 +107,6 @@ It needs a program that answers the same calls, in the same place (`walletProgra
 
 `npm run test:wallet` in `app/`, on a Mac; CI runs it in the `macos` job. It builds two programs that never go into the app: one with a stand-in for the finger, and one that goes to the real chip without a finger, which has to refuse. That last one is skipped where there is no chip or no finger, as on GitHub's Macs, so run it on a real one after a change to `app/wallet`. No test asks anybody. `check-package.mjs` fails if the helper is missing, is the stand-in, or has another program beside it.
 
-The saved logins have `logins.test.ts` in `electron/wallet/`: most of it on a stand-in in memory, the last part with `npm run test:wallet`. What is read, held and offered after a sign-in is in `sign-in-hint.test.ts`, `together.test.ts` and `kept-tabs-link.test.ts` in `electron/browser/`, the screens in `saved-logins.test.tsx`, and all of it in the real app, over `https`, in `e2e/saved-logins.spec.ts`.
+The saved logins have `logins.test.ts` in `electron/wallet/`: most of it on a stand-in in memory, the last part with `npm run test:wallet`. What is read, held and offered after a sign-in is in `sign-in-hint.test.ts`, `together.test.ts` and `kept-tabs-link.test.ts` in `electron/browser/`, the screens in `saved-logins.test.tsx`, and all of it in the real app, over `https`, in `e2e/saved-logins.spec.ts`. Filling in has `fill-login.test.ts` (one in `electron/browser/`, one for the screen), parts of `owner-browser.test.ts` and `together.test.ts`, and `e2e/fill-login.spec.ts`, which goes through the made-up pages of `e2e/fixtures/fill-pages.ts` in the real app.
 
 The signed-in sites have `signed-in.test.ts` and `cookie-jar.test.ts` in `electron/browser/` on stand-ins, and `e2e/signed-in.spec.ts` in the real app: made-up sites, Chromium's real stores, and `e2e/fixtures/wallet-stand-in.mjs` for the helper. A packaged app ignores that stand-in.

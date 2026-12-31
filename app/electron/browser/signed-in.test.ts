@@ -121,6 +121,7 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
     dropAnswers: vi.fn(),
     takeLogin: vi.fn((_tab: number, _host: string): { site: string; username: string; password: Buffer } | undefined => undefined),
     forgetLogins: vi.fn(),
+    fillIn: async () => undefined,
   };
   const publicBrowser = { clearProfile: vi.fn(async () => undefined) };
   const sites = createSignedInSites({ tabs, jars: { own: own.jar, kept: kept.jar }, publicBrowser, wallet, never, on, againMs: 0 });

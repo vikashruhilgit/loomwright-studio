@@ -76,8 +76,9 @@ export interface SavedLogins {
   /**
    * Asks the owner once and gives this one login to `work`. The password is overwritten when `work` is done, and by a lock even before
    * that: `locked` says so, and the answer is then `cancelled`, whatever `work` did. `address` is where it is to be used, and must be on the login's exact site.
+   * `until` takes the question back, and what comes after that isn't used.
    */
-  use<T>(id: string, address: string, work: (login: { readonly username: string; readonly password: Buffer }, locked: AbortSignal) => T | Promise<T>): Promise<LoginAnswer<{ readonly value: T }>>;
+  use<T>(id: string, address: string, work: (login: { readonly username: string; readonly password: Buffer }, locked: AbortSignal) => T | Promise<T>, until?: AbortSignal): Promise<LoginAnswer<{ readonly value: T }>>;
 }
 
 export interface SavedLoginsOptions {
@@ -276,7 +277,8 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
   }
 
   /** The password of one login, after the owner's finger. It is in `opened` until `letGo`. */
-  async function read(login: SavedLogin, mine: AbortSignal): Promise<LoginAnswer<{ readonly password: Buffer }>> {
+  async function read(login: SavedLogin, round: AbortSignal, until?: AbortSignal): Promise<LoginAnswer<{ readonly password: Buffer }>> {
+    const mine = until === undefined ? round : AbortSignal.any([round, until]);
     const answer = await ask({ item: login.id, site: login.site }, mine);
     if (!answer.ok) return !mine.aborted ? answer : no("cancelled");
     try {
@@ -384,7 +386,7 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
         return gone && (await wallet.remove(LIST.item)).ok ? { ok: true } : no("failed");
       });
     },
-    async use(id, address, work) {
+    async use(id, address, work, until) {
       const mine = round.signal;
       const login = current?.logins.find((one) => one.id === id);
       if (current === undefined) return no("locked");
@@ -393,10 +395,10 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
       used();
       let password: Buffer | undefined;
       try {
-        const answer = await read(login, mine);
+        const answer = await read(login, mine, until);
         if (!answer.ok) return answer;
         password = answer.password;
-        if (mine.aborted) return no("cancelled");
+        if (mine.aborted || until?.aborted === true) return no("cancelled");
         const value = await work({ username: login.username, password }, mine);
         return mine.aborted ? no("cancelled") : { ok: true, value };
       } catch {

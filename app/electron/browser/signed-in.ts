@@ -113,6 +113,10 @@ export interface SignedInSites {
   removeLogin(id: string): Promise<LoginAnswer<{ readonly left?: true }>>;
   /** All of them, for when their list can't be opened. */
   removeLogins(): Promise<LoginAnswer>;
+  /** Whether a login is saved for this exact address and can be used now. False while locked. */
+  hasLogin(address: string): boolean;
+  /** The owner pressed "Fill in" for this login in the tab in front (D333). One touch, then the page has it. `site`: the one they were shown. `moved`: that page isn't there any more, or doesn't ask for it. `unsure`: it may have it. */
+  fillLogin(tab: number, id: string, site: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: LoginRefusal | "moved" | "unsure" }>;
   /** Shows the login's site: an ordinary tab that is there, else a new one. */
   openLogin(id: string): boolean | "no-room";
   /** The owner says whether Studio asks about the site of this ordinary tab. False if that didn't work, or holds only until Studio quits. */
@@ -159,7 +163,7 @@ export interface RememberAnswer {
   readonly login?: LoginAnswer;
 }
 export interface SignedInOptions {
-  readonly tabs: Pick<OwnerBrowser, "act" | "tabs" | "visits" | "origins" | "emptied" | "renew" | "end" | "move" | "wait" | "close" | "heard" | "dropAnswers" | "takeLogin" | "forgetLogins">;
+  readonly tabs: Pick<OwnerBrowser, "act" | "tabs" | "visits" | "origins" | "emptied" | "renew" | "end" | "move" | "wait" | "close" | "heard" | "dropAnswers" | "takeLogin" | "forgetLogins" | "fillIn">;
   readonly jars: Readonly<Record<TabStore, CookieJar>>;
   /** The one that reads public pages for Wright. */
   readonly publicBrowser: Pick<StudioBrowser, "clearProfile">;
@@ -577,6 +581,28 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
     return done;
   }
 
+  async function fillLogin(id: number, login: string, site: string): ReturnType<SignedInSites["fillLogin"]> {
+    if (!open || logins === undefined) return { ok: false, why: "locked" };
+    used();
+    if (logins.list().find((one) => one.id === login)?.site !== site) return { ok: false, why: "missing" };
+    const into = await tabs.fillIn(id, site);
+    if (into === undefined) return { ok: false, why: "moved" };
+    // What the page said counts, also when a lock comes right after.
+    let said = "nothing" as "filled" | "nothing" | "unsure";
+    try {
+      const done = await logins.use(login, site, async ({ username, password }, locked) => {
+        if (!locked.aborted) said = await into.fill(username, password);
+        return said;
+      }, into.over);
+      if (said === "filled") return { ok: true };
+      if (said === "unsure") return { ok: false, why: "unsure" };
+      if (!done.ok) return done.why === "cancelled" && into.over.aborted && open ? { ok: false, why: "moved" } : done;
+      return { ok: false, why: "moved" };
+    } finally {
+      into.end();
+    }
+  }
+
   let readsNever = false;
   /** Waits for nothing: the key store may be asking the owner, and the window needs the rest of the answer. */
   function neverHere(): readonly string[] | "unreadable" {
@@ -907,6 +933,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins,
         if (round === mine) [trouble, unlisted] = [again?.ok === false ? again.why : undefined, 0];
         return gone;
       }),
+    hasLogin: (address) => open && logins?.list().some(({ site }) => site === siteFor(address)) === true,
+    fillLogin,
     openLogin: (id) => {
       const site = open ? logins?.list().find((one) => one.id === id)?.site : undefined;
       if (site === undefined) return false;

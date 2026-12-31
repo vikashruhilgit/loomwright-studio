@@ -150,6 +150,7 @@ export function wordsFor(action: KeptTabsAction, at: string, answer: KeptTabsAns
   const name = "name" in action ? action.name : at;
   const to = named ? ` to ${name}` : "";
   if (action.do === "remember") return remembered(action, at, answer, named);
+  if (action.do === "fill-login") return answer.ok || answer.why === "cancelled" ? undefined : { kind: "failed", title: answer.why === "unsure" ? "Studio can't tell whether it was filled in" : "Nothing was filled in", body: fillWhy(answer.why) };
   if (action.do === "change-login" || action.do === "delete-login" || action.do === "delete-all-logins") return ofLogin(action.do, answer);
   if (answer.ok && action.do === "sign-out") {
     if (answer.left !== true) return undefined;
@@ -230,6 +231,14 @@ function passwordWhy(why: KeptTabsWhy): string {
     default:
       return "That didn't work. Next time you sign in there, Studio asks again.";
   }
+}
+/** It names no site, so it can be said after a lock too. */
+function fillWhy(why: KeptTabsWhy): string {
+  if (why === "moved") return "The page changed meanwhile. Look at it, then press Fill in again.";
+  if (why === "unsure") return "The page went or didn't answer. It may have your password.";
+  if (why === "locked") return "Your sign-ins are locked now. Unlock them first.";
+  if (why === "refused") return "The saved password can't be opened. Type it yourself, then press Change behind the key beside the address.";
+  return "That didn't work. Try again, or type it yourself.";
 }
 function ofLogin(did: "change-login" | "delete-login" | "delete-all-logins", answer: KeptTabsAnswer): Words | undefined {
   if (answer.ok) return answer.left === true ? { kind: "failed", title: "The old password isn't quite gone", body: "It is off the list, but its locked file couldn't be deleted. Studio tries again when you next unlock." } : undefined;
