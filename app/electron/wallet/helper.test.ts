@@ -2,12 +2,22 @@
 // a Mac and `npm run test:wallet`, which builds them first: the stand-in answers in the owner's place, and the other one
 // goes to the real chip without a finger, which must refuse.
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWalletHelper, walletProgram } from "./helper";
 import type { WalletRefusal } from "./helper";
+
+/** What the next starts give instead of a program. Not a `vi.fn`, which would hold on to every program it gave. */
+const starts = vi.hoisted(() => [] as (() => unknown)[]);
+vi.mock("node:child_process", async (original) => {
+  const real = await original<typeof import("node:child_process")>();
+  return { ...real, spawn: (...given: Parameters<typeof real.spawn>) => starts.shift()?.() ?? real.spawn(...given) };
+});
 
 const cache = join(__dirname, "../../node_modules/.cache");
 const LOGIN = { item: "login-1", site: "https://shop.test" };
@@ -73,6 +83,57 @@ describe("what Studio does with any helper", () => {
     expect(await wallet.wipe()).toEqual({ ok: false, why: "failed" });
     saying('{"ok":true}');
     expect(await wallet.wipe()).toEqual({ ok: true });
+  });
+  it.skipIf(process.platform === "win32")("takes back a call with a signal of its own by that alone", async () => {
+    const wallet = createWalletHelper({ program: saying(undefined), folder });
+    const mine = new AbortController();
+    const call = wallet.open([LOGIN], mine.signal);
+    let answered = false;
+    void call.then(() => (answered = true));
+    wallet.lock();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(answered).toBe(false);
+    mine.abort();
+    expect(await call).toEqual({ ok: false, why: "cancelled" });
+    // Signing out of everything doesn't wait behind anybody's question.
+    const other = wallet.open([LOGIN], new AbortController().signal);
+    wallet.lock(true);
+    expect(await other).toEqual({ ok: false, why: "cancelled" });
+  });
+  it.skipIf(process.platform === "win32")("works again after a start that gave no pipes, or failed", async () => {
+    const wallet = createWalletHelper({ program: saying('{"ok":true}'), folder });
+    const bare = new EventEmitter();
+    starts.push(() => (setImmediate(() => bare.emit("error", new Error("EMFILE"))), bare), () => ({ stdin: {}, stdout: {} }));
+    expect(await wallet.wipe()).toEqual({ ok: false, why: "failed" });
+    await expect(wallet.wipe()).rejects.toThrow();
+    expect(await wallet.wipe()).toEqual({ ok: true });
+  });
+  it.skipIf(process.platform === "win32")("keeps nothing of an answer until the next call", async () => {
+    const wallet = createWalletHelper({ program: saying('{"ok":true,"secrets":["YQ=="]}'), folder });
+    setFlagsFromString("--expose-gc");
+    const gc = runInNewContext("gc") as () => void;
+    // What the helper said, as it was read. Text can't be watched, so the object that holds it is.
+    let said: WeakRef<object> | undefined;
+    const parse = JSON.parse;
+    JSON.parse = (text: string) => {
+      const value = parse(text) as object;
+      said = new WeakRef(value);
+      return value;
+    };
+    try {
+      expect((await wallet.open([SAVED])).ok).toBe(true);
+    } finally {
+      JSON.parse = parse;
+    }
+    // Not `expect` on the object itself: its failure would hold on to it.
+    let held = true;
+    for (let tries = 0; held && tries < 20; tries += 1) {
+      await new Promise((done) => setTimeout(done, 20));
+      gc();
+      held = said?.deref() !== undefined;
+    }
+    expect(held).toBe(false);
+    expect(said).toBeDefined();
   });
   it.skipIf(process.platform === "win32")("gives each secret memory of its own", async () => {
     const answer = await createWalletHelper({ program: saying('{"ok":true,"secrets":["YQ=="]}'), folder }).open([SAVED]);
