@@ -108,6 +108,7 @@ const SENTENCES: Readonly<Record<OwnTabReason, readonly [title: string, more: st
   "outside-app": ["The page wanted to open another app", "Studio doesn't let pages do that."],
   // Its line says where the window leads instead.
   window: ["This page wants to open a window", "Studio opens it only if you say so."],
+  "no-other-browser": ["Your own browser didn't open", "Copy the address and open it there yourself."],
   "empty-window": ["Studio doesn't show this window", "It has no web address. The page that opened it may be writing in it itself, and Studio shows only pages that come from the web."],
   "too-many-tabs": ["Studio keeps up to 30 tabs open", "Close one first."],
 };

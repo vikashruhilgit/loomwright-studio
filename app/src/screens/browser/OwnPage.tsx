@@ -293,8 +293,14 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
     [api, id],
   );
   // "Load again" stands where "Stop loading" was a moment ago: the second of two presses there was still meant for that.
-  const stopped = useRef(-Infinity);
-  const again = (): void => void (performance.now() - stopped.current >= 500 && act(api, { do: "reload", tab: id }));
+  // So was a press just as the page got ready by itself.
+  const notBefore = useRef(-Infinity);
+  const was = useRef({ id, loading: tab.loading });
+  useLayoutEffect(() => {
+    if (was.current.id === id && was.current.loading && !tab.loading) notBefore.current = Math.max(notBefore.current, performance.now() + 300);
+    was.current = { id, loading: tab.loading };
+  }, [id, tab.loading]);
+  const again = (): void => void (performance.now() >= notBefore.current && act(api, { do: "reload", tab: id }));
   // Studio says something in the page's place, so there is nothing to make narrower or keep.
   const instead = tab.trouble?.instead === true;
   return (
@@ -304,7 +310,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       <RowButton icon="forward" label="Forward" off={!tab.forward} onPress={() => act(api, { do: "forward", tab: id })} />
       {tab.loading ? (
         <RowButton icon="stop" label="Stop loading" onPress={() => {
-          stopped.current = performance.now();
+          notBefore.current = performance.now() + 500;
           act(api, { do: "stop", tab: id });
         }} />
       ) : (

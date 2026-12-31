@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // How wide the owner's page is drawn (D305): the menu, the chip, the edge, and that nobody but this window learns of it.
 import { act, cleanup, fireEvent, render, screen as page } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnTab, OwnTabsBridge, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
@@ -153,4 +153,46 @@ it("the second of two presses on Stop doesn't load the page again", async () => 
   vi.spyOn(performance, "now").mockReturnValue(now + 600);
   fireEvent.click(page.getByRole("button", { name: "Load again" }));
   expect(did.mock.calls.at(-1)).toEqual([{ do: "reload", tab: 1 }]);
+});
+
+it("a press on Stop just as the page got ready doesn't load it again", () => {
+  const { rerender } = render(<OwnRow api={api} tab={tab({ loading: true })} />);
+  rerender(<OwnRow api={api} tab={tab()} />);
+  did.mockClear();
+  fireEvent.click(page.getByRole("button", { name: "Load again" }));
+  expect(did).not.toHaveBeenCalled();
+  const now = performance.now();
+  vi.spyOn(performance, "now").mockReturnValue(now + 301);
+  fireEvent.click(page.getByRole("button", { name: "Load again" }));
+  expect(did.mock.calls).toEqual([[{ do: "reload", tab: 1 }]]);
+});
+
+describe("Zoom and Open in my own browser (D314)", () => {
+  const more = async (): Promise<void> => act(async () => void fireEvent.click(page.getByRole("button", { name: "More for this page" })));
+  const press = (name: string | RegExp): boolean => fireEvent.click(page.getByRole("button", { name }));
+
+  it("the menu shows the page's size and changes it, and opens the address elsewhere", async () => {
+    render(<OwnRow api={api} tab={tab({ zoom: 125 })} />);
+    await more();
+    press("Larger");
+    press("Smaller");
+    press("125%, back to 100%");
+    press("Open in my own browser");
+    expect(did.mock.calls).toEqual([...["in", "out", "reset"].map((way) => [{ do: "zoom", tab: 1, way }]), [{ do: "outside", tab: 1, address: "https://harbourbooks.example/" }]]);
+    expect(page.queryByTestId("page-menu")).toBeNull();
+  });
+
+  it("a page that goes on while the menu is open isn't opened elsewhere by the press that was meant for the last one", async () => {
+    const { rerender } = render(<OwnRow api={api} tab={tab()} />);
+    await more();
+    rerender(<OwnRow api={api} tab={tab({ address: "https://elsewhere.example/" })} />);
+    did.mockClear();
+    press("Open in my own browser");
+    expect(did).not.toHaveBeenCalled();
+    expect(page.getByTestId("page-menu").textContent).toContain("The page has moved on.");
+    await more();
+    await more();
+    press("Open in my own browser");
+    expect(did.mock.calls).toEqual([[{ do: "outside", tab: 1, address: "https://elsewhere.example/" }]]);
+  });
 });

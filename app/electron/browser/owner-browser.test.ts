@@ -93,6 +93,9 @@ const electron = vi.hoisted(() => {
     focus(): void { this.did.push("focus"); this.emit("focus"); }
     reload(): void { this.did.push("reload"); }
     stop(): void { this.did.push("stop"); }
+    readonly sizes: (string | number)[] = [];
+    setZoomMode(mode: string): void { this.sizes.push(mode); }
+    setZoomFactor(size: number): void { this.sizes.push(size); }
     readonly rules: string[] = [];
     readonly owners: unknown[] = [];
     _setOwnerWindow(window: unknown): void { this.owners.push(window); }
@@ -174,6 +177,8 @@ let told: unknown[];
 let names: Record<string, string>;
 let left: string[];
 let browser: ReturnType<typeof createOwnerBrowser>;
+const outside: string[] = [];
+const toOutside = async (address: string): Promise<void> => { outside.push(address); if (address.includes("fails")) throw new Error("no browser"); };
 beforeEach(() => {
   electron.made.length = 0;
   electron.hooks.linked = true;
@@ -186,7 +191,7 @@ beforeEach(() => {
   told = [];
   names = {};
   left = [];
-  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
+  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
   browser.attend(window as unknown as StudioWindow);
 });
 
@@ -333,11 +338,13 @@ describe("tabs", () => {
     second.emit("destroyed");
     expect(window.views.at(-1)).toBe("studio");
     // What lies there now is Studio's own, and it takes none either.
-    const clicked = (type: string): boolean => {
+    const clicked = (type: string, button = "left"): boolean => {
       let stopped = false;
-      window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type });
+      window.webContents.emit("before-mouse-event", { preventDefault: () => (stopped = true) }, { type, button });
       return !stopped;
     };
+    // Each button for itself: one that was down before is let go as usual.
+    expect([clicked("mouseDown", "right"), clicked("mouseUp"), clicked("mouseUp", "right")]).toEqual([false, true, false]);
     expect([clicked("mouseUp"), clicked("mouseDown"), clicked("mouseUp"), clicked("mouseMove")]).toEqual([true, false, false, true]);
     await new Promise((done) => setTimeout(done, 550));
     expect(clicked("mouseDown")).toBe(true);
@@ -475,11 +482,32 @@ describe("tabs", () => {
 
   it("a page that crashed, was loaded again and is stopped says that it was stopped", async () => {
     const contents = await opened("https://a.example/");
+    contents.emit("did-navigate", {}, "https://b.example/");
     contents.emit("render-process-gone");
     browser.act({ do: "reload", tab: 1 });
     contents.emit("did-start-loading");
     browser.act({ do: "stop", tab: 1 });
     expect(tab()).toMatchObject({ loading: false, trouble: { reason: "stopped", instead: true } });
+    // The next try starts from the empty page, because a link led here. It can be stopped just the same.
+    browser.act({ do: "reload", tab: 1 });
+    await settled();
+    browser.act({ do: "stop", tab: 1 });
+    expect(tab()).toMatchObject({ loading: false, address: "https://b.example/", trouble: { reason: "stopped", instead: true } });
+  });
+
+  it("an address typed after a crash is the one that is kept when it is stopped or fails", async () => {
+    const contents = await opened("https://a.example/");
+    contents.emit("render-process-gone");
+    browser.act({ do: "open", tab: 1, words: "weather.example" });
+    await settled();
+    browser.act({ do: "stop", tab: 1 });
+    expect(tab()).toMatchObject({ loading: false, address: "https://weather.example/", trouble: { reason: "stopped", instead: true } });
+    const before = contents.loads.length;
+    browser.act({ do: "reload", tab: 1 });
+    await settled();
+    expect(contents.loads.slice(before)).toEqual(["https://weather.example/"]);
+    contents.emit("did-fail-provisional-load", {}, -105, "", "https://weather.example/", true);
+    expect(tab()).toMatchObject({ address: "https://weather.example/", trouble: { instead: true } });
   });
 
   it("one that is stopped before it could set out never sets out", async () => {
@@ -712,7 +740,7 @@ describe("the keys for leaving", () => {
     expect(inStudio({ key: "q", isAutoRepeat: true })).toBe(false);
   });
   it("Windows has one for minimising alone", async () => {
-    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", leave: (how) => void left.push(how), platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", outside: toOutside, leave: (how) => void left.push(how), platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
     const contents = await opened();
     for (const key of ["q", "h"]) expect(press(contents, { key, control: true })).toBe(false);
     expect(press(contents, { key: "m", control: true })).toBe(true);
@@ -720,7 +748,7 @@ describe("the keys for leaving", () => {
   });
 
   it("Linux has none for hiding, because Electron hides an app only on the Mac", async () => {
-    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", leave: (how) => void left.push(how), platform: "linux", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "bing", outside: toOutside, leave: (how) => void left.push(how), platform: "linux", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
     const contents = await opened();
     expect(["q", "h", "m"].map((key) => press(contents, { key, meta: true }))).toEqual([true, false, true]);
     expect(left).toEqual(["quit", "minimise"]);
@@ -1429,7 +1457,7 @@ describe("the keyboard", () => {
 
   it("on Windows the menus' key is Control, and what types a letter with it is typing", async () => {
     window = studio();
-    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", leave: () => undefined, platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
+    browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "win32", lookup: async () => [{ address: "1.1.1.1", family: 4 }] });
     browser.attend(window as unknown as StudioWindow);
     const contents = await opened();
     browser.put(PLACE, "none");
@@ -1487,6 +1515,7 @@ describe("the two stores", () => {
       window: () => own as unknown as StudioWindow,
       tell: (state) => void told.push(state),
       menu: () => undefined,
+      outside: toOutside,
       search: () => "ecosia",
       leave: () => undefined,
       platform: "darwin",
@@ -2211,7 +2240,7 @@ describe("the two stores", () => {
     it("a link's tab may go no further after a lock, or in the other store, than before", async () => {
       const asked: unknown[] = [];
       browser.stop();
-      browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: () => "kept", mayFollow: (_from, _to, byLink) => (asked.push(byLink), true) });
+      browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: () => "kept", mayFollow: (_from, _to, byLink) => (asked.push(byLink), true) });
       const onward = async (): Promise<void> => {
         await settled();
         last().emit("will-redirect", { isMainFrame: true, url: `${PAY}/`, preventDefault: () => undefined });
@@ -2890,5 +2919,84 @@ describe("the page in a corner (D307)", () => {
       expect(browser.state()).not.toHaveProperty("corner");
       expect(window.views).toEqual(["studio"]);
     }
+  });
+});
+
+describe("Zoom and Open in my own browser (D314)", () => {
+  type Contents = (typeof electron.made)[number];
+  const chord = (contents: Contents, key: string): boolean => {
+    let taken = false;
+    contents.emit("before-input-event", { preventDefault: () => (taken = true) }, { type: "keyDown", key, meta: true, control: false, alt: false, shift: false, isAutoRepeat: false });
+    return taken;
+  };
+  const only = (id: number): ReturnType<typeof browser.state>["tabs"][number] | undefined => browser.state().tabs.find((one) => one.id === id);
+
+  it("a page's size is its tab's own, goes in steps, and is still there on the tab's next page", async () => {
+    const contents = await opened("https://a.example/");
+    expect(contents.sizes).toEqual(["isolated"]);
+    expect(only(1)).not.toHaveProperty("zoom");
+    browser.act({ do: "zoom", tab: 1, way: "in" });
+    expect([chord(contents, "="), chord(contents, "+"), chord(contents, "-")]).toEqual([true, true, true]);
+    expect(contents.sizes.slice(1)).toEqual([1.1, 1.25, 1.5, 1.25]);
+    expect(only(1)?.zoom).toBe(125);
+    await opened("https://a.example/other");
+    expect(only(2)).not.toHaveProperty("zoom");
+    browser.act({ do: "zoom", tab: 1, way: "sideways" });
+    for (let n = 0; n < 20; n++) browser.act({ do: "zoom", tab: 1, way: "out" });
+    expect(only(1)?.zoom).toBe(50);
+    expect(chord(contents, "0")).toBe(true);
+    expect(only(1)).not.toHaveProperty("zoom");
+  });
+
+  it("a page that crashed isn't asked for another size", async () => {
+    const contents = await opened("https://a.example/");
+    contents.crashed = true;
+    contents.emit("render-process-gone");
+    browser.act({ do: "zoom", tab: 1, way: "in" });
+    expect(contents.sizes).toEqual(["isolated"]);
+  });
+
+  it("only the address that the owner sees goes to their own browser, and only of the page in front of them", async () => {
+    outside.length = 0;
+    const later = (ms: number): void => void vi.spyOn(performance, "now").mockReturnValue(performance.now() + ms);
+    /** As the owner does it: they have seen the address for a while. */
+    const seen = async (): Promise<void> => {
+      await new Promise((done) => setTimeout(done, 150));
+      later(600);
+    };
+    const press = (address?: unknown, id = 1): void => browser.act({ do: "outside", tab: id, address });
+    const contents = await opened("https://a.example/?q=1#part");
+    // Not in the first moment: a page may have gone there just before the press. The owner is told.
+    press("https://a.example/?q=1#part");
+    expect(only(1)?.trouble).toEqual({ reason: "no-other-browser", instead: false });
+    await seen();
+    press("https://a.example/");
+    press();
+    expect(outside).toEqual([]);
+    press("https://a.example/?q=1#part");
+    expect(outside).toEqual(["https://a.example/?q=1#part"]);
+    vi.restoreAllMocks();
+
+    // Of a very long one the window has only the beginning, so it isn't opened, however long it stood there.
+    const long = `https://a.example/${"x".repeat(3_000)}`;
+    contents.emit("did-navigate", {}, long);
+    await seen();
+    press(long.slice(0, 2_048));
+    press(long);
+    expect(outside).toHaveLength(1);
+    vi.restoreAllMocks();
+
+    contents.emit("did-navigate", {}, "https://fails.example/");
+    await seen();
+    press("https://fails.example/");
+    await settled();
+    expect(outside).toHaveLength(2);
+    expect(only(1)?.trouble).toEqual({ reason: "no-other-browser", instead: false });
+    vi.restoreAllMocks();
+    await opened("https://b.example/");
+    await seen();
+    press("https://fails.example/");
+    expect(outside).toHaveLength(2);
+    vi.restoreAllMocks();
   });
 });

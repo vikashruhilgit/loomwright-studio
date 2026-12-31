@@ -504,6 +504,7 @@ async function main(): Promise<void> {
         tell: (state) => send(CHANNELS.ownTabsState, state),
         menu: (contents) => addContextMenu(contents, () => window),
         search: () => prefs.searchEngine(),
+        outside: (address) => shell.openExternal(address),
         leave: (how) => (how === "quit" ? app.quit() : how === "hide" ? app.hide() : window?.minimize()),
       }, () => signedIn)
     : undefined;

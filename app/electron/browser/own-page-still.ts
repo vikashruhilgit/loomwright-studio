@@ -55,10 +55,13 @@ export const atRest = (a: Laid, b: Laid): boolean =>
 /** Paints a plain block over every covered place, in the picture's own bytes. `bitmap` has four bytes a pixel and is `size` large. */
 export function coverUp(bitmap: Buffer, size: Size, laid: Laid): void {
   const [across, down] = [size.width / laid.width, size.height / laid.height];
+  // One pixel more on each side: edges are drawn softly. In a page of another size the half point that `atRest` allows can be more than that,
+  // and so can what Chromium rounds the page's width by.
+  const more = (scale: number): number => (Math.abs(scale - 1) < 0.01 ? 1 : 1 + Math.ceil(scale));
+  const [moreX, moreY] = [more(across), more(down)];
   for (const [left, top, right, bottom] of laid.covers) {
-    // One pixel more on each side: edges are drawn softly.
-    const [x, y] = [Math.max(0, Math.floor(left * across) - 1), Math.max(0, Math.floor(top * down) - 1)];
-    const [endX, endY] = [Math.min(size.width, Math.ceil(right * across) + 1), Math.min(size.height, Math.ceil(bottom * down) + 1)];
+    const [x, y] = [Math.max(0, Math.floor(left * across) - moreX), Math.max(0, Math.floor(top * down) - moreY)];
+    const [endX, endY] = [Math.min(size.width, Math.ceil(right * across) + moreX), Math.min(size.height, Math.ceil(bottom * down) + moreY)];
     for (let row = y; row < endY && x < endX; row++) bitmap.fill(BLOCK, (row * size.width + x) * 4, (row * size.width + endX) * 4);
   }
 }
