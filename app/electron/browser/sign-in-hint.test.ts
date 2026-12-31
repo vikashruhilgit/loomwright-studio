@@ -381,6 +381,9 @@ describe("what the page is asked", () => {
     // A password that the page shows never passes for a username.
     expect(read(`<form><input name=user value=ada><input name=pwd value=one><input name=pwd2 type=password value=one></form>`)).toEqual(["ada", "one"]);
     expect(read(`<form><input name=current value=old><input name=new type=password value=one></form>`)).toEqual(["", "one"]);
+    for (const name of ["oldpw", "userpw", "senha", "Kennwort"]) expect(read(`<form><input name=${name} value=old><input name=x type=password value=one></form>`)).toEqual(["", "one"]);
+    // A field that says itself that it is for a username is one, whatever else it is called.
+    expect(read(`<form><input name=passp-field-login autocomplete=username value=ada><input type=password value=one></form>`)).toEqual(["ada", "one"]);
     expect(read(`<form><input name=a value=one><input name=b type=password value=one></form>`)).toEqual(["", "one"]);
     expect(read(`<form><input name=user value=ada><label>Secret answer <input value=rex></label><input type=password value=one></form>`)).toEqual(["ada", "one"]);
     expect([read(`<input value=ada><input type=password>`), read(`<p>Hello</p>`), read(`<input type=password value=${"a".repeat(1_025)}>`)]).toEqual([null, null, null]);

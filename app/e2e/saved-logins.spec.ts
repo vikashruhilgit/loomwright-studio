@@ -125,6 +125,8 @@ test("the owner's way: saved after a sign-in, listed after a restart, changed an
   await offer(window).getByRole("button", { name: "Remember" }).click();
   await expect.poll(locked).toBe(1);
   await expect(offer(window)).toHaveCount(0);
+  // Studio doesn't wait for it when it quits.
+  await expect.poll(() => files().some(({ name }) => name === "signed-in.locked")).toBe(true);
   await studio().close();
 
   window = await start();
@@ -134,6 +136,7 @@ test("the owner's way: saved after a sign-in, listed after a restart, changed an
   await list(window).getByRole("button", { name: "Unlock" }).click();
   await expect(list(window).getByRole("listitem")).toHaveCount(1);
   await expect(list(window).getByRole("listitem")).toContainText("ada.lind");
+  await expect(list(window).getByRole("listitem")).not.toContainText("Signed out");
   await window.waitForTimeout(1_100);
   await list(window).getByRole("button", { name: "Change ada.lind at shop.test" }).click();
   await window.waitForTimeout(1_100);

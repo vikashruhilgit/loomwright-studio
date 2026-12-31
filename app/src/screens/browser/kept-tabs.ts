@@ -208,6 +208,8 @@ function remembered({ stay, login, tab, host }: Did<"remember">, at: string, ans
   const kept = stay ? wordsFor({ do: "keep", tab, host }, at, answer, { named }) : undefined;
   const why = said === undefined || said === "saved" ? undefined : passwordWhy(said);
   const password: Words | undefined = why === undefined ? undefined : { kind: "failed", title: `The password${told ? ` for ${at}` : ""} isn't saved`, body: why };
+  // It names the site, so it doesn't say that a password is saved there.
+  if (kept !== undefined && !told && !answer.ok) return kept;
   if (kept !== undefined && password !== undefined) return { ...kept, kind: "failed", body: `${kept.body} ${password.title}. ${password.body}` };
   if (kept !== undefined) return said === "saved" ? { ...kept, body: `${kept.body} The password is saved.` } : kept;
   return password ?? (said === "saved" && !stay ? { kind: "more", title: `The password${told ? ` for ${at}` : ""} is saved`, body: "It is behind the key beside the address." } : undefined);

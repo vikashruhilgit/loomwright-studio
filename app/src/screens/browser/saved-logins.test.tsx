@@ -143,7 +143,7 @@ describe("the question after a sign-in", () => {
     [{ ok: true, also: ["bank.example"], login: "saved" }, /^You stay signed in\. You had signed in to another kept site(?!.*(bank|harbour))/],
     [{ ok: false, why: "refused", login: "refused" }, /Your saved passwords don't open/],
     [{ ok: false, why: "locked", login: "locked" }, /^Nothing was saved for harbourbooks\.example/],
-    [{ ok: false, why: "not-lasting", login: "saved" }, /^This sign-in can't be kept.*The password is saved\.$/],
+    [{ ok: false, why: "not-lasting", login: "saved" }, /^This sign-in can't be kept(?!.*password)/],
     [{ ok: false, why: "failed", login: "failed" }, /^Your sign-in to harbourbooks\.example isn't kept.*The password for harbourbooks\.example isn't saved/],
     [{ ok: false, why: "failed" }, /^Your sign-in to harbourbooks\.example isn't kept.*The password for harbourbooks\.example isn't saved/],
   ])("says what came of it: %j", async (said, words) => {
