@@ -43,10 +43,12 @@
 
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, fstatSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
-import { appendEvent } from "../loop/internal.js";
+import { liveRunSessions } from "../automate/run-queue.js";
+import { NO_REF, appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { isProcessGroupAlive, killGroupUntilGone, readGroupLeaderAsync, spawnDetachedToFd } from "./spawner.js";
@@ -619,18 +621,66 @@ export function isRunStepDir(dir: string): boolean {
 }
 
 /** One check at a time per store, at most every `RUN_STEP_CHECK_MS` unless forced (a system wake). */
-const stepPass = new WeakMap<Store, { last: number; running: boolean }>();
+const stepPass = new WeakMap<Store, { last: number; running: boolean; swept: number }>();
+
+/** D322: a step's folder is kept this long after the step ended. */
+export const RUN_STEP_KEEP_DAYS = 14;
+/** How often the due work looks for folders to remove. */
+const RUN_STEP_SWEEP_MS = 60 * 60_000;
+export const RUN_STEP_FOLDERS_REMOVED_EVENT = "run_step_folders_removed";
+const STEP_FOLDER = /^step-(\d{8}T\d{9}Z-[0-9a-f]{6})$/;
+
+/**
+ * D322: remove the folders of steps nothing needs any more: ended and settled at least `RUN_STEP_KEEP_DAYS` ago, no
+ * process of it left, its session over, and its run neither open in `lane_runs` nor worked on by a live session. Any
+ * other folder stays, one the log does not know included. What a step was and how it ended stay in the log.
+ */
+export async function sweepRunStepFolders(store: Store, now: Date, procs: Pick<RunStepProcs, "isGroupAlive"> = realRunStepProcs): Promise<readonly string[]> {
+  const root = join(store.dataDir, RUN_STEP_DIR);
+  let names: string[];
+  try {
+    names = await readdir(root);
+  } catch {
+    return [];
+  }
+  const before = now.getTime() - RUN_STEP_KEEP_DAYS * 86_400_000;
+  const steps = ledger(store);
+  const live = new Set(liveRunSessions(store).map((s) => runLaunchOf(store, s.id)?.run.run_id));
+  for (const r of openLaneRuns(store)) live.add(r.parent_run_id);
+  const removed: string[] = [];
+  for (const name of names) {
+    const step = STEP_FOLDER.exec(name)?.[1];
+    const e = step === undefined ? undefined : steps.get(step);
+    if (step === undefined || e?.ended === undefined || !e.settled || !(Date.parse(e.ended.at) <= before)) continue;
+    if ((e.marker.run_id !== null && live.has(e.marker.run_id)) || procs.isGroupAlive(e.marker.pgid)) continue;
+    const ended = store.prepare<[number], string | null>("SELECT ended_at FROM sessions WHERE id = ?").pluck().get(e.marker.session);
+    if (ended === null) continue;
+    try {
+      await rm(join(root, name), { recursive: true });
+      removed.push(step);
+    } catch {
+      // Tried again at the next sweep.
+    }
+  }
+  if (removed.length > 0) appendEvent(store, RUN_STEP_FOLDERS_REMOVED_EVENT, NO_REF, { count: removed.length, older_than_days: RUN_STEP_KEEP_DAYS, steps: removed.slice(0, 50) }, now.toISOString());
+  return removed;
+}
 
 /** The due-work entry: start `checkRunSteps` off the tick (never awaited), throttled, one pass at a time. */
 export function runStepsDue(store: Store, deps: RunStepCheckDeps, force = false): void {
   const nowMs = deps.now().getTime();
-  const state = stepPass.get(store) ?? { last: Number.NEGATIVE_INFINITY, running: false };
+  const state = stepPass.get(store) ?? { last: Number.NEGATIVE_INFINITY, running: false, swept: Number.NEGATIVE_INFINITY };
   if (state.running || (!force && nowMs - state.last < RUN_STEP_CHECK_MS)) return;
   state.last = nowMs;
   state.running = true;
   stepPass.set(store, state);
   void checkRunSteps(store, deps)
     .catch(() => [])
+    .then(async () => {
+      if (nowMs - state.swept < RUN_STEP_SWEEP_MS) return;
+      state.swept = nowMs;
+      await sweepRunStepFolders(store, deps.now(), deps.procs).catch(() => []);
+    })
     .finally(() => {
       state.running = false;
     });

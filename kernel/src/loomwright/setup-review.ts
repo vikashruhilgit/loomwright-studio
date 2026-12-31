@@ -1,6 +1,7 @@
 // The kernel's read of Loomwright's setup review (D225): what changed in the setup and instruction files since the owner
 // approved them, for this Mac, for each saved project and for a stopped lane's own folder. And, since D304, the one call
-// that approves: `approve`, with the fingerprint of what the owner saw, for `./setup-card.ts` alone.
+// that approves: `approve`, with the fingerprint of what the owner saw, for `./setup-card.ts`, `./setup-first.ts` and
+// `./update-approval.ts` (D317) alone.
 //
 // When it reads: only when it is asked (`readAll`, `readLines`, `approve`). Nothing here has a timer and no loop tick calls it. One
 // read runs Loomwright's script for seconds (6 to 26 s measured), so it is a child process with a time limit, and one
@@ -24,7 +25,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import type { BaseEnv } from "../auth/types.js";
-import { signalWork, spawnWork } from "../sessions/work-user.js";
+import { signalWork, spawnWork, workHome } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
 import { noReview, parseSetupApproval, parseSetupReview } from "./setup-review-parse.js";
 import type { SetupApproval, SetupReview, SetupReviewProblem, SetupReviewRead } from "./setup-review-parse.js";
@@ -113,10 +114,16 @@ export interface SetupReviewDeps {
   /** The saved projects, read at each `readAll`. */
   readonly projects: () => readonly SetupTarget[];
   readonly baseEnv?: BaseEnv;
+  /** D317: the hash of the installed Loomwright `version` as published on GitHub, or undefined when that can't be told. */
+  readonly publishedOf?: (version: string) => Promise<string | undefined>;
   /** Seams for tests. */
   readonly run?: ReviewRunner;
   readonly timeoutMs?: number;
+  readonly platform?: NodeJS.Platform;
 }
+
+/** Loomwright's list of what the owner approved, in the home of the user that runs it. Studio looks whether it is there and never opens it. */
+export const APPROVED_SETUP_FILE = join(".claude", "loomwright", "approved-config.json");
 
 const keyOf = (t: SetupTarget): string => `${t.workspace_id ?? "machine"}\n${t.path}`;
 
@@ -145,6 +152,21 @@ export class SetupReviews {
   /** This Mac, then every saved project. */
   targets(): readonly SetupTarget[] {
     return [{ workspace_id: null, path: join(this.#deps.store.dataDir, MACHINE_REVIEW_DIR) }, ...this.#deps.projects()];
+  }
+
+  /** Whether Loomwright takes an approval from Studio here: only from a kernel that macOS started as a service. */
+  get takesApprovals(): boolean {
+    return (this.#deps.platform ?? process.platform) === "darwin";
+  }
+
+  /** Whether anything was ever approved, so that a changed setup stops a run (D317). A look at one file, so it starts nothing. */
+  anythingApproved(): boolean {
+    const home = this.#deps.baseEnv?.HOME ?? workHome();
+    return existsSync(join(home, APPROVED_SETUP_FILE));
+  }
+
+  publishedOf(version: string): Promise<string | undefined> {
+    return this.#deps.publishedOf?.(version) ?? Promise.resolve(undefined);
   }
 
   /** Whether a read of everything is running. */
@@ -206,7 +228,7 @@ export class SetupReviews {
     const read = await this.#run(target).catch(() => noReview("unreadable", "failed"));
     const review: SetupReview = { ...read.review, read_at: this.#deps.now().toISOString(), took_ms: Math.round(performance.now() - startMs) };
     if (!this.#stop.signal.aborted) this.#kept.set(keyOf(target), review);
-    return { review, lines: read.lines };
+    return { ...read, review };
   }
 
   async #approve(target: SetupTarget, reviewId: string): Promise<SetupApproval> {

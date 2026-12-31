@@ -177,7 +177,9 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 | `GET /browser/tasks/:id` | One task with its steps and its report |
 | `POST /browser/tasks/:id/stop` | Ends that task, and no later one |
 
-**Not yet:** the task's own page in Studio, and the card for "Ask me each time". An agent with that setting is told that Studio can't ask yet, and nothing starts. The owner can name a model in the message instead.
+**The question which model** ([D319](../decisions/D319.md), `kernel/src/browser/model-question.ts`). With "Ask me each time", or when an agent wants another model than the saved one, a card asks and no session starts. The app answers with `POST /browser/model-questions/:id/answer`, and the card is settled in the same step that records the session. Don't start is the card's ordinary no. An ordinary yes is refused. A restart closes an open question and tells the agent.
+
+**Not yet:** the task's own page in Studio, and that question beside the owner's own page ("Ask Wright").
 
 ## What is kept, and what never is
 

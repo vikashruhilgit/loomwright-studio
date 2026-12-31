@@ -1,6 +1,6 @@
 # Approve setup changes: findings and build plan
 
-Status: approved by the owner on 2026-12-26 with all three recommendations ([D225](../../../decisions/D225.md)): the Update press approves files that match the published release, a Claude tool update never stops a run, and a press is enough. Built so far: the first Studio step, the read ([the setup review](../../../architecture/loomwright-cockpit.md#the-setup-review-d225)), and the action runner refusing the new approve. Steps 2 and 3, the approve, the resume, the card and the run's line, are built ([D304](../../../decisions/D304.md)); [their pictures](#the-built-card) are below. The first approval, the Update press, putting back and the live check are not built. Mockup: `docs/design/mockups/setup-approval.html`. The findings below were read against `vikashruhilgit/loomwright` PR 1332 at `3a07d10` (open). Paths below are in `loomwright/scripts/` there.
+Status: approved by the owner on 2026-12-26 with all three recommendations ([D225](../../../decisions/D225.md)): the Update press approves files that match the published release, a Claude tool update never stops a run, and a press is enough. Built so far: the first Studio step, the read ([the setup review](../../../architecture/loomwright-cockpit.md#the-setup-review-d225)), and the action runner refusing the new approve. Steps 2 and 3, the approve, the resume, the card and the run's line, are built ([D304](../../../decisions/D304.md)); [their pictures](#the-built-card) are below. Steps 4 and 5, the first approval with the list of past ones and the Update press, are built too ([D317](../../../decisions/D317.md)); [their pictures](#the-built-page). Putting back and the live check are not built. Mockup: `docs/design/mockups/setup-approval.html`. The findings below were read against `vikashruhilgit/loomwright` PR 1332 at `3a07d10` (open). Paths below are in `loomwright/scripts/` there.
 
 ## What the code does
 
@@ -69,6 +69,23 @@ Drawn on 2026-12-30 by a headless browser from the app's own components with mad
 | [`built-run-light.png`](built-run-light.png), [dark](built-run-dark.png) | The line on a stopped run and on a run with stopped lanes | none taken |
 
 **Where it differs from the drawing.** No unchanged lines around a change, no "Likely from" and no time of saving: Loomwright's review doesn't give them. No "Put the old version back" (step 6). A lane's button says "Approve and start lane L3". The buttons stay at the bottom of the card. A web address is pointed out too, as the drawing's text says. A hidden part that may be more than a key has to be shown before Approve (no picture). Settled cards show what became of each run.
+
+## The built page
+
+Drawn on 2026-12-31 the same way, with made-up projects. 
+
+| Picture | Shows |
+|---|---|
+| [`built-page-row-light.png`](built-page-row-light.png), [dark](built-page-row-dark.png) | The row under "This machine" on the Loomwright page, while the check is off |
+| [`built-page-first-light.png`](built-page-first-light.png), [dark](built-page-first-dark.png) | The first approval, beside [`first-wide-light.png`](first-wide-light.png) |
+| [`built-page-first-long-light.png`](built-page-first-long-light.png), [narrow](built-page-narrow-light.png) | A setup with thousands of files: a folder is one line |
+| [`built-page-left-light.png`](built-page-left-light.png), [dark](built-page-left-dark.png) | One project can't be read and would be left out |
+| [`built-page-approved-light.png`](built-page-approved-light.png), [dark](built-page-approved-dark.png) | After the press |
+| [`built-page-off-light.png`](built-page-off-light.png), [dark](built-page-off-dark.png) | After Not now |
+| [`built-page-new-light.png`](built-page-new-light.png), [dark](built-page-new-dark.png) | A project added later |
+| [`built-page-past-light.png`](built-page-past-light.png), [dark](built-page-past-dark.png) | Past approvals |
+
+**Where it differs from the drawing.** It is a page of its own, opened only from a row on the Loomwright page: the owner turns it on later, and reading takes up to half a minute for each project. It says what asks again, and that it can't be turned off in Studio yet. "Later" is "Not now", since nothing offers it. "Approved setup" stands under "This machine" there, not in Settings. Big folders are folded and tool folders named. The page says that file text isn't shown and that a project not saved in Studio isn't covered, and when a run there stops.
 
 ## Not verified
 

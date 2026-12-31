@@ -368,6 +368,17 @@ describe("System health's actions", () => {
     ]);
   });
 
+  it("Optimise doesn't name a leftover that the closer look refuses: there is no Kill… for it", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: READING }));
+    const { pid, started_at } = READING.processes.find((p) => p.kill.offered) as (typeof READING.processes)[number];
+    const stuck = { pid, started_at, name: "node", test: null, under_another: false, busy_s: 2400, cpu_s: 2390, from_start: true, folder: null, group: "g", kill: { offered: false, why: "A terminal window that is open holds it." } };
+    fake.route("GET /health/groups", () => ok({ groups: { schema_version: 1, at: READING.at, groups: [], rest: { count: 0, cpu_pct: 0, memory_mb: 0 }, stuck: { after_min: 10, can_tell: true, count: 1, processes: [stuck] }, note: null }, freshness: { age_s: 0, refreshing: false, note: null } }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(screen.getByTestId(IDS.leftovers).textContent).toBe("No leftover processes among the heaviest.");
+  });
+
   it("Optimise names the leftovers and measures storage only on the owner's press, each row saying who can clear it", async () => {
     const fake = fakeBridge();
     fake.route("GET /health", () => ok({ health: READING }));

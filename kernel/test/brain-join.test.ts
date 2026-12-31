@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { listApprovals } from "../src/approvals/index.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
-import { getBrainMessage } from "../src/brain/messages.js";
+import { TAKEN_BACK, ensureBrainMessage, getBrainMessage } from "../src/brain/messages.js";
+import { threadMessages } from "../src/brain/threads.js";
+import * as studioViewModule from "../src/brain/studio-view.js";
 import { enqueueEvent } from "../src/loop/queue.js";
 import { startKernel } from "../src/kernel.js";
 import type { Kernel } from "../src/kernel.js";
@@ -310,5 +312,66 @@ describe("what is refused", () => {
     await kernel.loop.tick();
     await next(2);
     expect(row(id)).toMatchObject({ status: "replied", text: "One." });
+  });
+});
+
+describe("a message taken back before its answer begins (D322)", () => {
+  const take = (id: number, headers: Record<string, string> = {}) => post(`/messages/${id}/take-back`, {}, headers);
+  const queueOf = (id: number) => kernel.store.prepare<[number], { status: string }>("SELECT status FROM event_queue WHERE id = ?").get(row(id)?.queue_id as number)?.status;
+
+  it("gives its words and what it answered back, and no session ever starts for it", async () => {
+    const first = await ask({ text: "What is due today?" });
+    await reply(first.id, first.call, "Two calls.");
+    await post("/pause", {});
+    const sent = await post("/ask", { text: "Move the first one", continues: first.id });
+    const id = sent.body.message_id as number;
+    await vi.waitFor(() => expect(row(id)?.status).toBe("parked"));
+    expect(await take(id)).toEqual({ status: 200, body: { message_id: id, text: "Move the first one", continues: first.id, references: [] } });
+    expect(row(id)).toMatchObject({ status: "failed", detail: TAKEN_BACK });
+    expect(queueOf(id)).toBe("done");
+    await post("/unpause", {});
+    kernel.store.prepare("UPDATE event_queue SET not_before = NULL").run();
+    await kernel.loop.tick();
+    expect(fakes.calls).toHaveLength(1);
+    // What the agent is told of the thread later doesn't hold it either.
+    expect(threadMessages(kernel.store, first.id).map((r) => r.id)).toEqual([first.id]);
+    expect(kernel.store.prepare("SELECT payload_json FROM events WHERE kind = 'message_taken_back'").pluck().all()).toEqual([JSON.stringify({ message: id, agent: "wright" })]);
+    expect((await take(id)).status).toBe(409);
+  });
+
+  it("is refused once its answer has begun, and for another's message or a session's call", async () => {
+    const { id, call } = await ask({ text: "What is due today?" });
+    expect(await take(id)).toMatchObject({ status: 409, body: { error: "already_begun" } });
+    expect(row(id)?.status).toBe("running");
+    const other = enqueueEvent(kernel.store, { kind: "message", payload: { agent: "wright", text: "x" } });
+    const made = ensureBrainMessage(kernel.store, { queueId: other.id, agent: "wright", source: "trigger:1", text: "x" }, new Date());
+    expect(await take(made.id)).toMatchObject({ status: 409, body: { error: "not_yours" } });
+    // Studio's own words, sent by a button of the thread: nothing to give back.
+    await reply(id, call, "Two calls.");
+    await post("/pause", {});
+    const summary = await post(`/threads/wright/${id}/summarize`, {});
+    expect(await take(summary.body.message_id as number)).toMatchObject({ status: 409, body: { error: "not_yours" } });
+    // Start fresh with words of the owner's: the old thread already points to it, and can't be started fresh twice.
+    const fresh = await post(`/threads/wright/${id}/start-fresh`, { summary: "Two calls are due.", text: "Go on with the second." });
+    expect(fresh.status).toBe(202);
+    expect(await take(fresh.body.message_id as number)).toMatchObject({ status: 409, body: { error: "not_yours" } });
+    expect((await take(9_999)).status).toBe(404);
+    expect((await take(0)).status).toBe(400);
+  });
+
+  it("a handler that already read it starts nothing", async () => {
+    // Taken back in the one gap there is: while the handler reads what the prompt needs, before its start step.
+    const view = vi.spyOn(studioViewModule, "studioView").mockImplementationOnce(async (...args) => {
+      const waiting = kernel.store.prepare<[], number>("SELECT id FROM brain_messages ORDER BY id DESC LIMIT 1").pluck().get() as number;
+      expect((await take(waiting)).status).toBe(200);
+      return studioViewModule.studioView(...args);
+    });
+    const sent = await post("/ask", { text: "Never mind" });
+    const id = sent.body.message_id as number;
+    await vi.waitFor(() => expect(view).toHaveBeenCalledTimes(2));
+    await kernel.loop.tick();
+    await flush();
+    expect(fakes.calls).toHaveLength(0);
+    expect(row(id)).toMatchObject({ status: "failed", detail: TAKEN_BACK, session_id: null });
   });
 });

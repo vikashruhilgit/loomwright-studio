@@ -164,6 +164,10 @@ export function pageNote(row: Pick<BrainMessageRow, "source" | "status" | "detai
   return pageSent(row)?.cut === true ? PAGE_CUT_NOTE : pageRead(row)?.cut === true ? PAGE_PART_NOTE : undefined;
 }
 
+/** The `detail` of a message the owner took back before its answer began (`./take-back.ts`, D322). */
+export const TAKEN_BACK = "taken_back: you took this message back before its answer began";
+export const isTakenBack = (row: Pick<BrainMessageRow, "status" | "detail"> | undefined): boolean => row?.status === "failed" && row.detail === TAKEN_BACK;
+
 export function getBrainMessage(store: Store, id: number): BrainMessageRow | undefined {
   return store.prepare<[number], BrainMessageRow>(`SELECT ${COLUMNS} FROM brain_messages WHERE id = ?`).get(id);
 }

@@ -500,8 +500,8 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   const elsewhere = searching && items.length === 0 ? ITEM_GROUPS.filter((g) => g.id !== group && of(g.id).length > 0) : [];
   const states = new Map(boardOk === null ? [] : boardOk.groups.flatMap((g) => g.items.map((i): [string, string] => [i.key, i.state])));
   const runs = boardRuns(body);
-  const ctx: ItemContext = { api, workspace, repo: project.repo, lanes, otherRuns: otherRunsOf(workspace, data, runReads.reads), onDiscuss: (file) => setForm({ refines: file }), onCheckBuilt: (file, sign) => setForm({ refines: file, ask: builtQuestion(sign) }), planCount: (f) => planWords(f, states, runs) };
-  const plain: ItemContext = { ...ctx, onDiscuss: undefined };
+  const ctx: ItemContext = { api, workspace, repo: project.repo, lanes, otherRuns: otherRunsOf(workspace, data, runReads.reads), onDiscuss: (file) => setForm({ refines: file }), onCheckBuilt: (file, sign) => setForm({ refines: file, ask: builtQuestion(sign) }), onMarkedDone: () => polled.reload(), pushesMarks: (data?.meta ?? null) !== null, planCount: (f) => planWords(f, states, runs) };
+  const plain: ItemContext = { ...ctx, onDiscuss: undefined, onMarkedDone: undefined };
   // A tick stands only while its item can start: one a run took, or that finished, drops out of the count by itself.
   const startable = new Set(placed(shared.all, "ready").flatMap((i) => (i.file === null ? [] : [i.file.path])));
   const picked = ticked.filter((p) => startable.has(p));

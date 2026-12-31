@@ -27,8 +27,10 @@ import { LONGEST_FIND } from "../../src/find/bridge";
 import { atRest, coverUp, partsIn, readLaid } from "./own-page-still";
 import type { Laid } from "./own-page-still";
 import { PAGE_DRAWN_SCRIPT, PAGE_STILL_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_WORLD, cleanPageText, isPage, mayNotRead } from "./own-page-text";
+import { createSignInHints } from "./sign-in-hint";
+import type { HintTab } from "./sign-in-hint";
 import { placeIn } from "./place-in";
-import { siteAt } from "./signed-in";
+import { siteAt, siteOf } from "./signed-in";
 import { addressFor, isSearch } from "./typed";
 import type { BrowserReason } from "./types";
 import { isPacked, unasked } from "./unasked";
@@ -54,7 +56,6 @@ const MODIFIER = /^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock|Fn|Dead)$/;
 const MOST_PLACES = 5_000;
 export const MOST_TABS = 30;
 const LONGEST_TYPED = 8_192;
-/** What is looked for in a page. */
 /** The sizes that Zoom goes through. */
 const ZOOMS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const LONGEST_TITLE = 200;
@@ -197,6 +198,8 @@ export interface OwnerBrowserOptions {
   readonly mayFollow?: (from: string, to: string, byLink: boolean) => boolean;
   /** The owner's own mouse or keys in a kept page. What a page does by itself isn't told. */
   readonly used?: () => void;
+  /** Whether Studio may ask if the owner wants to stay signed in at this address. Missing: it looks for no sign-in at all. */
+  readonly mayAsk?: (address: string) => Promise<boolean>;
   /** For the tests. */
   readonly mostPlaces?: number;
 }
@@ -317,6 +320,8 @@ interface Tab {
   brought: boolean;
   /** Every address it was at that way, each as a short sum: a page can make them long and many. Going back to one doesn't make it the owner's, nor the site's own. */
   readonly strange: Set<string>;
+  /** The site whose page opened it and can reach it. */
+  opener?: string | undefined;
 }
 
 /** There is no address in it yet, or no longer. It is never shown: what stands in it didn't come from the web, so it has none of what Studio adds to a page. */
@@ -365,7 +370,7 @@ const sumOf = (address: string): string => createHash("sha256").update(bare(addr
 const isSame = (one: string, other: string | undefined): boolean => other !== undefined && (one === other || URL.parse(one)?.href === URL.parse(other)?.href);
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mostPlaces = MOST_PLACES, findBox: makeBox }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mayAsk, mostPlaces = MOST_PLACES, findBox: makeBox }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
@@ -417,6 +422,24 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     return url === null ? stores.own : stores[storeFor(url.href, opener)];
   }
 
+  const hints = mayAsk === undefined ? undefined : createSignInHints({ may: mayAsk, changed: () => tellSoon() });
+  const hintTabs = new WeakMap<Page, HintTab>();
+  function hintTab(tab: Tab, page: Page): HintTab {
+    const known = hintTabs.get(page) ?? {
+      address: () => (tab.page === page && tab.store === stores.own && page.there && !page.contents.isDestroyed() ? page.contents.getURL() : undefined),
+      loading: () => tab.loading,
+      ask: (script: string) => asked(page, script),
+    };
+    hintTabs.set(page, known);
+    return known;
+  }
+  /**
+   * The sites from which an ordinary tab went on to another one, or a window did that they opened and can reach. A sign-in there may have
+   * gone through that other site. It is remembered for the site and not for the tab: the owner may keep it from another tab, or type an address first.
+   */
+  const through = new Set<string>();
+  const wentThrough = ({ address }: Tab): boolean => through.has(siteAt(address) ?? "") || through.size > mostPlaces;
+
   const byId = (id: unknown): Tab | undefined => tabs.find((tab) => tab.id === id);
   const byContents = (contentsId: number | undefined): Tab | undefined => tabs.find((tab) => tab.page !== undefined && tab.page.id === contentsId);
   const state = (): OwnTabsState => ({
@@ -424,9 +447,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     keyboard: keyboard === "page",
     ...(corner === undefined ? {} : { corner: { ...corner } }),
     ...(boxAt === undefined ? {} : { find: inPoints(boxAt) }),
-    tabs: tabs.map(({ id, store, page, address, title, loading, trouble, zoom = 1 }): OwnTab => {
+    tabs: tabs.map((tab): OwnTab => {
+      const { id, store, page, address, title, loading, trouble, zoom = 1 } = tab;
+      const offer = store.name === "own" && page?.there === true && trouble?.instead !== true ? hints?.offered(id) : undefined;
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }) };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }), ...(offer === undefined ? {} : { offer }), ...(hints !== undefined && id === open && store.name === "own" && wentThrough(tab) ? { through: true as const } : {}) };
     }),
   });
   const tellSoon = (): void => {
@@ -594,6 +619,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       event.preventDefault();
       noteOfPage(tabs.find((tab) => tab.page !== undefined && tab.page.contents === contents), "download");
     });
+    if (name === "own" && hints !== undefined) {
+      store.cookies.on("changed", (_event, { domain = "", session: ends, httpOnly }, _cause, removed) => {
+        if (!removed && ends !== true) hints.cookie(siteOf(domain.replace(/^\./, "")), httpOnly === true);
+      });
+    }
     store.webRequest.onBeforeRequest((details, answer) => {
       const tab = byContents(details.webContentsId);
       if (details.resourceType !== "mainFrame") {
@@ -665,6 +695,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   function visited(tab: Tab, host: string, turn: number): void {
     const earlier = tab.visits.get(host);
     const known = earlier === undefined || earlier.before === true ? { first: turn, last: turn } : earlier;
+    if (hints !== undefined && tab.store === stores.own && through.size <= mostPlaces) {
+      const site = siteOf(host);
+      for (const [other, { before }] of tab.visits) if (before !== true && siteOf(other) !== site) through.add(siteOf(other));
+      if (tab.opener !== undefined && tab.opener !== site) through.add(tab.opener);
+    }
     if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
   }
 
@@ -1028,6 +1063,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       if (isSmall(page)) return event.preventDefault();
       inUse();
       onKey(event, input, tab);
+      if (input.type === "keyDown" && !MODIFIER.test(input.key) && tab.page === page && tab.store === stores.own) hints?.typed(tab.id, hintTab(tab, page));
     });
     contents.on("before-mouse-event", (_event, { type, button }) => type === "mouseDown" && button !== "right" && !isSmall(page) && page.down !== "before" && usedPage(tab, page));
     contents.on("before-input-event", (_event, input) => !isSmall(page) && input.type === "keyDown" && !input.isAutoRepeat && !menuChord(input) && !MODIFIER.test(input.key) && usedPage(tab, page));
@@ -1090,6 +1126,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         if (!contents.isLoadingMainFrame()) page.way = undefined;
         // Stopped, a file, or answered with nothing: the page from before is still the one in use.
         if (page.there && tab.sent?.going === true && tab.sent.arrived === undefined && !contents.isLoadingMainFrame()) tab.sent = tab.sent.before;
+        hints?.moved(tab.id, hintTab(tab, page), tab.address, false);
         // On the next page the same words are looked for again. Where they were found, the page stays at the one it shows.
         if (finding?.tab === tab.id && (page.find?.found?.of ?? 0) === 0) seek();
         // Stopped, or answered with nothing, before there was a page.
@@ -1141,6 +1178,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         tab.title = page.there ? titleIn(contents.getTitle(), address) : "";
         tab.trouble = undefined;
         tab.loading = contents.isLoading();
+        hints?.moved(tab.id, hintTab(tab, page), tab.address, true);
       })();
     });
     contents.on("did-navigate-in-page", (_event, address, isMainFrame) => {
@@ -1148,10 +1186,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       if (!isMainFrame || !live() || !page.there) return;
       // Where the page changes its own address, the site leads on, but only once the owner uses it.
       led(tab, address, isStrange(tab, address) || (tab.brought && !page.used));
+      const on = !isSame(address, tab.address);
       // Other content may stand here now, so Find begins anew. Not where the search itself moved the page, and the page wrote
       // down how far it is: Find would never get past the first one.
       const anew = page.find !== undefined && performance.now() - page.find.at >= FIND_MOVES_MS && address.split("#")[0] !== tab.address.split("#")[0];
       tab.address = address;
+      hints?.moved(tab.id, hintTab(tab, page), address, on);
       if (anew && finding?.tab === tab.id) {
         endFind(page);
         seek();
@@ -1221,6 +1261,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         opener.led ||= from !== undefined;
         const tab = addTab(stores.own, after, disposition !== "background-tab", EMPTY.test(url) ? "" : url);
         tab.loading = true;
+        if (from !== undefined) tab.opener = siteAt(from.contents.getURL());
         if (tab.address !== "") {
           // A site can leave its name out, so this isn't remembered before it is known who sent it.
           tab.brought = crosses(referrer.url, url);
@@ -1346,6 +1387,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
 
   function end(tab: Tab): void {
     const { page } = tab;
+    hints?.gone(tab.id);
     tab.page = undefined;
     if (page === undefined) return;
     if (shown?.view === page.view) takeAway();
@@ -1469,6 +1511,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       }
       return tab.page?.contents.stop();
     }
+    if (what === "not-now") return hints?.answered(tab.id);
     if (what === "dismiss" && tab.trouble?.instead === false) {
       tab.trouble = undefined;
       if (tab.page !== undefined) tab.page.heldBack = undefined;
@@ -1500,6 +1543,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (going.length > 0) changed();
   }
   function endStore(store: Store): void {
+    if (store === stores.own) through.clear();
     store.ends += 1;
     closeAll((tab) => tab.store === store, () => {
       store.running?.close();

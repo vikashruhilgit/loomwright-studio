@@ -67,7 +67,7 @@ describe("Playbooks: usage state and archive (hk-1)", () => {
     expect(rowNames()).toEqual(["Ticket runner"]);
     const usage = within(row("Ticket runner")).getByTestId("pb-row-usage");
     expect(usage.dataset.state).toBe("in_use");
-    expect(usage.getAttribute("title")).toBe("Recent means the last 30 days");
+    expect(usage.getAttribute("title")).toBe("Recent means the last 30 days. Change it in Settings, This Mac.");
     fireEvent.click(screen.getByTestId("pb-show-archived"));
     await waitFor(() => expect(rowNames()).toEqual(["Ticket runner", "Old test"]));
     expect(kernel.fake.requestsTo("GET /playbooks").some((r) => r.req.query?.archived === "1" && r.req.query.all === "1")).toBe(true);

@@ -1,0 +1,66 @@
+/* The question which model reads the pages (D319). Colour, type and spacing come only from tokens.css. */
+.model-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 720px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.model-question p {
+  margin: 0;
+}
+.model-question fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+/* The title above asks the question; this one is for a screen reader. */
+.model-question legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.model-question label {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  padding: var(--space-3);
+  cursor: pointer;
+}
+.model-question label + label {
+  border-top: 1px solid var(--hairline);
+}
+.model-question label:has(:checked) {
+  background: var(--accent-soft);
+}
+.model-question input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+.model-question b {
+  font-weight: 600;
+}
+.model-question label span {
+  grid-column: 2;
+  color: var(--ink-secondary);
+}
+.model-question-note {
+  color: var(--ink-secondary);
+}
+.model-question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.model-question-failure {
+  color: var(--danger);
+}
