@@ -35,6 +35,7 @@ import { type Failure, failureOf, reportText } from "../src/components/Failure/f
 import { GLYPH_SCALE, glyphBitmap } from "./tray-glyph";
 import type { GlyphState } from "./tray-glyph";
 import { createBrowserSign } from "./browser-sign";
+import type { Floating } from "./floating";
 import { onThemeChange, taskbarIsDark } from "./window-frame";
 
 export interface TrayDeps {
@@ -46,6 +47,8 @@ export interface TrayDeps {
   readonly showBrowser: () => void;
   /** Windows: its taskbar recolours no picture, shows no text beside one, and opens the app on a plain click. */
   readonly windows?: boolean;
+  /** Wright above other apps (D323): its lines are in the menu during a talk. */
+  readonly floating?: Floating;
 }
 
 /** How often the tray re-reads, and retries its feed, while the feed is down. */
@@ -193,6 +196,7 @@ export function createTray(deps: TrayDeps): () => void {
     const items: TrayModelItem[] = [
       { id: "status", label: `${word} · ${pending} waiting on you`, enabled: false },
       { id: "open", label: "Open Loomwright Studio", enabled: true },
+      ...(deps.floating?.menu() ?? []).map((item) => ({ ...item, enabled: true })),
       paused ? { id: "unpause", label: "Unpause", enabled: true } : { id: "pause-all", label: "Pause all", enabled: true },
       { id: "kill-switch", label: "Kill switch…", enabled: !killed },
       { id: "resume", label: "Resume", enabled: killed || paused },
@@ -241,9 +245,10 @@ export function createTray(deps: TrayDeps): () => void {
       tray.setTitle(current.title);
       tray.setToolTip(current.tooltip);
       const template: MenuItemConstructorOptions[] = [];
-      for (const item of current.items) {
+      for (const [i, item] of current.items.entries()) {
         template.push({ id: item.id, label: item.label, enabled: item.enabled, click: () => void press(item.id) });
-        if (item.id === "status" || item.id === "resume") template.push({ type: "separator" });
+        const floats = item.id.startsWith("floating") && current.items[i + 1]?.id.startsWith("floating") !== true;
+        if (item.id === "status" || item.id === "resume" || floats) template.push({ type: "separator" });
       }
       tray.setContextMenu(Menu.buildFromTemplate(template));
     } catch (err) {
@@ -491,6 +496,10 @@ export function createTray(deps: TrayDeps): () => void {
         return act("/resume");
       case "kill-switch":
         return killSwitch();
+      case "floating":
+      case "floating-keys":
+        deps.floating?.press(id);
+        return Promise.resolve();
       case "status":
         return Promise.resolve();
     }
@@ -529,6 +538,7 @@ export function createTray(deps: TrayDeps): () => void {
     (globalThis as Record<string, unknown>)[TRAY_SEAM_GLOBAL] = seam;
   }
 
+  deps.floating?.onMenu(render);
   openFeed();
   void refresh();
 

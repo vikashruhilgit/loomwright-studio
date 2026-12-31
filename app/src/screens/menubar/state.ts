@@ -144,7 +144,7 @@ export const TRAY_SEAM_ENV = "STUDIO_APP_TRAY_SEAM";
 export const TRAY_SEAM_GLOBAL = "__studioTray";
 
 /** The tray's menu items. `pause-all` and `unpause` are never both present. */
-export type TrayItemId = "status" | "open" | "pause-all" | "unpause" | "kill-switch" | "resume" | "quit";
+export type TrayItemId = "status" | "open" | "pause-all" | "unpause" | "kill-switch" | "resume" | "quit" | "floating" | "floating-keys";
 
 /** The tray's state: `unknown` until a `GET /status` answer has been read. */
 export type TrayModelState = MenubarState | "unknown";

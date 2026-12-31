@@ -3,6 +3,7 @@ dist-electron/
 dist-linux/
 dist-listener/
 dist-wallet/
+dist-floating-window/
 release/
 test-results/
 test-results-first-start/

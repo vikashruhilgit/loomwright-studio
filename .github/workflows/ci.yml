@@ -192,7 +192,7 @@ jobs:
         working-directory: app
         env:
           STUDIO_E2E_REAL_INPUT: "1"
-        run: npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/window-mouse.spec.ts --workers=1
+        run: npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/window-mouse.spec.ts e2e/floating.spec.ts --workers=1
 
       # The page of a browser task in a real window, with a real mouse and keyboard. A Mac may show the page only
       # while this passes (`PROVEN_ON` in app/electron/browser/hands-off.ts).
@@ -276,7 +276,7 @@ jobs:
           STUDIO_E2E_REAL_INPUT: "1"
         run: |
           sudo apt-get update && sudo apt-get install -y xdotool openbox
-          xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/window-mouse.spec.ts e2e/browser-input.spec.ts --workers=1'
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/window-mouse.spec.ts e2e/browser-input.spec.ts e2e/floating.spec.ts --workers=1'
 
   # The Playwright Electron tests under xvfb, split over machines by Playwright itself. Most specs use the fixture
   # kernel; one (e2e/phase-5-exit.spec.ts) runs a real kernel in-process, in the Playwright worker, with stand-in

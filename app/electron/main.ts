@@ -54,6 +54,8 @@ import { allWays, clashes, createTalkPhrases } from "./talk-phrases";
 import { MUTE } from "../src/shell/said";
 import type { TalkPhrasesSetup } from "./talk-phrases";
 import type { Talk } from "./talk";
+import { createFloating } from "./floating";
+import { loadNative, nativeFile } from "./floating-native";
 import { createTray, trayShown } from "./tray";
 import { BROWSER_ROUTE } from "../src/screens/menubar/state";
 import { createVoice, fakeSpeaker, macSpeaker } from "./voice";
@@ -584,6 +586,7 @@ async function main(): Promise<void> {
     if (!shows) created.webContents.setBackgroundThrottling(false);
     if (WINDOWS) followTheme(created);
     places.attend(created);
+    floating?.attend(created);
     lockDown(created);
     addContextMenu(created.webContents, () => created);
     ownTabs?.attend(created);
@@ -640,6 +643,8 @@ async function main(): Promise<void> {
   };
 
   handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, onScreen, quitting, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => (mayKeepSignIns(app.isPackaged, process.platform) ? signedIn : undefined), () => window);
+  // Studio can't talk on Windows yet, so nothing floats there (D323).
+  const floating = WINDOWS ? undefined : createFloating({ dir: voiceDir, page: join(app.getAppPath(), "dist", "floating.html"), preload: join(app.getAppPath(), "dist-electron", "floating-preload.cjs"), shows, studio: () => window, showStudio: showWindow, native: () => loadNative(nativeFile(app.isPackaged, process.resourcesPath, app.getAppPath())) });
   const links = registerDeepLinks({
     window: () => window,
     navigate: (route) => {
@@ -695,11 +700,12 @@ async function main(): Promise<void> {
       // The menu bar's sign is a task's, so it leads to Wright's tab.
       ownTabs?.act({ do: "wright" });
       links.deliver(BROWSER_ROUTE);
-    }, windows: WINDOWS });
+    }, windows: WINDOWS, floating });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`), browserAsked: browserLink.wake });
   app.on("before-quit", (event) => {
     if (quitting.hold()) return event.preventDefault();
+    floating?.end();
     keeper?.leave();
     browserLink.stop();
     ownTabs?.stop();

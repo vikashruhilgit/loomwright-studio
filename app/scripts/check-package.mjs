@@ -70,6 +70,10 @@ for (const file of programs) {
   if (has.join() !== wanted.join()) problems.push(`${name} has the rights [${has}] and should have [${wanted}]`);
 }
 if (!programs.some((file) => relative(app, file) === main)) problems.push("Studio's own program was not found");
+// It is loaded into Studio itself, so it is exactly the file that was built, and signed.
+const window = join(app, "Contents", "Resources", "floating-window", "floating-window.node");
+if (!existsSync(window)) problems.push("the part for the window above other apps was not found");
+else if (!/flags=0x[0-9a-f]+\([^)]*\bruntime\b/.test(spawnSync("/usr/bin/codesign", ["-dv", window], { encoding: "utf8" }).stderr)) problems.push("the part for the window above other apps has no hardened runtime");
 // The tests' stand-in answers the same calls and asks nobody.
 const locked = existsSync(join(app, wallet)) ? readFileSync(join(app, wallet)) : undefined;
 if (locked === undefined) problems.push("the wallet's helper was not found");

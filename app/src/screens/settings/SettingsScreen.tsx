@@ -64,6 +64,7 @@ import { MicrophoneSection } from "./MicrophoneSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { TalkLimitsSection } from "./TalkLimitsSection";
 import { TalkPhrasesSection } from "./TalkPhrasesSection";
+import { FloatingSection } from "./FloatingSection";
 import { TalkToneSection } from "./TalkToneSection";
 import { VoiceApprovalSection } from "./VoiceApprovalSection";
 import { TalkNotYet, TalkSection } from "./TalkSection";
@@ -367,6 +368,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
             <>
               <TalkSection api={api} active={show("talk")} />
               <TalkToneSection api={api} active={show("talk")} />
+              <FloatingSection api={api} active={show("talk")} />
               <TalkPhrasesSection api={api} active={show("talk")} />
               <TalkLimitsSection api={api} active={show("talk")} />
               <VoiceApprovalSection api={api} active={show("talk")} />

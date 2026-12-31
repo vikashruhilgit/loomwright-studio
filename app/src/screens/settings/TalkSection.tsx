@@ -56,7 +56,7 @@ export function TalkNotYet() {
         <li>
           <span className="settings-ttext">
             <b>Not available yet</b>
-            <span className="settings-cap">{WORDS.talkNeeds} You can write to Wright in Chat.</span>
+            <span className="settings-cap">{WORDS.talkNeeds} You can write to Wright in Chat. Wright can't float above other apps here either: that is only for a talk.</span>
           </span>
         </li>
       </ul>
