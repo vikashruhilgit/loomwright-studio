@@ -1,9 +1,9 @@
-// "Stay signed in" (D325): the question that comes by itself after a sign-in, and the same for the page in front in the box under the
+// "Stay signed in" (D325): the question that comes by itself after a sign-in, which can save the password too (D328), and the same for the page in front in the box under the
 // key. Both do the same, and say the same of what it brings along.
 //
 // That somebody signed in is a guess, which a page can bring about for itself. So all that is said is the host of the page's own
 // address, and nothing happens without the owner's press.
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { KeptTabsAction, KeptTabsState, OwnTab, StudioBridge } from "../../api/contract";
 import { siteAt } from "../../api/whose-site";
@@ -13,6 +13,7 @@ import { WORDS } from "../../platform/words";
 import { LIST, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
 import { act, siteOf, useOwnTabs } from "./own-tabs";
 import { onlyFirst, useUnread } from "./popup";
+import { Dots, Username, placeOf, plainly } from "./SavedLogin";
 
 /** The question goes by itself after this, unless the owner is at it. The key stays. */
 const GOES_MS = 30_000;
@@ -142,7 +143,10 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
   const front = frontOf(tab, tabs);
   const { host } = front;
   /** What it says of the press has only just changed. */
-  const unread = useUnread(JSON.stringify([front, kept.locked && kept.saved]));
+  const { login } = tab;
+  const unread = useUnread(JSON.stringify([front, kept.locked && kept.saved, login]));
+  const [ticked, setTicked] = useState({ stay: true, login: true });
+  const what = { stay: ticked.stay, login: login !== undefined && ticked.login };
   const came = useRef(-Infinity);
   const asks = work.busy?.from?.place === LIST && work.busy.from.tab?.id === id ? work.busy.action.do : undefined;
   const busy = useRef(false);
@@ -175,13 +179,14 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
     // Whatever comes of it is said in a message, so the question has done its part.
     void pressKept(api, action, { place: LIST, tab, kept, host }).then(() => (document.activeElement === document.body || box.current?.contains(document.activeElement) === true ? leave() : notNow()));
   };
+  const works = asks === "keep" || asks === "remember";
   const off = unread || work.leaving === true || (work.busy !== undefined && asks === undefined);
   return (
     <div
       ref={box}
       className="eye-popup sign-ins stay-offer"
       role="group"
-      aria-label={`Stay signed in to ${host}?`}
+      aria-label={login === undefined ? `Stay signed in to ${host}?` : `Remember ${host}?`}
       aria-busy={asks !== undefined}
       data-testid="stay-offer"
       onClickCapture={onlyFirst}
@@ -194,7 +199,8 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
       <div className="sign-ins-one">
         <Letter name={host} />
         <h2 title={host}>
-          Stay signed in to <bdi>{host}</bdi>?
+          {login === undefined ? "Stay signed in to " : "Remember "}
+          <bdi>{host}</bdi>?
         </h2>
         <button type="button" className="own-row-button" aria-label="Close" title="Close" disabled={asks !== undefined} onClick={leave}>
           <Glyph className="own-row-glyph">
@@ -204,11 +210,40 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
       </div>
       <div className="sign-ins-brings">
         <p>Locked on this {WORDS.computer}. Only your finger opens it.</p>
-        <Brings front={front} kept={kept} />
+        {login === undefined ? <Brings front={front} kept={kept} /> : null}
       </div>
+      {login === undefined ? null : (
+        <>
+          <div className="stay-ticks">
+            <label>
+              <input type="checkbox" checked={ticked.stay} disabled={asks !== undefined} onChange={(event) => setTicked({ ...ticked, stay: event.currentTarget.checked })} />
+              <span>Stay signed in</span>
+              <small>No signing in next time</small>
+            </label>
+            <label>
+              <input type="checkbox" checked={ticked.login} disabled={asks !== undefined} aria-label={`Save the password of ${plainly(login.username)} for ${placeOf(login.site)}`} onChange={(event) => setTicked({ ...ticked, login: event.currentTarget.checked })} />
+              <span>Save the password</span>
+              <small>
+                <Username of={login.username} /> <Dots />
+              </small>
+            </label>
+            {/* It can be typed at another address than the one the owner ends up at. */}
+            {login.site === URL.parse(tab.address)?.origin ? null : (
+              <p>
+                The password is for <b>{placeOf(login.site)}</b>.
+              </p>
+            )}
+          </div>
+          {/* Its room stays without the tick, so that no button moves. */}
+          <div className="sign-ins-brings" style={what.stay ? undefined : { visibility: "hidden" }}>
+            <Brings front={front} kept={kept} />
+          </div>
+          {!what.stay && kept.locked && kept.saved ? <span className="vh">Your finger is asked first.</span> : null}
+        </>
+      )}
       <div className="stay-acts">
-        <Button size="row" variant="primary" loading={asks === "keep"} disabled={(off && asks !== "keep") || asks === "never"} onClick={() => press({ do: "keep", tab: id, host })}>
-          Stay signed in
+        <Button size="row" variant="primary" loading={works} disabled={(off && !works) || asks === "never" || (login !== undefined && !what.stay && !what.login)} onClick={() => press(login === undefined ? { do: "keep", tab: id, host } : { do: "remember", tab: id, host, ...what })}>
+          {login === undefined ? "Stay signed in" : "Remember"}
         </Button>
         <Button size="row" disabled={asks !== undefined} onClick={leave}>
           Not now

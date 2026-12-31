@@ -6255,6 +6255,8 @@ export interface OwnTab {
   readonly zoom?: number;
   /** The owner may just have signed in here: Studio asks whether they want to stay signed in to this host (D325). A guess, and one that a page can bring about for itself. */
   readonly offer?: string;
+  /** With `offer`: Studio has read the username and password typed there, and asks whether to save them (D328). The password never comes here. `username` is what the page's field held, or empty. */
+  readonly login?: { readonly site: string; readonly username: string };
   /** For the open tab: it has been on another site since it came to this one, so its sign-in may have gone through that. Told only where staying signed in is offered. */
   readonly through?: true;
 }
@@ -6374,20 +6376,38 @@ export interface KeptTabsState extends KeptTabsLock {
   readonly sites: readonly KeptSite[];
   /** The hosts in the owner's ordinary tabs where Studio doesn't ask, because they said "Never for this site". None while saved sign-ins are locked. "unreadable": that list can't be read, so Studio asks nowhere. */
   readonly never?: readonly string[] | "unreadable";
+  /** The saved logins, without their passwords (D328). Missing while locked. */
+  readonly logins?: readonly KeptLogin[];
+  /** `lost`: the list of logins can't be opened. `later`: not now, or not by this Studio. `older`: logins are there that the list doesn't name, so it may be an older one. */
+  readonly loginsTrouble?: "lost" | "later" | "older";
+}
+export interface KeptLogin {
+  /** Another one after each change. */
+  readonly id: string;
+  /** The exact address it is for, as `https://shop.example`. */
+  readonly site: string;
+  readonly username: string;
 }
 export type KeptTabsAction =
   /** `host`: the site's name as the owner saw it when they pressed. */
   | { readonly do: "keep" | "never" | "ask-again"; readonly tab: number; readonly host: string }
+  /** The owner's answer to the question after a sign-in. At least one of the two. */
+  | { readonly do: "remember"; readonly tab: number; readonly host: string; readonly stay: boolean; readonly login: boolean }
+  /** `password`: a new one. It is the only password that ever passes the window, on its way in. */
+  | { readonly do: "change-login"; readonly id: string; readonly username: string; readonly password?: string }
+  | { readonly do: "delete-login" | "open-login"; readonly id: string }
+  | { readonly do: "delete-all-logins" }
   | { readonly do: "save" | "open" | "sign-out"; readonly name: string }
   | { readonly do: "unlock" | "lock" | "sign-out-of-everything" };
 /**
  * `refused`: the saved sign-ins can't be opened any more. `no-room`: too many tabs are open. The rest is about keeping: see
  * `KeepRefusal` in `electron/browser/signed-in.ts`.
  */
-export type KeptTabsWhy = "cancelled" | "refused" | "failed" | "no-room" | "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "off";
+export type KeptTabsWhy = "cancelled" | "refused" | "failed" | "no-room" | "not-lasting" | "already" | "no-finger" | "locked" | "moved" | "off" | "bad-login" | "full";
 /** After keeping, and `left` also after signing out of one site. `left`: an ordinary tab may still be signed in there. `also`: kept sites that had signed in through this one. */
 /** `unsaved`: kept, but the file couldn't be written. */
-export type KeptTabsAnswer = { readonly ok: true; readonly left?: true; readonly unsaved?: true; readonly also?: readonly string[] } | { readonly ok: false; readonly why: KeptTabsWhy };
+/** `login`, after "remember": what came of the password, where it was to be saved. The rest is then about staying signed in, or `ok` says the same of the password if that wasn't asked for. */
+export type KeptTabsAnswer = ({ readonly ok: true; readonly left?: true; readonly unsaved?: true; readonly also?: readonly string[] } | { readonly ok: false; readonly why: KeptTabsWhy }) & { readonly login?: "saved" | KeptTabsWhy };
 
 /** `window.api.keptTabs`. */
 export interface KeptTabsBridge {

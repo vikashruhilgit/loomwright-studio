@@ -535,12 +535,190 @@
   list-style: none;
 }
 .sign-ins-list li {
+  border-top: 1px solid var(--hairline);
+}
+.sign-ins-row {
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 46px;
+  height: 45px;
   padding: 0 12px;
-  border-top: 1px solid var(--hairline);
+}
+/* A saved password under its site (D328). */
+.login-line,
+.login-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 7px 47px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 16px;
+}
+.login-line {
+  min-height: 26px;
+  padding: 3px 8px;
+  background: var(--surface-sunken);
+}
+.login-key {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--ink-secondary);
+}
+.login-who {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.login-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.login-odd {
+  margin: 0 1px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10px;
+}
+.login-who > span:first-child {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+/* Whole, however long: it says where the password is for. */
+.login-place {
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.login-dots {
+  flex: none;
+  color: var(--ink-secondary);
+  letter-spacing: 1px;
+}
+.login-line .login-change {
+  margin-left: auto;
+  color: var(--accent);
+}
+.sign-ins .login-delete {
+  color: var(--danger);
+}
+.sign-ins-link:disabled {
+  opacity: 0.5;
+}
+.login-ask {
+  padding: 7px 8px;
+  background: var(--danger-soft);
+}
+.sign-ins > .login-ask {
+  margin: 0 12px 10px;
+}
+.login-ask > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.login-none {
+  font-style: italic;
+}
+.login-whose {
+  overflow-wrap: anywhere;
+}
+.login-whose .login-name {
+  white-space: normal;
+}
+.login-ask .btn {
+  flex: none;
+}
+.sign-ins .login-ask .btn[data-variant="danger"]:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--surface);
+}
+.sign-ins .login-ask .btn[data-variant="danger"] {
+  margin: 0;
+}
+.login-form {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+}
+.login-form h2,
+.login-hidden {
+  overflow-wrap: anywhere;
+}
+.login-form label {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: center;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.login-input {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.login-hidden {
+  padding-left: 74px;
+  font-size: 12px;
+}
+.login-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.login-acts .eye-quiet {
+  margin-left: auto;
+  font-size: 12px;
+}
+.stay-ticks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 0 12px 10px;
+}
+.stay-ticks p {
+  grid-column: 1 / -1;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+.stay-ticks label {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 1px 8px;
+  align-content: start;
+  align-items: center;
+  font-weight: 500;
+}
+.stay-ticks input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.stay-ticks small {
+  display: flex;
+  grid-column: 2;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+}
+.stay-ticks + .sign-ins-brings {
+  padding-left: 12px;
 }
 .sign-ins-letter {
   display: grid;

@@ -1,4 +1,5 @@
-// The owner's saved usernames and passwords (D316), in the wallet's locked files (`helper.ts`). Nothing in the window uses this yet.
+// The owner's saved usernames and passwords (D316), in the wallet's locked files (`helper.ts`). The window sees the list and
+// never a password (`browser/kept-tabs-link.ts`, D328).
 //
 // - Each login has a file of its own with a random name, bound to its exact site. One touch opens one, and the question names the site.
 // - `logins` is one more locked file: which logins there are, with sites and usernames and without passwords. One touch opens it,
@@ -13,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import type { WalletAnswer, WalletHelper, WalletRefusal } from "./helper";
 
-const LIST = Object.freeze({ item: "logins" });
+export const LIST = Object.freeze({ item: "logins" });
 const VERSION = 1;
 const IDLE_MS = 5 * 60_000;
 export const MOST_LOGINS = 1_000;
@@ -49,13 +50,15 @@ interface List {
  * - The rest are the helper's. `missing`: no such login, or its file is gone.
  */
 export type LoginRefusal = WalletRefusal | "locked" | "bad-site" | "bad-login" | "other-site" | "already" | "full" | "list-gone" | "damaged" | "newer";
+/** The locked list, already asked for by who opened it together with something else. */
+export type OpenedList = WalletAnswer<{ readonly secrets: readonly Buffer[] }>;
 export type LoginAnswer<T = object> = ({ readonly ok: true } & T) | { readonly ok: false; readonly why: LoginRefusal };
 
 export interface SavedLogins {
   /** Whether the owner's finger can open anything here now, and whether any login is saved. Asks nobody. */
   look(): Promise<{ readonly ready: boolean; readonly saved: boolean }>;
-  /** Asks the owner once, if anything is saved, and opens the list. `unlisted`: how many logins' files are there that the list doesn't know. Someone may have put an older list in its place. */
-  unlock(): Promise<LoginAnswer<{ readonly unlisted: number }>>;
+  /** Asks the owner once, if anything is saved, and opens the list. `unlisted`: how many logins' files are there that the list doesn't know. Someone may have put an older list in its place. `given`: the list is open already, so nobody is asked. It is overwritten. */
+  unlock(given?: OpenedList): Promise<LoginAnswer<{ readonly unlisted: number }>>;
   /** At once. The list and every opened password go from memory. What is being written is finished. */
   lock(): void;
   locked(): boolean;
@@ -81,8 +84,15 @@ export interface SavedLoginsOptions {
   readonly wallet: Pick<WalletHelper, "state" | "seal" | "open" | "remove">;
   /** Whether this Studio offers it at all. Off, nothing is ever opened, saved or deleted. */
   readonly on: boolean;
-  readonly idleMs?: number;
+  /** Null: it doesn't lock by itself, because it locks with something else. */
+  readonly idleMs?: number | null;
 }
+
+/** Whether any of the locked files is a login's, or their list. */
+export const hasLogins = (items: readonly string[]): boolean => items.some((item) => item === LIST.item || NAME.test(item));
+
+/** The list is there and will not open again, or its logins have none. Only then may the owner give up all of them at once. */
+export const LOST: ReadonlySet<LoginRefusal> = new Set(["refused", "damaged", "list-gone"]);
 
 const no = <W extends LoginRefusal>(why: W) => ({ ok: false, why }) as const;
 
@@ -94,8 +104,8 @@ export function siteFor(address: string): string | undefined {
   return url.origin.length <= MOST_SITE && SITE.test(url.origin) ? url.origin : undefined;
 }
 
-const okUsername = (text: string): boolean => Buffer.byteLength(text) <= MOST_USERNAME && !/\p{Cc}/u.test(text);
-const okPassword = (bytes: Buffer): boolean => bytes.length > 0 && bytes.length <= MOST_PASSWORD && isUtf8(bytes) && !bytes.some((byte) => byte < 0x20 || byte === 0x7f);
+export const okUsername = (text: string): boolean => Buffer.byteLength(text) <= MOST_USERNAME && !/\p{Cc}/u.test(text);
+export const okPassword = (bytes: Buffer): boolean => bytes.length > 0 && bytes.length <= MOST_PASSWORD && isUtf8(bytes) && !bytes.some((byte) => byte < 0x20 || byte === 0x7f);
 
 /** Memory of its own: `Buffer.from` and `Buffer.concat` put small ones in a block that other parts of the app share. */
 function joined(...parts: readonly (string | Buffer)[]): Buffer {
@@ -164,7 +174,7 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
     return done;
   }
   function used(): void {
-    if (current === undefined) return;
+    if (current === undefined || idleMs === null) return;
     clearTimeout(idle);
     idle = setTimeout(() => (asking > 0 ? used() : lock()), idleMs);
   }
@@ -235,10 +245,11 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
   /** The open list, for something the owner asked for in round `mine`. */
   const listOf = (mine: AbortSignal): List | undefined => (!mine.aborted ? current : undefined);
 
-  async function openList(mine: AbortSignal): Promise<LoginAnswer<{ readonly unlisted: number }>> {
+  async function openList(mine: AbortSignal, given?: OpenedList): Promise<LoginAnswer<{ readonly unlisted: number }>> {
     if (mine.aborted) return no("cancelled");
     if (current !== undefined) return { ok: true, unlisted };
-    const answer = await ask(LIST, mine);
+    const secret = given?.ok === true ? given.secrets[0] : undefined;
+    const answer = given === undefined ? await ask(LIST, mine) : !given.ok ? given : secret === undefined ? no("failed") : ({ ok: true, secret } as const);
     try {
       if (mine.aborted) return no("cancelled");
       if (!answer.ok && answer.why !== "missing") return answer;
@@ -287,14 +298,17 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
     async look() {
       if (!on) return { ready: false, saved: false };
       const { ready, items } = await wallet.state();
-      return { ready, saved: items.some((item) => item === LIST.item || NAME.test(item)) };
+      return { ready, saved: hasLogins(items) };
     },
-    unlock() {
+    unlock(given) {
+      const wipe = (): void => void (given?.ok === true && given.secrets.forEach((secret) => secret.fill(0)));
+      if (!on || unlocking !== undefined) wipe();
       if (!on) return Promise.resolve(no("unavailable"));
       if (current !== undefined) used();
       if (unlocking !== undefined) return unlocking;
       const mine = round.signal;
-      const asked = inTurn(() => openList(mine)).finally(() => {
+      const asked = inTurn(() => openList(mine, given)).finally(() => {
+        wipe();
         if (unlocking === asked) unlocking = undefined;
       });
       unlocking = asked;

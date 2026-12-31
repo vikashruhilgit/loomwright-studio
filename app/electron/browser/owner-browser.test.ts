@@ -3555,9 +3555,9 @@ describe("pages of this computer (D329)", () => {
 describe("noticing a sign-in", () => {
   const SHOP = "https://shop.example/sign-in";
   let may: ReturnType<typeof vi.fn<(address: string) => Promise<boolean>>>;
-  const make = (asks: boolean): void => {
+  const make = (asks: boolean, reads = false): void => {
     const own = window;
-    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}) });
+    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}), ...(reads ? { mayRead: async () => true } : {}) });
   };
   beforeEach(() => {
     may = vi.fn(async () => true);
@@ -3592,6 +3592,25 @@ describe("noticing a sign-in", () => {
     await wait();
   }
   const offers = () => browser.state().tabs.map((one) => one.offer);
+
+  it("nothing that was typed outlives the page's crash", async () => {
+    for (const crashes of [false, true]) {
+      make(true, true);
+      const page = await at("https://shop.example/in");
+      page.answer = async () => true;
+      page.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+      await wait(10);
+      page.answer = async () => ["https://shop.example", "ada", [111, 110, 101]];
+      page.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+      await wait(10);
+      if (crashes) page.emit("render-process-gone");
+      page.answer = async () => false;
+      cookie("studio-own-tabs");
+      arrives(page, "https://shop.example/account");
+      await wait();
+      expect(browser.takeLogin(browser.state().open as number, "shop.example")?.password.toString()).toBe(crashes ? undefined : "one");
+    }
+  });
 
   it("is told as the host, until the owner says not now", async () => {
     await signsIn(await at(SHOP));
