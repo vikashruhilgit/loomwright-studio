@@ -40,7 +40,7 @@
 // The `studio` CLI loads this module through the feature registry, so it imports
 // only `node:` builtins and `../loomwright/lanes.ts` (itself only builtins): never
 // the Agent SDK, the session manager or `kernel.ts`.
-import { closeSync, lstatSync, readFileSync, readSync, readdirSync } from "node:fs";
+import { closeSync, lstatSync, readSync, readdirSync } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { openRunFile, readRunText } from "../fence/read-plain.js";

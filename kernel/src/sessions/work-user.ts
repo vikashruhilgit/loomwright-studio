@@ -44,6 +44,8 @@ export interface BoxedPlace {
   readonly project?: string;
   /** Folders of Studio's own that it writes in. */
   readonly writes?: readonly string[];
+  /** It can start Claude for a run: it has the run's key, or else the box gets the Claude login. No other command gets either. */
+  readonly signsIn?: boolean;
   /** A run's own session, not a command of the kernel's. */
   readonly session?: boolean;
   /** Also where there is no project: it then writes only in the folders of its own. Without it, a command there has no box. */
@@ -97,11 +99,20 @@ export function forProject<T>(project: string | null | undefined, look: () => T)
 /** `ProjectBox.seen` for the project of `forProject`, or the place itself. */
 export const seenAt = (place: string): string => (asking === undefined ? place : (projectBox?.seen(place, asking) ?? place));
 
+const OF_RUN = Symbol("a run's own environment");
+/** Marks what the kernel made for a run's lanes, copies of it too: its key crosses over with it, as with the run's own session. */
+export function runsOwn<E extends object>(env: E, starter = workStarter()): E {
+  return starter === undefined ? env : { ...env, [OF_RUN]: true };
+}
+const isRunsOwn = (env: object | undefined): boolean => (env as { [OF_RUN]?: true } | undefined)?.[OF_RUN] === true;
+/** What crosses over: never a credential of the kernel's own. The starter sets the home, the user and the paths. */
+const crossingEnv = (env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv => (env !== undefined && isRunsOwn(env) ? env : stripCredentialEnv(env ?? process.env));
+
 type Started = { readonly file: string; readonly args: readonly string[]; readonly boxed: boolean; readonly cwd?: string };
 /** What the kernel starts itself, with the project's box around it when it is started in one. */
 function placed(file: string, args: readonly string[], options: { readonly cwd?: string | URL | undefined; readonly env?: NodeJS.ProcessEnv | undefined }): Started {
   const at = basename(file) === "git" && args[0] === "-C" ? args[1] : options.cwd;
-  const box = projectBox === undefined || at === undefined ? undefined : projectBox.wrap({ command: file, args }, { cwd: String(at), env: stripCredentialEnv(options.env ?? process.env), ...(asking === undefined ? {} : { project: asking }) });
+  const box = projectBox === undefined || at === undefined ? undefined : projectBox.wrap({ command: file, args }, { cwd: String(at), env: crossingEnv(options.env), signsIn: isRunsOwn(options.env), ...(asking === undefined ? {} : { project: asking }) });
   return box === undefined ? { file, args, boxed: false } : { file: box.command, args: box.args, boxed: true, cwd: workHome() };
 }
 
@@ -114,8 +125,7 @@ const TIMED_OUT = 124;
 /** Where the box is entered from: the folder itself may be only in there. */
 const from = (at: Started): { readonly cwd?: string } => (at.cwd === undefined ? {} : { cwd: at.cwd });
 
-/** What crosses over: never a credential of the kernel's own. The starter sets the home, the user and the paths. */
-const crossing = <O extends { readonly env?: NodeJS.ProcessEnv | undefined }>(options: O): O => ({ ...options, env: stripCredentialEnv(options.env ?? process.env) });
+const crossing = <O extends { readonly env?: NodeJS.ProcessEnv | undefined }>(options: O): O => ({ ...options, env: crossingEnv(options.env) });
 
 const codeOf = (err: unknown): unknown => (err as { code?: unknown }).code;
 

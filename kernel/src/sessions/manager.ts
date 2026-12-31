@@ -143,7 +143,7 @@ import type {
   ToolPolicy,
   WouldDoEntry,
 } from "./types.js";
-import { workHome, forProject } from "./work-user.js";
+import { forProject, runsOwn, workHome } from "./work-user.js";
 
 /** Cap for a recorded stack or stderr tail. The error message itself is never truncated. */
 const MAX_RECORDED_TEXT = 64 * 1024;
@@ -1260,7 +1260,7 @@ export class SessionManager {
     // The launch lookup runs only for on: the lane watch builds this env on every pass.
     const claim = row.playbook === null ? undefined : this.#storedPrClaim(row.playbook);
     const owners = claim === undefined ? undefined : claimOwnersFor(claim, claim === "on" ? this.#launchedRepoOf(id) : undefined);
-    return withQuiet(withHostSwitch(withClaimHolder(env, undefined, owners), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id)), this.#store.dataDir);
+    return runsOwn(withQuiet(withHostSwitch(withClaimHolder(env, undefined, owners), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id)), this.#store.dataDir));
   }
 
   /**

@@ -93,7 +93,7 @@ export function projectBoxLaunch(req: Omit<FenceRequest, "conversation" | "env" 
   }
   checkedPort(req);
   try {
-    return box.wrap({ command: req.command, args: req.args }, { cwd: req.cwd, env: req.env, session: true, always: true });
+    return box.wrap({ command: req.command, args: req.args }, { cwd: req.cwd, env: req.env, signsIn: true, session: true, always: true });
   } catch (err) {
     refuse(req, err instanceof Error ? err.message : String(err));
   }

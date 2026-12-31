@@ -396,7 +396,7 @@ export function projectBoxes(store: Store, deps: ProjectBoxesDeps = {}): Project
         own: mine,
         readOnly: github === undefined ? [] : [github],
         readWrite: [...states, ...files, ...(at.writes ?? [])],
-        login: state !== undefined && !SIGN_INS.some((n) => (at.env[n] ?? "") !== ""),
+        login: at.signsIn === true && state !== undefined && !SIGN_INS.some((n) => (at.env[n] ?? "") !== ""),
       });
       // As for a crew session: git would write a new branch's upstream into the settings, which are closed.
       const n = Number(at.env["GIT_CONFIG_COUNT"] ?? "0");

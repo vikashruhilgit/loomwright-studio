@@ -7,6 +7,7 @@ done_() { echo '{"type":"result","subtype":"success","stop_reason":"end_turn","s
 [ "${PWD##*/}" = L1 ] || { sleep 7777 & trap 'kill $!; exit 143' TERM; wait; exit 143; }
 case " $* " in
 *" --resume "*)
+  [ "${ANTHROPIC_API_KEY-}" = made-up ] && echo yes > .supervisor/signed-in
   set -e
   { git worktree add -q -b feature/one ../L1-work
     ( cd ../L1-work; echo done > result; git add result; git commit -q -m "feat: one"; git push -q -u origin feature/one )

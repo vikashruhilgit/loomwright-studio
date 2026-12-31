@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const from = "/opt/studio/kernel/dist";
 const { projectBoxes } = await import(`${from}/fence/project-box.js`);
-const { asWork, execWorkSync, signalWork, useProjectBox } = await import(`${from}/sessions/work-user.js`);
+const { asWork, execWorkSync, runsOwn, signalWork, useProjectBox } = await import(`${from}/sessions/work-user.js`);
 const { runningPrograms } = await import(`${from}/sessions/project-hold.js`);
 const { laneAnswer, readLaneTable, readLanesOf, realStopDeps, runScript, stopLane, psRead } = await import(`${from}/loomwright/lanes.js`);
 const { Store } = await import(`${from}/store/index.js`);
@@ -96,9 +96,10 @@ if (process.argv[2] === "first") {
 
   execWorkSync("touch", [`${LANE(1)}/.supervisor/go`], { cwd: LANE(1), timeout: 10_000 });
   say(await until(() => states() === '["L1 awaiting_input","L2 running"]', 20), "a lane stops with a question", states());
-  const answered = await laneAnswer(runScript, LOOMWRIGHT, SHOP, LANE(1), "toolu_1", ["Red"], OWNER, { PATH: process.env.PATH, ...env });
+  const answered = await laneAnswer(runScript, LOOMWRIGHT, SHOP, LANE(1), "toolu_1", ["Red"], OWNER, runsOwn({ PATH: process.env.PATH, ...env, ANTHROPIC_API_KEY: "made-up" }));
   say(answered.ok, "the owner's answer starts it again", answered.line);
   say(await until(() => read(`${LANE(1)}/.supervisor/pull-request`) !== "", 30), "it makes a worktree, commits, pushes and opens a pull request", read(`${LANE(1)}/.supervisor/said`));
+  say(read(`${LANE(1)}/.supervisor/signed-in`) === "yes", "with the run's own key, which it signs in with");
   say(open(`git -C ${HOME}/remote/shop.git log -1 --format=%s feature/one`) === "feat: one", "the branch is at the project's place on GitHub");
   say(open(`ls -d ${LANE(1)}-work 2>&1`).includes("No such"), "the worktree is gone again");
 

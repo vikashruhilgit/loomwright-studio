@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KERNEL_LOOKS, execWith } from "../src/health/sample.js";
 import type { ExecOptions } from "../src/health/sample.js";
-import { asWork, execWork, execWorkSync, killArgs, programAt, signalWork, spawnWork, useProjectBox } from "../src/sessions/work-user.js";
+import { asWork, execWork, execWorkSync, killArgs, programAt, signalWork, spawnWork, useProjectBox, runsOwn } from "../src/sessions/work-user.js";
 import type { ProjectBox, SignalDeps } from "../src/sessions/work-user.js";
 
 const failed = (code: string): Error => Object.assign(new Error(code), { code });
@@ -95,6 +95,14 @@ describe("with a starter", () => {
     child.stdout?.on("data", (d: Buffer) => (text += d.toString()));
     await once(child, "close");
     expect(text.trim()).toBe("starter none none kept");
+  });
+
+  it("a run's own key crosses with what is started for its lanes, and no other", () => {
+    const key = (env: NodeJS.ProcessEnv): string => execWorkSync("/bin/bash", ["-c", 'echo "${ANTHROPIC_API_KEY-none}"'], { encoding: "utf8", timeout: 5_000, env }, starter).trim();
+    const env = { PATH: process.env["PATH"], ANTHROPIC_API_KEY: "made-up" };
+    expect([key(env), key(runsOwn(env, starter)), key({ ...runsOwn(env, starter), MORE: "1" })]).toEqual(["none", "made-up", "made-up"]);
+    // Where there is no other user, nothing is marked.
+    expect(runsOwn(env, undefined)).toBe(env);
   });
 
   it("launches a session through it, with file 3 only for a key", () => {

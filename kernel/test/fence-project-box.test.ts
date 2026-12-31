@@ -55,7 +55,7 @@ function boxes(over: ProjectBoxesDeps = {}) {
     }) as never,
     ...over,
   });
-  const args = (cwd: string, more: { env?: NodeJS.ProcessEnv; args?: string[]; session?: boolean; writes?: string[] } = {}): string[] => {
+  const args = (cwd: string, more: { env?: NodeJS.ProcessEnv; args?: string[]; session?: boolean; signsIn?: boolean; writes?: string[] } = {}): string[] => {
     const w = box.wrap({ command: "claude", args: more.args ?? [] }, { cwd, env: more.env ?? {}, ...(more.session ? { session: true } : {}), ...(more.writes ? { writes: more.writes } : {}) });
     if (w === undefined) throw new Error("no box");
     return w.args;
@@ -142,8 +142,11 @@ describe("what a program in it gets", () => {
   it("Claude's own login only for a run that brings no key", () => {
     const { args } = boxes();
     const X = p("data/loomwright-state/session-5");
-    expect(last(args(p(A), { env: { X } }), p("home/.claude/.credentials.json"))).toBe("write");
-    expect(last(args(p(A), { env: { X, ANTHROPIC_API_KEY: "made-up" } }), p("home/.claude/.credentials.json"))).toBeUndefined();
+    const login = (at: Parameters<typeof args>[1]) => last(args(p(A), at), p("home/.claude/.credentials.json"));
+    expect(login({ env: { X }, signsIn: true })).toBe("write");
+    expect(login({ env: { X, ANTHROPIC_API_KEY: "made-up" }, signsIn: true })).toBeUndefined();
+    // Nor for the kernel's own git, gh and scripts there: none of them starts Claude.
+    expect(login({ env: { X } })).toBeUndefined();
   });
 
   it("writes a run session's own number down, and nobody else's", () => {
