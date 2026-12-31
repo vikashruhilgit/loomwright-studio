@@ -38,6 +38,7 @@ import type { EventRow } from "../console/events.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { normalizeInstant } from "../loop/internal.js";
 import { limitOf, positiveIntegerOf } from "./query.js";
+import { allowedFrom, goesOn } from "../budget/token-limits.js";
 import { limitMessagesOf } from "./token-limits.js";
 import { alertSummaryOf } from "./usage-alerts.js";
 import { usageByReason } from "../budget/usage-by-reason.js";
@@ -75,6 +76,8 @@ interface LimitUsage {
   readonly tokens_per_day: number | null;
   readonly sessions_running: number;
   readonly sessions_at_once: number | null;
+  /** D327: it is past its number and new work starts all the same. */
+  readonly goes_on?: true;
 }
 
 interface CapRow {
@@ -194,7 +197,13 @@ function limitsOf(req: ContributedRouteRequest, now: Date): LimitUsage[] {
         sessions_at_once: null,
       }),
     );
-  return [...agents, ...playbooks];
+  // D327: past its number and not held by it: the owner chose to be told, or let it start again today.
+  const keyOf = (l: LimitUsage): string => (l.scope === "agent" ? l.id : String(req.store.prepare<[string], number>("SELECT id FROM playbooks WHERE slug = ?").pluck().get(l.id) ?? ""));
+  return [...agents, ...playbooks].map((l) => {
+    if (l.tokens_per_day === null || l.tokens_today < l.tokens_per_day) return l;
+    const of = { scope: l.scope, key: keyOf(l) } as const;
+    return goesOn(req.store, of) || l.tokens_today < allowedFrom(req.store, of, today) + l.tokens_per_day ? { ...l, goes_on: true } : l;
+  });
 }
 
 /**

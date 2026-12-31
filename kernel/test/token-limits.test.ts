@@ -1,7 +1,7 @@
 // D327: what happens at a token limit: the owner's choice, the quiet message, the stop at five times, and a crash at each
 // point of it. A real store, a fixed clock, no session and no model.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/settings.js";
 import { decideApproval, listApprovals } from "../src/approvals/store.js";
@@ -14,6 +14,7 @@ import type { BrowserUse, LimitOf } from "../src/budget/token-limits.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
 import { createPlaybook, enablePlaybook, setPlaybookTokenNumber } from "../src/playbooks/store.js";
 import { Store } from "../src/store/index.js";
+import { migrations } from "../src/store/migrations/index.js";
 import { AUTH, events, insertSession, nextUtcMidnight, result, testEnv, utcDay } from "./budget-helpers.js";
 import type { TestEnv } from "./budget-helpers.js";
 
@@ -82,6 +83,25 @@ describe("a limit that was saved before", () => {
     expect(savedChoice(store, WRIGHT)).toBe("wait");
     numberSaved(store, WRIGHT, 300, null, "t");
     expect(savedChoice(store, WRIGHT)).toBeNull();
+  });
+
+  it("still waits after the update, in a data folder from before it", () => {
+    const dataDir = join(store.dataDir, "older");
+    const old = new Store({ dataDir, migrations: migrations.slice(0, 62) });
+    mkdirSync(dirname(agentSettingsPath(dataDir, "wright")), { recursive: true });
+    copyFileSync(agentSettingsPath(store.dataDir, "wright"), agentSettingsPath(dataDir, "wright"));
+    old.prepare("INSERT INTO playbooks (slug, name, owning_agent, intent, status, version, priority, token_limit_per_day, created_at, updated_at) VALUES ('w', 'Wrap-up', 'wright', 'x', 'enabled', 1, 'normal', 50, 't', 't')").run();
+    old.prepare("INSERT INTO budget (day, agent, playbook, model, input_tokens) VALUES (?, 'wright', '1', 'haiku', 900)").run(DAY);
+    const before = readFileSync(agentSettingsPath(dataDir, "wright"), "utf8");
+    old.close();
+    store = new Store({ dataDir });
+    expect(savedChoice(store, WRIGHT)).toBeNull();
+    expect(savedChoice(store, { scope: "playbook", key: "1" })).toBeNull();
+    expect(budget().checkPlaybook(ask("start", 1))).toMatchObject({ admitted: false, reason: "playbook_daily_limit" });
+    expect(budget().check(ask())).toMatchObject({ admitted: false, reason: "agent_daily_limit" });
+    expect(budget().check(ask("resume"))).toMatchObject({ admitted: true });
+    expect(cards()).toEqual([]);
+    expect(readFileSync(agentSettingsPath(dataDir, "wright"), "utf8")).toBe(before);
   });
 
   it("starts now when the owner says so, and waits again after as much more", () => {

@@ -2426,6 +2426,8 @@ export interface BudgetLimitUsage {
   readonly sessions_running: number;
   /** `null` for a playbook (it has no sessions-at-once limit) and for an unset one. */
   readonly sessions_at_once: number | null;
+  /** D327: it is past its number and new work starts all the same. Absent otherwise. */
+  readonly goes_on?: true;
 }
 
 /** The per-account cap state with its reset times, as `GET /status` shows it. */

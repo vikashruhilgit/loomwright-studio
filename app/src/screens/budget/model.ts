@@ -144,7 +144,7 @@ export function percentOf(used: number, limit: number): number {
   return Math.min(100, Math.max(0, Math.round((count(used) / limit) * 100)));
 }
 
-/** One limit against today's use. At or past the limit is "at limit" (equality counts). */
+/** One limit against today's use. At or past the limit is "at limit" (equality counts), unless new work starts all the same (D327). */
 export interface LimitFigure {
   readonly tokens: number;
   /** `null`: the owner never set one. */
@@ -153,10 +153,10 @@ export interface LimitFigure {
   readonly atLimit: boolean;
 }
 
-export function limitFigure(tokens: number, limit: number | null): LimitFigure {
+export function limitFigure(tokens: number, limit: number | null, goesOn = false): LimitFigure {
   const used = count(tokens);
   if (limit === null || !Number.isFinite(limit)) return { tokens: used, limit: null, percent: 0, atLimit: false };
-  return { tokens: used, limit, percent: percentOf(used, limit), atLimit: used >= limit };
+  return { tokens: used, limit, percent: percentOf(used, limit), atLimit: used >= limit && !goesOn };
 }
 
 /** "61,900 of 100,000", or just the number when there is no limit. */
@@ -255,7 +255,7 @@ export function isEmptyUsage(usage: BudgetUsageResponse): boolean {
 
 /** The agents at their daily limit: their new sessions wait until midnight. */
 export function waitingAgents(usage: Pick<BudgetUsageResponse, "limits">): BudgetLimitUsage[] {
-  return agentLimits(usage).filter((l) => l.tokens_per_day !== null && count(l.tokens_today) >= l.tokens_per_day);
+  return agentLimits(usage).filter((l) => l.tokens_per_day !== null && count(l.tokens_today) >= l.tokens_per_day && l.goes_on !== true);
 }
 
 /** An agent's display name from the roster, else its id; both are kernel text, made inert. */

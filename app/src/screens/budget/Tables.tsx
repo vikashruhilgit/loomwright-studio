@@ -201,7 +201,7 @@ export function AgentTable({ limits, roster }: { readonly limits: readonly Budge
         </thead>
         <tbody>
           {limits.map((l, index) => {
-            const figure = limitFigure(l.tokens_today, l.tokens_per_day);
+            const figure = limitFigure(l.tokens_today, l.tokens_per_day, l.goes_on === true);
             const entry = roster?.find((a) => a.id === l.id);
             const name = agentName(l.id, roster);
             return (
@@ -268,7 +268,7 @@ export function PlaybookTable({
                   <span className="budget-cap budget-clip">{`${owner}${off ? (owner === "" ? "off" : " · off") : ""}`}</span>
                 </td>
                 <td>
-                  <LimitCell figure={limitFigure(l.tokens_today, l.tokens_per_day)} testId={IDS.playbookLimit} />
+                  <LimitCell figure={limitFigure(l.tokens_today, l.tokens_per_day, l.goes_on === true)} testId={IDS.playbookLimit} />
                 </td>
               </tr>
             );
