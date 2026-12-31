@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { placeHelpHold } from "../src/approvals/help-hold.js";
 import { holdApproval, liftApprovalHold } from "../src/approvals/hold.js";
@@ -83,7 +84,13 @@ async function coordinator(options: Pick<SessionManagerOptions, "relayCardAnswer
     // D82 links the run under the session's own checkout path, as the session row records it (resolved on macOS).
     .run(manager.getSession(handle.id)?.cwd ?? co, RUN, handle.id);
   const call = fakes.calls[0] as FakeCall;
-  return { gate: bashGate(call, co), session: handle.id, end: async () => { call.stream.end(); await handle.done; } };
+  const hook = call.options.hooks?.PreToolUse?.[0]?.hooks[0] as HookCallback;
+  /** The gate's answer to a Write of `path`. */
+  const write = async (path: string): Promise<string> => {
+    const input = { hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: path, content: "{}" }, tool_use_id: "toolu_w", session_id: "s", transcript_path: "/dev/null", cwd: co } as unknown as HookInput;
+    return ((await hook(input, "toolu_w", { signal: new AbortController().signal })) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason;
+  };
+  return { gate: bashGate(call, co), write, session: handle.id, end: async () => { call.stream.end(); await handle.done; } };
 }
 
 describe("one parallel wave of Loomwright 18.17.0's coordinator protocol, through the real session gate (D84)", () => {
@@ -363,6 +370,97 @@ describe("D140: a coordinator's lane-answer that carries a decided card's answer
     expect(relayed()).toEqual([]);
     expect((await gate(own)).permissionDecision).toBe("allow");
     await end();
+  });
+
+  describe("D330: no way of writing the call gets the owner's name past the gate", () => {
+    const parts = (l4: string) => ({ L: `bash ${lw}/scripts/automate-lanes.sh`, own: `--owner-command ${OWN} --answer 'Discard'`, q: `${l4} ${L4.tool_use_id}` });
+    const reasonOf = async (gate: (c: string) => Promise<{ permissionDecision: string; permissionDecisionReason: string }>, command: string): Promise<string> => {
+      const out = await gate(command);
+      return out.permissionDecision === "allow" ? "allow" : (out.permissionDecisionReason.split(":")[0] as string);
+    };
+
+    it("what the shell would fill in, chain or run from a file was never let through", async () => {
+      const { L, own, q } = parts(lane("L4", "awaiting_input"));
+      const { gate, end } = await coordinator();
+      const call = `${L} lane-answer ${q} ${own}`;
+      const meta = [`${call} --answered-by $W`, `${call} --answered-by "$W"`, `${call} --answered-by $(echo owner)`, `${call} --answered-by \`echo owner\``, `W=owner; ${call} --answered-by $W`, `for i in 1; do ${call} --answered-by owner; done`, `f() { ${call} --answered-by owner; }; f`, `( ${call} --answered-by owner )`];
+      for (const command of meta) expect(await reasonOf(gate, command), command).toBe("bash_shell_metacharacter");
+      const prefix = [`${call} --answered-by {owner,}`, `${call} --answered-by owne[r]`, `${call} --answered-by owne?`, `W=owner ${call} --answered-by owner`, `env ${call} --answered-by owner`, `bash ${co}/own.sh`, `bash own.sh`, `${co}/own.sh`, `bash -c "x"`, `source own.sh`];
+      for (const command of prefix) expect(await reasonOf(gate, command), command).toBe("bash_prefix_not_allowed");
+      // A phase session's answer: no form of it, whoever it names.
+      for (const script of ["automate-lanes.sh", "automate-helpers.sh"]) {
+        for (const rest of [`phase-answer ${q} ${own} --answered-by owner`, `"phase-answer" ${q} ${own}`]) expect(await reasonOf(gate, `bash ${lw}/scripts/${script} ${rest}`), rest).toBe("bash_prefix_not_allowed");
+      }
+      await end();
+    });
+
+    it("the words in another order, as another option's value, or in another letter case are read as Loomwright reads them", async () => {
+      const l4 = lane("L4", "awaiting_input");
+      const { L, own, q } = parts(l4);
+      const { gate, end } = await coordinator();
+      const claims = [
+        `${L} lane-answer --answered-by owner ${q} ${own}`,
+        `${L} lane-answer ${l4} --answered-by owner ${L4.tool_use_id} ${own}`,
+        `echo '{"answers": {"0": "Discard"}}' | ${L} lane-answer --answered-by owner ${q} --owner-command ${OWN}`,
+        `${L} lane-answer ${q} ${own} --answered-by owner --via --deliver-pending`,
+        `${L} lane-answer ${q} ${own} --answered-by owner --note-file --answered-by`,
+        `${L} lane-answer ${q} ${own} --answered-by Owner`,
+        `${L} lane-answer ${q} ${own} --answered-by 'OWNER '`,
+        `${L} lane-answer ../loomwright-lanes/${RUN}/L4 ${L4.tool_use_id} ${own} --answered-by owner`,
+        `${L} lane-answer ${l4}/. ${L4.tool_use_id} ${own} --answered-by owner`,
+        `${L} lane-answer ${l4.replace(/L4$/, "l4")} ${L4.tool_use_id} ${own} --answered-by owner`,
+        // A lane of no open run Studio knows.
+        `${L} lane-answer ${l4.replace(/L4$/, "L5")} ${L4.tool_use_id} ${own} --answered-by owner`,
+      ];
+      for (const command of claims) expect(await reasonOf(gate, command), command).toBe("not_the_owners_answer");
+      expect(relayed()).toEqual([]);
+      // The same orders without the owner's name still run, each recorded as the session's own.
+      expect(await reasonOf(gate, `${L} lane-answer --via studio ${q} ${own}`)).toBe("allow");
+      expect(await reasonOf(gate, `${L} lane-answer ${q} ${own} --answered-by --deliver-pending`)).toBe("allow");
+      expect(relayed().map((r) => [r.lane, r.label])).toEqual([["L4", "Discard"], ["L4", "Discard"]]);
+      await end();
+    });
+
+    it("a call Studio can't read is refused and told to write it out", async () => {
+      const l4 = lane("L4", "awaiting_input");
+      const { L, own, q } = parts(l4);
+      const { gate, end } = await coordinator();
+      for (const command of [`${L} lane-answer`, `${L} lane-answer ${l4} ${own}`, `${L} lane-answer ${q} ${own} --new-option x`, `${L} lane-answer ${q} more ${own}`, `${L} lane-answer ${q} ${own} --answered-by`]) {
+        const out = await gate(command);
+        expect(out.permissionDecision, command).toBe("deny");
+        expect(out.permissionDecisionReason, command).toMatch(/^lane_answer_unread: .*Write it out in full/);
+      }
+      expect(relayed()).toEqual([]);
+      expect(await reasonOf(gate, `${L} lane-answer --deliver-pending ${l4} --owner-command ${OWN}`)).toBe("allow");
+      await end();
+    });
+
+    it("an answer held for the owner is held in any order too", async () => {
+      const l4 = lane("L4", "awaiting_input");
+      const { L, own, q } = parts(l4);
+      const { gate, end } = await coordinator();
+      const laneRun = store.prepare("SELECT id FROM lane_runs WHERE parent_run_id = ?").pluck().get(RUN) as number;
+      const question = { question: L4.question, header: L4.header, multiSelect: false, options: [{ label: "Save", description: "" }, { label: "Discard", description: "" }] };
+      const { id } = requestApproval(store, { agent: "kernel", sessionId: null, action: "Lane L4 asks", payload: { ...questionPayload([question]), source: LANE_QUESTION_CARD_SOURCE, lane_run: laneRun, parent_run_id: RUN, lane: "L4", tool_use_id: L4.tool_use_id }, source: "tool" }, new Date());
+      holdApproval(store, { id }, new Date());
+      for (const command of [`${L} lane-answer ${q} ${own}`, `${L} lane-answer --via studio ${q} ${own}`, `${L} lane-answer ../loomwright-lanes/${RUN}/L4 ${L4.tool_use_id} ${own}`]) {
+        expect(await reasonOf(gate, command), command).toBe("owner_hold");
+      }
+      await end();
+    });
+
+    it("the files Loomwright keeps an answer in are Loomwright's to write", async () => {
+      const l4 = lane("L4", "awaiting_input");
+      const { write, end } = await coordinator();
+      const automate = join(co, ".supervisor", "automate");
+      for (const path of [join(l4, ".supervisor/inbox/answers", `${L4.tool_use_id}.json`), join(l4, ".Supervisor/Inbox/Answers/x.json"), join(automate, "r.phase/drain/inbox/answers/x.json"), join(automate, `${RUN}.L4.answer-pending.json`)]) {
+        expect(await write(path), path).toMatch(/^loomwright_run_state/);
+      }
+      // `--answers-file`'s own file, and a project folder of the same name, stay the session's.
+      expect(await write(join(co, ".supervisor/answers/L4.json"))).toBe("tool_allowed");
+      expect(await write(join(co, "src/inbox/answers/x.json"))).toBe("tool_allowed");
+      await end();
+    });
   });
 
   it("a lane-answer with a label no decided card gave is the session's own choice: it runs and is credited to its agent", async () => {

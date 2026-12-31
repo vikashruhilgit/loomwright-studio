@@ -460,10 +460,11 @@ export function runGateView(command: string): RunGateView | undefined {
  * the phase result hand-offs the driver's prompts ask a phase to write
  * (`<run_id>.launch-pad-result.md`, `.supervisor-result.md`,
  * `.review-heal-result.md`: names ending `-result.md`), which carry a phase's
- * report, not the run's gate inputs.
+ * report, not the run's gate inputs. D330: and an answer Loomwright keeps
+ * (`<run_id>.<lane>.answer-pending.json`), which says who gave it.
  */
 function isLoomwrightRunStateName(name: string): boolean {
-  return (name.endsWith(".md") && !name.endsWith("-result.md")) || name.endsWith(".next-step.json");
+  return (name.endsWith(".md") && !name.endsWith("-result.md")) || name.endsWith(".next-step.json") || name.endsWith(".answer-pending.json");
 }
 
 /** The path segments `/.supervisor/automate/` (case-folded: APFS compares case-insensitively by default). */
@@ -471,7 +472,8 @@ const RUN_STATE_DIR = [".supervisor", "automate"] as const;
 
 /**
  * Whether a Write, Edit or NotebookEdit call's path is a run-state file:
- * `…/.supervisor/automate/<name>` with `isLoomwrightRunStateName(name)`, after
+ * `…/.supervisor/automate/<name>` with `isLoomwrightRunStateName(name)`, or an
+ * answer in an inbox under `.supervisor` (`…/inbox/answers/<name>`), after
  * `..` is applied (a relative path is read from a root, so its own segments
  * decide). Literal: a tool's path is never shell-expanded. Honest limit: the
  * path text is read, not the file system, so a symlink elsewhere that points
@@ -486,6 +488,8 @@ function writesLoomwrightRunState(toolName: string, toolInput: unknown): boolean
   if (typeof raw !== "string" || raw === "") return false;
   const segs = resolve("/", raw.toLowerCase()).split("/").filter((s) => s !== "");
   const n = segs.length;
+  // D330: an answer Loomwright handed over (a lane's, or a phase's under `.supervisor/automate/`) says who gave it.
+  if (n >= 4 && segs[n - 3] === "inbox" && segs[n - 2] === "answers" && segs.slice(0, n - 3).includes(RUN_STATE_DIR[0])) return true;
   return n >= 3 && segs[n - 3] === RUN_STATE_DIR[0] && segs[n - 2] === RUN_STATE_DIR[1] && isLoomwrightRunStateName(segs[n - 1] as string);
 }
 

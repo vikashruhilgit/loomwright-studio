@@ -75,7 +75,7 @@ import { talkVerdict } from "./talk-hold.js";
 import { turnActed } from "./turn-acted.js";
 import { ALWAYS_HELD_TOOLS, CALENDAR_READ_TOOLS, EMAIL_DRAFT_TOOL, EMAIL_READ_TOOLS, EMAIL_SEND_TOOL, GITHUB_WRITE_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecision, ToolDecisionReason } from "./policy.js";
-import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, ownerClaimDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
+import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, ownerClaimDenial, recordLaneAnswerRelay, relayedCardOf, unreadLaneAnswerDenial } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
 import { holdCode, holdText } from "../approvals/hold.js";
@@ -180,7 +180,7 @@ function toolDecisionPayload(
 class OwnerHoldDeny extends Error {}
 
 /** The gate-local `tool_decision` reasons, beside the public `ToolDecisionReason` (`policy.ts`). */
-type GateReason = ToolDecisionReason | "kernel_gate_error" | "limit_stop" | "dry_run" | "held_refused" | "owner_hold" | "owner_help" | "not_the_owners_answer" | "kernel_step" | "kernel_relay" | "talk_yes" | "talk_read_back" | "talk_needs_typing";
+type GateReason = ToolDecisionReason | "kernel_gate_error" | "limit_stop" | "dry_run" | "held_refused" | "owner_hold" | "owner_help" | "not_the_owners_answer" | "lane_answer_unread" | "kernel_step" | "kernel_relay" | "talk_yes" | "talk_read_back" | "talk_needs_typing";
 // D94 adds `not_gated`, recorded outside the gate (`#trackToolCalls`) for a call the CLI never asked the gate about.
 
 /**
@@ -4055,7 +4055,15 @@ export class SessionManager {
           }
           // D90: a session's own `lane-answer` on a lane question held for the owner is the owner's, never the session's.
           // D206: a question only a help hold covers is refused `owner_help`: that hold ends.
-          relay = d.decision === "allow" && command !== undefined ? laneAnswerRelayOf(this.#store, command) : undefined;
+          relay = d.decision === "allow" && command !== undefined ? laneAnswerRelayOf(this.#store, command, input.cwd) : undefined;
+          // D330: one Studio can't read is refused: none of the checks below could be asked of it.
+          const unread = d.decision === "allow" && command !== undefined && relay === undefined ? unreadLaneAnswerDenial(this.#store, command, input.cwd) : undefined;
+          if (unread !== undefined) {
+            decision = "deny";
+            reason = unread.startsWith("lane_answer_unread") ? "lane_answer_unread" : "not_the_owners_answer";
+            refusal = unread;
+            throw new OwnerHoldDeny();
+          }
           if (relay?.held !== undefined) {
             decision = "deny";
             reason = holdCode(this.#store, relay.held);
@@ -4282,7 +4290,7 @@ export class SessionManager {
           permissionDecisionReason:
             reason === "dry_run"
               ? DRY_RUN_DENY_MESSAGE
-              : reason === "held_refused" || reason === "owner_hold" || reason === "owner_help" || reason === "not_the_owners_answer" || reason === "kernel_step" || reason === "kernel_relay" || reason === "read_scope" || reason === "talk_read_back" || reason === "talk_needs_typing"
+              : reason === "held_refused" || reason === "owner_hold" || reason === "owner_help" || reason === "not_the_owners_answer" || reason === "lane_answer_unread" || reason === "kernel_step" || reason === "kernel_relay" || reason === "read_scope" || reason === "talk_read_back" || reason === "talk_needs_typing"
                 ? (refusal ?? reason)
                 : reason === "agent_boundary" && category !== undefined
                   ? boundaryDenyReason(category)
