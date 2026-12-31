@@ -1,4 +1,4 @@
-// "Stay signed in" (D317): the question that comes by itself after a sign-in, and the same for the page in front in the box under the
+// "Stay signed in" (D325): the question that comes by itself after a sign-in, and the same for the page in front in the box under the
 // key. Both do the same, and say the same of what it brings along.
 //
 // That somebody signed in is a guess, which a page can bring about for itself. So all that is said is the host of the page's own

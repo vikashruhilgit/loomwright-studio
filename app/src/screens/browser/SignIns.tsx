@@ -1,5 +1,5 @@
 // The key beside the address, and what it opens: whether the owner stays signed in to the page in front, and every site where they do, each
-// to open or to sign out of (D317).
+// to open or to sign out of (D325).
 //
 // Locked, it says so and nothing more: no name, and not how many there are. A site's name is the host of its address, never its title.
 import { useCallback, useEffect, useRef, useState } from "react";

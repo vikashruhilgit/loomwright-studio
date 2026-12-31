@@ -12,7 +12,7 @@ const READ_MS = 3_000;
 
 const NONE: KeptTabsState = Object.freeze({ ready: false, saved: false, locked: true, waiting: 0, sites: [] });
 
-/** Where a pop-up belongs: to a tab, by its number, or to the list under the key (D317). */
+/** Where a pop-up belongs: to a tab, by its number, or to the list under the key (D325). */
 export const LIST = "list";
 export type Place = number | typeof LIST;
 

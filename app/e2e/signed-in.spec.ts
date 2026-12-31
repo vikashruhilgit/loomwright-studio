@@ -134,7 +134,7 @@ const lockedFile = (): boolean => files().some((entry) => entry.name === "signed
 /** Runs a script in the tab's page, as by the owner's hand. */
 const inPage = <T>(address: string, code: string): Promise<T> => studio().evaluate(({ webContents }, [at, script]) => webContents.getAllWebContents().find((c) => c.getURL() === at)?.executeJavaScript(script, true) as never, [address, code] as const);
 
-/** The key beside the address, the list it opens (D317), and the sidebar's line. */
+/** The key beside the address, the list it opens (D325), and the sidebar's line. */
 const key = (window: Page) => window.getByRole("button", { name: /^Sign-ins(, locked)?$/ });
 const list = (window: Page) => window.getByTestId("sign-ins");
 const unlockLine = (window: Page) => window.getByRole("button", { name: "Sign-ins, locked. Unlock" });

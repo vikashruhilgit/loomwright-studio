@@ -1,4 +1,4 @@
-# The key beside the address, and the list of kept sign-ins (D317)
+# The key beside the address, and the list of kept sign-ins (D325)
 
 Drawn from the real components with made-up sites. They follow the pictures the owner approved on 2026-12-31. Beyond those: "Sign out of everything…" also while they are locked, the line that says that signing out closes tabs, and the lines that say what staying signed in brings along.
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Noticing that somebody has signed in (D317), on a stand-in page. In a real one: `e2e/signed-in.spec.ts`.
+// Noticing that somebody has signed in (D325), on a stand-in page. In a real one: `e2e/signed-in.spec.ts`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IN_PASSWORD_SCRIPT, STILL_ASKS_SCRIPT, createSignInHints } from "./sign-in-hint";
 

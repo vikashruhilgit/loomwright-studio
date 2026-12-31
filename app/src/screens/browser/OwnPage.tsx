@@ -11,13 +11,14 @@ import { Button } from "../../components/Button/Button";
 import { Glyph } from "../../components/Glyph";
 import { AskWright } from "./AskWright";
 import { HeldPage, HoldButtons } from "./HeldPage";
+import { useHeld } from "./held";
 import { EyeButton } from "./EyePopup";
 import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
 import { KeyButton, SignInsBox } from "./SignIns";
 import { StayOffer, hostOf } from "./StaySignedIn";
 import { anyKept, useKeptTabs } from "./kept-tabs";
 import { ROOM, setShown, useWidth, useZoom } from "./page-width";
-import { ENGINE_NAMES, act, shownAddress, tabName, troubleText } from "./own-tabs";
+import { ENGINE_NAMES, act, shownAddress, tabName, troubleText, useOwnTabs } from "./own-tabs";
 
 const LOOK_EVERY_MS = 100;
 /** How far apart the points are that are looked at for something over the page. Nothing Studio lays there is smaller. */
@@ -39,20 +40,28 @@ export function placeOf(box: Element): WindowPlace | null {
 export function coverOf(box: Element, { x, y, width, height }: WindowPlace, messages = true): PageCover {
   if (modalOpen() || document.querySelector(".cp-overlay") !== null) return "dialog";
   if (document.querySelector(`${TIPS}:hover`) !== null || (document.hasFocus() && document.querySelector(`${TIPS}:focus-visible`) !== null)) return "over";
+  return laidOver(box, { x, y, width, height }, messages) ? "over" : "none";
+}
+/** Whether something of Studio's lies over this place. `box`: the page's own, which is there to be seen through. */
+export function laidOver(box: Element, { x, y, width, height }: WindowPlace, messages = true): boolean {
   const last = { x: x + width - 2, y: y + height - 2 };
   for (let down = y + 2; ; down = Math.min(down + STEP.y, last.y)) {
     for (let right = x + 2; ; right = Math.min(right + STEP.x, last.x)) {
       const top = document.elementFromPoint(right, down);
-      if (top !== null && !box.contains(top) && !top.contains(box) && (messages || top.closest(".toast-stack") === null)) return "over";
+      if (top !== null && !box.contains(top) && !top.contains(box) && (messages || top.closest(".toast-stack") === null)) return true;
       if (right >= last.x) break;
     }
-    if (down >= last.y) return "none";
+    if (down >= last.y) return false;
   }
 }
 
 /** The empty box, and the page in it. `there`: the page is, so the box is see-through. */
 function PageBox({ api, tab }: { readonly api: StudioBridge; readonly tab: number }) {
   const box = useRef<HTMLDivElement>(null);
+  /** Where Find's box lies over it. */
+  const { find } = useOwnTabs(api);
+  const findAt = useRef(find);
+  findAt.current = find;
   const [there, setThere] = useState(false);
   const { points } = useWidth(api, tab);
   const zoom = useZoom(api);
@@ -80,10 +89,12 @@ function PageBox({ api, tab }: { readonly api: StudioBridge; readonly tab: numbe
       const said = messages();
       if (found !== "over" || said.length === 0 || said.some((m) => pressed?.has(m) !== true || m.querySelector('[data-state="failed"]') !== null)) pressed = undefined;
       const cover = pressed === undefined || place === null ? found : coverOf(el, place, false);
-      const now = JSON.stringify([place, cover]);
+      // Find's box stays in use under a message or a tip that lies elsewhere. In a narrow page it can stand beside it, and be covered alone.
+      const free = cover === "dialog" || findAt.current === undefined ? undefined : !laidOver(el, findAt.current);
+      const now = JSON.stringify([place, cover, free]);
       if (now === last) return;
       last = now;
-      own.place(place, cover).then(
+      (free === undefined ? own.place(place, cover) : own.place(place, cover, undefined, free)).then(
         (is) => void (last === now && !over && setThere(is)),
         // Asked again at the next look.
         () => void (last === now && (last = undefined)),
@@ -353,6 +364,10 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
     setListIn(undefined);
     if (back) (key.current ?? document.querySelector<HTMLElement>(".page-more"))?.focus();
   }, []);
+  // A page held still is a picture.
+  const { tool } = useHeld(api, id, tab.address);
+  const canFind = tab.page && !instead && tool === undefined;
+  useEffect(() => (canFind ? commandRegistry.register("browser-find", [{ id: "browser.find", title: "Find in this page", group: "Browser", shortcut: "⌘F", run: () => act(api, { do: "find", tab: id }) }]) : undefined), [api, canFind, id]);
   return (
     <header className="browser-row own-row" data-testid="own-row">
       <h1 className="vh">Browser</h1>
@@ -382,7 +397,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       {instead ? null : <WidthChip api={api} tab={tab} />}
       <HoldButtons key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
-      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} signIns={some && inMenu ? { locked, open: () => setListIn(id) } : undefined} />}
+      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} onFind={canFind ? () => act(api, { do: "find", tab: id }) : undefined} signIns={some && inMenu ? { locked, open: () => setListIn(id) } : undefined} />}
       {talk}
     </header>
   );

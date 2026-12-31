@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// "Stay signed in" (D317): under the key for the page in front, and the question that comes by itself.
+// "Stay signed in" (D325): under the key for the page in front, and the question that comes by itself.
 import { act as acts, cleanup, fireEvent, render, screen as page, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeptTabsAction, KeptTabsAnswer, KeptTabsLock, KeptTabsState, KeptTabsWhy, OwnTab, OwnTabsAction, OwnTabsState, StudioBridge } from "../../api/contract";

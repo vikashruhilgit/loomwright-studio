@@ -389,7 +389,7 @@
 .eye-all:hover {
   text-decoration: underline;
 }
-/* The key beside the address, and the list of sign-ins under it (D317). */
+/* The key beside the address, and the list of sign-ins under it (D325). */
 .key-button {
   position: relative;
   background: var(--accent-soft);
@@ -1200,6 +1200,12 @@ textarea.ask-question {
 }
 .page-menu-act[aria-disabled] {
   color: var(--ink-disabled);
+}
+.page-menu-act kbd {
+  float: right;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 12px;
 }
 .page-zoom {
   display: flex;

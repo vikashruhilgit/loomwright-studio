@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The key beside the address, the list it opens, and the sidebar's line (D317).
+// The key beside the address, the list it opens, and the sidebar's line (D325).
 import { act as acts, cleanup, fireEvent, render, screen as page, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeptTabsAction, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnTab, OwnTabsState, StudioBridge } from "../../api/contract";

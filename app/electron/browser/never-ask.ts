@@ -1,4 +1,4 @@
-// The sites where Studio doesn't ask whether the owner wants to stay signed in (D317), because they said "Never for this site".
+// The sites where Studio doesn't ask whether the owner wants to stay signed in (D325), because they said "Never for this site".
 //
 // - The list tells where the owner has accounts. So it is never on the disk as it is, but encrypted with a key in the computer's own
 //   key store, and it goes to no log and not to the kernel. The key store isn't touched before there is a list.

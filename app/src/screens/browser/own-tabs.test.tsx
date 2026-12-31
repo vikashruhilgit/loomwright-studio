@@ -145,7 +145,7 @@ describe("the row", () => {
   it("the tab's commands are there only while the owner's tab is open", () => {
     draw({ tabs: [BOATS], open: 1 });
     const ids = (): string[] => commandRegistry.list().map((c) => c.id).filter((id) => id.startsWith("browser."));
-    expect(ids().sort()).toEqual(["browser.address", "browser.close-tab", "browser.new-tab", "browser.reload"]);
+    expect(ids().sort()).toEqual(["browser.address", "browser.close-tab", "browser.find", "browser.new-tab", "browser.reload"]);
     acts(() => tell({ tabs: [BOATS], open: null }));
     expect(ids()).toEqual(["browser.new-tab"]);
   });

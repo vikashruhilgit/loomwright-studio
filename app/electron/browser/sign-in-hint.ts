@@ -1,4 +1,4 @@
-// Whether the owner has just signed in somewhere in an ordinary tab, so that Studio can ask if they want to stay signed in (D317).
+// Whether the owner has just signed in somewhere in an ordinary tab, so that Studio can ask if they want to stay signed in (D325).
 //
 // - A guess and no more. It keeps nothing, opens nothing and asks no finger: all that comes of it is a question with the site's name.
 // - The page is asked two things, each answered with yes or no: whether the keyboard is in a password field, and whether such a field or

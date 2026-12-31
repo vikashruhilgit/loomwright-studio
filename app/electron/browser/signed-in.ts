@@ -94,7 +94,7 @@ export interface SignedInSites {
   mayFollow(from: string, to: string, byLink: boolean): boolean;
   /** The owner says "I'm signed in" in this ordinary tab. Its site moves to the kept store with all its tabs, and is saved. `host`: the one the owner was shown when they said it. */
   keep(tab: number, host?: string): Promise<KeepAnswer>;
-  /** Whether Studio may ask by itself if the owner wants to stay signed in at this address (D317). Asks nobody. While they are locked it can't know that the site is already kept. */
+  /** Whether Studio may ask by itself if the owner wants to stay signed in at this address (D325). Asks nobody. While they are locked it can't know that the site is already kept. */
   mayAsk(address: string): Promise<boolean>;
   /** The owner says whether Studio asks about the site of this ordinary tab. False if that didn't work, or holds only until Studio quits. */
   ask(tab: number, host: string, again: boolean): Promise<boolean>;
