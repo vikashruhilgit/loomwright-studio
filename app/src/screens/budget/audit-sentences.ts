@@ -822,6 +822,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `A kernel run step${withText(g("run_id"), " of run ")} was still running after the kernel tried to stop it; the kernel keeps trying.`;
   },
+  // D322: `{count, older_than_days, steps}`.
+  run_step_folders_removed: (p) => {
+    const g = reader(p);
+    const one = fields(p).count === 1;
+    return `Studio removed the ${one ? "folder of a run step that" : `folders of ${g("count") ?? "some"} run steps that`} ended more than ${g("older_than_days") ?? "14"} days ago.`;
+  },
   run_step_settled: (p) => {
     const f = fields(p);
     const g = reader(p);
