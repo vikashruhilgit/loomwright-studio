@@ -710,6 +710,7 @@ describe("every requestApproval call site maps to a known card kind (§4.6)", ()
     "automate/escalation-card.ts": ["manager_escalation"],
     "sessions/manager.ts": ["owner_question"],
     // The rail's hold (`holdOrUseGrant` → `insertApproval`): any rail-held tool.
+    "budget/token-limits.ts": ["limit_stop"],
     "approvals/store.ts": ["rail_call", "playbook_enable", "crew_grant"],
   };
 
@@ -749,6 +750,7 @@ describe("every requestApproval call site maps to a known card kind (§4.6)", ()
       "browser/model-question.ts": [cardKindOf(view({ source: "browser-model", task: "t" }, null), "tool")],
       "sessions/step-loop.ts": [cardKindOf(view({ source: "run-step-loop", lane_run: 1, parent_run_id: "r", first_step: "s" }, null), "tool")],
       "sessions/run-login.ts": [cardKindOf(view({ source: "run-login", provider: "cli-login", session: 1 }, null), "tool")],
+      "budget/token-limits.ts": [cardKindOf(view({ source: "limit-stop", scope: "agent", key: "wright", limit: 1, used: 5 }, null), "tool")],
       "automate/escalation-card.ts": [cardKindOf(view({ source: "manager-escalation", run_id: "r", target: { kind: "stop", session: 1 } }, null), "tool")],
       "sessions/manager.ts": [cardKindOf(view(questionPayload([Q("q?", "H", ["a", "b"])]), s), "rail")],
       "approvals/store.ts": [

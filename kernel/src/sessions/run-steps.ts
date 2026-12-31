@@ -41,8 +41,9 @@
 // `WAKE_NOTE_LINE_MAX` and wrapped as data (`stepWakeNote`). And a wave-build Loomwright refused because another kernel
 // step of the run holds its lock settles `duplicate` with no wake: that other step's end reports the build.
 
+import { openRunFile, readRunText } from "../fence/read-plain.js";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, fstatSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readSync, fstatSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
@@ -116,8 +117,8 @@ export interface RunStepRequest {
   readonly env: NodeJS.ProcessEnv;
 }
 
-/** D235: puts the notes about what the fence would refuse around a step, or `undefined` to start it as it is. */
-export type NoteStep = (command: { readonly command: string; readonly args: readonly string[] }, at: { readonly sessionId: number; readonly cwd: string }) => { readonly command: string; readonly args: readonly string[] } | undefined;
+/** Puts the project's box around a step (D321), or on a Mac the notes about what the fence would refuse (D235); `undefined` starts it as it is. */
+export type NoteStep = (command: { readonly command: string; readonly args: readonly string[] }, at: { readonly sessionId: number; readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly dir: string }) => { readonly command: string; readonly args: readonly string[]; readonly from?: string } | undefined;
 
 /** The process side of a step, injected by the tests. */
 export interface RunStepProcs {
@@ -149,8 +150,9 @@ export async function startRunStep(store: Store, request: RunStepRequest, now: D
   let pid: number;
   try {
     const plain = { command: "/bin/bash", args: ["-c", WRAPPER, "run-step", request.command, exit] };
-    const noted = note?.(plain, { sessionId: request.sessionId, cwd: request.cwd }) ?? plain;
-    pid = procs.spawnDetached(noted.args, request.cwd, request.env, fd, noted.command);
+    const noted = note?.(plain, { sessionId: request.sessionId, cwd: request.cwd, env: request.env, dir }) ?? { ...plain, from: undefined };
+    // A box is entered from elsewhere: the folder may be only in there.
+    pid = procs.spawnDetached(noted.args, noted.from ?? request.cwd, request.env, fd, noted.command);
   } finally {
     closeSync(fd);
   }
@@ -242,7 +244,7 @@ export function runStepsOfSession(store: Store, sessionId: number): { readonly s
 export function lastOutputLine(path: string, max = 300): string | null {
   let fd: number | undefined;
   try {
-    fd = openSync(path, "r");
+    fd = openRunFile(path);
     const size = fstatSync(fd).size;
     const len = Math.min(size, 8192);
     const buf = Buffer.alloc(len);
@@ -258,7 +260,7 @@ export function lastOutputLine(path: string, max = 300): string | null {
 
 function readExit(path: string): number | undefined {
   try {
-    const t = readFileSync(path, "utf8").trim();
+    const t = readRunText(path).trim();
     return /^\d{1,3}$/.test(t) ? Number(t) : undefined;
   } catch {
     return undefined;
@@ -493,7 +495,7 @@ const LANE_EVENT_LINES: readonly RegExp[] = Object.freeze([/^lane-wait: state L\
 function onlyLaneEvents(output: string): boolean {
   let text: string;
   try {
-    text = readFileSync(output, "utf8").slice(-65_536);
+    text = readRunText(output).slice(-65_536);
   } catch {
     return false;
   }

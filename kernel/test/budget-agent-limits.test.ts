@@ -12,6 +12,7 @@
 // is what is under test) on the fake spawner/query (session-fakes.ts), with
 // no contributions and a test `wakeup` handler standing in for whatever
 // starts the session: never the real SDK, a model or the network.
+import { saveChoice } from "../src/budget/token-limits.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -223,6 +224,8 @@ describe("per-agent limits from settings, at admission (Budget with agentLimitsF
       { agent: "mason", name: "Mason digest", intent: "Summarise.", trigger: { kind: "cron", spec: "0 0 1 1 *", tz: "UTC" }, model: "m", token_limit: 1_000 },
       env.clock.at,
     ).playbook;
+    // D327: a new number starts at telling the owner; this one waits.
+    saveChoice(env.store, { scope: "playbook", key: String(p.id) }, "wait", START);
     insertSession(env.store, { agent: "mason", status: "running" });
     const b = budget();
     const fire = { ...request(), playbook: p.id };

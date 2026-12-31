@@ -14,6 +14,9 @@ export const counted = (n: number, one: string, many = `${one}s`): string => `${
 /** "a", "a and b", "a, b and c". */
 export const listed = (words: readonly string[]): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
+/** The files in `items`: a dependency folder that Loomwright gives as one change counts as all of its files. */
+export const filesIn = (items: readonly Item[]): number => items.reduce((n, { change: c }) => n + (c.files ?? 1), 0);
+
 // ---- groups --------------------------------------------------------------------------------------------------------
 
 export interface SetupGroup {
@@ -53,9 +56,9 @@ export function sharedGroups(read: ApprovedSetupOpenResponse, first: boolean): S
   const name = `Loomwright${version === undefined ? "" : ` ${printable(version)}`}`;
   const published = loomwright === undefined || read.published === null ? [] : [read.published ? `${name} matches its published release.` : `${name} is not the same as its published release.`];
   return [
-    { id: "mine", title: "Your own instructions", side: counted(mine.length, "file"), notes: [], items: mine },
-    { id: "skills", title: "Your skills, commands and agents", side: counted(skills.length, "file"), notes: [], items: skills },
-    { id: "plugins", title: "Plugins", side: own.length === 0 ? counted(plugins.length, "file") : counted(own.length, "plugin"), notes: published, items: [...plugins].sort((a, b) => Number(a.change.kind === "instruction") - Number(b.change.kind === "instruction")) },
+    { id: "mine", title: "Your own instructions", side: counted(filesIn(mine), "file"), notes: [], items: mine },
+    { id: "skills", title: "Your skills, commands and agents", side: counted(filesIn(skills), "file"), notes: [], items: skills },
+    { id: "plugins", title: "Plugins", side: own.length === 0 ? counted(filesIn(plugins), "file") : counted(own.length, "plugin"), notes: published, items: [...plugins].sort((a, b) => Number(a.change.kind === "instruction") - Number(b.change.kind === "instruction")) },
     { id: "running", title: "Connected tools and automatic commands", side, notes: [], items: running },
   ].flatMap((g) => (g.items.length === 0 ? [] : [{ ...g, first }]));
 }
@@ -65,7 +68,7 @@ export function projectGroup(read: ApprovedSetupOpenResponse, first: boolean): S
   const items = itemsOf(read);
   const files = items.filter((i) => i.change.kind === "instruction").length;
   const merged = first ? 0 : (read.review.counts.via_git ?? 0);
-  const side = read.review.state === "unreadable" || read.review.state === "not_supported" ? "couldn't be read" : items.length === 0 ? "nothing to approve" : files === items.length ? counted(files, "file") : counted(items.length, "file or entry", "files and entries");
+  const side = read.review.state === "unreadable" || read.review.state === "not_supported" ? "couldn't be read" : items.length === 0 ? "nothing to approve" : files === items.length ? counted(filesIn(items), "file") : counted(filesIn(items), "file or entry", "files and entries");
   return {
     id: `project:${read.workspace_id}`,
     title: printable(read.project ?? ""),
@@ -207,7 +210,7 @@ export function leftovers(read: ApprovedSetupOpenResponse): Leftover[] {
   const found = new Map<string, number>();
   for (const { change: c } of itemsOf(read)) {
     const folder = c.kind === "instruction" ? LEFTOVER_IN.exec(changeName(c))?.[1] : undefined;
-    if (folder !== undefined) found.set(folder, (found.get(folder) ?? 0) + 1);
+    if (folder !== undefined) found.set(folder, (found.get(folder) ?? 0) + (c.files ?? 1));
   }
   return [...found].map(([folder, files]) => ({ folder, files })).filter((l) => l.files > FOLD_OVER);
 }

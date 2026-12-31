@@ -40,7 +40,8 @@
 //
 // Runs off the due-work tick (never awaited), one pass at a time per store.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { appendEvent } from "../loop/internal.js";
@@ -71,7 +72,7 @@ export function autoResumeScriptOf(installPath: string): string {
 /** The install's own `X.Y.Z` (`.claude-plugin/plugin.json`, the version the script itself reads), or `undefined`. */
 export function installedVersionAt(installPath: string): string | undefined {
   try {
-    const v = (JSON.parse(readFileSync(join(installPath, ".claude-plugin", "plugin.json"), "utf8")) as { version?: unknown }).version;
+    const v = (JSON.parse(readRunText(join(installPath, ".claude-plugin", "plugin.json"))) as { version?: unknown }).version;
     return typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v) ? v : undefined;
   } catch {
     return undefined;

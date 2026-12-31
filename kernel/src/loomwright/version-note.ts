@@ -36,8 +36,9 @@
 // Imports only `node:*`, its siblings, `../notifications/record.js` (and,
 // through it, `../loop/internal.js`) and type-level kernel modules: never the
 // Agent SDK (the `studio` CLI loads `loomwright/index.ts`).
+import { openRunFile } from "../fence/read-plain.js";
 import { randomBytes } from "node:crypto";
-import { closeSync, fstatSync, linkSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, linkSync, mkdirSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { DueWorkContext, LoomwrightInstallSettings } from "../loop/types.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
@@ -810,7 +811,7 @@ function startsWithMarkerLine(path: string, marker: string): boolean {
 function firstLineOf(path: string, maxBytes: number): string | undefined {
   let fd: number;
   try {
-    fd = openSync(path, "r");
+    fd = openRunFile(path);
   } catch {
     return undefined;
   }

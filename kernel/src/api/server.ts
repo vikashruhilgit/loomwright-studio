@@ -22,6 +22,8 @@ import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView }
 import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
 import { isRunQueueWrite } from "../automate/run-queue.js";
 import { isLaneWatchdogWrite } from "../loomwright/lane-watchdog.js";
+import { isTokenLimitWrite } from "../budget/token-limits.js";
+import { isPlaybookSet } from "../playbooks/drafts.js";
 import { isUsageChecksWrite } from "../budget/usage-checks.js";
 import { isCapReadWrite } from "../budget/cap-read.js";
 import { isWakeStopWrite } from "../loomwright/wake-stop.js";
@@ -180,6 +182,8 @@ export interface ApiServerOptions {
   readonly token: string;
   /** Default 0: an OS-assigned port. */
   readonly port?: number;
+  /** D321: a port that is already open, by its number among this process's files. Studio's Linux opens it as root. */
+  readonly openPort?: number;
   /**
    * Contributed routes, as merged by `mergeContributions` (collisions already
    * refused; each names its contribution as `owner`), matched after the
@@ -864,6 +868,17 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       send(res, 403, { error: "session_refused", message: "the usage checks are the owner's: a session can't set them or act on an alert (Wright may propose values)" });
       return;
     }
+    if (isTokenLimitWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D327: a session never lets itself go on past a limit, changes what one does, or takes a suggested number.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a token limit is the owner's: a session can't change it, what it does or its stop" });
+      return;
+    }
+    if (isPlaybookSet(req.method, path) && seenClientOf(req.headers) === "session") {
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a playbook's values set here are the owner's: a session can't set them (kernel_playbook_update proposes one)" });
+      return;
+    }
     if (isCapReadWrite(req.method, path) && seenClientOf(req.headers) === "session") {
       // D166: a usage read spends the owner's limit, so only the owner starts one.
       req.resume();
@@ -1325,10 +1340,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
   await new Promise<void>((resolve, reject) => {
     const onError = (err: Error): void => reject(err);
     server.once("error", onError);
-    server.listen(options.port ?? 0, API_HOST, () => {
+    const up = (): void => {
       server.off("error", onError);
       resolve();
-    });
+    };
+    if (options.openPort === undefined) server.listen(options.port ?? 0, API_HOST, up);
+    else server.listen({ fd: options.openPort }, up);
   });
 
   const address = server.address() as AddressInfo;

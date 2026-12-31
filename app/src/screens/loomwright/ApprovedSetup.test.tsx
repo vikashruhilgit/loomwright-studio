@@ -302,3 +302,22 @@ describe("the words and folds", () => {
     expect(standing({ ...VIEW, on: true })).toContain("Studio has no current yes for harbor-app and loom-notes.");
   });
 });
+
+describe("a dependency folder that Loomwright gives as one line", () => {
+  const folder = (files: number): Entry => file(`web/node_modules/ (${files} instruction files)`, "repo", { name: "web/node_modules/", not_shown: "dependency_files", files, lines_added: files, lines_omitted: files });
+  it("counts as all of its files, and is still named as left by a tool", () => {
+    const many = answer(1, "harbor-app", [folder(300), file("CLAUDE.local.md")]);
+    expect(projectGroup(many, false).side).toBe("301 files");
+    expect(leftovers(many)).toEqual([{ folder: "web/node_modules", files: 300 }]);
+    expect(leftovers(answer(1, "harbor-app", [folder(12)]))).toEqual([]);
+  });
+
+  it("the page says where the files come from", async () => {
+    mount({ reads: [SHARED, answer(1, "harbor-app", [folder(12)]), TWO], view: { ...VIEW, on: true } });
+    await screen.findByTestId("approved-setup-approve");
+    fireEvent.click(screen.getByText("harbor-app"));
+    const row = await screen.findByTestId("setup-change");
+    fireEvent.click(row.querySelector("button") as HTMLElement);
+    expect(row.textContent).toContain("These 12 files come with a dependency, so they are one line here.");
+  });
+});

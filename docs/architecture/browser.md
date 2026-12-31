@@ -107,7 +107,7 @@ A session and the CLI are refused on both routes. The kernel never tells the app
 | Limit | What happens at it |
 |---|---|
 | Pages | Each open, follow and search counts, also one that was refused. After the last, only reading and the report are left |
-| Tokens | Counted as they are used: input, output and cache writes. The look tools are refused; after two more answers without a report the session is stopped |
+| Tokens | Counted as they are used: input, output and cache writes. Where the owner chose "Tell me and go on", it goes on, and stops and asks at five times the number ([D327](../decisions/D327.md)); the minutes don't run while it waits. Otherwise the look tools are refused, and after two more answers without a report the session is stopped |
 | Minutes | The task ends |
 
 One task at a time. None starts while Studio is paused or killed, while the app is closed, or while the machine is over the hold rule the owner set (D70).

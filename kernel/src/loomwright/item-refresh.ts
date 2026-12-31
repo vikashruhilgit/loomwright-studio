@@ -5,7 +5,8 @@
 // Every other report keeps its own schedule (`runDueReportRefreshes`). Nothing runs while the kill switch is engaged,
 // and a kill switch or update hold engaged during the load reading stops the item list's read.
 // The kernel refuses the write to a kernel-started session (route and API server), so only the owner turns it on or off.
-import { lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { Store } from "../store/store.js";
@@ -31,7 +32,7 @@ type Raw = Record<string, { readonly path?: unknown; readonly set_at?: unknown }
 
 function readRaw(dataDir: string): Raw | undefined {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(dataDir, ITEM_REFRESH_FILE), "utf8"));
+    const parsed: unknown = JSON.parse(readRunText(join(dataDir, ITEM_REFRESH_FILE)));
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Raw) : undefined;
   } catch (err) {
     return (err as { code?: unknown }).code === "ENOENT" ? {} : undefined;

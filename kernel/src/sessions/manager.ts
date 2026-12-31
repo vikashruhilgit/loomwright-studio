@@ -1,3 +1,4 @@
+import type { HoldAnswer } from "../budget/token-limits.js";
 import { randomUUID as nodeRandomUUID } from "node:crypto";
 import { lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -74,7 +75,7 @@ import { talkVerdict } from "./talk-hold.js";
 import { turnActed } from "./turn-acted.js";
 import { ALWAYS_HELD_TOOLS, CALENDAR_READ_TOOLS, EMAIL_DRAFT_TOOL, EMAIL_READ_TOOLS, EMAIL_SEND_TOOL, GITHUB_WRITE_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecision, ToolDecisionReason } from "./policy.js";
-import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
+import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, ownerClaimDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
 import { holdCode, holdText } from "../approvals/hold.js";
@@ -84,7 +85,7 @@ import { platformFence } from "../fence/index.js";
 import type { Fence } from "../fence/index.js";
 import { credentialByPipe } from "./credential-pipe.js";
 import { POWERSHELL_TOOL, unreadableFolder } from "./windows-names.js";
-import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch } from "./session-fence.js";
+import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch, projectBoxLaunch, refuseWithoutStarter } from "./session-fence.js";
 import type { FencedLaunch } from "./session-fence.js";
 import { readFenceSetting } from "../fence/setting.js";
 import { UNSEEN, inTheWay, notNow, openRuns, projectBusy, projectFolders, runningPrograms } from "./project-hold.js";
@@ -143,7 +144,7 @@ import type {
   ToolPolicy,
   WouldDoEntry,
 } from "./types.js";
-import { workHome } from "./work-user.js";
+import { forProject, runsOwn, workHome } from "./work-user.js";
 
 /** Cap for a recorded stack or stderr tail. The error message itself is never truncated. */
 const MAX_RECORDED_TEXT = 64 * 1024;
@@ -179,7 +180,7 @@ function toolDecisionPayload(
 class OwnerHoldDeny extends Error {}
 
 /** The gate-local `tool_decision` reasons, beside the public `ToolDecisionReason` (`policy.ts`). */
-type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold" | "owner_help" | "kernel_step" | "kernel_relay" | "talk_yes" | "talk_read_back" | "talk_needs_typing";
+type GateReason = ToolDecisionReason | "kernel_gate_error" | "limit_stop" | "dry_run" | "held_refused" | "owner_hold" | "owner_help" | "not_the_owners_answer" | "kernel_step" | "kernel_relay" | "talk_yes" | "talk_read_back" | "talk_needs_typing";
 // D94 adds `not_gated`, recorded outside the gate (`#trackToolCalls`) for a call the CLI never asked the gate about.
 
 /**
@@ -1010,6 +1011,8 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => set
 
 /** 28o: how often a waiting owner question reads its approval: a one-row read, so once a second costs nothing. */
 const QUESTION_POLL_MS = 1_000;
+/** D327: how long the CLI waits for the gate, 14 days: longer than it ever holds a call (`HOLD_MAX_MS`, `../budget/token-limits.ts`). */
+const GATE_TIMEOUT_S = 14 * 24 * 60 * 60;
 
 /**
  * D95: whether a call is a run session's background command, which the kernel runs as a detached step
@@ -1087,6 +1090,7 @@ export class SessionManager {
   readonly #sleep: (ms: number) => Promise<void>;
   /** 28o: how often a waiting owner question reads its approval (`#canUseTool`). */
   readonly #questionPollMs: number;
+  readonly #beforeTool: SessionManagerOptions["beforeTool"];
   readonly #schedule: (fn: () => void, ms: number) => CancelTimer;
   readonly #now: () => Date;
   readonly #randomUUID: () => string;
@@ -1110,12 +1114,14 @@ export class SessionManager {
   readonly #runningPrograms: () => readonly RunningFor[];
   readonly #apiPort: (() => number | undefined) | undefined;
   readonly #runNotes: SessionManagerOptions["runNotes"];
+  readonly #projectBox: SessionManagerOptions["projectBox"];
 
   constructor(options: SessionManagerOptions, deps: SessionManagerDeps = {}) {
     this.#fence = deps.fence ?? (deps.spawn === undefined ? platformFence() : undefined);
     this.#runningPrograms = deps.runningPrograms ?? (() => runningPrograms(this.#store.dataDir));
     this.#apiPort = options.apiPort;
     this.#runNotes = options.runNotes;
+    this.#projectBox = options.projectBox;
     this.#store = options.store;
     this.#auth = options.authProvider;
     // lq8 (D60): a run provider with the session provider's own id is the session provider (no second provider).
@@ -1158,6 +1164,7 @@ export class SessionManager {
     this.#snapshot = deps.snapshotProcesses ?? (injectedLeader === undefined ? snapshotProcessTable : undefined);
     this.#sleep = deps.sleep ?? defaultSleep;
     this.#questionPollMs = deps.questionPollMs ?? QUESTION_POLL_MS;
+    this.#beforeTool = options.beforeTool;
     this.#schedule = deps.schedule ?? defaultSchedule;
     this.#now = deps.now ?? (() => new Date());
     this.#randomUUID = deps.randomUUID ?? nodeRandomUUID;
@@ -1258,7 +1265,7 @@ export class SessionManager {
     // The launch lookup runs only for on: the lane watch builds this env on every pass.
     const claim = row.playbook === null ? undefined : this.#storedPrClaim(row.playbook);
     const owners = claim === undefined ? undefined : claimOwnersFor(claim, claim === "on" ? this.#launchedRepoOf(id) : undefined);
-    return withQuiet(withHostSwitch(withClaimHolder(env, undefined, owners), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id)), this.#store.dataDir);
+    return runsOwn(withQuiet(withHostSwitch(withClaimHolder(env, undefined, owners), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id)), this.#store.dataDir));
   }
 
   /**
@@ -2297,7 +2304,9 @@ export class SessionManager {
       includeHookEvents: true,
       // Probe p26: the same calls to the model, with each piece of text as it comes.
       ...(live.onText === undefined ? {} : { includePartialMessages: true }),
-      hooks: { PreToolUse: [{ hooks: [this.#gate(live)] }] },
+      // D327: the gate may hold a call until the owner answers a stop, so the CLI must wait for it that long. When it runs
+      // out the CLI refuses the call (probed on SDK 0.3.284, `probes/p28-hook-hold.mjs`), so nothing gets past.
+      hooks: { PreToolUse: [{ hooks: [this.#gate(live)], timeout: GATE_TIMEOUT_S }] },
       // 28o: the SDK gives a session the AskUserQuestion tool only with a `canUseTool`, so a session whose policy
       // allows the tool gets one; it answers only what the gate already allowed (`#canUseTool`).
       ...(live.admitted === undefined ? {} : { canUseTool: this.#canUseTool(live) }),
@@ -2367,15 +2376,23 @@ export class SessionManager {
   /**
    * D235: what a session's CLI is started with, so that nothing it runs can reach what Studio keeps secret. Its key goes
    * over a pipe, never in the environment; and a session that can run commands gets the fence around it, or does not
-   * start (`fence_unavailable`). A Loomwright run is only noted yet (`RunNotes`): its lanes read the key from the environment, and
-   * on the run provider its CLI reads the Mac's own login from the Keychain. That, and a fence the owner turned off,
-   * is recorded, never silent.
+   * start (`fence_unavailable`). On a Mac a Loomwright run is only noted yet (`RunNotes`): its lanes read the key from the
+   * environment, and on the run provider its CLI reads the Mac's own login from the Keychain. In Studio's Linux it runs in
+   * its project's box (D321). A run without a fence, and a fence the owner turned off, is recorded, never silent.
    */
   #protect(live: LiveSession, options: SpawnOptions): { readonly options: SpawnOptions; readonly credential: string | undefined; readonly fenced: FencedLaunch | undefined } {
     // D259: a later attempt of the same start is what the project was held for, whatever the owner's switch says by now.
     if (live.work !== undefined && live.work.kind !== this.#workKind(live.policy, live.auth)) throw new SessionError("fence_unavailable", "the switch for the box was turned while this session started again");
     if (this.#isRun(live.policy, live.auth)) {
       if (this.#fence === undefined || !canRunCommands(live.policy)) return { options, credential: undefined, fenced: undefined };
+      if (this.#fence.alone === true) {
+        const boxed = projectBoxLaunch(
+          { store: this.#store, fence: this.#fence, sessionId: live.id, agent: this.getSession(live.id)?.agent ?? "A Loomwright run", command: options.command, args: options.args, env: options.env, cwd: options.cwd ?? process.cwd(), apiPort: this.#apiPortNow(), now: this.#now },
+          this.#projectBox,
+        );
+        if (boxed === undefined) this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: readFenceSetting(this.#store.dataDir) === "off" ? "owner_off" : "older_work" });
+        return { options: boxed === undefined ? options : { ...options, command: boxed.command, args: [...boxed.args] }, credential: undefined, fenced: undefined };
+      }
       const gh = options.env["GH_CONFIG_DIR"];
       const noted = this.#runNotes?.wrap(options, { sessionId: live.id, conversation: live.sdkSessionId, cwd: options.cwd ?? process.cwd(), own: [this.#makeLoomwrightStateDir(live.id), ...(gh === undefined ? [] : [dirname(gh)])] });
       this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "loomwright_run", noted: noted !== undefined });
@@ -2396,7 +2413,7 @@ export class SessionManager {
       cwd: options.cwd ?? process.cwd(),
       homeDir: this.#homeDir,
       stateDir: this.#makeLoomwrightStateDir(live.id),
-      apiPort: this.#apiPort === undefined ? undefined : (this.#apiPort() ?? "unknown"),
+      apiPort: this.#apiPortNow(),
       hasCredential: credential !== undefined,
       now: this.#now,
     });
@@ -2825,7 +2842,11 @@ export class SessionManager {
     return true;
   }
 
-  /** Loomwright's own work, a run or one of its commands: it has no fence yet (D235). */
+  #apiPortNow(): number | "unknown" | undefined {
+    return this.#apiPort === undefined ? undefined : (this.#apiPort() ?? "unknown");
+  }
+
+  /** Loomwright's own work, a run or one of its commands: on a Mac it has no fence yet (D235), in Studio's Linux its project's box (D321). */
   #isRun(policy: ToolPolicy, auth: AuthProvider): boolean {
     return (policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && auth.id === this.#runAuth.id);
   }
@@ -2839,6 +2860,8 @@ export class SessionManager {
    * other kind is there. `same`: a session of its own conversation, whose programs are its own.
    */
   #holdProject(policy: ToolPolicy, auth: AuthProvider, cwd: string, agent: string | null, same: number | undefined): ProjectWork | undefined {
+    // First: the look at what still runs goes through the starter too, and would only say "busy, ask again".
+    refuseWithoutStarter(this.#store, agent ?? "A session", this.#now());
     if (this.#fence?.alone !== true || !canRunCommands(policy)) return undefined;
     const kind = this.#workKind(policy, auth);
     const mine: ProjectWork = { kind, folders: projectFolders(cwd), who: this.#isRun(policy, auth) ? "a Loomwright run or command" : (agent ?? "a session") };
@@ -2849,7 +2872,17 @@ export class SessionManager {
     const left = this.#leftWork(same === undefined ? undefined : this.#conversationRootOf(same));
     if (left === undefined) throw projectBusy({ kind, folders: [], who: UNSEEN }, this.#now());
     this.#refuseBusy(mine, left);
+    if (kind === "open" && this.#isRun(policy, auth) && readFenceSetting(this.#store.dataDir) !== "off" && this.#oldWorkIn(cwd)) throw projectBusy({ kind, folders: [], who: "work that was started without a box" }, this.#now());
     return mine;
+  }
+
+  /** D321: something from before the owner turned the boxes on still runs there. A run with a box wouldn't find it. */
+  #oldWorkIn(cwd: string): boolean {
+    try {
+      return this.#projectBox?.mode(cwd) === "open";
+    } catch {
+      return true;
+    }
   }
 
   #liveWork(): ProjectWork[] {
@@ -3894,6 +3927,8 @@ export class SessionManager {
   #gate(live: LiveSession): HookCallback {
     const decide = this.#decide(live);
     return async (...args): Promise<HookJSONOutput> => {
+      const stopped = await this.#heldAtLimit(live, args);
+      if (stopped !== undefined) return stopped;
       if (live.replaced) {
         const [input] = args;
         const call = input.hook_event_name === "PreToolUse" ? input : undefined;
@@ -3908,6 +3943,25 @@ export class SessionManager {
         live.deciding -= 1;
       }
     };
+  }
+
+  /** D327: waits while a stop at five times a token limit covers this session. Answers the refusal, or nothing to go on. */
+  async #heldAtLimit(live: LiveSession, [input, , options]: Parameters<HookCallback>): Promise<HookJSONOutput | undefined> {
+    if (this.#beforeTool === undefined || input.hook_event_name !== "PreToolUse" || live.replaced) return undefined;
+    let answer: HoldAnswer | "failed";
+    try {
+      answer = await this.#beforeTool(live.id, input.tool_name, () => options?.signal?.aborted === true || live.stopping || live.replaced || isTerminalStatus(live.status));
+    } catch {
+      answer = "failed";
+    }
+    // A session that is over or replaced is judged as always: the gate has its own words for it.
+    if (answer === "go" || (answer === "gone" && live.replaced)) return undefined;
+    const reason = answer === "failed" ? "kernel_gate_error" : "limit_stop";
+    if (typeof input.tool_use_id === "string") live.gatedToolUses.add(input.tool_use_id);
+    this.#recordSafely("tool_decision", live.id, toolDecisionPayload(input.tool_name, "deny", reason, undefined, undefined, input.tool_use_id));
+    if (answer === "stop") void this.stopSession(live.id, { mode: "stop" }).catch(() => undefined);
+    const text = answer === "again" ? "limit_stop: the owner hasn't answered yet. Make the same call again." : answer === "failed" ? reason : "limit_stop: this work was stopped. End your turn.";
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: text } };
   }
 
   /** The gate's decision on one call (`#gate`). */
@@ -3972,7 +4026,7 @@ export class SessionManager {
             d.decision === "allow" &&
             (live.policy.loomwrightScripts ?? []).length > 0 &&
             written !== undefined &&
-            (writeTargetInGitDir(written, input.cwd) || writeTargetInGitConfig(written, input.cwd, this.#homeDir))
+            forProject(this.getSession(live.id)?.cwd, () => writeTargetInGitDir(written, input.cwd) || writeTargetInGitConfig(written, input.cwd, this.#homeDir))
           ) {
             d = { decision: "deny", reason: "checkout_confinement" };
           }
@@ -3983,14 +4037,14 @@ export class SessionManager {
             // A parallel coordinator's lane-integration merge, in a live lane of its own run (`lane-integration-gate.ts`).
             const laneMerge =
               view !== undefined && live.policy.loomwrightLaneCoordinator === true
-                ? coordinatorLaneMerge(command, input.cwd, this.#store, live.id, () => this.getSession(live.id)?.cwd)
+                ? forProject(this.getSession(live.id)?.cwd, () => coordinatorLaneMerge(command as string, input.cwd, this.#store, live.id, () => this.getSession(live.id)?.cwd))
                 : undefined;
-            const confined = view === undefined ? undefined : (laneMerge ?? checkoutConfinement(view, input.cwd, () => this.getSession(live.id)?.cwd, this.#homeDir));
+            const confined = view === undefined ? undefined : (laneMerge ?? forProject(this.getSession(live.id)?.cwd, () => checkoutConfinement(view, input.cwd, () => this.getSession(live.id)?.cwd, this.#homeDir)));
             // A `git -C <dir>` checkout is read on its own words and asked of git in `<dir>`.
             const targets = view === undefined ? "deny" : view.checkout;
             if (confined?.kind === "deny") {
               d = { decision: "deny", reason: confined.reason };
-            } else if (targets === "deny" || (targets !== undefined && targets.some((t) => refTracksRunState(confined?.gitCwd, t)))) {
+            } else if (targets === "deny" || (targets !== undefined && forProject(this.getSession(live.id)?.cwd, () => targets.some((t) => refTracksRunState(confined?.gitCwd, t))))) {
               d = { decision: "deny", reason: "loomwright_run_state" };
             }
           }
@@ -4036,6 +4090,14 @@ export class SessionManager {
             decision = "deny";
             reason = "owner_hold";
             refusal = keptDenied;
+            throw new OwnerHoldDeny();
+          }
+          // D330: a session's words never make an answer the owner's.
+          const claimDenied = relay === undefined ? undefined : ownerClaimDenial(this.#store, live.id, relay);
+          if (claimDenied !== undefined) {
+            decision = "deny";
+            reason = "not_the_owners_answer";
+            refusal = claimDenied;
             throw new OwnerHoldDeny();
           }
           // The rail applies only after the policy allowed: it never widens a policy. A Monitor's command is railed as Bash (25c).
@@ -4220,7 +4282,7 @@ export class SessionManager {
           permissionDecisionReason:
             reason === "dry_run"
               ? DRY_RUN_DENY_MESSAGE
-              : reason === "held_refused" || reason === "owner_hold" || reason === "owner_help" || reason === "kernel_step" || reason === "kernel_relay" || reason === "read_scope" || reason === "talk_read_back" || reason === "talk_needs_typing"
+              : reason === "held_refused" || reason === "owner_hold" || reason === "owner_help" || reason === "not_the_owners_answer" || reason === "kernel_step" || reason === "kernel_relay" || reason === "read_scope" || reason === "talk_read_back" || reason === "talk_needs_typing"
                 ? (refusal ?? reason)
                 : reason === "agent_boundary" && category !== undefined
                   ? boundaryDenyReason(category)

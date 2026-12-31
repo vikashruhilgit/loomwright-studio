@@ -9,7 +9,8 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { SessionError } from "./types.js";
-import { sharedTmp } from "./work-user.js";
+import { sharedTmp, starterFault } from "./work-user.js";
+import type { ProjectBox } from "./work-user.js";
 import type { ToolPolicy } from "./types.js";
 
 /** A session that ran commands with no fence around it, and why: `loomwright_run` or `owner_off`. */
@@ -57,7 +58,10 @@ function withoutBranchTracking(env: ChildEnv): ChildEnv {
   return { ...env, GIT_CONFIG_COUNT: String(at + 1), [`GIT_CONFIG_KEY_${at}`]: "branch.autoSetupMerge", [`GIT_CONFIG_VALUE_${at}`]: "false" };
 }
 
-function refuse(req: FenceRequest, why: string): never {
+/** For the owner. */
+export const starterGone = (fault: string): string => `Studio's Linux is damaged: ${fault}. So Studio starts no session, no Loomwright run and no command in a project. An update of Studio brings a new one`;
+
+function refuse(req: Pick<FenceRequest, "store" | "agent" | "sessionId" | "now">, why: string): never {
   recordNotification(
     req.store,
     {
@@ -71,13 +75,49 @@ function refuse(req: FenceRequest, why: string): never {
   throw new SessionError("fence_unavailable", `the fence around Studio's saved keys can't be used: ${why}`);
 }
 
+/** In Studio's Linux nothing starts without the starter, whatever the owner's switch says. */
+export function refuseWithoutStarter(store: Store, agent: string, now: Date): void {
+  const fault = starterFault();
+  if (fault === undefined) return;
+  recordNotification(store, { source: FENCE_SOURCE, title: `${agent} was not started`, body: starterGone(fault) }, now);
+  throw new SessionError("fence_unavailable", `nothing can be started: ${fault}`);
+}
+
+/** Tries the fence, and answers the API's port. Throws when the fence doesn't hold. */
+function checkedPort(req: Pick<FenceRequest, "store" | "agent" | "sessionId" | "now" | "fence" | "apiPort">): number | undefined {
+  if (req.apiPort === "unknown") refuse(req, "Studio is still starting");
+  const checked = req.fence.check(req.apiPort);
+  if (!checked.ok) refuse(req, checked.reason);
+  return req.apiPort;
+}
+
+/**
+ * D321: a Loomwright run or command in its project's box, or `undefined` when the owner turned the boxes off, or work
+ * from then still runs there. Its
+ * environment stays whole: its lanes read the key there, and only programs of the same project can.
+ */
+export function projectBoxLaunch(req: Omit<FenceRequest, "conversation" | "env" | "homeDir" | "stateDir" | "hasCredential"> & { readonly env: NodeJS.ProcessEnv }, box: ProjectBox | undefined): FencedCommand | undefined {
+  if (box === undefined) refuse(req, "there is no box for its project");
+  let open: boolean;
+  try {
+    open = box.mode(req.cwd) === "open";
+  } catch (err) {
+    refuse(req, err instanceof Error ? err.message : String(err));
+  }
+  if (open && readFenceSetting(req.store.dataDir) === "off") return undefined;
+  checkedPort(req);
+  if (open) return undefined;
+  try {
+    return box.wrap({ command: req.command, args: req.args }, { cwd: req.cwd, env: req.env, signsIn: true, session: true, always: true });
+  } catch (err) {
+    refuse(req, err instanceof Error ? err.message : String(err));
+  }
+}
+
 /** The launch with the fence around it, or `undefined` when the owner turned the fence off. Throws when it can't hold. */
 export function fenceLaunch(req: FenceRequest): FencedLaunch | undefined {
   if (readFenceSetting(req.store.dataDir) === "off") return undefined;
-  const checked = req.fence.check();
-  if (!checked.ok) refuse(req, checked.reason);
-  const apiPort = req.apiPort;
-  if (apiPort === "unknown") refuse(req, "Studio is still starting");
+  const apiPort = checkedPort(req);
   if (!req.hasCredential) refuse(req, process.platform === "darwin" ? "the session signs in with this Mac's own Claude login, which is in the Keychain the fence closes. Choose an API key in Settings" : "the session would sign in with a Claude login of its own, which its box doesn't have. Choose an API key in Settings");
   const tmp = mkdtempSync(join(sharedTmp(req.store.dataDir), `studio-${req.sessionId}-`));
   const tag = `studio-fence-${req.sessionId}-${tmp.slice(-6)}`;

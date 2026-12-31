@@ -20,6 +20,7 @@
 // only zod, `node:*`, the store's types and leaf modules (the CLI-safe tool
 // catalogue's job vocabulary included): never the Agent SDK, the session
 // manager or `kernel.ts`.
+import { numberSaved } from "../budget/token-limits.js";
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -674,6 +675,7 @@ export function createAgent(store: Store, dataDir: string, input: unknown, optio
         "INSERT INTO agents (id, display_name, avatar_shape, avatar_hue, status, created_by, approval_id, charter_json, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)",
       )
       .run(charter.id, charter.display_name, charter.avatar.shape, charter.avatar.hue, options.by, approvalId, JSON.stringify(charter), at, at);
+    numberSaved(store, { scope: "agent", key: charter.id }, null, charter.limits?.tokens_per_day, at);
     appendEvent(store, "agent_created" satisfies AgentAuditKind, NO_REF, { id: charter.id, by: options.by, approval_id: approvalId }, at);
     return getAgent(store, charter.id) as AgentRow;
   });

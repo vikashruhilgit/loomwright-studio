@@ -61,6 +61,10 @@ int main(int argc, char **argv) {
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) refuse("could not give up new rights");
   if (syscall(SYS_close_range, 3 + key, ~0U, 0) != 0) refuse("could not close the open files");
 
+  // A signal to "my group" reaches everyone in it, also from inside a box. So nothing started here shares the kernel's.
+  // One that leads a group already stays what it is.
+  if (getpgrp() != getpid() && setpgid(0, 0) != 0) refuse("could not leave the kernel's group");
+
   if (chdir(folder) != 0) refuse("the current folder isn't the sessions'");
 
   // What the program loader obeys is not passed on.

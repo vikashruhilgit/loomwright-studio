@@ -29,7 +29,8 @@
 //
 // Owner only: the routes are refused to a kernel-started session (`isPluginUpdateStart`), and `config/` is protected
 // from every session, so no session can lift or set the hold.
-import { readFileSync, rmSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readActiveRunState } from "../automate/retired-runs.js";
@@ -106,7 +107,7 @@ const isStopped = (v: unknown): v is HoldStopped =>
 export function readUpdateHold(dataDir: string): UpdateHold | null {
   let text: string;
   try {
-    text = readFileSync(join(dataDir, UPDATE_HOLD_FILE), "utf8");
+    text = readRunText(join(dataDir, UPDATE_HOLD_FILE));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     return {

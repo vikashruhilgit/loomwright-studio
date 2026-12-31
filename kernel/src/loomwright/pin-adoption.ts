@@ -12,6 +12,7 @@
 //
 // The owner's press writes `<dataDir>/config/loomwright-pin-adoption.json` (inspectable, `config/` is protected).
 // Later reads adopt only names in that file whose script still matches. Nothing here is applied until the press.
+import { readRunText } from "../fence/read-plain.js";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -304,7 +305,7 @@ function parseAdoption(value: unknown): StoredAdoption | undefined {
 function readAdoptions(dataDir: string): StoredAdoption[] {
   let text: string;
   try {
-    text = readFileSync(join(dataDir, PIN_ADOPTION_FILE), "utf8");
+    text = readRunText(join(dataDir, PIN_ADOPTION_FILE));
   } catch {
     return [];
   }

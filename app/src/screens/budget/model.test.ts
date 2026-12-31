@@ -153,6 +153,14 @@ describe("days", () => {
 describe("limits and the waiting-on-you band", () => {
   const usage = (limits: BudgetLimitUsage[]): Pick<BudgetUsageResponse, "limits"> => ({ limits });
 
+  it("names nobody whose new work starts all the same, and marks it at no limit (D327)", () => {
+    const past = { scope: "agent", id: "ada", tokens_today: 120, tokens_per_day: 100, sessions_running: 0, sessions_at_once: null } as const;
+    expect(waitingAgents({ limits: [past] })).toHaveLength(1);
+    expect(waitingAgents({ limits: [{ ...past, goes_on: true }] })).toEqual([]);
+    expect(waitingAgents({ limits: [{ ...past, has_message: true }] })).toEqual([]);
+    expect(limitFigure(120, 100, true)).toMatchObject({ percent: 100, atLimit: false });
+  });
+
   it("an agent at its limit waits on you; an agent with no limit, or under it, does not; a playbook is not an agent", () => {
     const waiting = waitingAgents(
       usage([

@@ -1,7 +1,7 @@
 // The sites the owner stays signed in to, as the window knows them (D283). The main process has them; this is the one copy the sidebar
 // and the two pop-ups read, the one behind the eye and the one under the key. Nothing here goes to the kernel: no name and no number.
 import { createElement, useSyncExternalStore } from "react";
-import type { BrowserTasksResponse, KeptTabsAction, KeptTabsAnswer, KeptTabsState, OwnTab, StudioBridge } from "../../api/contract";
+import type { BrowserTasksResponse, KeptTabsAction, KeptTabsAnswer, KeptTabsState, KeptTabsWhy, OwnTab, StudioBridge } from "../../api/contract";
 import { menubarActions } from "../menubar/MenubarHost";
 import { stopTask } from "./task";
 
@@ -96,7 +96,7 @@ function copyOf(api: StudioBridge): Copy {
         api.keptTabs.onChange((lock) => {
           // The names go at once. The rest waits for the answer.
           if (lock.locked) {
-            const { never: _never, ...now } = copy.now;
+            const { never: _never, logins: _logins, loginsTrouble: _trouble, ...now } = copy.now;
             copy.now = { ...now, ...lock, sites: [] };
             const { said } = copy.work;
             if (said !== undefined) copy.work = { ...copy.work, said: { ...said, words: said.locked } };
@@ -133,8 +133,8 @@ export const anyKept = ({ saved, waiting, sites }: KeptTabsState): boolean => sa
 export const lookAgain = (api: StudioBridge): Promise<void> => copyOf(api).look();
 
 /** Done, and what is known is of after it. */
-async function actKept(api: StudioBridge, action: KeptTabsAction): Promise<KeptTabsAnswer> {
-  const answer = await (api.keptTabs?.act(action) ?? Promise.reject(new Error("off"))).catch((): KeptTabsAnswer => ({ ok: false, why: "failed" }));
+async function actKept(api: StudioBridge, action: KeptTabsAction, password?: string): Promise<KeptTabsAnswer> {
+  const answer = await (api.keptTabs?.act(action.do === "change-login" && password !== undefined ? { ...action, password } : action) ?? Promise.reject(new Error("off"))).catch((): KeptTabsAnswer => ({ ok: false, why: "failed" }));
   await lookAgain(api);
   return answer;
 }
@@ -149,6 +149,8 @@ export function wordsFor(action: KeptTabsAction, at: string, answer: KeptTabsAns
   const failed = (title: string, body: string): Words => ({ kind: "failed", title, body });
   const name = "name" in action ? action.name : at;
   const to = named ? ` to ${name}` : "";
+  if (action.do === "remember") return remembered(action, at, answer, named);
+  if (action.do === "change-login" || action.do === "delete-login" || action.do === "delete-all-logins") return ofLogin(action.do, answer);
   if (answer.ok && action.do === "sign-out") {
     if (answer.left !== true) return undefined;
     return failed(named ? `You may still be signed in to ${name}` : "You may still be signed in to a site", "The kept sign-in is gone, but another of your tabs may still be signed in there. Signing out of everything ends that too.");
@@ -184,6 +186,7 @@ export function wordsFor(action: KeptTabsAction, at: string, answer: KeptTabsAns
     case "save":
       return failed(`Your sign-in${to} isn't saved`, "It still couldn't be saved.");
     case "open":
+    case "open-login":
       return failed(`${named ? name : "The site"} didn't open`, why === "no-room" ? "Studio keeps up to 30 tabs open. Close one first." : why === "locked" ? "Your sign-ins are locked. Unlock them first." : "That didn't work. Try again.");
     case "sign-out":
       return failed(named ? `You are still signed in to ${name}` : "You are still signed in to a site", "Signing out didn't work: the saved sign-ins couldn't be changed. If they are locked now, unlock them, then sign out again.");
@@ -194,6 +197,46 @@ export function wordsFor(action: KeptTabsAction, at: string, answer: KeptTabsAns
     case "sign-out-of-everything":
       return failed("Studio couldn't sign you out of everything", "Your tabs are closed, but some of it may be left. Try again.");
   }
+}
+
+type Did<A extends KeptTabsAction["do"]> = Extract<KeptTabsAction, { do: A }>;
+/** What came of the question after a sign-in: of staying signed in, of the password, or of both. After a lock the page may be named only if nothing is kept or saved for it. */
+function remembered({ stay, login, tab, host }: Did<"remember">, at: string, answer: KeptTabsAnswer, named: boolean): Words | undefined {
+  const said = !login ? undefined : (answer.login ?? (answer.ok ? "failed" : answer.why));
+  const told = named || !((stay && answer.ok) || said === "saved" || said === "already");
+  if (stay && !answer.ok && answer.why === "locked" && said === "locked") return { kind: "failed", title: `Nothing was saved for ${at}`, body: "Your sign-ins are locked." };
+  const kept = stay ? wordsFor({ do: "keep", tab, host }, at, answer, { named }) : undefined;
+  const why = said === undefined || said === "saved" ? undefined : passwordWhy(said);
+  const password: Words | undefined = why === undefined ? undefined : { kind: "failed", title: `The password${told ? ` for ${at}` : ""} isn't saved`, body: why };
+  // It names the site, so it doesn't say that a password is saved there.
+  if (kept !== undefined && !told && !answer.ok) return kept;
+  if (kept !== undefined && password !== undefined) return { ...kept, kind: "failed", body: `${kept.body} ${password.title}. ${password.body}` };
+  if (kept !== undefined) return said === "saved" ? { ...kept, body: `${kept.body} The password is saved.` } : kept;
+  return password ?? (said === "saved" && !stay ? { kind: "more", title: `The password${told ? ` for ${at}` : ""} is saved`, body: "It is behind the key beside the address." } : undefined);
+}
+function passwordWhy(why: KeptTabsWhy): string {
+  switch (why) {
+    case "already":
+      return "There is one with this username already. To replace it, press Change behind the key beside the address.";
+    case "locked":
+    case "cancelled":
+      return "Your sign-ins are locked.";
+    case "refused":
+      return "Your saved passwords don't open. The key beside the address says what you can do.";
+    case "full":
+      return "Studio keeps up to 1,000 passwords. Delete one first.";
+    case "bad-login":
+      return "It has characters that Studio can't save.";
+    default:
+      return "That didn't work. Next time you sign in there, Studio asks again.";
+  }
+}
+function ofLogin(did: "change-login" | "delete-login" | "delete-all-logins", answer: KeptTabsAnswer): Words | undefined {
+  if (answer.ok) return answer.left === true ? { kind: "failed", title: "The old password isn't quite gone", body: "It is off the list, but its locked file couldn't be deleted. Studio tries again when you next unlock." } : undefined;
+  if (answer.why === "cancelled") return undefined;
+  const locked = answer.why === "locked" ? "Your sign-ins are locked now. Unlock them first." : undefined;
+  if (did === "change-login") return { kind: "failed", title: "Nothing was changed", body: locked ?? (answer.why === "already" ? "Another saved password there has this username." : answer.why === "bad-login" ? "It has characters that Studio can't save." : answer.why === "refused" ? "The saved password can't be opened. Type a new one too." : "That didn't work. Try again.") };
+  return { kind: "failed", title: did === "delete-login" ? "The password isn't deleted" : "Not every password is deleted", body: locked ?? "That didn't work. Try again." };
 }
 
 function toast({ kind, title, body }: Words): void {
@@ -246,8 +289,9 @@ async function stopReading(api: StudioBridge): Promise<void> {
 /**
  * One press at a time, but locking and signing out of everything never wait for another: that one may be waiting for a finger.
  * The answer is said in the pop-up if that is still open there, else in a message. `from`: undefined for the sidebar. Answers whether it was done, with nothing left of it.
+ * `password`: a new one for a saved login. It is beside the action, because that stays here while Studio works on it.
  */
-export async function pressKept(api: StudioBridge, action: KeptTabsAction, from?: PressedAt): Promise<boolean> {
+export async function pressKept(api: StudioBridge, action: KeptTabsAction, from?: PressedAt, password?: string): Promise<boolean> {
   const copy = copyOf(api);
   if (copy.work.leaving === true) return false;
   if (action.do === "lock") return (await actKept(api, action)).ok;
@@ -269,7 +313,7 @@ export async function pressKept(api: StudioBridge, action: KeptTabsAction, from?
   const { outs } = copy;
   copy.work = { busy: { action, ...(from === undefined ? {} : { from }) } };
   copy.tell();
-  const answer = await actKept(api, action);
+  const answer = await actKept(api, action, password);
   const { busy: _busy, ...rest } = copy.work;
   copy.work = rest;
   // A tab that a lock has closed may still be on the list here for a moment.
@@ -277,14 +321,15 @@ export async function pressKept(api: StudioBridge, action: KeptTabsAction, from?
   const here = from !== undefined && copy.popup?.place === from.place && (copy.popup.host === from.host || copy.popup.host === "") && !closes;
   const words = wordsFor(action, from?.host ?? "", answer, { here: here && from.place !== LIST });
   const locked = wordsFor(action, from?.host ?? "", answer, { here: here && from.place !== LIST, named: false });
+  const all = answer.ok && answer.left !== true;
   if (words === undefined || locked === undefined || outs !== copy.outs) {
     copy.tell();
-    return answer.ok && answer.left !== true;
+    return all;
   }
   if (here) copy.work = { ...rest, said: { place: from.place, host: from.host, at: Date.now(), words: copy.now.locked ? locked : words, locked } };
   copy.tell();
   if (!here) inToast(copy, { words, locked });
-  return answer.ok && answer.left !== true;
+  return all;
 }
 
 export const KEY = createElement("path", { d: "M12 15.9a4 4 0 1 1-8 0 4 4 0 0 1 8 0M10.8 13 19.5 4.5M15.9 8.1l2.9 2.9" });

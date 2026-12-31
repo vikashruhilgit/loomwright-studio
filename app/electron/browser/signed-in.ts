@@ -20,6 +20,9 @@ import type { CookieJar, JarCookie } from "./cookie-jar";
 import type { NeverAsk } from "./never-ask";
 import type { Led, OwnerBrowser, TabStore } from "./owner-browser";
 import { nameAt } from "./sign-in-hint";
+import { LOST, hasLogins, siteFor } from "../wallet/logins";
+import type { LoginAnswer, LoginRefusal, SavedLogin, SavedLogins } from "../wallet/logins";
+import { openTogether } from "../wallet/one-touch";
 
 /** The locked file's name. It holds every kept cookie, so nobody sees from outside which sites there are. */
 const SAVED = Object.freeze({ item: "signed-in" });
@@ -96,6 +99,21 @@ export interface SignedInSites {
   keep(tab: number, host?: string): Promise<KeepAnswer>;
   /** Whether Studio may ask by itself if the owner wants to stay signed in at this address (D325). Asks nobody. While they are locked it can't know that the site is already kept. */
   mayAsk(address: string): Promise<boolean>;
+  /** Whether Studio may read a login that is typed at this address, to offer to save it (D328). Not where it doesn't ask. */
+  mayRead(address: string): Promise<boolean>;
+  /** Whether that login is still to be saved. While they are locked nobody knows, so then it is. */
+  wantsLogin(login: Pick<SavedLogin, "site" | "username">): boolean;
+  /** The owner's answer to the question in this ordinary tab: save the login typed there, stay signed in, or both. One touch at most. */
+  remember(tab: number, host: string, what: { readonly stay: boolean; readonly login: boolean }): Promise<RememberAnswer>;
+  /** The saved logins, without passwords. None while locked. `trouble`: why their list didn't open. */
+  logins(): { readonly list: readonly SavedLogin[]; readonly trouble?: LoginRefusal; readonly unlisted: number };
+  /** `password` is overwritten. */
+  changeLogin(id: string, to: { readonly username: string; readonly password?: Buffer }): Promise<LoginAnswer<{ readonly left?: true }>>;
+  removeLogin(id: string): Promise<LoginAnswer<{ readonly left?: true }>>;
+  /** All of them, for when their list can't be opened. */
+  removeLogins(): Promise<LoginAnswer>;
+  /** Shows the login's site: an ordinary tab that is there, else a new one. */
+  openLogin(id: string): boolean;
   /** The owner says whether Studio asks about the site of this ordinary tab. False if that didn't work, or holds only until Studio quits. */
   ask(tab: number, host: string, again: boolean): Promise<boolean>;
   /** The hosts in ordinary tabs where Studio never asks, as far as it is known by now. "unreadable": it asks nowhere. */
@@ -133,12 +151,18 @@ export interface SignedInSites {
   used(): void;
 }
 
+export interface RememberAnswer {
+  readonly stay?: KeepAnswer;
+  readonly login?: LoginAnswer;
+}
 export interface SignedInOptions {
-  readonly tabs: Pick<OwnerBrowser, "act" | "tabs" | "visits" | "origins" | "emptied" | "renew" | "end" | "move" | "wait" | "close" | "heard" | "dropAnswers">;
+  readonly tabs: Pick<OwnerBrowser, "act" | "tabs" | "visits" | "origins" | "emptied" | "renew" | "end" | "move" | "wait" | "close" | "heard" | "dropAnswers" | "takeLogin" | "forgetLogins">;
   readonly jars: Readonly<Record<TabStore, CookieJar>>;
   /** The one that reads public pages for Wright. */
   readonly publicBrowser: Pick<StudioBrowser, "clearProfile">;
   readonly wallet: Pick<WalletHelper, "state" | "seal" | "open" | "lock" | "remove">;
+  /** The saved logins. They open with the sign-ins, by the same touch, and lock with them (D328). They may not lock by themselves. */
+  readonly logins?: SavedLogins;
   /** Where Studio never asks. Missing: it never asks by itself. */
   readonly never?: NeverAsk;
   /** Whether this Studio offers it at all. Off, nothing is ever opened, kept or saved. */
@@ -211,7 +235,7 @@ function limited<T>(work: Promise<T>, tooLate = (): void => undefined): Promise<
   });
 }
 
-export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, on, idleMs = IDLE_MS, saveMs = SAVE_MS, againMs = AGAIN_MS }: SignedInOptions): SignedInSites {
+export function createSignedInSites({ tabs, jars, publicBrowser, wallet, logins, never, on, idleMs = IDLE_MS, saveMs = SAVE_MS, againMs = AGAIN_MS }: SignedInOptions): SignedInSites {
   let open = false;
   /** Something may be in the store. */
   let filled = false;
@@ -232,6 +256,11 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, 
   let writing = false;
   /** Something was saved when the helper last answered. */
   let hadSaved = false;
+  /** Why the list of logins didn't open, and how many of them it doesn't name. */
+  let trouble: LoginRefusal | undefined;
+  let unlisted = 0;
+  /** Passwords that wait here for the finger. A lock overwrites them. */
+  const holding = new Set<Buffer>();
   let unlocking: Promise<WalletAnswer> | undefined;
   let locking: Promise<void> = Promise.resolve();
   let touched = 0;
@@ -355,6 +384,11 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, 
     if (was) parked = [...tabs.tabs("kept").filter(({ address }) => siteAt(address) !== undefined).map(({ address, headed: _, id: __, ...led }) => ({ ...led, address: plain(address) })), ...parked];
     if (forget) parked = [];
     unlocking = undefined;
+    trouble = undefined;
+    unlisted = 0;
+    logins?.lock();
+    tabs.forgetLogins();
+    for (const password of holding) password.fill(0);
     clearTimeout(idle);
     clearTimeout(saving);
     saving = undefined;
@@ -390,7 +424,22 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, 
     // A lock before this one may not have given the helper its file yet.
     await inTurn(async () => undefined);
     if (over()) return no("cancelled");
-    const answer = await wallet.open([SAVED]);
+    if (logins === undefined) return fillWith(await wallet.open([SAVED]), over);
+    const { signIns, logins: list } = await openTogether(wallet, SAVED, over);
+    const done = await fillWith(signIns, over).catch(() => no("failed"));
+    // Only with the sign-ins: there is one lock for both.
+    if (!done.ok || over()) {
+      if (list.ok) for (const secret of list.secrets) secret.fill(0);
+      return done.ok ? no("cancelled") : done;
+    }
+    const opened = await logins.unlock(list);
+    if (over()) return no("cancelled");
+    if (opened.ok) unlisted = opened.unlisted;
+    else trouble = opened.why;
+    tell();
+    return done;
+  }
+  async function fillWith(answer: WalletAnswer<{ readonly secrets: readonly Buffer[] }>, over: () => boolean): Promise<WalletAnswer> {
     const secret = answer.ok ? answer.secrets[0] : undefined;
     if (!answer.ok && answer.why !== "missing") return over() ? no("cancelled") : answer;
     return inTurn(async () => {
@@ -460,7 +509,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, 
     if (!state.ready && state.why === "failed") state = await wallet.state();
     // A call that failed doesn't say that nothing is saved.
     if (!state.ready && state.why === "failed" && state.items.length === 0) return { ready: false, saved: hadSaved };
-    hadSaved = state.items.includes(SAVED.item);
+    hadSaved = state.items.includes(SAVED.item) || (logins !== undefined && hasLogins(state.items));
     return { ready: state.ready, saved: hadSaved };
   }
 
@@ -473,10 +522,50 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, 
     const address = addressOf(tab) ?? "";
     const site = siteAt(address);
     if (!on || never === undefined || site === undefined || nameAt(address) !== host) return false;
+    // Before the list is written, which can take a while.
+    if (!again) tabs.forgetLogins(site);
     // A list that can't be read is given up when the owner says so, and only then.
     const done = again ? (never.known() === "unreadable" ? never.clear() : never.remove(site)) : never.add(site);
     return limited(done).catch(() => false);
   }
+  const wantsLogin = ({ site, username }: Pick<SavedLogin, "site" | "username">): boolean => !(open && trouble !== undefined) && logins?.list().some((one) => one.site === site && one.username === username) !== true;
+  async function remember(id: number, host: string, { stay, login: save }: { readonly stay: boolean; readonly login: boolean }): Promise<RememberAnswer> {
+    const mine = round;
+    const typed = tabs.takeLogin(id, host);
+    if (typed !== undefined) holding.add(typed.password);
+    let login: LoginAnswer | undefined;
+    try {
+      if (!save) typed?.password.fill(0);
+      if (save) {
+        if (logins === undefined || typed === undefined) login = no("missing");
+        else {
+          const opened = await unlock();
+          // The other one would ask for the finger again.
+          if (!opened.ok || round !== mine) return { login: { ok: false, why: "locked" }, ...(stay ? { stay: { kept: false, why: "locked" } as const } : {}) };
+          used();
+          // The sign-ins are open, and the logins aren't.
+          login = trouble !== undefined ? { ok: false, why: trouble } : await logins.add({ address: typed.site, username: typed.username, password: typed.password });
+          if (login.ok) hadSaved = true;
+          tell();
+        }
+      }
+    } finally {
+      if (typed !== undefined) {
+        typed.password.fill(0);
+        holding.delete(typed.password);
+      }
+    }
+    return { ...(login === undefined ? {} : { login }), ...(stay ? { stay: round === mine ? await keep(id, host) : ({ kept: false, why: "locked" } as const) } : {}) };
+  }
+  /** What the owner does with a saved login. It keeps the sign-ins open too. */
+  async function withLogins<T>(work: (from: SavedLogins) => Promise<LoginAnswer<T>>): Promise<LoginAnswer<T>> {
+    if (logins === undefined) return { ok: false, why: "unavailable" };
+    used();
+    const done = await work(logins);
+    tell();
+    return done;
+  }
+
   let readsNever = false;
   /** Waits for nothing: the key store may be asking the owner, and the window needs the rest of the answer. */
   function neverHere(): readonly string[] | "unreadable" {
@@ -788,6 +877,33 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, 
     keep,
     mayAsk,
     ask,
+    mayRead: async (address) => logins !== undefined && siteFor(address) !== undefined && (await mayAsk(address)),
+    wantsLogin,
+    remember,
+    logins: () => (open ? { list: logins?.list() ?? [], unlisted, ...(trouble === undefined ? {} : { trouble }) } : { list: [], unlisted: 0 }),
+    changeLogin: (id, { username, password }) =>
+      withLogins((from) => from.change(id, { ...(from.list().some((one) => one.id === id && one.username === username) ? {} : { username }), ...(password === undefined ? {} : { password }) })).finally(() => password?.fill(0)),
+    removeLogin: (id) => withLogins((from) => from.remove(id)),
+    removeLogins: () =>
+      withLogins(async (from) => {
+        // A list that is well is never given up as a whole, whoever says so.
+        if (!open || trouble === undefined || !LOST.has(trouble)) return { ok: false, why: open ? "failed" : "locked" };
+        const mine = round;
+        const gone = await from.removeAll();
+        if (!gone.ok) return gone;
+        // Empty now, and open like the sign-ins beside it. Nothing is there to ask a finger for.
+        const again = open && round === mine ? await from.unlock({ ok: false, why: "missing" }) : undefined;
+        if (round === mine) [trouble, unlisted] = [again?.ok === false ? again.why : undefined, 0];
+        return gone;
+      }),
+    openLogin: (id) => {
+      const site = open ? logins?.list().find((one) => one.id === id)?.site : undefined;
+      if (site === undefined) return false;
+      used();
+      const there = tabs.tabs("own").find(({ address }) => siteFor(address) === site)?.id ?? tabs.wait(`${site}/`);
+      if (there !== undefined) tabs.act({ do: "pick", tab: there });
+      return there !== undefined;
+    },
     neverHere,
     saveAgain,
     open: (name) => {

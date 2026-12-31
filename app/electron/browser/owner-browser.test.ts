@@ -3042,6 +3042,24 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     expect(contents.asks).toBe(0);
   });
 
+  it("Find empties its box when it ends, not when it opens, and takes no words of the last search", async () => {
+    const contents = await searched();
+    const first = box.told.at(-1)?.search ?? -1;
+    box.type("table");
+    browser.act({ do: "find", tab: 1 });
+    expect(box.told.at(-1)).toMatchObject({ over: "table", search: first });
+    box.events.act({ do: "end" });
+    expect(box.told.at(-1)).toEqual({ asked: expect.any(Number), over: "", search: first + 1 });
+    browser.act({ do: "find", tab: 1 });
+    browser.act({ do: "find", tab: 1 });
+    expect(box.told.at(-1)).toMatchObject({ over: "", search: first + 1 });
+    contents.did.length = 0;
+    box.events.act({ do: "words", words: "tablea", search: first });
+    expect(contents.did).toEqual([]);
+    box.events.act({ do: "words", words: "a", search: first + 1 });
+    expect(contents.did.at(-1)).toContain("find a ");
+  });
+
   it("Find goes on from one to the next, and tells only the last answer to the last question", async () => {
     const contents = await searched();
     box.type("ta");
@@ -3050,7 +3068,7 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     answer(contents, 2, 1, 1, false);
     expect(box.told.at(-1)).not.toHaveProperty("found");
     answer(contents, 2, 1, 3);
-    expect(box.told.at(-1)).toEqual({ asked: expect.any(Number), search: expect.any(Number), found: { at: 1, of: 3 } });
+    expect(box.told.at(-1)).toEqual({ asked: expect.any(Number), over: "", search: expect.any(Number), found: { at: 1, of: 3 } });
     // The page finished loading: it stays at the one it shows.
     contents.emit("did-stop-loading");
     expect(contents.asks).toBe(2);
@@ -3555,9 +3573,9 @@ describe("pages of this computer (D329)", () => {
 describe("noticing a sign-in", () => {
   const SHOP = "https://shop.example/sign-in";
   let may: ReturnType<typeof vi.fn<(address: string) => Promise<boolean>>>;
-  const make = (asks: boolean): void => {
+  const make = (asks: boolean, reads = false): void => {
     const own = window;
-    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}) });
+    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}), ...(reads ? { mayRead: async () => true } : {}) });
   };
   beforeEach(() => {
     may = vi.fn(async () => true);
@@ -3592,6 +3610,25 @@ describe("noticing a sign-in", () => {
     await wait();
   }
   const offers = () => browser.state().tabs.map((one) => one.offer);
+
+  it("nothing that was typed outlives the page's crash", async () => {
+    for (const crashes of [false, true]) {
+      make(true, true);
+      const page = await at("https://shop.example/in");
+      page.answer = async () => true;
+      page.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+      await wait(10);
+      page.answer = async () => ["https://shop.example", "ada", [111, 110, 101]];
+      page.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+      await wait(10);
+      if (crashes) page.emit("render-process-gone");
+      page.answer = async () => false;
+      cookie("studio-own-tabs");
+      arrives(page, "https://shop.example/account");
+      await wait();
+      expect(browser.takeLogin(browser.state().open as number, "shop.example")?.password.toString()).toBe(crashes ? undefined : "one");
+    }
+  });
 
   it("is told as the host, until the owner says not now", async () => {
     await signsIn(await at(SHOP));

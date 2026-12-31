@@ -600,6 +600,32 @@ test("D161: the Dock's Unusual use badge counts the open alert and opens the sec
   expect(await page.evaluate(() => window.location.hash)).toBe("#/sessions/920");
 });
 
+test("D327: nothing learned yet draws no token limit section; a suggestion is one card, reached from the Dock; a failed read says why and leaves the rest", async () => {
+  const none = await openPopulated();
+  await settle(none.page);
+  await expect(byId(none.page, "limit-messages")).toHaveCount(0);
+  await shutdown();
+
+  const { page } = await openPopulated({ suggestion: true });
+  const section = byId(page, "limit-messages");
+  await expect(section).toContainText("150,000 is too low for Mason");
+  await expect(section).toContainText("Studio looked at 7 days. It used about 155,000 a day. The most was 170,000.");
+  for (const name of ["Set to 200,000", "Keep 150,000", "Ask Wright"]) await expect(section.getByRole("button", { name })).toBeEnabled();
+  await page.evaluate(() => {
+    window.location.hash = "#/chat";
+  });
+  await expect(byId(page, IDS.screen)).toHaveCount(0);
+  await page.locator('[data-testid="dock"] button[aria-label*="oken limit"]').click();
+  await expect(page.locator("#budget-messages-h")).toBeFocused();
+  await shutdown();
+
+  const fx = budgetFixture();
+  fx.failLimits(true);
+  const failed = await open(fx);
+  await expect(byId(failed, "limit-messages").getByRole("alert")).toContainText("Couldn't read the token limits:");
+  await expect(byId(failed, IDS.dayTable)).toBeVisible();
+});
+
 // ---- The keyboard ------------------------------------------------------------------------------------------------------
 
 test("keyboard: the audit log is walked by Tab, Enter, Space, type-ahead, J, K and Escape, and focus returns to the control that opened it", async () => {

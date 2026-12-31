@@ -1,6 +1,6 @@
-// On a PC a boxed session and work outside a box never have the same project at the same time (D259, the owner on
-// 2026-12-28: "No, for now"). A Loomwright run has no box yet, and the box is only meant to hold where nothing works
-// beside it without one. So the later one waits for the first.
+// On a PC a crew session in its box and a Loomwright run never have the same project at the same time (D259, the owner
+// on 2026-12-28: "No, for now"). A run has a box too since D321, the project's own, but in one project the two would work
+// on the same files, and the crew's box is only meant to hold where nothing else does. So the later one waits for the first.
 //
 // Nothing waits on a Mac (`Fence.alone`).
 import { existsSync } from "node:fs";
@@ -17,7 +17,7 @@ import { execWorkSync } from "./work-user.js";
 export const PROJECT_BUSY_RETRY_MS = 30_000;
 const LOOK_WITHIN_MS = 5_000;
 
-/** `box`: in a box of its own. `open`: can start programs, and no box is around them. */
+/** `box`: a session in a box of its own. `open`: Loomwright's work, in the project's box, or anything that has no box. */
 export type WorkKind = "box" | "open";
 
 export interface ProjectWork {
@@ -43,7 +43,7 @@ export function inTheWay(mine: Pick<ProjectWork, "kind" | "folders">, others: It
   return undefined;
 }
 
-const WHY = "On a PC, a session in a closed box and work without one, such as a Loomwright run, take turns in a project for now.";
+const WHY = "On a PC, a session in a closed box of its own and other work, such as a Loomwright run, take turns in a project for now.";
 
 export const UNSEEN = "work that Studio can't see right now";
 
@@ -59,14 +59,22 @@ export function projectBusy(other: ProjectWork, now: Date): AdmissionRefusedErro
 export interface RunningFor {
   readonly root: number;
   readonly kind: WorkKind;
+  /** `open`, and in the project's box. */
+  readonly inProjectBox?: true;
 }
 
 // Whose is a program? What it says of itself counts only outside a box, where Studio started it or a run did.
 // - A box is known by what nothing inside it can change: the box's own process, which stands outside, and what Linux says
 //   is mounted in it. So nothing in a box can speak for another session, or hide the box.
+// - A project's box (D321) is known the same way: only it has `PROJECT_BOX_MARK` mounted. Its own process outside says so
+//   in its environment, which nothing inside can reach. What is in it is a run's, so it counts as `open`.
 // - Outside, every program a session starts carries the session's folder in its environment (a lane: one inside it), also
 //   one that outlives the session: a lane, a long step, a server somebody forgot. Such a program can change that (D259).
 const SESSION = "loomwright-state/session-";
+/** What only a project's box has mounted, in Studio's folder: nothing inside can mount or unmount. */
+export const PROJECT_BOX_MARK = "in-project-box";
+/** In the environment of what enters a project's box (`windows/linux/files/opt/studio/project-box`). */
+const PROJECT_BOX_ENV = "STUDIO_PROJECT_BOX";
 /** So many programs that their list is longer than this: then it isn't read, and that is no "nothing". */
 const MAX_LIST = 64 * 1024 * 1024;
 
@@ -101,14 +109,16 @@ export function runningPrograms(dataDir: string, exec: typeof execWorkSync = exe
     return { me, said };
   };
   const folder = `${exactly(join(dataDir, SESSION))}[0-9]{1,15}`;
-  const { me, said } = ask(LIST, ` (/|${folder}) `);
+  const { me, said } = ask(LIST, ` (/|(/ )?(${folder}|${exactly(join(dataDir, PROJECT_BOX_MARK))})) `);
   const of = (what: string): Map<string, string> => new Map(said.filter((s) => s[1] === what).map(([pid, , says]) => [pid, says]));
   const [numbering, boxes] = [of("ns/pid"), of("exe")];
   const mounted = new Map<string, Set<number>>();
+  const inProject = new Set<string>();
   for (const [pid, what, says] of said) {
     if (what !== "mountinfo") continue;
     const sessions = mounted.get(pid) ?? new Set();
     if (says.includes(SESSION)) sessions.add(numberIn(says));
+    else if (says.includes(PROJECT_BOX_MARK)) inProject.add(pid);
     mounted.set(pid, sessions);
   }
   const outside = numbering.get(me);
@@ -116,12 +126,22 @@ export function runningPrograms(dataDir: string, exec: typeof execWorkSync = exe
   if (outside === undefined || !mounted.has(me)) throw new Error("Linux didn't say which programs run");
 
   const found = new Map<string, RunningFor>();
-  const add = (kind: WorkKind, root: number): void => void found.set(`${kind} ${root}`, { kind, root });
-  for (const sessions of mounted.values()) for (const root of sessions) add("box", root);
+  const add = (kind: WorkKind, root: number, inProjectBox = false): void => void found.set(`${kind} ${root} ${inProjectBox}`, { kind, root, ...(inProjectBox ? { inProjectBox: true as const } : {}) });
+  for (const [pid, sessions] of mounted) {
+    // All of the project's runs have their folder there: the newest is the one that stands for them.
+    if (inProject.has(pid)) sessions.forEach((root) => root === Math.max(...sessions) && add("open", root, true));
+    else for (const root of sessions) add("box", root);
+  }
   // Another numbering with no session's folder mounted: a run made it, and not Studio. One whose mounts can't be read isn't
   // asked: for a box, its own process outside speaks.
-  const speaking = [...numbering].flatMap(([pid, its]) => (its === outside || mounted.get(pid)?.size === 0 ? [pid] : []));
-  for (const [pid, , says] of ask(CARRY, `=${folder}(/[^/]*)?$`, ...speaking).said) add(numbering.get(pid) === outside && boxes.has(pid) ? "box" : "open", numberIn(says));
+  const speaking = [...numbering].flatMap(([pid, its]) => (its === outside || (!inProject.has(pid) && mounted.get(pid)?.size === 0) ? [pid] : []));
+  const carried = ask(CARRY, `=${folder}(/[^/]*)?$|^${PROJECT_BOX_ENV}=1$`, ...speaking).said;
+  const entering = new Set(carried.flatMap(([pid, , says]) => (says === `${PROJECT_BOX_ENV}=1` ? [pid] : [])));
+  for (const [pid, , says] of carried) {
+    if (!says.includes(SESSION)) continue;
+    const boxed = entering.has(pid);
+    add(!boxed && numbering.get(pid) === outside && boxes.has(pid) ? "box" : "open", numberIn(says), boxed);
+  }
   return [...found.values()];
 }
 

@@ -24,9 +24,10 @@
 //    (a session-written `core.worktree` can't redirect it) and the same hardening. A working-tree update can run git
 //    filters, so it refuses when the checkout's own (session-writable) config defines any `filter.*` key: then only the
 //    owner's global filters (Git LFS, for one) can run, as they would for the owner's own pull.
+import { readRunText } from "../fence/read-plain.js";
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { readActiveRunState } from "../automate/retired-runs.js";
@@ -300,7 +301,7 @@ async function pull(ws: ReadyWorkspace, base: string, deps: PullDeps): Promise<P
   const wanted = `${objects}\n`;
   let current = "";
   try {
-    current = readFileSync(alternates, "utf8");
+    current = readRunText(alternates);
   } catch {
     // none yet
   }

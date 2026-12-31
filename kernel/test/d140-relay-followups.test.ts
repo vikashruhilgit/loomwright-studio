@@ -23,11 +23,11 @@ import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode, parseCatalog, setQu
 import { wakeManagersDueWork } from "../src/automate/run-events.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
 import { relaySentNote, sendRelayedCardAnswer } from "../src/loomwright/lane-card.js";
-import { LANE_QUESTION_NOTIFIED_EVENT, heldScopesOf, notifyLaneQuestions } from "../src/loomwright/lane-view.js";
+import { LANE_QUESTION_NOTIFIED_EVENT, answerLane, heldScopesOf, notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import type { ScriptRun } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
-import { laneAnswerRelayOf, recordLaneAnswerRelay, relayedCardOf } from "../src/sessions/lane-answer-relay.js";
+import { laneAnswerRelayOf, ownerClaimDenial, recordLaneAnswerRelay, relayedCardOf } from "../src/sessions/lane-answer-relay.js";
 import { questionAction, questionPayload } from "../src/sessions/owner-question.js";
 import type { OwnerQuestion } from "../src/sessions/owner-question.js";
 import { Store } from "../src/store/index.js";
@@ -322,5 +322,69 @@ describe("item 4: a card the Manager answers in auto mode notifies the owner onl
   it("with auto mode off the card notifies at once, as before", () => {
     const id = askAt(T_ASKED);
     expect(notices(id)).toBe(1);
+  });
+});
+
+// Loomwright 19.5.3 (loomwright#1373) tells a lane who answered, on every question, and "who answered was not recorded"
+// when nobody says. An older one refuses the flag on an ordinary question.
+describe("who answered goes to Loomwright with every answer", () => {
+  const TOOL = "toolu_who_answered";
+  const HOLD = { lane: "L1", tool_use_id: "scope_hold", question: Q231[2]?.question, header: "AUT-OVERLAP", asked_at: "2026-12-17T15:14:47Z", options: Q231[2]?.options.map((o) => o.label) };
+  const ASK = { lane: "L4", tool_use_id: TOOL, question: L4_SAVE.question, header: L4_SAVE.header, asked_at: "2026-12-17T15:18:40Z", options: L4_SAVE.options };
+  const onVersion = (version: string): void => writeFileSync(join(install, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "loomwright", version }));
+  const sentBy = async (q: typeof ASK | typeof HOLD, label: string, over: Record<string, unknown> = {}): Promise<string | undefined> => {
+    inbox = [q];
+    calls = [];
+    expect(await answerLane(store, checkout, { parent_run_id: RUN, lane: q.lane, tool_use_id: q.tool_use_id, label }, { ...deps(T_PASS), ...over })).toMatchObject({ ok: true });
+    const args = calls.find((c) => c.args[0] === "lane-answer")?.args ?? [];
+    return args.includes("--answered-by") ? args[args.indexOf("--answered-by") + 1] : undefined;
+  };
+  const auto = { by: MANAGER, answeredBy: { role: "manager", agent: MANAGER, mode: "auto" } };
+  const standing = { by: "owner", answeredBy: { role: "owner", agent: null, mode: null, standing: 7 } };
+
+  it("19.5.3 and later: the owner by name, on an ordinary question and on a held lane", async () => {
+    for (const version of ["19.5.3", "19.6.0", "20.0.0"]) {
+      onVersion(version);
+      expect(await sentBy(ASK, "Save and exit"), version).toBe("owner");
+      expect(await sentBy(HOLD, "Continue in parallel"), version).toBe("owner");
+    }
+    // The owner's standing answer is the owner's own (D120).
+    expect(await sentBy(ASK, "Save and exit", standing)).toBe("owner");
+  });
+
+  it("19.5.3: the Manager and an agent in Studio's words, never the owner, also when only their name is known", async () => {
+    onVersion("19.5.3");
+    expect(await sentBy(ASK, "Save and exit", auto)).toBe("manager, auto mode");
+    expect(await sentBy(HOLD, "Continue in parallel", auto)).toBe("manager, auto mode");
+    expect(await sentBy(ASK, "Save and exit", { by: MANAGER })).toBe("manager");
+    expect(events("lane_answered").at(-1)).toMatchObject({ by: MANAGER, answered_by: { role: "manager", agent: MANAGER } });
+    // Studio's record names nobody: Loomwright is told nobody.
+    expect(await sentBy(ASK, "Save and exit", { by: "kernel" })).toBeUndefined();
+    expect(events("lane_answered").at(-1)).not.toHaveProperty("answered_by");
+  });
+
+  it("before 19.5.3: nothing on an ordinary question, and on a held lane only somebody who isn't the owner", async () => {
+    for (const version of ["18.28.0", "19.5.2"]) {
+      onVersion(version);
+      expect(await sentBy(ASK, "Save and exit"), version).toBeUndefined();
+      expect(await sentBy(ASK, "Save and exit", auto), version).toBeUndefined();
+      expect(await sentBy(HOLD, "Continue in parallel"), version).toBeUndefined();
+      expect(await sentBy(HOLD, "Continue in parallel", auto), version).toBe("manager, auto mode");
+    }
+  });
+
+  it("a session can't call its own answer the owner's: only a card the owner decided makes it theirs", () => {
+    notify("L4", TOOL, L4_SAVE);
+    mkdirSync(laneDir("L4"), { recursive: true });
+    const relay = (flags: string) => laneAnswerRelayOf(store, `bash ${install}/scripts/automate-lanes.sh lane-answer ${laneDir("L4")} ${TOOL} --owner-command '${OWNER_CMD}' --answer 'Save and exit'${flags}`)!;
+    expect(ownerClaimDenial(store, coord, relay(" --answered-by owner"))).toMatch(/^not_the_owners_answer: .*without --answered-by owner/);
+    expect(ownerClaimDenial(store, coord, relay(" --answered-by=owner"))).toMatch(/^not_the_owners_answer/);
+    // The last one is the one Loomwright reads.
+    expect(ownerClaimDenial(store, coord, relay(" --answered-by manager --answered-by owner"))).toMatch(/^not_the_owners_answer/);
+    expect(ownerClaimDenial(store, coord, relay(" --answered-by manager"))).toBeUndefined();
+    expect(ownerClaimDenial(store, coord, relay(""))).toBeUndefined();
+    const card = hold([savePart]);
+    decideApproval(store, { id: card.id, decision: "once", by: "owner", answers: { [savePart.question]: "Save and exit" } }, T_DECIDED);
+    expect(ownerClaimDenial(store, coord, relay(" --answered-by owner"))).toBeUndefined();
   });
 });

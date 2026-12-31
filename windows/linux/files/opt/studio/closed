@@ -1,17 +1,23 @@
 #!/usr/bin/python3 -I
-"""closed <user> <command...>: runs a command as <user> with no way to talk to Windows directly. Started by root.
+"""closed [--port] <user> <command...>: runs a command as <user> with no way to talk to Windows directly. Started by root.
 
 WSL keeps a file server for the Windows drives, also with every drive setting off. Any Linux user can reach it over a
 "vsock", the socket between a virtual machine and its host. This takes that kind of socket away from the command and
 from everything it ever starts: the kernel's filter (seccomp) is inherited and can't be taken off.
 
 The rest of the network is as it was. The command gets a small environment of its own, none of WSL's.
+
+--port gives the command an open port on this computer, as the file that STUDIO_OPEN_PORT names: the kernel's API. The
+sessions' user is closed out of it (D321), by a rule of Linux's firewall that only root can change. So it is there before
+anything can start a session, and the kernel can't be told another port.
 """
 import ctypes
 import os
 import platform
 import pwd
+import socket
 import struct
+import subprocess
 import sys
 
 AF_VSOCK = 40
@@ -50,10 +56,64 @@ def close_vsock():
         raise OSError(ctypes.get_errno(), "Linux took no filter")
 
 
+NFT = "/usr/sbin/nft"
+TABLE = "studio_port_"
+# Any number that no program here takes for one of its own. A session gets none of the kernel's open files.
+PORT_FILE = 200
+
+
+def ports_in_use():
+    """The ports that something waits on. The file's lines: number, own address:port, other address:port, state."""
+    rows = [line.split() for name in ("tcp", "tcp6") for line in open(f"/proc/net/{name}").readlines()[1:]]
+    return {int(row[1].rsplit(":", 1)[1], 16) for row in rows if row[3] == "0A"}
+
+
+def keep_from_sessions(port):
+    """Holds the port, without waiting on it, until this Linux stops: so no session can answer there once the kernel is gone."""
+    hold = socket.socket(socket.AF_INET6 if socket.has_ipv6 and os.path.exists("/proc/net/if_inet6") else socket.AF_INET, socket.SOCK_STREAM)
+    hold.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    if hold.family == socket.AF_INET6:
+        hold.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    hold.bind(("", port))
+    subprocess.Popen(["/usr/bin/sleep", "infinity"], pass_fds=[hold.fileno()], start_new_session=True, cwd="/", env={}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    hold.close()
+
+
+def open_port():
+    # A second start beside a running kernel ends by itself, so the first one's rule stays.
+    tables = subprocess.run([NFT, "list", "tables", "inet"], check=True, capture_output=True, text=True).stdout.split()
+    old = [name for name in tables if name.startswith(TABLE) and int(name[len(TABLE) :]) not in ports_in_use()]
+    door = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # Linux lets two hold one port only when both say so and both are the same user's: here root's.
+    door.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    door.bind(("127.0.0.1", 0))
+    port = door.getsockname()[1]
+    keep_from_sessions(port)
+    kernel, work = pwd.getpwnam("studio").pw_uid, pwd.getpwnam("studio-work").pw_uid
+    rules = "".join(f"delete table inet {name}\n" for name in old)
+    # Windows comes in as root. The last line is a second lock: nothing of a session's leaves from that port.
+    rules += f"""table inet {TABLE}{port} {{
+  chain out {{
+    type filter hook output priority 0; policy accept;
+    tcp dport {port} meta skuid != {{ 0, {kernel} }} reject with tcp reset
+    oif "lo" tcp sport {port} meta skuid {work} drop
+  }}
+}}
+"""
+    subprocess.run([NFT, "-f", "-"], input=rules, check=True, text=True)
+    door.listen(511)
+    os.dup2(door.fileno(), PORT_FILE)  # which also leaves it open for the command
+
+
 def main():
+    port = sys.argv[1:2] == ["--port"]
+    if port:
+        del sys.argv[1]
     if len(sys.argv) < 3 or os.getuid() != 0:
-        sys.exit("usage, as root: closed <user> <command...>")
+        sys.exit("usage, as root: closed [--port] <user> <command...>")
     user = pwd.getpwnam(sys.argv[1])
+    if port:
+        open_port()
     close_vsock()
     os.initgroups(user.pw_name, user.pw_gid)
     os.setresgid(user.pw_gid, user.pw_gid, user.pw_gid)
@@ -61,6 +121,8 @@ def main():
     os.chdir(user.pw_dir)
     path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name, "SHELL": user.pw_shell, "LANG": "C.UTF-8", "PATH": path}
+    if port:
+        env["STUDIO_OPEN_PORT"] = str(PORT_FILE)
     os.execvpe(sys.argv[2], sys.argv[2:], env)
 
 

@@ -21,8 +21,9 @@
 // The reads (`metaReadOf`) take the mirror when it holds the branch, else the checkout's refs as before, and say which
 // and when, so the page can show how fresh the meta branch it lists is. A workspace with no repo or no meta branch
 // reads exactly as before (invariant 5).
+import { readRunText } from "../fence/read-plain.js";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isMetaBranchName, metaBranchOf, readMetaBranch, readMirroredMetaBranch } from "./run-state-checkout.js";
 import type { MetaBranchRead } from "./run-state-checkout.js";
@@ -65,7 +66,7 @@ export interface MetaMirrorState {
 export function readMetaMirrorState(dataDir: string, workspaceId: number): MetaMirrorState | undefined {
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(stateFile(dataDir, workspaceId), "utf8"));
+    raw = JSON.parse(readRunText(stateFile(dataDir, workspaceId)));
   } catch {
     return undefined;
   }

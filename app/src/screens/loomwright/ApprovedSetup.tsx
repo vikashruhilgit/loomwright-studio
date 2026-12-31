@@ -20,7 +20,7 @@ import type { Item, MustShow } from "../approvals/SetupApprovalCard";
 import { printable } from "../approvals/printable";
 import { lineKey } from "../approvals/setup-approval";
 import { replyFailed } from "../schedules/model";
-import { counted, coversWords, coveredWords, howWords, leftovers, listed, lookTwice, placeName, placeWords, planOf, projectGroup, rowsOf, runsWhen, sharedGroups, standing } from "./approved-setup";
+import { counted, coversWords, coveredWords, filesIn, howWords, leftovers, listed, lookTwice, placeName, placeWords, planOf, projectGroup, rowsOf, runsWhen, sharedGroups, standing } from "./approved-setup";
 import type { Row, SetupGroup } from "./approved-setup";
 import { approveApprovedSetup, openApprovedSetup, readApprovedSetup, usePolledRead } from "./cockpit-api";
 import type { PolledRead } from "./cockpit-api";
@@ -381,7 +381,7 @@ function Folder({ row: r, left, first }: { readonly first: boolean; readonly row
       <button type="button" className="setup-head" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-testid="approved-setup-folder">
         <code className="setup-name">{r.folder}</code>
         {r.leftover ? <span className="setup-word">left by a tool</span> : null}
-        <span className="setup-counts">{counted(r.items.length, "file")}</span>
+        <span className="setup-counts">{counted(filesIn(r.items), "file")}</span>
       </button>
       {/* A plugin's files are listed as they are; a folder shows what is in it, again in folders. */}
       {open ? <div className="approved-inside">{plugin ? <Paged items={r.items} left={left} first={first} /> : <Rows items={r.items} under={`${r.folder}/`} left={left} first={first} />}</div> : null}

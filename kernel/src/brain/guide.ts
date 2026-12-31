@@ -214,9 +214,9 @@ Plain words for Studio's parts, and where the owner sees each in the app:
   Studio's own settings (the auth provider, the data folder, the workspaces)
   are in Settings.
 - The budget is the limits on tokens and on sessions at once, per agent and
-  per playbook, and the account's usage cap. The kernel parks work that would
-  pass one until it may run. The owner sees usage against each limit in Budget
-  & audit.`;
+  per playbook, and the account's usage cap. At its tokens, work goes on
+  or waits, as the owner chose; at five times it asks. At others it waits.
+  All is in Budget & audit.`;
 
 // ---- The Wright guide ----------------------------------------------------------------
 
