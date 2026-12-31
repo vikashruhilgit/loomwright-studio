@@ -8,7 +8,7 @@ import { basename } from "node:path";
 import { held } from "../loop/holds.js";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcess, ExecFileException, ExecFileOptionsWithStringEncoding, ExecFileSyncOptions, ExecFileSyncOptionsWithStringEncoding, SpawnOptions } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
@@ -22,6 +22,16 @@ export function workStarter(): string | undefined {
 /** The home of the sessions' user, or this one's where there is no other. `~` in a session's command is this. */
 export function workHome(): string {
   return workStarter() === undefined ? homedir() : "/home/studio-work";
+}
+
+/** The user whose programs these are: the kernel's own, or the sessions' where there is one. Undefined when it can't be read. */
+export function ownUid(): number | undefined {
+  if (workStarter() === undefined) return process.getuid?.();
+  try {
+    return statSync(workHome()).uid;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
