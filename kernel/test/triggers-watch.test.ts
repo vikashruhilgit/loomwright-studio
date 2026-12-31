@@ -695,6 +695,19 @@ describe("a Loomwright run ends", () => {
     expect(watch(trigger)?.found).toMatch(/circles\. .*can't tell who started it/);
   });
 
+  it("four long questions reach the agent up to 8,000 characters, as a page's words do", async () => {
+    const { trigger } = runs(["asks"]);
+    await look(trigger);
+    file(RUN, "running");
+    // The most one card holds: four questions of 2,000 characters.
+    const q = [1, 2, 3, 4].map((n) => ({ question: `${n}${"x".repeat(1_999)}`, header: "Merge", multiSelect: false, options: [{ label: "Yes", description: "" }, { label: "No", description: "" }] }));
+    requestApproval(store, { agent: "wright", sessionId: runSession(null, RUN), action: "AskUserQuestion", payload: questionPayload(q), source: "rail" }, clock);
+    expect(await look(trigger)).toMatchObject({ result: "fired" });
+    const { length } = String(queued()[0]?.item.text);
+    expect(length).toBeGreaterThan(7_900);
+    expect(length).toBeLessThanOrEqual(8_000);
+  });
+
   it("a stop and two questions within one look are three starts", async () => {
     const { trigger } = runs();
     await look(trigger);

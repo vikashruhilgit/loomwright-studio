@@ -28,7 +28,7 @@ export const RUN_ENDS = ["finished", "stopped", "asks"] as const;
 export type RunEnd = (typeof RUN_ENDS)[number];
 const LEAST_RUN_SECONDS = 60;
 const MOST_STARTS = 50;
-const MAX_QUESTION = 4_000;
+const MAX_QUESTION = 8_000;
 
 interface Project {
   readonly id: number;
