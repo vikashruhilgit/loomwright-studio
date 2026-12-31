@@ -368,7 +368,7 @@ export interface EmailSenderDeps {
 type Opened = { readonly ok: true; readonly mail: EmailService; readonly needs: SendPermissionNeed | undefined } | { readonly ok: false; readonly none: NoAccount } | { readonly ok: false; readonly none?: undefined; readonly reason: EmailSendReason };
 
 /** The wait before the tidying is tried again: ten minutes, then twice as long each time, up to a day. It never stops: an unsent-looking draft of a sent email invites a second send at Yahoo. */
-const tidyWaitMs = (tries: number): number => Math.min(10 * 60_000 * 2 ** (tries - 1), 86_400_000);
+export const tidyWaitMs = (tries: number): number => Math.min(10 * 60_000 * 2 ** (tries - 1), 86_400_000);
 
 /**
  * Moves each email card one step on. The service is never awaited on the

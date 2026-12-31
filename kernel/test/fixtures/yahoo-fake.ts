@@ -493,7 +493,8 @@ export async function startFakeYahoo(): Promise<FakeYahoo> {
   const nextId = (): string => String(++ids);
   const sockets = new Set<TLSSocket>();
   const listen = async (on: (s: TLSSocket) => void): Promise<{ server: Server; port: number }> => {
-    const server = createServer({ key, cert }, (s) => {
+    // An answer goes out in several small pieces. Without `noDelay` Linux holds each back until the one before is confirmed, about 40 ms every time.
+    const server = createServer({ key, cert, noDelay: true }, (s) => {
       sockets.add(s);
       on(s);
     });

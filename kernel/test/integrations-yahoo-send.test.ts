@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { approvalView, decideApproval, getApproval, listApprovals } from "../src/approvals/store.js";
 import type { ApprovalView, EmailSendView } from "../src/approvals/store.js";
-import { EmailSender } from "../src/integrations/email/send.js";
+import { EmailSender, tidyWaitMs } from "../src/integrations/email/send.js";
 import { listYahooConnections } from "../src/integrations/email/yahoo/view.js";
 import { yahooRoutes } from "../src/integrations/email/yahoo/routes.js";
 import { emailTools } from "../src/integrations/email/tools.js";
@@ -316,12 +316,13 @@ describe("an email that went out is never sent a second time", () => {
     const card = await asked();
     await answer(card, true);
     expect(state(draftId(card))).toBe("sent");
-    for (const minutes of [11, 21, 41, 81, 161, 321, 641]) await later(minutes);
-    expect(logged.filter((l) => l.includes("could not be seen to"))).toHaveLength(8);
+    for (const minutes of [11, 21, 41]) await later(minutes);
+    expect(logged.filter((l) => l.includes("could not be seen to"))).toHaveLength(4);
     r.y.dropAt = undefined;
     await later(60);
     expect(state(draftId(card))).toBe("sent");
-    await later(24 * 60);
+    await later(21);
+    expect([1, 2, 8, 9, 5_000].map((tries) => tidyWaitMs(tries) / 60_000)).toEqual([10, 20, 1_280, 1_440, 1_440]);
     expect(state(draftId(card))).toBe("tidied");
     expect(folder("Draft")).toEqual([]);
     // One copy, dated when it was sent.
