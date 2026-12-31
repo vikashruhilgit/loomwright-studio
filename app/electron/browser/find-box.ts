@@ -11,9 +11,11 @@ import type { StudioWindow } from "../studio-window";
 const SIZE = { width: 260, height: 32 };
 const [ROOM_ABOVE, ROOM_BESIDE, ROOM_AROUND] = [4, 8, 8];
 
+/** Above everything; or, with something of Studio's over it, above the page that lies lowest (1), or below all (0). */
+export type FindLayer = "top" | 0 | 1;
 export interface FindBox {
-  /** `below`: Studio draws something over it. `again`: the page was just put on top. */
-  readonly put: (at: Rectangle, zoom: number, below: boolean, again: boolean) => void;
+  /** `again`: the page was just put on top. */
+  readonly put: (at: Rectangle, zoom: number, layer: FindLayer, again: boolean) => void;
   readonly hide: () => void;
   /** Gives it the keyboard. */
   readonly focus: () => void;
@@ -25,6 +27,8 @@ export interface FindBoxEvents {
   readonly act: (raw: unknown) => void;
   readonly key: (event: { preventDefault(): void }, input: Input) => void;
   readonly focused: () => void;
+  /** A mouse button went down in it. */
+  readonly pressed: () => void;
   /** Its process is gone. */
   readonly gone: () => void;
 }
@@ -52,15 +56,16 @@ export function findPlace(page: Rectangle, right: number, zoom: number, match?: 
 
 /** `load` opens its page. `menu` adds the right-click menu that Studio's other fields have. */
 export function createFindBox(preload: string, load: (contents: WebContents) => void, menu: (contents: WebContents) => void): MakeFindBox {
-  return (window, { act, key, focused, gone }) => {
+  return (window, { act, key, focused, pressed, gone }) => {
     const view = new WebContentsView({ webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: false } });
     const { webContents: contents } = view;
     let last: FindState | undefined;
-    let below: boolean | undefined;
+    let lies: FindLayer | undefined;
     view.setBackgroundColor("#00000000");
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-navigate", (event) => event.preventDefault());
     contents.on("before-input-event", key);
+    contents.on("before-mouse-event", (_event, { type }) => void (type === "mouseDown" && pressed()));
     contents.on("focus", focused);
     contents.on("render-process-gone", gone);
     contents.ipc.on(FIND_CHANNELS.act, (_event, raw: unknown) => act(raw));
@@ -69,20 +74,19 @@ export function createFindBox(preload: string, load: (contents: WebContents) => 
     load(contents);
     const there = (): boolean => !contents.isDestroyed() && !window.isDestroyed();
     return {
-      put: (at, zoom, under, again) => {
+      put: (at, zoom, layer, again) => {
         if (!there()) return;
-        if (below !== under || again) {
-          // Just above the page, which lies lowest then.
-          if (under) window.contentView.addChildView(view, 1);
-          else window.contentView.addChildView(view);
-          below = under;
+        if (lies !== layer || again) {
+          if (layer === "top") window.contentView.addChildView(view);
+          else window.contentView.addChildView(view, layer);
+          lies = layer;
         }
         if (contents.getZoomFactor() !== zoom) contents.setZoomFactor(zoom);
         view.setBounds(at);
       },
       hide: () => {
-        if (below === undefined || window.isDestroyed()) return;
-        below = undefined;
+        if (lies === undefined || window.isDestroyed()) return;
+        lies = undefined;
         window.contentView.removeChildView(view);
       },
       focus: () => void (there() && contents.focus()),

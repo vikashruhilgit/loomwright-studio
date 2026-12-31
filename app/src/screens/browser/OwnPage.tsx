@@ -86,12 +86,12 @@ function PageBox({ api, tab }: { readonly api: StudioBridge; readonly tab: numbe
       const said = messages();
       if (found !== "over" || said.length === 0 || said.some((m) => pressed?.has(m) !== true || m.querySelector('[data-state="failed"]') !== null)) pressed = undefined;
       const cover = pressed === undefined || place === null ? found : coverOf(el, place, false);
-      // Find's box stays in use under a message or a tip that lies elsewhere.
-      const free = cover === "over" && findAt.current !== undefined && !laidOver(el, findAt.current);
+      // Find's box stays in use under a message or a tip that lies elsewhere. In a narrow page it can stand beside it, and be covered alone.
+      const free = cover === "dialog" || findAt.current === undefined ? undefined : !laidOver(el, findAt.current);
       const now = JSON.stringify([place, cover, free]);
       if (now === last) return;
       last = now;
-      (free ? own.place(place, cover, undefined, true) : own.place(place, cover)).then(
+      (free === undefined ? own.place(place, cover) : own.place(place, cover, undefined, free)).then(
         (is) => void (last === now && !over && setThere(is)),
         // Asked again at the next look.
         () => void (last === now && (last = undefined)),

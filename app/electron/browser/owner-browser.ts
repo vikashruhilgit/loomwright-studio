@@ -384,11 +384,17 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   /** Who had the keyboard last. */
   let keyboard: "page" | "studio" | "find" = "studio";
   /** The open tab's page is being searched. `match`: where the page shows the one that was found, in the window. */
-  let finding: { readonly tab: number; words: string; match: Rectangle | undefined; readonly search: number } | undefined;
+  let finding: { readonly tab: number; words: string; match: Rectangle | undefined; /** The match it made room for. */ aside?: Rectangle | undefined; readonly search: number } | undefined;
   let box: { readonly window: BaseWindow; readonly is: FindBox } | undefined;
   /** Where the box is. */
   let boxAt: Rectangle | undefined;
   let boxCovered = false;
+  let dialog = false;
+  /** When the owner last pressed a mouse button in it. */
+  let boxPressedAt = -Infinity;
+  /** Until then the page takes no press: the box just went from where the owner may be clicking. */
+  let boxLeftUntil = -Infinity;
+  let boxMoves: ReturnType<typeof setTimeout> | undefined;
   /** The box had the keyboard when the window lost it. */
   let boxHeld = false;
   let [askedToFind, searches] = [0, 0];
@@ -812,6 +818,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         const tab = byId(finding?.tab);
         if (tab !== undefined) onKey(event, input, tab, true);
       },
+      pressed: () => void (boxPressedAt = performance.now()),
       focused: () => {
         // It never has it unasked.
         if (finding === undefined) return giveKeyboardBack(false);
@@ -830,7 +837,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   function openFind(tab: Tab): void {
     const page = tab.page;
     const window = studio();
-    if (window === undefined || window.isDestroyed() || tab.id !== open || page?.there !== true || page.stills > 0 || page.contents.isDestroyed() || page.contents.isCrashed() || shown?.view !== page.view || shown.small) return;
+    // Behind a dialog it would take the keyboard unseen.
+    if (dialog || window === undefined || window.isDestroyed() || tab.id !== open || page?.there !== true || page.stills > 0 || page.contents.isDestroyed() || page.contents.isCrashed() || shown?.view !== page.view || shown.small) return;
     const is = boxFor(window);
     if (is === undefined) return;
     askedToFind += 1;
@@ -850,6 +858,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const page = byId(finding.tab)?.page;
     finding = boxAt = undefined;
     boxHeld = false;
+    clearTimeout(boxMoves);
+    // The second press on its × is not for the page.
+    if (performance.now() < boxPressedAt + HOLD_MS) boxLeftUntil = performance.now() + HOLD_MS;
     endFind(page);
     if (keyboard === "find") {
       if (!unasked && page !== undefined && shown?.view === page.view && !shown.covered && !shown.small && !page.contents.isDestroyed() && studio()?.isFocused() === true) page.contents.focus();
@@ -886,8 +897,21 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   function putBox(window: StudioWindow, page: Rectangle, again: boolean): void {
     if (finding === undefined) return;
     const zoom = window.webContents.getZoomFactor();
-    boxAt = findPlace(page, window.getContentBounds().width, zoom, finding.match);
-    boxFor(window)?.put(boxAt, zoom, boxCovered, again);
+    // It doesn't go from under a mouse that goes on from one to the next.
+    const stays = boxPressedAt + HOLD_MS - performance.now();
+    clearTimeout(boxMoves);
+    if (finding.match !== finding.aside) {
+      if (stays > 0) boxMoves = setTimeout(() => settle() && tellSoon(), stays + 10);
+      else {
+        const right = window.getContentBounds().width;
+        const [was, will] = [findPlace(page, right, zoom, finding.aside), findPlace(page, right, zoom, finding.match)];
+        if (was.x !== will.x || was.y !== will.y) boxLeftUntil = performance.now() + HOLD_MS;
+        finding.aside = finding.match;
+      }
+    }
+    boxAt = findPlace(page, window.getContentBounds().width, zoom, finding.aside);
+    // A page that isn't covered lies above Studio's drawing, so what is below that is below the page too.
+    boxFor(window)?.put(boxAt, zoom, !boxCovered ? "top" : shown?.covered === true ? 1 : 0, again);
   }
 
   /** `inBox`: pressed in Find's box, so the page has no part in it. */
@@ -959,6 +983,10 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const inUse = (): void => void (live() && tab.store === stores.kept && used());
     contents.on("before-mouse-event", (event, { type, button }) => {
       if (isSmall(page)) return void (WATCHES.test(type) || event.preventDefault());
+      if (type === "mouseDown" && performance.now() < boxLeftUntil) {
+        page.down = "before";
+        return event.preventDefault();
+      }
       inUse();
       if (type === "mouseDown") {
         page.clicked = performance.now();
@@ -983,7 +1011,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       inUse();
       onKey(event, input, tab);
     });
-    contents.on("before-mouse-event", (_event, { type, button }) => type === "mouseDown" && button !== "right" && !isSmall(page) && usedPage(tab, page));
+    contents.on("before-mouse-event", (_event, { type, button }) => type === "mouseDown" && button !== "right" && !isSmall(page) && page.down !== "before" && usedPage(tab, page));
     contents.on("before-input-event", (_event, input) => !isSmall(page) && input.type === "keyDown" && !input.isAutoRepeat && !menuChord(input) && !MODIFIER.test(input.key) && usedPage(tab, page));
     contents.on("focus", () => {
       if (isSmall(page)) return giveKeyboardBack(false);
@@ -1128,7 +1156,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     contents.on("found-in-page", (_event, { requestId, activeMatchOrdinal: at, matches: of, finalUpdate, selectionArea }) => {
       // An answer to what was looked for before is late. One that isn't the last can still say too few.
       if (page.find?.request !== requestId || finding?.tab !== tab.id || shown?.view !== view) return;
-      if (selectionArea.width > 0 || of === 0) {
+      if (selectionArea.width > 0 || (of === 0 && finalUpdate)) {
         const { x, y } = view.getBounds();
         finding.match = of === 0 ? undefined : { ...selectionArea, x: selectionArea.x + x, y: selectionArea.y + y };
         settle();
@@ -1543,7 +1571,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       wanted = place ?? null;
       // Anything but the one word that says it is free puts the page below.
       covered = cover !== "none";
-      boxCovered = covered && (cover === "dialog" || findFree !== true);
+      dialog = cover === "dialog";
+      // It can stand beside the page, where a menu can lie over it alone. Until the window has seen where it is, it is as covered as the page.
+      boxCovered = dialog || (typeof findFree === "boolean" ? !findFree : covered);
       const there = settle() && shown?.small === false;
       // The owner went there, so what they press is meant for this screen.
       if (back) uncovered = undefined;

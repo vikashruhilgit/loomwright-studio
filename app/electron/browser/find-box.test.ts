@@ -28,7 +28,7 @@ describe("Find's box", () => {
     const views: unknown[] = ["page", "studio"];
     const window = { isDestroyed: () => false, contentView: { addChildView: (view: unknown, at = views.length) => void views.splice(at, 0, view), removeChildView: (view: unknown) => void views.splice(views.indexOf(view), 1) } };
     const acts: unknown[] = [];
-    const box = createFindBox("/its/preload.cjs", () => undefined, () => undefined)(window as unknown as StudioWindow, { act: (raw) => acts.push(raw), key: () => undefined, focused: () => undefined, gone: () => undefined });
+    const box = createFindBox("/its/preload.cjs", () => undefined, () => undefined)(window as unknown as StudioWindow, { act: (raw) => acts.push(raw), key: () => undefined, focused: () => undefined, pressed: () => undefined, gone: () => undefined });
     expect(made.options).toEqual({ webPreferences: { preload: "/its/preload.cjs", contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: false } });
     expect(made.opens).toEqual({ action: "deny" });
     let stopped = false;
@@ -39,7 +39,7 @@ describe("Find's box", () => {
     expect(made.sent).toEqual([1, 2].map(() => ["studio:find:state", { asked: 1, search: 1 }]));
     made.on.get("studio:find:act")?.({}, { do: "end" });
     expect(acts).toEqual([{ do: "end" }]);
-    box.put({ x: 1, y: 2, width: 3, height: 4 }, 1.5, true, false);
+    box.put({ x: 1, y: 2, width: 3, height: 4 }, 1.5, 1, false);
     expect([views.length, views[0], views[2], made.zoom, made.at]).toEqual([3, "page", "studio", 1.5, { x: 1, y: 2, width: 3, height: 4 }]);
     box.hide();
     box.hide();
