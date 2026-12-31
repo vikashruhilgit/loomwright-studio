@@ -68,14 +68,14 @@ import type { ConnectorStatus, IntegrationsPart } from "../types.js";
 import type { McpHttpOptions } from "./client.js";
 import { guardedFetch, listMcpTools } from "./client.js";
 import { accountAddressOf, sameAccount, sameMailbox, typedAddress } from "./account.js";
-import { MCP_KEYCHAIN_ACCOUNT, encodeCredential, encodeOwnerClient, mcpClientKeychainService, mcpKeychainService, readMcpCredential, readOwnerClient } from "./credential.js";
+import { MCP_KEYCHAIN_ACCOUNT, encodeCredential, encodeOwnerClient, mcpClientKeychainService, mcpKeychainService, readMcpCredential, readOwnerClient, swapKeychain as swapItem } from "./credential.js";
 import type { McpCredential, McpOwnerClient } from "./credential.js";
 import { createMcpOAuth, refreshMcpTokens, McpRefreshError } from "./oauth.js";
 import type { McpConnectRefusal, McpGrant, McpOAuth, McpWindowOutcome } from "./oauth.js";
 import { mcpRoutes } from "./routes.js";
 import { GMAIL_MCP_URL, GMAIL_OPTIONAL_PERMISSIONS, GMAIL_PERMISSIONS, GMAIL_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_REVOKE_URL } from "./gmail.js";
 import { GOOGLE_CALENDAR_MCP_URL, GOOGLE_CALENDAR_PERMISSIONS, GOOGLE_CALENDAR_SCOPES, googleProjectOf } from "./google-calendar.js";
-import { isSignedIn, isUsableMcpStatus, lapsedToolsOf, mcpAccount, mcpRow, mcpRows, newSlot, setupAccount, storedToolsOf } from "./rows.js";
+import { isSignedIn, isUsableMcpStatus, lapsedToolsOf, mailRows, mcpAccount, mcpRow, mcpRows, newSlot, setupAccount, storedToolsOf } from "./rows.js";
 import type { McpAccount, McpKind, McpRow, McpTarget } from "./rows.js";
 import { planProxyTools } from "./tools.js";
 import type { McpDropCounts } from "./tools.js";
@@ -516,38 +516,8 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     return url === null || url === undefined ? undefined : { url };
   };
 
-  /**
-   * Put `value` in the Keychain item `service`: delete the old (none is fine), add
-   * the new (never an overwrite) and trust only the read-back (`security -i`
-   * can exit 0 on failure, and cuts a long line short). When the new value does
-   * not stick, `previous` (if any) is put back. `"stored"`: the item holds
-   * `value`; `"restored"`: it holds `previous`; `"lost"`: it holds neither.
-   */
-  function swapKeychain(service: string, value: string, previous?: string): "stored" | "restored" | "lost" {
-    const holds = (expected: string): boolean => {
-      try {
-        return keychain().read(service) === expected;
-      } catch {
-        return false;
-      }
-    };
-    const put = (secret: string): boolean => {
-      try {
-        (deleter ??= host().secrets).delete(service);
-      } catch {
-        return false;
-      }
-      try {
-        (writer ??= host().secrets).add(service, MCP_KEYCHAIN_ACCOUNT, secret);
-      } catch {
-        // The read-back below decides.
-      }
-      return holds(secret);
-    };
-    if (put(value)) return "stored";
-    if (previous !== undefined && put(previous)) return "restored";
-    return "lost";
-  }
+  const secrets = { reader: keychain, writer: (): KeychainWriter => (writer ??= host().secrets), deleter: (): KeychainDeleter => (deleter ??= host().secrets) };
+  const swapKeychain = (service: string, value: string, previous?: string): "stored" | "restored" | "lost" => swapItem(secrets, service, value, previous);
 
   /** Put back the client the stored sign-in was made with, for the account it is for, after a connect that changed nothing else. */
   function restoreOwnerClient(store: Store, target: McpTarget): void {
@@ -565,7 +535,9 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   /** Whether another connection of the service is for `address`: one mailbox under two sets of ticks would not say which counts. */
   function usedElsewhere(store: Store, target: McpTarget, address: string): boolean {
     const { kind, slot } = mcpAccount(target);
-    return mcpRows(store).some((row) => row.kind === kind && row.slot !== slot && row.account_address !== null && sameMailbox(row.account_address, address));
+    // An address can exist at Google and at Yahoo. Email's ticks go by address alone, so it is connected once (D320).
+    const rows = kind === "gmail" ? mailRows(store) : mcpRows(store).filter((row) => row.kind === kind);
+    return rows.some((row) => !(row.kind === kind && row.slot === slot) && row.account_address !== null && sameMailbox(row.account_address, address));
   }
 
   /** What a connect does once the browser came back and the code was exchanged. Runs on the credential queue. */
@@ -618,6 +590,9 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     } catch {
       return { ok: false, reason: "credential_failed" };
     }
+
+    // The list took a while: the same address may have been connected meanwhile, also at Yahoo.
+    if (account !== undefined && usedElsewhere(store, target, account)) return { ok: false, reason: "account_already_connected" };
 
     // 2. The Keychain, then the row. A new connect replaces any earlier sign-in, or leaves it as it was.
     let before: string | undefined;

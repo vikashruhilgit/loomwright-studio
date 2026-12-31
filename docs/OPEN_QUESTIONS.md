@@ -512,6 +512,18 @@ Built and tested with a stand-in for Claude only; no paid call was made.
 - **Not verified:** a check on the API key itself (the evidence is that Studio's API-key sessions already run on `claude-sonnet-5-5`); a check that reads a real pull request through the GitHub connector; cost and time on the owner's real cards. **To check in part 5:** run it on real cards in the installed app and add the numbers beside the design's table.
 - **Seen, not changed:** the meter records nothing for any session stopped before its turn ends, so daily limits miss that use. LW Manager's own searches can still take a folder for a missing file, since the Glob rule covers checks only.
 
+### D320: Yahoo's side (NEEDS VERIFICATION on the owner's own Yahoo mailbox)
+
+Yahoo Mail is tested only against made-up servers. The owner's first try settles these:
+
+- [ ] Yahoo offers the owner's account an app password, on the page Studio opens, under the names in step 2.
+- [ ] The password works with its spaces taken out, and signs in to both servers.
+- [ ] The server names `UIDONLY` and `OBJECTID` (lasting email numbers), as its developer pages say. If not, Studio says "Yahoo's mail server doesn't offer what Studio needs" and connects nothing.
+- [ ] A search finds an old email in a folder with more than 1,000.
+- [ ] A draft appears once in Yahoo's Drafts, also after it was changed twice, and Yahoo's own page can open and send it.
+- [ ] An email sent on one yes arrives once, is in Sent once, and its draft is gone. Whether Yahoo keeps a copy of what an app sends isn't written down; Studio looks, and adds one if there is none.
+- [ ] After the password is deleted at Yahoo, the next use says "Needs a new password" and not that Yahoo can't be reached.
+
 ### D212: Google's side of the Gmail sign-in (NEEDS VERIFICATION on the owner's own Gmail)
 
 The sign-in and the email tools (D214) are tested only against the fake server. The owner's first check on the Integrations page ([steps](design/evidence/email-connections/first-test.md)) settles these:

@@ -84,6 +84,8 @@ import type {
   RosterEntry,
   TelegramPairResponse,
   TelegramResponse,
+  YahooConnectResponse,
+  YahooDisconnectResponse,
 } from "../../src/api/contract";
 import type { FixtureAnswer, FixtureKernel, FixtureKernelOptions, FixtureRequest } from "../fixture-kernel";
 import { cannedGateway, cannedTelegram } from "../fixture-kernel";
@@ -126,8 +128,12 @@ export type AnyMcpKind = McpKind | "slack" | "gmail" | "google_calendar";
 export const ALL_MCP_KINDS: readonly AnyMcpKind[] = [...MCP_KINDS, "slack", "gmail", "google_calendar"];
 /** The number of the first Gmail account's row (D226). */
 export const GMAIL_ID = 5;
+/** The number of the first Yahoo mailbox's row (D320). */
+export const YAHOO_ID = 30;
 /** The number of Google Calendar's row, of which there is one (D265). */
 export const CALENDAR_ID = 50;
+/** The app password the fixture's Yahoo accepts (invented); any other is refused. */
+export const YAHOO_PASSWORD = "abcd efgh ijkl mnop";
 /** The account Gmail's and Google Calendar's rows name (invented). */
 export const MAILBOX = "studio-fixture@example.test";
 /** An MCP row: no row yet, connected, past its refresh, or disconnected (the row the kernel keeps). */
@@ -231,6 +237,8 @@ export interface IntegrationsFixtureOptions {
   /** D226: the accounts connected after the first, whose numbers follow its own (`GMAIL_ID`), and those that were connected once. */
   readonly gmailMore?: readonly { readonly address: string; readonly state: "connected" | "expired" }[];
   readonly gmailFormer?: readonly McpFormerAccount[];
+  /** Yahoo mailboxes that are connected (D320), numbered from `YAHOO_ID`. */
+  readonly yahoo?: readonly { readonly address: string; readonly state: "connected" | "expired" }[];
   /** Google Calendar (D265): the kernel keeps a key no sign-in finished, for this account. */
   readonly calendarKey?: string;
   /** D251: the sign-in is from before sending needed another permission, so it must be made again. */
@@ -276,6 +284,10 @@ export interface IntegrationsFixture {
   readonly mcpConnects: AnyMcpKind[];
   /** The body of every `POST /connectors/mcp/:kind/connect`, in order (`undefined` when none was sent). */
   readonly mcpConnectBodies: unknown[];
+  /** Each call to a Yahoo route, in order (D320). */
+  readonly yahooCalls: { path: string; body: unknown }[];
+  /** A Yahoo mailbox's state as the kernel changes it, with its event. */
+  changeYahoo(id: number, next: "connected" | "expired"): void;
   /** The kind of every `POST /connectors/mcp/:kind/connect/cancel`, in order. */
   readonly mcpCancels: AnyMcpKind[];
   /** The kind of every `POST /connectors/mcp/:kind/disconnect`, in order. */
@@ -419,6 +431,11 @@ function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">,
   };
 }
 
+/** A Yahoo mailbox in `mcp_connections` (D320): Gmail's four boxes, and no page of the service's to ask at. */
+function yahooRow({ id, address, state }: { readonly id: number; readonly address: string; readonly state: "connected" | "expired" }): McpConnection {
+  return { ...mcpConnectionRow("gmail", state, [], true, false, { id, address }), kind: "yahoo", server_url: null, token_expiry: null, first: false };
+}
+
 const connectorIdOf = (kind: AnyMcpKind): number => ({ jira: 2, clickup: 3, slack: 4, gmail: GMAIL_ID, google_calendar: CALENDAR_ID })[kind];
 
 /** The connector row a disconnect answers (the contract's `ConnectorChangeResponse` carries a `Connector`). */
@@ -529,6 +546,10 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     }
     kernel?.appendEvent(event("connector_status", { connector_id: id, kind: "gmail", status: next }));
   };
+  let yahoo = (options.yahoo ?? []).map((account, at) => ({ id: YAHOO_ID + at, ...account }));
+  let yahooLeft: readonly McpFormerAccount[] = [];
+  const yahooCalls: { path: string; body: unknown }[] = [];
+  const yahooStatus = (id: number, next: McpConnection["status"]) => kernel?.appendEvent(event("connector_status", { connector_id: id, kind: "yahoo", status: next }));
   /** The MCP kind a route's `:kind` names, else `undefined` (the kernel would refuse it). */
   let roster: readonly RosterEntry[] = options.roster ?? rosterOf(options.masonTools);
   const grantSets: { id: string; body: unknown }[] = [];
@@ -643,6 +664,11 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     setupUrls,
     mcpConnects,
     mcpConnectBodies,
+    yahooCalls,
+    changeYahoo(id, next) {
+      yahoo = yahoo.map((account) => (account.id === id ? { ...account, state: next } : account));
+      yahooStatus(id, next);
+    },
     mcpCancels,
     mcpDisconnects,
     gmailRemovals,
@@ -729,9 +755,35 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
           }
           const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">, options.otherTools ?? [], gmailSends, options.gmailSignInAgain === true)]));
           mcpConnections.push(...gmailMore.map((account) => mcpConnectionRow("gmail", account.state, [], false, false, account)));
-          return { status: 200, body: { connectors: state === "none" ? [] : [answerRow(state)], mcp_connections: mcpConnections, mcp_former: options.gmailFormer ?? [] } satisfies ConnectorsResponse };
+          mcpConnections.push(...yahoo.map(yahooRow));
+          return { status: 200, body: { connectors: state === "none" ? [] : [answerRow(state)], mcp_connections: mcpConnections, mcp_former: [...(options.gmailFormer ?? []), ...yahooLeft] } satisfies ConnectorsResponse };
         },
         "POST /connectors/mcp/:kind/connect": mcpConnect,
+        "POST /connectors/yahoo/connect": (req) => {
+          const asked = req.body as { readonly address?: string; readonly connection?: number; readonly password: string };
+          yahooCalls.push({ path: "connect", body: req.body });
+          if (asked.password !== YAHOO_PASSWORD) return { status: 409, body: { error: "password_refused", message: "Yahoo did not accept that password; nothing was saved" } };
+          const before = yahoo.find((account) => account.id === asked.connection);
+          const account = { id: before?.id ?? YAHOO_ID + yahoo.length, address: before?.address ?? asked.address ?? "", state: "connected" as const };
+          yahoo = [...yahoo.filter((other) => other.id !== account.id), account];
+          yahooStatus(account.id, "connected");
+          return { status: 200, body: { connection: yahooRow(account), renewed: before !== undefined } satisfies YahooConnectResponse };
+        },
+        "POST /connectors/yahoo/disconnect": (req) => {
+          const { connection } = req.body as { readonly connection: number };
+          yahooCalls.push({ path: "disconnect", body: req.body });
+          const account = yahoo.find((other) => other.id === connection);
+          if (account === undefined) return { status: 404, body: { error: "no_connector" } };
+          yahoo = yahoo.filter((other) => other !== account);
+          yahooLeft = [{ id: connection, kind: "yahoo", account_address: account.address }];
+          yahooStatus(connection, "disconnected");
+          return { status: 200, body: { connection: { ...yahooRow(account), status: "disconnected" } } satisfies YahooDisconnectResponse };
+        },
+        "POST /connectors/yahoo/password-deleted": (req) => {
+          yahooCalls.push({ path: "password-deleted", body: req.body });
+          yahooLeft = [];
+          return { status: 200, body: { forgotten: true } };
+        },
         "POST /connectors/mcp/:kind/connect/cancel": (req) => {
           const kind = mcpKindOf(req);
           if (kind === undefined) return unknownKind;

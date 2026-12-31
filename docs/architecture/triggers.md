@@ -76,7 +76,7 @@ A poll belongs to a playbook: `registerTrigger` / `updateTriggerSpec` with `kind
 {"source": "github.pulls", "repos": ["owner/name"], "filters": {"draft": false, "author": "alice"}, "interval_seconds": 300}
 ```
 
-The sources `POLL_SOURCES` names are `github.pulls`, `github.issues`, `github.pr_comments`, `jira.issues` and `clickup.tasks`. All five are built (see [Sources](#sources)). The first three read GitHub; `jira.issues` and `clickup.tasks` read the Jira and ClickUp connectors, take no `repos`, and are detailed in [MCP connectors](mcp-connectors.md#ticket-sources). Each source takes its own filter keys:
+The sources `POLL_SOURCES` names are `github.pulls`, `github.issues`, `github.pr_comments`, `jira.issues`, `clickup.tasks`, `web.page` and `loomwright.runs` (see [Sources](#sources)). The last two wait for something new and are described in [Watching sources](#watching-sources). The first three read GitHub; `jira.issues` and `clickup.tasks` read the Jira and ClickUp connectors, take no `repos`, and are detailed in [MCP connectors](mcp-connectors.md#ticket-sources). Each source takes its own filter keys:
 
 | Source | Filter keys |
 |---|---|
@@ -85,12 +85,14 @@ The sources `POLL_SOURCES` names are `github.pulls`, `github.issues`, `github.pr
 | `github.pr_comments` | none |
 | `jira.issues` | `site` (required, an Atlassian site such as `acme.atlassian.net`), `project`, `status`, `assignee` (strings of 1-200 characters), `labels` (a non-empty array of strings of 1-200 characters). No `repos`. Details: [ticket sources](mcp-connectors.md#ticket-sources) |
 | `clickup.tasks` | exactly one of `list` or `space`, each a ClickUp ID (digits only; any other value is refused `invalid_spec` naming `filters.list` or `filters.space` and the value it holds), `status`, `assignee` (strings of 1-200 characters), `tags` (a non-empty array of strings of 1-200 characters). A list name given when Wright drafts the playbook is turned into the list's ID by the kernel before it is stored, with the lookup tool named in `MCP_TRACKERS.clickup.lookup`; no match, a failed lookup and a space name are refused (the call stores nothing). No `repos`. Details: [ticket sources](mcp-connectors.md#ticket-sources), [a name at draft time](mcp-connectors.md#a-list-or-space-name-at-draft-time) |
+| `web.page` | `page` (required, the full http or https address, at most 300 characters, so the card can show all of it), `from`, `to` (one line of 1-200 characters the page holds), `words` (1-20 strings of 1-200 characters), `ignore` (`dates`, `numbers`). No `repos` |
+| `loomwright.runs` | `project` (required, a saved project's `owner/name`, folder name or path; stored as its path), `ends` (required, one or more of `finished`, `stopped`, `asks`). No `repos` |
 
 A GitHub spec is stored normalized as `{source, repos, filters, interval_seconds}` (a ticket spec as `{source, filters, interval_seconds}`), with repos and filter values exactly as given (an absent `filters` is stored as `{}`), so re-saving the same spec is no change. Every refusal comes before any write:
 
 - `invalid_spec`: not a JSON object, an unknown field, a `source` outside `POLL_SOURCES`, `repos` empty or not `owner/name` strings (neither part `.` or `..`) or listing one twice (case-insensitively) for a GitHub source, or any `repos` for a ticket source, a filter value of the wrong type or a missing `site` / both or neither of `list` and `space` (see the table above), `interval_seconds` not a whole number, or a `tz`.
 - `poll_filter_unknown`: a filter key the spec's source does not take (the table above; any key at all for `github.pr_comments`), naming it.
-- `poll_interval_below_floor`: `interval_seconds` under the 60 second floor (a kernel safety bound, not a default: there is no default interval).
+- `poll_interval_below_floor`: `interval_seconds` under the 60 second floor, or 900 for `web.page` (a kernel safety bound, not a default: there is no default interval).
 - `poll_connector_missing`: no usable GitHub connector (a ticket source: its Jira or ClickUp connection is not usable, naming the kind and its status).
 - `poll_repo_not_reachable`: a repo the connector does not reach, naming every such repo (a ticket spec has none to check).
 
@@ -117,13 +119,45 @@ So a `kill -9` during Phase A leaves nothing on disk, and the next tick fetches 
 
 - **`jira.issues`** (`sources/jira-issues.ts`) and **`clickup.tasks`** (`sources/clickup-tasks.ts`): a Jira site's or a ClickUp list's or space's tickets, as the same item shape. The kernel fetches them itself through the connector's MCP server with the owner's Keychain sign-in, never inside a session, and builds Jira's query from the filters only. The refs are `jira:<site>/<KEY>` and `clickup:<task id>`; the revision is the ticket's updated time, `text` its description and `status` its status name. The gate is the connector's own (`mcpConnectorGate`), and a failure is a fixed code. See [MCP connectors](mcp-connectors.md#ticket-sources).
 
-An item's `text` and `author` (and `title`) are author-controlled: data, never instructions. They reach a model only inside the item's one `<untrusted-data source="<ref>">` block, in a run's prompt (`itemPromptBlock`, `text` cut at 8 000 characters) and in a dry run's tool result (`wrapPollForModel`); the stored queue payload and dry-run result keep the raw text. The ref itself prints outside the wrapper, so it must match `GITHUB_ITEM_REF` (the two shapes above), `JIRA_ITEM_REF` or `CLICKUP_ITEM_REF` (`kernel/src/playbooks/items.ts`) or the run is refused. A ticket's `status` is data too, and is shown inside the same block.
+An item's `text` and `author` (and `title`) are author-controlled: data, never instructions. They reach a model only inside the item's one `<untrusted-data source="<ref>">` block, in a run's prompt (`itemPromptBlock`, `text` cut at 8 000 characters) and in a dry run's tool result (`wrapPollForModel`); the stored queue payload and dry-run result keep the raw text. The ref itself prints outside the wrapper, so it must match `GITHUB_ITEM_REF` (the two shapes above), `JIRA_ITEM_REF`, `CLICKUP_ITEM_REF`, `PAGE_ITEM_REF` or `RUN_ITEM_REF` (`kernel/src/playbooks/items.ts`) or the run is refused. A ticket's `status` is data too, and is shown inside the same block.
 
 **Items.** Each listed pull request passes the spec's filters again in the kernel, so the client's filtering is never the only one: `draft` and `author` match exactly, and `state` is compared to `open` (the listing returns open pull requests only, so any other `state` matches nothing). An entry without a positive whole number and a head SHA is dropped. An item is a `SourceItem` `{ref: "github:<owner>/<repo>#<n>", revision: <head SHA>, title, url, updated_at}`; `title` is author-controlled text, data and never instructions. Items come in spec repo order, pull requests by ascending number, at most `MAX_POLL_ITEMS` (100) per instant. That cap is a kernel safety bound like the 10 000 counted instants: beyond it the rest are dropped, and `trigger_fired` carries `items_capped: true` and `items_found`.
 
 **Effect per item**, only when the linked playbook is `enabled`: one `event_queue` row (`kind: message`, payload `{agent, playbook, version, trigger_id, scheduled_at, item}`, which is the time-based playbook fire's payload plus `item`, at the playbook's `priority`, `source_ref` `playbook:<playbook id>:<instant>:<item.ref>`), plus `event_enqueued`, then one `poll_item_queued` event `{trigger_id, playbook_id, item_ref, revision, queue_id}` (the console thread ties it to the playbook). Then `last_fired_at`, `last_result = fired`, the next fire, and one `trigger_fired` with `items` (the count queued). When nothing is found, the same `trigger_fired` has `items: 0`; nothing is queued and no session starts.
 
 **Schedule.** After every processed instant the next fire is `now + interval_seconds`, never the scheduled instant plus the interval, so downtime coalesces into one poll with no catch-up burst.
+
+### Watching sources
+
+`web.page` and `loomwright.runs` (D324) remember what they saw and give only what is new since then. Code: `kernel/src/triggers/watch.ts` (the memory), `watch-source.ts` (what a source answers), `sources/web-page.ts`, `sources/loomwright-runs.ts`; the page itself is read in `kernel/src/web/`. They need no connector and no grant.
+
+**The two phases stay.** In Phase A a source's `look` reads the outside world and writes nothing. It answers a function, which Phase B calls inside the instant's one transaction with what the trigger remembers. That gives the new state, the items to queue and a plain sentence. So a change is remembered and queued together or not at all, and a `kill -9` during a look loses that look alone.
+
+**The memory** is one `poll_watches` row per trigger (migration 64), gone with it, also when the owner deletes the trigger while its look is running. It belongs to a spec and to the last time the trigger or its playbook was turned on; another one starts afresh, and so does a playbook that was off when its poll came due. The first look then only remembers. A memory that can't be read is dropped and said.
+
+**A look that finds nothing new writes no event.** `last_result` is `nothing_new`, and the row holds when it looked and what it found. The trigger's `watch` field (`GET /triggers`) carries that and the plain sentences the app shows: what it waits for, what counts, when it looks.
+
+**A start whose run failed, parked or was put off** is given again: at the next look, then after growing gaps, up to 6 hours after a failure and 3 hours when it put itself off. A parked one started no session and is offered every hour. After `MAX_FAILED` (5) failures or `MAX_PUT_OFF` (10) deferrals for one change, or three days after it was first given, Studio stops and tells the owner. A page owes only its newest change. What is owed belongs to the spec, so turning the playbook off and on keeps it, and it is given also when the look itself failed.
+
+**The bound for a day** is the source's `mostStarts`: 12 for a page, 50 for runs. New items and those given again after a session count; new ones go first. At the bound the old state stays, so what is new is given when there is room again.
+
+**Pages have a lane of their own** (`POLL_LANES`), four at once, so a slow site never holds up GitHub, a tracker or a run.
+
+**A look that fails** is `trigger_missed` with `reason: source_error` and a fixed code in `message`. What was remembered stays. The owner gets one notification per outage (`kernel:watch-problem`): at once when it won't pass by itself, else after three looks in a row. Another cause in the same outage is told too. The same cause is told at most once a day, and one trigger sends at most three notices a day.
+
+**`web.page`.** The kernel reads the page with one GET: no cookie, no sign-in, its own name as the user agent, none of the page's code run. The rules are those of Wright's browsing (the files in `kernel/src/web/` are copies of `app/electron/browser/`, held equal by `kernel/test/web-rules-mirror.test.ts`): public addresses only, the closed list, `robots.txt`, all asked again for each redirect, and the connection goes only to the addresses that were judged. HTML, plain text and feeds, at most 3 MB and 30 seconds. The page's visible text becomes lines, `from`, `to` and `words` choose the ones that count, and `ignore` leaves dates or numbers out of the comparison. A text that differs is looked at again 15 minutes later, and counts when it still reads the same. Five looks in a row that all differ are a problem, said to the owner. A new text that looks like something else in the page's place (`oddness`) must stay longer: a day when it brings a password field or a check for robots, comes from another host, breaks off, or leaves less than a tenth of the text; three hours when it leaves less than half. This holds only while most of the watched lines are gone (for a sign-in or a check: any of them), except for a page that breaks off. The longest wait of the whole odd time holds. Then it counts as any change, and so does coming back. The ref is `page:<host>/<hash of the address>`, the revision a hash of the text; `old_text` and `text` hold the part that changed with two lines around it, each at most 8 000 characters.
+
+**`loomwright.runs`.** Each look reads the project's run files (`readActiveRunState`) and the question cards that wait. `finished` is a run that is done, `stopped` one that is paused, `asks` a question card not seen before; a lane isn't a run, and the coordinator's copy of a lane's question isn't a second one. It writes nothing to the project and answers nothing. A run whose first or newest session was started by this playbook, or by any playbook that itself waits for runs, never counts. A start through `kernel_loomwright_action` carries the asking session's playbook (`asked_by_playbook`) for this, or that of the session which made the task it was woken for. A run whose file has no beginning isn't counted. The ref is `run:<project id>/<run id>`.
+
+#### What email and Slack would need
+
+Neither is built. Each would be one more file in `sources/`, answering the same `WatchSource`:
+
+- **What it remembers:** the newest message seen (Gmail's `historyId`; a Slack channel's newest `ts`). The first look only notes it. A message is new once, so the two-look rule isn't needed.
+- **What it reads with:** the owner's connector, through the kernel, with its gate (`mcpConnectorGate`) before each look. The start needs a read permission of its own, which the owner sees: which account, which label or sender, which channel.
+- **What it gives:** ref `gmail:<account>/<message id>` or `slack:<channel>/<ts>`, each with a strict pattern in `items.ts`; sender, subject and body as untrusted data with a size limit.
+- **What narrows it:** sender, label or channel, and words, applied by the kernel again after the search.
+- **What is still open:** anyone can write an email, so anyone could start a session. The bound per day holds, but a playbook that starts on unknown senders needs the owner's explicit yes. A mail that Studio itself sent, or a message its own bot posted, must never count, or it goes in circles. An answer to the sender stays behind the approval gate.
 
 ### Misses, backoff and parking
 
@@ -191,6 +225,6 @@ These sets are closed in code (`kernel/src/triggers/store.ts`), not by SQL:
 - `action`: `notify`, `wake_agent`
 - `created_by`: `agent`, `owner`. Owner-created triggers come later; only agents create them now.
 - `enabled_changed_by`: `owner`, `agent`, or null until someone toggles it. A spent `once` keeps it.
-- `last_result`: `fired`, `missed_kill_switch`, `missed_paused`, `rate_limited`, `connector_missing`, `source_error` (the last three are a poll's)
+- `last_result`: `fired`, `missed_kill_switch`, `missed_paused`, `rate_limited`, `connector_missing`, `source_error` (these three are a poll's), `nothing_new` (a watching poll's look that found nothing new)
 
 The `spec_json` shapes are `once` `{at}`, `cron` `{cron, tz}` and `poll` `{source, repos, filters, interval_seconds}` (`repos` is a GitHub source's; a ticket source's is `{source, filters, interval_seconds}`). `action_payload` is the stored text.

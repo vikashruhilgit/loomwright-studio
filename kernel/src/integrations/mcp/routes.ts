@@ -36,7 +36,7 @@ import { clearConnectorGrants } from "../../agents/settings-write.js";
 import type { ClearedMailbox } from "../../agents/settings-write.js";
 import type { McpClientOf, McpErrorCode, McpFailure, McpConnector } from "./connector.js";
 import type { McpOwnerClient } from "./credential.js";
-import { isMcpKind, isSignedIn, mcpRow, mcpRows, setupAccount } from "./rows.js";
+import { isMcpKind, mcpRow, otherMailboxes, setupAccount } from "./rows.js";
 import type { McpAccount, McpKind, McpRow } from "./rows.js";
 import type { Store } from "../../store/store.js";
 
@@ -154,10 +154,7 @@ function connectorShape(row: McpRow, at: string): Record<string, unknown> {
 
 /** Which ticks a Disconnect of `row` clears: a mailbox's own (D226), or the whole kind's (`undefined`) for any other service. */
 function clearedMailbox(store: Store, row: McpRow): ClearedMailbox | undefined {
-  if (row.kind !== "gmail") return undefined;
-  const others = mcpRows(store).filter((r) => r.kind === row.kind && r.slot !== row.slot && isSignedIn(r) && r.account_address !== null);
-  const first = others.find((r) => r.slot === "")?.account_address;
-  return { isFirst: row.slot === "", others: others.map((r) => r.account_address as string), ...(first === undefined || first === null ? {} : { first }) };
+  return row.kind === "gmail" ? otherMailboxes(store, { kind: row.kind, slot: row.slot }) : undefined;
 }
 
 /** The routes over `connector` (tests pass one built over fakes; the shipped part uses `mcpConnector`). */

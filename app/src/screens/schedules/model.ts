@@ -165,6 +165,7 @@ const KNOWN_REASONS: Readonly<Record<string, ReasonView>> = Object.freeze({
   rate_limited: { label: "rate limited", tone: "attention" },
   connector_missing: { label: "no connector", tone: "danger" },
   source_error: { label: "source error", tone: "danger" },
+  nothing_new: { label: "looked, nothing new", tone: "neutral" },
 });
 
 /**
@@ -375,7 +376,8 @@ export function specSummary(kind: string, spec: unknown, now: Date): string {
 }
 
 /** "poll · every 10 min · studio-sandbox": the trigger's kind, then its spec when there is one. */
-export function specLine(trigger: Pick<Trigger, "kind" | "spec">, now: Date): string {
+export function specLine(trigger: Pick<Trigger, "kind" | "spec" | "watch">, now: Date): string {
+  if (trigger.watch !== undefined) return safe(`when ${trigger.watch.waits}`);
   const spec = specSummary(trigger.kind, trigger.spec, now);
   const kind = safe(trigger.kind);
   return spec === "" ? kind : `${kind} · ${spec}`;

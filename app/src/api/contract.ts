@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d327"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327"
   | "brain"
   | "notifications"
   | "approvals"
@@ -286,6 +286,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/connectors/mcp/:kind/disconnect", origin: "p8-item-06" },
   { method: "GET", path: "/connectors/mcp/:kind/setup", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/setup/remove", origin: "p8-item-06" },
+  { method: "POST", path: "/connectors/yahoo/connect", origin: "d320" },
+  { method: "POST", path: "/connectors/yahoo/disconnect", origin: "d320" },
+  { method: "POST", path: "/connectors/yahoo/password-deleted", origin: "d320" },
   { method: "GET", path: "/repos/policy", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo/detect", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo", origin: "p8-item-08" },
@@ -1162,6 +1165,25 @@ export interface Trigger {
   readonly last_result: string | null;
   readonly created_by: string;
   readonly created_at: IsoTime;
+  /** A trigger that waits for something new (D324). Absent on any other. */
+  readonly watch?: TriggerWatch;
+}
+
+/** What a watching trigger waits for and its last look, in the kernel's plain words (`kernel/src/triggers/watch.ts` `WatchView`). */
+export interface TriggerWatch {
+  /** "the page https://… changes". */
+  readonly waits: string;
+  /** What counts, and what doesn't. */
+  readonly counts: string;
+  /** How often it looks. */
+  readonly looks: string;
+  /** `null`: it hasn't looked since it was turned on or changed. */
+  readonly looked_at: IsoTime | null;
+  readonly found: string | null;
+  /** The last look failed: `found` says why. */
+  readonly failed: boolean;
+  /** When it last started the playbook. */
+  readonly started_at: IsoTime | null;
 }
 
 export interface TriggersQuery {
@@ -1305,7 +1327,7 @@ export interface ConnectorGrants {
   readonly gmail?: readonly string[];
   /** D265: Studio's own calendar actions, never Google's tools. */
   readonly google_calendar?: readonly string[];
-  /** D226: `gmail` for each mailbox, by its address in lower case; `gmail` is then all of them together. Absent while only the first Gmail is ticked. */
+  /** D226: `gmail` for each mailbox, by its address in lower case, Yahoo's among them (D320); `gmail` is then all of them together. Absent while only the first Gmail is ticked. */
   readonly mailboxes?: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -1949,10 +1971,10 @@ export interface ConnectorsResponse {
   readonly mcp_former?: readonly McpFormerAccount[];
 }
 
-/** An account that was connected and isn't any more. Its number is never given to another account. */
+/** An account that was connected and isn't any more. Its number is never given to another account. A `yahoo` one is listed until the owner says its password is deleted at Yahoo (D320). */
 export interface McpFormerAccount {
   readonly id: number;
-  readonly kind: McpConnectionKind;
+  readonly kind: ConnectionKind;
   /** Untrusted text. */
   readonly account_address: string;
 }
@@ -2832,6 +2854,9 @@ export interface GitHubAppUpgradeResponse {
 /** The MCP connector kinds (D38): the `ConnectorKind`s that are not GitHub. */
 export type McpConnectionKind = Exclude<ConnectorKind, "github">;
 
+/** What `GET /connectors` lists as a connection: an MCP connection, or a Yahoo mailbox (D320), which comes in the same shape and has routes of its own. */
+export type ConnectionKind = McpConnectionKind | "yahoo";
+
 /**
  * An `mcp_connections` row, as the routes show it (item 06). It never carries a token,
  * which lives only in the Keychain. `granted_tools` are the names of the server's tools the
@@ -2841,7 +2866,7 @@ export type McpConnectionKind = Exclude<ConnectorKind, "github">;
 export interface McpConnection {
   /** The row's number (D226): how a link or a request names one of several accounts. Absent from an older kernel. */
   readonly id?: number;
-  readonly kind: McpConnectionKind;
+  readonly kind: ConnectionKind;
   readonly server_url: string | null;
   readonly status: ConnectorStatus;
   readonly granted_tools: readonly string[];
@@ -2903,6 +2928,25 @@ export interface McpTarget {
  * a first sign-in as another one is `account_not_expected`), or whose kept client to copy (D265: `client_from`, for that `account_address`), and the ids of further permissions to ask for (D220, `McpConnection.can_ask`).
  */
 export type McpConnectBody = Partial<McpOwnerClient> & McpTarget & { readonly client_from?: "gmail"; readonly account_address?: string; readonly permissions?: readonly string[] };
+
+/**
+ * `POST /connectors/yahoo/connect` (D320): the app password the owner made at Yahoo, for a new account (`address`) or for one
+ * that needs a new password (`connection`). Sent by the main process straight to the kernel, which signs in once with it and
+ * keeps it in the Keychain; no answer repeats it.
+ */
+export type YahooConnectBody = { readonly password: string } & ({ readonly address: string } | { readonly connection: number });
+
+export interface YahooConnectResponse {
+  readonly connection: McpConnection;
+  /** The account was there before: its ticks are as they were. */
+  readonly renewed: boolean;
+}
+
+/** `POST /connectors/yahoo/disconnect`: the account after it, and what became of its ticks. The password still works at Yahoo until the owner deletes it there. */
+export interface YahooDisconnectResponse {
+  readonly connection: McpConnection;
+  readonly grants?: ConnectorChangeResponse["grants"];
+}
 
 /** A setup the owner has not finished (D226): the kernel keeps their client, and no sign-in was made with it. */
 export interface McpSetup {
@@ -3163,6 +3207,9 @@ export interface ContractRouteMap {
   "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, { readonly connection: number } | undefined, ConnectorChangeResponse>;
   "GET /connectors/mcp/:kind/setup": Route<NoQuery, undefined, McpSetupResponse>;
   "POST /connectors/mcp/:kind/setup/remove": Route<NoQuery, undefined, McpSetupResponse>;
+  "POST /connectors/yahoo/connect": Route<NoQuery, YahooConnectBody, YahooConnectResponse>;
+  "POST /connectors/yahoo/disconnect": Route<NoQuery, { readonly connection: number }, YahooDisconnectResponse>;
+  "POST /connectors/yahoo/password-deleted": Route<NoQuery, { readonly connection: number }, { readonly forgotten: true }>;
   "GET /repos/policy": Route<NoQuery, undefined, RepoPoliciesResponse>;
   "POST /repos/policy/:owner/:repo/detect": Route<NoQuery, undefined, RepoPolicy>;
   "POST /repos/policy/:owner/:repo": Route<NoQuery, RepoPolicySetBody, RepoPolicy>;

@@ -282,6 +282,7 @@ export function refId(ref: unknown, field: string): number | undefined {
  * `cron <cron> (<tz>)`, and anything else reads as the trigger's kind alone.
  */
 export function triggerSchedule(trigger: Trigger): string {
+  if (trigger.watch !== undefined) return `starts when ${trigger.watch.waits}`;
   const spec = trigger.spec;
   if (typeof spec === "object" && spec !== null) {
     const { at, cron, tz } = spec as { readonly at?: unknown; readonly cron?: unknown; readonly tz?: unknown };

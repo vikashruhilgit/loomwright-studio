@@ -178,8 +178,41 @@ export interface ClickupPollSpec {
   readonly interval_seconds: number;
 }
 
-/** A `poll` trigger's spec: one of the three source families. */
-export type PollSpec = GithubPollSpec | JiraPollSpec | ClickupPollSpec;
+/**
+ * A `web.page` poll's spec (D324): one public page, and what of it counts. The page is the kernel's to read
+ * (`../web/page-read.ts`); no connector is involved.
+ */
+export interface WebPagePollSpec {
+  readonly source: "web.page";
+  readonly filters: {
+    readonly page: string;
+    /** Watching begins at the first line that holds this text. */
+    readonly from?: string;
+    /** Watching ends before the next line that holds this text. */
+    readonly to?: string;
+    /** Only lines that hold one of these words count. */
+    readonly words?: readonly string[];
+    /** What doesn't count as a change: `dates`, `numbers`. */
+    readonly ignore?: readonly ("dates" | "numbers")[];
+  };
+  readonly interval_seconds: number;
+}
+
+/** A `loomwright.runs` poll's spec (D324): the ends of Loomwright runs in one saved project, by its folder. */
+export interface LoomwrightRunsPollSpec {
+  readonly source: "loomwright.runs";
+  readonly filters: {
+    readonly project: string;
+    readonly ends: readonly ("finished" | "stopped" | "asks")[];
+  };
+  readonly interval_seconds: number;
+}
+
+/** The sources that remember what they saw and start the playbook only on what is new (`../triggers/watch.ts`). */
+export type WatchPollSpec = WebPagePollSpec | LoomwrightRunsPollSpec;
+
+/** A `poll` trigger's spec: one of the source families. */
+export type PollSpec = GithubPollSpec | JiraPollSpec | ClickupPollSpec | WatchPollSpec;
 
 /**
  * One item a poll found: what a per-item playbook run is about. `ref` is
@@ -198,8 +231,10 @@ export interface SourceItem {
   readonly title: string;
   readonly url: string;
   readonly updated_at: string;
-  /** The issue's, comment's or ticket's body: untrusted data. */
+  /** The issue's, comment's or ticket's body, what a page says now, or a run's question: untrusted data. */
   readonly text?: string;
+  /** What a page said before (`web.page`): untrusted data. */
+  readonly old_text?: string;
   /** The issue's or comment's author login: untrusted data. */
   readonly author?: string;
   /** A PR comment's kind (`github.pr_comments`). */

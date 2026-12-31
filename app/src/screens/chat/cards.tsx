@@ -392,6 +392,8 @@ export interface PlaybookCardProps {
   readonly playbook: PlaybookListing | undefined;
   readonly trigger: Trigger | undefined;
   readonly agent: string;
+  /** The name of the agent that does the playbook's work; its id when absent. */
+  readonly ownerName?: string | undefined;
 }
 
 /**
@@ -402,7 +404,7 @@ export interface PlaybookCardProps {
  * `all=1`) with no Run now or Turn off (the kernel runs only an enabled one),
  * and still offers each row's Set (the kernel keeps it disabled).
  */
-export function PlaybookCard({ api, playbookId, playbook, trigger, agent }: PlaybookCardProps) {
+export function PlaybookCard({ api, playbookId, playbook, trigger, agent, ownerName }: PlaybookCardProps) {
   const [refusal, setRefusal] = useState<CardRefusal>("");
   // While a write is pending, which editor is open never changes (every Edit, and the open
   // editor's Cancel and Escape, wait for the answer), so a Set's answer is always its own editor's.
@@ -487,14 +489,27 @@ export function PlaybookCard({ api, playbookId, playbook, trigger, agent }: Play
       </div>
       <dl className="chat-kv">
         <Field label="Intent" value={playbook.intent} />
+        {/* D324: when it looks, what counts and who does it, in plain words; the limits are the rows below. */}
+        {trigger?.watch === undefined ? null : (
+          <>
+            <Field label="Starts when" value={trigger.watch.waits} />
+            <Field label="What counts" value={trigger.watch.counts} />
+            <Field label="When it looks" value={trigger.watch.looks} />
+            <Field label="Who does it" value={ownerName ?? playbook.owning_agent} />
+          </>
+        )}
         <Field
-          label="Trigger"
+          label={trigger?.watch === undefined ? "Trigger" : "Next look"}
           value={
             trigger === undefined
               ? playbook.trigger_id === null
                 ? "none"
                 : `trigger ${playbook.trigger_id}`
-              : `${trigger.kind}${trigger.next_fire_at === null ? "" : ` · next ${when(trigger.next_fire_at)}`}`
+              : trigger.watch !== undefined
+                ? trigger.next_fire_at === null
+                  ? "not scheduled"
+                  : when(trigger.next_fire_at)
+                : `${trigger.kind}${trigger.next_fire_at === null ? "" : ` · next ${when(trigger.next_fire_at)}`}`
           }
         />
         {policyRows(playbook).map((row) => (
