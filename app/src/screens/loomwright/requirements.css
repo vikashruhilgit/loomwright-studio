@@ -544,10 +544,6 @@
   flex-direction: column;
   gap: var(--space-3);
 }
-/* An open conversation has the window's whole width, as every chat has; the owner's words end where the tabs above do. */
-.loomwright-pad[data-wide="chat"] {
-  max-width: none;
-}
 .lw-req-working,
 .lw-req-turn-end {
   display: inline-flex;

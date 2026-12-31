@@ -609,7 +609,7 @@ test("D327: nothing learned yet draws no token limit section; a suggestion is on
   const { page } = await openPopulated({ suggestion: true });
   const section = byId(page, "limit-messages");
   await expect(section).toContainText("150,000 is too low for Mason");
-  await expect(section).toContainText("Studio looked at 7 days. It used about 155,000 a day. The most was 170,000.");
+  await expect(section).toContainText("Studio looked at 7 days. It usually used about 155,000 a day. The most was 170,000.");
   for (const name of ["Set to 200,000", "Keep 150,000", "Ask Wright"]) await expect(section.getByRole("button", { name })).toBeEnabled();
   await page.evaluate(() => {
     window.location.hash = "#/chat";

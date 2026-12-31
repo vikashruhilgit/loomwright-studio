@@ -27,7 +27,7 @@ export const canStart = (n: TokenLimitNotice): boolean => n.state === "stopped" 
 export function suggestionWords(s: TokenLimitSuggestion): CardWords {
   const times = (n: number): string => `${n} ${n === 1 ? "time" : "times"}`;
   const went = s.well === null ? `Studio looked at ${s.count} days.` : `It went well ${times(s.well)} out of ${s.count}`;
-  const about = `used about ${countText(s.usual)} ${s.per === "day" ? "a day" : "each time"}.`;
+  const about = `usually used about ${countText(s.usual)} ${s.per === "day" ? "a day" : "each time"}.`;
   const title = s.number === null ? `A number for ${s.name}` : s.kind === "lower" ? `${countText(s.number)} is far more than ${s.name} needs` : `${countText(s.number)} is too low for ${s.name}`;
   return {
     title,

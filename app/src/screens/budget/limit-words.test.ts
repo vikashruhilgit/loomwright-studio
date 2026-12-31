@@ -27,12 +27,12 @@ describe("a number that was reached", () => {
 
 describe("a better number", () => {
   it("says what the owner approved", () => {
-    expect(suggestionWords(better())).toEqual({ title: "50,000 is too low for Evening wrap-up", lines: ["It went well 7 times out of 7, and used about 61,000 each time. The most was 68,000.", "With 80,000 you would hear only when something is unusual."] });
+    expect(suggestionWords(better())).toEqual({ title: "50,000 is too low for Evening wrap-up", lines: ["It went well 7 times out of 7, and usually used about 61,000 each time. The most was 68,000.", "With 80,000 you would hear only when something is unusual."] });
   });
   it("says it for a first number, a far too high one, and a member's days", () => {
     expect(suggestionWords(better({ kind: "first", number: null })).title).toBe("A number for Evening wrap-up");
     expect(suggestionWords(better({ kind: "lower", number: 900_000 })).title).toBe("900,000 is far more than Evening wrap-up needs");
-    expect(suggestionWords(better({ per: "day", well: null })).lines[0]).toBe("Studio looked at 7 days. It used about 61,000 a day. The most was 68,000.");
+    expect(suggestionWords(better({ per: "day", well: null })).lines[0]).toBe("Studio looked at 7 days. It usually used about 61,000 a day. The most was 68,000.");
     expect(suggestionQuestion(better({ number: null }))).toContain("It has no number yet.");
   });
 });
