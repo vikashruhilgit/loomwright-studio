@@ -1,11 +1,11 @@
 // The proxy on its own, with real sockets on this machine: who it answers, where it connects, and how it is cut off.
 import { createServer, request } from "node:http";
 import type { IncomingHttpHeaders, Server } from "node:http";
-import { connect } from "node:net";
+import { connect, createServer as createNet } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Vet } from "./addresses";
-import { startGuardProxy } from "./guard-proxy";
+import { guardPorts, startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
 
 let site: Server;
@@ -98,4 +98,23 @@ it("closing it cuts what is open and lets nothing new in", async () => {
   proxy.close();
   expect(await waiting).toBe("cut");
   expect(await get("http://good.example/", auth())).toBe("cut");
+});
+
+it("refusing cuts what is open and lets nothing new in, and no other program can take the port until it is closed", async () => {
+  site.removeAllListeners("request");
+  const waiting = get("http://good.example/", auth());
+  await new Promise<void>((done) => site.once("request", () => done()));
+  proxy.refuse();
+  expect(await waiting).toBe("cut");
+  expect(await get("http://good.example/", auth())).toBe("cut");
+  const take = (): Promise<string> =>
+    new Promise((done) => {
+      const other = createNet();
+      other.once("error", (error: NodeJS.ErrnoException) => done(String(error.code)));
+      other.listen(proxy.port, "127.0.0.1", () => other.close(() => done("taken")));
+    });
+  expect([await take(), guardPorts.has(proxy.port)]).toEqual(["EADDRINUSE", true]);
+  proxy.close();
+  await expect.poll(take).toBe("taken");
+  expect(guardPorts.has(proxy.port)).toBe(false);
 });

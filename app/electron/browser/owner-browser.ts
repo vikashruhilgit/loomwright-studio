@@ -45,6 +45,8 @@ export type TabStore = "own" | "kept";
 const PARTITIONS: Readonly<Record<TabStore, string>> = { own: "studio-own-tabs", kept: "studio-kept-tabs" };
 /** A window without an address: its opener fills it, or gives it one later. */
 const EMPTY = /^(?:about:blank)?$/i;
+/** Where an ended store is led: to no program, because none can listen at port 0. `<-loopback>` takes away Chromium's habit of reaching this computer without the proxy. */
+const NOWHERE = { mode: "fixed_servers", proxyRules: "http://127.0.0.1:0", proxyBypassRules: "<-loopback>" } as const;
 /** An empty window says "Opening…" for this long. Then its opener most likely writes into it, and Studio says that it doesn't show that. */
 const EMPTY_MS = 4_000;
 /** The next page is placed well within this after an empty window in front closed. */
@@ -230,6 +232,8 @@ interface Store {
   session: Session | undefined;
   started: Promise<{ readonly store: Session; readonly proxy: GuardProxy }> | undefined;
   running: GuardProxy | undefined;
+  /** Settles when the last run's proxy is gone for good. Its next run waits for that. */
+  letGo: Promise<void> | undefined;
   /** Bumped when it is ended, so that a start in progress doesn't outlive that. */
   ends: number;
   readonly origins: Set<string>;
@@ -399,7 +403,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   /** The open tab, or undefined for Wright's. */
   let open: number | undefined;
   let nextId = 1;
-  const newStore = (name: Store["name"], partition: string, place?: LocalPlace, reach = vet): Store => ({ name, partition, place, vet: reach, renewed: 0, session: undefined, started: undefined, running: undefined, ends: 0, origins: new Set(), asked: new Map(), dropped: new Set(), barred: new Map() });
+  const newStore = (name: Store["name"], partition: string, place?: LocalPlace, reach = vet): Store => ({ name, partition, place, vet: reach, renewed: 0, session: undefined, started: undefined, running: undefined, letGo: undefined, ends: 0, origins: new Set(), asked: new Map(), dropped: new Set(), barred: new Map() });
   const stores: Readonly<Record<TabStore, Store>> = { own: newStore("own", PARTITIONS.own), kept: newStore("kept", PARTITIONS.kept) };
   /** The addresses on this computer the owner typed since Studio started, each with its store. */
   const locals = new Map<string, Store>();
@@ -751,11 +755,21 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
   }
 
+  /** Nothing more gets through at once. The port stays taken until the store is led nowhere and has no connection left, for good if that fails: another program there would get what the store still sends. */
+  function letGo(of: Store, proxy: GuardProxy, store: Session): void {
+    proxy.refuse();
+    of.letGo = (async () => {
+      await store.setProxy(NOWHERE);
+      await store.closeAllConnections();
+      proxy.close();
+    })().catch(() => undefined);
+  }
   function start(of: Store): Promise<{ readonly store: Session; readonly proxy: GuardProxy }> {
     const mine = of.ends;
     const started = (of.started ??= (async () => {
       // Once for each: a second time would hear everything twice.
       const store = (of.session ??= lockStore(of));
+      await of.letGo;
       const proxy = await startGuardProxy({
         vet: of.vet,
         onBytes: () => undefined,
@@ -768,14 +782,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         throw new Error("stopped");
       }
       of.running = proxy;
-      // `<-loopback>` takes away Chromium's habit of reaching this computer without the proxy.
-      await store.setProxy({ mode: "fixed_servers", proxyRules: `http://127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
+      await store.setProxy({ ...NOWHERE, proxyRules: `http://127.0.0.1:${proxy.port}` });
       if (mine !== of.ends) throw new Error("stopped");
       return { store, proxy };
     })());
     started.catch(() => {
       if (mine !== of.ends) return;
-      of.running?.close();
+      if (of.running !== undefined && of.session !== undefined) letGo(of, of.running, of.session);
       of.running = undefined;
       of.started = undefined;
     });
@@ -1624,7 +1637,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (store === stores.own) through.clear();
     store.ends += 1;
     closeAll((tab) => tab.store === store, () => {
-      store.running?.close();
+      if (store.running !== undefined && store.session !== undefined) letGo(store, store.running, store.session);
       store.running = undefined;
       store.started = undefined;
     });
@@ -1872,6 +1885,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       // What it still holds is only in memory. If it does answer one day, that goes too.
       store.session?.clearData().catch(() => undefined);
       store.session = undefined;
+      // The new one has nothing to wait for.
+      store.letGo = undefined;
       store.renewed += 1;
       store.origins.clear();
       store.asked.clear();

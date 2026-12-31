@@ -28,6 +28,11 @@ let port = 0;
 let asked: string[] = [];
 let dir = "";
 
+/** A page that asks for something all the time, and once more when it goes. */
+const LEAVES = `<script>
+  addEventListener("pagehide", () => { for (const to of ["/after", "http://one.test/after"]) { fetch(to, { keepalive: true, mode: "no-cors" }); navigator.sendBeacon(to, "x"); } });
+  setInterval(() => fetch("/again", { keepalive: true }).catch(() => undefined), 20);</script>`;
+
 const listen = async (server: Server, at = 0): Promise<number> => {
   await new Promise<void>((done) => server.listen(at, "127.0.0.1", done));
   return (server.address() as AddressInfo).port;
@@ -41,9 +46,7 @@ const program = (): Server =>
     const on = `http://${to}.test/next`;
     if (way === "answer" || (way === "form" && req.method === "POST")) return void res.writeHead(way === "form" ? 307 : 302, { Location: on }).end();
     if (way !== undefined) return void res.writeHead(200, { "Content-Type": "text/html", ...(way === "header" ? { Refresh: `0; url=${on}` } : {}) }).end(`<!doctype html><title>Way ${way}</title>${{ form: `<form method="post"></form><script>document.forms[0].submit()</script>`, script: `<script>location.replace(${JSON.stringify(on)})</script>`, tag: `<meta http-equiv="refresh" content="0; url=${on}">` }[way] ?? ""}`);
-    if (req.url === "/leaves") return void res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><title>Leaves</title><script>
-      addEventListener("pagehide", () => { for (const to of ["/after", "http://one.test/after"]) { fetch(to, { keepalive: true, mode: "no-cors" }); navigator.sendBeacon(to, "x"); } });
-      setInterval(() => fetch("/again", { keepalive: true }).catch(() => undefined), 20);</script>`);
+    if (req.url === "/leaves") return void res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><title>Leaves</title>${LEAVES}`);
     res.writeHead(200, { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" }).end(`<!doctype html><title>Program ${req.url}</title><h1>Mine</h1>
       <a id="web" href="http://one.test/next" style="display:block;height:36px">web</a>`);
   }).on("upgrade", (req, socket) => {
@@ -56,7 +59,7 @@ test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-local-"));
   site = program();
   port = await listen(site);
-  pages = await startOwnPages({ "/start": `<a id="here" href="http://localhost:${port}/link" style="display:block;height:36px">here</a><a id="window" target="_blank" href="http://localhost:${port}/window" style="display:block;height:36px">window</a>`, "/next": "<h1>Next</h1>", "/frame": "<h1>Frame</h1>" });
+  pages = await startOwnPages({ "/start": `<a id="here" href="http://localhost:${port}/link" style="display:block;height:36px">here</a><a id="window" target="_blank" href="http://localhost:${port}/window" style="display:block;height:36px">window</a>`, "/next": "<h1>Next</h1>", "/frame": "<h1>Frame</h1>", "/leaves": LEAVES });
   const scene = browserScene("idle");
   kernel = await startFixtureKernel({
     routes: {
@@ -223,32 +226,54 @@ test("however a page of it leads on to the web, its own tab never stands at that
   expect([failed, stood.filter((address) => address !== "" && !address.startsWith(`http://localhost:${port}/`))]).toEqual([[], []]);
 });
 
-test("once its tabs are ended, nothing of its page is asked for any more, neither here nor at the port they went through", async () => {
-  const leaves = async (): Promise<number> => {
-    await type(`localhost:${port}/leaves`);
-    await expect.poll(() => asked.includes("/again")).toBe(true);
-    const way = await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/leaves"))?.session.resolveProxy("http://one.test/") as Promise<string>);
-    return Number(/127\.0\.0\.1:(\d+)$/.exec(way)?.[1]);
-  };
-  // What it sends on leaving does arrive while its tab is there. Without that, the rest would show nothing.
-  await leaves();
-  await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/leaves"))?.reload());
-  await expect.poll(() => asked.filter((one) => one === "/after").length).toBeGreaterThan(0);
+for (const kind of ["local", "ordinary", "kept"] as const) {
+  test(`once its tabs are ended, nothing of a page is asked for any more, neither at its site nor at the port they went through: ${kind}`, async () => {
+    const got = (path: string): string[] => (kind === "local" ? asked : pages.asked).filter((one) => one.endsWith(path));
+    /** Of the page's own store: whether it is that of the kept tabs, and what it is led through. */
+    const store = () => app.evaluate(async ({ webContents }, handle) => {
+      const own = (globalThis as unknown as Record<string, OwnerBrowser>)[handle];
+      const its = webContents.getAllWebContents().find((c) => c.getURL().endsWith("/leaves"))?.session;
+      (globalThis as unknown as Record<string, unknown>).its = its;
+      return { kept: its !== undefined && its === own?.session("kept"), way: (await its?.resolveProxy("http://one.test/")) ?? "" };
+    }, OWN_TABS_TEST_HANDLE);
+    const leaves = async (): Promise<number> => {
+      await type(kind === "local" ? `localhost:${port}/leaves` : "http://one.test/leaves");
+      await expect.poll(async () => (await store()).way).toMatch(/:\d+$/);
+      if (kind === "kept") {
+        await app.evaluate((_electron, handle) => {
+          const own = (globalThis as unknown as Record<string, OwnerBrowser>)[handle];
+          own?.move(own.state().open ?? 0, "kept");
+        }, OWN_TABS_TEST_HANDLE);
+        await expect.poll(async () => (await store()).kept).toBe(true);
+      }
+      const before = got("/again").length;
+      await expect.poll(() => got("/again").length).toBeGreaterThan(before + 2);
+      return Number(/127\.0\.0\.1:(\d+)$/.exec((await store()).way)?.[1]);
+    };
+    // What it sends on leaving does arrive while its tab is there. Without that, the rest would show nothing.
+    await leaves();
+    const already = got("/after").length;
+    await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/leaves"))?.reload());
+    await expect.poll(() => got("/after").length).toBeGreaterThan(already);
 
-  const through = await leaves();
-  expect(through).toBeGreaterThan(0);
-  const came: string[] = [];
-  const other = createNet((socket) => {
-    came.push("connected");
-    socket.on("data", (data) => void came.push(data.toString("latin1").split("\r\n")[0] ?? "")).on("error", () => undefined);
+    const through = await leaves();
+    expect(through).toBeGreaterThan(0);
+    let came = 0;
+    const other = createNet((socket) => {
+      came += 1;
+      socket.on("error", () => undefined).destroy();
+    });
+    await app.evaluate((_electron, [handle, name]) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.end(name), [OWN_TABS_TEST_HANDLE, kind === "kept" ? "kept" : "own"] as const);
+    // Another program takes the port as soon as it is free.
+    await expect(async () => {
+      await new Promise<void>((done, no) => other.once("error", no).listen(through, "127.0.0.1", done));
+    }).toPass({ intervals: [5], timeout: 10_000 });
+    const before = [asked.length, pages.asked.length];
+    await page.waitForTimeout(6_000);
+    await new Promise((done) => other.close(done));
+    expect([asked.length, pages.asked.length, came]).toEqual([...before, 0]);
+    expect(await app.evaluate(() => ((globalThis as unknown as Record<string, unknown>).its as Electron.Session).resolveProxy("http://one.test/"))).toBe("PROXY 127.0.0.1:0");
+    // The next page works as before.
+    await leaves();
   });
-  await app.evaluate((_electron, handle) => (globalThis as unknown as Record<string, OwnerBrowser>)[handle]?.end("own"), OWN_TABS_TEST_HANDLE);
-  // Another program takes the port as soon as it is free.
-  await expect(async () => {
-    await new Promise<void>((done, no) => other.once("error", no).listen(through, "127.0.0.1", done));
-  }).toPass({ intervals: [5] });
-  const before = asked.length;
-  await page.waitForTimeout(6_000);
-  await new Promise((done) => other.close(done));
-  expect({ here: asked.slice(before), there: came }).toEqual({ here: [], there: [] });
-});
+}

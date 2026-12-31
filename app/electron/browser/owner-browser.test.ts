@@ -5,6 +5,8 @@ import type { OwnPageStill } from "../../src/api/contract";
 import type { StudioWindow } from "../studio-window";
 
 type Listener = (...args: never[]) => unknown;
+/** What became of the stores and their proxies, in order. */
+const steps = vi.hoisted(() => [] as string[]);
 const electron = vi.hoisted(() => {
   class Emitter {
     readonly listeners = new Map<string, Listener[]>();
@@ -29,7 +31,8 @@ const electron = vi.hoisted(() => {
     setSpellCheckerEnabled(): void {}
     cleared = 0;
     async clearData(): Promise<void> { this.cleared += 1; }
-    async setProxy(proxy: unknown): Promise<void> { this.set.set("proxy", proxy); }
+    async setProxy(proxy: unknown): Promise<void> { this.set.set("proxy", proxy); steps.push(`to ${(proxy as { proxyRules: string }).proxyRules}`); }
+    async closeAllConnections(): Promise<void> { steps.push("cut"); }
   }
   class FakeContents extends Emitter {
     readonly id = made.length + 100;
@@ -149,7 +152,7 @@ vi.mock("./guard-proxy", () => ({
   startGuardProxy: async (given: typeof proxy.given) => {
     proxy.given = given;
     proxy.all.push(given);
-    return { port: 4566 + proxy.all.length, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
+    return { port: 4566 + proxy.all.length, username: "u", password: "p", cut: () => undefined, refuse: () => void steps.push("refuse"), close: () => (steps.push("close"), void (proxy.closed += 1)) };
   },
 }));
 /** The real ones, so that a test can also see what they are told. */
@@ -231,6 +234,7 @@ beforeEach(() => {
   electron.hooks.partitions.length = 0;
   electron.hooks.stores.clear();
   proxy.closed = 0;
+  steps.length = 0;
   proxy.all.length = 0;
   // Its own, so that a timer of the test before can't reach it.
   const own = (window = studio());
@@ -576,8 +580,10 @@ describe("tabs", () => {
     const contents = await opened();
     browser.stop();
     expect(contents.destroyed).toBe(true);
-    expect(proxy.closed).toBe(1);
+    expect(steps).toContain("refuse");
     expect(browser.state()).toEqual({ tabs: [], open: null, keyboard: false });
+    await settled();
+    expect(proxy.closed).toBe(1);
   });
 
   it("quitting while the first page starts leaves nothing behind", async () => {
@@ -1894,12 +1900,60 @@ describe("the two stores", () => {
     expect(browser.state()).toMatchObject({ open: 1, tabs: [{ id: 1 }], keyboard: false });
     // The other kept page didn't come forward meanwhile.
     expect(made.slice(shown).map((view) => view.webContents)).toEqual([plain]);
+    expect(steps.filter((step) => step === "refuse")).toHaveLength(1);
+    await settled();
     expect(proxy.closed).toBe(1);
     // It starts again with a proxy of its own, and hears everything once.
     await opened("https://shop.example/");
     expect(proxy.all).toHaveLength(3);
     expect(electron.hooks.stores.get("studio-kept-tabs")?.listeners.get("will-download")).toHaveLength(1);
     expect(electron.hooks.partitions).toHaveLength(2);
+  });
+
+  describe.each([["ordinary", "https://weather.example/", "own"], ["kept", "https://shop.example/", "kept"]] as const)("the port of the %s tabs", (_which, address, name) => {
+    it("is refused at once, and let go of only when the store is led nowhere and has no connection left", async () => {
+      await opened(address);
+      steps.length = 0;
+      browser.end(name);
+      expect(steps.slice(0, 2)).toEqual(["refuse", "to http://127.0.0.1:0"]);
+      await settled();
+      expect(steps).toEqual(["refuse", "to http://127.0.0.1:0", "cut", "close"]);
+    });
+
+    it.each(["setProxy", "closeAllConnections"] as const)("stays taken when %s fails, and the tabs work again", async (what) => {
+      await opened(address);
+      const fails = vi.spyOn(electron.FakeStore.prototype, what).mockRejectedValueOnce(new Error("no"));
+      browser.end(name);
+      await settled();
+      fails.mockRestore();
+      expect([steps.includes("refuse"), proxy.closed]).toEqual([true, 0]);
+      expect((await opened(address)).loads).toEqual([address]);
+    });
+
+    it("holds up no store that takes the place of this one", async () => {
+      await opened(address);
+      const never = vi.spyOn(electron.FakeStore.prototype, "closeAllConnections").mockImplementationOnce(() => new Promise(() => undefined));
+      browser.renew(name);
+      const next = await opened(address);
+      never.mockRestore();
+      expect([next.loads, proxy.closed]).toEqual([[address], 0]);
+    });
+
+    it("is gone before the next run begins, which would lose its connections otherwise", async () => {
+      await opened(address);
+      let go = (): void => undefined;
+      const cut = vi.spyOn(electron.FakeStore.prototype, "closeAllConnections").mockImplementationOnce(() => new Promise((done) => (go = done)));
+      browser.end(name);
+      browser.act({ do: "new" });
+      browser.act({ do: "open", tab: browser.state().open, words: address });
+      await settled();
+      expect(proxy.all).toHaveLength(1);
+      go();
+      await settled();
+      cut.mockRestore();
+      expect(proxy.all).toHaveLength(2);
+      expect(electron.made.at(-1)?.loads).toEqual([address]);
+    });
   });
 
   it("ending it while its first page starts leaves nothing behind", async () => {
@@ -3586,13 +3640,32 @@ describe("pages of this computer (D329)", () => {
     expect([browser.tabs("own"), browser.tabs("kept")]).toEqual([[], []]);
   });
 
+  it("its port is let go of only when its store is led nowhere and has no connection left", async () => {
+    browser.act({ do: "new" });
+    await type(DEV);
+    steps.length = 0;
+    const failed = vi.spyOn(electron.FakeStore.prototype, "closeAllConnections").mockRejectedValueOnce(new Error("no"));
+    browser.end("own");
+    await settled();
+    failed.mockRestore();
+    expect(steps).toEqual(["refuse", "to http://127.0.0.1:0"]);
+    browser.act({ do: "new" });
+    await type(DEV);
+    steps.length = 0;
+    browser.end("own");
+    await settled();
+    expect(steps).toEqual(["refuse", "to http://127.0.0.1:0", "cut", "close"]);
+  });
+
   it.each(["stop", "end"] as const)("%s ends its pages, empties what they stored and forgets that it was allowed", async (how) => {
     browser.act({ do: "new" });
     await type(DEV);
     const [page, store] = [last(), electron.hooks.stores.get("studio-local-1")];
     if (how === "stop") browser.stop();
     else browser.end("own");
-    expect([page.destroyed, store?.cleared, proxy.closed, browser.state().tabs]).toEqual([true, 1, 1, []]);
+    expect([page.destroyed, store?.cleared, steps.includes("refuse"), browser.state().tabs]).toEqual([true, 1, true, []]);
+    await settled();
+    expect(proxy.closed).toBe(1);
     browser.act({ do: "new" });
     await type(DEV);
     expect(electron.hooks.partitions.at(-1)).toEqual(["studio-local-2", { cache: false }]);
