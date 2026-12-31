@@ -199,6 +199,21 @@ describe("under the key", () => {
     await look(NEWS, { ...OPEN, never: ["bank.example"] });
     expect(said()).not.toContain("doesn't ask here");
   });
+  it("says so only while sign-ins are open: the line tells that the owner has an account there", async () => {
+    const never = ["morningnews.example"];
+    await look(NEWS, { ...OPEN, never });
+    // At once with the lock, before the next answer is in.
+    const link = api.keptTabs as NonNullable<StudioBridge["keptTabs"]>;
+    const slow = vi.spyOn(link, "get").mockReturnValue(new Promise(() => undefined));
+    acts(() => changed(LOCKED));
+    expect([said().includes("Sign-ins are locked"), said().includes("ask here"), within(box()).queryByRole("button", { name: "Ask again" })]).toEqual([true, false, null]);
+    cleanup();
+    slow.mockRestore();
+    api = { ...api, keptTabs: { ...link } };
+    // Nothing is saved, so nothing is locked away.
+    await look(NEWS, { ...NOTHING, never });
+    expect(button("Ask again").disabled).toBe(false);
+  });
 });
 
 describe("the question that comes by itself", () => {
