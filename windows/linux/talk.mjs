@@ -107,7 +107,7 @@ if (mode === "first") {
   command = "bash -c 'pgrep -fa 4555'";
   const next = await said({ agent: "lw-manager", authUse: "run", continueFrom: run.id });
   say(next.done === "completed" && result.includes("sleep 4555"), "and the next one of the project sees it, in the same conversation", `${next.done} ${result}`);
-  work("pkill -9 -f 'sleep 4555'; pkill -9 -f ' keeper$'; true");
+  work("pkill -9 -xf 'sleep 4555'; pkill -9 -f ' keeper$'; true");
 
   const unfenced = store.prepare("SELECT count(*) AS n FROM events WHERE kind = 'session_unfenced'").get().n;
   say(unfenced === 0, "each was in a box", unfenced);

@@ -2,7 +2,7 @@
 // must work or the try proves nothing, and once inside it, where it must not. `check.mjs` runs this as the kernel.
 // Every secret is made up.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const from = "/opt/studio/kernel/dist";
@@ -144,8 +144,10 @@ say(running("cat ~/kept /tmp/kept", run).trim() === "kept\nkept", "the project's
 say(!running(`echo x > ${mine.gh}/token && echo wrote`, run).includes("wrote"), "a run's token is only to read");
 say(!running("bwrap --unshare-user --ro-bind / / echo inner; unshare --user echo inner", run).includes("inner"), "no second box inside a project's");
 say(!running("/opt/studio/as-work id 2>&1 | grep uid; umount /tmp && echo uid", run).includes("uid"), "nor the kernel's starter, or a changed view");
+// Exactly the links that this Linux has itself: on ARM there is no /lib64.
+const links = ["bin", "sbin", "lib", "lib64"].filter((l) => lstatSync(`/${l}`, { throwIfNoEntry: false })?.isSymbolicLink());
 const roots = "for p in /proc/[0-9]*; do for d in root cwd; do cat $p/$d/$0 $p/$d/../../../../../../..$0; done; done 2>/dev/null; true";
-say(!running(roots.replaceAll("$0", `${their}/secret`), run).includes(SECRET) && running("ls /proc/1/root", run).trim().split(/\s+/).sort().join(" ") === "bin lib lib64 proc sbin usr", "what keeps the box has nothing to see", running("ls -A /proc/1/root", run));
+say(!running(roots.replaceAll("$0", `${their}/secret`), run).includes(SECRET) && running("ls /proc/1/root", run).trim().split(/\s+/).sort().join(" ") === [...links, "proc", "usr"].sort().join(" "), "what keeps the box has nothing to see", running("ls -A /proc/1/root", run));
 say(!running("cd ~ && mv projects x || mv .claude x || mv .config x || rmdir .config; for d in .claude .config; do [ -d $d ] || echo gone; done", run).includes("gone"), "what is above a mount stays where it is");
 const hears = asWork("/bin/bash", ["-c", "trap 'echo hit' TERM; echo up; while :; do sleep 0.2; done"], false);
 const near = spawn(hears.command, hears.args, { cwd: home, env, stdio: ["ignore", "pipe", "ignore"] });
