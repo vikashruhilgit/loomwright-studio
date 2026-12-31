@@ -15,6 +15,8 @@ export const SETUP_RESUMED = "approval_setup_resumed";
 export const SETUP_RECORDED = "approval_setup_recorded";
 /** D317: a project that was read with nothing left to approve. */
 export const SETUP_MATCHES = "approval_setup_matches";
+/** D317: an approval for a repository goes out. Whatever comes back, what was known of its copies may no longer hold. */
+export const SETUP_SENT = "approval_setup_sent";
 
 /** Which press an approval was: the first one, the same step for some projects, a card, or Update Loomwright. */
 export type SetupHow = "first" | "projects" | "card" | "update";
@@ -38,6 +40,10 @@ export interface SetupRecord {
 }
 
 export const repoMark = (repo: string | null | undefined): string | null => (repo === null || repo === undefined ? null : createHash("sha256").update(repo).digest("hex").slice(0, 16));
+
+export function noteApprovalSent(store: Store, repo: string | null | undefined, now: Date): void {
+  if (repo !== null && repo !== undefined) appendEvent(store, SETUP_SENT, { sessionId: null, taskId: null }, { repo: repoMark(repo) }, now.toISOString());
+}
 
 export function recordSetupApproval(store: Store, { repo, ...record }: SetupRecord, now: Date): void {
   appendEvent(store, SETUP_RECORDED, { sessionId: null, taskId: null }, { ...record, repo: repoMark(repo) }, now.toISOString());

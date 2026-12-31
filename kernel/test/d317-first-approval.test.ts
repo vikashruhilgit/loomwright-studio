@@ -241,6 +241,24 @@ describe("the owner's one press", () => {
     expect(view().projects).toMatchObject([{ covered_at: null }, { covered_at: expect.any(String) as string }]);
   });
 
+  it("an approval without an answer also ends what was known of another copy", async () => {
+    copies = new Set([one, two]);
+    files[`git:${one}`] = { "CLAUDE.md": "one" };
+    files[`git:${two}`] = { "CLAUDE.md": "two" };
+    await press(await look([1]));
+    refuse["approve 2"] = "no answer";
+    expect(await press(await look([2]))).toEqual({ null: "matches", 2: "unknown" });
+    expect(view().projects.every((p) => p.covered_at === null)).toBe(true);
+  });
+
+  it("a later look that finds nothing left to approve ends what the last press said of that place", async () => {
+    refuse["approve 1"] = "busy";
+    expect(await press(await look())).toMatchObject({ 1: "refused busy" });
+    approved = { ...approved, [one]: { ...files[one] } };
+    await look([1]);
+    expect(view().press?.places[1]).toMatchObject({ workspace_id: 1, outcome: "matches", why: null });
+  });
+
   it("two copies with the same tracked files are both covered by one press", async () => {
     copies = new Set([one, two]);
     files[`git:${one}`] = { "CLAUDE.md": "same" };

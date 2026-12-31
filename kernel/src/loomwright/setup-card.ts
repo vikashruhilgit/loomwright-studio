@@ -20,7 +20,7 @@
 import { basename } from "node:path";
 import { OWNER, SETUP_APPROVAL_CARD_SOURCE, decideApproval, getApproval, requestApproval } from "../approvals/store.js";
 import type { ApprovalRow } from "../approvals/store.js";
-import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, ownerStarting, recordResume, recordSetupApproval, resumesOf, sameWait } from "../approvals/setup-state.js";
+import { SETUP_LEFT, SETUP_SETTLED, SETUP_STARTED, SETUP_TRIED, SETUP_UPDATED, ownerStarting, recordResume, noteApprovalSent, recordSetupApproval, resumesOf, sameWait } from "../approvals/setup-state.js";
 import type { ResumeOutcome, SetupOutcome, SetupWait } from "../approvals/setup-state.js";
 import { latestRunSessionOf, runLaunchOf, runSessionAt } from "../automate/run-sessions.js";
 import { waitsForApproval } from "../automate/setup-stop.js";
@@ -84,6 +84,8 @@ interface Memory {
   readonly readFor: Map<number, string>;
   /** The fingerprint of the lines last answered for each card. */
   readonly shown: Map<number, string>;
+  /** The repository each of those is of. */
+  readonly repos: Map<number, string | null>;
   readonly approving: Set<number>;
   /** Cards whose unanswered press this kernel has already looked into. */
   readonly rechecked: Set<number>;
@@ -101,7 +103,7 @@ const MEMORY = new WeakMap<Store, Memory>();
 function memoryOf(store: Store): Memory {
   let m = MEMORY.get(store);
   if (m === undefined) {
-    MEMORY.set(store, (m = { lastPass: Number.NEGATIVE_INFINITY, passing: false, readFor: new Map(), shown: new Map(), approving: new Set(), rechecked: new Set(), maybeCovered: new Map(), readAgain: new Map(), starting: new Set(), heldAt: new Map(), lookFailed: new Map() }));
+    MEMORY.set(store, (m = { lastPass: Number.NEGATIVE_INFINITY, passing: false, readFor: new Map(), shown: new Map(), repos: new Map(), approving: new Set(), rechecked: new Set(), maybeCovered: new Map(), readAgain: new Map(), starting: new Set(), heldAt: new Map(), lookFailed: new Map() }));
     // An approval just before the kernel ended: the cards that waited then are still to be read.
     const last = store.prepare<[string], string>("SELECT max(at) FROM events WHERE kind = ? AND json_extract(payload_json, '$.outcome') = 'recorded'").pluck().get(SETUP_SETTLED);
     if (typeof last === "string") for (const { row } of pendingSetupCards(store)) if (row.requested_at <= last) m.maybeCovered.set(row.id, { until: Date.parse(last) + RESUME_FOR_MS, next: 0 });
@@ -293,7 +295,10 @@ export async function openSetupCard(deps: SetupPressDeps, id: number): Promise<{
   const now = waitingCard(store, id);
   if (!now.ok) return now;
   applyRead(store, now.row, read, deps.now());
-  if (read.review.state === "changes" && read.review.can_approve && read.review.review_id !== null) memory.shown.set(id, read.review.review_id);
+  if (read.review.state === "changes" && read.review.can_approve && read.review.review_id !== null) {
+    memory.shown.set(id, read.review.review_id);
+    memory.repos.set(id, read.repo_key ?? null);
+  }
   return { ok: true, review: read.review, lines: read.lines };
 }
 
@@ -323,6 +328,7 @@ export async function approveSetupCard(deps: SetupPressDeps, id: number, reviewI
   memory.rechecked.delete(id);
   try {
     appendEvent(store, SETUP_STARTED, NO_REF, { approval_id: id, review_id: reviewId }, deps.now().toISOString());
+    noteApprovalSent(store, memory.repos.get(id), deps.now());
     const answer = await reviews.approve(target, reviewId);
     // Whatever the answer, the lines on the screen are from before it.
     memory.shown.delete(id);

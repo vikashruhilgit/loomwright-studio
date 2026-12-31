@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { SETUP_MATCHES, SETUP_RECORDED, recordSetupApproval, repoMark } from "../approvals/setup-state.js";
+import { SETUP_MATCHES, SETUP_RECORDED, SETUP_SENT, noteApprovalSent, recordSetupApproval, repoMark } from "../approvals/setup-state.js";
 import type { SetupHow } from "../approvals/setup-state.js";
 import { crewCheckouts } from "../gui/paused-runs.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
@@ -126,13 +126,13 @@ export function pastApprovals(store: Store): PastApproval[] {
  */
 function coveredSince(store: Store): ReadonlyMap<number, string> {
   const on = store.prepare<[string], number>("SELECT max(id) FROM events WHERE kind = ? AND json_extract(payload_json, '$.how') = 'first' AND json_extract(payload_json, '$.workspace_id') IS NULL").pluck().get(SETUP_RECORDED) ?? 0;
-  const rows = store.prepare<[number, string, string], { at: string; kind: string; payload_json: string }>("SELECT at, kind, payload_json FROM events WHERE id > ? AND kind IN (?, ?) ORDER BY id").all(on, SETUP_RECORDED, SETUP_MATCHES);
+  const rows = store.prepare<[number, string, string, string], { at: string; kind: string; payload_json: string }>("SELECT at, kind, payload_json FROM events WHERE id > ? AND kind IN (?, ?, ?) ORDER BY id").all(on, SETUP_RECORDED, SETUP_MATCHES, SETUP_SENT);
   const covered = new Map<number, { readonly at: string; readonly repo: string | null }>();
   for (const { at, kind, payload_json } of rows) {
     const e = JSON.parse(payload_json) as { workspace_id: number | null; lane: string | null; partly?: boolean; repo?: string | null };
     const repo = e.repo ?? null;
-    if (kind === SETUP_RECORDED && repo !== null) for (const [id, c] of covered) if (c.repo === repo) covered.delete(id);
-    if (e.workspace_id !== null && e.lane === null && e.partly !== true) covered.set(e.workspace_id, { at, repo });
+    if (kind !== SETUP_MATCHES && repo !== null) for (const [id, c] of covered) if (c.repo === repo) covered.delete(id);
+    if (kind !== SETUP_SENT && e.workspace_id !== null && e.lane === null && e.partly !== true) covered.set(e.workspace_id, { at, repo });
   }
   return new Map([...covered].map(([id, c]) => [id, c.at]));
 }
@@ -249,6 +249,9 @@ export async function openPlace(deps: SetupPressDeps, workspace: number | null):
     memory.projects.set(workspace, shown);
     if (review.state === "none" && reviews.anythingApproved()) noteMatches(store, workspace, read.repo_key, deps.now());
   }
+  // Nothing is left to approve here any more, so the last press has nothing left to say about it.
+  if (review.state === "none" && memory.press !== null && reviews.anythingApproved())
+    memory.press = { ...memory.press, places: memory.press.places.map((p) => (p.workspace_id === workspace && p.outcome !== "recorded" ? { ...p, outcome: "matches", why: null } : p)) };
   return { ok: true, workspace_id: workspace, project: workspace === null ? null : basename(target.path), review, lines: read.lines.filter((_, i) => own[i]), shared: keys.length - review.changes.length, published };
 }
 
@@ -338,6 +341,7 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
         repoOf = repo;
       }
       if (repoOf !== null) ofRepo.set(i, { repo: repoOf, sent: true });
+      noteApprovalSent(store, repoOf, deps.now());
       const answer = await reviews.approve(target, id);
       if (!store.isOpen) return;
       let ok = answer.outcome === "recorded" && answer.left === 0;
@@ -368,7 +372,7 @@ export function approvePlaces(deps: SetupPressDeps, places: readonly PlaceShown[
       const { review } = await reviews.readLines(target);
       if (!store.isOpen) return;
       if (review.state === "none") noteMatches(store, target.workspace_id as number, repo, deps.now());
-      else say(i, "refused", "same_repo");
+      else say(i, "refused", review.state === "changes" ? "same_repo" : "unreadable");
     }
   };
   const done = run()
