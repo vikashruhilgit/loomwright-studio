@@ -188,7 +188,7 @@ function Idle() {
 
 export function TaskBody({ api }: { readonly api: StudioBridge }) {
   const { known, running, newest, name, error } = useBrowserNow(api);
-  const may = useAnyoneMay(api);
+  const { may, error: unread } = useAnyoneMay(api);
   const view = usePageView(readsText(running) ? undefined : running?.id);
   if (!known) {
     return error === undefined ? (
@@ -210,7 +210,11 @@ export function TaskBody({ api }: { readonly api: StudioBridge }) {
           {may === undefined ? null : may === false ? <NobodyMay /> : <Idle />}
         </div>
       )}
-      {newest === undefined && may === undefined ? (
+      {running === undefined && may === undefined && unread !== undefined ? (
+        <ReadSentence latest={unread} step={{ action: "Read who may browse", request: "GET /agents" }} down="Who may browse shows here once the kernel is back.">
+          {(sentence) => <p className="browser-quiet">Who may browse can&apos;t be shown. {sentence}</p>}
+        </ReadSentence>
+      ) : newest === undefined && may === undefined ? (
         <Loading text="Reading who may browse…">
           <SkeletonLines count={3} />
         </Loading>

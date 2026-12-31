@@ -1,0 +1,139 @@
+/* The approved setup (D317): docs/design/evidence/setup-approval/. Colour, type and spacing come only from tokens.css. */
+.approved,
+.approved-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 760px;
+}
+.approved {
+  gap: var(--space-6);
+}
+.approved p,
+.approved h2,
+.approved h3 {
+  margin: 0;
+}
+.approved h2 {
+  font-family: var(--type-title-2-family);
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+}
+.approved-step > header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.approved-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.approved-band {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--attention-soft);
+  overflow-wrap: anywhere;
+}
+.approved-band > ul {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+.approved-band[data-tone] {
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.approved-band > b {
+  color: var(--attention);
+  font-weight: 600;
+}
+.approved-band[data-tone="ok"] > b {
+  color: var(--ok);
+}
+.approved-band[data-tone="quiet"] > b {
+  color: var(--ink);
+}
+.approved-groups {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+.approved-groups > * + * {
+  border-top: 1px solid var(--hairline);
+}
+.approved-groups .loomwright-fold {
+  padding: 0;
+  border-radius: 0;
+}
+.approved-groups .loomwright-fold > summary {
+  padding: var(--space-3) var(--space-4);
+}
+.approved-groups .loomwright-fold-body {
+  padding: 0 0 var(--space-2);
+}
+.approved-groups .loomwright-note {
+  padding: 0 var(--space-4) var(--space-2);
+}
+.approved-rows > button:last-child {
+  margin: var(--space-2) var(--space-4);
+}
+.approved-inside {
+  padding-left: var(--space-4);
+}
+.approved .setup-counts {
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+.approved-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.approved-places,
+.approved-past ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.approved-past {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.approved-past h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+.approved-past ul {
+  gap: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.approved-past li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.approved-past li + li {
+  border-top: 1px solid var(--hairline);
+}
+.approved-past li > p {
+  grid-column: 1 / -1;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.approved-past time {
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}

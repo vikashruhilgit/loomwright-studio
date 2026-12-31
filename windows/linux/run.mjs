@@ -2,13 +2,14 @@
 // middle. Loomwright's scripts are the real ones; `run-claude.sh` and `run-gh.sh` stand in for Claude and GitHub, and a
 // folder that git serves on this computer for the project's place there. `check.mjs` runs this as the kernel.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const from = "/opt/studio/kernel/dist";
 const { projectBoxes } = await import(`${from}/fence/project-box.js`);
 const { asWork, execWorkSync, runsOwn, signalWork, useProjectBox } = await import(`${from}/sessions/work-user.js`);
 const { runningPrograms } = await import(`${from}/sessions/project-hold.js`);
 const { laneAnswer, readLaneTable, readLanesOf, realStopDeps, runScript, stopLane, psRead } = await import(`${from}/loomwright/lanes.js`);
+const { RUN_STEP_ENDED_EVENT, RUN_STEP_SETTLED_EVENT, realRunStepProcs, startRunStep, sweepRunStepFolders } = await import(`${from}/sessions/run-steps.js`);
 const { Store } = await import(`${from}/store/index.js`);
 
 const DATA = "/home/studio/.loomwright-studio";
@@ -113,6 +114,19 @@ if (process.argv[2] === "first") {
   // Loomwright's own timer after an answer looks minutes later whether the run goes on. Until then the project stays the run's.
   open("pkill -f '^bash [^ ]*/automate-auto-resume.sh fire '; pkill -xf 'sleep 30[0-9]'");
   say(await until(() => mine().length === 0, 15), "but for Loomwright's timer after an answer, nothing of the run is left", `${JSON.stringify(mine())}\n${open("ps -u studio-work -o pid,ppid,etimes,args | cut -c1-200")}`);
+
+  // A step's folder goes two weeks after its end (D322). It belongs to the sessions' user, and a step can put anything in it.
+  const at = new Date();
+  const later = new Date(at.getTime() + 15 * 86_400_000);
+  const by = Number(store.prepare("INSERT INTO sessions (agent, status, model, cwd, started_at, ended_at, created_at, updated_at) VALUES ('made-up', 'completed', 'm', ?, ?, ?, ?, ?)").run(SHOP, ...Array(4).fill(at.toISOString())).lastInsertRowid);
+  const step = await startRunStep(store, { sessionId: by, command: `cd ${DATA}/run-steps/step-* && mkdir -p a/b && echo c > a/b/c && ln -s ${SHOP} a/shop && echo made && sleep 5`, cwd: SHOP, env: { PATH: process.env.PATH, ...env } }, at, undefined, (command, how) => box.wrap(command, { cwd: how.cwd, project: SHOP, env: how.env, writes: [how.dir], always: true }));
+  say(await until(() => read(step.output) === "made", 15), "a step writes in its folder", read(step.output));
+  for (const kind of [RUN_STEP_ENDED_EVENT, RUN_STEP_SETTLED_EVENT]) store.prepare("INSERT INTO events (at, kind, actor, payload_json) VALUES (?, ?, 'kernel', ?)").run(at.toISOString(), kind, JSON.stringify({ step: step.step, outcome: "exited" }));
+  const swept = async () => (await sweepRunStepFolders(store, later)).join();
+  say((await swept()) === "" && read(step.output) === "made", "its folder stays while something of it runs");
+  say(await until(() => !realRunStepProcs.isGroupAlive(step.pgid), 20), "the step ends", read(step.exit));
+  say((await swept()) === step.step && !existsSync(`${DATA}/run-steps/step-${step.step}`), "then its folder goes");
+  say(read(`${SHOP}/reqs/1.md`) === "# one", "and nothing that a link in it names");
 
   store.close();
   signalWork(-daemon.pid, "SIGKILL");

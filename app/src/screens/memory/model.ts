@@ -13,7 +13,7 @@
 // shown, and every component renders a value as a React text child, never as markup. A
 // file's text is shown as written (it is the thing the owner is reading and editing), in a
 // `<pre>` or a `<textarea>`, which are text.
-import type { ApiResult, EventFrame, MemoryConflictError, MemoryDeleteResponse, MemoryFileEntry, MemoryFileResponse, MemoryTreeResponse, TruncatedEventFrame } from "../../api/contract";
+import type { ApiResult, EventFrame, MemoryConflictError, MemoryDeleteResponse, MemoryFileEntry, MemoryFileResponse, MemoryNewerFileError, MemoryRestoreResponse, MemoryTreeResponse, TruncatedEventFrame } from "../../api/contract";
 import { formatHomePath } from "../../shell/home-path";
 import { isSkillPath } from "../approvals/kernel-mirror";
 import { printable } from "../approvals/printable";
@@ -63,6 +63,7 @@ export const MEMORY_TEST_IDS = {
   live: "memory-live",
   oldManual: "memory-old-manual",
   delete: "memory-delete",
+  restore: "memory-restore",
   deleteError: "memory-delete-error",
 } as const;
 
@@ -368,6 +369,8 @@ export function countText(count: number): string {
 
 /** What the file view says under the contents, by file (the mockup's three notes). */
 export function helpText(path: string): string {
+  const back = restoredPath(path);
+  if (back !== undefined) return `A copy Studio kept of ${printable(fileName(back))} before it was deleted or replaced. Restore puts it back under that name; this copy stays.`;
   if (isSkillPath(path)) return "A skill: a method the agent saved with your approval. It never grants a tool or a permission. Delete keeps a copy beside it, so a wrong delete can be undone.";
   const name = fileName(path);
   if (name === "lessons.md") return "Agents write lessons during sessions. If one writes while you edit, your save is refused and you see both versions.";
@@ -399,6 +402,26 @@ export const SAVE_STEP: FailedStep = { action: "Save a memory file", request: "P
 
 /** A delete that did not go through, or that nobody can tell about: then the list is read again. */
 export const DELETE_STEP: FailedStep = { action: "Delete a memory file", request: "DELETE /memory/file", undone: "nothing was deleted", check: "The list is read again to show what is there.", refused: refusedWords("nothing was deleted") };
+
+/** The skill that a kept copy (`<name>.bak-<UTC stamp>-<hex>.md`, `keepCopy` in `kernel/src/gui/memory.ts`) is a copy of, or `undefined` for any other file (D322). */
+export function restoredPath(path: string): string | undefined {
+  const name = isSkillPath(path) ? /^(.+)\.bak-\d{8}T\d{9}Z-[0-9a-f]{8}\.md$/.exec(path)?.[1] : undefined;
+  return name === undefined ? undefined : `${name}.md`;
+}
+
+/** A restore that did not go through (D322). */
+export const RESTORE_STEP: FailedStep = { action: "Restore a memory file", request: "POST /memory/file/restore", undone: "nothing was restored", check: "The list is read again to show what is there.", refused: refusedWords("nothing was restored") };
+
+export function isRestoreBody(body: unknown): body is MemoryRestoreResponse {
+  const r = body as Partial<MemoryRestoreResponse> | null;
+  return typeof r === "object" && r !== null && typeof r.path === "string" && r.restored === true;
+}
+
+/** The `409` of a restore: a file of that name exists now, so the owner is asked. */
+export function isNewerFile(body: unknown): body is MemoryNewerFileError {
+  const n = body as Partial<MemoryNewerFileError> | null;
+  return typeof n === "object" && n !== null && n.error === "newer_file" && typeof n.current_hash === "string";
+}
 
 /** What a `409` delete says: the file changed since it was opened, so nothing was deleted; the text on disk now is shown. */
 export const DELETE_CONFLICT_TEXT = "Not deleted: the file changed since you opened it. Nothing was deleted; the text on disk now is shown. Read it, then delete again if you still want to.";

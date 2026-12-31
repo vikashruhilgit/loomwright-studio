@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319"
   | "brain"
   | "notifications"
   | "approvals"
@@ -64,6 +64,7 @@ export type RouteOrigin =
   | "d42"
   | "d51"
   | "d52"
+  | "d322"
   | "lc-1"
   | "lc-2"
   | "lw-catchup"
@@ -186,6 +187,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/sessions/:id/abandon", origin: "phase-1" },
   { method: "POST", path: "/ask", origin: "brain" },
   { method: "POST", path: "/messages/:id/add", origin: "brain" },
+  { method: "POST", path: "/messages/:id/take-back", origin: "d322" },
   { method: "GET", path: "/messages", origin: "brain" },
   { method: "GET", path: "/messages/:id", origin: "brain" },
   { method: "GET", path: "/notifications", origin: "notifications" },
@@ -203,6 +205,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/triggers", origin: "triggers" },
   { method: "POST", path: "/triggers/:id/on", origin: "triggers" },
   { method: "POST", path: "/triggers/:id/off", origin: "triggers" },
+  { method: "POST", path: "/triggers/:id/remove", origin: "d322" },
+  { method: "POST", path: "/wakeups/:id/cancel", origin: "d322" },
   { method: "GET", path: "/playbooks", origin: "playbooks" },
   { method: "GET", path: "/playbooks/:ref", origin: "playbooks" },
   { method: "POST", path: "/playbooks/:id/set", origin: "playbooks" },
@@ -251,6 +255,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
   { method: "PUT", path: "/memory/file", origin: "p7-item-06" },
   { method: "DELETE", path: "/memory/file", origin: "d52" },
+  { method: "POST", path: "/memory/file/restore", origin: "d322" },
   { method: "GET", path: "/budget/usage", origin: "p7-item-07" },
   { method: "GET", path: "/audit", origin: "p7-item-07" },
   { method: "GET", path: "/budget/alerts", origin: "d161" },
@@ -388,6 +393,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/reopen", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
+  { method: "POST", path: "/loomwright/workspaces/:id/requirements/mark-done", origin: "d322" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
@@ -403,9 +409,14 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/setup-cards/:id/open", origin: "d304" },
   { method: "POST", path: "/loomwright/setup-cards/:id/approve", origin: "d304" },
   { method: "POST", path: "/loomwright/setup-cards/:id/later", origin: "d304" },
+  { method: "GET", path: "/loomwright/approved-setup", origin: "d317" },
+  { method: "POST", path: "/loomwright/approved-setup/open", origin: "d317" },
+  { method: "POST", path: "/loomwright/approved-setup/approve", origin: "d317" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
+  { method: "GET", path: "/usage-window", origin: "d322" },
+  { method: "PUT", path: "/usage-window", origin: "d322" },
   { method: "GET", path: "/health/stuck", origin: "d303" },
   { method: "PUT", path: "/health/stuck", origin: "d303" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -423,6 +434,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/browser/tasks/:id/stop", origin: "d230" },
   { method: "POST", path: "/browser/ask-wright", origin: "d230" },
   { method: "POST", path: "/browser/read-page", origin: "d230" },
+  { method: "POST", path: "/browser/model-questions/:id/answer", origin: "d319" },
   { method: "POST", path: "/browser/read-parts", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
@@ -872,6 +884,8 @@ export interface Approval {
   readonly withdrawn_for_discard?: string;
   /** D243: the owner approved it with their phrase, not a press. Present only then. */
   readonly by_voice?: true;
+  /** D319: on the question which model reads the pages, the name of the one the owner picked. */
+  readonly model_picked?: string;
   /** D220: on a decided email card, what became of the email, in the kernel's words. Absent while Studio is still at it, and on every other card. */
   readonly email_send?: EmailSendView;
   /**
@@ -1220,6 +1234,11 @@ export interface UsageWindow {
   readonly days: number;
   readonly set_by: "owner" | "default";
   readonly file_error?: string;
+}
+
+/** `GET` and `PUT /usage-window` (hk-1, a setting since D322): whole days from 1 to 3650. */
+export interface UsageWindowResponse {
+  readonly window: UsageWindow;
 }
 
 export interface PlaybookListing extends Playbook {
@@ -1771,12 +1790,16 @@ export interface ThreadMessageFields {
   readonly thread_id?: number;
   /** How its session continued the thread; null for a first message, or before a session starts. */
   readonly continuation?: "resumed" | "replayed" | null;
+  /** The message it answers or sends again; null for a thread's first (D322). */
+  readonly continues?: number | null;
   /** The title its session carries; null when it had no session. */
   readonly session_title?: string | null;
   /** D216: what the owner had open when they sent it; null for any other message. */
   readonly place?: AskPlace | null;
   /** D216: the owner said it out loud. The one field sent only when it is so. */
   readonly spoken?: true;
+  /** D322: a button of a thread wrote the words (a summary request, Start fresh), not the owner. Sent only when it is so. */
+  readonly written_by_studio?: true;
   /** D273: what passed between two agents; absent for a message no agent sent, and from an older kernel. */
   readonly between?: BetweenAgents;
 }
@@ -2382,6 +2405,43 @@ export interface MemoryDeleteResponse {
   readonly path: string;
   readonly deleted: true;
   readonly backup: string;
+}
+
+// ---- D322: take back a message, cancel a wake-up, delete a trigger, restore a skill ----------------------------------
+
+/** `200`: the message will not be answered. Its words, the message it answered and what it pointed at go back to the box. */
+export interface MessageTakeBackResponse {
+  readonly message_id: number;
+  readonly text: string;
+  readonly continues: number | null;
+  /** Each with the agent of its thread. */
+  readonly references: readonly (AskReference & { readonly agent: string })[];
+}
+
+/** `200`: Loomwright marked the item done. `problem`: marked in the checkout but not published, with why; the same press publishes it again. */
+export interface RequirementMarkDoneResponse {
+  readonly path: string;
+  readonly problem: string | null;
+}
+
+/** `path` is the kept copy (`MemoryDeleteResponse.backup`); `replace_hash` the hash of the newer file the owner agreed to replace. */
+export interface MemoryRestoreBody {
+  readonly path: string;
+  readonly replace_hash?: string;
+}
+
+/** `200`: the skill is back at `path`; the copy stays, and `backup` is the copy of a file it replaced. */
+export interface MemoryRestoreResponse {
+  readonly path: string;
+  readonly restored: true;
+  readonly backup?: string;
+}
+
+/** `409`: a file of that name exists now. Nothing was restored. */
+export interface MemoryNewerFileError extends ApiError {
+  readonly error: "newer_file";
+  readonly path: string;
+  readonly current_hash: string;
 }
 
 // ---- Phase 7 item 07: GET /budget/usage and GET /audit -----------------------------------
@@ -2999,6 +3059,10 @@ export interface ContractRouteMap {
   "GET /memory/file": Route<MemoryFileQuery, undefined, MemoryFileResponse>;
   "PUT /memory/file": Route<NoQuery, MemoryWriteBody, MemoryWriteResponse>;
   "DELETE /memory/file": Route<NoQuery, MemoryDeleteBody, MemoryDeleteResponse>;
+  "POST /memory/file/restore": Route<NoQuery, MemoryRestoreBody, MemoryRestoreResponse>;
+  "POST /messages/:id/take-back": Route<NoQuery, undefined, MessageTakeBackResponse>;
+  "POST /triggers/:id/remove": Route<NoQuery, undefined, { readonly id: number; readonly removed: true }>;
+  "POST /wakeups/:id/cancel": Route<NoQuery, undefined, { readonly id: number; readonly cancelled: true }>;
   "GET /budget/usage": Route<BudgetUsageQuery, undefined, BudgetUsageResponse>;
   "GET /budget/alerts": Route<NoQuery, undefined, UsageAlertsResponse>;
   "PUT /budget/usage-checks": Route<NoQuery, { readonly checks: UsageChecks | null }, { readonly setting: UsageAlertsResponse["setting"] }>;
@@ -3117,6 +3181,8 @@ export interface ContractRouteMap {
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
   "GET /health/groups": Route<NoQuery, undefined, HealthGroupsResponse>;
+  "GET /usage-window": Route<NoQuery, undefined, UsageWindowResponse>;
+  "PUT /usage-window": Route<NoQuery, { readonly days: number }, UsageWindowResponse>;
   "GET /health/stuck": Route<NoQuery, undefined, HealthStuckResponse>;
   "PUT /health/stuck": Route<NoQuery, HealthStuckBody, HealthStuckResponse>;
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
@@ -3137,6 +3203,7 @@ export interface ContractRouteMap {
   "POST /browser/tasks/:id/stop": Route<NoQuery, undefined, { readonly stopped: boolean }>;
   "POST /browser/ask-wright": Route<NoQuery, AskWrightBody, AskWrightResponse>;
   "POST /browser/read-page": Route<NoQuery, ReadPageBody, AskWrightResponse>;
+  "POST /browser/model-questions/:id/answer": Route<NoQuery, BrowserModelAnswerBody, BrowserModelAnswerResponse>;
   "POST /browser/read-parts": Route<NoQuery, ReadPartsBody, AskWrightResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
@@ -3176,6 +3243,7 @@ export interface ContractRouteMap {
   "POST /loomwright/requirement-threads/:id/add": Route<NoQuery, RequirementAddBody, RequirementAddResponse>;
   "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
   "POST /loomwright/requirement-threads/:id/reopen": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
+  "POST /loomwright/workspaces/:id/requirements/mark-done": Route<NoQuery, { readonly path: string; readonly pr: number }, RequirementMarkDoneResponse>;
   "POST /loomwright/requirement-threads/:id/close-drafts": Route<NoQuery, RequirementCloseDraftsBody, RequirementCloseDraftsResponse>;
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
   "PUT /loomwright/workspaces/:id/ai-routing": Route<NoQuery, AiRoutingSaveBody, AiRoutingWriteResponse>;
@@ -3186,6 +3254,9 @@ export interface ContractRouteMap {
   "POST /loomwright/setup-cards/:id/open": Route<NoQuery, undefined, SetupCardOpenResponse>;
   "POST /loomwright/setup-cards/:id/approve": Route<NoQuery, SetupCardApproveBody, SetupCardApproveResponse>;
   "POST /loomwright/setup-cards/:id/later": Route<NoQuery, undefined, SetupCardLaterResponse>;
+  "GET /loomwright/approved-setup": Route<NoQuery, undefined, ApprovedSetupResponse>;
+  "POST /loomwright/approved-setup/open": Route<NoQuery, ApprovedSetupOpenBody, ApprovedSetupOpenResponse>;
+  "POST /loomwright/approved-setup/approve": Route<NoQuery, ApprovedSetupApproveBody, ApprovedSetupResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -4016,6 +4087,8 @@ export interface HealthKillRecord {
   readonly status: string;
   readonly outcome: HealthKillOutcome | null;
   readonly text: string | null;
+  /** The name of a process that was asked about because it looks stuck. */
+  readonly stuck?: string;
 }
 
 /** One linked parallel run and its hold, as Loomwright's `automate-hold.sh status --json` reads it. Mirrors `kernel/src/health/hold.ts`. */
@@ -4104,6 +4177,10 @@ export interface HealthStuckProcess {
   readonly folder: string | null;
   /** The key of its group. */
   readonly group: string;
+  /** With `pid` and `started_at`, which process a stop is for. Absent, as `kill`, on a kernel that can't stop one. */
+  readonly cmd_hash?: string;
+  /** Whether the owner may ask to stop it, or why not. */
+  readonly kill?: { readonly offered: boolean; readonly why: string };
 }
 
 /** `GET` and `PUT /health/stuck` (D303): the owner's minutes before a process looks stuck. `PUT` is the owner's only. */
@@ -4136,6 +4213,8 @@ export interface HealthKillBody {
   readonly pid: number;
   readonly started_at: IsoTime;
   readonly cmd_hash: string;
+  /** For a process that looks stuck, not a leftover in a saved project. */
+  readonly stuck?: true;
 }
 
 export interface HealthKillResponse {
@@ -6095,6 +6174,10 @@ export interface OwnTab {
   readonly kept?: true;
   /** How large its page is drawn, in percent. Missing at 100. */
   readonly zoom?: number;
+  /** The owner may just have signed in here: Studio asks whether they want to stay signed in to this host (D325). A guess, and one that a page can bring about for itself. */
+  readonly offer?: string;
+  /** For the open tab: it has been on another site since it came to this one, so its sign-in may have gone through that. Told only where staying signed in is offered. */
+  readonly through?: true;
 }
 export interface OwnTabsState {
   readonly tabs: readonly OwnTab[];
@@ -6109,7 +6192,7 @@ export interface OwnTabsState {
 }
 export type OwnTabsAction =
   | { readonly do: "new" | "wright" }
-  | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss" | "corner" | "corner-end" | "corner-mute"; readonly tab: number }
+  | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss" | "not-now" | "corner" | "corner-end" | "corner-mute"; readonly tab: number }
   /** `words`: an address, or words to search for. */
   | { readonly do: "open"; readonly tab: number; readonly words: string }
   /** One step larger or smaller, or back to 100%. For this tab alone (D314). */
@@ -6210,10 +6293,12 @@ export interface KeptTabsState extends KeptTabsLock {
   readonly saved: boolean;
   /** None while locked. */
   readonly sites: readonly KeptSite[];
+  /** The hosts in the owner's ordinary tabs where Studio doesn't ask, because they said "Never for this site". None while saved sign-ins are locked. "unreadable": that list can't be read, so Studio asks nowhere. */
+  readonly never?: readonly string[] | "unreadable";
 }
 export type KeptTabsAction =
   /** `host`: the site's name as the owner saw it when they pressed. */
-  | { readonly do: "keep"; readonly tab: number; readonly host: string }
+  | { readonly do: "keep" | "never" | "ask-again"; readonly tab: number; readonly host: string }
   | { readonly do: "save" | "open" | "sign-out"; readonly name: string }
   | { readonly do: "unlock" | "lock" | "sign-out-of-everything" };
 /**
@@ -6803,6 +6888,8 @@ export interface PluginUpdateRun {
   readonly pinned: boolean | null;
   /** D104: where `after`'s cockpit is read from (`updated` only). */
   readonly cockpit?: InstallCockpit | null;
+  /** D317: whether the owner's press was also the yes to the new files; null when that didn't come up. */
+  readonly approval?: { readonly outcome: "recorded" } | { readonly outcome: "asks"; readonly why: "other" | "unproven" | "not_recorded" } | null;
 }
 
 /** D104: where Studio reads an install's cockpit from: its command effects, and its reports, actions, setup and signals. */
@@ -7313,7 +7400,7 @@ export interface SetupReviewSummary {
   readonly can_approve: boolean;
   /** `absent`: nothing was ever approved, so the check is off and runs work as before. */
   readonly approved_file: string | null;
-  readonly counts: { readonly changes: number; readonly cannot_approve: number; readonly first_approval: number };
+  readonly counts: { readonly changes: number; readonly cannot_approve: number; readonly first_approval: number; readonly via_git?: number };
   readonly unreadable: readonly { readonly kind: string; readonly name: string; readonly why: string }[];
   readonly read_at: string;
   readonly took_ms: number;
@@ -7420,6 +7507,60 @@ export interface SetupCardApproveResponse {
 
 export interface SetupCardLaterResponse {
   readonly card: Approval | null;
+}
+
+/**
+ * D317: one place of the owner's press, and how it ended. `matches`: nothing was left to approve. `not_tried`: the shared
+ * part wasn't approved, so nothing was. `refused` with `same_repo`: another copy of its repository was just approved.
+ */
+export interface ApprovedSetupPlaceResult {
+  /** Null: what every project shares. */
+  readonly workspace_id: number | null;
+  readonly project: string | null;
+  readonly outcome: "waiting" | "recorded" | "matches" | "moved" | "refused" | "unknown" | "not_tried";
+  readonly why: string | null;
+}
+
+/** D317: one press that approved something. `changes` counts files and entries; no name of one is ever kept. */
+export interface ApprovedSetupPast {
+  readonly at: IsoTime;
+  readonly how: "first" | "projects" | "card" | "update";
+  /** The Loomwright an update brought. */
+  readonly version: string | null;
+  readonly places: readonly { readonly workspace_id: number | null; readonly project: string | null; readonly lane: string | null; readonly changes: number; /** Something was left out that Loomwright can't approve. */ readonly partly: boolean }[];
+}
+
+/** `GET /loomwright/approved-setup`, to the app alone. It reads no setup. */
+export interface ApprovedSetupResponse {
+  /** False where Loomwright takes no approval from Studio: then the page offers none of this. */
+  readonly available: boolean;
+  /** Whether anything is approved, so that a changed setup stops a run. */
+  readonly on: boolean;
+  /** `covered_at`: when Studio last had a yes for it, or found nothing to approve. Not whether that is still so. */
+  readonly projects: readonly { readonly workspace_id: number; readonly project: string; readonly covered_at: IsoTime | null }[];
+  /** Folders Studio knows that aren't saved projects, by name: no press here covers them. */
+  readonly unsaved: readonly string[];
+  /** The press under way, or the last one since the kernel started. */
+  readonly press: { readonly started_at: IsoTime; readonly finished_at: IsoTime | null; readonly places: readonly ApprovedSetupPlaceResult[] } | null;
+  readonly approvals: readonly ApprovedSetupPast[];
+}
+
+export interface ApprovedSetupOpenBody {
+  readonly workspace_id: number | null;
+}
+
+/** `POST /loomwright/approved-setup/open`: one place read afresh. `shared`: changes left out because the shared part has them. */
+export interface ApprovedSetupOpenResponse extends SetupReviewRead {
+  readonly workspace_id: number | null;
+  readonly project: string | null;
+  readonly shared: number;
+  /** Whether the installed Loomwright is exactly its published version; null when that can't be told. */
+  readonly published: boolean | null;
+}
+
+/** Each place at the fingerprint on the screen. */
+export interface ApprovedSetupApproveBody {
+  readonly places: readonly { readonly workspace_id: number | null; readonly review_id: string }[];
 }
 
 /** D222: one reading of the Mac's power (`kernel/src/health/power.ts`). Null: the Mac did not say. */
@@ -7588,6 +7729,47 @@ export interface AskWrightBody {
   /** A part after `?` or `#` was left out, so Wright may see another page. */
   readonly cut: boolean;
 }
+/** D319: the payload of the card that asks which model reads the pages. Mirrors `kernel/src/browser/model-question.ts`. */
+export interface BrowserModelQuestion {
+  readonly source: "browser-model";
+  readonly agent: string;
+  /** The agent's own words: render escaped. */
+  readonly task: string;
+  /** `each_time`: the owner is asked for every task. `other`: they saved a model, and the agent wants the first one here. */
+  readonly why: "each_time" | "other";
+  readonly models: readonly { readonly model: string; readonly name: string; readonly haiku: boolean; readonly as: "suggested" | "saved" | "member" | "listed" }[];
+}
+
+/** D318: the payload of the card that asks before a process that looks stuck is stopped (`kernel/src/health/kill.ts`). */
+export interface StuckCardPayload {
+  readonly source: "health-kill";
+  readonly stuck: true;
+  readonly pid: number;
+  readonly started_at: IsoTime;
+  readonly cmd_hash: string;
+  /** From its command: render escaped, as the folder. */
+  readonly name: string;
+  readonly test: string | null;
+  readonly under_another: boolean;
+  readonly busy_s: number;
+  readonly cpu_s: number;
+  readonly from_start: boolean;
+  readonly folder: string | null;
+  /** The name of the file it runs from: a process can call itself something else. */
+  readonly file?: string | null;
+  readonly age_s: number;
+  readonly loses: string;
+}
+
+/** `POST /browser/model-questions/:id/answer`: a model of the card, by the owner's press. The task starts at once; a 409 leaves the card waiting. */
+export interface BrowserModelAnswerBody {
+  readonly model: string;
+}
+
+export interface BrowserModelAnswerResponse {
+  readonly task: number;
+}
+
 /** D299: `POST /browser/read-page`, the other way: the text of that page, as the owner was shown it. The kernel keeps none of it. */
 export interface ReadPageBody {
   readonly question: string;

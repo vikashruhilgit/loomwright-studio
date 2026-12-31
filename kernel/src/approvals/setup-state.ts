@@ -1,5 +1,6 @@
 // D304: what happened to a setup card, from its events (written by `../loomwright/setup-card.ts` alone): when the owner
 // left it for later, how it ended, and what became of each run it was for. A leaf: run ids, lanes and words of Studio's.
+import { createHash } from "node:crypto";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 
@@ -10,6 +11,43 @@ export const SETUP_STARTED = "approval_setup_started";
 export const SETUP_TRIED = "approval_setup_tried";
 export const SETUP_SETTLED = "approval_setup_settled";
 export const SETUP_RESUMED = "approval_setup_resumed";
+/** D317: one place that Loomwright recorded an approval for. */
+export const SETUP_RECORDED = "approval_setup_recorded";
+/** D317: a project that was read with nothing left to approve. */
+export const SETUP_MATCHES = "approval_setup_matches";
+/** D317: an approval for a repository goes out. Whatever comes back, what was known of its copies may no longer hold. */
+export const SETUP_SENT = "approval_setup_sent";
+
+/** Which press an approval was: the first one, the same step for some projects, a card, or Update Loomwright. */
+export type SetupHow = "first" | "projects" | "card" | "update";
+
+/** What the list of approvals keeps of one: counts and a project's name, never a file's name or a line. */
+export interface SetupRecord {
+  /** The same for every place of one press. */
+  readonly press: string;
+  readonly how: SetupHow;
+  readonly workspace_id: number | null;
+  readonly project: string | null;
+  /** A card's lane: that lane's own folder, and not the project. */
+  readonly lane: string | null;
+  readonly changes: number;
+  /** The Loomwright an update brought, or null. */
+  readonly version: string | null;
+  /** Loomwright recorded it and left something out that it can't approve. */
+  readonly partly?: true;
+  /** The repository Loomwright recorded it for, with all its copies. Stored as a hash. */
+  readonly repo?: string | null | undefined;
+}
+
+export const repoMark = (repo: string | null | undefined): string | null => (repo === null || repo === undefined ? null : createHash("sha256").update(repo).digest("hex").slice(0, 16));
+
+export function noteApprovalSent(store: Store, repo: string | null | undefined, now: Date): void {
+  if (repo !== null && repo !== undefined) appendEvent(store, SETUP_SENT, { sessionId: null, taskId: null }, { repo: repoMark(repo) }, now.toISOString());
+}
+
+export function recordSetupApproval(store: Store, { repo, ...record }: SetupRecord, now: Date): void {
+  appendEvent(store, SETUP_RECORDED, { sessionId: null, taskId: null }, { ...record, repo: repoMark(repo) }, now.toISOString());
+}
 
 /** One run, or one lane of it, that waits for the approval. `at` tells one stop from the next. */
 export interface SetupWait {

@@ -1952,7 +1952,7 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     // D225 the setup review's read, each pinned below.
     // D238: what runs in a checkout goes through `sessions/work-user.ts`; only what stays in the kernel's own folders
     // (and `ps`) is still started here. `import type` starts nothing.
-    expect(importers).toEqual(["gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "ready-check.ts", "ready-pull.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    expect(importers).toEqual(["gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "published-release.ts", "ready-check.ts", "ready-pull.ts", "run-lock.ts", "run-state-checkout.ts"]);
     const throughWork = files.filter((f) => /import \{[^}]*\b(?:execWork|execWorkSync|spawnWork)\b[^}]*\} from\s+["']\.\.\/sessions\/work-user\.js["']/.test(readFileSync(new URL(f, dir), "utf8")));
     expect(throughWork).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "lanes.ts", "readiness.ts", "ready-pull.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts", "setup-review.ts"]);
     // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
@@ -2066,6 +2066,18 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(text).not.toMatch(/"-y"|"--yes"|"--accept-command"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(|shell: true/);
   });
 
+  it("published-release.ts (D317) runs only git in its own folder, from one constant https address, with none of the owner's git settings, never a shell", () => {
+    const text = readFileSync(new URL("../src/loomwright/published-release.ts", import.meta.url), "utf8");
+    expect(text.match(/\bspawn\(/g)).toHaveLength(1);
+    expect(text).toContain('spawn("git", [`--git-dir=${dir}`, "-c", "core.hooksPath=/dev/null"');
+    expect(text).toContain('export const LOOMWRIGHT_URL = "https://github.com/vikashruhilgit/loomwright.git";');
+    expect(text).toContain('GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1"');
+    expect(text.match(/await git\(dir, \[(?:\.\.\.allow, )?"([a-z-]+)"/g)?.map((m) => /"([a-z-]+)"$/.exec(m)?.[1]).sort()).toEqual(["cat-file", "fetch", "init", "ls-tree", "merge-base"]);
+    expect(text).not.toMatch(/\bexecFile|\bspawnSync\(|\bexecSync\(|shell:|writeFile/);
+    // Only the child's own group is signalled.
+    expect(text.match(/process\.kill\([^)]*\)/g)).toEqual(['process.kill(-child.pid, "SIGKILL")']);
+  });
+
   it("setup-review.ts (D225) runs only `/bin/bash <install>/scripts/config-integrity.sh`: `review --json --project <folder>`, and D304's `approve` of one fingerprint, in its own process group, never a shell", () => {
     const text = readFileSync(new URL("../src/loomwright/setup-review.ts", import.meta.url), "utf8");
     expect(text.match(/\bspawnWork</g)).toHaveLength(1);
@@ -2078,10 +2090,10 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
       'this.#script(join(this.#deps.installOf(target.path), SETUP_REVIEW_SCRIPT), ["approve", "--confirm", "--owner-host", "studio", "--expect", reviewId, "--project", target.path]',
       'this.#script(script, ["review", "--json", "--project", target.path]',
     ]);
-    // Only the card's own press approves.
+    // Only the owner's own presses approve: a card, the first approval and Update Loomwright (D317).
     const src = new URL("../src/", import.meta.url);
     const callers = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts") && /\breviews\.approve\(|setupReviewsOf\([^)]*\)[?!]?\.approve\(/.test(readFileSync(new URL(f, src), "utf8")));
-    expect(callers).toEqual(["loomwright/setup-card.ts"]);
+    expect(callers.sort()).toEqual(["loomwright/setup-card.ts", "loomwright/setup-first.ts", "loomwright/update-approval.ts"]);
     // Only the child's own group is signalled.
     expect(text.match(/signalWork\(/g)).toHaveLength(1);
     expect(text).toContain("signalWork(-child.pid, signal);");

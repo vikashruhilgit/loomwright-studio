@@ -32,6 +32,7 @@ export function stuckFacts(p: HealthStuckProcess, home: string | undefined): rea
     ["Not sure", "Whether it is still doing something useful."],
     ["Process", `${p.name}, ID ${p.pid}`],
     ["Folder", p.folder === null ? "Not known" : formatHomePath(p.folder, home)],
+    ...(p.kill?.offered === false ? ([["No Stop button", p.kill.why]] as const) : []),
   ];
 }
 

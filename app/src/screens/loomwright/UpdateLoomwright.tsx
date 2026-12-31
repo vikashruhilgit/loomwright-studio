@@ -15,7 +15,7 @@ import { Button } from "../../components/Button/Button";
 import { cancelUpdateHold, readPluginUpdate, setUnattendedUpdate, startPluginUpdate, startUpdateHold, stopForUpdateHold, usePolledRead } from "./cockpit-api";
 import { cockpitText } from "./cockpit-text";
 import { About } from "./parts";
-import { workspaceLink } from "./route";
+import { APPROVED_SETUP_LINK, workspaceLink } from "./route";
 import { WORDS } from "../../platform/words";
 import { FailureText } from "../../components/Failure/Failure";
 import type { FailedStep, Failure } from "../../components/Failure/failure-model";
@@ -83,6 +83,14 @@ export function runResultText(run: PluginUpdateRun, now?: Pick<PluginUpdateRespo
     default:
       return `${run.message ?? "The update did not finish."}${when === "" ? "" : ` ${when.trim()}`}${after}`;
   }
+}
+
+/** D317: whether the press on Update was also the yes to the new files. Pure. */
+export function updateApprovalText(approval: PluginUpdateRun["approval"]): string | null {
+  if (approval === null || approval === undefined) return null;
+  if (approval.outcome === "recorded") return "Your press also approved its new files: they are exactly the published ones.";
+  const why = { other: "Something else in your setup changed too.", unproven: "Studio couldn't make sure that they are exactly the published ones.", not_recorded: "Loomwright didn't record it." }[approval.why];
+  return `Its new files still need your yes. ${why} Until then a run you leave working stops.`;
 }
 
 /** D93: what one live session in a saved workspace waits on, as the hold lists it. Pure. */
@@ -440,6 +448,16 @@ function RunResult({ run, now }: { readonly run: PluginUpdateRun; readonly now: 
       {run.state === "updated" && run.pinned === true ? (
         <p className="loomwright-quiet" data-testid="loomwright-update-pinned">
           {cockpitText(run.after ?? "(unknown)", run.cockpit ?? { effects: "pinned", sections: "pinned" })}
+        </p>
+      ) : null}
+      {run.state === "updated" && updateApprovalText(run.approval) !== null ? (
+        <p className={run.approval?.outcome === "recorded" ? "loomwright-quiet" : "loomwright-problem"} data-testid="loomwright-update-approval">
+          {updateApprovalText(run.approval)}{" "}
+          {run.approval?.outcome === "asks" ? (
+            <a className="loomwright-link" href={APPROVED_SETUP_LINK}>
+              Look at them
+            </a>
+          ) : null}
         </p>
       ) : null}
       {run.state === "updated" ? (

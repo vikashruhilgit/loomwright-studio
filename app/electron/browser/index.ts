@@ -2,6 +2,7 @@
 import { app } from "electron";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Vault } from "../approval-phrase";
 import { createWalletHelper, walletProgram } from "../wallet/helper";
 import type { WalletHelper } from "../wallet/helper";
 import { createSavedLogins } from "../wallet/logins";
@@ -11,6 +12,7 @@ import { PARTITION, createStudioBrowser } from "./browser";
 import { createVet, systemLookup } from "./addresses";
 import { createCookieJar } from "./cookie-jar";
 import { PROVEN_ON } from "./hands-off";
+import { createNeverAsk } from "./never-ask";
 import { createOwnerBrowser } from "./owner-browser";
 import type { OwnerBrowser, OwnerBrowserOptions } from "./owner-browser";
 import { createRobotsReader } from "./robots-read";
@@ -48,7 +50,7 @@ export const mayKeepSignIns = (isPackaged: boolean, platform: NodeJS.Platform): 
 /** The owner's tabs. Nothing starts until the owner opens an address. No one else gets hold of it. `signedIn` says which of them are kept. */
 export function setUpOwnerBrowser(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, given: Pick<OwnerBrowserOptions, "window" | "tell" | "menu" | "search" | "outside" | "findBox" | "leave">, signedIn: () => SignedInSites | undefined): OwnerBrowser {
   const seam = browserTestSeam(env, isPackaged);
-  const options: OwnerBrowserOptions = { ...given, storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", mayFollow: (from, to, byLink) => signedIn()?.mayFollow(from, to, byLink) ?? false, used: () => signedIn()?.used() };
+  const options: OwnerBrowserOptions = { ...given, storeFor: (address, opener) => signedIn()?.storeFor(address, opener) ?? "own", mayFollow: (from, to, byLink) => signedIn()?.mayFollow(from, to, byLink) ?? false, used: () => signedIn()?.used(), ...(mayKeepSignIns(isPackaged, process.platform) ? { mayAsk: async (address: string) => (await signedIn()?.mayAsk(address)) === true } : {}) };
   const tabs = createOwnerBrowser(seam === undefined ? options : { ...options, lookup: seam.lookup, testPort: seam.testPort });
   if (seam !== undefined) (globalThis as Record<string, unknown>)[OWN_TABS_TEST_HANDLE] = tabs;
   return tabs;
@@ -97,12 +99,13 @@ export function setUpWallet(env: Readonly<Record<string, string | undefined>>, i
 export const setUpSavedLogins = (isPackaged: boolean, wallet: WalletHelper): SavedLogins => createSavedLogins({ wallet, on: mayKeepSignIns(isPackaged, process.platform) });
 
 /** The sites the owner stays signed in to, and their lock. Call it once the app is ready, before any page is opened. */
-export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, publicBrowser: StudioBrowser, tabs: OwnerBrowser, wallet: WalletHelper): SignedInSites {
+export function setUpSignedIn(env: Readonly<Record<string, string | undefined>>, isPackaged: boolean, publicBrowser: StudioBrowser, tabs: OwnerBrowser, wallet: WalletHelper, vault: Vault): SignedInSites {
   const seam = browserTestSeam(env, isPackaged);
   const sites = createSignedInSites({
     tabs,
     jars: { own: createCookieJar(() => tabs.session("own")), kept: createCookieJar(() => tabs.session("kept")) },
     on: mayKeepSignIns(isPackaged, process.platform),
+    never: createNeverAsk(join(app.getPath("userData"), isPackaged ? "never-ask" : "never-ask-development"), vault),
     publicBrowser: clearedFully(publicBrowser),
     wallet,
     ...(seam?.wallet?.idleMs === undefined ? {} : { idleMs: seam.wallet.idleMs }),

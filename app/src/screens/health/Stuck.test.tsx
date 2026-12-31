@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it } from "vitest";
 import type { HealthGroup, HealthGroupsResponse, HealthStuckProcess } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { Groups } from "./Groups";
+import { Groups, useGroups } from "./Groups";
 import { StuckSection } from "./StuckSection";
 import { LINES_MAX, linesOf } from "./groups-model";
 import { HEALTH_TEST_IDS as IDS } from "./model";
@@ -22,12 +22,17 @@ const reading = (stuck: StuckRead | undefined, groups: readonly HealthGroup[] = 
 });
 const stuckOf = (processes: readonly HealthStuckProcess[], over: Partial<StuckRead> = {}): StuckRead => ({ after_min: 10, can_tell: true, count: processes.length, processes, ...over });
 
+/** The list as the page has it: with its own read. */
+function List({ refreshed, ...props }: Omit<Parameters<typeof Groups>[0], "list"> & { readonly refreshed: number }) {
+  return <Groups {...props} list={useGroups(props.api, props.reading, refreshed)} />;
+}
+
 afterEach(cleanup);
 
 async function show(body: HealthGroupsResponse): Promise<HTMLElement> {
   const fake = fakeBridge();
   fake.route("GET /health/groups", () => ok(body));
-  render(<Groups api={fake.bridge} reading={{ processes: [], processes_note: null, at: AT } as never} home="/Users/o" onAsked={() => undefined} refreshed={0} />);
+  render(<List api={fake.bridge} reading={{ processes: [], processes_note: null, at: AT } as never} home="/Users/o" onAsked={() => undefined} refreshed={0} />);
   await act(async () => undefined);
   return screen.findByTestId(IDS.processes);
 }
@@ -40,6 +45,21 @@ describe("a process that looks stuck", () => {
     expect(card.compareDocumentPosition(within(page).getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(page).queryAllByRole("button", { name: /kill|stop/i })).toHaveLength(0);
     expect(within(page).getByTestId(IDS.processesAbout).textContent).toContain("for 10 minutes or more");
+  });
+
+  it("asks for a card for the one process, and says why where it won't", async () => {
+    const fake = fakeBridge();
+    const sent: unknown[] = [];
+    fake.route("GET /health/groups", () => ok(reading(stuckOf([{ ...STUCK, cmd_hash: "0123456789abcdef", kill: { offered: true, why: "" } }, { ...STUCK, pid: 2211, cmd_hash: "0123456789abcdef", kill: { offered: false, why: "A terminal window that is open holds it." } }]))));
+    fake.route("POST /health/kill", (req) => (sent.push(req.body), ok({ approval_id: 7, deduped: false })));
+    render(<List api={fake.bridge} reading={{ processes: [], processes_note: null, at: AT } as never} home="/Users/o" onAsked={() => undefined} refreshed={0} />);
+    const [first, second] = await screen.findAllByTestId(IDS.stuck);
+    expect(within(second as HTMLElement).queryByRole("button")).toBeNull();
+    expect(second?.textContent).toContain("No Stop buttonA terminal window that is open holds it.");
+    fireEvent.click(within(first as HTMLElement).getByRole("button", { name: "Stop process 2210…" }));
+    await act(async () => undefined);
+    expect(sent).toEqual([{ pid: 2210, started_at: STUCK.started_at, cmd_hash: "0123456789abcdef", stuck: true }]);
+    expect(first?.textContent).toContain("Nothing is stopped until you say yes there.");
   });
 
   it("claims no more than was measured", () => {

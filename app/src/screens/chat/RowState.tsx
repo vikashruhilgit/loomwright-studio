@@ -15,10 +15,23 @@ export function isStopped(item: Pick<MessageItem, "status" | "detail">): boolean
   return item.status === "failed" && item.detail?.startsWith("session_stopped: ") === true;
 }
 
+/** Studio stopped before the answer was there (the kernel's `studio_stopped: …`, D322). */
+export function isCutOff(item: Pick<MessageItem, "status" | "detail">): boolean {
+  return item.status === "failed" && item.detail?.startsWith("studio_stopped: ") === true;
+}
+
 /** The words for `item`'s state while it has no reply (`name` is the agent working on it); `null` when replied or unknown. */
 export function RowStateText({ item, name }: { readonly item: Pick<MessageItem, "status" | "detail">; readonly name: string }): ReactNode {
   if (item.status === "queued" || item.status === "running") return <>{name} is working on it</>;
   if (isStopped(item)) return <>Stopped before it finished.</>;
+  if (isCutOff(item)) {
+    const session = /#(\d+)$/.exec(item.detail ?? "")?.[1];
+    return (
+      <>
+        Cut off: Studio stopped before {name} had answered.{session === undefined ? null : ` What it wrote is in session #${session}.`}
+      </>
+    );
+  }
   if (item.status === "failed") {
     return (
       <>
