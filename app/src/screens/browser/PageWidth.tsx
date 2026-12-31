@@ -29,7 +29,8 @@ export function WidthChip({ api, tab }: { readonly api: StudioBridge; readonly t
   );
 }
 
-export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
+/** `signIns`: the key's line, while the row has no room for the key (D317). */
+export function PageMenu({ api, tab, signIns }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly signIns?: { readonly locked: boolean; readonly open: () => void } | undefined }) {
   const [open, setOpen] = useState(false);
   const { name } = useWidth(api, tab.id);
   const noCorner = useNoCorner(tab);
@@ -69,7 +70,7 @@ export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly ta
         button.current?.focus();
       }}
     >
-      <button ref={button} type="button" className="own-row-button" aria-haspopup="dialog" aria-expanded={open} aria-label="More for this page" title="More for this page" onClick={() => {
+      <button ref={button} type="button" className="own-row-button page-more" aria-haspopup="dialog" aria-expanded={open} aria-label="More for this page" title="More for this page" onClick={() => {
           setFrom(tab.address);
           setOpen(!open);
         }}>
@@ -127,6 +128,22 @@ export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly ta
             Open in my own browser
           </button>
           {moved ? <p id={`${id}-moved`}>The page has moved on. Close this menu and open it again.</p> : null}
+          {signIns === undefined ? null : (
+            <>
+              <hr />
+              <button
+                type="button"
+                className="page-menu-act page-menu-line"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setOpen(false);
+                  signIns.open();
+                }}
+              >
+                Sign-ins {signIns.locked ? <span className="eye-quiet">Locked</span> : null}
+              </button>
+            </>
+          )}
         </div>
       ) : null}
     </div>

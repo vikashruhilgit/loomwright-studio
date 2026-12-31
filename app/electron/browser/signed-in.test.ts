@@ -718,6 +718,14 @@ describe("answers that come late, or in another order", () => {
     expect([await out, await again]).toEqual([{ ok: true }, refused("failed")]);
     expect([store(), ownStore(), file(), sites.sites()]).toEqual([[], [], undefined, []]);
   });
+  it("signs out of a site that has no tab, as after a restart: the file first, then what it stored", async () => {
+    const { sites, did, listed, store } = setUp([cookie(), cookie({ domain: "mail.test" })], [SHOP, { ...MAIL, through: [] }]);
+    await sites.unlock();
+    did.length = 0;
+    expect(await sites.signOutOf("shop.test")).toEqual({ ok: true });
+    expect([did.indexOf("seal"), did.indexOf("kept clears") > 0, sites.locked()]).toEqual([0, true, false]);
+    expect([listed()?.map((one) => one.name), store().map((c) => c.domain), sites.sites().map((one) => one.name)]).toEqual([["mail.test"], ["mail.test"], ["mail.test"]]);
+  });
   it("one that can't be signed out of comes back alone", async () => {
     const { sites, wallet, visit, ownSite, listed } = setUp([cookie(), cookie({ domain: "mail.test" })], [SHOP, { ...MAIL, through: [] }]);
     await sites.unlock();

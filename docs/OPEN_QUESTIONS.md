@@ -694,6 +694,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Checked 2026-12-28** on macOS 26.6.2: the chip locks a file without asking and refuses to open it without a finger.
 - [x] **The owner's finger, 2026-12-28,** with `app/scripts/wallet-check.mjs` and a made-up login: one touch opened two files, Cancel opened nothing, and the question left the screen by itself when the helper was ended, as Studio's lock does.
 - [ ] The real screen lock and real sleep: the tests only send Studio the same signals. Check in a build that has kept tabs on. With them: a real finger, and a video with sound that outlasts five minutes.
+- [ ] **Owner, with the list of sign-ins (D317), in a build that has kept tabs on:** quit, open Studio again, unlock from the sidebar and from the key with a finger, and sign out of one real site without opening it. The tests use made-up sites and a stand-in for the finger.
 - **Not tried:** what happens after a finger is added or removed, with the lid closed, or after several wrong fingers. Apple's documentation says the first makes the files useless for good.
 
 ### D301: a session's prompt is only text

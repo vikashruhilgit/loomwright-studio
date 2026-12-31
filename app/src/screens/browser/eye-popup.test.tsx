@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-// Behind the eye (D283): the states of the approved picture, and what each press asks for. And the locked tabs in the sidebar.
+// Behind the eye (D283): the states of the approved picture, and what each press asks for. The list of all sites is in `sign-ins.test.tsx`.
 import { act as acts, cleanup, fireEvent, render, screen as page, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeptTabsAction, KeptTabsAnswer, KeptTabsLock, KeptTabsState, KeptTabsWhy, OwnTab, OwnTabsState, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { menubarActions } from "../menubar/MenubarHost";
-import { sinceWhen } from "./EyePopup";
 import { BrowserScreen, Row, shownParts } from "./index";
 import { TabList } from "./TabList";
 
@@ -100,10 +99,12 @@ describe("the eye", () => {
       expect(page.queryByTestId("eye-popup")).toBeNull();
     }
   });
-  it("in a new tab has only the list", async () => {
-    await look(tab(1, "", { page: false }));
-    expect(said()).not.toContain("Signed in on this page?");
-    expect(said()).toContain("oldmill.example");
+  it("is about this page only: no other site, and nothing to press in a new tab", async () => {
+    await look(FERN);
+    expect([said().includes("oldmill.example"), within(popup()).queryByRole("button", { name: /everything/ })]).toEqual([false, null]);
+    cleanup();
+    await look(tab(1, "", { page: false }), LOCKED);
+    expect([said(), within(popup()).queryAllByRole("button")]).toEqual(["Your page. Wright can't see it.", []]);
   });
 });
 
@@ -115,8 +116,7 @@ describe("an ordinary tab", () => {
     expect(said()).not.toContain("Your bank");
     expect(said()).not.toContain("Asks for your finger first");
     await press("I'm signed in");
-    await press("Open oldmill.example");
-    expect(did).toEqual([{ do: "keep", tab: 1, host: "harbourbooks.example" }, { do: "open", name: "oldmill.example" }]);
+    expect(did).toEqual([{ do: "keep", tab: 1, host: "harbourbooks.example" }]);
   });
   it("waits with the button until the owner has seen another site's name", async () => {
     await look(BOOKS);
@@ -128,15 +128,11 @@ describe("an ordinary tab", () => {
     acts(() => void vi.advanceTimersByTime(1_000));
     expect([button().disabled, did]).toEqual([false, []]);
   });
-  it("says so when it asks for the finger first, and that they are locked, without a name", async () => {
+  it("says so when it asks for the finger first", async () => {
     await look(BOOKS, LOCKED);
     expect(said()).toContain("Asks for your finger first, because your other sign-ins are locked.");
-    expect(said()).toContain("Kept sign-insLocked");
-    answer = () => ({ ok: false, why: "cancelled" });
-    await press("Unlock");
-    expect([did, within(popup()).queryByRole("alert")]).toEqual([[{ do: "unlock" }], null]);
   });
-  it("has no list where nothing is kept, and no button without Touch ID", async () => {
+  it("has no button without Touch ID", async () => {
     await look(BOOKS, { ...NOTHING, ready: false });
     expect(said()).toContain("Keeping a sign-in needs Touch ID");
     expect(within(popup()).queryAllByRole("button")).toEqual([]);
@@ -183,8 +179,6 @@ describe("a kept tab", () => {
     expect(said()).toContain("You stay signed in to fernhill.example");
     const [line, lock] = [within(popup()).getByText("Signing out closes all your tabs of this site, so save what you typed first."), within(popup()).getByRole("button", { name: "Lock now" })];
     expect(line.compareDocumentPosition(lock) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(popup()).getByText("open now")).toBeTruthy();
-    expect(within(popup()).queryByRole("button", { name: "Open fernhill.example" })).toBeNull();
     await press("Lock now");
     answer = () => ({ ok: false, why: "failed" });
     await press("Sign out");
@@ -245,31 +239,6 @@ describe("when things cross", () => {
     await done({ ok: false, why: "failed" });
     expect(toasts()).toEqual(["You are still signed in to a site."]);
   });
-  it("signing out of everything goes ahead of a press that waits for a finger, and that one says nothing more", async () => {
-    await look(BOOKS);
-    const done = later();
-    await press("I'm signed in");
-    answer = () => ({ ok: true });
-    await press("Sign out of everything…");
-    await press("Sign out of everything");
-    await settle();
-    expect(did.map((one) => one.do)).toEqual(["keep", "sign-out-of-everything"]);
-    await done({ ok: false, why: "locked" });
-    expect(toasts()).toEqual([]);
-  });
-  it("signing out of everything isn't lost while Wright's reading is being stopped", async () => {
-    await look(BOOKS);
-    let stopped = (): void => undefined;
-    fake.route("GET /browser/tasks", () => new Promise((resolve) => (stopped = () => resolve(ok({ running: null, tasks: [] })))));
-    await press("Sign out of everything…");
-    await press("Sign out of everything");
-    fireEvent.pointerDown(document.body);
-    fireEvent.click(eye());
-    expect(within(popup()).queryByRole("button", { name: "I'm signed in" })).toBeNull();
-    await acts(async () => stopped());
-    await settle();
-    expect(did).toEqual([{ do: "sign-out-of-everything" }]);
-  });
   it("locks at once while another tab waits for a finger, and says why the rest waits", async () => {
     await look(BOOKS);
     later();
@@ -308,20 +277,6 @@ describe("when things cross", () => {
     await done({ ok: true, unsaved: true });
     expect(toasts()).toEqual(["Your sign-in to harbourbooks.example isn't saved."]);
   });
-  it("a lock takes the names out of the messages too, and while another screen is open", async () => {
-    await look(BOOKS);
-    const done = later();
-    await press("Open fernhill.example");
-    fireEvent.pointerDown(document.body);
-    await done({ ok: false, why: "no-room" });
-    cleanup();
-    kept = LOCKED;
-    changed();
-    expect(menubarActions.getSnapshot().toasts.map(({ title }) => title)).toEqual(["The site didn't open."]);
-    (api.keptTabs as { get: unknown }).get = () => new Promise(() => undefined);
-    await look(BOOKS, LOCKED);
-    expect(said()).not.toContain("fernhill.example");
-  });
   it("what is missing is said while the kept page still loads", async () => {
     await look(BOOKS);
     const done = later();
@@ -346,22 +301,6 @@ describe("when things cross", () => {
     fireEvent.click(eye());
     expect([page.queryByTestId("eye-popup"), toasts()]).toEqual([null, []]);
   });
-  it("an unlock pressed twice is asked and answered once", async () => {
-    await look(BOOKS, LOCKED);
-    const done = later();
-    await press("Unlock");
-    fireEvent.click(page.getByRole("button", { name: /locked tab/ }));
-    await done({ ok: false, why: "failed" });
-    expect([did, toasts()]).toEqual([[{ do: "unlock" }], []]);
-    expect(within(popup()).getByRole("alert")).toBeTruthy();
-  });
-  it("a lock takes the names away before anybody has asked again", async () => {
-    await look(BOOKS);
-    (api.keptTabs as { get: unknown }).get = () => new Promise(() => undefined);
-    acts(() => changed({ locked: true, waiting: 1 }));
-    expect(said()).not.toContain("fernhill.example");
-    expect(page.getByText("1 locked tab")).toBeTruthy();
-  });
   it("what was said about one site isn't said about the next", async () => {
     await look(BOOKS, NOTHING);
     for (const why of ["failed", "not-lasting"] as const) {
@@ -374,16 +313,13 @@ describe("when things cross", () => {
       expect(within(popup()).queryByRole("alert")).toBeNull();
     }
   });
-  it("another site's name has to be read before signing out of it, and after the question too", async () => {
+  it("another site's name has to be read before signing out of it", async () => {
     await look(FERN, { ...OPEN, sites: [site("fernhill.example", [2]), site("oldmill.example")] });
     vi.useFakeTimers();
     kept = { ...OPEN, sites: [site("fernhill.example"), site("oldmill.example", [2])] };
     await acts(async () => void (tell({ tabs: [BOOKS, { ...FERN, address: "https://oldmill.example/" }], open: 2 }), await vi.advanceTimersByTimeAsync(0)));
     const out = () => within(popup()).getByRole<HTMLButtonElement>("button", { name: "Sign out" });
     expect([said().includes("You stay signed in to oldmill.example"), out().disabled]).toEqual([true, true]);
-    fireEvent.click(within(popup()).getByRole("button", { name: "Sign out of everything…" }));
-    fireEvent.click(within(popup()).getByRole("button", { name: "Cancel" }));
-    expect(out().disabled).toBe(true);
     await acts(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
     expect(out().disabled).toBe(false);
   });
@@ -425,51 +361,4 @@ describe("when things cross", () => {
     acts(() => tell({ tabs: [BOOKS, tab(3, "https://www.harbourbooks.example/two")], open: 1 }));
     expect(said()).toContain("Your tabs of this site load once more, so send what you typed first.");
   });
-});
-
-describe("signing out of everything", () => {
-  it("stops what Wright is reading first, also a task the window hasn't heard of", async () => {
-    const order: string[] = [];
-    await look(BOOKS);
-    fake.route("GET /browser/tasks", () => ok({ running: 7, tasks: [] }));
-    fake.route("POST /browser/tasks/:id/stop", () => (order.push("stop"), ok({ stopped: true })));
-    answer = (action) => (order.push(action.do), { ok: false, why: "failed" });
-    await press("Sign out of everything…");
-    await press("Sign out of everything");
-    await settle();
-    expect(order).toEqual(["stop", "sign-out-of-everything"]);
-    expect(toasts()).toEqual(["Studio couldn't sign you out of everything."]);
-  });
-  it("asks first, and Cancel goes back", async () => {
-    await look(BOOKS, LOCKED);
-    await press("Sign out of everything…");
-    expect(said()).toContain("All your tabs close, and what Wright is reading stops.");
-    await press("Cancel");
-    expect([did, said().includes("Signed in on this page?")]).toEqual([[], true]);
-    await press("Sign out of everything…");
-    await press("Sign out of everything");
-    expect([did, page.queryByTestId("eye-popup")]).toEqual([[{ do: "sign-out-of-everything" }], null]);
-  });
-});
-
-describe("the sidebar", () => {
-  it("shows how many tabs are locked, and unlocks them", async () => {
-    await draw(BOOKS, LOCKED);
-    fireEvent.click(page.getByRole("button", { name: /^2 locked tabs/ }));
-    expect(did).toEqual([{ do: "unlock" }]);
-    kept = OPEN;
-    acts(() => changed());
-    await settle();
-    expect(page.queryByText("2 locked tabs")).toBeNull();
-    kept = { ...LOCKED, waiting: 1 };
-    acts(() => changed());
-    await settle();
-    expect(page.getByText("1 locked tab")).toBeTruthy();
-  });
-});
-
-it("says since when in plain words", () => {
-  const now = new Date(2026, 11, 29, 15, 0);
-  const since = (...at: [number, number, number, number, number]) => sinceWhen(new Date(...at).toISOString(), now);
-  expect([since(2026, 11, 29, 14, 5), since(2026, 11, 28, 23, 0), since(2026, 11, 23, 1, 0), since(2026, 11, 22, 23, 0), since(2027, 0, 1, 0, 0), sinceWhen("x", now)]).toEqual(["since 14:05", "since Monday", "since Wednesday", "since 22 Dec", "since 1 Jan", ""]);
 });

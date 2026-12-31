@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { ElectronApplication } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
 import type { StudioBrowser } from "../electron/browser/browser";
 import type { OwnerBrowser } from "../electron/browser/owner-browser";
 import type { SignedInSites } from "../electron/browser/signed-in";
@@ -133,6 +133,11 @@ const lockedFile = (): boolean => files().some((entry) => entry.name === "signed
 /** Runs a script in the tab's page, as by the owner's hand. */
 const inPage = <T>(address: string, code: string): Promise<T> => studio().evaluate(({ webContents }, [at, script]) => webContents.getAllWebContents().find((c) => c.getURL() === at)?.executeJavaScript(script, true) as never, [address, code] as const);
 
+/** The key beside the address, the list it opens (D317), and the sidebar's line. */
+const key = (window: Page) => window.getByRole("button", { name: /^Sign-ins(, locked)?$/ });
+const list = (window: Page) => window.getByTestId("sign-ins");
+const unlockLine = (window: Page) => window.getByRole("button", { name: "Sign-ins, locked. Unlock" });
+
 test("the owner's way: kept behind the eye, locked, unlocked in the sidebar, and signed out of everything", async () => {
   await start();
   const window = await studio().firstWindow();
@@ -140,27 +145,63 @@ test("the owner's way: kept behind the eye, locked, unlocked in the sidebar, and
   await go(`${SHOP}sign-in`);
   const eye = window.getByRole("button", { name: /^Your page/ });
   const popup = window.getByTestId("eye-popup");
+  await expect(key(window)).toHaveCount(0);
   await eye.click();
   await expect(popup).toContainText("Studio can keep you signed in to shop.test");
   await popup.getByRole("button", { name: "I'm signed in" }).click();
   await expect(popup).toContainText("You stay signed in to shop.test");
-  await expect(popup).toContainText("open now");
   expect(await shown()).toEqual([`${SHOP}sign-in kept`]);
   await expect.poll(() => lockedFile()).toBe(true);
 
   await popup.getByRole("button", { name: "Lock now" }).click();
   await expect(popup).toHaveCount(0);
   expect(await shown()).toEqual([]);
-  await window.getByRole("button", { name: /^1 locked tab/ }).click();
+  await unlockLine(window).click();
   await expect.poll(shown).toEqual([`${SHOP}sign-in kept`]);
-  await expect(window.getByRole("button", { name: /^1 locked tab/ })).toHaveCount(0);
+  await expect(unlockLine(window)).toHaveCount(0);
 
   await go(MAIL);
-  await eye.click();
-  await popup.getByRole("button", { name: "Sign out of everything…" }).click();
-  await popup.getByRole("button", { name: "Sign out of everything", exact: true }).click();
+  await key(window).click();
+  await list(window).getByRole("button", { name: "Sign out of everything…" }).click();
+  await list(window).getByRole("button", { name: "Sign out of everything", exact: true }).click();
   await expect.poll(async () => [await shown(), await held(), await held("own"), lockedFile()]).toEqual([[], [], [], false]);
-  await expect(popup).toHaveCount(0);
+  await expect(list(window)).toHaveCount(0);
+  await expect(key(window)).toHaveCount(0);
+  await expect(unlockLine(window)).toHaveCount(0);
+});
+
+test("after a restart the sidebar says that sign-ins are locked, and the list signs out of a site that has no tab", async () => {
+  await start();
+  await signIn(SHOP);
+  await signIn(MAIL);
+  await call("lock");
+  await studio().close();
+  await start();
+  const window = await studio().firstWindow();
+  await window.evaluate(() => void (location.hash = "#/browser"));
+  await expect(unlockLine(window)).toBeVisible();
+  await act({ do: "new" });
+  await key(window).click();
+  await expect(list(window)).toContainText("Sign-ins are locked");
+  await expect(list(window)).not.toContainText(".test");
+  await list(window).getByRole("button", { name: "Unlock" }).click();
+  await expect(list(window).getByRole("listitem")).toHaveCount(2);
+  await expect(unlockLine(window)).toHaveCount(0);
+  await list(window).getByRole("button", { name: "Sign out of shop.test" }).click();
+  await expect(list(window).getByRole("listitem")).toHaveCount(1);
+  expect([await call("locked"), await held(), lockedFile()]).toEqual([false, ["mail.test lasting"], true]);
+  await list(window).getByRole("button", { name: "Open mail.test" }).click();
+  await expect.poll(() => sent.at(-1)).toBe(`mail.test/sign-in lasting=${MARKER}`);
+  await expect(list(window)).toHaveCount(0);
+
+  // It lies over the page, and the last one closes it.
+  await key(window).click();
+  await list(window).getByRole("button", { name: "Sign out of mail.test" }).click();
+  await expect.poll(async () => [(await shown()).filter((one) => one.endsWith("kept")), await held(), lockedFile()]).toEqual([[], [], false]);
+  await act({ do: "new" });
+  await expect(key(window)).toHaveCount(0);
+  await go(SHOP);
+  expect(sent.at(-1)).toBe("shop.test/ ");
 });
 
 test("a sign-in that is kept leaves the ordinary store, comes back after a lock and a restart, and is nowhere in plain sight", async () => {
