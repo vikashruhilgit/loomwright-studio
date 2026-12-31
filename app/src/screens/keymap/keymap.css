@@ -15,7 +15,6 @@
   gap: var(--space-6);
   box-sizing: border-box;
   width: 100%;
-  max-width: 760px;
   padding: var(--space-5);
 }
 .keymap:focus {
