@@ -112,7 +112,7 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
       list = list.map((tab) => (tab.id === id ? { ...tab, store: into } : tab));
       did.push(`tab ${id} moves`);
     }),
-    wait: vi.fn((address: string, _led?: Led) => list.length >= 30 ? undefined : (list.push({ id: list.length + 100, address, store: sites.storeFor(address), waiting: true }), list.length + 99)),
+    wait: vi.fn((address: string, _led?: Led) => list.length >= 30 ? "no-room" : (list.push({ id: list.length + 100, address, store: sites.storeFor(address), waiting: true }), list.length + 99)),
     close: vi.fn((ids: readonly number[]) => {
       list = list.filter((tab) => !ids.includes(tab.id));
       did.push(`tabs ${ids.join()} close`);
@@ -1037,7 +1037,7 @@ it("tabs that find no room after an unlock wait for the next one, and opening a 
   await sites.lock();
   for (let id = 1; id <= 30; id += 1) list().push({ id, address: "https://news.test/", store: "own" });
   await sites.unlock();
-  expect([sites.waiting(), sites.open("shop.test")]).toEqual([1, false]);
+  expect([sites.waiting(), sites.open("shop.test")]).toEqual([1, "no-room"]);
   list().length = 0;
   await sites.lock();
   await sites.unlock();

@@ -245,6 +245,22 @@ describe("a saved login", () => {
     expect([it.tabs.wait.mock.calls, it.tabs.act.mock.calls]).toEqual([[[`${SITE}/`]], [[{ do: "pick", tab: 1 }], [{ do: "pick", tab: 9 }]]]);
     expect([await it.sites.removeLogin(id()), it.names(), it.sites.openLogin(id())]).toEqual([{ ok: true }, [], false]);
   });
+  it("Studio asks nothing about a page of this computer", async () => {
+    const it = studio();
+    for (const address of ["http://localhost:5173/in", "https://localhost:8443/", "http://127.0.0.1/", "http://[::1]:5173/"]) expect([await it.sites.mayAsk(address), await it.sites.mayRead(address)]).toEqual([false, false]);
+  });
+  it("tells when it is the room for a tab that is missing", async () => {
+    const it = await withBoth();
+    await it.sites.unlock();
+    it.tabs.move(1, "own");
+    const open = () => [it.sites.open("shop.test"), it.sites.openLogin(it.sites.logins().list[0]?.id ?? "")];
+    it.tabs.tabs = () => [];
+    it.tabs.wait.mockReturnValue("no-room" as never);
+    expect(open()).toEqual(["no-room", "no-room"]);
+    it.tabs.wait.mockReturnValue(undefined as never);
+    expect(open()).toEqual([false, false]);
+    expect(it.tabs.act).not.toHaveBeenCalled();
+  });
   it("may be read only where Studio asks, and only for an address it can be saved for", async () => {
     const it = studio();
     expect([await it.sites.mayRead(`${SITE}/in`), await it.sites.mayRead("https://never.test/in"), await it.sites.mayRead("http://shop.test/in")]).toEqual([true, false, false]);

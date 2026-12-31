@@ -12,6 +12,7 @@
 // - Signing out of everything (`browser/signed-in.ts`) doesn't touch any of it (D252).
 import { randomBytes } from "node:crypto";
 import { isUtf8 } from "node:buffer";
+import { isThisComputer } from "../browser/local-pages";
 import type { WalletAnswer, WalletHelper, WalletRefusal } from "./helper";
 
 export const LIST = Object.freeze({ item: "logins" });
@@ -96,11 +97,11 @@ export const LOST: ReadonlySet<LoginRefusal> = new Set(["refused", "damaged", "l
 
 const no = <W extends LoginRefusal>(why: W) => ({ ok: false, why }) as const;
 
-/** The exact site of an address: `https`, the whole name and the port. `www.shop.test` and `shop.test` are two. Undefined where no login may be saved. */
+/** The exact site of an address: `https`, the whole name and the port. `www.shop.test` and `shop.test` are two. Undefined where no login may be saved: at a port of this computer, one program can take the place of another. */
 export function siteFor(address: string): string | undefined {
   const url = URL.parse(address);
   // `https://shop.test@other.test` reads like the wrong one of the two.
-  if (url === null || url.protocol !== "https:" || url.username !== "" || url.password !== "") return undefined;
+  if (url === null || url.protocol !== "https:" || url.username !== "" || url.password !== "" || isThisComputer(url.hostname)) return undefined;
   return url.origin.length <= MOST_SITE && SITE.test(url.origin) ? url.origin : undefined;
 }
 

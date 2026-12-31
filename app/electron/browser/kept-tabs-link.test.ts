@@ -38,8 +38,11 @@ describe("the answers", () => {
       expect(await keptTabsAct(sites, { do: "sign-out-of-everything" })).toEqual({ ok: false, why: said });
     }
     const listed = [{ name: "shop.test", since: "", saved: true, tabs: [] }];
-    for (const [locked, sites, why] of [[false, listed, "no-room"], [false, [], "failed"], [true, [], "locked"]] as const) {
-      expect(await keptTabsAct(sitesOf({ open: () => false, locked: () => locked, sites: () => sites }), { do: "open", name: "shop.test" })).toEqual({ ok: false, why });
+    // Also of one in the list: a full Studio is said only when it is full.
+    for (const [locked, came, why] of [[false, "no-room", "no-room"], [false, false, "failed"], [true, false, "locked"]] as const) {
+      const sites = sitesOf({ open: () => came, openLogin: () => came, locked: () => locked, sites: () => listed });
+      expect(await keptTabsAct(sites, { do: "open", name: "shop.test" })).toEqual({ ok: false, why });
+      expect(await keptTabsAct(sites, { do: "open-login", id: "a".repeat(32) })).toEqual({ ok: false, why });
     }
     expect(await keptTabsAct(sitesOf({ saveAgain: async () => "not-saved" }), { do: "save", name: "shop.test" })).toEqual({ ok: false, why: "failed" });
   });

@@ -152,6 +152,16 @@ vi.mock("./guard-proxy", () => ({
     return { port: 4566 + proxy.all.length, username: "u", password: "p", cut: () => undefined, close: () => void (proxy.closed += 1) };
   },
 }));
+/** The real ones, so that a test can also see what they are told. */
+const hinted = vi.hoisted(() => [] as import("./sign-in-hint").SignInHints[]);
+vi.mock("./sign-in-hint", async (load) => {
+  const real = await load<typeof import("./sign-in-hint")>();
+  return { ...real, createSignInHints: (options: import("./sign-in-hint").SignInHintsOptions) => {
+    const hints = real.createSignInHints(options);
+    hinted.push(hints);
+    return hints;
+  } };
+});
 type FindBoxEvents = import("./find-box").FindBoxEvents;
 type MakeFindBox = import("./find-box").MakeFindBox;
 type FindState = import("../../src/find/bridge").FindState;
@@ -2340,8 +2350,10 @@ describe("the two stores", () => {
   });
 
   it("tabs that wait count among the most there can be", () => {
-    for (let i = 0; i < MOST_TABS; i += 1) expect(browser.wait("https://shop.example/")).toBeDefined();
-    expect(browser.wait("https://shop.example/")).toBeUndefined();
+    for (let i = 0; i < MOST_TABS; i += 1) expect(browser.wait("https://shop.example/")).toEqual(expect.any(Number));
+    expect(browser.wait("https://shop.example/")).toBe("no-room");
+    // Not the room is missing here.
+    expect(browser.wait("https://localhost:8443/")).toBeUndefined();
   });
 
   it("closes several at once, and none of them comes forward", async () => {
@@ -3385,6 +3397,23 @@ describe("pages of this computer (D329)", () => {
     expect(electron.hooks.partitions).toHaveLength(1);
   });
 
+  it("the web address of a kept site in its field doesn't get into the kept store by Enter alone", async () => {
+    const make = (): void => void (browser = createOwnerBrowser({ window: () => window as unknown as StudioWindow, tell: () => undefined, menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async () => [{ address: "93.184.216.34", family: 4 }], studiosPorts: async () => own, storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own") }));
+    for (const [from, words] of [[DEV, "https://kept.example/in"], ["https://tidewater.example/", "https://kept.example/in"]] as const) {
+      make();
+      browser.act({ do: "new" });
+      await type(from);
+      last().emit("did-navigate", {}, from);
+      last().emit("did-fail-provisional-load", {}, -20, "", words, true);
+      expect(tab()?.address).toBe(words);
+      await type(words);
+      expect([last().loads, tab()?.kept, tab()?.local]).toEqual([[...(from === DEV ? [] : [from]), words], undefined, undefined]);
+      // Typed, it does.
+      await type(`${words}/2`);
+      expect(tab()?.kept).toBe(true);
+    }
+  });
+
   it("Studio's own are refused, however they are typed, and so are all while Studio can't tell which those are", async () => {
     for (const words of ["localhost:4317", "[::1]:4317", "http://127.1:4317/status"]) {
       browser.act({ do: "new" });
@@ -3573,9 +3602,9 @@ describe("pages of this computer (D329)", () => {
 describe("noticing a sign-in", () => {
   const SHOP = "https://shop.example/sign-in";
   let may: ReturnType<typeof vi.fn<(address: string) => Promise<boolean>>>;
-  const make = (asks: boolean, reads = false): void => {
+  const make = (asks: boolean, reads = false, local = false): void => {
     const own = window;
-    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}), ...(reads ? { mayRead: async () => true } : {}) });
+    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}), ...(reads ? { mayRead: async () => true } : {}), ...(local ? { studiosPorts: async () => new Set<number>() } : {}) });
   };
   beforeEach(() => {
     may = vi.fn(async () => true);
@@ -3628,6 +3657,39 @@ describe("noticing a sign-in", () => {
       await wait();
       expect(browser.takeLogin(browser.state().open as number, "shop.example")?.password.toString()).toBe(crashes ? undefined : "one");
     }
+  });
+
+  // Each place that asks whose tab it is, one by one: behind it nothing else would notice.
+  it.each([["https://localhost:8443/in", "studio-local-1", true], ["https://kept.example/in", "studio-kept-tabs", true], [SHOP, "studio-own-tabs", false]])("of %s nothing is noticed, read or said unless it is an ordinary tab", async (address, store, none) => {
+    make(true, true, true);
+    const hints = hinted.at(-1) as (typeof hinted)[number];
+    const told = { typed: vi.spyOn(hints, "typed"), pressed: vi.spyOn(hints, "pressed"), cookie: vi.spyOn(hints, "cookie"), moved: vi.spyOn(hints, "moved") };
+    const page = await at(address);
+    const host = new URL(address).hostname;
+    page.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+    page.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+    cookie(store, { domain: host });
+    vi.spyOn(hints, "offered").mockReturnValue(host);
+    vi.spyOn(hints, "login").mockReturnValue({ site: new URL(address).origin, username: "ada" });
+    expect({ typed: told.typed.mock.calls.length, pressed: told.pressed.mock.calls.length, cookie: told.cookie.mock.calls.length, address: told.moved.mock.lastCall?.[1].address(), offer: offers().at(-1), login: tab()?.login }).toEqual(
+      none ? { typed: 0, pressed: 0, cookie: 0, address: undefined, offer: undefined, login: undefined } : { typed: 1, pressed: 1, cookie: 1, address, offer: host, login: { site: new URL(address).origin, username: "ada" } },
+    );
+  });
+  it("what was read goes at once when its tab goes to a page of this computer, also one that never comes", async () => {
+    make(true, true, true);
+    const page = await at("https://shop.example/in");
+    const alloc = vi.spyOn(Buffer, "alloc");
+    page.answer = async () => true;
+    page.emit("before-input-event", { preventDefault: () => undefined }, { type: "keyDown", key: "a" });
+    await wait(10);
+    page.answer = async () => ["https://shop.example", "ada", [111, 110, 101]];
+    page.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+    await wait(10);
+    const passwords = (): string[] => alloc.mock.results.map(({ value }) => (value as Buffer).toString()).filter((text) => text.length === 3);
+    expect(passwords()).toEqual(["one"]);
+    browser.act({ do: "open", tab: browser.state().open, words: "localhost:5173" });
+    expect(passwords()).toEqual(["\0\0\0"]);
+    alloc.mockRestore();
   });
 
   it("is told as the host, until the owner says not now", async () => {

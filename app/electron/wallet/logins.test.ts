@@ -95,6 +95,9 @@ describe("whose site a login is for", () => {
   it("is nothing for an address where none may be saved", () => {
     for (const address of ["", "shop.test", "http://shop.test", "file:///a", "data:text/html,a", "about:blank", "blob:https://shop.test/1", "https://shop.test@other.test", "https://a:b@shop.test", "https://shop.test.", "https://[::1]", `https://${"a".repeat(63)}.${"b.".repeat(110)}test`]) expect(siteFor(address)).toBeUndefined();
   });
+  it("is nothing at a port of this computer, where another program can come", () => {
+    for (const address of ["https://localhost", "https://localhost:8443/in", "https://127.0.0.1:8443", "https://127.1", "https://[::1]:8443"]) expect(siteFor(address)).toBeUndefined();
+  });
 });
 
 describe("saved logins", () => {

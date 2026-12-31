@@ -150,7 +150,7 @@ export interface OwnerBrowser {
   /** Loads the tab's address again in the other store, as a new page. */
   readonly move: (tab: number, into: TabStore) => void;
   /** Adds a tab behind the others that loads its address once the owner picks it. Its id, or undefined when there is no room. */
-  readonly wait: (address: string, led?: Led) => number | undefined;
+  readonly wait: (address: string, led?: Led) => number | "no-room" | undefined;
   /** Closes these tabs together. */
   readonly close: (tabs: readonly number[]) => void;
   /** Ends the store's tabs and begins with a new, empty store in its place, for when the old one no longer answers. No page is left that could reach the old one. */
@@ -1566,7 +1566,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       // The owner's typing is what allows a page of this computer. Enter on what stands there already is that only where it was allowed.
       const place = studiosPorts === undefined || (unchanged && isOtherPlace(tab.store, address)) ? undefined : localPlace(address);
       if (place !== undefined && studiosPorts !== undefined) return void load(tab, address, localStore(place, studiosPorts), { from: address, byLink: false }, true);
-      const ordinary = unchanged ? tab.store === stores.own : isSearch(address, engine);
+      const ordinary = unchanged ? tab.store !== stores.kept : isSearch(address, engine);
       return void load(tab, address, ordinary ? stores.own : choose(address), { from: address, byLink: false }, true);
     }
     if (what === "open-window") {
@@ -1857,7 +1857,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       if (tab !== undefined && tab.store.name !== into && tab.address !== "") void load(tab, tab.address, stores[into], { from: tab.address, byLink: byLink(tab) });
     },
     wait: (address, { brought = false, byLink = false } = {}) => {
-      if (tabs.length >= MOST_TABS || refuse(address) !== undefined) return undefined;
+      if (refuse(address) !== undefined) return undefined;
+      if (tabs.length >= MOST_TABS) return "no-room";
       const id = nextId;
       tabs = [...tabs, { id, store: choose(address), sent: { from: address, byLink, before: undefined, going: false, arrived: undefined }, visits: new Map(), turn: 0, page: undefined, address, title: "", loading: false, trouble: undefined, waiting: true, owns: brought ? undefined : address, brought, strange: new Set(brought ? [sumOf(address)] : []) }];
       nextId += 1;
