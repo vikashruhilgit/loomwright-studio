@@ -230,6 +230,16 @@ describe("its words", () => {
     expect(notShownWords(change({ lines_added: 0, lines_removed: 0 }), { added: [], removed: [] })).toContain("only the end of the file");
   });
 
+  it("says that a dependency folder's files come with a dependency, and how many there are, with no command to type", () => {
+    const folder = (over: Parameters<typeof change>[0] = {}) => change({ scope: "repo", name: "web/node_modules/", label: "web/node_modules/ (12 instruction files)", not_shown: "dependency_files", files: 12, change: "new", lines_added: 24, lines_removed: 0, lines_omitted: 24, ...over });
+    const none = { added: null, removed: null };
+    expect(notShownWords(folder(), none)).toBe("These 12 files come with a dependency, so they are one line here. 24 lines aren't shown.");
+    // Nothing was ever approved: Loomwright gives that reason, and the number of files.
+    expect(notShownWords(folder({ not_shown: "first_approval" }), none)).toBe("These 12 files come with a dependency, so they are one line here. They were never approved before, so there is nothing to compare them with. 24 lines aren't shown.");
+    // Read from a Loomwright that gives no number.
+    expect(notShownWords(change({ not_shown: "dependency_files" }), none)).toBe("These files come with a dependency, so they are one line here.");
+  });
+
   it("a line that is taken away counts too: its hidden part has to be shown before Approve", async () => {
     const text = "Secrets: never push without asking";
     mount(setupCard(), { reads: [read([[change(), [], [line(text, [9, text.length])]]])] });

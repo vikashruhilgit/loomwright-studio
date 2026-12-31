@@ -84,6 +84,15 @@ describe("parseSetupReview", () => {
     expect(JSON.stringify(review)).not.toContain("API_TOKEN");
   });
 
+  it("many files of one dependency folder are one change with their number (Loomwright 19.5.3)", () => {
+    const folder = change({ scope: "repo", name: "web/node_modules/", label: "web/node_modules/ (12 instruction files)", change: "new", not_shown: "dependency_files", added: null, removed: null, lines_added: 24, lines_removed: 0, lines_omitted: 24, files: 12 });
+    const { review, lines } = parseSetupReview(0, JSON.stringify(doc({ changes: [folder, change()], counts: { changes: 2, cannot_approve: 0, first_approval: 0, via_git: 0 } })));
+    expect(review.changes[0]).toMatchObject({ not_shown: "dependency_files", files: 12, lines_omitted: 24 });
+    expect(review.changes[1]).not.toHaveProperty("files");
+    expect(lines[0]).toEqual({ added: null, removed: null });
+    expect(parseSetupReview(0, JSON.stringify(doc({ changes: [change({ files: "many" })] }))).review).toMatchObject({ state: "unreadable", reason: "bad_answer" });
+  });
+
   it("nothing changed is said only by a whole answer that says so", () => {
     expect(parseSetupReview(0, JSON.stringify(doc(NOTHING))).review).toMatchObject({ state: "none", review_id: ID });
     // Loomwright 19.3.0 answers a word it doesn't know with its usage line on stderr and exit 2.

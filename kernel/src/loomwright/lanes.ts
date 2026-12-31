@@ -1055,7 +1055,7 @@ export async function laneAnswer(
 ): Promise<{ readonly ok: boolean; readonly kept: boolean; readonly line: string }> {
   const answers = Object.fromEntries(labels.map((l, i) => [String(i), l]));
   // D90: `--via` names who sent it (`studio`, `studio-manager`); Loomwright 18.18.0 keeps `source: "human"` whatever it is.
-  // D158: `--answered-by` only on an AUT-OPTOUT answer (18.30.0 refuses it on any other lane question, and requires `owner` there).
+  // D330: `--answered-by` on every answer from 19.5.3; before, only on AUT-OPTOUT (D158: any other lane question refused it).
   const by = answeredBy === undefined ? [] : ["--answered-by", answeredBy];
   const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand, ...(via === undefined ? [] : ["--via", via]), ...by], {
     cwd: checkout,
@@ -1113,7 +1113,7 @@ export async function laneScopeAnswer(
   via = "studio",
   answeredBy?: string,
 ): Promise<{ readonly code: number | null; readonly lines: readonly string[] }> {
-  // D117: `--answered-by` (Loomwright 18.28.0+) names who chose when it was not the owner; `--via` names only the client.
+  // D117: `--answered-by` (Loomwright 18.28.0+) names who chose: when it was not the owner, and from 19.5.3 the owner too (D330); `--via` names only the client.
   const by = answeredBy === undefined ? [] : ["--answered-by", answeredBy];
   const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, SCOPE_HOLD_ID, "--owner-command", ownerCommand, "--via", via, ...by], {
     cwd: checkout,

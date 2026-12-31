@@ -7420,6 +7420,8 @@ export interface SetupReviewChange {
   /** D304: an instruction file that is a link: its text is where it leads. */
   readonly link?: boolean;
   readonly not_shown: string | null;
+  /** How many files it stands for, when a dependency folder's files are one change (Loomwright 19.5.3). */
+  readonly files?: number;
   readonly lines_added: number;
   readonly lines_removed: number;
   readonly lines_omitted: number;

@@ -2,6 +2,7 @@
 // of its characters are hidden. Every name and line comes from files the owner may not have written, so it is text only,
 // and nothing here decides whether a change is fine: it points out three things a person easily misses. Pure.
 import type { Approval, SetupCardPayload, SetupReviewChange, SetupReviewLine, SetupReviewRead } from "../../api/contract";
+import { countText } from "../../components/format";
 import { printable } from "./printable";
 
 /** The kernel's `SETUP_APPROVAL_CARD_SOURCE` (`kernel/src/approvals/store.ts`). */
@@ -83,9 +84,15 @@ const NOT_SHOWN: Readonly<Record<string, string>> = {
   script_file: "This runs a script. The script's own text isn't shown here.",
 };
 
+/** Many files of one dependency folder, which Loomwright gives as one change. */
+function dependencyWords(c: SetupReviewChange): string {
+  const from = `These ${c.files === undefined ? "" : `${countText(c.files)} `}files come with a dependency, so they are one line here.`;
+  return c.not_shown === "first_approval" ? `${from} They were never approved before, so there is nothing to compare them with.` : from;
+}
+
 /** What the owner can't see of a change, or `undefined` when all of it is on the screen. */
 export function notShownWords(c: SetupReviewChange, lines: SetupReviewRead["lines"][number] | undefined): string | undefined {
-  const words = c.not_shown === null ? undefined : (NOT_SHOWN[c.not_shown] ?? "Not all of this change can be shown here.");
+  const words = c.files !== undefined || c.not_shown === "dependency_files" ? dependencyWords(c) : c.not_shown === null ? undefined : (NOT_SHOWN[c.not_shown] ?? "Not all of this change can be shown here.");
   const cut = [...(lines?.added ?? []), ...(lines?.removed ?? [])].some((l) => l.cut);
   const more = c.lines_omitted > 0 ? `${c.lines_omitted === 1 ? "1 line isn't" : `${c.lines_omitted} lines aren't`} shown.` : cut ? "Some long lines are cut short." : undefined;
   const end = words === undefined && more === undefined && c.kind === "instruction" && c.change === "changed" && c.lines_added + c.lines_removed === 0 ? "No line changed: only the end of the file or what kind of file it is." : undefined;
