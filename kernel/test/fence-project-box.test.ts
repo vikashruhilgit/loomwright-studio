@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { projectBoxes, projectTop } from "../src/fence/project-box.js";
 import type { ProjectBoxesDeps } from "../src/fence/project-box.js";
 import { writeFenceSetting } from "../src/fence/setting.js";
+import { laneProcAlive } from "../src/loomwright/lanes.js";
+import type { LaneTableRow } from "../src/loomwright/lanes.js";
+import { useProjectBox } from "../src/sessions/work-user.js";
 import type { RunningFor } from "../src/sessions/project-hold.js";
 import { Store } from "../src/store/index.js";
 
@@ -218,6 +221,27 @@ describe("the numbers of its programs", () => {
     expect(() => t.box.number(p(A), 40, true)).toThrow(/didn't say/);
     t.world.starts.clear();
     expect(t.box.number(p(A), 40, true)).toBeUndefined();
+  });
+});
+
+describe("a lane", () => {
+  const row = (pid: number): LaneTableRow => ({ lane: "L1", path: p(`${A}-lanes/r1/L1`), pid, pid_start: "Thu Dec 31 06:00:00 2026" }) as LaneTableRow;
+  it("is found by the number outside, and one that can't be told isn't called gone", () => {
+    const t = boxes();
+    t.args(p(A));
+    t.world.numbers.set(40, 940);
+    useProjectBox(t.box);
+    try {
+      const asked: number[] = [];
+      const ps = (pid: number) => (asked.push(pid), { lstart: row(1).pid_start as string, command: `bash automate-lanes.sh _lane-run ${row(1).path} x` });
+      expect([laneProcAlive(row(40), ps), laneProcAlive(row(41), ps), asked]).toEqual([true, false, [940]]);
+      t.world.numbers.clear();
+      const next = boxes({ startOf: () => "77", exec: (() => "") as never });
+      useProjectBox(next.box);
+      expect(() => laneProcAlive(row(40), ps)).toThrow(/didn't say/);
+    } finally {
+      useProjectBox(undefined);
+    }
   });
 });
 

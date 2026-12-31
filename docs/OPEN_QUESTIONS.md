@@ -711,7 +711,8 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [x] The kernel stops the processes of another Linux user ([D259](decisions/D259.md)). `windows/linux/check.mjs` tries it on Linux and in WSL2 in each run of the `Studio's Linux` workflow.
 - [x] On Linux, the kernel ends its own leftover session after a crash. The same workflow kills the kernel in the middle of a conversation, in the build with the Claude tool (`windows/linux/talk.mjs`).
 - [ ] The same in WSL2. Missing: a try there with a real session, and one where Windows ends the kernel's side and not Linux. CI can't do the first, because a build with the Claude tool is never uploaded, so it needs a real PC.
-- [ ] **Before anyone else gets Studio on Windows** ([D259](decisions/D259.md)): a box for Loomwright runs, and the kernel's port closed to sessions.
+- [x] **Before anyone else gets Studio on Windows** ([D259](decisions/D259.md)): a box for Loomwright runs, and the kernel's port closed to sessions ([D321](decisions/D321.md)). Tried on Linux and in WSL2 on GitHub's Windows machine.
+- [ ] On a real PC, a real Loomwright run from its start to a pull request in its project's box ([D321](decisions/D321.md)), with real Claude and GitHub. In the owner's own build also whether Claude can renew its own login from inside.
 - [ ] In Studio's Linux, how Loomwright gets installed and updated, and the settings that a run's own sessions read: they now look in `/home/studio-work`, and Loomwright is in the kernel's home.
 - [ ] In Studio's Linux, System health's storage list doesn't count the temporary files of the sessions' user, and its list of left-over programs doesn't know in which folder that user's run.
 - [ ] The terms for putting the Claude CLI inside Studio's Linux when someone other than the owner installs it. The build leaves it out unless it is run with `--own-use`.

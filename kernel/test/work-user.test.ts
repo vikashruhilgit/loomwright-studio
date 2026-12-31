@@ -6,8 +6,8 @@ import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KERNEL_LOOKS, execWith } from "../src/health/sample.js";
 import type { ExecOptions } from "../src/health/sample.js";
-import { asWork, execWork, execWorkSync, killArgs, signalWork, spawnWork } from "../src/sessions/work-user.js";
-import type { SignalDeps } from "../src/sessions/work-user.js";
+import { asWork, execWork, execWorkSync, killArgs, programAt, signalWork, spawnWork, useProjectBox } from "../src/sessions/work-user.js";
+import type { ProjectBox, SignalDeps } from "../src/sessions/work-user.js";
 
 const failed = (code: string): Error => Object.assign(new Error(code), { code });
 
@@ -145,6 +145,56 @@ describe("System health's runner", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("in a project's box (D321)", () => {
+  const calls: { file: string; cwd: string }[] = [];
+  const box: ProjectBox = {
+    mode: () => "box",
+    number: () => undefined,
+    wrap: (c, at) => {
+      if (at.cwd === "/nowhere") return undefined;
+      if (at.cwd === "/refused") throw new Error("no box could be made");
+      calls.push({ file: c.command, cwd: at.cwd });
+      return { command: "/bin/echo", args: ["boxed", c.command, ...c.args] };
+    },
+  };
+  let dir: string;
+  let starter: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "work-box-"));
+    starter = join(dir, "as-work");
+    writeFileSync(starter, '#!/bin/bash\nexec "$@"\n');
+    chmodSync(starter, 0o755);
+    // The time limit of Linux, which a Mac doesn't have.
+    writeFileSync(join(dir, "timeout"), '#!/bin/bash\nshift 2\nexec "$@"\n');
+    chmodSync(join(dir, "timeout"), 0o755);
+    useProjectBox(box);
+  });
+  afterAll(() => {
+    useProjectBox(undefined);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("starts what the kernel runs there, by the folder git is told or the one it starts in", () => {
+    const env = { PATH: `${dir}:/usr/bin:/bin` };
+    expect(execWorkSync("git", ["-C", "/project", "status"], { env, timeout: 5_000, encoding: "utf8" }, starter).trim()).toBe("boxed git -C /project status");
+    expect(execWorkSync("/bin/echo", ["plain"], { env, cwd: dir, timeout: 5_000, encoding: "utf8" }, starter).trim()).toBe("boxed /bin/echo plain");
+    expect(calls).toEqual([{ file: "git", cwd: "/project" }, { file: "/bin/echo", cwd: dir }]);
+    expect(execWorkSync("/bin/echo", ["-C", "/nowhere"], { env, timeout: 5_000, encoding: "utf8" }, starter).trim()).toBe("-C /nowhere");
+  });
+
+  it("starts nothing when the box can't be made", () => {
+    expect(() => execWorkSync("git", ["-C", "/refused", "status"], { timeout: 5_000 }, starter)).toThrow(/no box/);
+    expect(() => spawnWork("git", ["-C", "/refused", "status"], {}, starter)).toThrow(/no box/);
+  });
+
+  it("names a program by the box's number, and by its own where there are no boxes", () => {
+    expect(programAt("/project", 7)).toBeUndefined();
+    useProjectBox(undefined);
+    expect(programAt("/project", 7)).toBe(7);
+    useProjectBox(box);
   });
 });
 

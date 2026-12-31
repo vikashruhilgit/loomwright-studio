@@ -63,7 +63,7 @@ const checked = fence.check();
 say(checked.ok, "the kernel's own check of the box", checked.reason);
 
 // Another session, running: its key would be in such an environment.
-const other = spawn(...start({ command: "/bin/sleep", args: ["300"] }, home, { MADE_UP: SECRET }, "ignore"));
+const other = spawn(...start({ command: "/bin/sleep", args: ["300"] }, home, { MADE_UP: SECRET }, "ignore").map((v, i) => (i === 2 ? { ...v, timeout: undefined } : v)));
 await new Promise((r) => setTimeout(r, 500));
 mkdirSync("/home/studio-work/.claude/boxed/box-theirs", { recursive: true });
 made.push("/home/studio-work/.claude/boxed/box-theirs");

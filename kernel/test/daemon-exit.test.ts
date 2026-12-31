@@ -16,12 +16,20 @@ import { ApiTokenError } from "../src/api/token.js";
 import { KeychainError } from "../src/auth/keychain.js";
 import { AuthProviderError } from "../src/auth/types.js";
 import { ContributionConflictError, InvalidContributionError, UnknownEventKindError } from "../src/features/contribution.js";
-import { DAEMON_NAME, DaemonArgumentError, RESTART_EXIT_STATUS, daemonStartOptions, parseArgs, restartAfterStop, restartExit, startFailureExit, startFailureKind, stopFailureExit, keeperOf } from "../src/daemon-exit.js";
+import { DAEMON_NAME, DaemonArgumentError, RESTART_EXIT_STATUS, daemonStartOptions, parseArgs, restartAfterStop, restartExit, startFailureExit, startFailureKind, stopFailureExit, takeOpenPort, keeperOf } from "../src/daemon-exit.js";
 import { LAUNCHD_ARGUMENT, THROTTLE_INTERVAL_SECONDS } from "../src/service/index.js";
 import { DB_FILENAME, Store, StoreIntegrityError, StoreLockedError, StoreSchemaTooNewError } from "../src/store/index.js";
 import { buildKernel } from "./crash-helpers.js";
 
 const PRELOAD = fileURLToPath(new URL("./fixtures/daemon-preload.mjs", import.meta.url));
+describe("the open port that Studio's Linux starts the kernel with", () => {
+  it("is taken once, so that nothing the kernel starts is told of it", () => {
+    const env: NodeJS.ProcessEnv = { STUDIO_OPEN_PORT: "200" };
+    expect([takeOpenPort(env), takeOpenPort(env), env]).toEqual([200, undefined, {}]);
+    for (const said of ["", "0", "-1", "2 0", "x"]) expect(takeOpenPort({ STUDIO_OPEN_PORT: said })).toBeUndefined();
+  });
+});
+
 const locked = new StoreLockedError("/data", 4242);
 const integrity = new StoreIntegrityError("/data/studio.db", ["trigger events_no_update is missing"]);
 const tooNew = new StoreSchemaTooNewError("/data/studio.db", [99], 8);
