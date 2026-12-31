@@ -277,7 +277,7 @@ Wright's closed list, `robots.txt` and limits of size and time don't apply here:
 
 ### Pages of this computer
 
-[D329](../decisions/D329.md), `electron/browser/local-pages.ts`. On, but in the installed app on Windows (`mayOpenLocalPages`, [D331](../decisions/D331.md)). Off means that `owner-browser.ts` gets no `studiosPorts`, and all is as if this weren't there.
+[D329](../decisions/D329.md), `electron/browser/local-pages.ts`. On, but off in the installed app on Windows (`mayOpenLocalPages`, [D331](../decisions/D331.md)). Off means that `owner-browser.ts` gets no `studiosPorts`, and all is as if this weren't there.
 
 - **The yes** is `act({do: "open"})` with such an address, from Studio's window alone. `localStore` is called there and nowhere else. It makes the store for that origin, in memory, with a guard proxy whose `localVet` allows that host and port, connects to loopback without looking a name up, and judges everything else as for any page. Enter on an address that stands in the field counts only where it was allowed before, and an address on this computer that a page failed to reach is never put in the field.
 - **Studio's own ports** come from `studiosPorts`: the kernel's from `KernelPlace.where()`, with `also` for the short-lived listener of a connector's sign-in (`kernel/src/host/own-ports.ts` writes it to `api.json`), and every guard proxy's from `guardPorts`. `allStudiosPorts` puts them together. They are read anew for each page and each connection. A kernel that isn't found, or doesn't say what else it listens on, means that nothing opens. The keeper on Windows passes on only the first port, so there nothing opens yet.
