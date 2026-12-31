@@ -143,6 +143,29 @@ test("a page keeps its place under a dialog of Studio's, and leaves with the scr
   expect(pages.asked.filter((a) => a === "GET one.test/")).toHaveLength(1);
 });
 
+test("Stop ends a page that never comes and one that never ends, says so where there is none, and loads nothing again", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/never");
+  const stop = page.getByRole("button", { name: "Stop loading" });
+  const times = (path: string): number => pages.asked.filter((one) => one.endsWith(path)).length;
+  await expect.poll(() => times("/never")).toBe(1);
+  // Twice, as an owner in a hurry does: "Load again" comes to the same place.
+  await stop.dblclick();
+  await expect(page.getByTestId("own-trouble")).toContainText("You stopped this page");
+  await page.waitForTimeout(700);
+  expect(times("/never")).toBe(1);
+
+  await go("http://one.test/endless");
+  await expect.poll(() => inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Begins");
+  await stop.click();
+  await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
+  // What had come of it stays.
+  await expect(box()).toHaveAttribute("data-there", "");
+  expect(await inside<string>("document.querySelector('h1').textContent")).toBe("Begins");
+  await go("http://one.test/two");
+  await expect.poll(() => inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Two");
+});
+
 test("this computer and its network can't be opened, however they are written or reached", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
   for (const address of [`127.0.0.1:${pages.port}`, `http://localhost:${pages.port}/`, `http://2130706433:${pages.port}/`, "http://inside.test/", "http://one.test/to-this-computer"]) {
