@@ -116,6 +116,17 @@ vi.mock("./keeper", () => {
 // Only Windows has one, and it would look at the computer that runs the tests.
 vi.mock("./setup", () => ({ isSetupAction: () => false, playedPcFile: () => undefined, setUpWindows: () => ({ begin: async () => undefined, get: async () => ({ step: "none" }), press: async () => undefined }) }));
 
+/** How often the saved logins were locked (D316). */
+const logins = vi.hoisted(() => ({ locks: 0 }));
+vi.mock("./wallet/logins", async (original) => {
+  const real = await original<typeof import("./wallet/logins")>();
+  const createSavedLogins: typeof real.createSavedLogins = (options) => {
+    const made = real.createSavedLogins(options);
+    return { ...made, lock: () => ((logins.locks += 1), made.lock()) };
+  };
+  return { ...real, createSavedLogins };
+});
+
 vi.mock("./kernel-place", async (original) => ({
   ...(await original<typeof import("./kernel-place")>()),
   resolveDataDir: () => electron.dataDir,
@@ -844,6 +855,14 @@ describe("a talk's microphone", () => {
     void end();
     expect(electron.talk.open).toBe(0);
     if (why !== null) expect(electron.windows[0]?.sent.filter(([channel]) => channel !== "studio:kept-tabs:changed").at(-1)).toEqual(["studio:talk:event", { t: "ended", why }]);
+  });
+
+  it("locks the saved logins when the Mac is left alone, somebody else's account comes to the front, and on quit", () => {
+    for (const event of ["mac suspend", "mac lock-screen", "mac user-did-resign-active", "app before-quit"]) {
+      const before = logins.locks;
+      fire(event, { preventDefault: () => undefined });
+      expect([event, logins.locks]).toEqual([event, before + 1]);
+    }
   });
 
   it("isn't closed by moving between Studio's own screens", async () => {

@@ -381,6 +381,10 @@ describe("when something under it fails", () => {
     }
     expect(wallet.seal).toHaveBeenCalledTimes(1);
     expect(await sites.signOutOfEverything()).toEqual({ ok: true });
+    // Nobody's question holds it up.
+    expect(wallet.lock).toHaveBeenCalledWith(true);
+    // The saved logins stay (D252).
+    expect(wallet.remove.mock.calls).toEqual([["signed-in"]]);
   });
   it("still signs out and still opens after a store that never answered", async () => {
     const { sites, jar, site, file } = setUp([cookie()]);
