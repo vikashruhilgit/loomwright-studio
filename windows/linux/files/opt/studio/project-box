@@ -22,7 +22,12 @@ first)
   for l in bin sbin lib lib64; do [ ! -L /$l ] || ln -s "$(readlink /$l)" $r/$l; done
   mount --rbind /usr $r/usr; mount --rbind /proc $r/proc
   cd $r; pivot_root . old; cd /
-  umount -l /old; rmdir /old; mount -o remount,ro /
+  # The tools for these two look for the system's settings, which aren't here. 2: with all that is in it. 39: to read only.
+  python3 -I -c 'import ctypes, os
+c = ctypes.CDLL(None, use_errno=True)
+def done(r):
+    if r != 0: raise OSError(ctypes.get_errno(), "the old root is still there")
+done(c.umount2(b"/old", 2)); os.rmdir("/old"); done(c.mount(None, b"/", None, ctypes.c_ulong(39), None))'
   exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all --no-new-privs bash -c '
     trap "" HUP INT TERM
     echo ready; exec <&9 >&9 2>&1 9>&-; cd /

@@ -93,7 +93,11 @@ In [Studio's Linux](studios-linux.md#how-sessions-are-kept-apart) the fence is a
 `kernel/src/fence/project-box.ts` and `/opt/studio/project-box` ([D321](../decisions/D321.md)). In it are a project's Loomwright runs, their lanes and steps, and what the kernel itself starts there: `execWork` and its siblings in `work-user.ts` put it around their command.
 
 - **A small program keeps the box's list of processes** as long as Linux runs, so a lane outlives its session and the kernel. `<data>/project-boxes/` says which program that is. When it is gone, everything in the box has ended, and the next start makes a new one.
-- **Which project a place belongs to:** the main checkout, also for a worktree and for a lane in `<project>-lanes`. A place that names a project which doesn't name it back is not part of it.
+- **Which project a place belongs to:** the outermost one around it. A worktree and a lane in `<project>-lanes` belong to the main checkout. A place that names a project which doesn't name it back is not part of it.
+- **A place that is only in the box:** `seenAt` gives the kernel the folder behind it.
+- **No box** is an answer only when the switch is off or a command is outside every project. A folder that isn't there is an error.
+- **The program that keeps the box** has a root of its own with nothing but the system's programs.
+- **git copies a lane** instead of sharing files with the project (`windows/linux/files/usr/local/bin/git`).
 - **Each start says anew what is mounted.** The project's own home and temporary files are in `/home/studio-work/.studio-projects/`.
 - **Two numbers for one process.** Loomwright's files name it by its number in the box. `programAt` gives the kernel's number for it, looked up fresh before a signal. When Linux doesn't say, the caller takes the program for running.
 - **The switch** counts for a project once nothing of the other kind runs there.

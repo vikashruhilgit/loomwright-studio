@@ -7,7 +7,7 @@ On a Windows PC the kernel, the sessions and the projects live in a small Linux 
 - **Ubuntu 24.04**, with bash, curl, git, jq, perl, python3, ssh and a few small tools.
 - **Node, gh and the built kernel**, in `/usr/local` and `/opt/studio/kernel`. All of it belongs to root, so neither the kernel nor a session can change it.
 - **Two users.** `studio` runs the kernel and holds its data. `studio-work` runs the sessions. Neither can open the other's home or become root.
-- **`/opt/studio/unsaved`** lists the projects in a user's home and the work in them that is nowhere else. [The uninstaller](windows-installer.md) asks it.
+- **`/opt/studio/unsaved`** lists the projects in a user's home and the work in them that is nowhere else. Each git command it starts is in a box where nothing can be written or sent. [The uninstaller](windows-installer.md) asks it.
 - **`/opt/studio/parts.txt`**: every part with its version, licence and source.
 
 **The Claude tool is not inside**, because its terms for passing it on are not checked. `--own-use` adds it, and the kernel's personal build ([D29](../decisions/D29.md)). Don't share such a file.
@@ -39,7 +39,7 @@ Four layers ([D259](../decisions/D259.md), [D321](../decisions/D321.md)). They h
 1. **Another user.** The kernel starts each session, run, lane, and its own `git`, `gh` and scripts in a project through `/opt/studio/as-work` (`windows/linux/as-work.c`). It is the one file here that starts as root, only the kernel's user can run it, and it can become `studio-work` and nothing else. It checks that it did, gives up every way to more rights, closes the kernel's open files and sets its own paths. The kernel can't signal that user's processes itself, so it stops them through the same program. In the code: `kernel/src/sessions/work-user.ts`; on a Mac its calls are Node's own.
 2. **Two views of the files.** `/opt/studio/views` makes them at every start, before the kernel runs. The kernel sees the sessions' files as its own, and links in them lead it nowhere. A session has only these parts of the kernel's folder: Loomwright's state, GitHub's sign-ins, step results, lane notes, crew memory and temporary files. It can read Loomwright itself, not change it. Each user makes the folders in its own home; root changes nothing there by name.
 3. **A closed box** around each session (`kernel/src/fence/linux.ts`): its project, its own folders, its own conversation, and no other session's process. It ends as a whole. Loomwright's runs, and what the kernel starts in a project, share [the project's box](key-fence.md#the-box-of-a-project). A crew session and a run are never in one project at the same time.
-4. **A closed port.** `/opt/studio/closed --port` opens the kernel's port as root, tells Linux's firewall to refuse it to `studio-work`, and hands it to the kernel. Windows and the kernel's own user get through. Each start has a rule of its own, and takes away those of ports that nobody listens on.
+4. **A closed port.** `/opt/studio/closed --port` opens the kernel's port as root, tells Linux's firewall to refuse it to `studio-work`, and hands it to the kernel. Windows and the kernel's own user get through. Each start has a rule of its own, and takes away those of ports that nobody listens on. A small program of root's holds each port until this Linux stops, so no session can answer there later.
 
 **A killed kernel leaves its boxes running.** The next start recognises them and ends the sessions'. A project's box stays, with the lanes in it.
 
