@@ -4,7 +4,9 @@
 // - One use is a playbook's run, or its whole day when it runs more than once a day (its number is per day); a member's
 //   day; or one browser task. Days still going on are left out where a day is the measure.
 // - Nothing is suggested before `ENOUGH` of them, and a playbook that runs several times a day needs `FULL_DAYS` whole days.
-// - Room above the most used, rounded. A use far above the usual one is left out of that, so one runaway doesn't set it.
+// - Room above the most used, rounded. The most used is left out when it is far above the usual, so one runaway doesn't set
+//   it: one use, or one in ten.
+// - A first or a higher number needs work that mostly goes well. A web task cut off at its number speaks for a higher one.
 // - At most one suggestion shows at a time, a day passes after an answer before the next, `QUIET_DAYS` for the same limit,
 //   and one the owner answered with Keep never comes back for that number.
 import type { Store } from "../store/store.js";
@@ -30,6 +32,8 @@ export interface Uses {
   /** Runs (or a member's days) counted, and how many went well; null where Studio can't tell. */
   readonly count: number;
   readonly well: number | null;
+  /** Web tasks that ended because of their number. */
+  readonly cut?: number;
   readonly used: readonly number[];
   readonly enough: boolean;
 }
@@ -70,8 +74,8 @@ export function usesOf(store: Store, of: LimitOf, now: Date): Uses {
     return { per: "day", count: days.length, well: null, used: days, enough: days.length >= ENOUGH };
   }
   if (of.scope === "browser") {
-    const tasks = store.prepare<[string, string], { status: string; tokens: number }>(`SELECT status, tokens FROM browser_tasks WHERE agent = ? AND started_at >= ? AND status IN ('done', 'failed') AND tokens > 0 ORDER BY id DESC LIMIT ${LAST}`).all(of.key, from.toISOString());
-    return { per: "each", count: tasks.length, well: tasks.filter((t) => t.status === "done").length, used: tasks.map((t) => t.tokens), enough: tasks.length >= ENOUGH };
+    const tasks = store.prepare<[string, string], { status: string; tokens: number; ended: string | null }>(`SELECT status, tokens, outcome AS ended FROM browser_tasks WHERE agent = ? AND started_at >= ? AND status IN ('done', 'failed') AND tokens > 0 ORDER BY id DESC LIMIT ${LAST}`).all(of.key, from.toISOString());
+    return { per: "each", count: tasks.length, well: tasks.filter((t) => t.status === "done").length, cut: tasks.filter((t) => t.ended === "token_limit").length, used: tasks.map((t) => t.tokens), enough: tasks.length >= ENOUGH };
   }
   const runs = store.prepare<[number, string], { status: string; tokens: number; started_at: string }>("SELECT status, tokens, started_at FROM playbook_runs WHERE playbook = ? AND kind <> 'dry_run' AND started_at >= ? AND status IN ('done', 'failed') AND tokens > 0 ORDER BY id DESC").all(Number(of.key), from.toISOString());
   const byDay = new Map<string, number[]>();
@@ -95,9 +99,12 @@ export function suggestionFor(store: Store, of: LimitOf, now: Date): Suggestion 
   const uses = usesOf(store, of, now);
   if (!uses.enough) return undefined;
   const usual = middle(uses.used);
-  const suggested = roundUp(Math.max(...uses.used.filter((n) => n <= usual * FAR), usual) * ROOM);
+  const falling = [...uses.used].sort((a, b) => b - a);
+  const odd = falling.slice(0, Math.max(1, Math.floor(falling.length / 10))).filter((n) => n > usual * FAR).length;
+  const suggested = roundUp((falling[odd] ?? usual) * ROOM);
+  const fine = uses.well === null || (uses.well + (uses.cut ?? 0)) * 2 > uses.count;
   const hits = number === null ? 0 : uses.used.filter((n) => n >= number).length;
-  const kind: SuggestionKind | undefined = number === null ? "first" : hits >= 3 && hits * 2 >= uses.used.length && suggested > number ? "raise" : number >= suggested * TOO_HIGH ? "lower" : undefined;
+  const kind: SuggestionKind | undefined = number === null ? (fine ? "first" : undefined) : fine && hits >= 3 && hits * 2 >= uses.used.length && suggested > number ? "raise" : number >= suggested * TOO_HIGH ? "lower" : undefined;
   if (kind === undefined) return undefined;
   return { ...of, kind, name: nameOf(store, of), number, suggested, per: uses.per, count: uses.count, well: uses.well, usual, most: Math.max(...uses.used) };
 }

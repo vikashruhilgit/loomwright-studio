@@ -323,6 +323,8 @@ export function EditCrewMember({ api, agent, crew, atBrowser = false, onCancel: 
   const hints = Object.fromEntries(
     changes.filter((c) => c.from !== undefined).map((c) => [c.key, <span className="crew-was">Was {c.from}</span>]),
   );
+  // D327. Only a kernel that sends the choice learns a number.
+  if (opened.at_limit !== undefined && now.tokensPerDay.trim() === "") hints.tokensPerDay ??= <>No number yet. Studio learns it from the first 5 days, and until then doesn't stop at five times</>;
   const manages = opened.manages;
   const projects = manages.map((m) => m.repo ?? m.path).join(", ");
   const heldBy = (path: string): string | undefined => {

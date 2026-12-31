@@ -2,7 +2,7 @@
 // point of it. A real store, a fixed clock, no session and no model.
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentSettingsPath } from "../src/agents/settings.js";
 import { decideApproval, listApprovals } from "../src/approvals/store.js";
 import { Budget } from "../src/budget/index.js";
@@ -11,10 +11,17 @@ import { clockOf } from "../src/budget/internal.js";
 import { openSuggestion, recordAnswer, roundUp, suggestionFor } from "../src/budget/limit-suggestions.js";
 import { allowedFrom, countLive, endedToday, holdAtStop, noteReached, numberSaved, openStop, saveChoice, savedChoice, settleStops, startNow, usedToday } from "../src/budget/token-limits.js";
 import type { BrowserUse, LimitOf } from "../src/budget/token-limits.js";
-import { defaultWrightSettingsJson } from "../src/brain/index.js";
-import { createPlaybook, enablePlaybook, setPlaybookTokenNumber } from "../src/playbooks/store.js";
+import { settleStranded } from "../src/brain/answers.js";
+import { brainMessageHandler, defaultWrightSettingsJson, ensureBrainMessage } from "../src/brain/index.js";
+import { GOES_ON_TEXT } from "../src/brain/limit-stop.js";
+import { getBrainMessage } from "../src/brain/messages.js";
+import { enqueueEvent, getQueueRow, toQueuedEvent } from "../src/loop/queue.js";
+import { runStep, runStepAsync } from "../src/loop/steps.js";
+import type { EventSessions } from "../src/loop/types.js";
+import { createPlaybook, enablePlaybook, setPlaybookTokenNumber, updatePlaybook } from "../src/playbooks/store.js";
 import { Store } from "../src/store/index.js";
 import { migrations } from "../src/store/migrations/index.js";
+import { tokenLimitsPart } from "../src/gui/token-limits.js";
 import { AUTH, events, insertSession, nextUtcMidnight, result, testEnv, utcDay } from "./budget-helpers.js";
 import type { TestEnv } from "./budget-helpers.js";
 
@@ -57,7 +64,7 @@ function crash(): void {
   const dataDir = store.dataDir;
   store.close();
   store = new Store({ dataDir });
-  store.prepare("UPDATE sessions SET status = 'interrupted' WHERE status = 'running'").run();
+  store.prepare("UPDATE sessions SET status = 'interrupted', updated_at = ? WHERE status = 'running'").run(env.clock.at.toISOString());
 }
 
 describe("a limit that was saved before", () => {
@@ -256,12 +263,96 @@ describe("tell me and go on", () => {
   });
 });
 
+/** The chat turn a session answers. */
+function talk(session: number): number {
+  const queue = enqueueEvent(store, { kind: "message", payload: { agent: "wright", text: "sum up the repo" }, sourceRef: `ask:${session}` }, env.clock.at).id;
+  const row = ensureBrainMessage(store, { queueId: queue, agent: "wright", source: "ask", text: "sum up the repo" }, env.clock.at);
+  store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(queue);
+  store.prepare("UPDATE brain_messages SET status = 'running', session_id = ? WHERE id = ?").run(session, row.id);
+  return row.id;
+}
+
+describe("the messages the app shows", () => {
+  const shown = async (): Promise<{ state: string; on: boolean }[]> => {
+    const list = tokenLimitsPart.routes!.find((r) => r.method === "GET" && r.path === "/budget/limits")!;
+    const reply = await list.handler({ params: {}, query: {}, body: undefined, store, now: () => env.clock.at });
+    return (reply.body as { notices: { state: string; on: boolean }[] }).notices.map((n) => ({ state: n.state, on: n.on }));
+  };
+  const putAway = (): void => void store.prepare("UPDATE token_limit_notices SET closed_at = 't'").run();
+
+  it("say what is so now, and one put away comes back while Start now is needed", async () => {
+    saveChoice(store, WRIGHT, "tell", "t");
+    const id = insertSession(store);
+    spend(150);
+    await call(id);
+    expect(await shown()).toEqual([{ state: "working", on: true }]);
+    putAway();
+    expect(await shown()).toEqual([]);
+    spend(400);
+    await call(id);
+    answer(false);
+    settleStops(store, clock());
+    expect(await shown()).toEqual([{ state: "stopped", on: true }]);
+    startNow(store, clock(), WRIGHT);
+    expect(await shown()).toEqual([]);
+  });
+});
+
+describe("a session can't lift a stop", () => {
+  const draft = (): number => createPlaybook(store, { agent: "wright", name: "Night run", intent: "x", trigger: { kind: "cron", spec: "0 18 * * *", tz: "UTC" }, token_limit: 100 }, env.clock.at).playbook.id;
+  const raise = (id: number, sessionId: number | null = null) => () => updatePlaybook(store, { id, agent: "wright", changes: { token_limit: 9_000 }, sessionId }, env.clock.at);
+
+  it("by a higher number for a playbook the owner turned on, one that is stopped, or the one it runs", async () => {
+    expect(raise(draft())).not.toThrow();
+    const on = createPlaybook(store, { agent: "wright", name: "On", intent: "x", trigger: { kind: "cron", spec: "0 18 * * *", tz: "UTC" }, token_limit: 100 }, env.clock.at).playbook.id;
+    enablePlaybook(store, { id: on, version: 1, sessionId: null, approvalId: 1, mode: "live" }, env.clock.at);
+    expect(raise(on)).toThrow(/only the owner/);
+    const tried = createPlaybook(store, { agent: "wright", name: "Tried", intent: "x", trigger: { kind: "cron", spec: "0 18 * * *", tz: "UTC" }, token_limit: 100 }, env.clock.at).playbook.id;
+    const session = insertSession(store);
+    store.prepare("UPDATE sessions SET playbook = ? WHERE id = ?").run(tried, session);
+    expect(raise(tried, session)).toThrow(/only the owner/);
+    saveChoice(store, WRIGHT, "wait", "t");
+    spend(500, { playbook: tried });
+    expect(await call(session)).toBe("held");
+    expect(raise(tried)).toThrow(/only the owner/);
+    expect(await call(session)).toBe("held");
+  });
+
+  it("by a settings file that can't be read", async () => {
+    saveChoice(store, WRIGHT, "tell", "t");
+    const id = insertSession(store);
+    spend(200);
+    expect(await call(id)).toBe("go");
+    writeFileSync(agentSettingsPath(store.dataDir, "wright"), "{");
+    spend(300);
+    expect(await call(id)).toBe("held");
+  });
+
+  it("by a clock that went back: Stop it holds after an earlier Go on", async () => {
+    saveChoice(store, WRIGHT, "tell", "t");
+    const id = insertSession(store);
+    spend(500);
+    await call(id);
+    answer(true);
+    expect(await call(id)).toBe("go");
+    spend(500);
+    await call(id);
+    env.clock.at = new Date(env.clock.at.getTime() - 60_000);
+    answer(false);
+    expect(await call(id)).toBe("stop");
+    startNow(store, clock(), WRIGHT);
+    expect(await call(id)).toBe("go");
+  });
+});
+
 describe("a crash at each point", () => {
   let id: number;
+  let message: number;
   const queued = (): string[] => store.prepare<[], string>("SELECT source_ref FROM event_queue WHERE kind = 'message'").pluck().all();
   beforeEach(() => {
     saveChoice(store, WRIGHT, "tell", "t");
     id = insertSession(store);
+    message = talk(id);
   });
 
   it("while it works: what it used is still counted", () => {
@@ -280,9 +371,9 @@ describe("a crash at each point", () => {
     expect(cards()).toHaveLength(1);
     answer(true);
     settleStops(store, clock());
-    expect(queued()).toHaveLength(1);
+    expect(queued()).toHaveLength(2);
     settleStops(store, clock());
-    expect(queued()).toHaveLength(1);
+    expect(queued()).toHaveLength(2);
     expect(budget().check(ask("resume"))).toMatchObject({ admitted: true });
   });
 
@@ -293,7 +384,7 @@ describe("a crash at each point", () => {
     crash();
     settleStops(store, clock());
     expect(openStop(store, WRIGHT)).toBeUndefined();
-    expect(queued()).toHaveLength(1);
+    expect(queued()).toHaveLength(2);
   });
 
   it("after the owner ended it: it stays ended", async () => {
@@ -302,8 +393,57 @@ describe("a crash at each point", () => {
     answer(false);
     crash();
     settleStops(store, clock());
-    expect(queued()).toEqual([]);
+    expect(queued()).toEqual([`ask:${id}`]);
+    expect(getBrainMessage(store, message)).toMatchObject({ status: "failed", detail: expect.stringContaining("ended this for the day") });
     expect(budget().check(ask("resume"))).toMatchObject({ admitted: false, reason: "limit_stop_ended" });
+  });
+
+  it("goes on in its own session, with the whole chat turn, and never by starting over", async () => {
+    // A second one was in the middle of an answer, so nothing held it. An older one was cut off before the stop.
+    const other = insertSession(store);
+    const old = insertSession(store, { status: "interrupted" });
+    const second = talk(other);
+    const older = talk(old);
+    store.prepare("UPDATE sessions SET updated_at = '2026-10-01T00:00:00.000Z' WHERE id = ?").run(old);
+    spend(500);
+    await call(id);
+    crash();
+    settleStranded(store, env.clock.at);
+    answer(true);
+    settleStops(store, clock());
+    expect(getBrainMessage(store, older)?.status).toBe("running");
+    const resumed: [number, string | undefined][] = [];
+    const sessions = {
+      startSession: () => Promise.reject(new Error("a second start")),
+      resumeSession: (session: number, params: { prompt?: string }) => {
+        resumed.push([session, params.prompt]);
+        return Promise.resolve({ id: session, sdkSessionId: "s", pgid: undefined, done: Promise.resolve("completed"), result: Promise.resolve("All done") });
+      },
+      getSession: () => undefined,
+    } as unknown as EventSessions;
+    const handle = brainMessageHandler({ now: () => env.clock.at, timeZone: () => "UTC", loomwright: () => ({ ok: false, reason: "test" }) });
+    for (const queue of store.prepare<[], number>("SELECT id FROM event_queue WHERE source_ref LIKE 'token-limit-stop:%' ORDER BY id").pluck().all()) {
+      await handle({
+        event: toQueuedEvent(getQueueRow(store, queue)!, "message"), store, sessions,
+        runStep: (name, fn, opts) => runStep(store, `event:${queue}:${name}`, fn, opts),
+        runStepAsync: (name, fn, opts) => runStepAsync(store, `event:${queue}:${name}`, fn, opts),
+      });
+    }
+    await vi.waitFor(() => expect(getBrainMessage(store, second)?.status).toBe("replied"));
+    expect(resumed).toEqual([[id, GOES_ON_TEXT], [other, GOES_ON_TEXT]]);
+    expect(getBrainMessage(store, message)).toMatchObject({ status: "replied", reply_text: "All done", session_id: id });
+  });
+
+  it("while a turn is cut off: what it used stays counted beside what comes after it", () => {
+    const said = (m: string): void => countLive(store, clock(), id, { type: "assistant", message: { id: m, usage: { input_tokens: 400 }, content: [] } });
+    said("a");
+    crash();
+    countLive(store, clock(), id, { type: "system", subtype: "init" });
+    said("b");
+    const before = usedToday(store, WRIGHT, DAY);
+    budget().observe(id, result({ haiku: { input: 400 } }));
+    expect(usedToday(store, WRIGHT, DAY)).toBeGreaterThanOrEqual(800);
+    expect(usedToday(store, WRIGHT, DAY)).toBeLessThanOrEqual(before);
   });
 
   it("after the message: it isn't sent twice", () => {
@@ -353,6 +493,21 @@ describe("suggestions", () => {
     const later = new Date("2026-10-18T10:00:00.000Z");
     expect(suggestionFor(store, { scope: "playbook", key: String(pb) }, later)).toBeDefined();
     expect(openSuggestion(store, later)).toBeUndefined();
+  });
+
+  it("gives no higher number to work that mostly fails, but does to web tasks cut off at theirs", () => {
+    const pb = make(null);
+    for (let i = 0; i < 6; i += 1) run(pb, 20 + i, 30_000, i < 4 ? "failed" : "done");
+    expect(openSuggestion(store, env.clock.at)).toBeUndefined();
+    const file = agentSettingsPath(store.dataDir, "wright");
+    const json = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...json, browser: { access: "looking", sites: [], limits: { pages: 5, tokens: 50_000, pause_seconds: 1, minutes: 5 } } }));
+    const of: LimitOf = { scope: "browser", key: "wright" };
+    const web = (outcome: string): void => void store.prepare("INSERT INTO browser_tasks (agent, task, status, outcome, tokens, model, model_by, page_limit, token_limit, pause_ms, minute_limit, started_at) VALUES ('wright', 'x', 'failed', ?, 51000, 'm', 'member', 1, 50000, 0, 1, '2026-09-20T00:00:00.000Z')").run(outcome);
+    for (let i = 0; i < 5; i += 1) web("token_limit");
+    expect(suggestionFor(store, of, env.clock.at)).toMatchObject({ kind: "raise", number: 50_000, suggested: 60_000 });
+    store.prepare("UPDATE browser_tasks SET outcome = 'time_limit'").run();
+    expect(suggestionFor(store, of, env.clock.at)).toBeUndefined();
   });
 
   it("rounds up to a number that is easy to read", () => {

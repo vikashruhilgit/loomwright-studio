@@ -70,6 +70,7 @@ type EditChanges = z.infer<ReturnType<typeof editBodySchema>>["changes"];
 
 const choiceSchema = z.enum(["tell", "wait"]);
 const atLimitSchema = z.object({ tokens_per_day: choiceSchema.optional(), browser_tokens: choiceSchema.optional() }).strict();
+type AtLimitChoices = z.infer<typeof atLimitSchema> | undefined;
 
 const limitValue = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional();
 const wrightChangesSchema = z
@@ -297,8 +298,8 @@ export async function saveEdit(req: ContributedRouteRequest, onTokenLimit: (stor
     return { status: 200, body: { id, fields, changed: fields.length > 0 } };
   };
   try {
-    if (lead) return saveWright(store, o, changes, confirm, at, done);
-    return saveMember(store, o as Opened & { row: AgentRow }, changes, confirm, at, done);
+    if (lead) return saveWright(store, o, changes, confirm, at, at_limit, done);
+    return saveMember(store, o as Opened & { row: AgentRow }, changes, confirm, at, at_limit, done);
   } catch (err) {
     if (err instanceof ConcurrentEditError) return changedRefusal(name);
     throw err;
@@ -319,11 +320,14 @@ function saveChoices(store: Store, id: string, at: z.infer<typeof atLimitSchema>
 }
 
 /** In the transaction that saves the settings: what a new, changed or removed number does to its choice (D327). */
-function noteNumbers(store: Store, id: string, old: Body, next: Body, at: string): void {
+function noteNumbers(store: Store, id: string, old: Body, next: Body, at: string, choices: AtLimitChoices): void {
   const day = (s: Body): number | null => (isBody(s.limits) ? ((s.limits.tokens_per_day ?? null) as number | null) : null);
   const task = (s: Body): number | null => (isBody(s.browser) && isBody(s.browser.limits) ? ((s.browser.limits.tokens ?? null) as number | null) : null);
   numberSaved(store, { scope: "agent", key: id }, day(old), day(next), at);
   numberSaved(store, { scope: "browser", key: id }, task(old), task(next), at);
+  // Together with the number: ended in between, a first number would go on where the owner chose to wait.
+  if (choices?.tokens_per_day !== undefined && day(next) !== null) saveChoice(store, { scope: "agent", key: id }, choices.tokens_per_day, at);
+  if (choices?.browser_tokens !== undefined && task(next) !== null) saveChoice(store, { scope: "browser", key: id }, choices.browser_tokens, at);
 }
 
 type Done = (fields: readonly string[]) => ContributedRouteResponse;
@@ -335,7 +339,7 @@ function unconfirmed(name: string, gains: readonly AccessGain[], token: string, 
 }
 const confirmedOf = (gains: readonly AccessGain[]): Body => (gains.length > 0 ? { confirmed: gains.map((g) => g.text) } : {});
 
-function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string | undefined, at: string, done: Done): ContributedRouteResponse {
+function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string | undefined, at: string, choices: AtLimitChoices, done: Done): ContributedRouteResponse {
   const parsed = wrightChangesSchema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -383,13 +387,13 @@ function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string |
     bytes = bytesOf(o.file);
   }
   replaceTogether(store, [{ file: o.file, was: bytes }], [{ file: o.file, was: bytes, text }], () => {
-    noteNumbers(store, WRIGHT_ID, settings, next, at);
+    noteNumbers(store, WRIGHT_ID, settings, next, at, choices);
     appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: WRIGHT_ID, fields, by: "owner", ...confirmedOf(gains) }, at);
   });
   return done(fields);
 }
 
-function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChanges, confirm: string | undefined, at: string, done: Done): ContributedRouteResponse {
+function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChanges, confirm: string | undefined, at: string, choices: AtLimitChoices, done: Done): ContributedRouteResponse {
   const { row, charter } = o;
   const { persona, duties, boundaries, browser, other_chats, ...settingsChanges } = raw;
   const prose = {
@@ -435,7 +439,7 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
     store
       .prepare("UPDATE agents SET display_name = ?, avatar_shape = ?, avatar_hue = ?, charter_json = ?, updated_at = ? WHERE id = ?")
       .run(merged.displayName, merged.avatar.shape, merged.avatar.hue, JSON.stringify(stored), at, row.id);
-    noteNumbers(store, row.id, o.settings, next, at);
+    noteNumbers(store, row.id, o.settings, next, at, choices);
     appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: row.id, fields, by: "owner", ...confirmedOf(gains) }, at);
   });
   return done(fields);

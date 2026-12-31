@@ -2531,9 +2531,13 @@ export interface TokenLimitNotice extends TokenLimitRef {
   readonly limit: number;
   readonly used: number;
   readonly choice: TokenLimitChoice;
-  readonly working: boolean;
-  /** Something new waits for "Start now" or the next day. */
-  readonly waiting: boolean;
+  /**
+   * What is so now. `asks`: held at five times the number, with a card in Approvals. `stopped`: the owner ended that.
+   * `waits`: at its number, and the next one waits. `unreported`: a web task that ended with no report.
+   */
+  readonly state: "asks" | "stopped" | "waits" | "working" | "over" | "unreported";
+  /** Whether it starts by itself again; false for a playbook that is off. */
+  readonly on: boolean;
 }
 
 /** D327: a better number, counted by the kernel from the recorded uses. */

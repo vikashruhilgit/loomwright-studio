@@ -9,7 +9,7 @@ import { PlaybookAtLimit } from "../playbooks/PlaybookAtLimit";
 import { LimitMessages } from "./LimitMessages";
 
 const ok = <T,>(body: T): ApiResult<T> => ({ ok: true, status: 200, body }) as ApiResult<T>;
-const NOTICE = { id: 4, scope: "playbook", key: "3", name: "Evening wrap-up", at: "2026-12-31T18:00:00.000Z", today: true, limit: 50_000, used: 62_000, choice: "tell", working: false, waiting: false } as const;
+const NOTICE = { id: 4, scope: "playbook", key: "3", name: "Evening wrap-up", at: "2026-12-31T18:00:00.000Z", today: true, limit: 50_000, used: 62_000, choice: "tell", state: "over", on: true } as const;
 const BETTER = { scope: "playbook", key: "3", kind: "raise", name: "Evening wrap-up", number: 50_000, suggested: 80_000, per: "each", count: 7, well: 7, usual: 61_000, most: 68_000 } as const;
 const EMPTY: TokenLimitsResponse = { limits: [], notices: [], suggestion: null };
 
@@ -41,7 +41,7 @@ describe("the messages", () => {
   });
 
   it("OK puts it away; a waiting one offers Start now", async () => {
-    const { fake, sent } = kernel({ ...EMPTY, notices: [{ ...NOTICE, waiting: true }] });
+    const { fake, sent } = kernel({ ...EMPTY, notices: [{ ...NOTICE, state: "waits", choice: "wait" }] });
     render(<LimitMessages api={fake.bridge} refreshKey={0} />);
     fireEvent.click(within(await screen.findByTestId("limit-notice")).getByText("Start now"));
     await waitFor(() => expect(screen.queryByTestId("limit-notice")).toBeNull());
@@ -77,11 +77,13 @@ describe("the choice", () => {
   it("is saved for a playbook at once, and is not there without a number", async () => {
     const limit = { scope: "playbook", key: "3", name: "x", number: 50_000, choice: "wait", stop_at: null, learned: 0, learns_from: 5 } as const;
     const { fake, sent } = kernel({ ...EMPTY, limits: [limit] });
-    const { rerender } = render(<PlaybookAtLimit api={fake.bridge} id={3} number={50_000} />);
+    const { unmount } = render(<PlaybookAtLimit api={fake.bridge} id={3} number={50_000} />);
     fireEvent.click(await screen.findByLabelText("Tell me and go on"));
     await waitFor(() => expect(sent).toEqual([{ path: "/budget/limits/choice", body: { scope: "playbook", key: "3", choice: "tell" }, params: undefined }]));
-    rerender(<PlaybookAtLimit api={fake.bridge} id={3} number={null} />);
+    unmount();
+    const none = kernel({ ...EMPTY, limits: [{ ...limit, number: null, choice: "tell", learned: 2 }] });
+    render(<PlaybookAtLimit api={none.fake.bridge} id={3} number={null} />);
+    expect(await screen.findByText("No number yet. Studio learns it from the first 5 times (2 so far). Until then it doesn't stop at five times.")).toBeTruthy();
     expect(screen.queryByTestId("at-limit")).toBeNull();
-    expect(screen.getByText("No number yet. Studio learns it from the first 5 times.")).toBeTruthy();
   });
 });

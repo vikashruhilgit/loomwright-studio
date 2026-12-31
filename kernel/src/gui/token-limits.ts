@@ -13,7 +13,7 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { setTokenNumber } from "../agents/number-write.js";
 import { clockOf } from "../budget/internal.js";
 import { ENOUGH, everyLimit, openSuggestion, recordAnswer, usesOf } from "../budget/limit-suggestions.js";
-import { LIMIT_SCOPES, STOP_TIMES, allowedFrom, endedToday, goesOn, nameOf, numberOf, saveChoice, savedChoice, settleStops, startNow, usedToday } from "../budget/token-limits.js";
+import { LIMIT_SCOPES, STOP_TIMES, allowedFrom, endedToday, goesOn, nameOf, numberOf, openStop, saveChoice, savedChoice, settleStops, startNow, usedToday } from "../budget/token-limits.js";
 import type { LimitChoice, LimitOf, LimitScope } from "../budget/token-limits.js";
 import { syncMirror } from "../playbooks/drafts.js";
 import { setPlaybookTokenNumber } from "../playbooks/store.js";
@@ -31,29 +31,50 @@ interface NoticeRow {
   readonly used: number;
   readonly choice: LimitChoice;
   readonly at: string;
+  readonly closed_at: string | null;
 }
 
 const refusal = (status: number, error: string, message: string): ContributedRouteResponse => ({ status, body: { error, message } });
 
-/** The newest open message of each limit, a week back. */
-function noticesOf(store: Store, now: Date): NoticeRow[] {
-  const from = new Date(now.getTime() - NOTICES_FOR_DAYS * 24 * 60 * 60_000).toISOString();
-  return store.prepare<[string], NoticeRow>("SELECT * FROM token_limit_notices WHERE id IN (SELECT MAX(id) FROM token_limit_notices WHERE closed_at IS NULL AND at >= ? GROUP BY scope, key) ORDER BY id DESC").all(from);
+/**
+ * What is so now, whatever was when the number was reached. `asks`: held at five times, with a card in Approvals.
+ * `stopped`: the owner ended that. `waits`: at its number under `wait`. The last two have "Start now".
+ */
+type NoticeState = "asks" | "stopped" | "waits" | "working" | "over" | "unreported";
+
+function stateOf(store: Store, n: NoticeRow, today: string): NoticeState {
+  const stop = openStop(store, n);
+  if (n.scope === "browser") {
+    if (stop?.day === n.day) return "asks";
+    const status = store.prepare<[number], string>("SELECT status FROM browser_tasks WHERE id = ?").pluck().get(Number(n.day.slice(5)));
+    return status === "running" ? "working" : status === "done" ? "over" : "unreported";
+  }
+  if (stop !== undefined) return "asks";
+  if (n.day !== today) return "over";
+  if (endedToday(store, n, today)) return "stopped";
+  const number = numberOf(store, n) ?? null;
+  if (number !== null && !goesOn(store, n) && usedToday(store, n, today) >= allowedFrom(store, n, today) + number) return "waits";
+  const column = n.scope === "playbook" ? "playbook" : "agent";
+  return store.prepare<[string | number], number>(`SELECT 1 FROM sessions WHERE ${column} = ? AND status IN ('starting', 'running') LIMIT 1`).pluck().get(n.scope === "playbook" ? Number(n.key) : n.key) === undefined ? "over" : "working";
 }
 
-function noticeView(store: Store, n: NoticeRow, today: string): Record<string, unknown> {
-  const task = n.scope === "browser" ? store.prepare<[number], { status: string; tokens: number }>("SELECT status, tokens FROM browser_tasks WHERE id = ?").get(Number(n.day.slice(5))) : undefined;
-  const column = n.scope === "playbook" ? "playbook" : "agent";
-  const working =
-    n.scope === "browser"
-      ? task?.status === "running"
-      : n.day === today && store.prepare<[string | number], number>(`SELECT 1 FROM sessions WHERE ${column} = ? AND status IN ('starting', 'running') LIMIT 1`).pluck().get(n.scope === "playbook" ? Number(n.key) : n.key) !== undefined;
-  const number = numberOf(store, n) ?? null;
-  // Whether something new waits for "Start now".
-  const waiting = n.scope !== "browser" && n.day === today && (endedToday(store, n, today) || (number !== null && !goesOn(store, n) && usedToday(store, n, today) >= allowedFrom(store, n, today) + number));
+/** The newest message of each limit, a week back: the open ones, and one put away while "Start now" is still needed. */
+function noticesOf(store: Store, now: Date): (NoticeRow & { readonly state: NoticeState })[] {
+  const from = new Date(now.getTime() - NOTICES_FOR_DAYS * 24 * 60 * 60_000).toISOString();
+  const today = clockOf({ now: () => now }).dayOf(now);
+  return store
+    .prepare<[string], NoticeRow>("SELECT * FROM token_limit_notices WHERE id IN (SELECT MAX(id) FROM token_limit_notices WHERE at >= ? GROUP BY scope, key) ORDER BY id DESC")
+    .all(from)
+    .map((n) => ({ ...n, state: stateOf(store, n, today) }))
+    .filter((n) => n.closed_at === null || ((n.state === "stopped" || n.state === "waits") && numberOf(store, n) === n.limit_tokens));
+}
+
+function noticeView(store: Store, n: NoticeRow & { readonly state: NoticeState }, today: string): Record<string, unknown> {
+  const used = n.scope === "browser" ? (store.prepare<[number], number>("SELECT tokens FROM browser_tasks WHERE id = ?").pluck().get(Number(n.day.slice(5))) ?? 0) : usedToday(store, n, n.day);
   return {
-    id: n.id, scope: n.scope, key: n.key, name: nameOf(store, n), at: n.at, today: n.scope === "browser" || n.day === today, limit: n.limit_tokens,
-    used: Math.max(n.used, n.scope === "browser" ? (task?.tokens ?? 0) : usedToday(store, n, n.day)), choice: n.choice, working, waiting,
+    id: n.id, scope: n.scope, key: n.key, name: nameOf(store, n), at: n.at, today: n.scope === "browser" || n.day === today, limit: n.limit_tokens, used: Math.max(n.used, used), choice: n.choice, state: n.state,
+    // Whether it starts by itself again: a playbook that is off doesn't.
+    on: n.scope !== "playbook" || store.prepare<[number], number>("SELECT 1 FROM playbooks WHERE id = ? AND status = 'enabled' AND trigger_id IS NOT NULL").pluck().get(Number(n.key)) !== undefined,
   };
 }
 

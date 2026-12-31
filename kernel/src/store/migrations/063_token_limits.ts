@@ -8,8 +8,8 @@ import type { Migration } from "./types.js";
  *   before, so no saved limit changes by this migration.
  * - `token_limit_notices`: the quiet message that a number was reached, once per limit, day, number and allowance.
  * - `token_limit_allowances`: from how much use on a day (or in a browser task) the owner let the work go on.
- * - `token_limit_stops`: a stop at five times the number, one open per limit, and `token_limit_stop_sessions` whose work it holds.
- * - `session_live_usage`: what a session used since its last metered result, so a crash loses no count.
+ * - `token_limit_stops`: a stop at five times the number, one open per limit.
+ * - `session_live_usage`: what a session used on a day that no metered result holds, so a crash loses no count.
  * - `token_limit_answers`: the owner's answers to a suggested number.
  *
  * `scope` is `agent`, `playbook` or `browser` (one member's browser tasks); `key` is the agent's id or the playbook's.
@@ -63,15 +63,11 @@ export const tokenLimits: Migration = {
         closed_day   TEXT
       );
       CREATE UNIQUE INDEX IF NOT EXISTS token_limit_stops_one_open ON token_limit_stops (scope, key) WHERE status = 'open';
-      CREATE TABLE IF NOT EXISTS token_limit_stop_sessions (
-        stop_id    INTEGER NOT NULL,
-        session_id INTEGER NOT NULL,
-        PRIMARY KEY (stop_id, session_id)
-      );
       CREATE TABLE IF NOT EXISTS session_live_usage (
-        session_id INTEGER PRIMARY KEY,
+        session_id INTEGER NOT NULL,
         day        TEXT NOT NULL,
-        tokens     INTEGER NOT NULL
+        tokens     INTEGER NOT NULL,
+        PRIMARY KEY (session_id, day)
       );
       CREATE TABLE IF NOT EXISTS token_limit_answers (
         id        INTEGER PRIMARY KEY,

@@ -729,6 +729,8 @@ export function updatePlaybook(store: Store, params: UpdatePlaybookParams, now: 
       // Invariant 1: Wright only proposes; the owner's value is changed only by the owner.
       if (row[POLICY_COLUMNS[field].setBy] === OWNER) throw invalid(`${field}: the owner set this value; only the owner can change it`);
     }
+    // D327: a number the owner turned the playbook on with, or was asked about, is theirs. No session lifts its own stop by a higher one.
+    if (policy.has("token_limit") && policy.get("token_limit") !== row.token_limit_per_day && numberInForce(store, row.id, sessionId)) throw invalid("token_limit: this playbook's number is in use; only the owner can change it");
     const sets = new Map<string, ColumnValue>();
     const fields: PlaybookChangeField[] = [];
     if (name !== undefined && name !== row.name) {
@@ -776,6 +778,15 @@ export function updatePlaybook(store: Store, params: UpdatePlaybookParams, now: 
     }
     return writeVersion(store, row, sets, fields, WRIGHT, sessionId, at);
   });
+}
+
+function numberInForce(store: Store, id: number, sessionId: number | null): boolean {
+  const has = (sql: string, ...of: (number | string | null)[]): boolean => store.prepare<(number | string | null)[], number>(sql).pluck().get(...of) !== undefined;
+  return (
+    has("SELECT 1 FROM events WHERE kind = 'playbook_enabled' AND json_valid(payload_json) AND json_extract(payload_json, '$.playbook_id') = ? LIMIT 1", id) ||
+    has("SELECT 1 FROM token_limit_stops WHERE scope = 'playbook' AND key = ? LIMIT 1", String(id)) ||
+    has("SELECT 1 FROM sessions WHERE id = ? AND playbook = ?", sessionId, id)
+  );
 }
 
 /**

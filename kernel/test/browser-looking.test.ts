@@ -336,7 +336,7 @@ describe("at its number of tokens, when the owner is told and it goes on (D327)"
     const file = agentSettingsPath(kernel.store.dataDir, "wright");
     writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as object), limits: { tokens_per_day: 1_000 } }));
     const body = { scope: "agent", key: "wright", choice: "tell" };
-    for (const [method, path] of [["PUT", "/budget/limits/choice"], ["POST", "/budget/limits/suggestion"], ["POST", "/budget/limits/notices/1/start"], ["POST", "/budget/limits/notices/1/ok"]] as const) expect((await post(path, { [SESSION_MARKER_HEADER]: "1" }, body, method)).status, path).toBe(403);
+    for (const [method, path] of [["PUT", "/budget/limits/choice"], ["POST", "/budget/limits/suggestion"], ["POST", "/budget/limits/notices/1/start"], ["POST", "/budget/limits/notices/1/ok"], ["POST", "/playbooks/1/set"]] as const) expect((await post(path, { [SESSION_MARKER_HEADER]: "1" }, body, method)).status, path).toBe(403);
     const list = async (): Promise<{ limits: object[] }> => (await (await fetch(`${base}/budget/limits`, { headers: auth })).json()) as { limits: object[] };
     expect((await list()).limits).toContainEqual({ scope: "agent", key: "wright", name: "Wright", number: 1_000, choice: "wait", stop_at: null, learned: 0, learns_from: 5 });
     expect((await post("/budget/limits/choice", {}, body, "PUT")).status).toBe(200);

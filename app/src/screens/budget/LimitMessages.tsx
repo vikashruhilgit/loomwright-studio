@@ -10,7 +10,8 @@ import { countText } from "../../components/format";
 import { handOffComposerText } from "../chat/handoff";
 import { WRIGHT, navigate, threadHash } from "../chat/model";
 import { replyFailed } from "../schedules/model";
-import { type CardWords, noticeQuestion, noticeWords, suggestionQuestion, suggestionWords } from "./limit-words";
+import { type CardWords, canStart, noticeQuestion, noticeWords, suggestionQuestion, suggestionWords } from "./limit-words";
+import { budgetSectionFromHash } from "./model";
 import { send } from "./useUsage";
 
 /** Puts the question in Wright's message box. Nothing is sent until the owner sends it. */
@@ -57,6 +58,7 @@ export function LimitMessages({ api, refreshKey }: { readonly api: StudioBridge;
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const acted = useRef(false);
 
   const load = useCallback(() => {
     generation.current += 1;
@@ -77,15 +79,27 @@ export function LimitMessages({ api, refreshKey }: { readonly api: StudioBridge;
     void send(api, request).then((reply) => {
       setBusy(false);
       setRefused(reply.kind === "ok" ? null : replyFailed(reply, { action: "Answer a message about a token limit", request: `${request.method} ${request.path}`, undone: "nothing was changed", check: "Look at the number before you change it again." }));
-      // The card goes with its button.
-      heading.current?.focus();
+      acted.current = true;
       load();
     });
   };
 
   const notices = data?.notices ?? [];
   const suggestion = data?.suggestion ?? null;
-  if (notices.length === 0 && suggestion === null && unread === null && refused === null) return null;
+  const any = notices.length > 0 || suggestion !== null;
+  // A card goes with its button, so the keyboard goes to the heading, or to the next one when this was the last card.
+  useEffect(() => {
+    if (!acted.current) return;
+    acted.current = false;
+    (heading.current ?? document.getElementById("budget-day-h"))?.focus();
+  }, [data]);
+  // The Dock's way here can be faster than the read.
+  useEffect(() => {
+    if (!any || budgetSectionFromHash(window.location.hash) !== "messages") return;
+    heading.current?.scrollIntoView?.({ block: "start" });
+    heading.current?.focus({ preventScroll: true });
+  }, [any]);
+  if (!any && unread === null && refused === null) return null;
   const answer = (s: TokenLimitSuggestion, say: "set" | "keep"): void => act({ method: "POST", path: "/budget/limits/suggestion", body: { scope: s.scope, key: s.key, number: s.number, suggested: s.suggested, answer: say } });
   return (
     <section className="budget-blk" aria-labelledby="budget-messages-h" data-testid="limit-messages">
@@ -113,14 +127,22 @@ export function LimitMessages({ api, refreshKey }: { readonly api: StudioBridge;
           <article key={n.id} className="limit-card" data-testid="limit-notice">
             <Words words={noticeWords(n)} bar={n} />
             <div className="limit-card-actions">
-              {n.waiting ? (
+              {canStart(n) ? (
                 <Button size="row" variant="primary" disabled={busy} onClick={() => act({ method: "POST", path: "/budget/limits/notices/:id/start", params: { id: n.id } })}>
                   Start now
                 </Button>
               ) : null}
-              <Button size="row" variant={n.waiting ? "secondary" : "primary"} disabled={busy} onClick={() => act({ method: "POST", path: "/budget/limits/notices/:id/ok", params: { id: n.id } })}>
-                OK
-              </Button>
+              {n.state === "asks" ? (
+                <Button size="row" variant="primary" onClick={() => (window.location.hash = "#/approvals")}>
+                  Open Approvals
+                </Button>
+              ) : null}
+              {/* What waits keeps its message: it is where Start now is. */}
+              {canStart(n) || n.state === "asks" ? null : (
+                <Button size="row" variant="primary" disabled={busy} onClick={() => act({ method: "POST", path: "/budget/limits/notices/:id/ok", params: { id: n.id } })}>
+                  OK
+                </Button>
+              )}
               <Button size="row" onClick={() => ask(noticeQuestion(n))}>
                 Why so much?
               </Button>

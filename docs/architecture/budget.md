@@ -18,12 +18,12 @@ This page covers the per-agent limits (phase 4) and the per-playbook part (phase
 
 **The stop.**
 
-1. `countLive` adds up a running session's messages in `session_live_usage`. The `result` replaces that count with the metered one, so nothing counts twice.
+1. `countLive` adds up a running session's messages in `session_live_usage`. The `result` replaces that count with the metered one, so nothing counts twice. A turn that is cut off has no result and no later result holds it ([probe 29](../../probes/p29-usage-after-cut-turn.mjs)), so its count stays.
 2. The `PreToolUse` hook of every session asks `holdAtStop`. At five times the number, or the last Go on plus five times the number, it opens a row in `token_limit_stops` and files the card. The call waits there. It is not refused, so the model is told nothing and tries nothing else.
 3. Admission refuses starts **and resumes** of that limit with `limit_stop`. Their work is parked, not dropped.
-4. **Go on** writes an allowance and lets the held calls through. **Stop it** interrupts the held sessions, and new starts are refused with `limit_stop_ended` until the next day or Start now. A new number, or the other choice, closes the stop by itself. The next day closes a day's stop.
+4. **Go on** writes an allowance and lets the held calls through. **Stop it** interrupts the held sessions, and new starts are refused with `limit_stop_ended` until the next day or Start now. A new number, or the other choice, closes the stop by itself. A new day alone closes none: the work still waits, and the owner is still asked.
 
-Every step is one transaction or is found again from the rows, so a kernel that ends at any point comes back with the same stop, the same card and no second one. A session that was held when the kernel ended is resumed like any other once the owner lets it go on.
+Every step is one transaction or is found again from the rows, so a kernel that ends at any point comes back with the same stop, the same card and no second one. A chat turn that was cut off while its agent's stop was open stays open too, held or in the middle of an answer. **Go on** resumes that same session (`settleCutOff`, `kernel/src/brain/limit-stop.ts`) and its answer lands on that same message; **Stop it** ends the message with its reason. If the session can't be resumed the message says so, and nothing starts over. A playbook's run and a Loomwright run keep their own rules after a restart.
 
 **Suggestions.** `suggestionFor` reads what the playbook's runs, the member's days or the web tasks really used. `openSuggestion` picks at most one. `POST /budget/limits/suggestion` carries the numbers that were on the screen, and answers 409 when they are out of date.
 
@@ -34,7 +34,7 @@ Every step is one transaction or is found again from the rows, so a kernel that 
 | `POST /budget/limits/notices/:id/ok`, `…/start` | Puts a message away; lets it start again today |
 | `POST /budget/limits/suggestion` | Set or keep |
 
-A session is refused on every one of these but the GET. `GET /budget/usage` has `limit_messages`, their count, for the Dock.
+A session is refused on every one of these but the GET, and on `POST /playbooks/:id/set`, which writes values as the owner's. `kernel_playbook_update` refuses another `token_limit` once the owner turned that playbook on or was asked about its stop, and to a session of the playbook itself. Settings that can't be read lift no stop: the number last told that day counts. `GET /budget/usage` has `limit_messages`, their count, for the Dock.
 
 | Event | When |
 |---|---|

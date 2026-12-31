@@ -19,6 +19,7 @@
 // a browser task, a spoken yes) ever takes it for one.
 //
 // Imports only its siblings, the loop and SDK-free leaves: the `studio` CLI loads this module.
+import { waitsAtStop } from "../budget/token-limits.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { runStep } from "../loop/steps.js";
@@ -288,6 +289,8 @@ export function settleStranded(store: Store, now: Date, only?: number): number {
     )
     .all(only ?? null, only ?? null);
   for (const { id, session, status } of rows) {
+    // D327: the owner's answer at its token limit continues it, or ends it.
+    if (waitsAtStop(store, session)) continue;
     const row = getBrainMessage(store, id) as BrainMessageRow;
     if (status === "failed" && getMessageThread(store, id)?.continuation === "resumed" && endedConversationGone(store, session) && queueReplay(store, row, session, now)) continue;
     const reply = status === "completed" ? recordedReply(store, session) : undefined;

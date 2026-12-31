@@ -17,8 +17,7 @@
 import { existsSync } from "node:fs";
 import { agentSettingsPath, readAgentSettings } from "../agents/settings.js";
 import { LIMIT_STOP_CARD_SOURCE, OWNER, getApproval, requestApproval } from "../approvals/store.js";
-import { runLaunchOf } from "../automate/run-sessions.js";
-import { enqueueEvent } from "../loop/queue.js";
+import { settleCutOff } from "../brain/limit-stop.js";
 import { admissionRefusalPatterns } from "../sessions/types.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
@@ -60,6 +59,8 @@ export function saveChoice(store: Store, of: LimitOf, choice: LimitChoice, at: s
   store.transaction(() => {
     writeChoice(store, of, choice, at);
     appendEvent(store, "token_limit_choice_set", NO_REF, { scope: of.scope, key: of.key, name: nameOf(store, of), choice, by: "owner" }, at);
+    // What waited at the number doesn't have to any more.
+    if (choice === "tell") wakeHeldStarts(store, at);
   });
 }
 
@@ -70,7 +71,10 @@ export function saveChoice(store: Store, of: LimitOf, choice: LimitChoice, at: s
 export function numberSaved(store: Store, of: LimitOf, was: number | null | undefined, now: number | null | undefined, at: string): void {
   if ((now ?? null) === null) store.prepare("DELETE FROM token_limit_choices WHERE scope = ? AND key = ?").run(of.scope, of.key);
   else if ((was ?? null) === null) writeChoice(store, of, "tell", at);
-  if ((was ?? null) !== (now ?? null)) wakeHeldStarts(store, at, STOP_REASONS);
+  if ((was ?? null) === (now ?? null)) return;
+  wakeHeldStarts(store, at, STOP_REASONS);
+  // A message about the old number says nothing any more.
+  store.prepare("UPDATE token_limit_notices SET closed_at = ? WHERE scope = ? AND key = ? AND closed_at IS NULL").run(at, of.scope, of.key);
 }
 
 /** The number itself. `undefined`: it can't be read, or is damaged. */
@@ -93,46 +97,54 @@ export function nameOf(store: Store, of: LimitOf): string {
 
 // ---- What was used -----------------------------------------------------------------------------------------------
 
-/** The API calls counted since each session's last result: the SDK repeats one call's usage on each of its messages. */
-const calls = new WeakMap<Store, Map<number, Map<string, { spent: number; said: number }>>>();
+/** What each session was counted for since its last result, per API call (the SDK repeats one call's usage on each of its messages) and per day. */
+interface LiveCount {
+  readonly calls: Map<string, { spent: number; said: number }>;
+  readonly days: Map<string, number>;
+}
+const live = new WeakMap<Store, Map<number, LiveCount>>();
 
 /**
  * Counts a session's use while it works, since the budget counts only at a `result`. An answer's own length is reported
  * before it is complete, so what it says is estimated from its text (four bytes a token) when that is more. Hidden
- * thinking is missing until the result, which then replaces this count.
+ * thinking is missing until the result, which then replaces this count. A turn that is cut off has no result, and no
+ * later one holds it (probe p29), so its count stays.
  */
 export function countLive(store: Store, clock: Clock, session: number, message: unknown): void {
-  const m = message as { readonly type?: unknown; readonly message?: { readonly id?: unknown; readonly usage?: Readonly<Record<string, unknown>>; readonly content?: unknown } };
+  const m = message as { readonly type?: unknown; readonly subtype?: unknown; readonly message?: { readonly id?: unknown; readonly usage?: Readonly<Record<string, unknown>>; readonly content?: unknown } };
+  // A turn begins: what is still counted here is from one that was cut off.
+  if (m.type === "system" && m.subtype === "init") live.get(store)?.delete(session);
   if (m.type !== "assistant" || typeof m.message?.id !== "string" || m.message.usage === undefined) return;
   const { usage, id } = m.message;
   const of = (name: string): number => (typeof usage[name] === "number" && (usage[name] as number) > 0 ? Math.trunc(usage[name] as number) : 0);
-  let sessions = calls.get(store);
-  if (sessions === undefined) calls.set(store, (sessions = new Map()));
+  let sessions = live.get(store);
+  if (sessions === undefined) live.set(store, (sessions = new Map()));
   let mine = sessions.get(session);
-  if (mine === undefined) sessions.set(session, (mine = new Map()));
-  const before = mine.get(id) ?? { spent: 0, said: 0 };
+  if (mine === undefined) sessions.set(session, (mine = { calls: new Map(), days: new Map() }));
+  const before = mine.calls.get(id) ?? { spent: 0, said: 0 };
   const said = before.said + Math.ceil(Buffer.byteLength(JSON.stringify(m.message.content ?? "")) / 4);
   const spent = Math.max(before.spent, of("input_tokens") + of("cache_creation_input_tokens") + Math.max(of("output_tokens"), said));
-  mine.set(id, { spent, said });
+  mine.calls.set(id, { spent, said });
   const more = spent - before.spent;
   if (more <= 0) return;
-  store
-    .prepare("INSERT INTO session_live_usage (session_id, day, tokens) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET tokens = tokens + excluded.tokens, day = excluded.day")
-    .run(session, clock.dayOf(clock.now()), more);
+  const day = clock.dayOf(clock.now());
+  store.prepare("INSERT INTO session_live_usage (session_id, day, tokens) VALUES (?, ?, ?) ON CONFLICT (session_id, day) DO UPDATE SET tokens = tokens + excluded.tokens").run(session, day, more);
+  mine.days.set(day, (mine.days.get(day) ?? 0) + more);
 }
 
-/** The result that was just metered holds it all. In the meter's transaction. */
+/** The result that was just metered holds what this turn was counted for. In the meter's transaction. */
 export function liveMetered(store: Store, session: number): void {
-  store.prepare("DELETE FROM session_live_usage WHERE session_id = ?").run(session);
-  calls.get(store)?.delete(session);
+  for (const [day, tokens] of live.get(store)?.get(session)?.days ?? []) store.prepare("UPDATE session_live_usage SET tokens = MAX(0, tokens - ?) WHERE session_id = ? AND day = ?").run(tokens, session, day);
+  store.prepare("DELETE FROM session_live_usage WHERE session_id = ? AND tokens = 0").run(session);
+  live.get(store)?.delete(session);
 }
 
 /** Used today, with what the sessions at work haven't been metered for yet. Not for a browser task, which counts itself. */
 export function usedToday(store: Store, of: LimitOf, day: string): number {
   const column = of.scope === "playbook" ? "playbook" : "agent";
   const key = of.scope === "playbook" ? Number(of.key) : of.key;
-  const live = store.prepare<[string, string | number], number>(`SELECT COALESCE(SUM(l.tokens), 0) FROM session_live_usage l JOIN sessions s ON s.id = l.session_id WHERE l.day = ? AND s.${column} = ?`).pluck().get(day, key) ?? 0;
-  return live + (of.scope === "playbook" ? playbookCountedTokens(store, Number(of.key), day) : agentCountedTokens(store, of.key, day));
+  const unmetered = store.prepare<[string, string | number], number>(`SELECT COALESCE(SUM(l.tokens), 0) FROM session_live_usage l JOIN sessions s ON s.id = l.session_id WHERE l.day = ? AND s.${column} = ?`).pluck().get(day, key) ?? 0;
+  return unmetered + (of.scope === "playbook" ? playbookCountedTokens(store, Number(of.key), day) : agentCountedTokens(store, of.key, day));
 }
 
 /** From how much use on `day` the number counts: 0, or what was used when the owner let it go on. */
@@ -215,7 +227,9 @@ function close(store: Store, stop: StopRow, status: Exclude<StopRow["status"], "
   }
   appendEvent(store, "token_limit_stop_closed", NO_REF, { scope: stop.scope, key: stop.key, name: nameOf(store, stop), outcome: status, approval_id: stop.approval_id }, at);
   wakeHeldStarts(store, at);
-  if (status !== "ended" && status !== "over") goOnAfterRestart(store, stop, now);
+  // "Start now" is on that day's message, so there is one.
+  if (status === "ended" && stop.scope !== "browser") noteReached(store, { of: stop, day, limit: stop.limit_tokens, used: usedToday(store, stop, day), choice: "tell", session: null }, at);
+  if (stop.scope === "agent") settleCutOff(store, { id: stop.id, agent: stop.key, openedAt: stop.opened_at }, status !== "ended", now);
 }
 
 /** Starts parked at a limit are asked about again on the loop's next pass. One that is still refused parks again. */
@@ -224,25 +238,6 @@ export function wakeHeldStarts(store: Store, at: string, reasons: readonly strin
   for (const reason of reasons) {
     const [withTime, without] = admissionRefusalPatterns(reason);
     store.prepare("UPDATE event_queue SET not_before = ? WHERE status = 'pending' AND not_before > ? AND (last_error LIKE ? OR last_error LIKE ?)").run(at, at, withTime, without);
-  }
-}
-
-/**
- * A held session that a restart cut off goes on by a message to its agent, which resumes it. Not a playbook's run or a
- * Loomwright run: those carry on, or say that they ended, by their own rules.
- */
-function goOnAfterRestart(store: Store, stop: StopRow, now: Date): void {
-  const cut = store
-    .prepare<[number], { id: number; agent: string }>(
-      `SELECT s.id, s.agent FROM token_limit_stop_sessions h JOIN sessions s ON s.id = h.session_id
-        WHERE h.stop_id = ? AND s.status = 'interrupted' AND s.agent IS NOT NULL AND s.playbook IS NULL
-          AND NOT EXISTS (SELECT 1 FROM browser_tasks b WHERE b.session_id = s.id)
-          AND s.id = (SELECT MAX(x.id) FROM sessions x WHERE x.agent = s.agent)`,
-    )
-    .all(stop.id);
-  for (const s of cut) {
-    if (runLaunchOf(store, s.id) !== undefined) continue;
-    enqueueEvent(store, { kind: "message", payload: { agent: s.agent, text: "The owner let the work go on. Studio had stopped in between: carry on from where you were cut off." }, sourceRef: `token-limit-stop:${stop.id}` }, now);
   }
 }
 
@@ -292,13 +287,10 @@ export function settleStops(store: Store, clock: Clock): void {
 
 /** Whether the owner ended a stop of this limit today, and neither let it start again nor changed its number since. */
 export function endedToday(store: Store, of: LimitOf, day: string): boolean {
-  const ended = store.prepare<[string, string, string], { closed_at: string; limit_tokens: number }>("SELECT closed_at, limit_tokens FROM token_limit_stops WHERE scope = ? AND key = ? AND status = 'ended' AND closed_day = ? ORDER BY id DESC LIMIT 1").get(of.scope, of.key, day);
+  const ended = store.prepare<[string, string, string], number>("SELECT limit_tokens FROM token_limit_stops WHERE scope = ? AND key = ? AND status = 'ended' AND closed_day = ? ORDER BY id DESC LIMIT 1").pluck().get(of.scope, of.key, day);
   if (ended === undefined) return false;
   const number = numberOf(store, of);
-  if (number !== undefined && number !== ended.limit_tokens) return false;
-  const at = ended.closed_at;
-  const freed = store.prepare<[string, string, string], string>("SELECT at FROM token_limit_allowances WHERE scope = ? AND key = ? AND day = ?").pluck().get(of.scope, of.key, day);
-  return freed === undefined || freed < at;
+  return number === undefined || number === ended;
 }
 
 export interface LimitStopRefusal {
@@ -356,14 +348,16 @@ function coveringStop(deps: HoldDeps, session: number, browser: BrowserUse | und
   const now = clock.now();
   const at = now.toISOString();
   const today = clock.dayOf(now);
+  // Settings that can't be read right now lift no stop: the number last told today counts.
+  const numberFor = (of: LimitOf): number | null | undefined => numberOf(store, of) ?? (numberOf(store, of) === null ? null : store.prepare<[string, string, string], number>("SELECT limit_tokens FROM token_limit_notices WHERE scope = ? AND key = ? AND day = ? ORDER BY id DESC LIMIT 1").pluck().get(of.scope, of.key, today));
   const each: { of: LimitOf; day: string; used: () => number; limit: number | null | undefined; tell: boolean }[] = [];
   if (row.agent !== null) {
     const of = { scope: "agent", key: row.agent } as const;
-    each.push({ of, day: today, used: () => usedToday(store, of, today), limit: numberOf(store, of), tell: goesOn(store, of) });
+    each.push({ of, day: today, used: () => usedToday(store, of, today), limit: numberFor(of), tell: goesOn(store, of) });
   }
   if (row.playbook !== null) {
     const of = { scope: "playbook", key: String(row.playbook) } as const;
-    each.push({ of, day: today, used: () => usedToday(store, of, today), limit: numberOf(store, of), tell: goesOn(store, of) });
+    each.push({ of, day: today, used: () => usedToday(store, of, today), limit: numberFor(of), tell: goesOn(store, of) });
   }
   if (browser !== undefined) each.push({ of: { scope: "browser", key: browser.agent }, day: `task:${browser.task}`, used: () => browser.tokens, limit: browser.limit, tell: browser.goesOn });
   for (const { of, day, used, limit, tell } of each) {
@@ -399,7 +393,6 @@ export async function holdAtStop(deps: HoldDeps, session: number, tool: string, 
         held = true;
         deps.browserHeld?.(session, true);
       }
-      store.prepare("INSERT OR IGNORE INTO token_limit_stop_sessions (stop_id, session_id) VALUES (?, ?)").run(stop.id, session);
       if (waited >= HOLD_MAX_MS) return "again";
       await wait(POLL_MS);
       waited += POLL_MS;
@@ -418,6 +411,7 @@ export function startNow(store: Store, clock: Clock, of: LimitOf): void {
   const day = clock.dayOf(now);
   store.transaction(() => {
     allow(store, of, day, usedToday(store, of, day), at);
+    store.prepare("UPDATE token_limit_stops SET status = 'went_on' WHERE scope = ? AND key = ? AND status = 'ended' AND closed_day = ?").run(of.scope, of.key, day);
     store.prepare("UPDATE token_limit_notices SET closed_at = ? WHERE scope = ? AND key = ? AND closed_at IS NULL").run(at, of.scope, of.key);
     appendEvent(store, "token_limit_let_on", NO_REF, { scope: of.scope, key: of.key, name: nameOf(store, of), day, by: "owner" }, at);
     wakeHeldStarts(store, at);
@@ -426,3 +420,7 @@ export function startNow(store: Store, clock: Clock, of: LimitOf): void {
 
 /** The owner's writes here, all refused to a kernel-started session. */
 export const isTokenLimitWrite = (method: string | undefined, path: string): boolean => method !== undefined && method !== "GET" && method !== "HEAD" && /^\/budget\/limits(\/|$)/.test(path);
+
+/** Whether a cut-off session waits for the owner's answer, so its message is not over. */
+export const waitsAtStop = (store: Store, session: number): boolean =>
+  store.prepare<[number], number>("SELECT 1 FROM sessions s JOIN token_limit_stops t ON t.scope = 'agent' AND t.key = s.agent AND t.status = 'open' WHERE s.id = ? AND s.status IN ('interrupted', 'orphaned') AND s.playbook IS NULL AND s.updated_at >= t.opened_at").pluck().get(session) !== undefined;

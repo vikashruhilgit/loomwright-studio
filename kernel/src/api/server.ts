@@ -23,6 +23,7 @@ import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf 
 import { isRunQueueWrite } from "../automate/run-queue.js";
 import { isLaneWatchdogWrite } from "../loomwright/lane-watchdog.js";
 import { isTokenLimitWrite } from "../budget/token-limits.js";
+import { isPlaybookSet } from "../playbooks/drafts.js";
 import { isUsageChecksWrite } from "../budget/usage-checks.js";
 import { isCapReadWrite } from "../budget/cap-read.js";
 import { isWakeStopWrite } from "../loomwright/wake-stop.js";
@@ -869,6 +870,11 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D327: a session never lets itself go on past a limit, changes what one does, or takes a suggested number.
       req.resume();
       send(res, 403, { error: "session_refused", message: "a token limit is the owner's: a session can't change it, what it does or its stop" });
+      return;
+    }
+    if (isPlaybookSet(req.method, path) && seenClientOf(req.headers) === "session") {
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a playbook's values set here are the owner's: a session can't set them (kernel_playbook_update proposes one)" });
       return;
     }
     if (isCapReadWrite(req.method, path) && seenClientOf(req.headers) === "session") {

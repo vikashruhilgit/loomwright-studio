@@ -10,11 +10,19 @@ export interface CardWords {
 export function noticeWords(n: TokenLimitNotice): CardWords {
   const where = n.scope === "browser" ? "for one task" : n.today ? "today" : `on ${dateText(new Date(n.at), { month: "short", day: "numeric" })}`;
   const used = `Used ${countText(n.used)} ${where}.`;
-  if (n.waiting) return { title: `${n.name} reached its number`, lines: [n.working ? "It finishes what it is doing, and nothing is lost." : "It finished, and nothing was lost.", `${used} The next one starts when you say so, or the next day.`] };
-  if (n.scope === "browser") return { title: `${n.name} used more than usual`, lines: [n.working ? "It is still working." : "It ended, and what it read is kept.", used] };
-  const again = n.scope === "playbook" ? "It will run again as always." : "It goes on as always.";
-  return { title: `${n.name} used more than usual`, lines: [n.working ? "It is still working, and nothing was lost." : n.scope === "playbook" ? "It finished, and nothing was lost." : "Nothing was stopped or lost.", `${used} ${again}`] };
+  const more = `${n.name} used more than usual`;
+  if (n.state === "asks") return { title: `${n.name} used five times its number`, lines: ["The work waits for your answer in Approvals, and nothing is lost.", used] };
+  if (n.state === "stopped") return { title: `You stopped ${n.name} for today`, lines: ["It starts again when you say so, or the next day.", used] };
+  if (n.state === "waits") return { title: `${n.name} reached its number`, lines: ["It finishes what it is doing, and nothing is lost.", `${used} The next one starts when you say so, or the next day.`] };
+  if (n.state === "unreported") return { title: more, lines: ["It ended without a report.", used] };
+  if (n.scope === "browser") return { title: more, lines: [n.state === "working" ? "It is still working." : "It finished, and nothing was lost.", used] };
+  if (n.state === "over" && n.choice === "wait") return { title: `${n.name} reached its number`, lines: ["Nothing new started until the next day.", used] };
+  const again = n.scope === "agent" ? "It goes on as always." : n.on ? "It will run again as always." : "";
+  return { title: more, lines: [n.state === "working" ? "It is still working, and nothing was lost." : n.scope === "playbook" ? "It finished, and nothing was lost." : "Nothing was stopped or lost.", `${used} ${again}`.trim()] };
 }
+
+/** Whether something waits for "Start now". */
+export const canStart = (n: TokenLimitNotice): boolean => n.state === "stopped" || n.state === "waits";
 
 export function suggestionWords(s: TokenLimitSuggestion): CardWords {
   const times = (n: number): string => `${n} ${n === 1 ? "time" : "times"}`;
