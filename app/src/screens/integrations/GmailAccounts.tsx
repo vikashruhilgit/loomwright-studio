@@ -142,6 +142,9 @@ export function GmailPane(props: GmailPaneProps) {
     const added = before === undefined ? undefined : ids.split(",").find((id) => id !== "" && !before.includes(id));
     if (added === undefined) return;
     if (accounts.some((row) => String(keyOf(row)) === added)) resetSetup();
+    // The owner is setting up another address by now: that page, and what is typed there, stays.
+    const typing = open === "yahoo" ? yahoo.steps.address.trim().toLowerCase() : "";
+    if (typing !== "" && all.find((row) => String(keyOf(row)) === added)?.account_address?.toLowerCase() !== typing) return;
     go(Number(added));
     // `accounts` is as old as `ids`.
   }, [ids, props.hasData, go, resetSetup]);

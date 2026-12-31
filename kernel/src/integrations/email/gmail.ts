@@ -132,9 +132,10 @@ export type EmailSendResult =
  * would not give the draft and named no passing reason: it holds more than text,
  * or is gone, or something Studio can't tell. `search_words`: a search with words
  * the service can't look for. `already_sent`: that draft was sent, or it isn't known yet whether it was. `reply_address`: an
- * answer to that email would go to an address Studio can't write to. The rest are the MCP client's.
+ * answer to that email would go to an address Studio can't write to. `too_many_folders`:
+ * not found, and not every folder was looked in. The rest are the MCP client's.
  */
-export type EmailFailureCode = "refused" | "unreadable" | "not_plain" | "search_words" | "unauthorized" | "unreachable" | "timeout" | "protocol" | "refused_url" | "already_sent" | "reply_address";
+export type EmailFailureCode = "refused" | "unreadable" | "not_plain" | "search_words" | "unauthorized" | "unreachable" | "timeout" | "protocol" | "refused_url" | "already_sent" | "reply_address" | "too_many_folders";
 
 export class EmailServiceError extends Error {
   readonly code: EmailFailureCode;

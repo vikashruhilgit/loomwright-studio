@@ -190,7 +190,9 @@ describe("setting up Yahoo", () => {
     state.rows = [gmail, yahoo];
     await act(async () => answer.resolve(ok({ connection: yahoo, renewed: false })));
     expect(screen.getByTestId(IDS.gmailFor).textContent).toContain("second@example.org");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     expect((screen.getByTestId(IDS.yahooPassword) as HTMLInputElement).value).toBe("anothersecretpw");
+    expect(screen.getByTestId(IDS.gmailFor).textContent).toContain("second@example.org");
   });
 
   it.each([

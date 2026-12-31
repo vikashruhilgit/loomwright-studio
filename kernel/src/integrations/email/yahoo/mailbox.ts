@@ -177,15 +177,15 @@ export class Mailbox {
       if (more && uids.length === 0) throw new EmailServiceError("timeout");
     }
     // Folders were left out: it may be in one of those.
-    throw new EmailServiceError(tooMany ? "timeout" : "refused");
+    throw new EmailServiceError(tooMany ? "too_many_folders" : "refused");
   }
 
   async readMessage(id: string): Promise<EmailMessage> {
     return this.#read(await this.#locate(id));
   }
 
-  /** A whole conversation, oldest first, the newest 50 emails of it. `incomplete`: Studio couldn't look everywhere for it. */
-  async readConversation(thread: string): Promise<{ readonly messages: readonly EmailMessage[]; readonly total: number; readonly incomplete: boolean }> {
+  /** A whole conversation, oldest first, the newest 50 emails of it. The text of those in `skip` isn't asked for; `reading` hears whose is next. `incomplete`: Studio couldn't look everywhere for it. */
+  async readConversation(thread: string, skip: ReadonlySet<string> = new Set(), reading: (id: string) => void = () => undefined): Promise<{ readonly messages: readonly EmailMessage[]; readonly total: number; readonly incomplete: boolean }> {
     if (thread.startsWith(ALONE)) return { messages: [await this.readMessage(thread.slice(ALONE.length))], total: 1, incomplete: false };
     const { found, more, unlooked } = await this.search({ threadId: thread }, 100);
     let heads = [...found];
@@ -206,6 +206,12 @@ export class Mailbox {
         incomplete = true;
         break;
       }
+      if (skip.has(head.id)) {
+        incomplete = true;
+        messages.unshift({ ...messageOf(head), body: "[Studio could not read this email]" });
+        continue;
+      }
+      reading(head.id);
       if (open !== head.path) await this.#open(head.path);
       open = head.path;
       messages.unshift(await this.#read(head));
@@ -355,7 +361,7 @@ function outlineOf(root: MessageStructureObject | undefined): Outline {
     const { node, depth } = queue.shift() as (typeof queue)[number];
     const type = node.type.toLowerCase();
     if (node.childNodes !== undefined && type.startsWith("multipart/")) {
-      if (depth < 20) queue.unshift(...node.childNodes.slice(0, 500).map((child) => ({ node: child, depth: depth + 1 })));
+      if (depth < 20) queue.unshift(...node.childNodes.slice(0, 501).map((child) => ({ node: child, depth: depth + 1 })));
       continue;
     }
     const name = node.dispositionParameters?.["filename"] ?? node.parameters?.["name"];
@@ -365,6 +371,7 @@ function outlineOf(root: MessageStructureObject | undefined): Outline {
     else if (!attached && type === "text/html") html.push(part);
     else if (attached || !type.startsWith("text/")) files.push(name ?? "(no name)");
   }
+  if (queue.length > 0) files.push("(and more that Studio did not look at)");
   return { plain, html, files, simple: root !== undefined && root.childNodes === undefined && plain.length === 1 };
 }
 

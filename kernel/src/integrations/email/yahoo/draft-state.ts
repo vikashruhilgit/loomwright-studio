@@ -8,11 +8,17 @@ export type YahooDraftState = "open" | "sending" | "sent" | "tidied";
 export const yahooDraftState = (store: Store, mailbox: string, id: string): YahooDraftState | undefined =>
   store.prepare<[string, string], YahooDraftState>("SELECT state FROM yahoo_drafts WHERE draft_id = ? AND mailbox = ?").pluck().get(id, mailbox.toLowerCase());
 
-/** Move a draft on. One that was sent never goes back. */
-export function setYahooDraftState(store: Store, mailbox: string, id: string, state: YahooDraftState): void {
+/** Move a draft on. One that was sent never goes back. `at`: the moment, when it is handed over now. */
+export function setYahooDraftState(store: Store, mailbox: string, id: string, state: YahooDraftState, at?: Date): void {
   const from = state === "open" ? "state = 'sending'" : state === "tidied" ? "state = 'sent'" : "state IN ('open', 'sending')";
-  store.prepare(`UPDATE yahoo_drafts SET state = ? WHERE draft_id = ? AND mailbox = ? AND ${from}`).run(state, id, mailbox.toLowerCase());
+  store.prepare(`UPDATE yahoo_drafts SET state = ?, handed_at = coalesce(?, handed_at) WHERE draft_id = ? AND mailbox = ? AND ${from}`).run(state, at?.toISOString() ?? null, id, mailbox.toLowerCase());
 }
 
 /** The drafts of sent emails that are still in Drafts, as far as Studio knows. */
 export const untidiedYahooDrafts = (store: Store): readonly { readonly draft_id: string; readonly mailbox: string }[] => store.prepare<[], { draft_id: string; mailbox: string }>("SELECT draft_id, mailbox FROM yahoo_drafts WHERE state = 'sent'").all();
+
+/** When the draft was handed over, for the date of the copy in Sent. */
+export function yahooHandedAt(store: Store, mailbox: string, id: string): Date | undefined {
+  const at = store.prepare<[string, string], string | null>("SELECT handed_at FROM yahoo_drafts WHERE draft_id = ? AND mailbox = ?").pluck().get(id, mailbox.toLowerCase());
+  return typeof at === "string" ? new Date(at) : undefined;
+}

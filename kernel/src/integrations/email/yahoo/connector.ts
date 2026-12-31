@@ -204,6 +204,9 @@ export function createYahooConnector(deps: YahooConnectorDeps = {}): YahooConnec
           const code = err instanceof EmailServiceError ? err.code : "protocol";
           return failure(code === "unauthorized" ? "password_refused" : code === "refused" ? "yahoo_refused" : code === "protocol" ? "yahoo_unsupported" : "yahoo_unreachable");
         }
+        // The sign-in took a while: Gmail may have connected the same address meanwhile.
+        const meanwhile = mailAccountRow(store, address);
+        if (meanwhile !== undefined && meanwhile.kind !== "yahoo") return failure("already_connected");
         const before = named ?? held ?? mailRows(store).find((r) => r.kind === "yahoo" && !isSignedIn(r) && r.former_address?.toLowerCase() === address.toLowerCase());
         const slot = before?.slot ?? newSlot();
         const service = yahooKeychainService(slot);

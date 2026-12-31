@@ -16,7 +16,7 @@ import { EmailServiceError } from "../gmail.js";
 import type { EmailConversation, EmailDraft, EmailDraftFields, EmailMessage, EmailSendReason, EmailSendResult, EmailService } from "../gmail.js";
 import { composeEmail, messageIds, newMessageId } from "./compose.js";
 import type { OutgoingEmail } from "./compose.js";
-import { yahooDraftState } from "./draft-state.js";
+import { yahooDraftState, yahooHandedAt } from "./draft-state.js";
 import { MAILBOX_TIMES, messageOf, withMailbox } from "./mailbox.js";
 import type { DraftFound, Head, Mailbox, MailboxTimes } from "./mailbox.js";
 import { yahooQuery } from "./search-words.js";
@@ -115,7 +115,23 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
       return { conversations: conversations.slice(0, limit), more: more || conversations.length > limit, ...(unlooked ? { unlooked: true } : {}) };
     },
     async readConversation(threadId) {
-      const { messages, total, incomplete } = await open((m) => m.readConversation(threadId));
+      // One email nobody can read, as one made of tens of thousands of parts, takes the connection with it: the others are read without it.
+      const skip = new Set<string>();
+      let at: string | undefined;
+      const readOnce = (): ReturnType<Mailbox["readConversation"]> => open((m) => m.readConversation(threadId, skip, (id) => void (at = id)));
+      const read = async (): ReturnType<Mailbox["readConversation"]> => {
+        for (;;) {
+          at = undefined;
+          try {
+            return await readOnce();
+          } catch (err) {
+            const code = err instanceof EmailServiceError ? err.code : "protocol";
+            if (at === undefined || skip.has(at) || skip.size >= 3 || (code !== "unreachable" && code !== "protocol")) throw err;
+            skip.add(at);
+          }
+        }
+      };
+      const { messages, total, incomplete } = await read();
       return { thread_id: threadId, messages_total: total, messages, ...(incomplete ? { incomplete: true } : {}) };
     },
     readMessage: (messageId) => open((m) => m.readMessage(messageId)),
@@ -158,7 +174,7 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
         // Two changes at once: the later one finds the number changed, and takes its own version back.
         const mine = store.prepare("UPDATE yahoo_drafts SET email_id = ? WHERE draft_id = ? AND mailbox = ? AND email_id = ? AND state = 'open'").run(saved, draftId, mailbox, number).changes === 1;
         const gone = await m.removeDraft(mine ? number : saved).catch(() => false);
-        if (!mine) throw new EmailServiceError("refused");
+        if (!mine) throw new EmailServiceError(yahooDraftState(store, mailbox, draftId) === "open" ? "refused" : "already_sent");
         return { draft_id: draftId, ...(gone ? {} : { old_left: true }) };
       }),
     readDraft: (draftId) =>
@@ -211,9 +227,9 @@ export function yahooService(store: Store, login: YahooLogin, deps: YahooDeps = 
         }
         if (!copy) {
           const { email } = await draftOf(m, draftId);
-          await m.addToSent(composeEmail({ ...email, from: login.address, messageId: found.messageId, inReplyTo: found.inReplyTo, references: messageIds(found.references) }, { bcc: false, date: now() }));
+          await m.addToSent(composeEmail({ ...email, from: login.address, messageId: found.messageId, inReplyTo: found.inReplyTo, references: messageIds(found.references) }, { bcc: false, date: yahooHandedAt(store, mailbox, draftId) ?? now() }));
         }
-        await m.removeDraft(number);
+        if (!(await m.removeDraft(number))) throw new EmailServiceError("refused");
       }),
   };
 }

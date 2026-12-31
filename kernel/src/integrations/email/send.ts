@@ -63,8 +63,8 @@ export const EMAIL_SEND_STARTED = "email_send_started";
 /** Why a card asks about an email the owner already answered once. */
 export type EmailCardNote = "changed" | "not_reached" | "asked_again";
 
-/** Why nobody knows how a send ended. `answer`: Gmail answered, but not with a yes or a no. `error`: it reported an error with no code, and the draft is still there. A code here means Google was slow or failing, and the send may still finish. `stopped`: Studio did not see the end. `internal`: Studio failed after it asked Gmail. */
-export type EmailUnknownWhy = "dropped" | "timeout" | "answer" | "error" | "stopped" | "internal";
+/** Why nobody knows how a send ended. `answer`: Gmail answered, but not with a yes or a no. `error`: it reported an error with no code, and the draft is still there. A code here means Google was slow or failing, and the send may still finish. `stopped`: Studio did not see the end. `internal`: Studio failed after it asked Gmail. `not_looked`: the owner says it wasn't sent, and Studio couldn't look in Sent (Yahoo). */
+export type EmailUnknownWhy = "dropped" | "timeout" | "answer" | "error" | "stopped" | "internal" | "not_looked";
 
 const UNKNOWN_WORDS: Readonly<Record<EmailUnknownWhy, string>> = Object.freeze({
   dropped: "The connection dropped while sending.",
@@ -74,6 +74,7 @@ const UNKNOWN_WORDS: Readonly<Record<EmailUnknownWhy, string>> = Object.freeze({
   error: "Gmail reported an error, and the draft is still in your Drafts folder, so the email was probably not sent.",
   stopped: "Studio stopped before it saw how the sending ended.",
   internal: "Something failed inside Studio while it was sending.",
+  not_looked: "Studio couldn't look in your Sent folder just now, so nothing was sent again.",
 });
 
 /** The service of a card's mailbox, by name. The texts below that name none of Google's own steps say it in place of `{mail}`. */
@@ -287,6 +288,7 @@ export function askToSend(store: Store, ask: { readonly agent: string | null; re
     };
     const asked = open.find((r) => r.status === "pending" && isOwn(cardOf(r)) && same(cardOf(r).email, ask.email));
     if (asked !== undefined) return { ok: true, approval_id: asked.id, already: true };
+    if (state === "sending") return { ok: false, why: "Studio can't tell whether it was already sent. Tell the owner, and do not make the same email again by yourself" };
     return { ok: true, approval_id: fileCard(store, ask.agent, { stage: "send", mailbox: ask.mailbox, account: ask.account, draft_id: ask.draftId, asked_session: ask.session, email: ask.email }, now), already: false };
   });
 }
@@ -330,8 +332,14 @@ function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: str
       now.toISOString(),
     );
     // Written down with the card, so that no stop in between can have it offered and sent once more.
-    if (isYahoo(cardOf(row)) && outcome !== "unknown") setYahooDraftState(store, cardOf(row).mailbox, cardOf(row).draft_id, outcome === "sent" || outcome === "owner_says_sent" ? "sent" : "open");
-    const tell = more.unclear === true ? UNCLEAR_TELL : TELL[outcome];
+    if (isYahoo(cardOf(row))) {
+      const went = outcome === "sent" || outcome === "owner_says_sent";
+      // Once nobody knew, only a look in Sent that found nothing (`asked_again`) opens the draft again.
+      const stays = outcome === "unknown" || (cardOf(row).stage === "unknown" && outcome !== "asked_again");
+      if (went || !stays) setYahooDraftState(store, cardOf(row).mailbox, cardOf(row).draft_id, went ? "sent" : "open");
+    }
+    const doubt = cardOf(row).stage === "unknown" && outcome === "refused";
+    const tell = more.unclear === true ? UNCLEAR_TELL : doubt ? "Studio can't tell whether it was sent. Do not make the same email again by yourself." : TELL[outcome];
     if (next !== undefined || tell === undefined) return;
     const { draft_id: draft } = cardOf(row);
     enqueueEvent(store, { kind: "message", payload: { text: `approval ${row.id}, the email in draft ${draft}: ${tell}${outcome === "refused" ? ` ${text}` : ""}`, agent: row.requesting_agent, approval_id: row.id }, sourceRef: `approval:${row.id}` }, now);
@@ -354,8 +362,8 @@ export interface EmailSenderDeps {
 
 type Opened = { readonly ok: true; readonly mail: EmailService; readonly needs: SendPermissionNeed | undefined } | { readonly ok: false; readonly none: NoAccount } | { readonly ok: false; readonly none?: undefined; readonly reason: EmailSendReason };
 
-const TIDY_TRIES = 6;
-const TIDY_AGAIN_MS = 10 * 60_000;
+/** The wait before the tidying is tried again: ten minutes, then twice as long each time, up to a day. It never stops: an unsent-looking draft of a sent email invites a second send at Yahoo. */
+const tidyWaitMs = (tries: number): number => Math.min(10 * 60_000 * 2 ** (tries - 1), 86_400_000);
 
 /**
  * Moves each email card one step on. The service is never awaited on the
@@ -410,24 +418,27 @@ export class EmailSender {
 
   /** After a Yahoo send: the copy in Sent and the draft away. It changes nothing about the sending, so a failure is tried again later, also after a restart. */
   #tidy(store: Store, now: () => Date): void {
+    // One at a time: each is a sign-in at Yahoo.
+    if ([...this.#tidying.values()].some((t) => t.work !== undefined)) return;
     for (const { draft_id: id, mailbox } of sinceWrite(store, "email-untidied", () => untidiedYahooDrafts(store))) {
       const at = this.#tidying.get(id) ?? { tries: 0, next: 0 };
-      if (at.work !== undefined || at.tries >= TIDY_TRIES || now().getTime() < at.next) continue;
+      if (now().getTime() < at.next) continue;
       const own = mailAccountRow(store, mailbox);
       if (own === undefined || own.kind !== "yahoo" || !isUsableMcpStatus(own.status)) continue;
       at.tries++;
-      at.next = now().getTime() + TIDY_AGAIN_MS;
+      at.next = now().getTime() + tidyWaitMs(at.tries);
       at.work = (async () => {
         const { mail } = openYahoo(store, { kind: "yahoo", slot: own.slot }, { ...this.#deps.yahoo, keychain: (this.#reader ??= host().secrets) }, now);
         await mail.tidy?.(id);
         setYahooDraftState(store, mailbox, id, "tidied");
         this.#tidying.delete(id);
       })()
-        .catch(() => (this.#deps.warn ?? ((line: string) => void process.stderr.write(`${line}\n`)))(`studio: email draft ${id}: sent; the copy in Sent or the old draft could not be seen to (try ${at.tries} of ${TIDY_TRIES})`))
+        .catch(() => (this.#deps.warn ?? ((line: string) => void process.stderr.write(`${line}\n`)))(`studio: email draft ${id}: sent; the copy in Sent or the old draft could not be seen to (try ${at.tries})`))
         .finally(() => {
           at.work = undefined;
         });
       this.#tidying.set(id, at);
+      return;
     }
   }
 
@@ -451,6 +462,7 @@ export class EmailSender {
     try {
       if (eventOf(store, EMAIL_SEND_SETTLED, "approval_id", row.id) !== undefined) return;
       if (eventOf(store, EMAIL_SEND_STARTED, "approval_id", row.id) !== undefined) this.#unknown(store, row, card, now, { case: "internal" });
+      else if (card.stage === "unknown" && isYahoo(card)) this.#unknown(store, row, card, now, { case: "internal" });
       else this.#again(store, row, card, card.email, "not_reached", now, { case: "internal" });
     } catch {
       // The store is closing: the next start reads the same events and takes the same step.
@@ -485,6 +497,13 @@ export class EmailSender {
     const refused = (text: string, reason?: EmailSendReason, said?: string): void => settle(store, row, "refused", text, now(), { reason, said });
     const closed = (o: Exclude<Opened, { ok: true }>): void => (o.none !== undefined ? refused(NO_ACCOUNT_WORDS[o.none]) : this.#again(store, row, card, card.email, "not_reached", now(), o.reason));
     const opened = this.#open(store, card, now());
+    // The owner says it wasn't sent. Until Studio has looked in Sent, nobody knows (D320).
+    const notLooked = (): void => {
+      const { note: _n, source: _s, ...rest } = card;
+      settle(store, row, "unknown", `${UNKNOWN_WORDS.not_looked} Studio still can't tell whether it was sent.`, now(), { next: { ...rest, stage: "unknown", unknown_why: "not_looked" } });
+    };
+    const doubted = card.stage === "unknown" && isYahoo(card);
+    if (doubted && !opened.ok) return opened.none === undefined ? notLooked() : refused("Studio did not send it again: that mailbox is not connected any more, so it can't look in the Sent folder.");
     if (!opened.ok) return closed(opened);
     // The sign-in doesn't have the permission a send needs (D251): nothing is tried until the owner has signed in once more.
     const lacking = (needs: SendPermissionNeed): void => this.#again(store, row, card, card.email, "not_reached", now(), { case: needs, step: "sign_in" });
@@ -495,6 +514,7 @@ export class EmailSender {
       current = await opened.mail.readDraft(card.draft_id);
     } catch (err) {
       const reason = draftReason(err);
+      if (doubted && !(err instanceof EmailServiceError && err.code === "not_plain")) return notLooked();
       if (!(err instanceof EmailServiceError) || err.code !== "not_plain") return this.#again(store, row, card, card.email, "not_reached", now(), reason);
       // Gmail doesn't say why, so neither does Studio: what is known is that the draft can't be opened and nothing was sent now.
       return refused(
@@ -510,7 +530,9 @@ export class EmailSender {
     if (why !== undefined) return refused(`Nothing was sent. The draft was changed, and now ${why}.`);
     if (card.stage === "unknown") {
       // The owner didn't find it. Studio looks as well: they may have looked too early, or in another folder.
-      if ((await opened.mail.wasSent?.(card.draft_id).catch(() => false)) === true) return settle(store, row, "sent", "It was sent: Studio found it in your Sent folder. Nothing was sent again.", now());
+      const found = await (opened.mail.wasSent?.(card.draft_id) ?? Promise.resolve(false)).catch(() => undefined);
+      if (found === undefined) return notLooked();
+      if (found) return settle(store, row, "sent", "It was sent: Studio found it in your Sent folder. Nothing was sent again.", now());
       return this.#again(store, row, card, current, "asked_again", now());
     }
     if (!same(card.email, current)) return this.#again(store, row, card, current, "changed", now());
@@ -526,7 +548,7 @@ export class EmailSender {
     const always = card.stage === "service" && (asked as EmailSendQuestion["state"]).always === true && eventOf(store, "approval_decided", "id", row.id)?.["gmail_always"] === true;
     store.transaction(() => {
       appendEvent(store, EMAIL_SEND_STARTED, NO_REF, { approval_id: row.id, ...serviceOf(card), ...(always ? { gmail_always: true } : {}) }, now().toISOString());
-      if (isYahoo(card)) setYahooDraftState(store, card.mailbox, card.draft_id, "sending");
+      if (isYahoo(card)) setYahooDraftState(store, card.mailbox, card.draft_id, "sending", now());
     });
     const result = await still.mail.sendDraft(card.draft_id, asked as EmailSendQuestion["state"] | undefined, always, card.email);
     const log = this.#deps.warn ?? ((line: string) => void process.stderr.write(`${line}\n`));

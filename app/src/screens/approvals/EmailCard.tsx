@@ -83,6 +83,7 @@ const UNKNOWN_WHY: Readonly<Record<string, string>> = {
   error: "{mail} reported an error, and the draft is still in your Drafts folder, so the email was probably not sent.",
   stopped: "Studio stopped before it saw how the sending ended.",
   internal: "Something failed inside Studio while it was sending.",
+  not_looked: "Studio couldn't look in your Sent folder just now, so nothing was sent again.",
 };
 
 const record = (value: unknown): Readonly<Record<string, unknown>> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined);
@@ -169,7 +170,8 @@ export function emailHeading(a: Pick<Approval, "status" | "email_send">, email: 
 
 /** What became of it, naming the mailbox where the kernel's sentence says only "your" folder. */
 function endedWords(ended: NonNullable<Approval["email_send"]>, email: EmailApproval): { readonly title: string; readonly more?: string } {
-  if (email.mailbox === "") return { title: printable(ended.text) };
+  // "It wasn't", and Studio found it in Sent: nothing went out now.
+  if (email.mailbox === "" || email.stage === "unknown") return { title: printable(ended.text) };
   // Yahoo says yes to the text alone; the copy in Sent is looked for after that.
   if (ended.outcome === "sent" && email.service === "yahoo") return { title: "Yahoo Mail accepted it.", more: `Studio looks for the copy in the Sent folder of ${printable(email.mailbox)}, and adds one if there is none.` };
   if (ended.outcome === "sent") return { title: "Gmail confirmed it.", more: `It is in the Sent folder of ${printable(email.mailbox)}.` };

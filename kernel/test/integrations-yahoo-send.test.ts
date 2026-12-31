@@ -246,6 +246,59 @@ describe("an email that went out is never sent a second time", () => {
     expect(state(draftId(card))).toBe("open");
   });
 
+  it.each([
+    ["Yahoo can't be reached", () => void (r.y.signInAnswer = "NO [UNAVAILABLE] later")],
+    ["the look in Sent fails", () => void (r.y.dropAt = "HEADER MESSAGE-ID")],
+  ])("\"It wasn't\" while %s: still nobody knows, and it asks that again", async (_what, breaks) => {
+    r.y.smtp = { accept: "drop" };
+    const card = await asked();
+    await answer(card, true);
+    r.y.add("Sent", { source: r.y.handed[0]?.source as string });
+    breaks();
+    const ended = await answer(pending()[0] as ApprovalView, false);
+    expect(ended).toMatchObject({ outcome: "unknown", text: "Studio couldn't look in your Sent folder just now, so nothing was sent again. Studio still can't tell whether it was sent." });
+    expect(pending()[0]?.payload).toMatchObject({ stage: "unknown", unknown_why: "not_looked" });
+    expect(state(draftId(card))).toBe("sending");
+    r.y.signInAnswer = r.y.dropAt = undefined;
+    expect(await answer(pending()[0] as ApprovalView, false)).toMatchObject({ outcome: "sent" });
+    expect(r.y.handed).toHaveLength(1);
+  });
+
+  it("\"It wasn't\" after a Disconnect: nothing is sent, and connecting again doesn't make it sendable", async () => {
+    r.y.smtp = { accept: "drop" };
+    const card = await asked();
+    await answer(card, true);
+    await r.connector.disconnect(r.env.store, listYahooConnections(r.env.store)[0]?.id as number, r.env.now);
+    expect((await answer(pending()[0] as ApprovalView, false))?.text).toBe("Studio did not send it again: that mailbox is not connected any more, so it can't look in the Sent folder.");
+    await r.connect();
+    await expect(r.tool("email_send", { draft_id: draftId(card) })).rejects.toThrow(/can't tell whether it was already sent/);
+    await expect(r.tool("email_draft", { draft_id: draftId(card), body: "Again" })).rejects.toThrow(/^email_already_sent/);
+    expect(r.y.handed).toHaveLength(1);
+  });
+
+  it("a draft that couldn't be removed isn't taken for tidied, and the waits get longer", async () => {
+    let at = r.env.now().getTime();
+    const later = async (minutes: number): Promise<void> => {
+      at += minutes * 60_000;
+      sender.pass(r.env.store, () => new Date(at));
+      await sender.idle();
+    };
+    r.y.dropAt = "UID STORE";
+    const card = await asked();
+    await answer(card, true);
+    expect(state(draftId(card))).toBe("sent");
+    for (const minutes of [11, 21, 41, 81, 161, 321, 641]) await later(minutes);
+    expect(logged.filter((l) => l.includes("could not be seen to"))).toHaveLength(8);
+    r.y.dropAt = undefined;
+    await later(60);
+    expect(state(draftId(card))).toBe("sent");
+    await later(24 * 60);
+    expect(state(draftId(card))).toBe("tidied");
+    expect(folder("Draft")).toEqual([]);
+    // One copy, dated when it was sent.
+    expect(folder("Sent").map((e) => /^Date: (.*)$/m.exec(e.source)?.[1]?.trim())).toEqual([/^Date: (.*)$/m.exec(r.y.handed[0]?.source ?? "")?.[1]?.trim()]);
+  });
+
   it("a Disconnect while Yahoo is asked about the people still stops it", async () => {
     const card = await asked();
     r.y.smtp.rcpt = () => {

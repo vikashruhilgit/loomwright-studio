@@ -102,6 +102,17 @@ describe("connecting", () => {
     expect(r.kc.items.size).toBe(2);
   });
 
+  it("Gmail connecting the same address during the sign-in wins, and no password is kept", async () => {
+    const push = r.y.imapLog.push.bind(r.y.imapLog);
+    r.y.imapLog.push = (...lines) => {
+      if (lines.includes("LOGIN") || lines.includes("AUTHENTICATE")) r.env.store.prepare("INSERT OR IGNORE INTO mcp_connections (kind, slot, status, account_address) VALUES ('gmail', '', 'connected', ?)").run(HOME);
+      return push(...lines);
+    };
+    expect(await r.connect()).toMatchObject({ ok: false, error: "already_connected" });
+    expect(listYahooConnections(r.env.store)).toEqual([]);
+    expect(r.kc.items.size).toBe(0);
+  });
+
   it("a Keychain that doesn't take it connects nothing", async () => {
     r.kc.failWrites = true;
     expect(await r.connect()).toMatchObject({ ok: false, error: "credential_failed" });
@@ -230,6 +241,16 @@ describe("searching and reading", () => {
     expect(inside(await r.tool("email_read", { message_id: e.emailId }))).toMatchObject({ subject: "Moved" });
     r.y.threadsBroken = true;
     expect(await r.tool("email_read", { thread_id: "T9" })).toContain("could not look everywhere");
+  });
+
+  it("one email that can't be read doesn't hide the rest of its conversation", async () => {
+    r.y.add("INBOX", { threadId: "77", source: emailSource({ body: "The good one" }) });
+    const bad = r.y.add("INBOX", { threadId: "77", source: emailSource({ body: "The bad one" }) });
+    r.y.dropAt = `UID FETCH ${bad.uid} (UID BODYSTRUCTURE`;
+    const result = await r.tool("email_read", { thread_id: "77" });
+    expect(result).toContain("The good one");
+    expect(result).toContain("[Studio could not read this email]");
+    expect(result).toContain("emails of it may be missing");
   });
 
   it("keeps nothing of an email: not in the store, a log or an error", async () => {

@@ -246,6 +246,15 @@ describe("on the Approvals screen", () => {
     }
   });
 
+  it("found in Sent after \"It wasn't\": says that nothing went out now (D320)", async () => {
+    const words = "It was sent: Studio found it in your Sent folder. Nothing was sent again.";
+    const doubt = emailApproval(412, { stage: "unknown", unknown_why: "dropped", account: { kind: "yahoo", slot: "00000001" } });
+    mount(doubt, decidedEmail("sent", words, { payload: doubt.payload, status: "denied", decision: "deny" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^It wasn't/ }));
+    await waitFor(() => expect(screen.getByTestId("email-card").textContent).toContain(words));
+    expect(screen.getByTestId("email-card").textContent).not.toContain("Yahoo Mail accepted it");
+  });
+
   it("says that an empty Sent folder at Yahoo proves nothing (D320)", async () => {
     mount(emailApproval(1, { stage: "unknown", unknown_why: "dropped", account: { kind: "yahoo", slot: "00000001" } }));
     expect((await screen.findByTestId("email-card")).textContent).toContain("If it isn't there, it may have been sent all the same. Ask the person before you send it again.");

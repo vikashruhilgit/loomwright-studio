@@ -96,8 +96,12 @@ function fitMessage(m: EmailMessage, room: number): { readonly message: EmailMes
 }
 
 const cutText = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max).replace(/[\ud800-\udbff]$/, "")}…`);
-/** A name can be as long as its writer likes; the address in it stays whole. */
-const shortPerson = (who: string): string => (who.length <= 80 ? who : (/<([^<>]{3,80})>$/.exec(who)?.[1] ?? cutText(who, 80)));
+/** A name can be as long as its writer likes: the address stays. Of one that is too long itself the end stays, where its real domain is. */
+const shortPerson = (who: string): string => {
+  if (who.length <= 80) return who;
+  const address = /<([^<>]{3,})>$/.exec(who)?.[1] ?? who;
+  return address.length <= 80 ? address : `…${address.slice(-80).replace(/^[\udc00-\udfff]/, "")}`;
+};
 const shortPeople = (list: readonly string[]): string[] => [...list.slice(0, 3).map(shortPerson), ...(list.length > 3 ? [`and ${list.length - 3} more`] : [])];
 
 /** A found conversation in about `room` bytes: long lists and lines shortened, and the newest emails kept. Never nothing: a long one, or one a stranger blew up, must not hide itself or the others. */
@@ -152,6 +156,7 @@ const FAILURES: Readonly<Record<EmailFailureCode, string>> = Object.freeze({
   protocol: "the mailbox answered something Studio can't read",
   already_sent: "that draft was already sent, or Studio is finding out whether it was. Leave it: tell the owner, and do not make the same email again by yourself",
   reply_address: "nothing was saved: that email asks for answers at an address Studio can't write to. Name the people in `to`, and only ones the owner wants. If the owner did not say, ask them",
+  too_many_folders: "that email was not found, and the mailbox has more folders than Studio looks in: say so",
   refused_url: "the mailbox's address is not one Studio will call",
 });
 
