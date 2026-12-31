@@ -64,4 +64,4 @@ export function setupStopWords(stop: SetupStop | undefined): string {
 
 /** What a wake says of a run stopped this way: it is the owner's alone. */
 export const SETUP_STOP_LINE =
-  "This run did not fail and is not stalled: its setup or an instruction file changed since the owner approved it, and only the owner's press on the card in Approvals lets it go on. Don't resume it, don't read or explain the change, and never tell the owner to run a command.";
+  "This run did not fail and is not stalled: its setup or an instruction file changed since the owner approved it, and only the owner's press lets it go on: the card in Approvals, or Resume when there is no card. Don't resume it, don't read or explain the change, and never tell the owner to run a command.";

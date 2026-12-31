@@ -7,7 +7,7 @@
 // Nothing here decides policy: a mode, a start's outcome and single drain are the kernel's answers, shown as given.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  ApprovedSetupApproveBody, ApprovedSetupOpenResponse, ApprovedSetupResponse,
+  ApprovedSetupApproveBody, ApprovedSetupOpenResponse, ApprovedSetupResponse, ApprovedSetupTurnOffResponse,
   ItemRefreshResponse,
   AiRoutingResponse,
   DetectResponse,
@@ -396,6 +396,9 @@ export const openApprovedSetup = (api: StudioBridge, workspace: number | null): 
 
 /** D317: the owner's one press, for exactly what is on the screen. */
 export const approveApprovedSetup = (api: StudioBridge, places: ApprovedSetupApproveBody["places"]): Promise<Reply<ApprovedSetupResponse>> => send(api, { method: "POST", path: "/loomwright/approved-setup/approve", body: { places } });
+
+/** D334: the owner's Turn off, for every project at once. Takes as long as Loomwright takes. */
+export const turnOffApprovedSetup = (api: StudioBridge): Promise<Reply<ApprovedSetupTurnOffResponse>> => send(api, { method: "POST", path: "/loomwright/approved-setup/turn-off" });
 
 /** Whether new work is paused (`GET /status`), for the queue's Pause all. */
 export const readStatus = (api: StudioBridge): Promise<Reply<StatusBody>> => send(api, { method: "GET", path: "/status" });

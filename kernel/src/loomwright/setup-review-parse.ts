@@ -195,7 +195,8 @@ function readDocument(code: number | null, doc: Raw): SetupReviewRead {
 
 /** Why Loomwright approved nothing, in its own words (`docs/result-schemas/config-integrity.md`, "The approval document"). */
 const REFUSALS = ["in_session", "claude_ancestor", "not_studio", "caller_unreadable", "review_moved", "file_moved", "busy", "source_unreadable", "approved_file_unreadable", "cli_unreadable", "no_repo_key", "tool_unavailable", "lock_unavailable", "write_failed", "failed"] as const;
-export type SetupRefusal = (typeof REFUSALS)[number];
+/** `turned_off` is Studio's own: the check was turned off before this approval's turn came, so Loomwright wasn't asked (D334). */
+export type SetupRefusal = (typeof REFUSALS)[number] | "turned_off";
 
 /**
  * How one approve ended. `recorded`: Loomwright wrote it, or had it already; `left` counts what it can't approve as it
@@ -215,6 +216,29 @@ export function parseSetupApproval(code: number | null, stdout: string, reviewId
     }
     must((doc.status === "approved" || doc.status === "unchanged") && code === 0 && doc.review_id === reviewId);
     return { outcome: "recorded", left, ...(typeof doc.repo_key === "string" ? { repo: doc.repo_key } : {}) };
+  } catch {
+    return { outcome: "unknown" };
+  }
+}
+
+/** Why Loomwright left the approval as it is (D334). `not_offered` is Studio's own: the installed Loomwright has no such command. */
+const REVOKE_REFUSALS = ["in_session", "claude_ancestor", "not_studio", "caller_unreadable", "approved_file_not_regular", "approved_file_unreadable", "busy", "lock_unavailable", "tool_unavailable", "move_failed", "failed"] as const;
+export type SetupRevokeRefusal = (typeof REVOKE_REFUSALS)[number] | "not_offered";
+
+/** How one `revoke` ended. `off`: nothing is approved any more, or nothing was. `unknown`: no answer that keeps its contract. */
+export type SetupRevoke = { readonly outcome: "off" } | { readonly outcome: "refused"; readonly why: SetupRevokeRefusal } | { readonly outcome: "unknown" };
+
+/** One finished `revoke --confirm`: its exit `code` and stdout. Never throws. */
+export function parseSetupRevoke(code: number | null, stdout: string): SetupRevoke {
+  try {
+    const doc = record(JSON.parse(stdout));
+    must(doc.schema_version === 1);
+    if (doc.status === "refused") {
+      must(code === 1);
+      return { outcome: "refused", why: REVOKE_REFUSALS.find((w) => w === doc.why) ?? "failed" };
+    }
+    must((doc.status === "revoked" || doc.status === "nothing_to_revoke") && code === 0);
+    return { outcome: "off" };
   } catch {
     return { outcome: "unknown" };
   }

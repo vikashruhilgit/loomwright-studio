@@ -85,7 +85,19 @@ Drawn on 2026-12-31 the same way, with made-up projects.
 | [`built-page-new-light.png`](built-page-new-light.png), [dark](built-page-new-dark.png) | A project added later |
 | [`built-page-past-light.png`](built-page-past-light.png), [dark](built-page-past-dark.png) | Past approvals |
 
-**Where it differs from the drawing.** It is a page of its own, opened only from a row on the Loomwright page: the owner turns it on later, and reading takes up to half a minute for each project. It says what asks again, and that it can't be turned off in Studio yet. "Later" is "Not now", since nothing offers it. "Approved setup" stands under "This machine" there, not in Settings. Big folders are folded and tool folders named. The page says that file text isn't shown and that a project not saved in Studio isn't covered, and when a run there stops.
+**Where it differs from the drawing.** It is a page of its own, opened only from a row on the Loomwright page: the owner turns it on later, and reading takes up to half a minute for each project. It says what asks again, and, when these were drawn, that it couldn't be turned off in Studio yet. "Later" is "Not now", since nothing offers it. "Approved setup" stands under "This machine" there, not in Settings. Big folders are folded and tool folders named. The page says that file text isn't shown and that a project not saved in Studio isn't covered, and when a run there stops.
+
+## Turn off (D334)
+
+Drawn on 2026-12-31 the same way, from the built page.
+
+| Picture | Shows |
+|---|---|
+| [`built-turn-off-on-light.png`](built-turn-off-on-light.png), [dark](built-turn-off-on-dark.png) | The button, while the check is on |
+| [`built-turn-off-ask-stopped-light.png`](built-turn-off-ask-stopped-light.png), [dark](built-turn-off-ask-stopped-dark.png) | What it asks first, here with one run that already stopped |
+| [`built-turn-off-off-light.png`](built-turn-off-off-light.png), [dark](built-turn-off-off-dark.png) | Turned off |
+| [`built-turn-off-refused-light.png`](built-turn-off-refused-light.png), [dark](built-turn-off-refused-dark.png) | Loomwright didn't do it |
+| [`built-turn-off-old-light.png`](built-turn-off-old-light.png), [dark](built-turn-off-old-dark.png) | A Loomwright that can't do it yet |
 
 ## Not verified
 
