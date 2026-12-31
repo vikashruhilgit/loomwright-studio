@@ -50,6 +50,7 @@
 import type { ReadStep } from "../../components/Failure/failure-model";
 import { ReadFailure, ReadSentence, type Unread, isDown, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { SetupCardPayload } from "../../api/contract";
 import type { ReactNode, RefObject } from "react";
 import type {
   ApiRequest,
@@ -93,6 +94,8 @@ import { actionTitle, loomwrightStepWords } from "./loomwright-step";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
 import { OwnerHold } from "./OwnerHold";
+import { SetupApprovalCard } from "./SetupApprovalCard";
+import { setupCardOf, setupRowWord, setupTitle } from "./setup-approval";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
 import { deliverySentence } from "./delivery";
 import { StandingAnswerPanel } from "./StandingAnswer";
@@ -134,6 +137,8 @@ export function approvalIdFromHash(hash: string): number | undefined {
 }
 
 type Decision = "once" | "always" | "deny";
+
+const SETUP_NO_KEYS = "Keys don't answer this one. Press a button on the card.";
 
 /** D206: what a list row says about the help asked for on it. */
 const HELP_META: Readonly<Record<NonNullable<Approval["help"]>, string>> = { checking: " · checking", ready: " · help ready", failed: " · check didn't finish", out_of_date: " · help out of date", over: "" };
@@ -190,6 +195,8 @@ function clock(iso: string | null): string {
 }
 
 function decisionWord(a: Approval): string {
+  const setup = setupCardOf(a);
+  if (setup !== undefined) return a.status !== "pending" ? setupRowWord(a) : typeof a.setup?.left_at === "string" ? "left for later" : "waiting on you";
   if (a.status === "pending") return a.owner_hold === undefined ? "waiting on you" : "held for you";
   // 23s: the kernel withdrew it when the owner discarded its run's attempt. Stored as denied, but nobody decided it.
   if (a.withdrawn_for_discard !== undefined) return "withdrawn";
@@ -235,6 +242,8 @@ function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): st
 
 /** The list row's title: an email card's subject is the owner's to see here, never in the card's `action`. */
 function rowTitle(a: Approval): string {
+  const setup = setupCardOf(a);
+  if (setup !== undefined) return cardTitle(a.id, setupTitle(setup));
   const email = emailApprovalOf(a);
   return cardTitle(a.id, email === undefined ? (accessRequestOf(a)?.title ?? actionTitle(a)) : emailRowTitle(email));
 }
@@ -247,6 +256,8 @@ function rowFrom(a: Approval): string {
 
 /** The list row's who and where: a cockpit card the owner or a signal started names that, else the agent and where it asked. */
 function rowWho(a: Approval): string {
+  const setup = setupCardOf(a);
+  if (setup !== undefined) return printable(setup.project);
   if (a.started_by === "owner") return "you";
   if (a.started_by === "signal") return "a report signal";
   return `${printable(a.requesting_agent)} · ${a.playbook === null ? IN_CHAT : playbookText(a.playbook)}`;
@@ -480,6 +491,11 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
     // card's one-click recommendation (the kernel checks it again).
     async (approval: Approval, decision: Decision, answer?: { readonly draft: QuestionDraft; readonly recommended: boolean }, gmailAlways = false): Promise<void> => {
       if (approval.status !== "pending" || inFlight.current.has(approval.id)) return;
+      // D304: the card's own buttons answer it. No key and no command does: a press here must be meant.
+      if (setupCardOf(approval) !== undefined) {
+        setNotice(approval.id, { tone: "attention", text: SETUP_NO_KEYS });
+        return;
+      }
       // D107: a kernel-held card takes only its own two answers, whichever way `always` got here.
       if (decision === "always" && heldChoiceLabels(approval) !== undefined) {
         setNotice(approval.id, { tone: "attention", text: HELD_ALWAYS_REFUSED });
@@ -898,7 +914,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
           ) : selected === undefined ? (
             <div className="approvals-detail" aria-hidden="true" />
           ) : (
-            <ApprovalDetail
+            <Detail
               key={selected.id}
               api={api}
               focusLost={paneFocusLost}
@@ -998,6 +1014,32 @@ function keepFocus(target: HTMLElement | null, scope: HTMLElement | null): void 
 function charterMember(a: Approval): string {
   const subject = approvalSubject(a);
   return subject?.kind === "member" ? subject.id : "the crew member";
+}
+
+/** A setup card is read and answered by its own component (D304); every other approval by `ApprovalDetail`. */
+function Detail(props: ApprovalDetailProps) {
+  const setup = setupCardOf(props.approval);
+  return setup === undefined ? <ApprovalDetail {...props} /> : <SetupDetail {...props} setup={setup} />;
+}
+
+function SetupDetail({ api, approval: a, focusLost, notice, setup }: ApprovalDetailProps & { readonly setup: SetupCardPayload }) {
+  const titleId = useId();
+  const ref = useRef<HTMLElement>(null);
+  usePaneFocus(focusLost, ref, () => ref.current);
+  // Its buttons go when it is settled: whatever had focus hands it to the card.
+  useLayoutEffect(() => {
+    if (a.status !== "pending" && document.activeElement === document.body) ref.current?.focus();
+  }, [a.status]);
+  return (
+    <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} ref={ref} tabIndex={-1}>
+      <SetupApprovalCard api={api} approval={a} card={setup} titleId={titleId} />
+      {notice === undefined || a.status !== "pending" ? null : (
+        <p className="approvals-notice" data-tone={notice.tone} role="status" data-testid="approval-notice">
+          {notice.text}
+        </p>
+      )}
+    </section>
+  );
 }
 
 function ApprovalDetail({

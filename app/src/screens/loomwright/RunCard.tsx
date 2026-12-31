@@ -21,6 +21,7 @@ import { itemKey, prWords, waveProgressText } from "./planRun";
 import type { PlanRunReads } from "./planRun";
 import { laneLink, lanesLink, workspaceLink } from "./route";
 import { HeldElsewhereLines } from "./HeldElsewhereLines";
+import { SetupStopLines } from "./SetupStopLines";
 import { CLAIMED_ELSEWHERE } from "./held-elsewhere";
 import { cardLaneWords, cardRunning, itemsDone, lanesMergeAlone, parkedWords, planName, runName, runTimes, splitLanes } from "./runs-model";
 import type { CardLane, PlanRowView, RunCardView, RunNeed } from "./runs-model";
@@ -58,7 +59,8 @@ function NeedLine({ api, workspace, need }: { readonly api: TabProps["api"]; rea
     <p className="lw-runs-need" data-testid="loomwright-run-need" data-kind={need.kind}>
       {need.kind === "parked" ? (
         <>
-          {need.reason === CLAIMED_ELSEWHERE && !need.stranded ? <HeldElsewhereLines held={need.held} /> : <span>{parkedWords(need)}</span>} {queue("Resume in Queue")}
+          {need.setup !== undefined ? <SetupStopLines stopped={need.setup} /> : need.reason === CLAIMED_ELSEWHERE && !need.stranded ? <HeldElsewhereLines held={need.held} /> : <span>{parkedWords(need)}</span>}{" "}
+          {need.setup?.carded === true ? null : queue("Resume in Queue")}
         </>
       ) : need.kind === "question" ? (
         <>

@@ -1,0 +1,139 @@
+// The "···" menu in the owner's row with the page's width, the chip that says it isn't full, and the edge to drag (D305).
+import { useEffect, useId, useRef, useState } from "react";
+import type { RefObject } from "react";
+import { createPortal } from "react-dom";
+import type { OwnTab, StudioBridge } from "../../api/contract";
+import { Glyph } from "../../components/Glyph";
+import { keepInCorner, useNoCorner } from "./Corner";
+import { MORE } from "./glyphs";
+import { NARROWEST, ROOM, WIDTHS, setWidth, useWidth } from "./page-width";
+import type { WidthName } from "./page-width";
+
+const STEP = 10;
+
+export function WidthChip({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
+  const { name, points, shown } = useWidth(api, tab.id);
+  if (name === "full" || !tab.page) return null;
+  return (
+    <span className="width-chip" data-testid="width-chip">
+      <span role="status">
+        {WIDTHS[name]}, {shown ?? points} wide
+      </span>
+      <button type="button" aria-label="Back to full width" title="Back to full width" onClick={() => setWidth(api, tab.id, "full")}>
+        <Glyph className="width-chip-glyph">
+          <path d="M18 6 6 18M6 6l12 12" />
+        </Glyph>
+      </button>
+    </span>
+  );
+}
+
+export function PageMenu({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
+  const [open, setOpen] = useState(false);
+  const { name } = useWidth(api, tab.id);
+  const noCorner = useNoCorner(tab);
+  const all = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return undefined;
+    all.current?.querySelector<HTMLElement>("input:checked")?.focus();
+    const away = (event: Event): void => {
+      if (event.target instanceof Node && all.current?.contains(event.target) !== true) setOpen(false);
+    };
+    // The page has the keyboard once the owner presses in it.
+    const left = (): void => setOpen(false);
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("focusin", away);
+    window.addEventListener("blur", left);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("focusin", away);
+      window.removeEventListener("blur", left);
+    };
+  }, [open]);
+  if (!tab.page) return null;
+  return (
+    <div
+      ref={all}
+      className="ask-wright"
+      onKeyDown={(event) => {
+        if (!open || event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.stopPropagation();
+        setOpen(false);
+        button.current?.focus();
+      }}
+    >
+      <button ref={button} type="button" className="own-row-button" aria-haspopup="dialog" aria-expanded={open} aria-label="More for this page" title="More for this page" onClick={() => setOpen(!open)}>
+        <Glyph className="own-row-glyph">{MORE}</Glyph>
+      </button>
+      {open ? (
+        <div className="eye-popup ask-popup page-menu" role="dialog" aria-label="More for this page" data-testid="page-menu">
+          <div className="page-menu-line">
+            <span id={id}>Page width</span>
+            <div className="held-tools" role="radiogroup" aria-labelledby={id} aria-describedby={`${id}-help`}>
+              {(Object.keys(WIDTHS) as WidthName[]).map((one) => (
+                <label key={one} data-on={one === name ? "" : undefined}>
+                  <input type="radio" className="vh" name={id} checked={one === name} onChange={() => setWidth(api, tab.id, one)} />
+                  {WIDTHS[one]}
+                </label>
+              ))}
+            </div>
+          </div>
+          <p id={`${id}-help`}>Only the width changes. The site still sees a computer.</p>
+          <hr />
+          <button type="button" className="page-menu-act" aria-disabled={noCorner === undefined ? undefined : true} aria-describedby={noCorner === undefined ? undefined : `${id}-corner`} onClick={() => void (noCorner === undefined && keepInCorner(api, tab.id))}>
+            Keep in a corner
+          </button>
+          {noCorner === undefined ? null : <p id={`${id}-corner`}>{noCorner}</p>}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** What is dragged to make the page wider or narrower. It stands beside the page, and the page stays in the middle. */
+export function WidthEdge({ api, tab, box, zoom }: { readonly api: StudioBridge; readonly tab: number; readonly box: RefObject<HTMLDivElement | null>; readonly zoom: number }) {
+  const { points, shown } = useWidth(api, tab);
+  /** How far beside the edge it was taken. */
+  const [taken, setTaken] = useState<number | undefined>(undefined);
+  const now = shown ?? points ?? NARROWEST;
+  const most = (): number => Math.max(NARROWEST, Math.floor(((box.current?.parentElement?.clientWidth ?? 0) - 2 * ROOM) * zoom));
+  const to = (wide: number): void => setWidth(api, tab, "free", Math.min(most(), wide));
+  return (
+    <>
+      <div
+        className="own-edge"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Width of the page"
+        aria-valuemin={NARROWEST}
+        aria-valuemax={most()}
+        aria-valuenow={now}
+        tabIndex={0}
+        data-testid="own-edge"
+        onKeyDown={(event) => {
+          const step = event.key === "ArrowRight" ? STEP : event.key === "ArrowLeft" ? -STEP : 0;
+          if (step === 0) return;
+          event.preventDefault();
+          to(now + step);
+        }}
+        onPointerDown={(event) => {
+          const at = box.current?.getBoundingClientRect();
+          if (event.button !== 0 || at === undefined) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          setTaken(event.clientX - at.right);
+        }}
+        onPointerMove={(event) => {
+          const at = box.current?.getBoundingClientRect();
+          if (taken !== undefined && at !== undefined) to(2 * (event.clientX - taken - (at.left + at.right) / 2) * zoom);
+        }}
+        onPointerUp={() => setTaken(undefined)}
+        onLostPointerCapture={() => setTaken(undefined)}
+      />
+      {/* Over everything while it is dragged, so that the page below doesn't take the mouse. */}
+      {taken === undefined ? null : createPortal(<div className="own-dragging" data-testid="own-dragging" />, document.body)}
+    </>
+  );
+}

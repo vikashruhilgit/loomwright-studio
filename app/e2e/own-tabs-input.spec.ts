@@ -42,6 +42,8 @@ const SIGN_IN = `<button style="${FILL};top:0;height:100%" onclick="window.opene
 /** Opens a page with a field that wants the keyboard, a while after the click. */
 const LATE = `<button style="${FILL};top:0;height:100%" onclick="setTimeout(() => window.open('/greedy-field'), 1500)">Late</button>`;
 const FIELD = `<input id="q" autofocus style="${FILL};top:0;height:100%"><script>setInterval(() => q.focus(), 50)</script>`;
+/** Long, and counts what it gets of the mouse and the keys. */
+const WATCHED = `<div style="height:5000px;background:linear-gradient(#cde,#fff)">Watched</div><script>window.got = []; for (const kind of ["pointerdown", "mousedown", "click", "contextmenu", "keydown", "focus"]) addEventListener(kind, () => got.push(kind), true);</script>`;
 let app: ElectronApplication;
 let kernel: FixtureKernel;
 let pages: OwnPages;
@@ -49,7 +51,7 @@ let dir = "";
 
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-own-input-"));
-  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED, "/late": LATE, "/greedy-field": FIELD, "/shop": SHOP, "/button": BUTTON, "/sign-in": SIGN_IN });
+  pages = await startOwnPages({ "/": PAGE, "/next": "Next", "/greedy": GREEDY, "/copy": COPY, "/lands": LANDS, "/framed": FRAMED, "/late": LATE, "/greedy-field": FIELD, "/shop": SHOP, "/button": BUTTON, "/sign-in": SIGN_IN, "/watched": WATCHED });
   kernel = await startFixtureKernel();
   app = await launchApp({ ...kernel.env, ...pages.env }, join(dir, "profile"), ["--unsafely-treat-insecure-origin-as-secure=http://one.test"]);
 });
@@ -340,4 +342,32 @@ test("a window from a page the owner has left takes neither the screen nor the k
   await expect.poll(typed).toBe("b");
   await expect(page.getByRole("textbox", { name: "Address or search" })).toHaveValue("http://one.test/");
   expect(await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/greedy-field"))?.executeJavaScript("q.value") as Promise<string>)).toBe("");
+});
+
+test("a page in the corner gets the wheel, no click and no key", async () => {
+  const page = await app.firstWindow();
+  const input = realInput();
+  await pageAt(page, "http://one.test/watched");
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setBounds({ x: 40, y: 60, width: 1_180, height: 780 }));
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThanOrEqual(1_100);
+  const inside = <T>(code: string): Promise<T> => app.evaluate(({ webContents }, script) => webContents.getAllWebContents().find((c) => c.getURL().endsWith("/watched"))?.executeJavaScript(script) as never, code);
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: "Keep in a corner" }).click();
+  const corner = page.getByTestId("corner");
+  await expect(corner).toBeVisible();
+  await inside("void (got.length = 0)");
+  const frame = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getContentBounds() ?? { x: 0, y: 0 });
+  const at = await corner.boundingBox();
+  // Not its middle: GitHub's Mac has a screen 1,024 points wide, and that lies just past its edge.
+  const spot: Spot = [Math.round(frame.x + (at?.x ?? 0) + 60), Math.round(frame.y + (at?.y ?? 0) + 140)];
+  // The wheel first: it shows that the mouse is over the page at all.
+  await input.wheel(spot);
+  await expect.poll(() => inside<number>("scrollY")).toBeGreaterThan(0);
+  await input.click(spot);
+  await input.right(spot);
+  await input.key("Escape");
+  await input.key("a");
+  await page.waitForTimeout(500);
+  expect(await inside<string[]>("got")).toEqual([]);
+  await expect(corner).toBeVisible();
 });

@@ -33,6 +33,8 @@
 //
 // The `studio` CLI loads this feature, so this module imports only kernel
 // modules that never load the Agent SDK.
+import { setupStateOf } from "./setup-state.js";
+import type { SetupState } from "./setup-state.js";
 import { emailCardAccount, isMcpKind, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
 import type { McpKind, SendPermissionNeed } from "../integrations/mcp/rows.js";
 import { appendEvent, clip, errorMessage } from "../loop/internal.js";
@@ -261,6 +263,8 @@ export interface ApprovalView {
   readonly decided_by: string | null;
   readonly decided_at: string | null;
   readonly playbook: ApprovalPlaybook | null;
+  /** D304: on a setup card, when it was left for later, how it ended and what its runs did. Never in a session's copy. */
+  readonly setup?: SetupState;
   /**
    * What the owner is shown about the held call besides its payload: the
    * `approval_requested` event's `display` (a pre-hold check's text, e.g. a
@@ -742,7 +746,15 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
     ...(emailAccount === undefined ? {} : { email_account: emailAccount }),
     ...(delivery === undefined ? {} : { lane_delivery: delivery }),
     ...(asksAgain === undefined ? {} : { asks_again: asksAgain }),
+    ...(isSetupCard(row.requesting_session, payload) ? { setup: setupStateOf(store, row.id) } : {}),
   };
+}
+
+/** A setup card for a session (D304): it learns that a setup change waits, and nothing of what changed or where. */
+export function forSession(view: ApprovalView): ApprovalView {
+  if (!isSetupCard(view.requesting_session, view.payload)) return withoutEmail(view);
+  const { setup: _, ...rest } = view;
+  return { ...rest, payload: { source: SETUP_APPROVAL_CARD_SOURCE, note: "a setup change waits for the owner; only they can see it and answer it" } };
 }
 
 /** What a waiting email card needs from the owner at Google first, for the mailbox it is for (D226). "Was this sent?" needs nothing, and a mailbox that is gone has its cards withdrawn. */
@@ -829,6 +841,11 @@ export interface DecisionInput {
    * on a card where Gmail offered it; anything else is refused `invalid_approval` and nothing is decided. Recorded on `approval_decided`.
    */
   readonly gmailAlways?: true;
+  /**
+   * D304: Loomwright has recorded the setup the owner approved by pressing Approve on this card in the app. Only
+   * `../loomwright/setup-card.ts` passes it, after that record. A setup card takes no other answer, whoever gives it.
+   */
+  readonly setupRecorded?: true;
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
@@ -851,6 +868,7 @@ function messageAgent(store: Store, row: ApprovalRow): string | null {
  * accepted `always` is a grant that can match.
  */
 export function alwaysRefusal(store: Store, row: ApprovalRow): string | undefined {
+  if (isSetupCard(row.requesting_session, parsed(row.payload_json))) return SETUP_PRESS_ONLY;
   if (isEmailSendPayload(parsed(row.payload_json))) return "always never covers sending an email: the owner decides every one; approve it once";
   const requested = store
     .prepare<[number], string>(`SELECT (${REQUESTED_EVENT}) FROM approvals a WHERE a.id = ?`)
@@ -1104,6 +1122,15 @@ export interface EmailSendView {
   readonly reason?: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * The payload `source` of the card about a changed setup (D225, D304, `../loomwright/setup-card.ts`): no session waits on
+ * it. Its payload holds counts and Loomwright's fingerprint, never a changed file's name or lines.
+ */
+export const SETUP_APPROVAL_CARD_SOURCE = "setup-approval" as const;
+export const isSetupCard = (requestingSession: number | null, payload: unknown): boolean => requestingSession === null && typeof payload === "object" && payload !== null && (payload as { source?: unknown }).source === SETUP_APPROVAL_CARD_SOURCE;
+/** Why every ordinary answer to that card is refused. */
+export const SETUP_PRESS_ONLY = "only the owner's press on Approve on this card in the Studio app approves a setup change";
+
 /** Whether a payload is an email card's. */
 export const isEmailSendPayload = (payload: unknown): boolean => typeof payload === "object" && payload !== null && (payload as { source?: unknown }).source === EMAIL_SEND_CARD_SOURCE;
 
@@ -1179,6 +1206,8 @@ export const KERNEL_HELD_CHOICES: Readonly<Record<string, readonly [HeldCardChoi
   [RUN_LOGIN_CARD_SOURCE]: [{ label: "Retry", decision: "once" }, { label: "Leave it", decision: "deny" }],
   // D220: the yes sends exactly the email on the card, once. The other email cards' answers are `emailChoicesOf`'s.
   [EMAIL_SEND_CARD_SOURCE]: [{ label: "Send", decision: "once" }, { label: "Don't send", decision: "deny" }],
+  // D304: drawn by the card itself. These two words answer nothing: `decideApproval` refuses both.
+  [SETUP_APPROVAL_CARD_SOURCE]: [{ label: "Approve", decision: "once" }, { label: "Not now", decision: "deny" }],
   // D96: the yes sends the Manager's recommendation as the owner's reply; the no leaves the question to the owner.
   [MANAGER_ESCALATION_CARD_SOURCE]: [{ label: "Send its recommendation", decision: "once" }, { label: "I'll answer it", decision: "deny" }],
 } satisfies Record<string, readonly [HeldCardChoice, HeldCardChoice]>);
@@ -1211,7 +1240,7 @@ function isKernelHeldCard(row: ApprovalRow): boolean {
   if (row.requesting_session !== null) return false;
   const payload = parsed(row.payload_json);
   const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
-  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE || source === EMAIL_SEND_CARD_SOURCE;
+  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE || source === EMAIL_SEND_CARD_SOURCE || source === SETUP_APPROVAL_CARD_SOURCE;
 }
 
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */
@@ -1272,6 +1301,9 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
     const row = getApproval(store, id);
     if (row === undefined) throw new ApprovalError("no_such_approval", `no approval ${id}`);
     if (row.status !== "pending") throw new ApprovalError("approval_not_pending", `approval ${id} is not pending (it is ${row.status})`);
+    if (isSetupCard(row.requesting_session, parsed(row.payload_json)) ? input.setupRecorded !== true || decision !== "once" || by !== OWNER || input.client !== "app" || input.via !== undefined || input.answeredBy !== undefined : input.setupRecorded !== undefined) {
+      throw new ApprovalError("invalid_approval", SETUP_PRESS_ONLY);
+    }
     // Read only: the held call, so the owner's mode and owner_grant are checked before a single write (a refusal decides nothing).
     const requested = requestedEvent(store, id);
     const source = requested?.payload.source;

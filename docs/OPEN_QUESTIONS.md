@@ -644,7 +644,13 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.
 - **Not verified:** the installed kernel reading this Mac's real setup. The installed Loomwright (19.3.0) has no `review`, so today every row should read `not_supported`. The measured times come from Loomwright's script run by hand inside a Claude session, where it prints names only; the same read with lines has not been timed on the real setup.
 - **How to settle it:** after updating both, send `POST /loomwright/setup-review/read` from the app and check that `GET /loomwright/setup-review` shows a state, a `review_id` and `took_ms` for this Mac and each project.
-- **To look at before the first approval:** this repository's review listed 2,055 repo instruction files on 2026-12-27. The likely cause, not checked, is the copies in `.claude/worktrees/`.
+- **To look at before the first approval:** this repository's review listed 2,056 repo instruction files on 2026-12-30. Checked: 2,051 of them are one leftover test cache, a `node_modules` folder in `.claude/worktrees/`. Loomwright could leave such folders out of what it reads. Of the 868 files that count for every project, 673 are skills kept in step from elsewhere, which may change by themselves.
+
+### D304: the approve and the resume (NEEDS VERIFICATION on the installed service)
+
+- **Built and tested:** every rule with a stand-in for Loomwright's answer, and the real 19.5.2 script in an empty home folder, where it refused a caller that isn't the Studio service and wrote nothing (`kernel/test/d304-setup-approve-real.test.ts`, run by hand).
+- **Not verified:** an approval that Loomwright records, a run and a lane that go on after it, and how a stop looks in a live run's file once the run has picked its work.
+- **How to settle it:** step 7 of D225, on a practice project, after the first approval is built.
 
 ### D230: tasks in Studio's own browser (NEEDS VERIFICATION as it is built)
 
@@ -668,6 +674,13 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [x] **The same test failing once in another way (CI, 2026-12-28): a race in the test.** While a move waits for its site's answer, the page can load nothing. On a slow machine all three of the test's loads fell into that wait, so the page stayed under its limit. It was reproduced by making the answer slow; the test now waits for each load.
   - The look turned up a real gap, now closed. When a move led nowhere, what came in after it was counted apart from the page, or together with it but not held against the limit until something more came. A page could stay open at up to twice its limit.
   - Still so: until a move ends, what comes in counts as the move's alone, so for that moment a page and its move can each hold up to the limit.
+
+### D302, D305, D306, D307: the owner's tools on a page (NEEDS VERIFICATION on real sites)
+
+- **Built and tested:** in a real window with local pages, on Linux and Windows. On a Mac, the real mouse and keyboard with the page in the corner. No real site and no real question to Wright.
+- [ ] Select, Measure and Draw on a few real sites: whether a page that moves all the time comes to rest for the picture, and whether every field is covered.
+- [ ] A real question with parts, and one with a drawing: whether the answer fits them, and how many tokens it takes.
+- [ ] A page with a video in the corner for an hour: what it costs the Mac, and whether it gives way each time something of Studio's comes up.
 
 ### D244: the installed app refuses start options (NEEDS VERIFICATION on the owner's Mac)
 

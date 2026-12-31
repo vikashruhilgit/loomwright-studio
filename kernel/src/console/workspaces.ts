@@ -63,6 +63,7 @@
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
+import { endSetupResumes } from "../approvals/setup-state.js";
 import { readWorkspaceRepos } from "../automate/checkout.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { dropReadiness, kickReadiness } from "../loomwright/readiness.js";
@@ -209,7 +210,10 @@ export const KEPT_COLUMNS = "id, path, repo, added_at, last_used_at, help_hold_m
 export function removeSavedWorkspace(store: Store, id: number, at: Date): boolean {
   return store.transaction(() => {
     const kept = store.prepare<[string, number]>(`INSERT INTO removed_workspaces (${KEPT_COLUMNS}, removed_at) SELECT ${KEPT_COLUMNS}, ? FROM saved_workspaces WHERE id = ?`).run(at.toISOString(), id).changes > 0;
-    if (kept) store.prepare<[number]>("DELETE FROM saved_workspaces WHERE id = ?").run(id);
+    if (kept) {
+      store.prepare<[number]>("DELETE FROM saved_workspaces WHERE id = ?").run(id);
+      endSetupResumes(store, id, at);
+    }
     return kept;
   });
 }

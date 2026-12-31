@@ -57,11 +57,13 @@ export function effectiveMode(entry: Pick<LoomwrightCatalogueEntry, "mode" | "fo
 }
 
 /** Why an action is always Manual, in words. */
-export function forcedManualWords(reason: LoomwrightForcedManual): string {
+export function forcedManualWords(reason: LoomwrightForcedManual, action = ""): string {
   switch (reason) {
     case "manual_only":
       return "Only you start it: Run starts it now. Wright and signals never do, and it has no Ask or Auto.";
     case "never_from_host":
+      // D304: Studio has its own way to this one.
+      if (action === "config-approve") return "Nothing to start here: when a run stops for a changed setup, its card in Approvals has the button.";
       return "Always Manual: Loomwright says it must never run from Studio.";
     case "secret_input":
       return "Always Manual: it needs a secret only you can enter.";

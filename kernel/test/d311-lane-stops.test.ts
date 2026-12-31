@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engageKillSwitch, releaseKillSwitch } from "../src/api/kill-switch.js";
 import { LANE_AUTH_EVENT, LANE_STOP_EVENT, LANE_WATCH_MS, laneStopsDue, startLaneStopTimer, stopAllLanes, watchLanes } from "../src/loomwright/lane-watch.js";
-import { LANE_STOP_GAVE_UP_EVENT, LANE_STOP_RETRY_MS, LANE_STOP_TRIES } from "../src/loomwright/lane-stops.js";
+import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
+import { LANE_STOP_GAVE_UP_EVENT, LANE_STOP_RETRY_MS, LANE_STOP_TRIES, stopRunLanes } from "../src/loomwright/lane-stops.js";
 import type { StopLaneDeps } from "../src/loomwright/lanes.js";
 import { Store } from "../src/store/index.js";
 import { makePluginDir } from "./session-fakes.js";
@@ -255,6 +256,32 @@ describe("Stop all, with the loop stopped (A1)", () => {
     laneStopsDue(store, sessions(), new Date(T0 + 2_000 + LANE_STOP_RETRY_MS), deps);
     await settle();
     expect(events(LANE_STOP_EVENT)[1]).toMatchObject({ mode: "kill", try: 2, done: true });
+  });
+
+  it("does not take a Kill that began before it for its own, though written down after it", async () => {
+    linked(1, "owner_kill");
+    table(row("L1", 11), row("L2", 12));
+    procs.set(11, laneProc("L1")).set(12, laneProc("L2"));
+    obeys.add(11).add(12).add(99);
+    const later = "Thu Dec 31 23:00:00 2026";
+    let halted = false;
+    // L2 was ended and started again while L1 was still being stopped; then Stop all, and the kernel ended before the lanes.
+    await stopRunLanes(store, sessions(), store.prepare<[], LaneRunRow>("SELECT * FROM lane_runs").get()!, "kill", "owner_kill", {
+      ...deps,
+      signal: (pid, sig) => {
+        deps.signal!(pid, sig);
+        if (halted || pid !== 12) return;
+        halted = true;
+        procs.set(99, laneProc("L2", later));
+        table(row("L1", 11), row("L2", 99, "launched", later));
+        engageKillSwitch(store, new Date(T0 + 1_000).toISOString());
+      },
+    }, { now: () => new Date(halted ? T0 + 2_000 : T0) });
+    expect(procs.has(99)).toBe(true);
+    restart();
+    laneStopsDue(store, sessions(), new Date(T0 + 20_000), deps);
+    await settle();
+    expect(procs.has(99)).toBe(false);
   });
 
   it("has a timer of its own, which does nothing while the switch is off", async () => {

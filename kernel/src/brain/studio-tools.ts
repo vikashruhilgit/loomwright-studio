@@ -65,12 +65,13 @@
 // readers above and their route modules, `../auth/choice.js`, the feature
 // seam): never the Agent SDK, the session manager, `../tools/server.js`,
 // `../budget/cap.js` or `kernel.ts` (`kernel/test/feature-seams.test.ts`).
+import { eventForSession } from "../approvals/setup-state.js";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { listAgents } from "../agents/registry.js";
 import { isValidAgentId } from "../agents/types.js";
-import { MAX_DECIDED_LIST, approvalView, listApprovals, withoutEmail } from "../approvals/store.js";
+import { MAX_DECIDED_LIST, approvalView, listApprovals, forSession } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { readAuthChoice } from "../auth/choice.js";
 import { MAX_EVENTS_LIMIT, eventFrameOf } from "../console/events.js";
@@ -548,7 +549,7 @@ const eventList = defineTool({
       const rows = ctx.store
         .prepare<unknown[], EventRow>(`SELECT e.id, e.at, e.kind, e.session_id, e.task_id, e.payload_json FROM ${from} WHERE ${where} ORDER BY e.id DESC LIMIT ?`)
         .all(...args, limit);
-      const events: EventFrame[] = rows.map(eventFrameOf);
+      const events: EventFrame[] = rows.map((r) => eventForSession(eventFrameOf(r)));
       return answer(scope, { field: "events", rows: events, total, limit, cursor: (e) => e.id });
     }),
 });
@@ -623,7 +624,7 @@ const approvalList = defineTool({
       // reads waiting there and is absent here. Live 2026-12-17: Manager 715 started at 03:09:35.930Z, #218 was decided
       // at 03:09:36.133Z, and 715 said it "couldn't see" #218. The pending list names those decisions beside it.
       const since = status === "pending" ? decidedSinceStart(ctx, agent) : [];
-      return answer(scope, { field: "approvals", rows: rows.slice(0, limit).map(withoutEmail), total: rows.length, limit, cursor: (x) => x.id }, since.length === 0 ? {} : { decided_since_you_started: since });
+      return answer(scope, { field: "approvals", rows: rows.slice(0, limit).map(forSession), total: rows.length, limit, cursor: (x) => x.id }, since.length === 0 ? {} : { decided_since_you_started: since });
     }),
 });
 

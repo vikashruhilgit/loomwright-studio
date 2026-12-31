@@ -1,13 +1,18 @@
 // The kernel's read of Loomwright's setup review (D225): what changed in the setup and instruction files since the owner
-// approved them, for this Mac and for each saved project. It approves nothing and changes nothing.
+// approved them, for this Mac, for each saved project and for a stopped lane's own folder. And, since D304, the one call
+// that approves: `approve`, with the fingerprint of what the owner saw, for `./setup-card.ts` alone.
 //
-// When it reads: only when it is asked (`readAll`, `readLines`). Nothing here has a timer and no loop tick calls it. One
+// When it reads: only when it is asked (`readAll`, `readLines`, `approve`). Nothing here has a timer and no loop tick calls it. One
 // read runs Loomwright's script for seconds (6 to 26 s measured), so it is a child process with a time limit, and one
 // read runs at a time, whoever asks.
 //
 // What is kept: `SetupReview` (names, counts, reasons, the fingerprint), in memory only, since a stored one would be old
 // the moment a file changed. The changed lines go to the caller of `readLines` and are not kept, stored, logged or put
 // in an event. The child's stderr is dropped for the same reason.
+//
+// An approve takes its turn in the same queue, so two never run at once and none runs beside a read. Loomwright takes it
+// only from the kernel that the Mac started as a service, straight from that process. Any other kernel is refused, and
+// nothing here gets around that.
 //
 // The kernel calls the script itself: inside a Claude session Loomwright hides the lines and the fingerprint, and a
 // session that asks Studio learns only whether a change waits (`setupChangeWaits`).
@@ -21,8 +26,8 @@ import { stripCredentialEnv } from "../auth/credential-env.js";
 import type { BaseEnv } from "../auth/types.js";
 import { signalWork, spawnWork } from "../sessions/work-user.js";
 import type { Store } from "../store/store.js";
-import { noReview, parseSetupReview } from "./setup-review-parse.js";
-import type { SetupReview, SetupReviewProblem, SetupReviewRead } from "./setup-review-parse.js";
+import { noReview, parseSetupApproval, parseSetupReview } from "./setup-review-parse.js";
+import type { SetupApproval, SetupReview, SetupReviewProblem, SetupReviewRead } from "./setup-review-parse.js";
 
 /** Loomwright's script, install-relative. */
 export const SETUP_REVIEW_SCRIPT = join("scripts", "config-integrity.sh");
@@ -39,7 +44,7 @@ export const SETUP_REVIEW_MAX_BYTES = 16 * 1024 * 1024;
 /** How long a stopped read gets to remove its temporary copies before it is killed. */
 const STOP_GRACE_MS = 2_000;
 
-/** What is reviewed: a saved project, or this Mac (`workspace_id` null). */
+/** What is reviewed: a saved project (or, at another `path`, one of its lanes' folders), or this Mac (`workspace_id` null). */
 export interface SetupTarget {
   readonly workspace_id: number | null;
   readonly path: string;
@@ -174,6 +179,17 @@ export class SetupReviews {
     return read;
   }
 
+  /**
+   * Approve the setup `target` was last read with, by the fingerprint `reviewId` of that read. Loomwright reads it all
+   * again first and approves nothing when anything moved. A stopped or unanswered call is `unknown`: it may have been
+   * recorded. Never rejects.
+   */
+  approve(target: SetupTarget, reviewId: string): Promise<SetupApproval> {
+    const done = this.#last.then(() => this.#approve(target, reviewId)).catch((): SetupApproval => ({ outcome: "unknown" }));
+    this.#last = done;
+    return done;
+  }
+
   /** End the running read and start none of the waiting ones (the kernel stops). */
   close(): void {
     this.#stop.abort();
@@ -193,6 +209,21 @@ export class SetupReviews {
     return { review, lines: read.lines };
   }
 
+  async #approve(target: SetupTarget, reviewId: string): Promise<SetupApproval> {
+    if (this.#stop.signal.aborted || !/^[0-9a-f]{64}$/.test(reviewId) || !isFolder(target.path)) return { outcome: "refused", why: "failed" };
+    const out = await this.#script(join(this.#deps.installOf(target.path), SETUP_REVIEW_SCRIPT), ["approve", "--confirm", "--owner-host", "studio", "--expect", reviewId, "--project", target.path], target);
+    return "problem" in out ? { outcome: "unknown" } : parseSetupApproval(out.code, out.stdout, reviewId);
+  }
+
+  #script(script: string, args: readonly string[], target: SetupTarget): Promise<ReviewRunResult> {
+    return (this.#deps.run ?? runReview)(script, args, {
+      cwd: target.path,
+      env: stripCredentialEnv(this.#deps.baseEnv ?? process.env),
+      timeoutMs: this.#deps.timeoutMs ?? SETUP_REVIEW_TIMEOUT_MS,
+      signal: this.#stop.signal,
+    });
+  }
+
   async #run(target: SetupTarget): Promise<SetupReviewRead> {
     if (target.workspace_id === null) mkdirSync(target.path, { recursive: true, mode: 0o700 });
     if (!isFolder(target.path)) return noReview("unreadable", "no_folder");
@@ -204,12 +235,7 @@ export class SetupReviews {
     }
     // A Loomwright from before the check has no such script at all.
     if (!existsSync(script)) return noReview("not_supported", null);
-    const out = await (this.#deps.run ?? runReview)(script, ["review", "--json", "--project", target.path], {
-      cwd: target.path,
-      env: stripCredentialEnv(this.#deps.baseEnv ?? process.env),
-      timeoutMs: this.#deps.timeoutMs ?? SETUP_REVIEW_TIMEOUT_MS,
-      signal: this.#stop.signal,
-    });
+    const out = await this.#script(script, ["review", "--json", "--project", target.path], target);
     return "problem" in out ? noReview("unreadable", out.problem) : parseSetupReview(out.code, out.stdout);
   }
 }

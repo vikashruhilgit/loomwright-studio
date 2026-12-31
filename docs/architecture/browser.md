@@ -160,6 +160,15 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 - The text is in the session's prompt, wrapped as data, and nowhere else. The message's `detail` is `page_read: <words> <site>`, or `page_read_cut: …` (`pageRead` in `brain/messages.ts`).
 - The app doesn't offer it on a page with a password field or on a site of `site-list.ts`, and never reads a kept tab. The kernel can't check that.
 
+**Parts of such a page** ([D302](../decisions/D302.md)): `POST /browser/read-parts` takes a question, the address or null, up to five parts and up to ten distances, from the window only. It is the same kind of task as the page's text, with these differences:
+
+- **The still.** `ownTabs.still` (`takeStill` in `owner-browser.ts`) asks the page twice where its parts and fields lie, and takes a picture in between, once the page has drawn what it said (`PAGE_DRAWN_SCRIPT`). If a field moved, it tries again, and gives up after four times. The picture is made one pixel for each point, and `coverUp` paints over every field, frame and drawn area in its bytes. Only then does the window get it. The script is the text reader's, in a second mode (`PAGE_STILL_SCRIPT`).
+- **Drawing** ([D306](../decisions/D306.md)) happens there as well (`Drawing.tsx`). `marks.ts` paints both the sheet and the picture that goes. In the request it is `drawing`: one picture, and the words the owner wrote on it. The message's detail then has `drawn`.
+- **Picking** happens on that picture in Studio's window (`HeldPage.tsx`), while the page lies below it. What is added is in this window's memory (`held.ts`), for one tab and one address, and goes with the tab.
+- **The kernel** (`page-parts.ts`) takes only known kinds, one line of text without hidden characters, colours as numbers, and a PNG or JPEG of at most 1,568 points a side by its first bytes. Anything else is refused.
+- **The pictures** go beside the prompt (`pictures` of `startSession`), which only a session that looks may have, because its program writes no file. They are in no record. The session ends with its report, as they would go again with every further call.
+- The message's `detail` is `page_parts: <parts> <distances> <site or ->` (`pagePartsSent`).
+
 **For the owner only,** a session is refused on all three:
 
 | Route | What it gives |
@@ -206,6 +215,10 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 `app/electron/browser/owner-browser.ts` (D263). A browser for a person, apart from Wright's: it shares only the check of addresses (`addresses.ts`) and the kind of proxy (`guard-proxy.ts`), each with its own copy running. Built so far: open a tab, type an address or words to search for, back, forward, reload, close. It is on in every unpackaged run, and in the installed app on the Mac (`mayHaveOwnTabs`).
 
 **Nobody but the owner's window hears of a tab,** unless the owner sends an address or a text with "Ask Wright" ([above](#starting-a-task-from-chat)). Names, addresses and their number go from the main process to that window (`window.api.ownTabs`) and nowhere else: not to the kernel, a log, the window's address or the disk. The stores are in memory, so quitting Studio ends every tab, cookie and sign-in, except for the kept sign-ins in their [locked file](wallet.md#the-signed-in-sites).
+
+**The page's width** ([D305](../decisions/D305.md)) is Studio's window's alone: `page-width.ts` keeps one per tab, and `PageBox` in `OwnPage.tsx` makes the page's box as wide. The main process lays the page over that box as always, and knows of no width. Studio's own zoom (`ownTabs.zoom`) is taken out, because pages aren't drawn with it. While the edge is dragged, an empty layer lies over everything, so that the page goes below and doesn't take the mouse.
+
+**The page in a corner** ([D307](../decisions/D307.md)): `Corner.tsx` stands outside the screens in `App.tsx`. It works out where the frame goes, looks ten times a second and at every change whether something in `KEEP_CLEAR` or a button in `ANSWERS` would lie under it, and sends `ownTabs.place(…, corner)`: a place, or null to take the page away. The main process holds which tab it is and lays the page there only while the Browser screen shows none. It draws it smaller with `enableDeviceEmulation`, which leaves the page as wide as it was; a new document may lose that, so it is set again, and taken off again even if it may be gone. Clicks and keys are held back in the main process, not in the window.
 
 **Two stores.** Each tab belongs to one: `own` for ordinary pages, `kept` for sites the owner stays signed in to. Each has its own cookies, its own proxy and the same refusals. A tab is kept only by the owner's word behind the eye ([the wallet](wallet.md#the-signed-in-sites)). In the installed app that is off (`mayKeepSignIns`), so there every tab is an ordinary one. The rules:
 

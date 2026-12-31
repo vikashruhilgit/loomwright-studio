@@ -166,7 +166,7 @@ Two project tabs give the owner the controls for page runs. Every write is an ex
 
 ## The setup review (D225)
 
-What Loomwright says changed in the setup and instruction files since the owner approved them: `config-integrity.sh review --json --project <folder>`, for this Mac and for each saved project. It only reads. The card, the approve and the resume are later steps, and nothing in Studio starts `approve` today.
+What Loomwright says changed in the setup and instruction files since the owner approved them: `config-integrity.sh review --json --project <folder>`, for this Mac and for each saved project. It only reads. [The card](#the-setup-card-d304) approves.
 
 | Route | Answer |
 |---|---|
@@ -181,6 +181,23 @@ A marked session is refused both `POST`s before their body is read (`403 session
 - **What it costs** (measured 2026-12-27 on the owner's Mac, with nothing approved yet): 6.3 to 6.5 s for the Mac alone (951 changes, 422 KB), 8.5 s for one project, and 26.1 s for this repository (3,006 changes, 1.4 MB).
 - **What is kept.** Names, counts, reasons and `review_id`, in memory, until the kernel stops. The lines are handed to the one request that asked and are kept nowhere: not in memory, the database, an event or a log. The script's error output is dropped unread.
 - **What the states mean.** `none` is said only by a complete answer that says so. `not_supported` is an installed Loomwright without `review` (19.3.0 is one). `unreadable` carries a `reason`: Loomwright's own (`loomwright`, with its list), or Studio's (`timeout`, `too_large`, `failed`, `bad_answer`, `in_session`, `no_loomwright`, `no_folder`). Neither has a `review_id`, and neither means nothing changed.
+
+## The setup card (D304)
+
+`kernel/src/loomwright/setup-card.ts` looks at the stopped runs every 20 seconds. `kernel/src/automate/setup-stop.ts` says from a run file whether Loomwright stopped it for its setup. Only then is the project's review read, once, and one `setup-approval` card filed or updated.
+
+| Route | Answer |
+|---|---|
+| `POST /loomwright/setup-cards/:id/open` | A fresh read: `{review, lines, card}`. Its `review_id` becomes the only one the card takes. |
+| `POST /loomwright/setup-cards/:id/approve` | `{review_id}` to `{outcome, why?, card}`, with `outcome` one of `recorded`, `partly`, `moved`, `refused`, `unknown`. One at a time. |
+| `POST /loomwright/setup-cards/:id/later` | `{card}`, with `setup.left_at`. The card stays pending. |
+
+- **Who may ask.** The app's window alone; every other caller gets `403 session_refused` before the body is read. `decideApproval` refuses any answer to this card that didn't come through the approve route, and any lasting one.
+- **What a session sees** of the card: that a setup change waits. Not its counts, runs or project. The `approval_setup_*` events give it, and the live feed, only the card's number.
+- **What is stored.** Counts, sorts of change, run ids and the fingerprint. What happens to a card is in `approval_setup_*` events (`kernel/src/approvals/setup-state.ts`), which the app reads as `setup` on the approval.
+- **Going on.** A run takes `queueRunResume`, the same as the owner's Resume; a lane `lane-launch --resume-run` (`setup-lane.ts`). Each checks first that it is still in the same stop.
+- **Meanwhile** a stopped lane is `waits_for_setup` to the coordinator's wake and to the stall check, so neither wakes a session for it.
+- **In the app,** `SetupApprovalCard.tsx` draws the card and `setup-approval.ts` has its words. The run's line is `SetupStopLines.tsx`, on the parked run, the plan's row and the run's card.
 
 ## How Loomwright is doing (D286)
 

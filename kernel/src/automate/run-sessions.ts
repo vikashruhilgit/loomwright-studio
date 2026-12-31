@@ -219,6 +219,23 @@ export function latestRunSessionOf(store: Store, checkout: string, runId: string
   return undefined;
 }
 
+/**
+ * The newest run session of `checkout` that had started by `at` and names no other run than `runId`. A run's first
+ * session names none, since its id comes from Loomwright, and one run drives a checkout at a time.
+ */
+export function runSessionAt(store: Store, checkout: string, runId: string, at: string): number | undefined {
+  const want = resolve(checkout);
+  return store
+    .prepare<[string], { id: number; checkout: unknown; run_id: unknown }>(
+      `SELECT s.id, json_extract(q.payload_json, '$.${AUTOMATE_RUN_KEY}.checkout') AS checkout, json_extract(q.payload_json, '$.${AUTOMATE_RUN_KEY}.run_id') AS run_id
+         FROM work_steps w JOIN event_queue q ON ${AUTOMATE_RUN_QUEUE_JOIN} JOIN sessions s ON s.id = json_extract(w.result_json, '$.session_id')
+        WHERE ${AUTOMATE_RUN_STEP_WHERE} AND json_valid(q.payload_json) AND julianday(s.created_at) <= julianday(?)
+        ORDER BY s.id DESC`,
+    )
+    .all(at)
+    .find((r) => typeof r.checkout === "string" && resolve(r.checkout) === want && (r.run_id === null || r.run_id === runId))?.id;
+}
+
 /** The last thing session `sessionId` said (its newest `assistant_text`), or `null`. Model text: untrusted, shown as data. */
 export function lastSessionMessage(store: Store, sessionId: number): string | null {
   const payload = store

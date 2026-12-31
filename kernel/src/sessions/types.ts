@@ -1,4 +1,5 @@
 import type { RunNotes } from "../fence/run-notes.js";
+import type { SessionPicture } from "./prompt.js";
 import type { RunningFor } from "./project-hold.js";
 import type { Fence } from "../fence/types.js";
 import type { CardRelay } from "../loomwright/lane-card.js";
@@ -302,6 +303,8 @@ export interface StartSessionParams {
   readonly agent: string;
   readonly task?: number;
   readonly prompt: string;
+  /** Pictures beside the words, for a session that looks and for no other (D302). They are kept nowhere. */
+  readonly pictures?: readonly SessionPicture[];
   /** Required, no default: the CLI's default model is Opus (Q1). */
   readonly model: string;
   /**

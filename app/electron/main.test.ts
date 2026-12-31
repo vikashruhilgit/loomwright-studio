@@ -339,6 +339,7 @@ describe("the main window", () => {
       "studio:own-tabs:get",
       "studio:own-tabs:place",
       "studio:own-tabs:read",
+      "studio:own-tabs:still",
       "studio:prefs:get",
       "studio:prefs:set",
       "studio:quit:answer",

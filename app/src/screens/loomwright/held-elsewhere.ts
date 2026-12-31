@@ -40,5 +40,7 @@ export function heldLines(held: HeldElsewhere | undefined): readonly string[] {
 
 /** Run-file or kernel text that names the pause, with the name in plain words; any other text as it is. */
 export function plainPause(text: string): string {
+  // D304: this stop's own lines end in a command for a terminal, which no owner of Studio ever types.
+  if (/\bconfig_integrity(?:_refused|_drift)?\b|\bconfig-integrity\b/.test(text)) return "stopped: your setup or instructions changed, or Loomwright couldn't check them";
   return text.replace(/\bparked claimed_elsewhere\b/g, "paused").replace(/\bclaimed_elsewhere\b/g, "every item left is being built in another run");
 }

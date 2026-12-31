@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // The Browser screen (D230, D263): its frame, the one row, the four states, Stop, and the sign on the bottom bar.
+import { sentText, whatSent } from "./task";
 import { act, cleanup, fireEvent, render, screen as page, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SCREENS, screenForHash } from "../../App";
@@ -428,6 +429,22 @@ describe("a task that reads the text of a page the owner sent (D299)", () => {
     expect(page.queryByRole("button", { name: "Show it" })).toBeNull();
     expect(page.queryByRole("region", { name: "What it did" })).toBeNull();
     expect(document.body.textContent).not.toContain("0 pages");
+  });
+
+  it("says that it is a drawing where the owner sent only that (D306)", () => {
+    expect(sentText({ task: "Better? (a drawing on a page on harbourbooks.example)" } as never)).toBe("Your drawing on a page");
+    expect(sentText({ task: "Better? (a drawing on a page)" } as never)).toBe("Your drawing on a page");
+  });
+  it("in a sentence calls only the text of a page a page", () => {
+    expect(["Hours? (the text of a page)", "Better? (parts of a page)", "Better? (a drawing on a page)"].map((task) => whatSent({ task } as never))).toEqual(["the page you sent", "what you sent", "what you sent"]);
+  });
+  it("says that it is parts of a page where the owner picked some (D302)", async () => {
+    for (const named of [" on harbourbooks.example", ""]) {
+      const fake = kernel([reads({ task: `Can it match? (parts of a page${named})` })], { wright: "public" }, []);
+      const { unmount } = render(<BrowserRow api={fake.bridge} />);
+      expect(await page.findByText("Parts of a page you sent")).toBeTruthy();
+      unmount();
+    }
   });
 
   it("afterwards says only what it used", async () => {
