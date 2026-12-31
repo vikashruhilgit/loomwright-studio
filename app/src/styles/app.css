@@ -155,6 +155,11 @@ input[type="range"],
   padding: 0;
   gap: 0;
 }
+/* D322: with its padding the word is a pixel wider than the rail. */
+.window.folded .nav-label {
+  padding-inline: 0;
+  text-align: center;
+}
 .window.folded .nav-text,
 .window.folded .nav-key,
 .vh {

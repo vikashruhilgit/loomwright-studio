@@ -4,6 +4,7 @@
 import type { FeatureContribution } from "../features/contribution.js";
 import { browserLinkRoutes } from "./link.js";
 import { askWrightRoutes } from "./ask-wright.js";
+import { modelQuestionRoutes } from "./model-question.js";
 import { browserTaskRoutes } from "./task-routes.js";
 
-export const browserContribution: FeatureContribution = Object.freeze({ name: "browser", routes: [...browserLinkRoutes, ...browserTaskRoutes, ...askWrightRoutes] });
+export const browserContribution: FeatureContribution = Object.freeze({ name: "browser", routes: [...browserLinkRoutes, ...browserTaskRoutes, ...askWrightRoutes, ...modelQuestionRoutes] });

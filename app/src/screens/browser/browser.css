@@ -216,6 +216,8 @@
 
 /* The owner's own tab (D263). */
 .browser-row.own-row {
+  /* For what the key opens. */
+  position: relative;
   gap: var(--space-1);
   padding-left: var(--space-2);
   background: var(--surface);
@@ -224,8 +226,11 @@
   /* The Mac's window buttons, and at the other end a strip to move the window by: folded, there is no other. */
   padding-left: 22px;
 }
-.window.folded .own-address {
+.window.folded .own-address:not(:has(+ .key-button)) {
   margin-right: 40px;
+}
+.window.folded .key-button {
+  margin-right: 32px;
 }
 .own-row-button {
   display: grid;
@@ -335,20 +340,10 @@
   font-weight: 600;
   line-height: 19px;
 }
-.eye-popup h3 {
-  color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
-}
 .eye-part {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
-}
-.eye-part + .eye-part {
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--hairline);
 }
 .eye-top {
   display: flex;
@@ -373,20 +368,7 @@
 .eye-popup .btn[data-variant="danger"] {
   border-color: var(--border);
 }
-.eye-sites {
-  display: grid;
-  gap: var(--space-2);
-  padding: 0;
-  list-style: none;
-}
-.eye-site {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 28px;
-}
 .eye-site-name {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   /* Of a long name the end stays: it says whose it is. */
@@ -395,9 +377,6 @@
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.eye-site .eye-quiet {
-  font-size: 12px;
 }
 .eye-all {
   justify-self: start;
@@ -409,6 +388,217 @@
 }
 .eye-all:hover {
   text-decoration: underline;
+}
+/* The key beside the address, and the list of sign-ins under it (D325). */
+.key-button {
+  position: relative;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.key-button:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  color: var(--accent);
+}
+.key-lock {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.key-lock-glyph {
+  width: 9px;
+  height: 9px;
+  stroke-width: 2.6;
+}
+.eye-popup.sign-ins {
+  right: var(--space-3);
+  left: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: min(388px, calc(100vw - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+.sign-ins > * {
+  flex: none;
+}
+.sign-ins-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 12px;
+}
+.sign-ins-top p {
+  font-size: 12px;
+  line-height: 16px;
+}
+.sign-ins-top .btn {
+  flex: none;
+}
+.sign-ins-lock {
+  width: 13px;
+  height: 13px;
+}
+.sign-ins-ask {
+  padding: 14px;
+}
+.sign-ins .sign-ins-said {
+  padding: 0 12px 10px;
+}
+/* The page in front, and the question that comes by itself. */
+.sign-ins-here {
+  border-bottom: 1px solid var(--hairline);
+}
+.sign-ins-here:has(+ footer) {
+  border-bottom: 0;
+}
+.sign-ins-one {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px 6px;
+}
+.sign-ins-one > :is(.btn, .own-row-button) {
+  flex: none;
+}
+.sign-ins-one > h2 {
+  flex: 1;
+  min-width: 0;
+}
+.sign-ins-here > h2 {
+  padding: 10px 12px 4px;
+}
+.sign-ins-brings {
+  display: grid;
+  gap: 4px;
+  padding: 0 12px 10px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+.sign-ins-one + .sign-ins-brings {
+  padding-left: 47px;
+}
+.stay-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 12px 12px;
+}
+.stay-acts .sign-ins-link {
+  margin-left: auto;
+}
+.sign-ins-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+}
+.sign-ins-brings .sign-ins-link {
+  color: var(--accent);
+}
+.sign-ins-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.sign-ins-changed {
+  display: grid;
+  align-content: center;
+  padding: 0 12px;
+  overflow: hidden;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.sign-ins-later {
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+:is(.sign-ins-changed, .sign-ins-later) .sign-ins-link {
+  color: var(--accent);
+}
+/* Many sites scroll, and what stands above and below them stays. */
+.sign-ins .sign-ins-list {
+  flex: 0 1 auto;
+  min-height: 46px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.sign-ins-list li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  padding: 0 12px;
+  border-top: 1px solid var(--hairline);
+}
+.sign-ins-letter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sign-ins-site {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.sign-ins-site .eye-site-name {
+  font-weight: 600;
+  line-height: 17px;
+}
+.sign-ins-site .eye-quiet {
+  font-size: 12px;
+  line-height: 15px;
+}
+.sign-ins-list .btn {
+  flex: none;
+}
+.sign-ins-list .btn[data-variant="danger"]:not(:hover) {
+  border-color: transparent;
+}
+.sign-ins-list .btn[data-variant="danger"]:disabled {
+  background: none;
+}
+.sign-ins-list .btn[data-variant="danger"] {
+  margin-right: -8px;
+  padding: 0 8px;
+}
+.sign-ins footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 7px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--ground);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+.sign-ins footer > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sign-ins-eye {
+  width: 14px;
+  height: 14px;
 }
 /* "Ask Wright", at the other end of the row, and what it opens. */
 .ask-wright {

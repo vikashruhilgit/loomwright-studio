@@ -46,7 +46,7 @@ import type {
   ApiResult,
   MemoryConflictError,
   MemoryDeleteBody,
-  MemoryDeleteResponse,
+  MemoryDeleteResponse, MemoryRestoreBody, MemoryRestoreResponse,
   MemoryFileResponse,
   MemoryTreeResponse,
   MemoryWriteBody,
@@ -87,6 +87,10 @@ import {
   memoryRefetchMark,
   modifiedText,
   DELETE_STEP,
+  RESTORE_STEP,
+  isNewerFile,
+  isRestoreBody,
+  restoredPath,
   SAVE_STEP,
   openDraft,
   versionOf,
@@ -128,6 +132,7 @@ function stillListed(tree: MemoryTreeResponse, path: string): boolean {
 const readFile = (api: StudioBridge, path: string) => call<MemoryFileResponse>(api, { method: "GET", path: "/memory/file", query: { path } }, isFileBody);
 const readSettings = (api: StudioBridge) => call<SettingsResponse>(api, { method: "GET", path: "/settings" }, (b) => typeof (b as Partial<SettingsResponse> | null)?.data_dir === "string");
 const writeFile = (api: StudioBridge, body: MemoryWriteBody) => call<MemoryWriteResponse>(api, { method: "PUT", path: "/memory/file", body }, (b) => typeof b === "object" && b !== null);
+const restoreFile = (api: StudioBridge, body: MemoryRestoreBody) => call<MemoryRestoreResponse>(api, { method: "POST", path: "/memory/file/restore", body }, isRestoreBody);
 const deleteFile = (api: StudioBridge, body: MemoryDeleteBody) => call<MemoryDeleteResponse>(api, { method: "DELETE", path: "/memory/file", body }, isDeleteBody);
 
 // ---- the screen -----------------------------------------------------------------------------------------------------
@@ -180,6 +185,8 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<Failure | undefined>();
   /** The file a Delete asked about (its path and the hash it was opened at), while the confirm is open. */
+  const [restoring, setRestoring] = useState(false);
+  const [restoreAsk, setRestoreAsk] = useState<{ readonly copy: string; readonly hash: string } | null>(null);
   const [deleteAsk, setDeleteAsk] = useState<{ readonly path: string; readonly hash: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<Told | undefined>();
@@ -467,6 +474,38 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
     announce(failure.text);
   };
 
+  // ---- restore (a kept copy of a skill, D322) ------------------------------------------------------------------
+
+  /** `replaceHash`: the newer file the owner agreed to replace. */
+  const restore = async (copy: string, replaceHash?: string): Promise<void> => {
+    if (deleteInFlight.current) return;
+    deleteInFlight.current = true;
+    setRestoring(true);
+    setDeleteError(undefined);
+    const result = await restoreFile(api, { path: copy, ...(replaceHash === undefined ? {} : { replace_hash: replaceHash }) });
+    deleteInFlight.current = false;
+    if (!mounted.current) return;
+    setRestoring(false);
+    const stillOpen = openPath$.current === copy;
+    if (result.ok) {
+      const kept = result.body.backup === undefined ? "" : `The file it replaced is kept at memory/${printable(result.body.backup)}.`;
+      const title = `Restored memory/${printable(result.body.path)}.`;
+      pushToast({ status: { state: "ok", verified: { at: modifiedText(new Date().toISOString()) } }, title, body: kept });
+      announce(`${title} ${kept}`.trim());
+      if (stillOpen) {
+        open(result.body.path);
+        focusAfter.current = `[data-testid="${IDS.edit}"]`;
+      }
+    } else if (result.status === 409 && isNewerFile(result.body)) {
+      if (stillOpen) setRestoreAsk({ copy, hash: result.body.current_hash });
+    } else {
+      const failure = failed(result, RESTORE_STEP);
+      if (stillOpen) setDeleteError(failure);
+      announce(failure.text);
+    }
+    void refetchTree();
+  };
+
   const copyMine = async (): Promise<void> => {
     if (draft === undefined) return;
     try {
@@ -681,6 +720,8 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
                 onEdit={startEdit}
                 onRetry={() => void refetchFile(openPath)}
                 onDelete={isSkillPath(openPath) ? askDelete : undefined}
+                onRestore={restoredPath(openPath) === undefined ? undefined : () => void restore(openPath)}
+                restoring={restoring}
                 deleting={deleting}
                 deleteError={deleteError}
               />
@@ -689,13 +730,33 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
         </div>
       </div>
       {toastStack}
+      {restoreAsk === null ? null : (
+        <Dialog
+          kind="confirm"
+          title="Replace the newer file?"
+          description={<>memory/{printable(restoredPath(restoreAsk.copy) ?? "")} exists again. Restoring puts the older text in its place. Studio keeps a copy of the newer one first.</>}
+          action={{
+            label: "Replace",
+            onAction: () => {
+              const ask = restoreAsk;
+              setRestoreAsk(null);
+              void restore(ask.copy, ask.hash);
+            },
+          }}
+          cancelLabel="Keep the newer file"
+          onCancel={() => {
+            setRestoreAsk(null);
+            focusAfter.current = `[data-testid="${IDS.restore}"]`;
+          }}
+        />
+      )}
       {deleteAsk === null ? null : (
         <Dialog
           kind="confirm"
           title="Delete this skill?"
           description={
             <>
-              memory/{printable(deleteAsk.path)} is deleted. The kernel keeps a copy beside it first, so it can be restored. Nothing is deleted if the file changed since you opened it.
+              memory/{printable(deleteAsk.path)} is deleted. Studio keeps a copy beside it first, so it can be restored. Nothing is deleted if the file changed since you opened it.
             </>
           }
           action={{

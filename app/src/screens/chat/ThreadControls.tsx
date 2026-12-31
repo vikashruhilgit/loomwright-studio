@@ -31,6 +31,7 @@ import type {
   ThreadStartFreshResponse,
   ThreadSummarizeResponse,
   ThreadSummaryResponse,
+  MessageTakeBackResponse,
 } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -325,6 +326,8 @@ export interface ThreadContinuity {
     /** The id of the line saying why Send waits, while a summary is being written. */
     readonly waitingOn: string | undefined;
   };
+  /** A message taken back (D322): what it answered and what it pointed at stand over the box again, unless the owner chose others since. */
+  readonly takenBack: (back: Pick<MessageTakeBackResponse, "continues" | "references">) => void;
   /** The preview Dialog and the copy notice. */
   readonly overlay: ReactNode;
   readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
@@ -417,6 +420,13 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
     setReplyTo(null);
     if (was !== null) focusIn(`[data-reply="${was.message}"]`);
   }, [replyTo]);
+
+  const takenBack = (back: Pick<MessageTakeBackResponse, "continues" | "references">): void => {
+    const answered = items.find((item): item is MessageItem => item.type === "message" && item.id === back.continues);
+    if (answered !== undefined) setReplyTo((now) => now ?? { message: answered.id, thread: threadOf(answered), firstLine: firstLine(answered.reply_text ?? answered.text) });
+    const [ref] = back.references;
+    if (ref !== undefined) setChip((now) => now ?? { agent: ref.agent, thread: ref.thread, use: ref.use });
+  };
 
   // ---- Summarize & start fresh ----
   const readSummary = useCallback(
@@ -779,6 +789,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
       answered,
       waitingOn: summarizing === null ? undefined : statusId,
     },
+    takenBack,
     overlay,
     onKeyDown,
   };

@@ -41,15 +41,18 @@ import { Dialog } from "../../components/Dialog/Dialog";
 import { KernelBand } from "../../shell/KernelStates";
 import { useKernelReach } from "../../shell/last-known";
 import { liveStoreFor, useLiveStore, useResource } from "../../store/react";
-import { setTriggerEnabled } from "./actions";
+import { cancelWakeup, removeTrigger, setTriggerEnabled } from "./actions";
 import { AllHistory } from "./AllHistory";
 import { SCHEDULES_OWNER, schedulesCommands } from "./commands";
 import { History } from "./History";
 import {
+  type EndKind,
   type HistoryFilter,
   SCHEDULES_TEST_IDS as IDS,
+  endFailure,
   entryName,
   iconOf,
+  isCancellable,
   isPlaybookOff,
   lastResultWords,
   newestScheduleEventId,
@@ -84,10 +87,12 @@ interface TimelineProps {
   readonly triggers: readonly Trigger[] | undefined;
   readonly playbooks: readonly PlaybookListing[] | undefined;
   readonly now: Date;
+  readonly offline: boolean;
+  readonly onCancel: (entry: ScheduleEntry, name: string) => void;
 }
 
 /** One list of upcoming entries (the Today list or the Later one), named by the heading `labelledBy`. */
-function Entries({ entries, triggers, playbooks, now, labelledBy }: TimelineProps & { readonly labelledBy: string }) {
+function Entries({ entries, triggers, playbooks, now, offline, onCancel, labelledBy }: TimelineProps & { readonly labelledBy: string }) {
   return (
     <ul className="schedules-tl" aria-labelledby={labelledBy}>
       {entries.map((entry) => {
@@ -115,6 +120,11 @@ function Entries({ entries, triggers, playbooks, now, labelledBy }: TimelineProp
               </span>
               {entry.kind === "trigger" && isPlaybookOff(entry.playbook, playbooks) ? <PlaybookOffNote /> : null}
             </div>
+            {isCancellable(entry) ? (
+              <Button size="row" variant="ghost" aria-label={`Cancel ${name}`} disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={() => onCancel(entry, name)} data-testid={IDS.cancelWakeup}>
+                Cancel
+              </Button>
+            ) : null}
           </li>
         );
       })}
@@ -149,7 +159,7 @@ function Timeline(props: TimelineProps) {
   );
 }
 
-function Detail({ trigger, name, now }: { readonly trigger: Trigger; readonly name: string; readonly now: Date }) {
+function Detail({ trigger, name, now, offline, onDelete }: { readonly trigger: Trigger; readonly name: string; readonly now: Date; readonly offline: boolean; readonly onDelete: () => void }) {
   const spec = specLine(trigger, now);
   const next = trigger.next_fire_at === null ? (trigger.enabled ? "not scheduled" : "not scheduled while off") : whenLabel(trigger.next_fire_at, now);
   return (
@@ -160,6 +170,10 @@ function Detail({ trigger, name, now }: { readonly trigger: Trigger; readonly na
         </h2>
         <Badge>{safe(trigger.kind)}</Badge>
         <Badge tone={trigger.enabled ? "ok" : "neutral"}>{trigger.enabled ? "on" : "off"}</Badge>
+        <span className="schedules-spacer" />
+        <Button size="row" variant="ghost" disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={onDelete} data-testid={IDS.remove}>
+          Delete
+        </Button>
       </div>
       <dl className="schedules-kv">
         <dt>Fires on</dt>
@@ -190,6 +204,13 @@ interface Confirm {
   readonly name: string;
 }
 
+/** What the owner is asked about before it ends for good (D322). */
+interface Ending extends Confirm {
+  readonly kind: EndKind;
+  /** What ends with it. */
+  readonly consequence: string;
+}
+
 export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesScreenProps) {
   const { connection, eventLog } = useLiveStore(api);
   const triggersRes = useResource("triggers", api);
@@ -209,6 +230,8 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
   const [rowErrors, setRowErrors] = useState<Readonly<Record<number, Failure>>>({});
   const [confirm, setConfirm] = useState<Confirm | undefined>(undefined);
+  const [ending, setEnding] = useState<Ending | undefined>(undefined);
+  const [endError, setEndError] = useState<Failure | undefined>(undefined);
   const inFlight = useRef(new Set<number>());
   const switchRefs = useRef(new Map<number, HTMLButtonElement>());
   const selectRefs = useRef(new Map<number, HTMLButtonElement>());
@@ -336,6 +359,17 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
     else setRowErrors((prev) => ({ ...prev, [id]: outcome.failure }));
   };
 
+  const end = async ({ kind, id }: Ending) => {
+    setEnding(undefined);
+    setEndError(undefined);
+    const failure = endFailure(await (kind === "trigger" ? removeTrigger(api, id) : cancelWakeup(api, id)), kind);
+    if (failure !== undefined) setEndError(failure);
+    else if (kind === "trigger") setSelectedId((open) => (open === id ? undefined : open));
+    refetchRef.current();
+    // The control that was pressed goes with what it ended.
+    refreshButton.current?.focus();
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const key = event.key.toLowerCase();
@@ -421,7 +455,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
                 Nothing is due. A trigger that is on appears here with its next fire.
               </p>
             ) : (
-              <Timeline entries={entries} triggers={triggers} playbooks={playbooks} now={now} />
+              <Timeline entries={entries} triggers={triggers} playbooks={playbooks} now={now} offline={offline} onCancel={(entry, name) => setEnding({ kind: "wakeup", id: entry.id, name, consequence: `${wakeupNote(entry)}. Nothing starts at that time any more.` })} />
             )}
           </div>
           <div className="schedules-lsec">
@@ -526,7 +560,20 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
                   All triggers
                 </Button>
               </div>
-              <Detail trigger={selected} name={selectedName} now={now} />
+              <Detail
+                trigger={selected}
+                name={selectedName}
+                now={now}
+                offline={offline}
+                onDelete={() =>
+                  setEnding({
+                    kind: "trigger",
+                    id: selected.id,
+                    name: selectedName,
+                    consequence: selected.playbook === null ? "It never fires again. Its past fires stay in the audit log." : "This playbook no longer starts by itself. The playbook stays: you can still run it, and Wright can give it a new schedule.",
+                  })
+                }
+              />
               <History trigger={selected} name={selectedName} view={history} filter={filter} onFilter={setFilter} offline={offline} now={now} missedChipRef={missedChip} />
             </div>
           )}
@@ -563,7 +610,28 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
           )}
         </ReadFailure>
       ) : null}
+      {endError === undefined ? null : (
+        <FailureLine report={endError.report}>
+          <p className="schedules-notice" data-tone="danger" role="alert" data-testid={IDS.endError}>
+            {endError.text}
+          </p>
+        </FailureLine>
+      )}
       {body}
+      {ending === undefined ? null : (
+        <Dialog
+          kind="confirm"
+          title={ending.kind === "trigger" ? "Delete this trigger?" : "Cancel this wake-up?"}
+          description={
+            <>
+              <b>{ending.name}</b>. {ending.consequence} This can't be undone.
+            </>
+          }
+          action={{ label: ending.kind === "trigger" ? "Delete" : "Cancel the wake-up", onAction: () => void end(ending) }}
+          cancelLabel={ending.kind === "trigger" ? undefined : "Keep it"}
+          onCancel={() => setEnding(undefined)}
+        />
+      )}
       {confirm === undefined ? null : (
         <Dialog
           kind="decision"

@@ -5,6 +5,7 @@ import type {
   RequirementCloseDraftsBody,
   RequirementCloseDraftsResponse,
   RequirementFileResponse,
+  RequirementMarkDoneResponse,
   RequirementPlace,
   RequirementThreadCloseResponse,
   RequirementThreadResponse,
@@ -42,6 +43,10 @@ export const reopenRequirementThread = (api: StudioBridge, thread: number): Prom
 /** D195: close the drafts this conversation's published requirements cover. Answers at once; the page's read shows the rest. */
 export const closeThreadDrafts = (api: StudioBridge, thread: number, body: RequirementCloseDraftsBody): Promise<Reply<RequirementCloseDraftsResponse>> =>
   send(api, { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", params: { id: thread }, body });
+
+/** D322: Loomwright marks the item done, with merged PR `pr` as the evidence. */
+export const markRequirementDone = (api: StudioBridge, id: number, body: { readonly path: string; readonly pr: number }): Promise<Reply<RequirementMarkDoneResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/requirements/mark-done", params: { id }, body });
 
 /** The session manager's own Stop of the running turn's session. */
 export const stopRequirementTurn = (api: StudioBridge, session: number): Promise<Reply<SessionControlResponse>> =>

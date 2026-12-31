@@ -24,6 +24,7 @@ export {
 export type { CapTextSource } from "./cap.js";
 export { AGENT_REFUSAL_NOTIFY_MS, SESSIONS_AT_ONCE_RECHECK_MS, localDay, startOfNextLocalDay } from "./internal.js";
 export { BudgetMeter } from "./meter.js";
+export { clockOf } from "./internal.js";
 export { PlaybookAdmission, parseApiKeyFallbackPolicy, playbookApiKeySpendUsd, playbookTokensToday } from "./playbook.js";
 export type {
   PlaybookAdmissionDecision,

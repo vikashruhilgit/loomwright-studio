@@ -5,6 +5,7 @@
 //   GET  /triggers[?all=1]       {triggers: [...]}: enabled ones; all=1 adds disabled ones
 //   POST /triggers/:id/on        body {confirm?: true}
 //   POST /triggers/:id/off
+//   POST /triggers/:id/remove    {id, removed: true}: deleted for good (D322); the app asks first
 //
 // A toggle is the owner's (`by: "owner"`), audited as `trigger_toggled`.
 // Turning on a `once` trigger whose time has passed would fire it at once, so
@@ -12,7 +13,7 @@
 // and changes nothing. Other refusals: `400 invalid_id` / `invalid_body`,
 // `404 not_found`.
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { TriggerError, listTriggers, setTriggerEnabled } from "./store.js";
+import { TriggerError, listTriggers, removeTriggerAsOwner, setTriggerEnabled } from "./store.js";
 
 const ID = /^[1-9]\d*$/;
 
@@ -42,6 +43,13 @@ function toggle(enabled: boolean): (req: ContributedRouteRequest) => Promise<Con
   };
 }
 
+async function remove(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const id = idOf(req);
+  if (id === undefined) return { status: 400, body: { error: "invalid_id" } };
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "only the owner deletes a trigger here: a session can't" } };
+  return removeTriggerAsOwner(req.store, id, req.now()) ? { status: 200, body: { id, removed: true } } : { status: 404, body: { error: "not_found" } };
+}
+
 export const triggerRoutes: readonly ContributedRoute[] = Object.freeze([
   {
     method: "GET",
@@ -50,4 +58,5 @@ export const triggerRoutes: readonly ContributedRoute[] = Object.freeze([
   },
   { method: "POST", path: "/triggers/:id/on", handler: toggle(true) },
   { method: "POST", path: "/triggers/:id/off", handler: toggle(false) },
+  { method: "POST", path: "/triggers/:id/remove", handler: remove },
 ]);

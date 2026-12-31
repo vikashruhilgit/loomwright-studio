@@ -1,12 +1,17 @@
 // The Loomwright screen's routes (lc-1): `#/loomwright` and `#/loomwright/<workspace id>[/<tab>][?action=<name>]`
 // parsed by `parseLoomwrightHash`, and the deep links `workspaceLink` and `actionLink` build, URL-encoded.
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOMWRIGHT_TAB, LOOMWRIGHT_TABS, actionLink, automateRunLink, doingLink, parseLoomwrightHash, workspaceLink } from "./route";
+import { APPROVED_SETUP_LINK, DEFAULT_LOOMWRIGHT_TAB, LOOMWRIGHT_TABS, actionLink, automateRunLink, doingLink, parseLoomwrightHash, workspaceLink } from "./route";
 
 describe("parseLoomwrightHash", () => {
   it("reads #/loomwright (with or without a trailing slash) as the overview", () => {
     expect(parseLoomwrightHash("#/loomwright")).toEqual({ kind: "overview" });
     expect(parseLoomwrightHash("#/loomwright/")).toEqual({ kind: "overview" });
+  });
+
+  it("reads the approved setup's page, and nothing that only looks like it (D317)", () => {
+    expect(parseLoomwrightHash(APPROVED_SETUP_LINK)).toEqual({ kind: "approved-setup" });
+    expect(parseLoomwrightHash(`${APPROVED_SETUP_LINK}/1`).kind).not.toBe("approved-setup");
   });
 
   it("reads How Loomwright is doing, over every project or one (D286)", () => {

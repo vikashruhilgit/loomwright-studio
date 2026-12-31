@@ -16,6 +16,8 @@ import type { GitHubMergedPull, GitHubMergedPullReads } from "../src/integration
 import { builtBy, readBuilt, readBuiltAfterBoard, requirementNames } from "../src/loomwright/built-evidence.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
 import { ITEM_REFRESH_FILE, ITEM_REFRESH_MIN_MS, ITEM_REFRESH_WAIT_MS, isItemRefreshWrite, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../src/loomwright/item-refresh.js";
+import { publishProblem } from "../src/loomwright/draft-requirements.js";
+import { markRequirementDone } from "../src/loomwright/mark-done.js";
 import { UPDATE_HOLD_FILE } from "../src/loomwright/plugin-update.js";
 import { readReportResults } from "../src/loomwright/reports.js";
 import type { DueReportDeps } from "../src/loomwright/reports.js";
@@ -150,6 +152,42 @@ describe("a file's facts", () => {
     expect(builtOn("o/r")).toEqual([[path, { number: 9, title: "built" }]]);
     expect(builtOn("o/r2")).toEqual([[path, null]]);
     expect(builtOn(null)).toEqual([[path, null]]);
+  });
+
+  it("the owner marks it done with the PR that says it built it; any other PR, or a live run, is refused (D322)", async () => {
+    const path = makeCheckout(tmp, "loomwright", "https://github.com/o/r.git");
+    const file = `${R}/a/02-y.md`;
+    mkdirSync(join(path, R, "a"), { recursive: true });
+    writeFileSync(join(path, file), "# Y\n\n## Status: pending\n");
+    await readBuiltAfterBoard(store.dataDir, 3, "o/r", "b", () => reads([{ number: 9, title: "built", body: "Requirement: `a/02`", merged_at: null }]), () => T0);
+    const { installPath, contract } = fakeInstall();
+    for (const f of ["automate-helpers.sh", "automate-next-step.sh"]) writeFileSync(join(installPath, "scripts", f), "exit 9\n");
+    const calls: (readonly string[])[] = [];
+    const deps = {
+      store,
+      now: () => T0,
+      killSwitchEngaged: () => false,
+      targetOf: () => ({ workspace: { id: 3, path, repo: "o/r" }, installPath, contract: contract as never }),
+      guardedRunner: async (_script: string, args: readonly string[]) => {
+        calls.push(args);
+        writeFileSync(join(path, file), "# Y\n\n## Status: pending\n\n## Status: done\n");
+        return `backlog-stamp: stamped ${file} — done\n`;
+      },
+    } as unknown as Parameters<typeof markRequirementDone>[0];
+    expect(await markRequirementDone(deps, 3, file, 8)).toMatchObject({ ok: false, error: "not_evidence" });
+    expect(await markRequirementDone(deps, 3, "../x.md", 9)).toMatchObject({ ok: false, error: "invalid_input" });
+    expect(await markRequirementDone({ ...deps, killSwitchEngaged: () => true }, 3, file, 9)).toMatchObject({ ok: false, error: "kill_switch" });
+    store.prepare("INSERT INTO sessions (id, agent, status, cwd, started_at) VALUES (1, 'wright', 'running', ?, ?)").run(path, T0.toISOString());
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES ('event:1:automate-run', 'done', '{\"session_id\":1}')").run();
+    expect(await markRequirementDone(deps, 3, file, 9)).toMatchObject({ ok: false, error: "run_live" });
+    store.prepare("UPDATE sessions SET status = 'completed'").run();
+    expect(calls).toEqual([]);
+    expect(await markRequirementDone(deps, 3, file, 9)).toEqual({ ok: true, problem: null });
+    expect(calls).toEqual([["backlog-stamp", file, "done", "--pr", "https://github.com/o/r/pull/9", "--root", path, "--confirm"]]);
+    expect(await markRequirementDone(deps, 3, file, 9)).toMatchObject({ ok: false, error: "already_done" });
+    // What 19.5.2 prints when the link's repository isn't in the project's allow list (probed 2026-12-31).
+    expect(publishProblem(`backlog-stamp: stamped ${file} — done\nbacklog-stamp: meta-publish: blocked — scrub hit (nothing pushed; files kept locally)\n`)).toBe("closed here, but not published: Loomwright's check for private text stopped it");
+    expect(store.prepare("SELECT payload_json FROM events WHERE kind = 'requirement_marked_done'").pluck().all()).toEqual([JSON.stringify({ workspace: 3, path: file, pr: 9, published: true })]);
   });
 
   it("reads the two sections as Loomwright's own check does", () => {

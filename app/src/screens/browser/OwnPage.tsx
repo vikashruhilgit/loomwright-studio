@@ -1,7 +1,7 @@
 // The owner's own tab on the Browser screen (D263): the row above the page, and the page's place. The page itself is the main
 // process's; it lies over the empty box drawn here, so the owner's mouse and keys reach it. While Studio draws something over the box
 // (a dialog, the command palette, a message, a tip) the page goes below, and shows through the box.
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { SEARCH_ENGINES } from "../../api/contract";
 import type { OwnTab, PageCover, SearchEngine, StudioBridge, WindowPlace } from "../../api/contract";
@@ -14,6 +14,10 @@ import { HeldPage, HoldButtons } from "./HeldPage";
 import { useHeld } from "./held";
 import { EyeButton } from "./EyePopup";
 import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
+import { keyboardIsFree } from "./popup";
+import { KeyButton, SignInsBox } from "./SignIns";
+import { StayOffer, hostOf } from "./StaySignedIn";
+import { anyKept, useKeptTabs } from "./kept-tabs";
 import { ROOM, setShown, useWidth, useZoom } from "./page-width";
 import { ENGINE_NAMES, act, shownAddress, tabName, troubleText, useOwnTabs } from "./own-tabs";
 
@@ -286,6 +290,25 @@ function AddressField({ api, tab, field, eye }: { readonly api: StudioBridge; re
   );
 }
 
+/** The least the address keeps beside the key, in points, and what the key takes of it. */
+const ADDRESS_LEAST = 220;
+const KEY_TAKES = 40;
+/** Whether the row is too full for the key. With some room between yes and no, so that it doesn't go to and fro. */
+function useTooFull(field: { readonly current: HTMLInputElement | null }, tab: number): boolean {
+  const [full, setFull] = useState(false);
+  useLayoutEffect(() => {
+    const address = field.current?.form;
+    if (address === null || address === undefined || typeof ResizeObserver === "undefined") return undefined;
+    const watch = new ResizeObserver(() => {
+      const { width } = address.getBoundingClientRect();
+      if (width > 0) setFull((was) => width < ADDRESS_LEAST + (was ? KEY_TAKES : 0));
+    });
+    watch.observe(address);
+    return () => watch.disconnect();
+  }, [field, tab]);
+  return full;
+}
+
 export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly talk?: ReactNode }) {
   const field = useRef<HTMLInputElement>(null);
   const { id } = tab;
@@ -314,6 +337,37 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
   const again = (): void => void (performance.now() >= notBefore.current && act(api, { do: "reload", tab: id }));
   // Studio says something in the page's place, so there is nothing to make narrower or keep.
   const instead = tab.trouble?.instead === true;
+  const kept = useKeptTabs(api);
+  // On a page of a site also when nothing is kept: that is where the owner says they want to stay signed in.
+  // A tab becomes a kept one before the window hears that something is kept.
+  const host = hostOf(tab);
+  const some = api.keptTabs !== undefined && (anyKept(kept) || host !== "" || tab.kept === true);
+  const locked = kept.locked && anyKept(kept);
+  const key = useRef<HTMLButtonElement>(null);
+  /** The tab in whose row the list of sign-ins is open. */
+  const [listIn, setListIn] = useState<number | undefined>(undefined);
+  const [signedOut, setSignedOut] = useState("");
+  if (listIn !== undefined && (listIn !== id || !some)) setListIn(undefined);
+  // Not kept for later: they may be signed in there again by then.
+  if (signedOut !== "" && (kept.locked || kept.sites.some(({ name }) => name === signedOut))) setSignedOut("");
+  const offers = api.keptTabs !== undefined && tab.offer !== undefined && tab.offer === host && listIn !== id;
+  // The list begins with the same.
+  useEffect(() => {
+    if (listIn === id && tab.offer !== undefined) act(api, { do: "not-now", tab: id });
+  }, [api, id, listIn, tab.offer]);
+  const inMenu = useTooFull(field, id) && tab.page && !instead;
+  // The key or its list went with the keyboard in it, as after signing out of the last site. Only then does the address get it, and only in the
+  // same tab: a page could move the keyboard otherwise, by opening a window.
+  const lost = useRef<number | undefined>(undefined);
+  const onLost = useCallback((): void => void (lost.current = id), [id]);
+  useEffect(() => {
+    if (lost.current === id && !some && keyboardIsFree()) field.current?.focus();
+    lost.current = undefined;
+  });
+  const closeList = useCallback((back: boolean): void => {
+    setListIn(undefined);
+    if (back) (key.current ?? document.querySelector<HTMLElement>(".page-more"))?.focus();
+  }, []);
   // A page held still is a picture.
   const { tool } = useHeld(api, id, tab.address);
   const canFind = tab.page && !instead && tool === undefined;
@@ -332,13 +386,22 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
         <RowButton icon="reload" label="Load again" off={!tab.page && tab.address === ""} onPress={again} />
       )}
       <AddressField key={id} api={api} tab={tab} field={field} eye={<EyeButton api={api} tab={tab} />} />
+      {some && !inMenu ? <KeyButton ref={key} onLost={onLost} locked={locked} open={listIn === id} onPress={() => setListIn(listIn === id ? undefined : id)} /> : null}
+      {some && listIn === id ? <SignInsBox api={api} tab={tab} button={key} onClose={closeList} onSignedOut={setSignedOut} onLost={onLost} /> : null}
+      {offers ? <StayOffer key={`offer-${id}-${host}`} api={api} tab={tab} button={key} /> : null}
+      <span className="vh" role="status">
+        {offers ? `Stay signed in to ${host}? The question is beside the address.` : ""}
+      </span>
+      <span className="vh" role="status">
+        {signedOut === "" ? "" : `Signed out of ${signedOut}`}
+      </span>
       <span className="vh" role="status">
         {tab.loading ? "Loading" : tab.page ? `${tabName(tab)} is open` : ""}
       </span>
       {instead ? null : <WidthChip api={api} tab={tab} />}
       <HoldButtons key={`hold-${id}`} api={api} tab={tab} />
       <AskWright key={`ask-${id}`} api={api} tab={tab} />
-      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} onFind={canFind ? () => act(api, { do: "find", tab: id }) : undefined} />}
+      {instead ? null : <PageMenu key={`more-${id}`} api={api} tab={tab} onFind={canFind ? () => act(api, { do: "find", tab: id }) : undefined} signIns={some && inMenu ? { locked, open: () => setListIn(id) } : undefined} />}
       {talk}
     </header>
   );

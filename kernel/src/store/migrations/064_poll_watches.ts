@@ -8,7 +8,7 @@ import type { Migration } from "./types.js";
  * Does not touch `events` or its triggers. Creates no SQL trigger. Safe to re-run.
  */
 export const pollWatches: Migration = {
-  version: 63,
+  version: 64,
   name: "poll_watches",
   up: `
 CREATE TABLE IF NOT EXISTS poll_watches (

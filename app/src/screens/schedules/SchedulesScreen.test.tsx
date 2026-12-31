@@ -1004,3 +1004,59 @@ describe("D312", () => {
     expect((await screen.findAllByTestId(IDS.select)).length).toBe(kernel.triggers.length);
   });
 });
+
+describe("ending a trigger or a wake-up for good (D322)", () => {
+  const withEnds = (setup: Setup = populated()) => {
+    const kernel = createKernel(setup);
+    kernel.fake.route("POST /triggers/:id/remove", (req) => {
+      kernel.triggers = kernel.triggers.filter((t) => t.id !== req.params?.id);
+      kernel.entries = kernel.entries.filter((e) => e.kind !== "trigger" || e.id !== req.params?.id);
+      return ok({ id: req.params?.id, removed: true });
+    });
+    kernel.fake.route("POST /wakeups/:id/cancel", (req) => {
+      kernel.entries = kernel.entries.filter((e) => e.kind !== "wakeup" || e.id !== req.params?.id);
+      return ok({ id: req.params?.id, cancelled: true });
+    });
+    return kernel;
+  };
+  const press = (name: string) => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name }));
+
+  it("Delete asks first and says what a playbook loses; only then is the trigger removed and its detail closed", async () => {
+    const kernel = withEnds();
+    await mount(kernel);
+    await openTrigger(0);
+    fireEvent.click(screen.getByTestId(IDS.remove));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("Delete this trigger?");
+    expect(dialog.textContent).toContain("This playbook no longer starts by itself.");
+    press("Cancel");
+    expect(reads(kernel, "POST /triggers/:id/remove")).toEqual([]);
+    fireEvent.click(screen.getByTestId(IDS.remove));
+    press("Delete");
+    await waitFor(() => expect(screen.queryByTestId(IDS.detail)).toBeNull());
+    expect(reads(kernel, "POST /triggers/:id/remove")).toMatchObject([{ params: { id: 1 } }]);
+    await waitFor(() => expect(screen.getAllByTestId(IDS.trigger)).toHaveLength(3));
+  });
+
+  it("Cancel ends one wake-up; the kernel's own after a usage limit has no Cancel", async () => {
+    const setup = populated();
+    const kernel = withEnds({ ...setup, entries: [...(setup.entries ?? []), entry("wakeup", 6, minutes(70), { text: "cap_reset:subscription:five_hour" })] });
+    await mount(kernel);
+    const buttons = await screen.findAllByTestId(IDS.cancelWakeup);
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Cancel Wake-up #5 · task #7"]);
+    fireEvent.click(buttons[0] as HTMLElement);
+    expect(screen.getByRole("alertdialog").textContent).toContain("PR #3 review may be ready");
+    press("Cancel the wake-up");
+    await waitFor(() => expect(screen.queryByTestId(IDS.cancelWakeup)).toBeNull());
+    expect(reads(kernel, "POST /wakeups/:id/cancel")).toMatchObject([{ params: { id: 5 } }]);
+  });
+
+  it("one that fired in the meantime is said", async () => {
+    const kernel = withEnds();
+    kernel.fake.route("POST /wakeups/:id/cancel", () => refused(409, { error: "not_pending" }));
+    await mount(kernel);
+    fireEvent.click(await screen.findByTestId(IDS.cancelWakeup));
+    press("Cancel the wake-up");
+    expect((await screen.findByTestId(IDS.endError)).textContent).toContain("This wake-up has fired already, or was cancelled.");
+  });
+});

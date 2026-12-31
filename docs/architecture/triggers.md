@@ -133,7 +133,7 @@ An item's `text` and `author` (and `title`) are author-controlled: data, never i
 
 **The two phases stay.** In Phase A a source's `look` reads the outside world and writes nothing. It answers a function, which Phase B calls inside the instant's one transaction with what the trigger remembers. That gives the new state, the items to queue and a plain sentence. So a change is remembered and queued together or not at all, and a `kill -9` during a look loses that look alone.
 
-**The memory** is one `poll_watches` row per trigger (migration 63), gone with it. It belongs to a spec and to the last time the trigger or its playbook was turned on; another one starts afresh, and so does a playbook that was off when its poll came due. The first look then only remembers. A memory that can't be read is dropped and said.
+**The memory** is one `poll_watches` row per trigger (migration 64), gone with it, also when the owner deletes the trigger while its look is running. It belongs to a spec and to the last time the trigger or its playbook was turned on; another one starts afresh, and so does a playbook that was off when its poll came due. The first look then only remembers. A memory that can't be read is dropped and said.
 
 **A look that finds nothing new writes no event.** `last_result` is `nothing_new`, and the row holds when it looked and what it found. The trigger's `watch` field (`GET /triggers`) carries that and the plain sentences the app shows: what it waits for, what counts, when it looks.
 
@@ -193,6 +193,8 @@ The routes, reached only with the bearer token, are what the CLI calls and what 
 - `GET /triggers[?all=1]` answers `{triggers: [...]}`.
 - `POST /triggers/:id/on` takes the body `{"confirm": true}`. A past-due `once` without it gets `409 {"error":"needs_confirmation", "fires_at": …}` and nothing changes.
 - `POST /triggers/:id/off`.
+- `POST /triggers/:id/remove` (D322): the owner's delete, for good; its fires stay in the audit log. A session's call is refused. An agent's own delete (`kernel_trigger_remove`) shows in its chat.
+- `POST /wakeups/:id/cancel` (D322): one pending wake-up becomes `cancelled` and never fires. One that fired, or was cancelled, answers `409 not_pending`; the kernel's own usage-limit wake-ups answer `409 kernels_own`.
 - Either toggle answers `{trigger, changed}`. A bad id is `400 invalid_id`, a body that is not a JSON object is `400 invalid_body`, and an unknown id is `404 not_found`.
 
 Two read-only routes serve the phase 7 Schedules & triggers screen, from the `gui` feature's `schedules` part (`kernel/src/gui/schedules.ts`; the shapes are `ScheduleEntry`, `TriggerFire` and `TriggerFiresResponse` in `app/src/api/contract.ts`). Like every gui route they need the token, and they write nothing. They are mechanism only: the kernel reports what is scheduled and what happened, and the screen decides how to show it.

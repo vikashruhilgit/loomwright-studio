@@ -14,7 +14,7 @@ import { questionPayload } from "../src/sessions/owner-question.js";
 import { Store } from "../src/store/index.js";
 import { firePollTriggers, parsePollSpec } from "../src/triggers/poll.js";
 import type { PollFireOutcome } from "../src/triggers/poll.js";
-import { getTrigger, setTriggerEnabled } from "../src/triggers/store.js";
+import { getTrigger, removeTriggerAsOwner, setTriggerEnabled } from "../src/triggers/store.js";
 import type { TriggerView } from "../src/triggers/store.js";
 import { MAX_FAILED, MAX_PUT_OFF } from "../src/triggers/watch.js";
 import type { PageMarks, PageRead } from "../src/web/page-read.js";
@@ -698,5 +698,52 @@ describe("a Loomwright run ends", () => {
     store.prepare("DELETE FROM saved_workspaces").run();
     expect(await look(trigger)).toMatchObject({ result: "source_error" });
     expect(notices()[0]?.body).toContain("isn't among the saved projects");
+  });
+});
+
+describe("the owner deletes the trigger (D322)", () => {
+  const page_ = { source: "web.page", filters: { page: "https://shop.test/tickets" }, interval_seconds: 3600 };
+  const run_ = { source: "loomwright.runs", filters: { project: "harbour", ends: ["finished"] }, interval_seconds: 60 };
+  const memories = (): number => store.prepare<[], number>("SELECT COUNT(*) FROM poll_watches").pluck().get() as number;
+  beforeEach(() => {
+    store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (3, ?, 'o/harbour', 't', 't')").run(join(tmp, "harbour"));
+  });
+
+  it.each([
+    ["a web page", page_],
+    ["a run's end", run_],
+  ])("%s: it is looked for no more, and nothing of what it remembered stays", async (_what, spec) => {
+    page = says("A");
+    const { trigger, playbook } = make(spec);
+    await look(trigger);
+    expect(memories()).toBe(1);
+    // A start that is owed goes with it too.
+    const owed = { item: { ref: "page:x", revision: "1", title: "t", text: "old", url: "https://shop.test/" }, failed: 1, putOff: 0, first: clock.toISOString(), at: clock.toISOString() };
+    store.prepare("UPDATE poll_watches SET given_json = ? WHERE trigger_id = ?").run(JSON.stringify([owed]), trigger);
+    expect(removeTriggerAsOwner(store, trigger, clock)).toBe(true);
+    expect(memories()).toBe(0);
+    const before = looks;
+    clock = new Date(clock.getTime() + 3 * 24 * 3_600_000);
+    expect(await firePollTriggers(store, undefined, clock, undefined, { readPage })).toEqual([]);
+    expect(looks).toBe(before);
+    expect(queued()).toEqual([]);
+    expect(notices()).toEqual([]);
+    expect(store.prepare("SELECT status FROM playbooks WHERE id = ?").pluck().get(playbook)).toBe("enabled");
+  });
+
+  it("deleted while its page is being read: that look keeps nothing and starts nothing", async () => {
+    const { trigger } = make(page_);
+    for (const line of ["A", "B"]) {
+      page = says(line);
+      await look(trigger);
+    }
+    clock = new Date(getTrigger(store, trigger)?.next_fire_at as string);
+    const meanwhile = async (): Promise<PageRead> => {
+      removeTriggerAsOwner(store, trigger, clock);
+      return page;
+    };
+    expect(await firePollTriggers(store, undefined, clock, undefined, { readPage: meanwhile })).toMatchObject([{ result: "skipped" }]);
+    expect(memories()).toBe(0);
+    expect(queued()).toEqual([]);
   });
 });

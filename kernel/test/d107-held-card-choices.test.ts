@@ -17,6 +17,7 @@ import {
   KERNEL_HELD_CHOICES,
   LANE_QUESTION_CARD_SOURCE,
   LANE_WATCHDOG_CARD_SOURCE,
+  LIMIT_STOP_CARD_SOURCE,
   listApprovals,
   MANAGER_ESCALATION_CARD_SOURCE,
   requestApproval,
@@ -42,7 +43,7 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const SOURCES = [HEALTH_KILL_CARD_SOURCE, DISK_CLEAN_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE] as const;
+const SOURCES = [HEALTH_KILL_CARD_SOURCE, DISK_CLEAN_CARD_SOURCE, KERNEL_HELD_CARD_SOURCE, LANE_WATCHDOG_CARD_SOURCE, LIMIT_STOP_CARD_SOURCE, RUN_STALL_CARD_SOURCE, STEP_LOOP_CARD_SOURCE, RUN_LOGIN_CARD_SOURCE, MANAGER_ESCALATION_CARD_SOURCE] as const;
 
 function held(source: string, payload: Record<string, unknown> = {}): number {
   return requestApproval(store, { agent: "lw-manager", sessionId: null, action: `a ${source} card`, payload: { source, ...payload }, source: "tool", notify: false }, NOW).id;
@@ -74,7 +75,8 @@ describe("D107: a kernel-held card's answers", () => {
   it("every kernel-held action source has two answers, once then deny, and the gateway's buttons are exactly them", () => {
     // D220: an email to send has its two answers too, but in Studio only; `integrations-email-send.test.ts` covers its card.
     // D304: so has changed setup, whose two words answer nothing outside its own card; `d304-setup-card.test.ts` covers it.
-    expect(Object.keys(KERNEL_HELD_CHOICES).sort()).toEqual([...SOURCES, "email-send", "setup-approval"].sort());
+    // D319: so has the question about a browser task's model, whose yes needs a model; `browser-task-tool.test.ts` covers it.
+    expect(Object.keys(KERNEL_HELD_CHOICES).sort()).toEqual([...SOURCES, "browser-model", "email-send", "setup-approval"].sort());
     for (const source of SOURCES) {
       const id = held(source);
       const view = listApprovals(store).find((a) => a.id === id);

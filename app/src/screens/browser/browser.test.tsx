@@ -2,14 +2,15 @@
 // The Browser screen (D230, D263): its frame, the one row, the four states, Stop, and the sign on the bottom bar.
 import { sentText, whatSent } from "./task";
 import { act, cleanup, fireEvent, render, screen as page, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SCREENS, screenForHash } from "../../App";
-import type { WindowPlace, BrowserStep, BrowserTask, BrowserTaskAsked } from "../../api/contract";
+import type { WindowPlace, BrowserStep, BrowserTask, BrowserTaskAsked, StudioBridge } from "../../api/contract";
 import { readDraft, writeDraft } from "../../shell/navigation";
 import { NAV_GLYPHS, Sidebar } from "../../shell/Sidebar";
 import { placeName } from "../../shell/place-name";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
+import { liveStoreFor } from "../../store/react";
 import { menubarActions } from "../menubar/MenubarHost";
 import type { ScreenDefinition } from "../types";
 import { DockSign } from "./DockSign";
@@ -104,6 +105,23 @@ describe("the four states", () => {
     render(<TaskBody api={fake.bridge} />);
     expect(await page.findByTestId("browser-idle")).toBeTruthy();
     expect(page.queryByTestId("browser-off")).toBeNull();
+  });
+
+  it("says why who may browse can't be shown when the team can't be read, until it can", async () => {
+    const fake = kernel([]);
+    const own = { get: async () => ({ tabs: [], open: null, keyboard: false }), act: vi.fn(async () => undefined), onState: () => () => undefined };
+    let refuses = true;
+    fake.route("GET /agents", () => (refuses ? { ok: false, status: 500, body: { error: "internal" } } : ok({ agents: [{ id: "wright", display_name: "Wright" }] })));
+    const api = { ...fake.bridge, ownTabs: own } as unknown as StudioBridge;
+    render(<TaskBody api={api} />);
+    expect((await page.findByText(/Who may browse can't be shown\./)).textContent).not.toBe("Who may browse can't be shown. ");
+    expect(page.queryByText("Reading who may browse…")).toBeNull();
+    fireEvent.click(page.getByRole("button", { name: "New tab" }));
+    expect(own.act).toHaveBeenCalledWith({ do: "new" });
+    refuses = false;
+    liveStoreFor(api).refetch("agents");
+    expect(await page.findByTestId("browser-idle", {}, { timeout: 4_000 })).toBeTruthy();
+    expect(page.queryByText(/Who may browse can't be shown/)).toBeNull();
   });
 
   it("idle: one crew member may, so it says how to ask", async () => {

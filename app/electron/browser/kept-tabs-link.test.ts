@@ -44,7 +44,10 @@ describe("the answers", () => {
     expect(await keptTabsAct(sitesOf({ saveAgain: async () => "not-saved" }), { do: "save", name: "shop.test" })).toEqual({ ok: false, why: "failed" });
   });
   it("while locked there is a number and no name", async () => {
-    const state = await keptTabsState(sitesOf({ look: async () => ({ ready: true, saved: true }), locked: () => true, waiting: () => 2, sites: () => [] }));
+    const state = await keptTabsState(sitesOf({ look: async () => ({ ready: true, saved: true }), neverHere: () => ["shop.test"], locked: () => true, waiting: () => 2, sites: () => [] }));
     expect(state).toEqual({ ready: true, saved: true, locked: true, waiting: 2, sites: [] });
+    // Nothing saved: nothing to unlock, so the line stays, or "never" could not be undone.
+    const open = await keptTabsState(sitesOf({ look: async () => ({ ready: true, saved: false }), neverHere: () => ["shop.test"], locked: () => true, waiting: () => 0, sites: () => [] }));
+    expect(open.never).toEqual(["shop.test"]);
   });
 });

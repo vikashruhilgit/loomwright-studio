@@ -304,6 +304,18 @@ test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and w
   await expect(mason.locator(".chat-crew-last")).toHaveText("Two PRs need you: one blocking finding in site#14.");
   await expect(sidebar.locator(".chat-crew-row time")).toHaveCount(0);
   await expect(sidebar.locator('[data-agent="ada"]').getByTestId("crew-off")).toHaveText("off");
+  // D322: folded, a crew row is its face alone (a name was cut to a letter), and still has its name for a screen reader.
+  await page.locator(".dock-fold").click();
+  await expect(mason.locator(".chat-crew-name")).toBeHidden();
+  await expect(mason.locator(".bot")).toBeVisible();
+  await expect(mason).toHaveAccessibleName(/^Mason/);
+  const label = await sidebar.locator(".nav-label").evaluate((el) => {
+    const word = document.createRange();
+    word.selectNodeContents(el);
+    return { left: word.getBoundingClientRect().left - el.getBoundingClientRect().left, right: el.getBoundingClientRect().right - word.getBoundingClientRect().right };
+  });
+  expect(Math.min(label.left, label.right)).toBeGreaterThanOrEqual(0);
+  await page.locator(".dock-fold").click();
   // The bottom row: a labelled status, the ⌘K hint outside it.
   const status = page.getByRole("status", { name: "Kernel: idle" });
   await expect(status).toBeVisible();

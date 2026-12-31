@@ -16,6 +16,10 @@ import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProp
 import { accessRequestOf } from "../approvals/AccessRequestCard";
 import { type EmailApproval, EmailCard, emailApprovalOf, emailTitle } from "../approvals/EmailCard";
 import { setupCardOf, setupTitle, waitingSentence } from "../approvals/setup-approval";
+import { ModelQuestionForm } from "../approvals/ModelQuestionCard";
+import { StopForm } from "../approvals/StopCard";
+import { stopCardOf, stopTitle } from "../approvals/stop-card";
+import { modelQuestionOf, modelQuestionTitle } from "../approvals/model-question";
 import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
 import { EMPTY_DRAFT, incompleteText, waiverNoteMissing, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
@@ -67,12 +71,73 @@ function useAnswer(onAnswered: (() => void) | undefined, question = false) {
 export function ApprovalCard(props: ApprovalCardProps) {
   // D304: read and answered on the Approvals screen only.
   if (setupCardOf(props.approval) !== undefined) return <SetupLinkCard approval={props.approval} />;
+  if (stopCardOf(props.approval) !== undefined) return <StopApprovalCard {...props} />;
+  if (modelQuestionOf(props.approval) !== undefined) return props.approval.requesting_agent === props.agent ? <ModelQuestionApprovalCard {...props} /> : null;
   const questions = ownerQuestionsOf(props.approval);
   // Another agent's approval renders nothing in this thread, a question included (EventCard's own rule).
   if (questions !== undefined) return props.approval.requesting_agent === props.agent ? <QuestionApprovalCard {...props} questions={questions} /> : null;
   const email = emailApprovalOf(props.approval);
   if (email !== undefined) return props.approval.requesting_agent === props.agent ? <EmailApprovalCard {...props} email={email} /> : null;
   return <ActionApprovalCard {...props} />;
+}
+
+/** A process that looks stuck (D318), as on the Approvals screen. */
+function StopApprovalCard({ api, approval, onAnswered }: ApprovalCardProps) {
+  const [settled, setSettled] = useState(false);
+  const card = stopCardOf(approval);
+  if (card === undefined) return null;
+  return (
+    <div className="chat-approval" data-approval={approval.id}>
+      <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, stopTitle(card))}>
+        <CardHeader id={approval.id} title={stopTitle(card)} settled={settled} />
+        <div className="eventcard-approval-body">
+          {settled ? (
+            <SettledLine text="Answered." />
+          ) : (
+            <StopForm
+              api={api}
+              approval={approval}
+              card={card}
+              onAnswered={() => {
+                setSettled(true);
+                onAnswered?.();
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The question which model reads the pages of a browser task (D319), as on the Approvals screen. */
+function ModelQuestionApprovalCard({ api, approval, onAnswered }: ApprovalCardProps) {
+  const [settled, setSettled] = useState(false);
+  const question = modelQuestionOf(approval);
+  if (question === undefined) return null;
+  const title = modelQuestionTitle(question);
+  return (
+    <div className="chat-approval" data-approval={approval.id}>
+      <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, title)}>
+        <CardHeader id={approval.id} title={title} settled={settled} />
+        <div className="eventcard-approval-body">
+          {settled ? (
+            <SettledLine text="Answered." />
+          ) : (
+            <ModelQuestionForm
+              api={api}
+              approval={approval}
+              question={question}
+              onAnswered={() => {
+                setSettled(true);
+                onAnswered?.();
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** A changed setup (D304): what waits, and the way to it. */

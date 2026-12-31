@@ -628,6 +628,9 @@ function playbookUsage(store: Store, row: PlaybookRow, window: UsageWindow, now:
   return usageOf({ on: row.status === "enabled", archived: row.archived_at !== null, lastUsedAt: playbookLastUsedAt(store, row.id) }, window, now);
 }
 
+/** The owner's own way to set a playbook's values: what it writes counts as theirs, so a session is refused (D327). A session has its tools. */
+export const isPlaybookSet = (method: string | undefined, path: string): boolean => method === "POST" && /^\/playbooks\/[^/]+\/set\/?$/.test(path);
+
 export const playbookRoutes: readonly ContributedRoute[] = Object.freeze([
   {
     method: "GET",

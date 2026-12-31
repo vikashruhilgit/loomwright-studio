@@ -351,6 +351,7 @@ const WRITES: Readonly<Partial<Record<RoutePath, string>>> = Object.freeze({
   "/approvals/:id/deny": "Deny a card",
   "/ask": "Send a message",
   "/loomwright/requirement-threads/:id/turns": "Send a reply in a requirement chat",
+  "/messages/:id/take-back": "Take a message back",
   "/playbooks/:id/archive": "Archive a playbook",
   "/playbooks/:id/off": "Turn a playbook off",
   "/playbooks/:id/restore": "Restore a playbook",

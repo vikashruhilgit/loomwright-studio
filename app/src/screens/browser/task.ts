@@ -69,9 +69,10 @@ export function useSteps(api: StudioBridge, task: BrowserTask | undefined): { re
   return read.seen?.task.id === id ? { seen: read.seen, failure: read.failure } : { seen: undefined, failure: read.failure };
 }
 
-/** Whether anybody on the team may use the browser. Undefined until it was read, `unread` when a member's setting couldn't be. */
-export function useAnyoneMay(api: StudioBridge): boolean | "unread" | undefined {
-  const agents = useResource("agents", api)?.data?.agents;
+/** Whether anybody on the team may use the browser. `may` is undefined until it was read, `unread` when a member's setting couldn't be. `error`: why the team itself couldn't. */
+export function useAnyoneMay(api: StudioBridge): { readonly may: boolean | "unread" | undefined; readonly error: ResourceError | undefined } {
+  const team = useResource("agents", api);
+  const agents = team?.data?.agents;
   const changed = useRosterEventId(api);
   const [may, setMay] = useState<boolean | "unread" | undefined>(undefined);
   const ids = agents?.map((a) => a.id).join("\n");
@@ -88,7 +89,7 @@ export function useAnyoneMay(api: StudioBridge): boolean | "unread" | undefined 
       over = true;
     };
   }, [api, ids, changed]);
-  return may;
+  return { may, error: agents === undefined ? team?.error : undefined };
 }
 
 // ---- Stop ----------------------------------------------------------------------------------------------------------

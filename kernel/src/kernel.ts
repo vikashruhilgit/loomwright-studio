@@ -10,7 +10,8 @@ import { readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { settleStranded } from "./brain/answers.js";
-import { LOOKING_TOOLS, countLooking, recoverLooking, stopLooking } from "./browser/looking.js";
+import { LOOKING_TOOLS, browserUse, countLooking, endAtStop, holdLooking, recoverLooking, stopLooking } from "./browser/looking.js";
+import { closeModelQuestions } from "./browser/model-question.js";
 import { CHAT_TOOLS } from "./brain/chats.js";
 import { browserTaskTool } from "./browser/task-tool.js";
 import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
@@ -34,7 +35,8 @@ import { Detector } from "./detect/detector.js";
 import type { DetectorView } from "./detect/detector.js";
 import type { AuthProvider, AuthProviderDeps, BaseEnv } from "./auth/types.js";
 import { registerRoleUpgradeAudit } from "./brain/past-templates.js";
-import { Budget } from "./budget/index.js";
+import { Budget, clockOf } from "./budget/index.js";
+import { countLive, holdAtStop, liveStarts } from "./budget/token-limits.js";
 import type { AgentLimitsLookup } from "./budget/index.js";
 import { registerLoomwrightCockpit, setupOrphansDue } from "./console/loomwright.js";
 import { registerGateway } from "./gateway/gateway.js";
@@ -599,6 +601,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     const browseTool = browserTaskTool(async () => detector.modelsOf?.(authProvider.id) ?? (await detector.read().catch(() => undefined))?.models[authProvider.id]?.rows ?? []);
     // D235: Loomwright runs are only noted yet. Not with a stand-in for the CLI, whose tests start nothing real.
     if (deps.sessionDeps?.spawn === undefined) runNotes = new RunNotes({ store, fence: deps.sessionDeps?.fence ?? platformFence(), homeDir: deps.sessionDeps?.homeDir ?? homedir(), apiPort: () => api?.port, now });
+    const limitClock = clockOf({ now });
     const manager = new SessionManager(
       {
         store,
@@ -614,8 +617,11 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         ...options.sessions,
         onMessage: (sessionId, message) => {
           countLooking(store, sessionId, message);
+          countLive(store, limitClock, sessionId, message);
           budget.observe(sessionId, message);
         },
+        // D327: a stop at five times a token limit holds the session's next tool call until the owner answers.
+        beforeTool: (sessionId, tool, gone) => holdAtStop({ store, clock: limitClock, browserUse: (id) => browserUse(store, id), browserHeld: (id, held) => holdLooking(store, id, held), browserEnded: (id) => endAtStop(store, id) }, sessionId, tool, gone),
         // D95: a run session's background command runs as a kernel step, detached from the session (`sessions/run-steps.ts`).
         runSteps: async (request) => {
           const marker = await startRunStep(store, request, now(), undefined, (command, at) => runNotes?.wrap(command, at));
@@ -638,6 +644,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // An MCP connector's proxy tools are built per launch from the agent's per-tool grant and the connector's stored tool list;
         // the filter keeps only the granted ones, and the pre-hold check below still sees only the contributed tools.
         mcpServers: ({ sessionId, agent, connectors, only }) => {
+          // Asked once for each process started, so this is where a session's count begins anew (D327).
+          liveStarts(store, sessionId);
           const grants = mcpGrantsOf(agent);
           return {
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(
@@ -678,7 +686,10 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     recoverAsks(store, now());
     // D230: the same for a task in Studio's browser.
     recoverLooking(store, now());
+    // D319: a question about the model of one starts nothing after a restart.
+    closeModelQuestions(store, now());
     // D268: an agent that asked another one gets its answer, or that it was cut off, also when the kernel stopped meanwhile.
+    // D322: so does the owner, for their own message.
     settleStranded(store, now());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:
     // it runs Loomwright's lane commands, and never throws).

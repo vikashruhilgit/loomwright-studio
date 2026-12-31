@@ -75,6 +75,18 @@
 .chat-state.parked {
   color: var(--attention);
 }
+/* Take back and Send again, under the owner's own message (D322). */
+.chat-own {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding-left: var(--space-8);
+}
+/* A button with no frame: its word, not its box, stands on the line's edge. */
+.chat-own .btn[data-variant="ghost"] {
+  margin-left: -11px;
+}
 .chat-detail {
   font-family: var(--type-mono-family);
 }
@@ -448,6 +460,22 @@
 .chat-crew-row.selected .chat-crew-off,
 .chat-crew-row.selected .chat-crew-id {
   color: var(--ink-secondary);
+}
+/* D322: the folded rail has room for the face only, which cut every name to a letter. The button's own name still says
+   who it is; the unread mark sits on the face's corner, as `.nav-mark` does on the rail's other entries. */
+.window.folded .chat-crew-row {
+  position: relative;
+  justify-content: center;
+  padding-inline: 0;
+}
+.window.folded .chat-crew-text {
+  position: absolute;
+  top: var(--space-2);
+  left: calc(50% + 10px);
+  flex: none;
+}
+.window.folded .chat-crew-text :is(.chat-crew-name, .chat-crew-off, .chat-crew-id, .chat-crew-last) {
+  display: none;
 }
 .chat-crew-notice {
   overflow-wrap: anywhere;

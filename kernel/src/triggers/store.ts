@@ -613,16 +613,31 @@ export function removeTrigger(store: Store, params: RemoveParams, now: Date): { 
       throw new TriggerError("not_owner", `trigger ${row.id} belongs to agent ${row.owning_agent}; an agent can remove only its own triggers`);
     }
     if (ownerTurnedOff(store, row)) throw ownerOff(row.id);
-    store.prepare("DELETE FROM triggers WHERE id = ?").run(row.id);
-    appendEvent(
-      store,
-      "trigger_removed",
-      { sessionId: params.sessionId ?? null, taskId: null },
-      { trigger_id: row.id, owning_agent: row.owning_agent, kind: row.kind, spec: parseSpec(row.spec_json), action: row.action, enabled: row.enabled === 1, by: "agent" },
-      at,
-    );
+    deleteRow(store, row, "agent", params.sessionId ?? null, at);
     return { id: row.id, removed: true as const };
   });
+}
+
+/** Delete any trigger, on or off, for the owner (D322). False when there is none. */
+export function removeTriggerAsOwner(store: Store, id: number, now: Date): boolean {
+  return store.transaction(() => {
+    const row = readRow(store, id);
+    if (row === undefined) return false;
+    deleteRow(store, row, "owner", null, now.toISOString());
+    return true;
+  });
+}
+
+/** The delete and its `trigger_removed` event, which keeps what the trigger was. Call inside a transaction. */
+function deleteRow(store: Store, row: TriggerRow, by: TriggerToggler, sessionId: number | null, at: string): void {
+  store.prepare("DELETE FROM triggers WHERE id = ?").run(row.id);
+  appendEvent(
+    store,
+    "trigger_removed",
+    { sessionId, taskId: null },
+    { trigger_id: row.id, owning_agent: row.owning_agent, kind: row.kind, spec: parseSpec(row.spec_json), action: row.action, enabled: row.enabled === 1, by, text: row.action_payload, playbook: row.playbook },
+    at,
+  );
 }
 
 export interface ListParams {
