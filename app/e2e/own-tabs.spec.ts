@@ -143,6 +143,30 @@ test("a page keeps its place under a dialog of Studio's, and leaves with the scr
   expect(pages.asked.filter((a) => a === "GET one.test/")).toHaveLength(1);
 });
 
+test("Stop ends a page that never comes and one that never ends, says so where there is none, and loads nothing again", async () => {
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/never");
+  const stop = page.getByRole("button", { name: "Stop loading" });
+  const times = (path: string): number => pages.asked.filter((one) => one.endsWith(path)).length;
+  await expect.poll(() => times("/never")).toBe(1);
+  // Twice, as an owner in a hurry does: "Load again" comes to the same place.
+  await stop.dblclick();
+  await expect(page.getByTestId("own-trouble")).toContainText("You stopped this page");
+  await page.waitForTimeout(700);
+  expect(times("/never")).toBe(1);
+
+  await go("http://one.test/endless");
+  // Not asked of the page itself: Electron runs no script in one that is still loading.
+  await expect(list()).toContainText("Endless");
+  await stop.click();
+  await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
+  // What had come of it stays.
+  await expect(box()).toHaveAttribute("data-there", "");
+  expect(await inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Begins");
+  await go("http://one.test/two");
+  await expect.poll(() => inside<string>("document.querySelector('h1')?.textContent ?? ''")).toBe("Two");
+});
+
 test("this computer and its network can't be opened, however they are written or reached", async () => {
   await list().getByRole("button", { name: /^New tab/ }).click();
   for (const address of [`127.0.0.1:${pages.port}`, `http://localhost:${pages.port}/`, `http://2130706433:${pages.port}/`, "http://inside.test/", "http://one.test/to-this-computer"]) {
@@ -495,6 +519,85 @@ test("a page at a phone's width is as narrow as it says, also in a Studio made l
   await expect.poll(site).toEqual([340, false]);
   await page.getByRole("button", { name: "Back to full width" }).click();
   await expect.poll(site).toEqual([full, false]);
+});
+
+test("Zoom changes one tab alone, also on its next page, in the corner and in a picture of it", async () => {
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setContentSize(1_240, 800));
+  const sizes = (): Promise<number[]> => app.evaluate(async ({ webContents }) => Promise.all(webContents.getAllWebContents().filter((c) => c.getURL().startsWith("http")).sort((a, b) => a.id - b.id).map((c) => c.executeJavaScript("Math.round(devicePixelRatio * 100)") as Promise<number>)));
+  /** In the first of the two tabs, whichever is in front. */
+  const there = <T>(code: string): Promise<T> => app.evaluate(({ webContents }, script) => webContents.getAllWebContents().filter((c) => c.getURL().startsWith("http")).sort((a, b) => a.id - b.id)[0]?.executeJavaScript(script) as never, code);
+  const wide = (): Promise<number> => there<number>("window.innerWidth");
+  for (const address of ["http://one.test/parts", "http://one.test/two"]) {
+    await list().getByRole("button", { name: /^New tab/ }).click();
+    // The new tab's own field, not the last one's.
+    await expect(field()).toHaveValue("");
+    await go(address);
+    await expect(list().getByRole("button", { name: `Page ${new URL(address).pathname}`, exact: true })).toBeVisible();
+  }
+  await expect.poll(async () => new Set(await sizes()).size).toBe(1);
+  await expect.poll(async () => (await sizes()).length).toBe(2);
+  const [full = 0, other = 0] = await sizes();
+  await list().getByRole("button", { name: "Page /parts", exact: true }).click();
+  await expect(field()).toHaveValue(/parts$/);
+  await expect(box()).toHaveAttribute("data-there", "");
+  const before = await wide();
+  const menu = page.getByRole("button", { name: "More for this page" });
+  await menu.click();
+  for (let n = 0; n < 3; n++) await page.getByRole("button", { name: "Larger" }).click();
+  await expect(page.getByTestId("page-menu")).toContainText("150%");
+  await expect.poll(sizes).toEqual([full * 1.5, other]);
+  await expect.poll(async () => Math.abs((await wide()) - before / 1.5)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Escape");
+
+  // Things are where they are seen, and the field is covered.
+  await page.getByRole("button", { name: "Select a part of the page" }).click();
+  const picture = page.getByTestId("held-picture");
+  await expect(picture).toBeVisible();
+  const whole = await colours((await picture.locator("img").getAttribute("src")) ?? "");
+  expect(whole.green).toBeGreaterThan(4_000);
+  expect(whole.typed).toBe(0);
+  await picture.click({ position: { x: 200, y: 80 } });
+  await expect(page.getByTestId("held-card")).toContainText("160 × 40 points");
+  await page.getByRole("button", { name: "Done" }).click();
+
+  await menu.click();
+  await page.getByRole("button", { name: "Keep in a corner" }).click();
+  await expect(page.getByTestId("corner")).toBeVisible();
+  await expect.poll(async () => Math.abs((await wide()) - before / 1.5)).toBeLessThanOrEqual(2);
+  await page.getByRole("button", { name: "Back to the page" }).click();
+  await expect(box()).toHaveAttribute("data-there", "");
+
+  // Also on another site, and back on the first.
+  await go("http://two.test/two");
+  await expect.poll(() => there<string>("location.host")).toBe("two.test");
+  await expect.poll(sizes).toEqual([full * 1.5, other]);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.poll(() => there<string>("location.host")).toBe("one.test");
+  await expect.poll(sizes).toEqual([full * 1.5, other]);
+  await there("void location.assign('/two')");
+  await expect.poll(() => there<string>("document.body.innerText.trim()")).toBe("Two");
+  await expect.poll(sizes).toEqual([full * 1.5, other]);
+  await menu.click();
+  await page.getByRole("button", { name: "150%, back to 100%" }).click();
+  await expect.poll(sizes).toEqual([full, other]);
+});
+
+test("Open in my own browser gives it the address and nothing else, by the owner's press", async () => {
+  await app.evaluate(({ shell }) => {
+    const opened: unknown[][] = ((globalThis as { opened?: unknown[][] }).opened = []);
+    shell.openExternal = (...given: unknown[]): Promise<void> => (opened.push(given), Promise.resolve());
+  });
+  const opened = (): Promise<unknown[][] | undefined> => app.evaluate(() => (globalThis as { opened?: unknown[][] }).opened);
+  await list().getByRole("button", { name: /^New tab/ }).click();
+  await go("http://one.test/two?q=1");
+  await expect.poll(() => inside<string>("document.body.innerText.trim()")).toBe("Two");
+  expect(await opened()).toEqual([]);
+  // The address has to have stood there for a moment.
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "More for this page" }).click();
+  await page.getByRole("button", { name: "Open in my own browser" }).click();
+  await expect.poll(opened).toEqual([["http://one.test/two?q=1"]]);
+  await expect(page.getByTestId("page-menu")).toHaveCount(0);
 });
 
 test("a page in the corner is the same page drawn small, gives way to a dialog, and is whole again on the Browser screen", async () => {

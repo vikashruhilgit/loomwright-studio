@@ -6068,7 +6068,7 @@ export interface StudioBridge {
 }
 
 /** Why a page of the owner's isn't there, or why something it asked for didn't happen. Fixed words: never a site's. */
-export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "stopped", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window", "empty-window"] as const;
+export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "stopped", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window", "empty-window", "no-other-browser"] as const;
 export type OwnTabReason = (typeof OWN_TAB_REASONS)[number];
 export interface OwnTabTrouble {
   readonly reason: OwnTabReason;
@@ -6093,6 +6093,8 @@ export interface OwnTab {
   readonly empty?: true;
   /** It is in the store of the sites the owner stays signed in to. Its page may have moved to another site since. Missing for an ordinary tab. */
   readonly kept?: true;
+  /** How large its page is drawn, in percent. Missing at 100. */
+  readonly zoom?: number;
 }
 export interface OwnTabsState {
   readonly tabs: readonly OwnTab[];
@@ -6108,6 +6110,10 @@ export type OwnTabsAction =
   | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss" | "corner" | "corner-end" | "corner-mute"; readonly tab: number }
   /** `words`: an address, or words to search for. */
   | { readonly do: "open"; readonly tab: number; readonly words: string }
+  /** One step larger or smaller, or back to 100%. For this tab alone (D314). */
+  | { readonly do: "zoom"; readonly tab: number; readonly way: "in" | "out" | "reset" }
+  /** Opens the page's address in the owner's own browser. `address` is the one the owner sees, so that another can't take its place under the press. */
+  | { readonly do: "outside"; readonly tab: number; readonly address: string }
   /** The window that was held back. `site` is the one the owner saw, so that another can't take its place under the press. */
   | { readonly do: "open-window"; readonly tab: number; readonly site: string };
 

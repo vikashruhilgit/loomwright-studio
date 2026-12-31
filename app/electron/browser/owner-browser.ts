@@ -51,6 +51,8 @@ const MODIFIER = /^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock|Fn|Dead)$/;
 const MOST_PLACES = 5_000;
 export const MOST_TABS = 30;
 const LONGEST_TYPED = 8_192;
+/** The sizes that Zoom goes through. */
+const ZOOMS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const LONGEST_TITLE = 200;
 /** A page that is stuck answers nothing. */
 const READ_MS = 5_000;
@@ -67,6 +69,8 @@ const NO_FLOATING = "picture-in-picture=()";
 const PAGE_SANDBOX = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-top-navigation-by-user-activation";
 /** Studio's own keys, with the key that menus use. They work while the page has the keyboard: the kill switch above all. */
 const STUDIOS_KEYS = /^[1-9jkltwr,]$/;
+/** The page's size, on each keyboard: with and without Shift. */
+const ZOOM_KEYS: Readonly<Record<string, "in" | "out" | "reset">> = { "+": "in", "=": "in", "-": "out", _: "out", "0": "reset" };
 /** Taken before the page sees them, so that no page keeps the owner from quitting, hiding or minimising. Windows has a key for the last alone. */
 const LEAVING: Readonly<Record<string, Leaving>> = { q: "quit", h: "hide", m: "minimise" };
 /** A held-back window's line pushes the page down, maybe under a press that was meant for the page: that press is ignored. */
@@ -160,6 +164,8 @@ export interface OwnerBrowserOptions {
   readonly menu: (contents: WebContents) => void;
   /** Where typed words go, asked for each search. */
   readonly search: () => SearchEngine;
+  /** Opens an address in the owner's own browser. */
+  readonly outside: (address: string) => Promise<void>;
   /** The owner pressed the key for it while a page had the keyboard. */
   readonly leave: (how: Leaving) => void;
   readonly lookup?: Lookup;
@@ -282,6 +288,10 @@ interface Tab {
   title: string;
   loading: boolean;
   trouble: OwnTabTrouble | undefined;
+  /** The whole address it had when the window was last told of one, and since when. */
+  seen?: { readonly address: string; readonly at: number };
+  /** How large its page is drawn. It outlives the page, as a tab gets a new one now and then. */
+  zoom?: number;
   /** Loads once the owner picks it. */
   waiting: boolean;
   /** The last address the owner typed for it, or picked. Any other was a page's choice. */
@@ -310,6 +320,8 @@ const limitsOf = (store: Session): WebPreferences => ({
   session: store,
   javascript: true,
   zoomFactor: 1,
+  // Chromium would keep a size for the site, and so change the owner's other tabs of it.
+  zoomMode: "isolated",
   contextIsolation: true,
   nodeIntegration: false,
   nodeIntegrationInSubFrames: false,
@@ -336,7 +348,7 @@ const sumOf = (address: string): string => createHash("sha256").update(bare(addr
 const isSame = (one: string, other: string | undefined): boolean => other !== undefined && (one === other || URL.parse(one)?.href === URL.parse(other)?.href);
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, search, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, mostPlaces = MOST_PLACES }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
@@ -379,15 +391,16 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     open: open ?? null,
     keyboard: keyboard === "page",
     ...(corner === undefined ? {} : { corner: { ...corner } }),
-    tabs: tabs.map(({ id, store, page, address, title, loading, trouble }): OwnTab => {
+    tabs: tabs.map(({ id, store, page, address, title, loading, trouble, zoom = 1 }): OwnTab => {
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}) };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }) };
     }),
   });
   const tellSoon = (): void => {
     telling ??= setTimeout(() => {
       telling = undefined;
       toldAt = performance.now();
+      for (const tab of tabs) if (tab.seen?.address !== tab.address) tab.seen = { address: tab.address, at: toldAt };
       const now = state();
       const words = JSON.stringify(now);
       if (words === toldLast) return;
@@ -730,6 +743,15 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
 
   const leavingBy = (input: Input, key: string): Leaving | undefined => (input.shift || (platform === "win32" && key !== "m") || (platform === "linux" && key === "h") ? undefined : LEAVING[key]);
 
+  function zoomBy(tab: Tab, way: "in" | "out" | "reset"): void {
+    const page = tab.page;
+    if (page?.there !== true || page.contents.isDestroyed() || page.contents.isCrashed()) return;
+    const now = tab.zoom ?? 1;
+    tab.zoom = way === "reset" ? 1 : ((way === "in" ? ZOOMS.find((one) => one > now) : ZOOMS.findLast((one) => one < now)) ?? now);
+    page.contents.setZoomFactor(tab.zoom);
+    changed();
+  }
+
   function onKey(event: { preventDefault(): void }, input: Input, tab: Tab): void {
     if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter")) pressedIn(tab.page);
     if (input.type !== "keyDown" || !menuChord(input)) return;
@@ -743,6 +765,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     if (key === "[" || key === "]") {
       event.preventDefault();
       return go(tab, key === "[" ? "back" : "forward");
+    }
+    const size = ZOOM_KEYS[key];
+    if (size !== undefined) {
+      event.preventDefault();
+      return zoomBy(tab, size);
     }
     if (!STUDIOS_KEYS.test(key)) return;
     event.preventDefault();
@@ -772,6 +799,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       changed();
     };
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    contents.setZoomMode("isolated");
+    if (tab.zoom !== undefined) contents.setZoomFactor(tab.zoom);
     noDragging(contents);
     const home = studio();
     if (home !== undefined && !home.isDestroyed()) giveTo(contents, home);
@@ -1034,6 +1063,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
     tab.trouble = undefined;
     tab.loading = true;
     if (tab.page !== undefined) tab.page.noted = tab.page.asked = false;
+    // Of a page that crashed nothing is left to go back to: what counts is where the owner goes now.
+    if (tab.page?.gone === true) tab.page.there = false;
     if (tab.page?.there !== true) {
       tab.address = address;
       if (!chosen) tab.brought = false;
@@ -1151,6 +1182,20 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
       return changed();
     }
     if (what === "close") return close(tab);
+    if (what === "zoom") {
+      const { way } = raw as Record<string, unknown>;
+      return way === "in" || way === "out" || way === "reset" ? zoomBy(tab, way) : undefined;
+    }
+    if (what === "outside") {
+      const { address } = raw as Record<string, unknown>;
+      // Only a page the owner has in front of them. Nothing but the address goes.
+      if (tab.id !== open || tab.page?.there !== true) return;
+      // Only the address they saw, and for long enough: a page can go elsewhere just as they press. Of a very long one the window has only
+      // the beginning, so they can't have seen it.
+      const saw = address === tab.address && address.length <= LONGEST_ADDRESS && tab.seen?.address === tab.address && performance.now() - tab.seen.at >= TOO_SOON_MS;
+      if (!saw || !/^https?:/i.test(tab.address) || refuse(tab.address) !== undefined) return note(tab, "no-other-browser");
+      return void outside(tab.address).catch(() => note(byId(tab.id), "no-other-browser"));
+    }
     if (what === "corner") {
       // Only the tab the owner has in front of them, and only by their press.
       const page = mayBeInCorner(tab);
@@ -1378,15 +1423,16 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, leave, 
         if (chord && STUDIOS_KEYS.test(key)) droppedUntil = 0;
       });
       // The second click of two that a page asked for, after it closed itself at the first.
-      let withheld = false;
+      const withheld = new Set<string | undefined>();
       window.webContents.on("before-mouse-event", (event, mouse) => {
         if (mouse.type === "mouseDown") {
           const { at, until } = uncovered ?? { at: undefined, until: -Infinity };
           const under = at !== undefined && mouse.x >= at.x && mouse.x < at.x + at.width && mouse.y >= at.y && mouse.y < at.y + at.height;
-          withheld = performance.now() < noClicksUntil || (under && performance.now() < until);
+          if (performance.now() < noClicksUntil || (under && performance.now() < until)) withheld.add(mouse.button);
+          else withheld.delete(mouse.button);
         }
         // A button let go is held back only with its press, or Studio would think it still down.
-        if (withheld && (mouse.type === "mouseDown" || mouse.type === "mouseUp")) event.preventDefault();
+        if ((mouse.type === "mouseDown" || mouse.type === "mouseUp") && withheld.has(mouse.button)) event.preventDefault();
       });
       window.webContents.on("input-event", (_event, input) => {
         if (input.type !== "mouseDown" || performance.now() < noClicksUntil) return;

@@ -27,6 +27,9 @@ export async function startOwnPages(pages: Readonly<Record<string, string>>, mor
     if (path === "/packed") return void res.writeHead(200, { "Content-Type": "application/signed-exchange;v=b3", "X-Content-Type-Options": "nosniff" }).end("x");
     if (path === "/pdf") return void res.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4");
     if (path === "/worker.js") return void res.writeHead(200, { "Content-Type": "text/javascript" }).end("");
+    // One that never answers, and one that never ends.
+    if (path === "/never") return;
+    if (path === "/endless") return void res.writeHead(200, { "Content-Type": "text/html" }).write(`<!doctype html><title>Endless</title><h1>Begins</h1>${" ".repeat(2_048)}`);
     if (path === "/to-this-computer") return void res.writeHead(302, { Location: "http://127.0.0.1:9/" }).end();
     res.writeHead(body === undefined ? 404 : 200, { "Content-Type": "text/html", "Permissions-Policy": "picture-in-picture=(" }).end(`<!doctype html>${path === "/no-title" ? "" : `<title>Page ${path}</title>`}${body ?? "missing"}`);
   });
